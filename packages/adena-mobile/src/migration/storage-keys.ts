@@ -15,6 +15,7 @@ export const StorageKey = {
   CLOUD_BACKUP: 'cloud-backup',
   CLOUD_BACKUP_PENDING_WRITE: 'cloud-backup.pending-write',
   BACKUP_REQUIRED: 'backup.required',
+  NOTIFICATIONS: 'notifications',
 } as const;
 
 export type StorageKey = (typeof StorageKey)[keyof typeof StorageKey];
