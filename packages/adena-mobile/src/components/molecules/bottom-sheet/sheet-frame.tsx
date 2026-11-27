@@ -21,7 +21,8 @@ export const SheetFrame = ({ title, description, onClose, children }: PropsWithC
   const nativeGrabber = Platform.OS === 'ios';
 
   return (
-    // Not flattened: react-native-screens resizes a ScrollView it finds as a direct child of the sheet's content.
+    // Keeps the children inside this view. Fabric otherwise hoists them into the screen's content wrapper, where
+    // react-native-screens finds the ScrollView and stretches it over the whole sheet (iOS formSheet).
     <View
       collapsable={false}
       style={[
