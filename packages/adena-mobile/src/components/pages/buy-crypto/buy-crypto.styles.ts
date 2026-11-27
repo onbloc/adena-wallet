@@ -1,6 +1,8 @@
 import { makeStyles, radius, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
+  body: { flex: 1 },
+  bodyContent: { gap: spacing.space16, paddingBottom: spacing.space8 },
   amountBlock: { gap: spacing.space8 },
   amountRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space16 },
   // Hero amount, matching the send amount page.
@@ -12,5 +14,5 @@ export const useStyles = makeStyles(colors => ({
     justifyContent: 'center',
     backgroundColor: colors.background.subtle,
   },
-  bottom: { marginTop: 'auto', gap: spacing.space8 },
+  bottom: { gap: spacing.space8 },
 }));
