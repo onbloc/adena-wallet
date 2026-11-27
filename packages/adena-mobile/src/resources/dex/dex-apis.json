@@ -16,7 +16,19 @@
       },
       "feeTiers": [100, 500, 3000, 10000],
       "nativeFeeReserve": "1000000",
-      "popularTokens": ["ugnot", "gno.land/r/gnoswap/gns.GNS"]
+      "popularTokens": ["ugnot", "gno.land/r/gnoswap/gns.GNS"],
+      "wrappedTokens": [
+        {
+          "packagePath": "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble",
+          "tokenPath": "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE",
+          "underlying": {
+            "tokenPath": "gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE",
+            "name": "Bubble",
+            "symbol": "BUBBLE",
+            "decimals": 6
+          }
+        }
+      ]
     }
   },
   "onyx-1": {

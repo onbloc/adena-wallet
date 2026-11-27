@@ -1,17 +1,18 @@
 import { TM2Error } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode } from '../../../core/errors';
-import { Network } from '../../../domain/network';
-import { MAX_INT64, SwapApproveRoute, SwapQuoteSource, SwapToken, SwapType } from '../../../domain/swap';
+import { ChainFamily, Network } from '../../../domain/network';
+import { isWrapKind, MAX_INT64, SwapApproveRoute, SwapKind, SwapQuoteSource, SwapToken, SwapType } from '../../../domain/swap';
 import { Token, TokenType } from '../../../domain/token';
 import { GnoswapApiClient } from '../../../infrastructure/http/gnoswap-api.client';
 import { DexApiConfig, DexSwapConfig, getGrc20RegistryConfig } from '../../../resources';
 import { DrySwapRequest, SwapMessagesRequest, SwapRepository, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
 import { GnoMessage } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
-import { gnoLiteral } from './gno-qeval';
-import { buildSwapMessages, swapMessageTargets } from './gno-swap-messages';
+import { gnoLiteral, parseQEvalResult } from './gno-qeval';
+import { buildSwapMessages, buildWrapMessages, swapMessageTargets } from './gno-swap-messages';
 import { buildPoolCandidates, parseDrySwapResult, parsePools, parseRouteResponse, parseSwapFee, parseSwapPrices, parseSwapTokens, SwapDataError, SwapPool } from './gno-swap-parsers';
+import { parseRegistryKey } from './gno-token-key';
 import { GnoTokenResourceRepository } from './gno-token-resource.repository';
 
 const TOKENS_TTL_MS = 5 * 60_000;
@@ -19,6 +20,36 @@ const FEE_TTL_MS = 10 * 60_000;
 
 export const POOL_PAGE_SIZE = 100;
 export const MAX_POOL_PAGES = 10;
+
+// The underlying token of each listed wrapped pair, priced 1:1 with the wrapped token it backs.
+const withUnderlyingTokens = (tokens: SwapToken[], network: Network, swap: DexSwapConfig): SwapToken[] => {
+  const underlying = swap.wrappedTokens.flatMap(({ tokenPath, underlying: item }) => {
+    const wrapped = tokens.find(token => token.id === tokenPath);
+    const key = parseRegistryKey(item.tokenPath);
+
+    if (!wrapped || !key || tokens.some(token => token.id === item.tokenPath)) {
+      return [];
+    }
+
+    return [{
+      id: item.tokenPath,
+      networkId: network.id,
+      family: ChainFamily.GNO,
+      type: TokenType.GRC20,
+      name: item.name,
+      symbol: item.symbol,
+      decimals: item.decimals,
+      pkgPath: key.pkgPath,
+      imageUrl: wrapped.imageUrl,
+      isNative: false,
+      swapPath: item.tokenPath,
+      verified: wrapped.verified,
+      priceUsd: wrapped.priceUsd,
+    } satisfies SwapToken];
+  });
+
+  return [...tokens, ...underlying];
+};
 
 const swapConfigOf = (config: DexApiConfig): DexSwapConfig => {
   if (!config.swap) {
@@ -51,7 +82,7 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
     const value = Promise.all([
       this.api.getTokenMetas(config.apiUrl),
       this.api.getTokenPriceList(config.apiUrl).catch(() => []),
-    ]).then(([metas, prices]) => parseSwapTokens(metas, parseSwapPrices(prices), network, swap));
+    ]).then(([metas, prices]) => withUnderlyingTokens(parseSwapTokens(metas, parseSwapPrices(prices), network, swap), network, swap));
 
     value.catch(() => this.tokens.delete(network.id));
     this.tokens.set(network.id, { at: this.now(), value });
@@ -103,6 +134,24 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
     return { pools: [...pools.values()], complete: false };
   }
 
+  async getUnregisteredBalances(network: Network, address: string, tokens: Token[]): Promise<Record<string, string>> {
+    const provider = await this.providerFactory(network.rpcUrl);
+    const entries = await Promise.all(tokens.map(async (token) => {
+      const pkgPath = token.pkgPath ?? parseRegistryKey(token.id)?.pkgPath;
+
+      if (!pkgPath) {
+        return [token.id, '0'] as const;
+      }
+
+      const raw = await provider.evaluateExpression(pkgPath, `BalanceOf(address(${gnoLiteral(address)}))`);
+      const value = parseQEvalResult(raw)[0]?.value;
+
+      return [token.id, value && /^\d+$/.test(value) ? value : '0'] as const;
+    }));
+
+    return Object.fromEntries(entries);
+  }
+
   async drySwap(network: Network, config: DexApiConfig, request: DrySwapRequest): Promise<{ amountIn: string; amountOut: string }> {
     const swap = swapConfigOf(config);
     // The limit is checked by the router; quotes run unbounded (0 min out, int64 max in) and the app applies slippage.
@@ -147,6 +196,17 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
 
   async buildSwapMessages(request: SwapMessagesRequest): Promise<GnoMessage[]> {
     const swap = swapConfigOf(request.config);
+
+    if (isWrapKind(request.kind)) {
+      return buildWrapMessages({
+        caller: request.caller,
+        config: swap,
+        kind: request.kind as typeof SwapKind.WRAP | typeof SwapKind.UNWRAP,
+        input: { native: request.input.type === TokenType.NATIVE, swapPath: request.inputPath },
+        output: { native: request.output.type === TokenType.NATIVE, swapPath: request.outputPath },
+        amount: request.amountIn,
+      });
+    }
 
     return buildSwapMessages({
       caller: request.caller,

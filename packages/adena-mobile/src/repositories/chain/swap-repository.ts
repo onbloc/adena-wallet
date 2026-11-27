@@ -1,5 +1,5 @@
 import { Network } from '../../domain/network';
-import { SwapApproveRoute, SwapQuoteSource, SwapRoute, SwapToken, SwapType } from '../../domain/swap';
+import { SwapApproveRoute, SwapKind, SwapQuoteSource, SwapRoute, SwapToken, SwapType } from '../../domain/swap';
 import { Token } from '../../domain/token';
 import { DexApiConfig } from '../../resources';
 
@@ -30,6 +30,8 @@ export interface DrySwapRequest extends SwapRouteRequest {
 export interface SwapMessagesRequest {
   network: Network;
   config: DexApiConfig;
+  // ROUTE trades through the router; WRAP and UNWRAP only use amountIn (1:1) and ignore the route fields.
+  kind: SwapKind;
   caller: string;
   input: Token;
   output: Token;
@@ -50,7 +52,10 @@ export interface SwapMessagesRequest {
 
 // DEX access for one chain family: token list, route candidates, read-only router quotes and swap messages.
 export interface SwapRepository<TMessage = unknown> {
+  // Includes the unregistered tokens of the configured wrapped pairs, which only wrap and unwrap.
   getTokens(network: Network, config: DexApiConfig): Promise<SwapToken[]>;
+  // Raw balances of tokens the GRC20 registry does not know (the wrapped pairs' underlying tokens).
+  getUnregisteredBalances(network: Network, address: string, tokens: Token[]): Promise<Record<string, string>>;
   // Candidates in preference order: the route API first, pool-derived paths as a fallback.
   findRouteCandidates(network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidates>;
   // Executes DrySwapRoute on the router; rejects with the router's message when the route fails.

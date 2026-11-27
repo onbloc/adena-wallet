@@ -8,6 +8,7 @@ import { toErrorMessage } from '../../../core/error-message';
 import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { HapticKind } from '../../../domain/haptics';
+import { Network } from '../../../domain/network';
 import {
   AUTO_SLIPPAGE_PERCENT,
   effectiveSlippage,
@@ -15,9 +16,11 @@ import {
   HIGH_SLIPPAGE_PERCENT,
   isValidDeadline,
   isValidSlippage,
+  isWrapKind,
   MAX_INT64,
   routerFeeOf,
   slippageToBps,
+  SwapKind,
   swapLimits,
   SwapSettings,
   SwapToken,
@@ -41,9 +44,10 @@ import {
   SwapAction,
   swapActionState,
   SwapQuoteStatus,
+  swapVerbOf,
 } from '../../../presenters/swap.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
-import { PreparedSwap, SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../services/swap.service';
+import { PreparedSwap, SWAP_QUOTE_TTL_MS, SwapMaxResult, SwapService } from '../../../services/swap.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
@@ -80,6 +84,10 @@ const storageDepositRows = ({ estimate, network }: PreparedSwap): { label: strin
 };
 
 const reviewWarning = ({ input, output, quote }: PreparedSwap, maxLabel: string, minLabel: string): string | undefined => {
+  if (isWrapKind(quote.kind)) {
+    return undefined;
+  }
+
   const warnings = [
     isHighPriceImpact(quote.priceImpactPercent) ? `High price impact (${formatPriceImpact(quote.priceImpactPercent)}).` : undefined,
     quote.exactType === SwapType.EXACT_OUT && input.isNative ? `${maxLabel} is wrapped for the swap; what it doesn’t use stays in your wallet as wugnot.` : undefined,
@@ -87,6 +95,75 @@ const reviewWarning = ({ input, output, quote }: PreparedSwap, maxLabel: string,
   ].filter(Boolean);
 
   return warnings.length ? warnings.join(' ') : undefined;
+};
+
+// The settings sheet's draft: parsed values, field messages and whether it can be saved.
+interface SettingsDraft {
+  parsedSlippage: number | null;
+  parsedDeadline: number | null;
+  slippageError?: string;
+  slippageWarning?: string;
+  deadlineError?: string;
+  draftSlippage: number | null;
+  canSaveSettings: boolean;
+}
+
+const settingsDraftOf = (settings: SwapSettings, draftAuto: boolean, slippageText: string, deadlineText: string): SettingsDraft => {
+  const parsedSlippage = parseSlippageText(slippageText);
+  const parsedDeadline = parseDeadlineText(deadlineText);
+  const draftSlippage = draftAuto ? null : parsedSlippage;
+  const settingsChanged = draftSlippage !== settings.slippage || parsedDeadline !== settings.deadlineMinutes;
+
+  return {
+    parsedSlippage,
+    parsedDeadline,
+    slippageError: !draftAuto && slippageText.length > 0 && !isValidSlippage(parsedSlippage) ? 'Enter 0.01% to 50% with up to two decimals.' : undefined,
+    slippageWarning: draftAuto ? undefined : slippageWarningOf(parsedSlippage),
+    deadlineError: deadlineText.length > 0 && !isValidDeadline(parsedDeadline) ? 'Enter 1 to 180 minutes.' : undefined,
+    draftSlippage,
+    canSaveSettings: settingsChanged && isValidDeadline(parsedDeadline) && (draftAuto || isValidSlippage(parsedSlippage)),
+  };
+};
+
+// GNOT/wugnot share a router path but wrap 1:1, so only a routed pair on one path is the same token.
+const pairStateOf = (swapService: SwapService, network: Network, input?: SwapToken, output?: SwapToken): { pairKind?: SwapKind | null; unsupportedPairMessage?: string; sameToken: boolean } => {
+  if (!input || !output) {
+    return { sameToken: false };
+  }
+
+  const pairKind = swapService.getSwapKind(network, input, output);
+
+  return {
+    pairKind,
+    unsupportedPairMessage: swapService.unsupportedPairMessage(network, input, output),
+    sameToken: input.id === output.id || (pairKind === SwapKind.ROUTE && input.swapPath === output.swapPath),
+  };
+};
+
+// A 1:1 wrap or unwrap has no price, slippage, router fee or route to show.
+const wrapRow = (kind: SwapKind, paid: SwapToken, received: SwapToken): { label: string; value: string } => ({
+  label: kind === SwapKind.WRAP ? 'Wrap' : 'Unwrap',
+  value: `1 ${paid.symbol} = 1 ${received.symbol}, no fee or slippage`,
+});
+
+const wrapReview = (
+  prepared: PreparedSwap,
+  toView: (token: SwapToken) => SwapTokenView,
+  fiatOf: (raw: string, token?: SwapToken) => string | undefined,
+  fee: SwapReviewView['fee'],
+): SwapReviewView => {
+  const { input: paid, output: received, quote } = prepared;
+  const amountLabel = (token: SwapToken): string => `${formatTokenAmount(quote.amountIn, token.decimals)} ${token.symbol}`;
+  const verb = swapVerbOf(quote.kind);
+
+  return {
+    title: `Review ${verb}`,
+    confirmLabel: `Confirm ${verb}`,
+    pay: { caption: 'You pay', token: toView(paid), amountLabel: amountLabel(paid), fiatLabel: fiatOf(quote.amountIn, paid) },
+    receive: { caption: 'You receive', token: toView(received), amountLabel: amountLabel(received), fiatLabel: fiatOf(quote.amountOut, received) },
+    rows: [wrapRow(quote.kind, paid, received), ...storageDepositRows(prepared), { label: 'Network', value: prepared.network.networkName }],
+    fee,
+  };
 };
 
 // Raw share of the balance, capped at the spendable maximum (the native coin's balance minus fee and deposit).
@@ -182,8 +259,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const hasAmount = amountRaw !== '0';
   const tooLarge = BigInt(amountRaw) > MAX_INT64;
   const minDeposit = swapConfig?.wrappedNative.minDeposit;
-  const sameToken = Boolean(input && output && input.swapPath === output.swapPath);
-  const quoteEnabled = supported && Boolean(input && output) && !sameToken && debouncedRaw !== '0' && debouncedRaw === amountRaw && !tooLarge
+  const { pairKind, unsupportedPairMessage, sameToken } = pairStateOf(swapService, network, input, output);
+  const quoteEnabled = supported && Boolean(input && output) && !sameToken && pairKind !== null && debouncedRaw !== '0' && debouncedRaw === amountRaw && !tooLarge
     && !(exactType === SwapType.EXACT_IN && input?.isNative && minDeposit && compareAmount(amountRaw, minDeposit) < 0);
 
   const quoteKey = queryKeys.swapQuote(network.id, input?.id ?? NO_ID_KEY, output?.id ?? NO_ID_KEY, `${exactType}:${debouncedRaw}`);
@@ -309,6 +386,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     insufficient,
     belowMinimumLabel: belowMinimum && input && minDeposit ? `${toDisplayAmount(minDeposit, input.decimals)} ${input.symbol}` : undefined,
     sameToken,
+    unsupportedPair: pairKind === null,
+    kind: pairKind,
     quoteStatus,
     canSend: pendingBroadcast.canSend,
     preparing: prepare.isPending,
@@ -528,16 +607,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setSettingsVisible(true);
   };
 
-  const parsedSlippage = parseSlippageText(slippageText);
-  const parsedDeadline = parseDeadlineText(deadlineText);
-  const slippageError = !draftAuto && slippageText.length > 0 && !isValidSlippage(parsedSlippage)
-    ? 'Enter 0.01% to 50% with up to two decimals.'
-    : undefined;
-  const slippageWarning = draftAuto ? undefined : slippageWarningOf(parsedSlippage);
-  const deadlineError = deadlineText.length > 0 && !isValidDeadline(parsedDeadline) ? 'Enter 1 to 180 minutes.' : undefined;
-  const draftSlippage = draftAuto ? null : parsedSlippage;
-  const settingsChanged = draftSlippage !== settings.slippage || parsedDeadline !== settings.deadlineMinutes;
-  const canSaveSettings = settingsChanged && isValidDeadline(parsedDeadline) && (draftAuto || isValidSlippage(parsedSlippage));
+  const { parsedSlippage, parsedDeadline, slippageError, slippageWarning, deadlineError, draftSlippage, canSaveSettings } = settingsDraftOf(settings, draftAuto, slippageText, deadlineText);
 
   const saveSettings = (): void => {
     if (!canSaveSettings) {
@@ -563,6 +633,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
           : { label: 'Min. received', value: `${formatTokenAmount(limits.minAmountOut, output.decimals)} ${output.symbol}` },
         routerFeeLabel: `${formatPercent(quote.routerFeeBps / 100)} · ${formatSwapAmount(displayAmount(routerFeeOf(quote.amountOut, quote.routerFeeBps), output.decimals))} ${output.symbol}`,
         routes: buildRouteViews(quote, tokens),
+        wrap: isWrapKind(quote.kind) ? wrapRow(quote.kind, input, output) : undefined,
       }
     : undefined;
 
@@ -572,6 +643,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     }
 
     const { input: paid, output: received, quote: signed } = prepared;
+
+    if (isWrapKind(signed.kind)) {
+      return wrapReview(prepared, toView, fiatOf, feeSelection.selectorProps);
+    }
+
     const exactOut = signed.exactType === SwapType.EXACT_OUT;
     // Signed amounts and limits at full precision; only the estimated output is compact.
     const outRaw = exactOut ? exactOutTarget(signed) : signed.amountOut;
@@ -612,7 +688,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   const error = tokensQuery.isError
     ? 'Couldn’t load the token list. Try again later.'
-    : maxError ?? (prepare.error
+    : unsupportedPairMessage ?? maxError ?? (prepare.error
       ? toErrorMessage(prepare.error)
       : quoteStatus === SwapQuoteStatus.ERROR ? (quoteQuery.isError ? toErrorMessage(quoteQuery.error) : 'The quote expired. Fetch a new one.') : undefined);
   const approximateNotice = maxApproximate && input && swapConfig

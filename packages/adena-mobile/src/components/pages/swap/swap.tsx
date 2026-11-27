@@ -42,9 +42,14 @@ export interface SwapDetailsView {
   limit: { label: string; value: string };
   routerFeeLabel: string;
   routes: SwapRouteView[];
+  // A 1:1 wrap or unwrap: shown instead of the price, slippage, fee and route rows.
+  wrap?: { label: string; value: string };
 }
 
 export interface SwapReviewView {
+  // "Review swap" / "Confirm swap" unless a wrap or unwrap names itself.
+  title?: string;
+  confirmLabel?: string;
   pay: { caption: string; token: SwapTokenView; amountLabel: string; fiatLabel?: string };
   receive: { caption: string; token: SwapTokenView; amountLabel: string; fiatLabel?: string };
   rows: { label: string; value: string; multiline?: boolean; emphasis?: boolean }[];
@@ -273,12 +278,18 @@ const Details = ({ details, expanded, onToggle }: { details: SwapDetailsView; ex
       </Pressable>
       {expanded && (
         <View style={styles.details}>
-          <KeyValueRow label='Price impact' value={details.priceImpactLabel} emphasis={details.priceImpactHigh} />
-          <KeyValueRow label='Max. slippage' value={details.slippageLabel} />
-          <KeyValueRow label={details.limit.label} value={details.limit.value} />
-          <KeyValueRow label='Router fee' value={details.routerFeeLabel} />
-          <Text variant='meta' color='secondary'>Route</Text>
-          <RouteList routes={details.routes} />
+          {details.wrap
+            ? <KeyValueRow label={details.wrap.label} value={details.wrap.value} />
+            : (
+                <>
+                  <KeyValueRow label='Price impact' value={details.priceImpactLabel} emphasis={details.priceImpactHigh} />
+                  <KeyValueRow label='Max. slippage' value={details.slippageLabel} />
+                  <KeyValueRow label={details.limit.label} value={details.limit.value} />
+                  <KeyValueRow label='Router fee' value={details.routerFeeLabel} />
+                  <Text variant='meta' color='secondary'>Route</Text>
+                  <RouteList routes={details.routes} />
+                </>
+              )}
         </View>
       )}
     </View>
@@ -314,7 +325,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
       footer={(
         <Button
           label={props.action.label}
-          loadingLabel={props.action.label === 'Review swap' ? 'Preparing…' : props.action.label}
+          loadingLabel={props.action.label.startsWith('Review ') ? 'Preparing…' : props.action.label}
           disabled={props.action.disabled}
           loading={props.action.loading}
           onPress={props.onAction}
@@ -355,11 +366,11 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
       {props.review && (
         <ReviewSheet
           visible
-          title='Review swap'
+          title={props.review.title ?? 'Review swap'}
           rows={props.review.rows}
           fee={props.review.fee}
           error={props.reviewError}
-          confirmLabel='Confirm swap'
+          confirmLabel={props.review.confirmLabel ?? 'Confirm swap'}
           confirming={props.confirming}
           onConfirm={props.onConfirm}
           onClose={props.onCloseReview}

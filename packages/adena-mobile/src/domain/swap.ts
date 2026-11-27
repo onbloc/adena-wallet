@@ -55,12 +55,27 @@ export type SwapType = (typeof SwapType)[keyof typeof SwapType];
 export const SwapQuoteSource = {
   ROUTER_API: 'router-api',
   POOLS: 'pools',
+  // 1:1 wrap or unwrap, no router involved.
+  WRAPPER: 'wrapper',
 } as const;
 
 export type SwapQuoteSource = (typeof SwapQuoteSource)[keyof typeof SwapQuoteSource];
 
+// How a pair is exchanged: through the router, or 1:1 by the wrapper realm (GNOT <-> wugnot, BUBBLE <-> wrapped BUBBLE).
+export const SwapKind = {
+  ROUTE: 'route',
+  WRAP: 'wrap',
+  UNWRAP: 'unwrap',
+} as const;
+
+export type SwapKind = (typeof SwapKind)[keyof typeof SwapKind];
+
+export const isWrapKind = (kind: SwapKind): boolean => kind === SwapKind.WRAP || kind === SwapKind.UNWRAP;
+
 // Amounts are raw integers from the router's own dry run; `amountOut` is net of the router fee.
+// A wrap or unwrap quote is 1:1 with no routes, router fee or price impact.
 export interface SwapQuote {
+  kind: SwapKind;
   exactType: SwapType;
   // The typed amount of the exact side; EXACT_OUT's dry-run output may differ by rounding.
   requestedAmount: string;
@@ -278,8 +293,10 @@ export interface SwapLimits {
 // The output EXACT_OUT signs and dry-runs: the request, never the rounded dry-run output, so rounding is not applied twice.
 export const exactOutTarget = (quote: Pick<SwapQuote, 'requestedAmount'>): string => quote.requestedAmount;
 
-// Slippage applies to the estimated side only; the exact side is taken as requested.
-export const swapLimits = (quote: Pick<SwapQuote, 'exactType' | 'requestedAmount' | 'amountIn' | 'amountOut' | 'routes'>, slippageBps: number): SwapLimits =>
-  quote.exactType === SwapType.EXACT_OUT
-    ? { maxAmountIn: maxAmountIn(quote.amountIn, slippageBps), minAmountOut: exactOutMinimum(exactOutTarget(quote), quote.routes) }
-    : { maxAmountIn: quote.amountIn, minAmountOut: minAmountOut(quote.amountOut, slippageBps) };
+// Slippage applies to the estimated side only; the exact side is taken as requested. A wrap has no price to slip.
+export const swapLimits = (quote: Pick<SwapQuote, 'kind' | 'exactType' | 'requestedAmount' | 'amountIn' | 'amountOut' | 'routes'>, slippageBps: number): SwapLimits =>
+  isWrapKind(quote.kind)
+    ? { maxAmountIn: quote.amountIn, minAmountOut: quote.amountOut }
+    : quote.exactType === SwapType.EXACT_OUT
+      ? { maxAmountIn: maxAmountIn(quote.amountIn, slippageBps), minAmountOut: exactOutMinimum(exactOutTarget(quote), quote.routes) }
+      : { maxAmountIn: quote.amountIn, minAmountOut: minAmountOut(quote.amountOut, slippageBps) };

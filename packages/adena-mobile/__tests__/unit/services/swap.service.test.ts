@@ -209,10 +209,54 @@ describe('SwapService', () => {
 
   it('rejects the same token on both sides and invalid amounts', async () => {
     const { service, network, gnot, tokens } = await setup();
+
+    await expectCode(service.getQuote({ network, input: gnot, output: gnot, exactType: 'EXACT_IN', amount: '1000' }), AppErrorCode.SWAP_INVALID_TOKEN);
+    await expectCode(service.getQuote({ network, input: gnot, output: tokens[2], exactType: 'EXACT_IN', amount: '0' }), AppErrorCode.INVALID_AMOUNT);
+  });
+
+  it('wraps GNOT into wugnot with a single Deposit, 1:1 and without the router', async () => {
+    const { service, network, account, gnot, tokens, env, routeBodies, dryExpressions } = await setup();
     const wugnot = tokens.find(token => token.id === WUGNOT)!;
 
-    await expectCode(service.getQuote({ network, input: gnot, output: wugnot, exactType: 'EXACT_IN', amount: '1000' }), AppErrorCode.SWAP_INVALID_TOKEN);
-    await expectCode(service.getQuote({ network, input: gnot, output: tokens[2], exactType: 'EXACT_IN', amount: '0' }), AppErrorCode.INVALID_AMOUNT);
+    expect(service.getSwapKind(network, gnot, wugnot)).toBe('wrap');
+    const quote = await service.getQuote({ network, input: gnot, output: wugnot, exactType: 'EXACT_OUT', amount: '2500000' });
+
+    expect(quote).toMatchObject({ kind: 'wrap', amountIn: '2500000', amountOut: '2500000', routes: [], routerFeeBps: 0, source: 'wrapper' });
+    expect(routeBodies).toHaveLength(0);
+    expect(dryExpressions).toHaveLength(0);
+
+    const prepared = await service.prepare({ account, network, input: gnot, output: wugnot, quote, settings: { slippage: 5, deadlineMinutes: 20 } });
+
+    // No slippage on a 1:1 wrap.
+    expect([prepared.maxAmountIn, prepared.minAmountOut]).toEqual(['2500000', '2500000']);
+    await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+    const calls = Tx.decode(fromBase64(env.gno.state.broadcasts[0])).messages.map(message => MsgCall.decode(message.value));
+
+    expect(calls.map(call => [call.pkg_path, call.func, call.send, call.args])).toEqual([['gno.land/r/gnoland/wugnot', 'Deposit', '2500000ugnot', []]]);
+    expect(dryExpressions).toHaveLength(0);
+  });
+
+  it('unwraps wugnot into GNOT with a single Withdraw', async () => {
+    const { service, network, account, gnot, tokens } = await setup();
+    const wugnot = tokens.find(token => token.id === WUGNOT)!;
+    const quote = await service.getQuote({ network, input: wugnot, output: gnot, exactType: 'EXACT_IN', amount: '700' });
+
+    expect(quote.kind).toBe('unwrap');
+    const prepared = await service.prepare({ account, network, input: wugnot, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+    expect(prepared.approveRoute).toBeNull();
+    expect(prepared.draft.messages).toEqual([{
+      type: '/vm.m_call',
+      value: { caller: expect.any(String), send: '', max_deposit: '', pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Withdraw', args: ['700'] },
+    }]);
+  });
+
+  it('refuses a GNOT wrap below the wugnot deposit minimum', async () => {
+    const { service, network, account, gnot, tokens } = await setup();
+    const wugnot = tokens.find(token => token.id === WUGNOT)!;
+    const quote = await service.getQuote({ network, input: gnot, output: wugnot, exactType: 'EXACT_IN', amount: '999' });
+
+    await expectCode(service.prepare({ account, network, input: gnot, output: wugnot, quote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.INVALID_AMOUNT);
   });
 
   it('prepares wrap, approve and swap with a locally computed minimum and deadline, then broadcasts after a fresh dry run', async () => {

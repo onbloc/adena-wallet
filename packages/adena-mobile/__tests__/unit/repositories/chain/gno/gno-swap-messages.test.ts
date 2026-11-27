@@ -1,6 +1,7 @@
 import { GnoMessageType } from '../../../../../src/repositories/chain/gno/gno-messages';
-import { buildSwapMessages, SwapMessagesInput } from '../../../../../src/repositories/chain/gno/gno-swap-messages';
+import { buildSwapMessages, buildWrapMessages, SwapMessagesInput } from '../../../../../src/repositories/chain/gno/gno-swap-messages';
 import { DEX_API_CONFIG, getGrc20RegistryConfig } from '../../../../../src/resources';
+import { derivePackageAddress } from '../../../../../src/utils/address';
 
 const CALLER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const ROUTER_ADDRESS = 'g1vc883gshu5z7ytk5cdynhc8c2dh67pdp4cszkp';
@@ -120,5 +121,38 @@ describe('buildSwapMessages', () => {
     expect(() => buildSwapMessages(base({ output: { native: false, swapPath: WUGNOT } }))).toThrow('token');
     expect(() => buildSwapMessages(base({ quoteArr: '50;50' }))).toThrow('route');
     expect(() => buildSwapMessages(base({ deadline: 1.5 }))).toThrow('route');
+  });
+});
+
+// Signatures on gnoland-1: bubble.Approve(cur, spender, amount), wbubble.Wrap(cur, amount), wbubble.Unwrap(cur, amount).
+describe('buildWrapMessages', () => {
+  const config = DEX_API_CONFIG['gnoland-1'].swap!;
+  const BUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE';
+  const WBUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE';
+  const WBUBBLE_PKG = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble';
+  const plain = (swapPath: string) => ({ native: false, swapPath });
+  const gnot = { native: true, swapPath: WUGNOT };
+
+  it('wraps and unwraps GNOT with Deposit and Withdraw', () => {
+    expect(buildWrapMessages({ caller: CALLER, config, kind: 'wrap', input: gnot, output: plain(WUGNOT), amount: '1000' }))
+      .toEqual([call('gno.land/r/gnoland/wugnot', 'Deposit', null, '1000ugnot')]);
+    expect(buildWrapMessages({ caller: CALLER, config, kind: 'unwrap', input: plain(WUGNOT), output: gnot, amount: '1' }))
+      .toEqual([call('gno.land/r/gnoland/wugnot', 'Withdraw', ['1'])]);
+    expect(() => buildWrapMessages({ caller: CALLER, config, kind: 'wrap', input: gnot, output: plain(WUGNOT), amount: '999' })).toThrow('minimum');
+  });
+
+  it('approves the wrapper realm on BUBBLE before Wrap, and unwraps with Unwrap alone', () => {
+    expect(buildWrapMessages({ caller: CALLER, config, kind: 'wrap', input: plain(BUBBLE), output: plain(WBUBBLE), amount: '5000000' })).toEqual([
+      call('gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble', 'Approve', [derivePackageAddress(WBUBBLE_PKG), '5000000']),
+      call(WBUBBLE_PKG, 'Wrap', ['5000000']),
+    ]);
+    expect(buildWrapMessages({ caller: CALLER, config, kind: 'unwrap', input: plain(WBUBBLE), output: plain(BUBBLE), amount: '5000000' }))
+      .toEqual([call(WBUBBLE_PKG, 'Unwrap', ['5000000'])]);
+  });
+
+  it('refuses pairs that are not a configured wrapper', () => {
+    expect(() => buildWrapMessages({ caller: CALLER, config, kind: 'wrap', input: plain(BUBBLE), output: plain(GNS), amount: '1' })).toThrow('token');
+    expect(() => buildWrapMessages({ caller: CALLER, config, kind: 'unwrap', input: plain(GNS), output: gnot, amount: '1' })).toThrow('token');
+    expect(() => buildWrapMessages({ caller: CALLER, config, kind: 'wrap', input: plain(BUBBLE), output: plain(WBUBBLE), amount: '0' })).toThrow('amount');
   });
 });
