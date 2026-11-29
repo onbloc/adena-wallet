@@ -8,6 +8,7 @@ import AccountAddedCompleteScreen from '@pages/web/account-added-complete-screen
 import AccountImportScreen from '@pages/web/account-import-screen';
 import AdvancedOptionScreen from '@pages/web/advanced-option-screen';
 import AdvancedSetupScreen from '@pages/web/advanced-setup-screen';
+import AgentSetupScreen from '@pages/web/agent-setup-screen';
 import { ConnectLedgerScreen, ConnectLedgerSelectAccount } from '@pages/web/connect-ledger';
 import CreatePasswordScreen from '@pages/web/create-password-screen';
 import EmailLoginScreen from '@pages/web/email-login-screen';
@@ -23,7 +24,7 @@ import WalletCreateScreen from '@pages/web/wallet-create-screen';
 import WalletExportScreen from '@pages/web/wallet-export-screen';
 import WalletImportScreen from '@pages/web/wallet-import-screen';
 import XLoginScreen from '@pages/web/x-login-screen';
-import { RoutePath } from '@types';
+import { AGENT_SETUP_PATH, RoutePath } from '@types';
 import type { JSX } from 'react';
 import { useEffect } from 'react';
 import { Route, Routes } from 'react-router';
@@ -34,14 +35,16 @@ export const WebRouter = (): JSX.Element => {
   const pathname = window?.location?.pathname || '';
   const isRegister = pathname.startsWith('/register.html');
   const isExport = pathname.startsWith('/security.html');
+  // The setup page unlocks Adena itself instead of closing while locked.
+  const isAgentSetup = pathname.startsWith(`/${AGENT_SETUP_PATH}`);
   const { navigate } = useAppNavigate();
   const { existWallet, lockedWallet } = useWallet();
 
   useEffect(() => {
-    if (existWallet && lockedWallet) {
+    if (existWallet && lockedWallet && !isAgentSetup) {
       closeCurrentSurface();
     }
-  }, [existWallet, lockedWallet]);
+  }, [existWallet, lockedWallet, isAgentSetup]);
 
   useEffect(() => {
     const initialRoute = isRegister ? getRegisterInitialRoute(window.location.search) : null;
@@ -92,6 +95,17 @@ export const WebRouter = (): JSX.Element => {
           />
           <Route path={RoutePath.WebQuestionnaire} element={<QuestionnaireScreen />} />
           <Route path='*' element={<NotFoundScreen />} />
+        </Routes>
+      </>
+    );
+  }
+
+  if (isAgentSetup) {
+    return (
+      <>
+        <Header />
+        <Routes>
+          <Route path='*' element={<AgentSetupScreen />} />
         </Routes>
       </>
     );

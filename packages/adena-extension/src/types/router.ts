@@ -15,6 +15,7 @@ import { CosmosDocument, Document } from 'adena-module';
 
 export const REGISTER_PATH = 'register.html' as const;
 export const SECURITY_PATH = 'security.html' as const;
+export const AGENT_SETUP_PATH = 'agent-setup.html' as const;
 
 export enum RoutePath {
   Home = '/',

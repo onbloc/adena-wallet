@@ -1,19 +1,24 @@
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
+import { hasNativeMessagingPermission, readAgentHostSwitch } from '@common/utils/agent-connection';
+import { AGENT_SETUP_PATH } from '@types';
 
 import { cancelAllAgentApprovals, handleAgentHostMessage } from './agent-host-handler';
 import {
   AGENT_HOST_BUSY_EVENT,
   AGENT_HOST_ENABLED_STORAGE_KEY,
   AGENT_HOST_NAME,
+  AGENT_HOST_RECONNECT_MESSAGE,
   AGENT_HOST_RELOAD_REQUIRED,
   AGENT_HOST_STATUS_STORAGE_KEY,
+  AGENT_SETUP_RESUME_STORAGE_KEY,
   AgentHostStatus,
 } from './agent-host-protocol';
 import { dropConnectionGrants } from './agent-host-settings';
 
-const NATIVE_MESSAGING_PERMISSION: chrome.permissions.Permissions = {
-  permissions: ['nativeMessaging'],
-};
+// How long after a restart request the setup page is reopened.
+const SETUP_RESUME_WINDOW_MS = 60_000;
+// A missing or refused host disconnects at once; report connected only after.
+const CONNECTED_STATUS_DELAY_MS = 1_000;
 
 let port: chrome.runtime.Port | null = null;
 
@@ -33,18 +38,6 @@ const writeStatus = async (status: Omit<AgentHostStatus, 'updatedAt'>): Promise<
   await chrome.storage.session
     .set({ [AGENT_HOST_STATUS_STORAGE_KEY]: { ...status, updatedAt: Date.now() } })
     .catch(() => undefined);
-};
-
-export const isAgentHostEnabled = async (): Promise<boolean> => {
-  const stored = await chrome.storage.local.get(AGENT_HOST_ENABLED_STORAGE_KEY);
-  return stored?.[AGENT_HOST_ENABLED_STORAGE_KEY] === true;
-};
-
-export const hasNativeMessagingPermission = async (): Promise<boolean> => {
-  if (!chrome.permissions?.contains) {
-    return false;
-  }
-  return chrome.permissions.contains(NATIVE_MESSAGING_PERMISSION).catch(() => false);
 };
 
 const disconnect = (): void => {
@@ -109,12 +102,16 @@ const connect = (inMemoryProvider: MemoryProvider): void => {
     writeStatus(busy ?? { connected: false, error: reason });
   });
 
-  writeStatus({ connected: true });
+  setTimeout(() => {
+    if (port === connected && !busy) {
+      writeStatus({ connected: true });
+    }
+  }, CONNECTED_STATUS_DELAY_MS);
 };
 
 export const syncAgentHostConnection = async (inMemoryProvider: MemoryProvider): Promise<void> => {
   const [enabled, permitted] = await Promise.all([
-    isAgentHostEnabled().catch(() => false),
+    readAgentHostSwitch().catch(() => false),
     hasNativeMessagingPermission(),
   ]);
 
@@ -126,6 +123,32 @@ export const syncAgentHostConnection = async (inMemoryProvider: MemoryProvider):
   disconnect();
   await writeStatus({ connected: false });
 };
+
+export const shouldResumeAgentSetup = (requestedAt: unknown, now: number): boolean =>
+  typeof requestedAt === 'number' && now >= requestedAt && now - requestedAt <= SETUP_RESUME_WINDOW_MS;
+
+// Restarting closes every extension page; reopen the setup page it came from.
+const resumeAgentSetup = async (): Promise<void> => {
+  const stored = await chrome.storage.local.get(AGENT_SETUP_RESUME_STORAGE_KEY);
+  const requestedAt = stored?.[AGENT_SETUP_RESUME_STORAGE_KEY];
+  if (requestedAt === undefined) {
+    return;
+  }
+  await chrome.storage.local.remove(AGENT_SETUP_RESUME_STORAGE_KEY);
+  if (shouldResumeAgentSetup(requestedAt, Date.now())) {
+    await chrome.tabs.create({ url: chrome.runtime.getURL(AGENT_SETUP_PATH) });
+  }
+};
+
+// Only Adena's own pages may ask; content scripts share the extension id.
+export const isAgentHostReconnectRequest = (
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+): boolean =>
+  (message as { type?: unknown } | null)?.type === AGENT_HOST_RECONNECT_MESSAGE
+  && sender.id === chrome.runtime.id
+  && typeof sender.url === 'string'
+  && sender.url.startsWith(chrome.runtime.getURL(''));
 
 export const initAgentHostBridge = (inMemoryProvider: MemoryProvider): void => {
   chrome.storage.onChanged.addListener((changes, areaName) => {
@@ -144,4 +167,5 @@ export const initAgentHostBridge = (inMemoryProvider: MemoryProvider): void => {
   });
 
   syncAgentHostConnection(inMemoryProvider);
+  resumeAgentSetup().catch(error => console.warn('could not reopen the agent setup page', error));
 };

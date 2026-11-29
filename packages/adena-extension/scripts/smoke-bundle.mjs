@@ -57,7 +57,7 @@ const scriptsOf = html =>
 const entries = [
   ['background', manifest.background.service_worker ?? manifest.background.scripts[0]],
   ...manifest.content_scripts.flatMap(({ js }) => js.map(file => ['content script', file])),
-  ...['popup.html', 'register.html', 'security.html'].flatMap(html => scriptsOf(html).map(file => [html, file])),
+  ...['popup.html', 'register.html', 'security.html', 'agent-setup.html'].flatMap(html => scriptsOf(html).map(file => [html, file])),
 ];
 
 const failures = [];
