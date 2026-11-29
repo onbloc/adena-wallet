@@ -18,8 +18,9 @@ without popups.
      or have the user run `npx -y @adena-wallet/mcp setup`.
    - `host_untrusted`: another program serves the agent socket; ask the user
      to stop it and run `npx -y @adena-wallet/mcp install-host`.
-   - `adena_unreachable`: ask the user to open the browser, unlock Adena and
-     turn on *Settings → Security & Privacy → AI Agent Connection*.
+   - `adena_unreachable`: ask the user to open the browser and turn on
+     *Settings → Security & Privacy → AI Agent Connection*; Adena opens a
+     setup page that walks them through the rest.
    - `locked`: ask the user to unlock Adena.
    - `not_connected`: call `connect_wallet`. The user approves the connection
      in Adena.

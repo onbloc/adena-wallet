@@ -26,9 +26,9 @@ var setupSteps = map[string]string{
 		"automatically, or have the user run: npx -y @adena-wallet/mcp install-host",
 	stateHostUntrusted: "The agent socket is served by a program other than the installed Adena agent " +
 		"host. Ask the user to stop it and reinstall the host: npx -y @adena-wallet/mcp install-host",
-	stateAdenaUnreachable: "Adena is not reachable. Ask the user to open the browser with Adena, unlock it, " +
-		"and turn on Settings > Security & Privacy > AI Agent Connection (reloading Adena if it asks). " +
-		"Adena must be installed from the browser's extension store first.",
+	stateAdenaUnreachable: "Adena is not reachable. Ask the user to open the browser with Adena and turn on " +
+		"Settings > Security & Privacy > AI Agent Connection; Adena then opens a setup page that walks them " +
+		"through the rest. Adena must be installed from the browser's extension store first.",
 	stateNoWallet:     "Adena has no wallet yet. Ask the user to create or import one in Adena.",
 	stateLocked:       "Adena is locked. Ask the user to unlock it.",
 	stateNotConnected: "This agent is not connected to Adena yet. Call connect_wallet; the user approves it in Adena.",

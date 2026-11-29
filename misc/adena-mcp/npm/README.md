@@ -18,7 +18,8 @@ stays in locked memory and is never shown to the agent.
    CLI, Claude Desktop, Windsurf, OpenCode). `--clients claude,cursor` picks
    clients, `--no-clients` skips them, `--dry-run` only shows the changes.
 
-2. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
+2. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**;
+   Adena opens a setup page that walks you through the rest.
 
 3. Restart the AI client and ask it to connect your Adena wallet; approve the
    connection in Adena.

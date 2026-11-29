@@ -260,7 +260,7 @@ func runInstall(args []string) error {
 		return err
 	}
 
-	fmt.Println("enable Settings > Security & Privacy > AI Agent Connection in Adena to connect")
+	fmt.Println("enable Settings > Security & Privacy > AI Agent Connection in Adena and follow its setup page to connect")
 
 	return nil
 }

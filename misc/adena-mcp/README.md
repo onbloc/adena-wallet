@@ -46,9 +46,11 @@ that is not plain JSON is left alone, and an existing `adena` entry is kept
 unless `--force`). `--clients claude,cursor` picks clients, `--no-clients`
 only installs the host, `--dry-run` shows what would change. Then:
 
-1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**
-   (reload Adena if the screen asks: a running service worker does not gain
-   `connectNative`).
+1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
+   Adena opens a setup page in a tab that asks for the browser permission,
+   restarts Adena when the browser needs it (a running service worker does not
+   gain `connectNative`) and reopens itself, waits for the host, then lets you
+   unlock Adena and set the agent policy.
 2. Restart the AI client and ask it to connect the Adena wallet. Approve the
    connection in Adena.
 
