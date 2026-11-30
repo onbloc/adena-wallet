@@ -66,7 +66,8 @@ export interface WalletHomePageProps {
   onReceive: () => void;
   // Shown until a new wallet's recovery phrase was viewed or its cloud backup confirmed.
   onBackUpPhrase?: () => void;
-  onManageNfts: () => void;
+  // Hidden when the account holds no NFTs; collections the user hid still count.
+  onManageNfts?: () => void;
 }
 
 const NftGrid = ({ collections, imageRetryKey, onOpen }: { collections: NftCardView[]; imageRetryKey?: number; onOpen: (key: string) => void }): ReactElement => {
@@ -197,7 +198,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                     </>
                   )
         )}
-        {props.tab === 'nfts' && props.nftSupported && (
+        {props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
           <Button label='Manage NFTs' tone='tertiary' size='compact' onPress={props.onManageNfts} />
         )}
       </ScrollView>

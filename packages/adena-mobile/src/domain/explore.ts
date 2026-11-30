@@ -34,6 +34,16 @@ export interface ExploreCollection {
   transfers24h: number;
 }
 
+// An item of a collection the wallet may not hold; the owner comes from the API.
+export interface ExploreNftItem {
+  collectionId: string;
+  packagePath: string;
+  nftId: string;
+  name: string;
+  symbol: string;
+  ownerAddress: string;
+}
+
 export interface ExploreNftHighlights {
   justMinted: ExploreMint[];
   rising: ExploreCollection[];

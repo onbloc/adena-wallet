@@ -1,6 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useMemo, useState } from 'react';
-import { Linking } from 'react-native';
 
 import { ExploreSection, ExploreTab, SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
@@ -15,10 +14,9 @@ import { formatDeltaPct, formatRelativeTime, formatRisingActivity, formatTransfe
 import { useExploreNftsQuery, useExploreTokensQuery } from '../../../queries/explore.queries';
 import { useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
+import { toExploreCollection } from '../../../services/explore.service';
 import { NftService } from '../../../services/nft.service';
-import { useToastStore } from '../../../stores/toast.store';
 import { isValidAddress } from '../../../utils/address';
-import { tokenExplorerUrl } from '../../../utils/explorer';
 
 const SEARCH_DEBOUNCE_MS = 200;
 // Shorter fragments match too many saved addresses to be useful.
@@ -45,7 +43,6 @@ const toSection = <T, V>(query: { isPending: boolean; fetchStatus: string; error
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
   const { accountService, addressBookService, nftService, exploreService } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
-  const showToast = useToastStore(state => state.show);
   const [query, setQuery] = useState('');
   const [exploreTab, setExploreTab] = useState<ExploreTab>('tokens');
   const needle = useDebouncedValue(query.trim().toLowerCase(), SEARCH_DEBOUNCE_MS);
@@ -164,19 +161,10 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
   const findDestination = (results: SearchResult<{ key: string }>[], key: string): Destination | undefined =>
     results.find(result => result.view.key === key)?.destination;
 
-  const openToken = (tokenId: string, inWallet: boolean): void => {
-    if (inWallet) {
-      navigation.navigate('TokenDetails', { tokenId });
-    }
-    else {
-      navigation.navigate('AddToken', { query: tokenId });
-    }
-  };
-
   const open = (destination: Destination): void => {
     switch (destination.kind) {
       case 'token':
-        return openToken(destination.token.id, destination.inWallet);
+        return navigation.navigate('TokenDetails', { tokenId: destination.token.id });
       case 'account':
         return navigation.navigate('AccountProfile', { address: destination.address });
     }
@@ -206,17 +194,29 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     }
   };
 
-  const handleOpenExploreToken = (tokenId: string): void => openToken(tokenId, ownTokenIds.has(tokenId));
+  // Token details resolve tokens the wallet does not list on their own.
+  const handleOpenExploreToken = (tokenId: string): void => navigation.navigate('TokenDetails', { tokenId });
 
-  // Collections the wallet does not hold have no in-app page, so they open on the explorer.
+  // A mint opens its NFT; a rising collection opens with every item, as the wallet may hold none.
   const handleOpenExploreCollection = (key: string): void => {
-    const collectionId = key.startsWith('mint:')
-      ? justMinted.find(mint => key === `mint:${mint.collectionId}:${mint.nftId}`)?.collectionId
-      : key;
-    const url = collectionId ? tokenExplorerUrl(network, collectionId) : null;
+    const mint = justMinted.find(item => key === `mint:${item.collectionId}:${item.nftId}`);
 
-    if (url) {
-      Linking.openURL(url).catch(() => showToast('Couldn’t open the link', 'error'));
+    if (mint) {
+      const collection = toExploreCollection(mint.collectionId, mint.packagePath, mint.collectionName);
+
+      navigation.navigate('NftDetail', {
+        collection,
+        item: { collectionId: mint.collectionId, packagePath: mint.packagePath, nftId: mint.nftId, name: mint.collectionName, symbol: collection.symbol },
+        viewOnly: true,
+      });
+
+      return;
+    }
+
+    const rising = exploreNfts.data?.rising.find(item => item.collectionId === key);
+
+    if (rising) {
+      navigation.navigate('NftCollection', { collection: toExploreCollection(rising.collectionId, rising.packagePath, rising.name), allItems: true });
     }
   };
 

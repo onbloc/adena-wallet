@@ -1,5 +1,5 @@
 import { ActivityFilterKind } from '../../domain/activity';
-import { HttpClient } from './http-client';
+import { HttpClient, HttpStatusError } from './http-client';
 
 // Response contracts of the onbloc REST API (`network.apiUrl`).
 
@@ -98,6 +98,22 @@ export interface ListedToken {
   holders: number;
 }
 
+export interface TokenMeta {
+  tokenId: string;
+  path: string;
+  name: string;
+  symbol: string;
+  decimals: number;
+  logoUrl: string | null;
+}
+
+export interface CollectionItem {
+  tokenId: string;
+  packagePath: string;
+  nftId: string;
+  ownerAddress: string;
+}
+
 export type HistoryScope
   = | { kind: typeof ActivityFilterKind.ALL }
     | { kind: typeof ActivityFilterKind.NATIVE }
@@ -174,6 +190,30 @@ export class OnblocApiClient {
     const data = await this.get<{ items?: ListedToken[] }>(apiUrl, `/v1/tokens?sort=createdAt&order=desc&limit=${limit}`);
 
     return data?.items ?? [];
+  }
+
+  // null when the API does not know the token.
+  async getToken(apiUrl: string, tokenKey: string): Promise<TokenMeta | null> {
+    try {
+      return (await this.get<TokenMeta | null>(apiUrl, `/v1/tokens/${encodeURIComponent(tokenKey)}`)) ?? null;
+    }
+    catch (error) {
+      if (error instanceof HttpStatusError && error.status === 404) {
+        return null;
+      }
+
+      throw error;
+    }
+  }
+
+  // Every item of a collection, newest first; `page` starts at 1.
+  async getAllCollectionItems(apiUrl: string, collectionId: string, page: number, limit = 50): Promise<{ items: CollectionItem[]; hasNext: boolean }> {
+    const data = await this.get<{ items?: CollectionItem[]; page?: ApiPage }>(
+      apiUrl,
+      `/v1/nft-collections/${encodeURIComponent(collectionId)}/items?limit=${limit}&page=${page}`,
+    );
+
+    return { items: data?.items ?? [], hasNext: data?.page?.hasNext ?? false };
   }
 
   async getPrices(apiUrl: string): Promise<AssetPriceItem[]> {

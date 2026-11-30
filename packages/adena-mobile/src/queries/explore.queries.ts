@@ -2,7 +2,7 @@ import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQu
 
 import { useContainer } from '../di/container-provider';
 import { Activity, ActivityFilterKind } from '../domain/activity';
-import { ExploreNftHighlights, ExploreTokenHighlights } from '../domain/explore';
+import { ExploreNftHighlights, ExploreNftItem, ExploreTokenHighlights } from '../domain/explore';
 import { Network } from '../domain/network';
 import { NftCollection, NftItem, Page } from '../domain/nft';
 import { Token } from '../domain/token';
@@ -29,6 +29,31 @@ export const useExploreNftsQuery = (network: Network, enabled = true): UseQueryR
     queryFn: () => exploreService.getNftHighlights(network),
     enabled: enabled && exploreService.isSupported(network),
     staleTime: EXPLORE_STALE_MS,
+  });
+};
+
+// Metadata of a token the wallet does not list.
+export const useExploreTokenQuery = (network: Network, tokenId: string, enabled: boolean): UseQueryResult<Token | null, Error> => {
+  const { exploreService } = useContainer();
+
+  return useQuery({
+    queryKey: queryKeys.exploreToken(network.id, tokenId),
+    queryFn: () => exploreService.getToken(network, tokenId),
+    enabled: enabled && exploreService.isSupported(network),
+    staleTime: Infinity,
+  });
+};
+
+// Every item of a collection, with its owner; for collections opened from Search.
+export const useCollectionItemsQuery = (network: Network, collection: NftCollection, enabled: boolean): UseInfiniteQueryResult<InfiniteData<Page<ExploreNftItem>, unknown>, Error> => {
+  const { exploreService } = useContainer();
+
+  return useInfiniteQuery({
+    queryKey: queryKeys.collectionItems(network.id, collection.id),
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => exploreService.getCollectionItems(network, collection, pageParam),
+    getNextPageParam: page => (page.hasNext ? page.cursor : undefined),
+    enabled: enabled && exploreService.isSupported(network),
   });
 };
 

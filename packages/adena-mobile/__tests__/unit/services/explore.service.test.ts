@@ -1,5 +1,5 @@
 import { OnblocApiClient } from '../../../src/infrastructure/http/onbloc-api.client';
-import { EXPLORE_ROW_LIMIT, ExploreService } from '../../../src/services/explore.service';
+import { EXPLORE_ROW_LIMIT, ExploreService, toExploreCollection } from '../../../src/services/explore.service';
 import { FakeHttpClient } from '../../helpers/fake-http';
 import { COSMOS_NETWORK, GNO_NETWORK } from '../../helpers/service-fakes';
 
@@ -43,5 +43,32 @@ describe('ExploreService', () => {
       justMinted: [{ collectionId: 'gno.land/r/gnoswap/gnft.GNFT.0000000', packagePath: 'gno.land/r/gnoswap/gnft', collectionName: 'GNOSWAP NFT', nftId: '1549', mintedAt: '2026-11-29T08:58:52Z' }],
       rising: [],
     });
+  });
+
+  it('reads token metadata from the API and treats an unknown token as missing', async () => {
+    const key = 'gno.land/r/demo/foo.FOO';
+
+    http.on(`${API}/v1/tokens/${encodeURIComponent(key)}`, {
+      data: { data: { tokenId: `${key}.0000000`, path: 'gno.land/r/demo/foo', name: 'Foo', symbol: 'FOO', decimals: 4, logoUrl: null } },
+    });
+
+    await expect(service.getToken(GNO_NETWORK, key)).resolves.toMatchObject({ id: key, pkgPath: 'gno.land/r/demo/foo', decimals: 4, isNative: false, networkId: GNO_NETWORK.id });
+    await expect(service.getToken(GNO_NETWORK, 'gno.land/r/demo/none.NONE')).resolves.toBeNull();
+  });
+
+  it('pages through every item of a collection with its owner', async () => {
+    const collection = toExploreCollection('gno.land/r/gnoswap/gnft.GNFT.0000000', 'gno.land/r/gnoswap/gnft', 'GNOSWAP NFT');
+    const base = `${API}/v1/nft-collections/${encodeURIComponent(collection.id)}/items?limit=50`;
+
+    http.on(`${base}&page=1`, { data: { items: [{ tokenId: collection.id, packagePath: collection.packagePath, nftId: '2', ownerAddress: 'g1a' }], page: { hasNext: true } } });
+    http.on(`${base}&page=2`, { data: { items: [], page: { hasNext: false } } });
+
+    expect(collection.symbol).toBe('GNFT');
+    await expect(service.getCollectionItems(GNO_NETWORK, collection)).resolves.toEqual({
+      items: [{ collectionId: collection.id, packagePath: collection.packagePath, nftId: '2', name: 'GNOSWAP NFT', symbol: 'GNFT', ownerAddress: 'g1a' }],
+      cursor: '2',
+      hasNext: true,
+    });
+    await expect(service.getCollectionItems(GNO_NETWORK, collection, '2')).resolves.toEqual({ items: [], cursor: null, hasNext: false });
   });
 });

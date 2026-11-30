@@ -170,6 +170,9 @@ describe('WalletHomePage', () => {
     expect(screen.getByText('No collectibles yet')).toBeTruthy();
     expect(screen.queryByText(/collectibles ·/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Manage NFTs' })).toBeTruthy();
+
+    await rerender(<WalletHomePage {...props({ tab: 'nfts', collections: [], onManageNfts: undefined })} />);
+    expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
   it('shows a retryable error instead of the empty state when collectibles fail to load', async () => {

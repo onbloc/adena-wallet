@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { TokenDetailsScreen } from '../../../../src/containers/main/token-details-screen';
 import { Token, TokenType } from '../../../../src/domain/token';
 import { useActivityList } from '../../../../src/hooks/use-activity-list';
+import { UnlistedToken, useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../../src/queries/market.queries';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../../src/queries/token.queries';
@@ -14,6 +15,7 @@ import { NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 jest.mock('../../../../src/hooks/use-activity-list', () => ({ useActivityList: jest.fn() }));
+jest.mock('../../../../src/hooks/use-unlisted-token', () => ({ useUnlistedToken: jest.fn() }));
 jest.mock('../../../../src/queries/market.queries', () => ({ useMarketDataQuery: jest.fn(), useTokenInfoQuery: jest.fn() }));
 jest.mock('../../../../src/queries/token.queries', () => ({ useTokenBalancesQuery: jest.fn(), useTokenPricesQuery: jest.fn() }));
 
@@ -22,7 +24,15 @@ const GNOT: Token = { id: 'ugnot', networkId: NETWORK.id, family: NETWORK.family
 const query = (data?: unknown, overrides: object = {}) => ({ data, isPending: false, isError: false, isFetching: false, isPlaceholderData: false, refetch: jest.fn(), ...overrides });
 const CHART = { priceUsd: 2, changePercent: 5, chart: [{ priceUsd: 1 }, { priceUsd: 2 }] };
 
-const setup = async ({ tokens = [GNOT], tokensLoading = false, market = query({ chart: [] }), info = query({ stats: {}, links: [{ label: 'Website', url: 'https://good.example@evil.example/path' }] }) } = {}) => {
+const setup = async ({
+  tokens = [GNOT],
+  tokensLoading = false,
+  market = query({ chart: [] }),
+  info = query({ stats: {}, links: [{ label: 'Website', url: 'https://good.example@evil.example/path' }] }),
+  unlisted = { loading: false, adding: false } as UnlistedToken,
+  tokenId = 'ugnot',
+} = {}) => {
+  jest.mocked(useUnlistedToken).mockReturnValue(unlisted);
   jest.mocked(useWalletAssets).mockReturnValue({ account: null, network: NETWORK, allTokens: tokens, tokensLoading } as unknown as ReturnType<typeof useWalletAssets>);
   jest.mocked(useActivityList).mockReturnValue({
     listProps: { sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: jest.fn(), onOpen: jest.fn() },
@@ -40,7 +50,7 @@ const setup = async ({ tokens = [GNOT], tokensLoading = false, market = query({ 
   const tree = (): React.ReactElement => (
     <SafeAreaProvider initialMetrics={metrics}>
       <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => false } }}>
-        <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId: 'ugnot' } }} />
+        <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId } }} />
       </ContainerProvider>
     </SafeAreaProvider>
   );
@@ -59,6 +69,25 @@ describe('TokenDetailsScreen', () => {
     expect(screen.getByLabelText('Loading token')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a token the wallet does not list without Send or Receive', async () => {
+    const onAdd = jest.fn();
+    const FOO: Token = { ...GNOT, id: 'gno.land/r/demo/foo.FOO', type: TokenType.GRC20, name: 'Foo', symbol: 'FOO', denom: undefined, isNative: false };
+
+    await setup({ tokens: [], tokenId: FOO.id, unlisted: { token: FOO, loading: false, onAdd, adding: false } });
+
+    expect(screen.getByText('Foo')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Receive' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Add to wallet' }));
+    expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the spinner while an unlisted token is looked up', async () => {
+    await setup({ tokens: [], tokenId: 'gno.land/r/demo/foo.FOO', unlisted: { loading: true, adding: false } });
+
+    expect(screen.getByLabelText('Loading token')).toBeTruthy();
   });
 
   it('explains a token missing from the network and offers a way back', async () => {

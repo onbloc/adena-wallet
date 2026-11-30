@@ -162,6 +162,31 @@ describe('HomeScreen', () => {
     expect(navigation.navigate).toHaveBeenLastCalledWith('ManageNfts');
   });
 
+  it('hides Manage NFTs when the account holds no NFTs', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env);
+    jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
+    await renderScreen(HomeScreen, { env });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    expect(await screen.findByText('No collectibles yet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
+  });
+
+  it('keeps Manage NFTs when every collection is hidden', async () => {
+    const { env, account, network } = await setupWallet();
+
+    stubAssets(env);
+    jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+    env.container.nftService.setHidden(account, network, collection().packagePath, true);
+    await renderScreen(HomeScreen, { env });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    expect(await screen.findByRole('button', { name: 'Manage NFTs' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
+  });
+
   it('explains that NFTs are unavailable on networks without an API', async () => {
     const { env } = await setupWallet();
 

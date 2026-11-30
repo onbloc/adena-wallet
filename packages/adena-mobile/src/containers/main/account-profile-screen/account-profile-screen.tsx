@@ -90,15 +90,7 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
 
   const handleSend = (): void => navigation.navigate('SendAmount', { toAddress: address });
 
-  // Tokens the wallet lists open their details; others open the add-token search prefilled.
-  const handleOpenToken = (tokenId: string): void => {
-    if (wallet.allTokens.some(token => token.id === tokenId)) {
-      navigation.navigate('TokenDetails', { tokenId });
-    }
-    else {
-      navigation.navigate('AddToken', { query: tokenId });
-    }
-  };
+  const handleOpenToken = (tokenId: string): void => navigation.navigate('TokenDetails', { tokenId });
 
   const handleOpenCollection = (collectionId: string): void => {
     const collection = collections.find(item => item.id === collectionId);

@@ -47,10 +47,14 @@ export interface TokenDetailsPageProps<R extends string> {
   activity: ActivityListProps;
   refreshing: boolean;
   onRefresh: () => void;
-  onSend: () => void;
-  onReceive: () => void;
+  // Send and Receive are hidden for tokens the wallet does not list.
+  onSend?: () => void;
+  onReceive?: () => void;
   // Shown as the primary action when the token can be bought with fiat.
   onBuy?: () => void;
+  // Offered for registry tokens the wallet does not list yet.
+  onAdd?: () => void;
+  adding?: boolean;
   onOpenLink: (url: string) => void;
   onBack: () => void;
 }
@@ -148,11 +152,16 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
           <ActivityList {...props.activity} />
         </View>
       </ScrollView>
-      <View style={styles.footer}>
-        <Button label='Send' tone='secondary' style={styles.action} onPress={props.onSend} />
-        <Button label='Receive' tone={props.onBuy ? 'secondary' : 'primary'} style={styles.action} onPress={props.onReceive} />
-        {props.onBuy && <Button label='Buy' style={styles.action} onPress={props.onBuy} testID='token-buy' />}
-      </View>
+      {(props.onSend || props.onReceive || props.onBuy || props.onAdd) && (
+        <View style={styles.footer}>
+          {props.onSend && <Button label='Send' tone='secondary' style={styles.action} onPress={props.onSend} />}
+          {props.onReceive && <Button label='Receive' tone={props.onBuy ? 'secondary' : 'primary'} style={styles.action} onPress={props.onReceive} />}
+          {props.onBuy && <Button label='Buy' style={styles.action} onPress={props.onBuy} testID='token-buy' />}
+          {props.onAdd && (
+            <Button label='Add to wallet' loading={props.adding} loadingLabel='Adding…' style={styles.action} onPress={props.onAdd} testID='token-add' />
+          )}
+        </View>
+      )}
     </SafeAreaView>
   );
 };

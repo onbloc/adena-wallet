@@ -95,3 +95,39 @@ describe('NftCollectionScreen', () => {
     expect(navigation.navigate).toHaveBeenLastCalledWith('SendNft', { collection, item: second });
   });
 });
+
+describe('NftCollectionScreen from Search', () => {
+  it('lists every item with its owner and opens it view-only', async () => {
+    const getCollectionItems = jest.fn(async () => ({
+      items: [{ ...item('9'), ownerAddress: 'g1qyfled5ulf6wmu2u4smstn8rlzazanmqt0n8kh' }],
+      cursor: null,
+      hasNext: false,
+    }));
+    const getItems = jest.fn();
+    const { Wrapper } = createWrapper({
+      accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1owner' },
+      networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
+      nftService: { getItems, getTokenUri: async () => null },
+      exploreService: { isSupported: () => true, getCollectionItems },
+    });
+    const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+    const Screen = NftCollectionScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
+
+    await render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <Wrapper><Screen navigation={navigation} route={{ key: 'c', name: 'NftCollection', params: { collection: COLLECTION, allItems: true } }} /></Wrapper>
+      </SafeAreaProvider>,
+    );
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'GNFT #9' }));
+
+    expect(screen.queryByText('Owned')).toBeNull();
+    expect(getItems).not.toHaveBeenCalled();
+    expect(navigation.navigate).toHaveBeenCalledWith('NftDetail', {
+      collection: COLLECTION,
+      item: item('9'),
+      ownerAddress: 'g1qyfled5ulf6wmu2u4smstn8rlzazanmqt0n8kh',
+      viewOnly: true,
+    });
+  });
+});

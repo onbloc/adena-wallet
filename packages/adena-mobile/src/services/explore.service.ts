@@ -1,9 +1,26 @@
-import { ExploreNftHighlights, ExploreTokenHighlights } from '../domain/explore';
+import { ExploreNftHighlights, ExploreNftItem, ExploreTokenHighlights } from '../domain/explore';
 import { ChainFamily, Network } from '../domain/network';
+import { NftCollection, Page } from '../domain/nft';
+import { Token, TokenType } from '../domain/token';
 import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
 import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
 
 export const EXPLORE_ROW_LIMIT = 5;
+
+// "{pkg}.{SYMBOL}.{seq}" → "SYMBOL"; "" when the id does not start with the package path.
+const collectionSymbol = (collectionId: string, packagePath: string): string =>
+  collectionId.startsWith(`${packagePath}.`) ? collectionId.slice(packagePath.length + 1).replace(/\.[^.]*$/, '') : '';
+
+// A collection the wallet does not hold. Capabilities are unknown, so images get a best-effort attempt.
+export const toExploreCollection = (collectionId: string, packagePath: string, name: string): NftCollection => ({
+  id: collectionId,
+  packagePath,
+  name,
+  symbol: collectionSymbol(collectionId, packagePath),
+  ownedCount: 0,
+  supportsTokenUri: true,
+  supportsMetadata: true,
+});
 
 // Gnoscan's token and NFT list summaries, served by the onbloc API of Gno networks.
 export class ExploreService {
@@ -38,6 +55,43 @@ export class ExploreService {
         transfers24h: token.transfers24h,
         deltaPct: token.deltaPct,
       })),
+    };
+  }
+
+  // Token metadata from the API, for tokens the wallet does not list; null when the API does not know it.
+  async getToken(network: Network, tokenId: string): Promise<Token | null> {
+    const meta = await this.api.getToken(network.apiUrl as string, tokenId);
+
+    return meta && {
+      id: stripTokenSequence(meta.tokenId),
+      networkId: network.id,
+      family: ChainFamily.GNO,
+      type: TokenType.GRC20,
+      name: meta.name,
+      symbol: meta.symbol,
+      decimals: meta.decimals,
+      pkgPath: meta.path,
+      imageUrl: meta.logoUrl ?? undefined,
+      isNative: false,
+    };
+  }
+
+  // The cursor is the next 1-based page number.
+  async getCollectionItems(network: Network, collection: NftCollection, cursor?: string | null): Promise<Page<ExploreNftItem>> {
+    const page = cursor ? Number(cursor) : 1;
+    const { items, hasNext } = await this.api.getAllCollectionItems(network.apiUrl as string, collection.id, page);
+
+    return {
+      items: items.map(item => ({
+        collectionId: item.tokenId,
+        packagePath: item.packagePath,
+        nftId: item.nftId,
+        name: collection.name,
+        symbol: collection.symbol,
+        ownerAddress: item.ownerAddress,
+      })),
+      cursor: hasNext ? String(page + 1) : null,
+      hasNext,
     };
   }
 

@@ -27,6 +27,17 @@ const HIDDEN: NftCollection = { ...COLLECTION, id: 'gno.land/r/demo/gnomes2', pa
 const EXPLORE_TOKEN = { id: 'gno.land/r/demo/foo.FOO', packagePath: 'gno.land/r/demo/foo', name: 'Foo', symbol: 'FOO', createdAt: new Date(Date.now() - 3 * 86_400_000 - 60_000).toISOString() };
 const MINT = { collectionId: 'gno.land/r/gnoswap/gnft.GNFT.0000000', packagePath: 'gno.land/r/gnoswap/gnft', collectionName: 'GNOSWAP NFT', nftId: '7', mintedAt: '2026-11-29T08:58:52Z' };
 
+const RISING = { collectionId: MINT.collectionId, packagePath: MINT.packagePath, name: 'GNOSWAP NFT', mints24h: 1, newHolders24h: 0, transfers24h: 2 };
+const RISING_COLLECTION = {
+  id: MINT.collectionId,
+  packagePath: MINT.packagePath,
+  name: 'GNOSWAP NFT',
+  symbol: 'GNFT',
+  ownedCount: 0,
+  supportsTokenUri: true,
+  supportsMetadata: true,
+};
+
 const setup = async () => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
@@ -52,7 +63,7 @@ const setup = async () => {
     exploreService: {
       isSupported: () => true,
       getTokenHighlights: async () => ({ newlyAdded: [EXPLORE_TOKEN], mostActive: [{ ...EXPLORE_TOKEN, id: 'ugnot', name: 'Gno.land', symbol: 'GNOT', transfers24h: 3, deltaPct: null }] }),
-      getNftHighlights: async () => ({ justMinted: [MINT], rising: [] }),
+      getNftHighlights: async () => ({ justMinted: [MINT], rising: [RISING] }),
     },
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
@@ -90,10 +101,20 @@ describe('SearchScreen', () => {
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
 
     expect(await screen.findByText('GNOSWAP NFT #7')).toBeTruthy();
-    expect(screen.getByText('No collection activity in the last 24h')).toBeTruthy();
+    await fireEvent.press(screen.getByText('GNOSWAP NFT #7'));
+    await fireEvent.press(screen.getByText('GNOSWAP NFT'));
+
+    const collection = { ...RISING_COLLECTION };
+
     expect(navigation.navigate.mock.calls).toEqual([
-      ['AddToken', { query: EXPLORE_TOKEN.id }],
+      ['TokenDetails', { tokenId: EXPLORE_TOKEN.id }],
       ['TokenDetails', { tokenId: 'ugnot' }],
+      ['NftDetail', {
+        collection,
+        item: { collectionId: MINT.collectionId, packagePath: MINT.packagePath, nftId: '7', name: 'GNOSWAP NFT', symbol: 'GNFT' },
+        viewOnly: true,
+      }],
+      ['NftCollection', { collection, allItems: true }],
     ]);
   });
 
@@ -119,7 +140,7 @@ describe('SearchScreen', () => {
     expect(screen.queryByText('Gnome Hidden')).toBeNull();
     expect(navigation.navigate.mock.calls).toEqual([
       ['TokenDetails', { tokenId: 'ugnot' }],
-      ['AddToken', { query: REGISTRY_TOKEN.id }],
+      ['TokenDetails', { tokenId: REGISTRY_TOKEN.id }],
       ['NftCollection', { collection: COLLECTION }],
     ]);
   });

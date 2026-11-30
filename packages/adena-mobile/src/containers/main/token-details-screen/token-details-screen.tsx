@@ -9,6 +9,7 @@ import { CHART_RANGES, ChartRange } from '../../../domain/market';
 import { tokenPriceKey, TokenType } from '../../../domain/token';
 import { useActivityList } from '../../../hooks/use-activity-list';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
+import { useUnlistedToken } from '../../../hooks/use-unlisted-token';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { toAssetItem, toAssetView } from '../../../presenters/asset.presenter';
@@ -25,7 +26,9 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
   const { account, network, allTokens, tokensLoading } = useWalletAssets();
   const showToast = useToastStore(state => state.show);
   const { marketDataService, onrampService } = useContainer();
-  const token = allTokens.find(item => item.id === tokenId);
+  const walletToken = allTokens.find(item => item.id === tokenId);
+  const unlisted = useUnlistedToken(account, network, tokenId, !walletToken && !tokensLoading);
+  const token = walletToken ?? unlisted.token;
   const tokens = useMemo(() => (token ? [token] : []), [token]);
   const balances = useTokenBalancesQuery(account, network, tokens);
   const prices = useTokenPricesQuery(network, tokens);
@@ -41,7 +44,7 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
   const pull = usePullToRefresh(() => Promise.all([balances.refetch(), market.refetch(), info.refetch(), activity.refetch()]));
 
   if (!token) {
-    return <TokenDetailsUnavailablePage loading={tokensLoading} onBack={navigation.goBack} />;
+    return <TokenDetailsUnavailablePage loading={tokensLoading || unlisted.loading} onBack={navigation.goBack} />;
   }
 
   const view = toAssetView(token, balances.data?.[token.id], prices.data?.[tokenPriceKey(token.id, network.id)], balances.isPending);
@@ -95,9 +98,11 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
       activity={activity.listProps}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}
-      onSend={handleSend}
-      onReceive={handleReceive}
-      onBuy={onrampService.isSupported(network, token.id) ? handleBuy : undefined}
+      onSend={walletToken ? handleSend : undefined}
+      onReceive={walletToken ? handleReceive : undefined}
+      onBuy={walletToken && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
+      onAdd={walletToken ? undefined : unlisted.onAdd}
+      adding={unlisted.adding}
       onOpenLink={handleOpenLink}
       onBack={navigation.goBack}
     />

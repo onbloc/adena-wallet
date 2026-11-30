@@ -49,9 +49,11 @@ export type MainStackParamList = {
   ManageTokens: undefined;
   // `query` prefills the registry search (e.g. from a Search result that is not in the wallet yet).
   AddToken: { query?: string } | undefined;
-  // `ownerAddress` lists another address's items (a Search profile); absent means the current account.
-  NftCollection: { collection: NftCollection; ownerAddress?: string };
-  NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string };
+  // `ownerAddress` lists another address's items (a Search profile); `allItems` lists every item of the collection
+  // (Search highlights). Neither means the current account's items.
+  NftCollection: { collection: NftCollection; ownerAddress?: string; allItems?: boolean };
+  // `viewOnly` (implied by `ownerAddress`) hides Send for NFTs the wallet does not own.
+  NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string; viewOnly?: boolean };
   Accounts: undefined;
   ImportAccount: { mode: SecretImportMode };
   AccountSettings: { accountId: string };
