@@ -4,6 +4,7 @@ import {
 } from '@inject/agent-host/agent-host-protocol';
 
 import {
+  agentHostInstallGuideOf,
   AgentSetupState,
   agentSetupStepOf,
   connectionStatusViewOf,
@@ -136,5 +137,58 @@ describe('GNOT amounts', () => {
     for (const value of ['', '0', '-1', 'abc', '0.0000001']) {
       expect(gnotToUgnot(value)).toBeNull();
     }
+  });
+});
+
+describe('agentHostInstallGuideOf', () => {
+  const STORE_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
+  const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
+
+  it('gives the npx command to store builds', () => {
+    expect(agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false }))
+      .toEqual({ kind: 'store', commands: ['npx -y @adena-wallet/mcp install-host'] });
+    expect(
+      agentHostInstallGuideOf({
+        installType: 'normal',
+        extensionId: 'adena-wallet@onbloc.xyz',
+        firefox: true,
+      }).kind,
+    ).toBe('store');
+  });
+
+  it('gives an unpacked build the local build and its own extension id', () => {
+    const guide = agentHostInstallGuideOf({
+      installType: 'development',
+      extensionId: LOCAL_ID,
+      firefox: false,
+    });
+
+    expect(guide.kind).toBe('local');
+    expect(guide.commands).toContain('make build-all');
+    expect(guide.commands).toContain(
+      `./bin/adena-agent-host install -detect=false -chrome-extension-id ${LOCAL_ID}`,
+    );
+  });
+
+  it('leaves the id out for a temporary Firefox add-on, which keeps the store id', () => {
+    const guide = agentHostInstallGuideOf({
+      installType: 'development',
+      extensionId: 'adena-wallet@onbloc.xyz',
+      firefox: true,
+    });
+
+    expect(guide.commands).toContain('./bin/adena-agent-host install -detect=false');
+  });
+
+  it('asks to allow another installed build before installing the host', () => {
+    expect(
+      agentHostInstallGuideOf({ installType: 'normal', extensionId: LOCAL_ID, firefox: false }),
+    ).toEqual({
+      kind: 'unlisted',
+      commands: [
+        `npx -y @adena-wallet/mcp extensions add ${LOCAL_ID}`,
+        'npx -y @adena-wallet/mcp install-host',
+      ],
+    });
   });
 });

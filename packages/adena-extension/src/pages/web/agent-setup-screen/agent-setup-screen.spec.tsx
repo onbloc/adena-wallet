@@ -51,7 +51,12 @@ const makeSettings = (
 });
 
 const chromeMock = {
-  runtime: { reload: vi.fn(), sendMessage: vi.fn().mockResolvedValue(undefined) },
+  runtime: {
+    id: 'oefglhbffgfkcpboeackfgdagmlnihnh',
+    reload: vi.fn(),
+    sendMessage: vi.fn().mockResolvedValue(undefined),
+  },
+  management: { getSelf: vi.fn().mockResolvedValue({ installType: 'normal' }) },
   storage: {
     local: { set: vi.fn().mockResolvedValue(undefined) },
     onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
@@ -101,7 +106,7 @@ describe('AgentSetupScreen', () => {
     expect(chromeMock.runtime.reload).toHaveBeenCalled();
   });
 
-  it('shows the install command and keeps retrying the host', () => {
+  it('shows the install command and keeps retrying the host', async () => {
     settings = makeSettings({
       connected: false,
       error: 'Specified native messaging host not found.',
@@ -109,7 +114,7 @@ describe('AgentSetupScreen', () => {
     });
     renderScreen();
 
-    expect(screen.getByText('npx -y @adena-wallet/mcp install-host')).toBeTruthy();
+    expect(await screen.findByText('npx -y @adena-wallet/mcp install-host')).toBeTruthy();
     expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: AGENT_HOST_RECONNECT_MESSAGE,
     });
@@ -121,6 +126,16 @@ describe('AgentSetupScreen', () => {
     renderScreen();
 
     expect(screen.getByRole('button', { name: 'Create or import a wallet' })).toBeTruthy();
+  });
+
+  it('shows a development build how to build and register the host', async () => {
+    chromeMock.management.getSelf.mockResolvedValueOnce({ installType: 'development' });
+    settings = makeSettings(null);
+    renderScreen();
+
+    expect(await screen.findByText(/This is a development build/)).toBeTruthy();
+    expect(screen.getByText(/make build-all/)).toBeTruthy();
+    expect(screen.queryByText(/It installs the host for you/)).toBeNull();
   });
 
   it('points to the popup settings instead of editing them once ready', () => {

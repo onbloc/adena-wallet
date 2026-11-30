@@ -1,10 +1,11 @@
 import IconCheck from '@assets/web/web-check-circle.svg';
 import {
-  AGENT_HOST_INSTALL_COMMAND,
+  AgentHostInstallGuide,
   AgentSetupStep,
   agentSetupStepOf,
   hostBusyText,
   hostErrorText,
+  readAgentHostInstallGuide,
   requestAgentHostReconnect,
   restartAdenaForAgentSetup,
 } from '@common/utils/agent-connection';
@@ -15,7 +16,7 @@ import { useAgentConnectionSettings } from '@hooks/certify/use-agent-connection-
 import useLink from '@hooks/use-link';
 import { useWallet } from '@hooks/use-wallet';
 import { getTheme } from '@styles/theme';
-import React, { ReactElement, ReactNode, useEffect } from 'react';
+import React, { ReactElement, ReactNode, useEffect, useState } from 'react';
 import styled, { useTheme } from 'styled-components';
 
 // The host has no way to tell Adena it was installed, so the page keeps asking.
@@ -52,6 +53,11 @@ const AgentSetupScreen = (): ReactElement => {
   const { openRegister } = useLink();
   const { existWallet, isLoadingExistWallet } = useWallet();
   const { loaded, enabled, permitted, status, errorMessage, enable } = useAgentConnectionSettings();
+  const [installGuide, setInstallGuide] = useState<AgentHostInstallGuide | null>(null);
+
+  useEffect(() => {
+    readAgentHostInstallGuide().then(setInstallGuide);
+  }, []);
 
   const step = agentSetupStepOf({ hasWallet: existWallet === true, enabled, permitted, status });
 
@@ -126,12 +132,7 @@ const AgentSetupScreen = (): ReactElement => {
       case 'install_host':
         return (
           <>
-            <Lead>Ask your AI agent to connect to Adena. It installs the host for you.</Lead>
-            <Hint>Or install it yourself in a terminal:</Hint>
-            <Row style={{ columnGap: 8, width: '100%' }}>
-              <CommandBox>{AGENT_HOST_INSTALL_COMMAND}</CommandBox>
-              <WebCopyButton width={80} copyText={AGENT_HOST_INSTALL_COMMAND} />
-            </Row>
+            {installGuide && <InstallGuide guide={installGuide} />}
             <Row style={{ columnGap: 8, alignItems: 'center' }}>
               <PulseDot />
               <WebText type='body5' color={theme.webNeutral._400}>
@@ -188,6 +189,41 @@ const AgentSetupScreen = (): ReactElement => {
         </Card>
       )}
     </WebMain>
+  );
+};
+
+const INSTALL_TEXTS: Record<AgentHostInstallGuide['kind'], { lead: string; hint: string }> = {
+  store: {
+    lead: 'Ask your AI agent to connect to Adena. It installs the host for you.',
+    hint: 'Or install it yourself in a terminal:',
+  },
+  local: {
+    lead: 'This is a development build of Adena.',
+    hint: 'Build the host and adena-mcp from the repository root, and register them for this build:',
+  },
+  unlisted: {
+    lead: 'This Adena build is not one the host allows by default.',
+    hint: 'Allow it and install the host in a terminal:',
+  },
+};
+
+const InstallGuide = ({ guide }: { guide: AgentHostInstallGuide }): ReactElement => {
+  const text = INSTALL_TEXTS[guide.kind];
+  const commands = guide.commands.join('\n');
+  return (
+    <>
+      <Lead>{text.lead}</Lead>
+      <Hint>{text.hint}</Hint>
+      <Row style={{ columnGap: 8, width: '100%', alignItems: 'flex-start' }}>
+        <CommandBox>{commands}</CommandBox>
+        <WebCopyButton width={80} copyText={commands} />
+      </Row>
+      {guide.kind === 'local' && (
+        <Hint>
+          The last line adds adena-mcp to Claude Code; see misc/adena-mcp/README.md for other clients.
+        </Hint>
+      )}
+    </>
   );
 };
 
@@ -298,6 +334,9 @@ const CommandBox = styled.code`
   color: ${getTheme('webNeutral', '_100')};
   font-family: monospace;
   font-size: 14px;
+  line-height: 22px;
+  white-space: pre;
+  overflow-x: auto;
   user-select: all;
 `;
 

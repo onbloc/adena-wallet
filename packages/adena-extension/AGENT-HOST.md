@@ -67,8 +67,13 @@ permission, or while it is not connected yet (**Continue setup**), opens a tab t
    has no `connectNative`. The page records `AGENT_SETUP_RESUME` in local
    storage and calls `chrome.runtime.reload()`; the background reopens the
    page if the record is at most a minute old.
-3. **Host**: while the host is not connected the page shows
-   `npx -y @adena-wallet/mcp install-host` and sends `AGENT_HOST_RECONNECT`
+3. **Host**: while the host is not connected the page shows how to install
+   it for this build (`chrome.management.getSelf().installType` and the
+   extension id): store builds get `npx -y @adena-wallet/mcp install-host`;
+   an unpacked build gets the repository build with
+   `adena-agent-host install -chrome-extension-id <its id>` and
+   `claude mcp add`; any other id gets `extensions add <id>` first. It sends
+   `AGENT_HOST_RECONNECT`
    every 3 seconds, so a host the agent installs is picked up without a
    restart. The background accepts that message only from Adena's own pages.
    `host_busy` names the other browser instead.

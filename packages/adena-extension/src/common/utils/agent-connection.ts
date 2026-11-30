@@ -1,4 +1,4 @@
-import { isToolbarPanel } from '@common/utils/browser-utils';
+import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
 import {
   AGENT_HOST_BUSY_EVENT,
   AGENT_HOST_ENABLED_STORAGE_KEY,
@@ -17,6 +17,56 @@ export const NATIVE_MESSAGING_PERMISSION: chrome.permissions.Permissions = {
 };
 
 export const AGENT_HOST_INSTALL_COMMAND = 'npx -y @adena-wallet/mcp install-host';
+// The host always allows this id and the Firefox store add-on id.
+const STORE_CHROME_EXTENSION_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
+
+export interface AgentHostInstallGuide {
+  kind: 'store' | 'local' | 'unlisted';
+  commands: string[];
+}
+
+export const agentHostInstallGuideOf = ({
+  installType,
+  extensionId,
+  firefox,
+}: {
+  installType?: string;
+  extensionId: string;
+  firefox: boolean;
+}): AgentHostInstallGuide => {
+  // Firefox builds keep the store add-on id, which the host allows already.
+  const idFlag = firefox ? '' : ` -chrome-extension-id ${extensionId}`;
+  if (installType === 'development') {
+    return {
+      kind: 'local',
+      commands: [
+        'cd misc/adena-mcp',
+        'make build-all',
+        `./bin/adena-agent-host install -detect=false${idFlag}`,
+        'claude mcp add adena -- "$PWD/bin/adena-mcp"',
+      ],
+    };
+  }
+  if (firefox || extensionId === STORE_CHROME_EXTENSION_ID) {
+    return { kind: 'store', commands: [AGENT_HOST_INSTALL_COMMAND] };
+  }
+  return {
+    kind: 'unlisted',
+    commands: [`npx -y @adena-wallet/mcp extensions add ${extensionId}`, AGENT_HOST_INSTALL_COMMAND],
+  };
+};
+
+export const readAgentHostInstallGuide = async (): Promise<AgentHostInstallGuide> => {
+  const installType = await chrome.management
+    ?.getSelf?.()
+    .then(self => self.installType)
+    .catch(() => undefined);
+  return agentHostInstallGuideOf({
+    installType,
+    extensionId: chrome.runtime.id,
+    firefox: isFirefox(),
+  });
+};
 
 const UGNOT_DECIMALS = 6;
 
