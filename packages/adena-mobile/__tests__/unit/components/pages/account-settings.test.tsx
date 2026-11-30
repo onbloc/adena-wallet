@@ -29,7 +29,10 @@ describe('AccountSettingsPage', () => {
 
     await renderPage(<AccountSettingsPage {...page} />);
 
+    expect(screen.getByText('Account 1')).toBeTruthy();
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.getAllByText('Recovery phrase')).toHaveLength(2);
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));

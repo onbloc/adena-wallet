@@ -1,8 +1,8 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, sizes, spacing } from '../../../theme';
 
-import { spacing } from '../../../theme';
-
-export const styles = StyleSheet.create({
-  section: { gap: spacing.space8, marginTop: spacing.space8 },
+export const useStyles = makeStyles(colors => ({
+  root: { flex: 1, backgroundColor: colors.background.canvas },
+  content: { paddingHorizontal: sizes.screenInset, paddingTop: spacing.space24, gap: spacing.space8 },
   rows: { gap: spacing.space4 },
-});
+  footer: { paddingHorizontal: sizes.screenInset, paddingTop: spacing.space12 },
+}));

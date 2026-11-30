@@ -21,6 +21,7 @@ export * from './option-card';
 export * from './page-heading';
 export * from './password-sheet';
 export * from './price-chart';
+export * from './profile-header';
 export * from './qr-code';
 export * from './range-selector';
 export * from './recipient-field';

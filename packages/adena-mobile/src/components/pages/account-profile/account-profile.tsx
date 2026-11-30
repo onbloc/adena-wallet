@@ -1,10 +1,9 @@
 import React, { ReactElement } from 'react';
-import { Pressable, PressableStateCallbackType, RefreshControl, ScrollView, StyleProp, View, ViewStyle } from 'react-native';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { spacing, useRefreshControlColors, useThemeColors } from '../../../theme';
-import { formatAddress } from '../../../utils/address';
-import { Avatar, Icon, IconButton, Text } from '../../atoms';
+import { spacing, useRefreshControlColors } from '../../../theme';
+import { Text } from '../../atoms';
 import {
   ActivityList,
   ActivityListProps,
@@ -15,11 +14,13 @@ import {
   InlineAlert,
   ListRow,
   NftCard,
+  ProfileActionButton,
+  ProfileHeader,
   Tabs,
   TokenImage,
 } from '../../molecules';
 import { AssetItemView, NftCardView } from '../../view-models';
-import { PROFILE_AVATAR, useStyles } from './account-profile.styles';
+import { useStyles } from './account-profile.styles';
 
 export type ProfileTab = 'tokens' | 'nfts' | 'activity';
 
@@ -131,20 +132,6 @@ const NftsTab = (props: AccountProfilePageProps): ReactElement => {
   );
 };
 
-const SendButton = ({ onPress }: { onPress: () => void }): ReactElement => {
-  const styles = useStyles();
-  const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> =>
-    [styles.send, { backgroundColor: pressed ? colors.action.secondaryPressed : colors.background.canvas }];
-
-  return (
-    <Pressable accessibilityRole='button' accessibilityLabel='Send' onPress={onPress} style={stylePressable} testID='profile-send'>
-      <Icon name='send' size={18} />
-      <Text variant='button'>Send</Text>
-    </Pressable>
-  );
-};
-
 export const AccountProfilePage = (props: AccountProfilePageProps): ReactElement => {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
@@ -172,25 +159,16 @@ export const AccountProfilePage = (props: AccountProfilePageProps): ReactElement
         keyboardShouldPersistTaps='handled'
         refreshControl={<RefreshControl {...refreshColors} refreshing={props.refreshing} onRefresh={props.onRefresh} />}
       >
-        <View style={[styles.band, { paddingTop: insets.top }]}>
-          <View style={styles.bandBar}>
-            <IconButton icon='arrowLeft' variant='surface' accessibilityLabel='Back' onPress={props.onBack} />
-            <IconButton icon='more' variant='surface' accessibilityLabel='More options' onPress={props.onOpenMenu} testID='profile-more' />
-          </View>
-        </View>
-        <View style={styles.identity}>
-          <View style={styles.avatarRing}>
-            <Avatar name={AVATAR_LABEL} label={AVATAR_LABEL} size={PROFILE_AVATAR} />
-          </View>
-          <SendButton onPress={props.onSend} />
-        </View>
+        <ProfileHeader
+          address={props.address}
+          avatarName={AVATAR_LABEL}
+          avatarLabel={AVATAR_LABEL}
+          action={<ProfileActionButton label='Send' icon='send' onPress={props.onSend} testID='profile-send' />}
+          onCopyAddress={props.onCopyAddress}
+          onBack={props.onBack}
+          onOpenMenu={props.onOpenMenu}
+        />
         <View style={styles.content}>
-          <View style={styles.addressRow}>
-            <Text variant='section' numberOfLines={1} style={styles.address} accessibilityLabel={props.address}>
-              {formatAddress(props.address)}
-            </Text>
-            <IconButton icon='copy' accessibilityLabel='Copy address' size={32} onPress={props.onCopyAddress} />
-          </View>
           <Tabs
             items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }, { key: 'activity', label: 'Activity' }]}
             selected={props.tab}

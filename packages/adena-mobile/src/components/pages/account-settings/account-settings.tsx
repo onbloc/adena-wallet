@@ -1,11 +1,12 @@
 import React, { ReactElement } from 'react';
-import { View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AvatarColor } from '../../../domain/account';
-import { formatAddress } from '../../../utils/address';
-import { Avatar, Button, IconButton } from '../../atoms';
-import { ListRow, PasswordSheet, PasswordSheetProps, Screen, SectionLabel, TopBar } from '../../molecules';
-import { styles } from './account-settings.styles';
+import { spacing } from '../../../theme';
+import { Button } from '../../atoms';
+import { ListRow, PasswordSheet, PasswordSheetProps, ProfileActionButton, ProfileHeader, SectionLabel } from '../../molecules';
+import { useStyles } from './account-settings.styles';
 
 export interface AccountSettingsPageProps {
   name: string;
@@ -26,32 +27,44 @@ export interface AccountSettingsPageProps {
   onBack: () => void;
 }
 
-export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactElement => (
-  <Screen
-    header={<TopBar title='Account settings' onBack={props.onBack} />}
-    footer={props.canRemove && <Button label='Remove account' tone='destructiveText' onPress={props.onRequestRemove} />}
-  >
-    <ListRow
-      leading={<Avatar name={props.name} color={props.avatarColor} imageUri={props.avatarPhoto} />}
-      label={props.name}
-      description={formatAddress(props.address)}
-      value={props.sourceLabel}
-      trailing={<IconButton icon='copy' accessibilityLabel='Copy address' size={32} onPress={props.onCopyAddress} />}
-      showChevron={false}
-    />
-    <Button label='Edit profile' tone='secondary' onPress={props.onEditProfile} />
-    <View style={styles.section}>
-      <SectionLabel label='Account preferences' />
-      <View style={styles.rows}>
-        <ListRow label='Manage connections' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />
-        {props.hasRecoveryPhrase && <ListRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
-      </View>
+// Same top as the Search account profile, with the account's own avatar, name and preferences below.
+export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactElement => {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+
+  return (
+    <View style={styles.root}>
+      <ScrollView keyboardShouldPersistTaps='handled' contentContainerStyle={{ paddingBottom: spacing.space24 }}>
+        <ProfileHeader
+          address={props.address}
+          avatarName={props.name}
+          avatarColor={props.avatarColor}
+          avatarPhoto={props.avatarPhoto}
+          title={props.name}
+          caption={props.sourceLabel}
+          action={<ProfileActionButton label='Edit profile' onPress={props.onEditProfile} />}
+          onCopyAddress={props.onCopyAddress}
+          onBack={props.onBack}
+        />
+        <View style={styles.content}>
+          <SectionLabel label='Account preferences' />
+          <View style={styles.rows}>
+            <ListRow label='Manage connections' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />
+            {props.hasRecoveryPhrase && <ListRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+          </View>
+        </View>
+      </ScrollView>
+      {props.canRemove && (
+        <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.space12 }]}>
+          <Button label='Remove account' tone='destructiveText' onPress={props.onRequestRemove} />
+        </View>
+      )}
+      <PasswordSheet
+        {...props.removeSheet}
+        title='Remove account?'
+        description='This removes the account from this device. Imported keys are deleted unless backed up.'
+        confirmLabel='Remove'
+      />
     </View>
-    <PasswordSheet
-      {...props.removeSheet}
-      title='Remove account?'
-      description='This removes the account from this device. Imported keys are deleted unless backed up.'
-      confirmLabel='Remove'
-    />
-  </Screen>
-);
+  );
+};
