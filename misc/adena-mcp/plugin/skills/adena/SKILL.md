@@ -24,24 +24,47 @@ without popups.
    - `locked`: ask the user to unlock Adena.
    - `not_connected`: call `connect_wallet`. The user approves the connection
      in Adena.
-2. **`create_session`** with the narrowest scope the task needs:
-   - `allow_paths`: `"vm/exec:<full realm path>"` (e.g.
-     `"vm/exec:gno.land/r/demo/counter"`) per realm called, `"bank/send"` to
-     send coins. `"vm/run"` only if `get_status` reports `vm_run_allowed`;
-     prefer `/vm.m_call` messages. Adena refuses `"*"`, a bare `"vm/exec"`,
-     paths broader than one realm and `"bank/multisend"`.
-   - `spend_limit`: one ugnot amount, e.g. `"5000000ugnot"`. It also pays gas
-     for every transaction. Leave `spend_period` at 0: the total a session may
-     spend (limit × periods) cannot exceed `max_spend_limit` from
-     `get_status`, which the user sets in Adena.
-   - `expires_in`: as short as the task allows (default `1h`, at most `168h`).
+2. **Reuse a session if one fits.** `get_status` and `get_sessions` list the
+   sessions this server holds (`refresh: true` adds `spend_remaining`).
+   `send_transaction` picks a covering session by itself, and
+   `create_session` returns a covering one (`reused: true`) instead of asking
+   the user again.
+3. **Work out the user's intent before `create_session`.** One session should
+   serve the user's whole piece of work in this conversation, not one call.
+   Find out:
+   - which realms they will call, including likely follow-ups (one
+     `"vm/exec:<full realm path>"` each, up to 8), and whether they send GNOT
+     (`"bank/send"`);
+   - roughly how much GNOT the work sends, plus gas for the expected number
+     of transactions;
+   - how long they will keep working (an hour, a day, a week).
 
-   The user approves it in Adena. Sessions cannot be widened later; create a
-   new one if the scope changes.
-3. **`send_transaction`** / **`sign_transaction`** with one or more messages.
+   If any of this is unclear, ask once and propose values, for example: *"I'll
+   ask Adena for a session that can call gno.land/r/demo/counter and send
+   GNOT, up to 5 GNOT, for 8 hours. OK?"*
+4. **`create_session`** scoped to that intent and no wider:
+   - `allow_paths`: `"vm/exec:gno.land/r/demo/counter"` per realm,
+     `"bank/send"` to send coins. `"vm/run"` only if `get_status` reports
+     `vm_run_allowed`; prefer `/vm.m_call` messages. Adena refuses `"*"`, a
+     bare `"vm/exec"`, paths broader than one realm and `"bank/multisend"`.
+   - `spend_limit`: one ugnot amount, e.g. `"5000000ugnot"`, covering the GNOT
+     sent and gas. Leave `spend_period` at 0: the total a session may spend
+     (limit × periods) cannot exceed `max_spend_limit` from `get_status`,
+     which the user sets in Adena.
+   - `expires_in`: the working time the user expects (default `1h`, at most
+     `168h`).
+   - `new: true` only when the user wants a different expiry or limit than a
+     covering session has.
+
+   The user approves it in Adena. Sessions cannot be widened later; when the
+   scope grows, create one session for the whole new scope and revoke the one
+   it replaces.
+5. **`send_transaction`** / **`sign_transaction`** with one or more messages.
    They sign with the session by default. Use `simulate: true` to check a
    transaction first.
-4. **`revoke_session`** when the task is done. The user approves it in Adena.
+6. **Keep the session** for follow-up requests. Call **`revoke_session`**
+   only when the user says they are done or asks for it, when a new session
+   replaces it, or when its key was lost. The user approves it in Adena.
 
 Ask for one approval at a time: Adena shows them one by one and reports
 `approval_pending` while another is open. After `approval_timeout`, do not

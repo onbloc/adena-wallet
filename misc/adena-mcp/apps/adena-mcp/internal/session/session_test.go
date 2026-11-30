@@ -154,3 +154,26 @@ func TestOwnedBy(t *testing.T) {
 		t.Error("an agent must not own another agent's records")
 	}
 }
+
+func TestCoversAll(t *testing.T) {
+	t.Parallel()
+
+	r := Record{AllowPaths: []string{"vm/exec:gno.land/r/demo/counter", "bank/send"}}
+
+	cases := []struct {
+		paths []string
+		want  bool
+	}{
+		{[]string{"vm/exec:gno.land/r/demo/counter"}, true},
+		{[]string{"vm/exec:gno.land/r/demo/counter/v2", "bank/send"}, true},
+		{[]string{"vm/exec:gno.land/r/demo/counter2"}, false},
+		{[]string{"vm/exec:gno.land/r/demo/counter", "vm/run"}, false},
+		{[]string{"vm/exec"}, false},
+	}
+
+	for _, tc := range cases {
+		if got := r.CoversAll(tc.paths); got != tc.want {
+			t.Errorf("CoversAll(%v) = %v, want %v", tc.paths, got, tc.want)
+		}
+	}
+}

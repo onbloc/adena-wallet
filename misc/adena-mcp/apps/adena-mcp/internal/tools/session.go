@@ -27,8 +27,11 @@ func registerCreateSession(r *server.Registry, d *Deps) {
 		Description: "Creates a session key and asks the user to authorize it in Adena. The user " +
 			"reviews and signs the session with their master account. The key has no seed phrase, " +
 			"exists only in this server's locked memory and is never shown to anyone, so it is lost " +
-			"when the server restarts. Blocks until the user approves or rejects. Keep allow_paths " +
-			"narrow, the spend limit low and the lifetime short. spend_limit also pays gas for every write.",
+			"when the server restarts. Blocks until the user approves or rejects. Size the session to " +
+			"what the user intends to do in this conversation, not only the next call: every realm they " +
+			"will use, the GNOT they expect to spend and how long they will work; ask the user when that " +
+			"is unclear. If a held session already covers allow_paths (with at least the requested " +
+			"spend_limit), it is returned without a new approval. spend_limit also pays gas for every write.",
 		InputSchema: objectSchema(map[string]any{
 			"allow_paths": map[string]any{
 				"type":     "array",
@@ -51,8 +54,13 @@ func registerCreateSession(r *server.Registry, d *Deps) {
 				"description": "Seconds after which the spend limit resets; 0 (default, recommended) makes " +
 					"spend_limit the cap for the whole session. A period multiplies what the session may spend.",
 			},
-			"expires_in": stringProp(`Session lifetime as a Go duration, e.g. "30m" or "2h". ` +
-				"Default 1h, at most 168h."),
+			"expires_in": stringProp(`Session lifetime as a Go duration, e.g. "2h" or "24h", matching how ` +
+				"long the user will work with it. Default 1h, at most 168h."),
+			"new": map[string]any{
+				"type": "boolean",
+				"description": "Create a new session even if a held one already covers allow_paths, for " +
+					"example when the user wants a later expiry.",
+			},
 		}, "allow_paths"),
 		Annotations: server.Annotations{OpenWorld: true},
 		Handler: func(ctx context.Context, args map[string]any) (server.Result, error) {
@@ -66,6 +74,7 @@ type createArgs struct {
 	allowPaths  []string
 	spendPeriod int64
 	expiresIn   time.Duration
+	forceNew    bool
 }
 
 func parseCreateArgs(args map[string]any) (createArgs, error) {
@@ -116,11 +125,17 @@ func parseCreateArgs(args map[string]any) (createArgs, error) {
 		return createArgs{}, server.InvalidArg("expires_in", "must be at most "+config.MaxSessionTTL.String())
 	}
 
+	forceNew, err := server.BoolArg(args, "new", false)
+	if err != nil {
+		return createArgs{}, err
+	}
+
 	return createArgs{
 		allowPaths:  allowPaths,
 		spendLimit:  spendLimit,
 		spendPeriod: spendPeriod,
 		expiresIn:   expiresIn,
+		forceNew:    forceNew,
 	}, nil
 }
 
@@ -140,6 +155,12 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	var account bridge.Account
 	if callErr := d.Bridge.Call(approvalCtx, bridge.MethodGetAccount, agentParams(ctx), &account); callErr != nil {
 		return server.Result{}, bridgeError(callErr)
+	}
+
+	if !in.forceNew {
+		if result, found, reuseErr := reuseSession(approvalCtx, d, &account, in); reuseErr != nil || found {
+			return result, reuseErr
+		}
 	}
 
 	if in.spendLimit == "" {
@@ -183,9 +204,99 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		b.WriteString(warning + "\n")
 	}
 
-	b.WriteString("send_transaction and sign_transaction now sign with this session; call revoke_session when done.\n")
+	b.WriteString("send_transaction and sign_transaction now sign with this session. Keep using it for the " +
+		"user's follow-up work; revoke it when the user is done with it.\n")
 
 	return server.Result{Text: b.String(), StructuredContent: d.publicRecord(&record)}, nil
+}
+
+// reuseSession returns the newest held session of this agent on the account's
+// network that already covers the request, so the user is not asked again.
+func reuseSession(ctx context.Context, d *Deps, account *bridge.Account, in createArgs) (server.Result, bool, error) {
+	records, err := d.agentRecords(ctx)
+	if err != nil {
+		return server.Result{}, false, err
+	}
+
+	for i := range records {
+		r := &records[i]
+		if !d.usable(r) || r.MasterAddress != account.Address || r.ChainID != account.ChainID ||
+			!r.CoversAll(in.allowPaths) || !coversSpendLimit(r, in.spendLimit) {
+			continue
+		}
+
+		entry := d.publicRecord(r)
+		remaining := ""
+
+		// The chain knows what the session spent; without it, reuse it anyway.
+		if onChain, queryErr := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress); queryErr == nil {
+			addSpend(entry, onChain, d.Now())
+
+			if spendRemaining(onChain, d.Now()) == 0 {
+				continue
+			}
+
+			remaining = entry["spend_remaining"].(string)
+		}
+
+		entry["reused"] = true
+
+		var b strings.Builder
+
+		fmt.Fprintf(&b, "Reusing session %s: it already covers %v. No new approval was needed.\n",
+			r.SessionAddress, in.allowPaths)
+		fmt.Fprintf(&b, "Allow paths: %v. Spend limit: %s", r.AllowPaths, r.SpendLimit)
+
+		if remaining != "" {
+			fmt.Fprintf(&b, " (%s left)", remaining)
+		}
+
+		fmt.Fprintf(&b, ". Expires: %s.\n", formatTime(r.ExpiresAt))
+		b.WriteString("Pass new=true only if the user wants a different expiry or limit.\n")
+
+		return server.Result{Text: b.String(), StructuredContent: entry}, true, nil
+	}
+
+	return server.Result{}, false, nil
+}
+
+// coversSpendLimit reports whether the session allows at least the requested
+// amount per period; an omitted request is covered by any limit.
+func coversSpendLimit(r *session.Record, requested string) bool {
+	if requested == "" {
+		return true
+	}
+
+	want, err := std.ParseCoin(requested)
+	if err != nil {
+		return false
+	}
+
+	have, err := std.ParseCoin(r.SpendLimit)
+	if err != nil || have.Denom != want.Denom {
+		return false
+	}
+
+	return !have.IsLT(want)
+}
+
+// spendRemaining is what the session may still spend in its current period.
+func spendRemaining(s *chain.Session, now time.Time) int64 {
+	limit := s.SpendLimit.AmountOf(spendDenom)
+	if s.SpendPeriod > 0 && now.Unix() >= s.SpendReset+s.SpendPeriod {
+		return limit
+	}
+
+	if used := s.SpendUsed.AmountOf(spendDenom); used < limit {
+		return limit - used
+	}
+
+	return 0
+}
+
+func addSpend(entry map[string]any, s *chain.Session, now time.Time) {
+	entry["spend_used"] = fmt.Sprintf("%d%s", s.SpendUsed.AmountOf(spendDenom), spendDenom)
+	entry["spend_remaining"] = fmt.Sprintf("%d%s", spendRemaining(s, now), spendDenom)
 }
 
 func authorizeKey(
@@ -263,8 +374,9 @@ func registerGetSessions(r *server.Registry, d *Deps) {
 	r.Add(&server.Tool{
 		Name: "get_sessions",
 		Description: "Lists the sessions this agent created. key_held tells whether this server process " +
-			"holds the key and can sign with it. With refresh=true each session is looked up on chain, " +
-			"and sessions the chain no longer knows (revoked or expired) are marked.",
+			"holds the key and can sign with it. With refresh=true each session is looked up on chain: " +
+			"spend_used and spend_remaining are reported, and sessions the chain no longer knows (revoked " +
+			"or expired) are marked. Check it before create_session to reuse a session.",
 		InputSchema: objectSchema(map[string]any{
 			"refresh": map[string]any{"type": "boolean", "description": "Check each session on chain."},
 		}),
@@ -293,12 +405,14 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 		entry := d.publicRecord(r)
 
 		if refresh {
-			onChain, queryErr := querySession(ctx, d, r)
+			account, onChain, queryErr := querySession(ctx, d, r)
 
 			switch {
 			case queryErr != nil:
 				entry["chain_error"] = queryErr.Error()
-			case !onChain && r.Status == session.StatusActive:
+			case onChain:
+				addSpend(entry, account, d.Now())
+			case r.Status == session.StatusActive:
 				r.Status = session.StatusRevoked
 				if putErr := d.Store.Put(*r); putErr != nil {
 					return server.Result{}, putErr
@@ -321,23 +435,26 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 	return server.Result{Text: string(text), StructuredContent: map[string]any{"sessions": out}}, nil
 }
 
-// querySession reports whether the chain still holds the session.
-func querySession(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
-	_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
+// querySession returns the chain's record of the session and whether the
+// chain still holds it.
+func querySession(ctx context.Context, d *Deps, r *session.Record) (*chain.Session, bool, error) {
+	account, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
 	if errors.Is(err, chain.ErrSessionNotFound) {
-		return false, nil
+		return nil, false, nil
 	}
 
-	return err == nil, err
+	return account, err == nil, err
 }
 
 func registerRevokeSession(r *server.Registry, d *Deps) {
 	r.Add(&server.Tool{
 		Name: "revoke_session",
 		Description: "Asks the user to revoke a session in Adena, then destroys the session key. " +
-			"Call it when the task is done. Blocks until the user approves or rejects. Works for " +
-			"sessions whose key was lost in a restart too. With forget_only=true the record and key " +
-			"are dropped without asking, for sessions already revoked or expired on chain.",
+			"Call it when the user is done with the session or asks to revoke it, not after every task: " +
+			"a held session serves follow-up work without another approval. Blocks until the user " +
+			"approves or rejects. Works for sessions whose key was lost in a restart too. With " +
+			"forget_only=true the record and key are dropped without asking, for sessions already " +
+			"revoked or expired on chain.",
 		InputSchema: objectSchema(map[string]any{
 			"session_address": stringProp("Address of the session, from create_session or get_sessions."),
 			"forget_only":     map[string]any{"type": "boolean", "description": "Only delete the local key."},
