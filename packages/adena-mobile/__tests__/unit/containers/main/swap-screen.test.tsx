@@ -9,7 +9,7 @@ import { queryKeys } from '../../../../src/queries/query-keys';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
-import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval } from '../../../helpers/gnoswap-fakes';
+import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
@@ -634,6 +634,41 @@ describe('SwapScreen', () => {
 
     expect(screen.getByText('Swap isn’t available here')).toBeTruthy();
     expect(screen.queryByTestId('swap-action')).toBeNull();
+  });
+});
+
+describe('SwapScreen wrap', () => {
+  beforeEach(resetStores);
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  // As on gnoland-1, where the registry reports wugnot with 0 decimals but the swap API lists 6.
+  it('reviews a GNOT to wugnot wrap', async () => {
+    await setup({ decimals: { [WUGNOT]: 0 } });
+    await screen.findByText('Balance 100', undefined, LOOKUP);
+
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+    await typeAmount('1');
+    await screen.findByText('Review wrap', undefined, LOOKUP);
+    await press('Review wrap');
+    expect(await screen.findByText('Confirm wrap', undefined, LOOKUP)).toBeTruthy();
+  });
+
+  it('reviews a wugnot to GNOT unwrap', async () => {
+    await setup({ grc20Balances: { [GNS]: '5000000', [WUGNOT]: '5000000' }, decimals: { [WUGNOT]: 0 } });
+    await screen.findByText('Balance 100', undefined, LOOKUP);
+
+    await press('Token to sell, GNOT');
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Buy GNOT' }, LOOKUP));
+    await typeAmount('1');
+    await screen.findByText('Review unwrap', undefined, LOOKUP);
+    await press('Review unwrap');
+    expect(await screen.findByText('Confirm unwrap', undefined, LOOKUP)).toBeTruthy();
   });
 });
 

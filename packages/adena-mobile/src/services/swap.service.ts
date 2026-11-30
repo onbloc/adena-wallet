@@ -328,14 +328,13 @@ export class SwapService {
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
-  // name the review then shows. Wrapped GNOT is the registry's wugnot like any GRC20; native GNOT keeps the
-  // bundled network metadata because the router trades it 1:1 in raw units as wugnot, so wugnot decimals never apply.
+  // name the review then shows. GNOT and wugnot keep their listed metadata: they move 1:1 in raw units.
   private async onChainTokens(network: Network, config: DexSwapConfig, tokens: SwapToken[]): Promise<SwapToken[]> {
     const assets = this.chainRegistry.assets(network);
 
     return Promise.all(tokens.map(async (token) => {
-      // An unregistered underlying token has no registry entry; its metadata is the bundled config's.
-      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token)) {
+      // An unregistered underlying token has no registry entry; wugnot's registry decimals (0 on gnoland-1) never apply.
+      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token) || token.id === config.wrappedNative.tokenPath) {
         return token;
       }
 

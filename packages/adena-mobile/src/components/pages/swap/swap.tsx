@@ -344,10 +344,11 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
           <BuyCard side={props.buy} suggestions={props.suggestedTokens} onSelect={props.onSelectBuyToken} onPick={props.onPickBuyToken} onFocus={props.onFocusBuy} />
         </View>
         {props.details && <Details details={props.details} expanded={props.detailsExpanded} onToggle={props.onToggleDetails} />}
-        {props.error && <InlineAlert tone='error' title={props.error} />}
-        {props.notice && <InlineAlert tone='warning' title={props.notice} />}
       </ScrollView>
       <View style={styles.dock}>
+        {/* Kept out of the scrolling body, which a long pair can fill, so a failure is never hidden. */}
+        {props.error && <InlineAlert tone='error' title={props.error} />}
+        {props.notice && <InlineAlert tone='warning' title={props.notice} />}
         <View style={styles.chips}>
           {SWAP_PERCENTS.map(percent => (
             <PercentChip
