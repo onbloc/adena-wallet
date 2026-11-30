@@ -2,26 +2,27 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { Linking } from 'react-native';
 import { launchImageLibrary } from 'react-native-image-picker';
-import { loadImage } from 'react-native-nitro-image';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
-import { createBarcodeScanner, useBarcodeScannerOutput } from 'react-native-vision-camera-barcode-scanner';
+import { useCameraDevice, useCameraPermission, useObjectOutput } from 'react-native-vision-camera';
 
 import { QrScannerScreen } from '../../../../src/containers/main/qr-scanner-screen';
+import NativeAdenaQrImageScanner from '../../../../src/native/NativeAdenaQrImageScanner';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('@react-navigation/native', () => ({ ...jest.requireActual('@react-navigation/native'), useIsFocused: () => true }));
+jest.mock('../../../../src/native/NativeAdenaQrImageScanner', () => ({ __esModule: true, default: { scanQrCodes: jest.fn() } }));
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-type ScannerOptions = { onBarcodeScanned: (barcodes: { rawValue?: string; displayValue?: string }[]) => void };
+type ScannerOptions = { types: string[]; onObjectsScanned: (objects: { type: string; value?: string }[]) => void };
 
 const permissionMock = useCameraPermission as unknown as jest.Mock;
 const deviceMock = useCameraDevice as unknown as jest.Mock;
-const outputMock = useBarcodeScannerOutput as unknown as jest.Mock;
+const outputMock = useObjectOutput as unknown as jest.Mock;
+const scanQrCodes = (NativeAdenaQrImageScanner as unknown as { scanQrCodes: jest.Mock }).scanQrCodes;
 
 const permission = (status: string, requestPermission = jest.fn(async () => status === 'authorized')) => ({
   status,
@@ -33,7 +34,7 @@ const permission = (status: string, requestPermission = jest.fn(async () => stat
 const scan = (...values: string[]): Promise<void> => act(async () => {
   const options = outputMock.mock.calls.at(-1)?.[0] as ScannerOptions;
 
-  options.onBarcodeScanned(values.map(rawValue => ({ rawValue })));
+  options.onObjectsScanned(values.map(value => ({ type: 'qr', value })));
 });
 
 const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }) => {
@@ -149,34 +150,32 @@ describe('QrScannerScreen', () => {
     expect(openSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('reads an address from a picked photo', async () => {
-    const dispose = jest.fn();
+  it('scans QR codes with the system object output, not MLKit', async () => {
+    await setup();
 
+    expect(outputMock.mock.calls.at(-1)?.[0]).toMatchObject({ types: ['qr'] });
+  });
+
+  it('reads an address from a picked photo', async () => {
     (launchImageLibrary as jest.Mock).mockResolvedValue({ assets: [{ uri: 'file:///tmp/qr.png' }] });
-    (loadImage as jest.Mock).mockResolvedValue({ dispose });
-    (createBarcodeScanner as jest.Mock).mockReturnValue({ scanCodesInImageAsync: jest.fn(async () => [{ rawValue: ADDRESS }]), dispose: jest.fn() });
+    scanQrCodes.mockResolvedValue([ADDRESS]);
     const { navigation } = await setup();
 
     await fireEvent.press(screen.getByRole('button', { name: 'From photos' }));
 
-    expect(loadImage).toHaveBeenCalledWith({ filePath: 'file:///tmp/qr.png' });
-    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(scanQrCodes).toHaveBeenCalledWith('file:///tmp/qr.png');
     expect(navigation.dispatch).toHaveBeenCalledWith(expect.objectContaining({ payload: { params: { scannedAddress: ADDRESS } } }));
   });
 
   const deferPhotoScan = (): ((payload: string) => Promise<void>) => {
-    let finish: (barcodes: { rawValue: string }[]) => void = () => undefined;
+    let finish: (payloads: string[]) => void = () => undefined;
 
     (launchImageLibrary as jest.Mock).mockResolvedValue({ assets: [{ uri: 'file:///tmp/qr.png' }] });
-    (loadImage as jest.Mock).mockResolvedValue({ dispose: jest.fn() });
-    (createBarcodeScanner as jest.Mock).mockReturnValue({
-      scanCodesInImageAsync: jest.fn(() => new Promise((resolve) => {
-        finish = resolve;
-      })),
-      dispose: jest.fn(),
-    });
+    scanQrCodes.mockImplementation(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
 
-    return payload => act(async () => finish([{ rawValue: payload }]));
+    return payload => act(async () => finish([payload]));
   };
 
   it('pauses live scans while a photo is decoded, so the photo result is used', async () => {
@@ -207,8 +206,7 @@ describe('QrScannerScreen', () => {
 
   it('explains a photo without a QR code', async () => {
     (launchImageLibrary as jest.Mock).mockResolvedValue({ assets: [{ uri: 'file:///tmp/none.png' }] });
-    (loadImage as jest.Mock).mockResolvedValue({ dispose: jest.fn() });
-    (createBarcodeScanner as jest.Mock).mockReturnValue({ scanCodesInImageAsync: jest.fn(async () => []), dispose: jest.fn() });
+    scanQrCodes.mockResolvedValue([]);
     const { navigation } = await setup();
 
     await fireEvent.press(screen.getByRole('button', { name: 'From photos' }));

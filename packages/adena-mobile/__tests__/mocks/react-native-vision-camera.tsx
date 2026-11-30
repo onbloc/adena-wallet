@@ -12,3 +12,8 @@ export const useCameraPermission = jest.fn(() => ({
 export const useCameraDevice = jest.fn((): unknown => ({ id: 'back', position: 'back' }));
 
 export const Camera = (): ReactElement => <View testID='camera' />;
+
+// Captures the latest object output options so tests can emit scanned codes.
+export const useObjectOutput = jest.fn((options: unknown) => ({ options }));
+
+export const isScannedCode = (object: object): boolean => 'value' in object;

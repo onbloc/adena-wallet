@@ -5,7 +5,7 @@ require Pod::Executable.execute_command('node', ['-p',
     {paths: [process.argv[1]]},
   )', __dir__]).strip
 
-# GoogleMLKit/BarcodeScanning (QR scanner) requires iOS 15.5.
+# The app's minimum iOS version.
 MIN_IOS_VERSION = '15.5'
 platform :ios, MIN_IOS_VERSION
 prepare_react_native_project!
