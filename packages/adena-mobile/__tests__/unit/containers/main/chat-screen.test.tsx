@@ -262,3 +262,53 @@ describe('ChatScreen transaction lookups', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: approved });
   });
 });
+
+describe('ChatScreen balance lookups', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const FOREIGN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+  const assets = [
+    { kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '11000000', decimals: 6 },
+    // Not in the wallet's token list: drawn from the lookup's own symbol and decimals.
+    { kind: 'token', assetId: 'gno.land/r/gnoswap/gns', symbol: 'GNS', amount: '2500000', decimals: 6 },
+  ] as const;
+
+  const lookup = async (owner: 'own' | 'foreign') => {
+    const { env, done, run, ask, address } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'balances', account: owner === 'own' ? address : FOREIGN, assets: [...assets] };
+      yield done;
+    });
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await ask('show all my balances');
+    await screen.findByTestId('chat-assets');
+
+    return { navigation };
+  };
+
+  it('draws the balances like the home token list, from the wallet’s token data where it has it', async () => {
+    await lookup('own');
+
+    expect(await screen.findByText('11 GNOT')).toBeTruthy();
+    expect(screen.getByText('2.5 GNS')).toBeTruthy();
+  });
+
+  it('opens the token page of one of the wallet’s own tokens', async () => {
+    const { navigation } = await lookup('own');
+
+    await fireEvent.press(await screen.findByText('11 GNOT'));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: 'ugnot' });
+  });
+
+  it('shows a looked-up address’s balances without a token page of its own to open', async () => {
+    const { navigation } = await lookup('foreign');
+
+    await fireEvent.press(await screen.findByText('11 GNOT'));
+
+    expect(navigation.navigate).not.toHaveBeenCalledWith('TokenDetails', expect.anything());
+  });
+});

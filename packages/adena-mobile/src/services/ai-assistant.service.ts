@@ -1,4 +1,4 @@
-import type { AIAgent, GenerateEvent as AgentEvent, PreparedTransaction, WalletOperationOptions } from 'adena-ai-llm-poc';
+import type { AIAgent, BalanceResult, GenerateEvent as AgentEvent, PreparedTransaction, WalletOperationOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 import type { LLMOnDevice } from 'adena-ai-llm-poc/llm/device';
 
@@ -205,6 +205,7 @@ export class AiAssistantService implements AccountScopedData {
     let conversation: Conversation | undefined;
     let completed = false;
     const drawn = new Set<string>();
+    const hiddenTexts: string[] = [];
 
     try {
       if (!isCurrent()) {
@@ -232,6 +233,8 @@ export class AiAssistantService implements AccountScopedData {
       const address = this.accountService.getAddress(account, network);
       // Lookups that do not name their account are read as the address the user typed, else the wallet's own.
       const hints = [...addressesIn(prompt), address];
+      // formatBalance validates its input itself, so the cast only names the type it then checks.
+      const formatBalance = (result: unknown): string => library.agent.formatBalance(result as BalanceResult);
 
       for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: true })) {
         if (!isCurrent()) {
@@ -251,18 +254,23 @@ export class AiAssistantService implements AccountScopedData {
             completed = !mapped.aborted;
           }
 
-          // What the chat draws as the app does (NFT cards, transactions) is left out of the answer's raw data.
-          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn) } : mapped;
+          // What the chat draws as the app does (NFT cards, transactions, balances) is left out of the answer's raw data.
+          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn, hiddenTexts) } : mapped;
 
           if (shown.type !== 'text' || shown.delta) {
             yield shown;
           }
         }
 
-        const lookup = toLookupEvent(event, network.chainId, hints);
+        const lookup = toLookupEvent(event, network.chainId, { hints, formatBalance });
 
         if (lookup) {
           drawn.add(lookup.tool);
+
+          if (lookup.hidden) {
+            hiddenTexts.push(lookup.hidden);
+          }
+
           yield lookup.event;
         }
       }

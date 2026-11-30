@@ -13,6 +13,7 @@ import { AiConfig, AiLocalModel, AiTransferDraft, AiTransferOutcome } from '../.
 import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
 import { useAiTransferReview } from '../../../hooks/use-ai-transfer-review';
+import { ChatBalanceSet, useChatBalances } from '../../../hooks/use-chat-balances';
 import { ChatNftSet, useChatNfts } from '../../../hooks/use-chat-nfts';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -41,12 +42,13 @@ const draftView = (draft: AiTransferDraft): ChatDraftView => ({
   state: 'pending',
 });
 
-const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction }: {
+const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken }: {
   wallet: WalletSnapshot;
   onBack: () => void;
   onOpenActivity: () => void;
   onOpenNft: (collection: NftCollection, item: NftItem) => void;
   onOpenTransaction: (activity: Activity) => void;
+  onOpenToken: (tokenId: string) => void;
 }): ReactElement => {
   const { aiAssistantService: assistant, accountService, networkService } = useContainer();
   const toast = useToastStore(state => state.show);
@@ -75,6 +77,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
   const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
   const [activitySets, setActivitySets] = useState<Record<string, Activity[]>>({});
+  const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
   const isCurrentScope = (): boolean => {
     const selectedAccount = accountService.getCurrentAccount();
@@ -266,6 +269,9 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
           case 'activities':
             setActivitySets(current => ({ ...current, [id]: event.activities }));
             break;
+          case 'balances':
+            setBalanceSets(current => ({ ...current, [id]: { account: event.account, assets: event.assets } }));
+            break;
           case 'error':
             update(message => ({ ...message, error: event.message }));
             break;
@@ -400,13 +406,15 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
     : ready && config.hasApiKey ? { kind: 'ready' } : { kind: 'needs-key' };
 
   const nfts = useChatNfts(network, wallet.address, nftSets);
+  const balances = useChatBalances(account, network, wallet.address, balanceSets);
   const prices = useTokenPricesQuery(network, draftTokens);
   const tokens = useTokenListQuery(account, network).data;
   const viewMessages = useMemo(() => messages.map((message) => {
     const nftViews = nfts.views[message.id];
+    const balanceViews = balances.views[message.id];
     const activities = activitySets[message.id];
 
-    if (!message.drafts && !nftViews && !activities) {
+    if (!message.drafts && !nftViews && !balanceViews && !activities) {
       return message;
     }
 
@@ -419,9 +427,11 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       }),
       nfts: nftViews?.cards,
       nftsMore: nftViews?.more,
+      assets: balanceViews?.items,
+      assetsOpenable: balanceViews?.openable,
       activities: activities && toActivitySectionViews(groupActivities(activities, tokens ?? [])),
     };
-  }), [messages, prices.data, nfts.views, activitySets, tokens]);
+  }), [messages, prices.data, nfts.views, balances.views, activitySets, tokens]);
 
   return (
     <Chat
@@ -450,6 +460,13 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
           onOpenTransaction(activity);
         }
       }}
+      onOpenAsset={(key): void => {
+        const tokenId = balances.tokenIdOf(key);
+
+        if (tokenId) {
+          onOpenToken(tokenId);
+        }
+      }}
       review={transferReview.review}
       onNewChat={(): void => {
         stop();
@@ -458,6 +475,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
         setDraftTokens([]);
         setNftSets({});
         setActivitySets({});
+        setBalanceSets({});
         setMessages([]);
       }}
       onReviewDraft={(id) => {
@@ -496,6 +514,7 @@ export const ChatScreen = ({ navigation }: NativeStackScreenProps<MainStackParam
       onOpenActivity={(): void => navigation.navigate('Main', { screen: 'Activity' })}
       onOpenNft={(collection, item): void => navigation.navigate('NftDetail', { collection, item })}
       onOpenTransaction={(activity): void => navigation.navigate('ActivityDetail', { activity })}
+      onOpenToken={(tokenId): void => navigation.navigate('TokenDetails', { tokenId })}
     />
   );
 };

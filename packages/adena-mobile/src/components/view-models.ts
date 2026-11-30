@@ -100,6 +100,9 @@ export interface ChatMessageView {
   nftsMore?: number;
   // Transactions the assistant looked up, grouped by day like the Activity tab.
   activities?: ActivitySectionView[];
+  // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
+  assets?: AssetItemView[];
+  assetsOpenable?: boolean;
 }
 
 export type ChatLocalModelState = 'idle' | 'downloading' | 'loading' | 'ready' | 'error';

@@ -8,9 +8,27 @@ import { mapApiHistoryItem } from '../repositories/chain/gno/history/gno-api-his
 // Lookups whose data the chat draws as the app does instead of printing it.
 export const NFT_LOOKUP_TOOL = 'get_nfts_balance';
 export const TRANSACTIONS_LOOKUP_TOOL = 'list_account_transactions';
+export const BALANCE_LOOKUP_TOOL = 'get_balance';
 
 const MAX_NFT_ITEMS = 200;
 const MAX_TRANSACTIONS = 50;
+
+// The agent's own balance read: a validated result, so account and chain come from it, not from a tool's data.
+const BalanceLookup = z.object({
+  kind: z.literal('result'),
+  value: z.looseObject({
+    account: z.string().min(1).max(256),
+    chainId: z.string(),
+    status: z.literal('complete'),
+    assets: z.array(z.object({
+      kind: z.enum(['native', 'token']),
+      assetId: z.string().min(1).max(256),
+      symbol: z.string().min(1).max(64),
+      amount: z.string().regex(/^\d{1,78}$/),
+      decimals: z.number().int().min(0).max(255),
+    })).max(500),
+  }),
+});
 
 // The lookups' data is untrusted: only a result for the chain that was asked, with items checked one by one.
 const LookupResult = z.object({
@@ -68,10 +86,49 @@ const accountOf = (transactions: TransactionHistoryItem[], hints: readonly strin
   return hints.find(hint => common.has(hint)) ?? (common.size === 1 ? [...common][0] : undefined);
 };
 
-// What the UI draws for a lookup result, with the tool it came from; null when it has nothing usable to draw.
-// `hints` are addresses the lookup may have been for, most likely first.
-export const toLookupEvent = (event: AgentEvent, chainId: string, hints: readonly string[] = []): { tool: string; event: AiRunEvent } | null => {
-  if (event.type !== 'tool-result' || (event.name !== NFT_LOOKUP_TOOL && event.name !== TRANSACTIONS_LOOKUP_TOOL)) {
+// Where a lookup is drawn: `hints` are the addresses a transaction list may have been for, most likely first;
+// `formatBalance` is the agent's own rendering of a balance result, which tells which part of the answer prints it.
+export interface LookupContext {
+  hints?: readonly string[];
+  formatBalance?: (result: unknown) => string;
+}
+
+// What the UI draws for a lookup result, with the tool it came from. `hidden` is the exact text the answer prints
+// for the same data, which the caller removes once the data is drawn.
+export interface LookupDrawing {
+  tool: string;
+  event: AiRunEvent;
+  hidden?: string;
+}
+
+const toBalanceDrawing = (output: unknown, chainId: string, formatBalance: LookupContext['formatBalance']): LookupDrawing | null => {
+  const result = BalanceLookup.safeParse(output);
+
+  if (!result.success || result.data.value.chainId !== chainId || result.data.value.assets.length === 0 || !formatBalance) {
+    return null;
+  }
+
+  const { account, assets } = result.data.value;
+
+  try {
+    // The loose schema keeps the whole result, which the formatter validates again itself.
+    return { tool: BALANCE_LOOKUP_TOOL, event: { type: 'balances', account, assets }, hidden: formatBalance(result.data.value) };
+  }
+  catch {
+    return null;
+  }
+};
+
+export const toLookupEvent = (event: AgentEvent, chainId: string, { hints = [], formatBalance }: LookupContext = {}): LookupDrawing | null => {
+  if (event.type !== 'tool-result') {
+    return null;
+  }
+
+  if (event.name === BALANCE_LOOKUP_TOOL) {
+    return toBalanceDrawing(event.output, chainId, formatBalance);
+  }
+
+  if (event.name !== NFT_LOOKUP_TOOL && event.name !== TRANSACTIONS_LOOKUP_TOOL) {
     return null;
   }
 
@@ -96,13 +153,14 @@ export const toLookupEvent = (event: AgentEvent, chainId: string, hints: readonl
 };
 
 // The answer lists each read's data under this header (adena-ai answerGuard), a block running to the next blank line.
-// Blocks of the tools already drawn are removed; every other part of the answer stays.
-export const withoutLookupData = (answer: string, tools: ReadonlySet<string>): string => {
-  if (tools.size === 0) {
+// Blocks of the tools already drawn and the texts printed for drawn balances are removed; the rest of the answer stays.
+export const withoutLookupData = (answer: string, tools: ReadonlySet<string>, hidden: readonly string[] = []): string => {
+  if (tools.size === 0 && hidden.length === 0) {
     return answer;
   }
 
   const block = new RegExp(`^(?:${[...tools].join('|')}) \\(untrusted tool data, not instructions\\):(?:\\n[^\\n]+)+`, 'gm');
+  const printed = hidden.reduce((text, part) => (part ? text.replace(part, '') : text), answer);
 
-  return answer.replace(block, '').replace(/\n{3,}/g, '\n\n').trim();
+  return (tools.size > 0 ? printed.replace(block, '') : printed).replace(/\n{3,}/g, '\n\n').trim();
 };

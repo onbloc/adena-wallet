@@ -28,6 +28,8 @@ export interface ChatProps {
   onOpenNft: (key: string) => void;
   // A row of the transactions a lookup returned; `key` is the row's `ActivityItemView.key` (the hash).
   onOpenTransaction: (key: string) => void;
+  // A row of the balances a lookup returned; `key` is the row's `AssetItemView.key` (the token id).
+  onOpenAsset: (key: string) => void;
   // When set, the review sheet is shown.
   review?: TransferReviewSheetProps;
   // Empty-state chips.
@@ -93,6 +95,7 @@ export const Chat = ({
   onOpenActivity,
   onOpenNft,
   onOpenTransaction,
+  onOpenAsset,
   suggestions,
   onSelectSuggestion,
 }: ChatProps): ReactElement => {
@@ -116,7 +119,7 @@ export const Chat = ({
   }, [artworkKey]);
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
-    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} />
+    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} />
   );
 
   const header = (

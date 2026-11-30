@@ -539,15 +539,20 @@ describe('AiAssistantService', () => {
   it('routes real agent balance reads to the selected chain and keeps account/network history isolated', async () => {
     const env = await setupNetworkAssistant();
     const text = (events: AiRunEvent[]): string => events.flatMap(event => event.type === 'text' ? [event.delta] : []).join('');
+    const amountsOf = (events: AiRunEvent[]): string[] => events.flatMap(event => event.type === 'balances' ? event.assets.map(asset => asset.amount) : []);
 
-    expect(text(await env.run())).toContain('11 GNOT');
+    const balances = await env.run();
+
+    // The balance is drawn as the app's token list, so the answer no longer prints it.
+    expect(amountsOf(balances)).toEqual(['11000000']);
+    expect(text(balances)).not.toContain('11 GNOT');
     expect(env.endpoints.every(url => url === 'https://dev-gnoscan-v2.api.onbloc.xyz/mcp')).toBe(true);
     expect(env.mainnet.calls).toEqual([{ name: 'get_native_balance', arguments: { address: OWNER } }]);
     env.endpoints.splice(0);
     env.container.networkService.selectNetwork(ONYX_NETWORK.id);
     expect(env.container.aiAssistantService.isSupported(ONYX_NETWORK)).toBe(true);
     expect(await env.container.aiAssistantService.getTurns({ ...scope, networkId: ONYX_NETWORK.id })).toEqual([]);
-    expect(text(await env.run())).toContain('22 GNOT');
+    expect(amountsOf(await env.run())).toEqual(['22000000']);
     expect(env.endpoints.every(url => url === 'https://dev-testnet-gnoscan-v2.api.onbloc.xyz/mcp')).toBe(true);
     expect(env.onyx.calls).toEqual([{ name: 'get_native_balance', arguments: { address: OWNER } }]);
     expect(await env.container.aiAssistantService.getTurns(scope)).toEqual([
@@ -555,7 +560,7 @@ describe('AiAssistantService', () => {
     ]);
     env.container.accountService.selectAccount('account-2');
     expect(await env.container.aiAssistantService.getTurns({ networkId: ONYX_NETWORK.id, accountId: 'account-2' })).toEqual([]);
-    expect(text(await env.run())).toContain('22 GNOT');
+    expect(amountsOf(await env.run())).toEqual(['22000000']);
     env.container.accountService.selectAccount(account.id);
     expect(await env.container.aiAssistantService.getTurns({ ...scope, networkId: ONYX_NETWORK.id })).toHaveLength(1);
   });

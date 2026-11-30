@@ -5,6 +5,7 @@ import { useThemeColors } from '../../../theme';
 import { Icon, Spinner, Text } from '../../atoms';
 import { ChatDraftView, ChatMessageView, ChatToolView } from '../../view-models';
 import { ActivityList } from '../activity-list';
+import { ChatAssetList } from '../chat-asset-list';
 import { ChatDraftCard } from '../chat-draft-card';
 import { ChatNftGrid } from '../chat-nft-grid';
 import { InlineAlert } from '../inline-alert';
@@ -17,6 +18,7 @@ export interface ChatBubbleProps {
   onViewActivity?: () => void;
   onOpenNft?: (key: string) => void;
   onOpenTransaction?: (key: string) => void;
+  onOpenAsset?: (key: string) => void;
 }
 
 const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
@@ -34,7 +36,7 @@ const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
 };
 
 // User text on the right, assistant text on the left with tool activity, warnings, errors and draft cards beneath.
-export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction }: ChatBubbleProps): ReactElement => {
+export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset }: ChatBubbleProps): ReactElement => {
   const styles = useStyles();
   const isUser = message.role === 'user';
   const hasBody = message.text.length > 0 || message.streaming;
@@ -55,7 +57,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
           {message.tools.map(tool => <ToolChip key={tool.id} tool={tool} />)}
         </View>
       )}
-      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length)
+      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length || message.assets?.length)
         ? (
             <View style={styles.attachments}>
               {message.warnings?.map(warning => <InlineAlert key={warning} tone='warning' title={warning} />)}
@@ -68,6 +70,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                   onViewActivity={() => onViewActivity?.()}
                 />
               ))}
+              {message.assets?.length ? <ChatAssetList items={message.assets} onOpen={message.assetsOpenable ? key => onOpenAsset?.(key) : undefined} /> : null}
               {message.nfts?.length ? <ChatNftGrid items={message.nfts} more={message.nftsMore} onOpen={key => onOpenNft?.(key)} /> : null}
               {message.activities?.length
                 ? <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />

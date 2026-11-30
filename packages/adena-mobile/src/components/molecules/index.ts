@@ -7,6 +7,7 @@ export * from './balance-header';
 export * from './bottom-navigation';
 export * from './bottom-sheet';
 export * from './card';
+export * from './chat-asset-list';
 export * from './chat-bubble';
 export * from './chat-composer';
 export * from './chat-draft-card';
