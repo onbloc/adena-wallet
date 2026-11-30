@@ -227,7 +227,7 @@ as `agent://<client name>.agent`.
 | `host_untrusted` | Another program serves `~/.adena-agent/agent.sock`. Stop it and run `install-host` again |
 | `key_protection_unavailable` | This process could not protect session keys (see `key_protection` in `get_status`). Restart the server; `ADENA_MCP_ALLOW_UNHARDENED=1` accepts the risk |
 | `session_mismatch` / `session_not_found` | The session on chain differs from the request, or is missing: the request was changed on its way to Adena. The key is destroyed; revoke unknown sessions in Adena > Manage Sessions and reinstall the host |
-| `adena_unreachable` | Open the browser, unlock Adena and turn on AI Agent Connection |
+| `adena_unreachable` | Open the browser and go to AI Agent Connection in Adena: turn it on if it is off, or choose **Continue setup** if it is already on (turning it off drops the agents' approvals) |
 | `not_connected` | Call `connect_wallet` and approve it in Adena |
 | `session_required` | Create a session with the `required_allow_paths` in the error, or use `signer: "wallet"` |
 | `master_requests_disabled` | Use a session, or turn on *Allow master account requests* in Adena |

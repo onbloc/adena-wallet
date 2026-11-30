@@ -148,8 +148,8 @@ function setup(args) {
 
   process.stdout.write(
     '\nNext steps:\n' +
-      '  1. In Adena: Settings > Security & Privacy > AI Agent Connection > Enable agent connection\n' +
-      '     (reload Adena if the screen asks).\n' +
+      '  1. In Adena: Settings > Security & Privacy > AI Agent Connection. Turn it on, or choose\n' +
+      '     Continue setup if it is already on, and follow the setup page.\n' +
       '  2. Restart your AI client and ask it to "connect my Adena wallet"; approve the connection in Adena.\n',
   );
 }
