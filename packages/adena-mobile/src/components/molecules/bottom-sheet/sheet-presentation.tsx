@@ -1,5 +1,5 @@
-import React, { PropsWithChildren, ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, KeyboardAvoidingView, LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import React, { createContext, PropsWithChildren, ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, GestureResponderHandlers, KeyboardAvoidingView, LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { radius, spacing, useThemeColors } from '../../../theme';
@@ -14,6 +14,10 @@ const EXIT_MS = 220;
 // A drag this far, or this fast, closes the sheet; anything less springs back.
 const CLOSE_DISTANCE = 96;
 const CLOSE_VELOCITY = 0.9;
+
+// Drag-to-close handlers for the sheet's top area (grabber and title). The content never closes the sheet,
+// so dragging a scroll view down only scrolls it.
+export const SheetDragContext = createContext<GestureResponderHandlers | undefined>(undefined);
 
 export interface SheetPresentationProps {
   // False while the sheet must stay, e.g. during a signing request.
@@ -68,7 +72,6 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
 
     return {
       leave,
-      // Vertical drags the content does not claim (scroll views keep their own) move the sheet.
       responder: PanResponder.create({
         onMoveShouldSetPanResponder: (_, gesture) => latestRef.current.dismissible && gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
         onPanResponderMove: (_, gesture) => offset.setValue(Math.max(0, gesture.dy)),
@@ -93,7 +96,6 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
       </Animated.View>
       <KeyboardAvoidingView behavior='padding' style={styles.anchor} pointerEvents='box-none'>
         <Animated.View
-          {...pan.responder.panHandlers}
           accessibilityViewIsModal
           onAccessibilityEscape={dismissible ? pan.leave : undefined}
           onLayout={handleLayout}
@@ -103,7 +105,7 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
           ]}
           testID='sheet-presentation'
         >
-          {children}
+          <SheetDragContext value={pan.responder.panHandlers}>{children}</SheetDragContext>
         </Animated.View>
       </KeyboardAvoidingView>
     </View>

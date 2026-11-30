@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Text } from '../../../../src/components/atoms';
-import { SheetPresentation } from '../../../../src/components/molecules';
+import { SheetFrame, SheetPresentation } from '../../../../src/components/molecules';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
 
@@ -50,5 +50,21 @@ describe('SheetPresentation', () => {
     await act(async () => jest.advanceTimersByTime(500));
     expect(onDismiss).not.toHaveBeenCalled();
     expect(screen.getByTestId('sheet-presentation').props.onAccessibilityEscape).toBeUndefined();
+  });
+
+  it('closes by dragging the grabber and title only, never the scrolling content', async () => {
+    await render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <SheetPresentation dismissible onDismiss={jest.fn()}>
+          <SheetFrame title='Tokens' onClose={jest.fn()}>
+            <ScrollView testID='sheet-content'><Text>Row</Text></ScrollView>
+          </SheetFrame>
+        </SheetPresentation>
+      </SafeAreaProvider>,
+    );
+
+    expect(screen.getByTestId('sheet-drag-area').props.onMoveShouldSetResponder).toEqual(expect.any(Function));
+    expect(screen.getByTestId('sheet-presentation').props.onMoveShouldSetResponder).toBeUndefined();
+    expect(screen.getByTestId('sheet-content').props.onMoveShouldSetResponder).toBeUndefined();
   });
 });

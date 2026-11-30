@@ -46,8 +46,7 @@ describe('BottomSheet without a sheet navigator', () => {
 
   it('keeps the sheet and its content views unflattened so a ScrollView stays nested', async () => {
     await render(renderSheet());
-    const header = screen.getByRole('header', { name: 'Sheet title' });
-    const sheet = header.parent?.parent;
+    const sheet = screen.getByTestId('sheet-drag-area').parent;
 
     expect(sheet?.props.collapsable).toBe(false);
     expect(screen.getByText('Body').parent?.props.collapsable).toBe(false);

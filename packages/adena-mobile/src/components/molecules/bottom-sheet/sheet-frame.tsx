@@ -1,4 +1,4 @@
-import React, { PropsWithChildren, ReactElement } from 'react';
+import React, { PropsWithChildren, ReactElement, use } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -6,7 +6,7 @@ import { useKeyboardHeight } from '../../../hooks/use-keyboard-height';
 import { spacing } from '../../../theme';
 import { IconButton, Text } from '../../atoms';
 import { useStyles } from './bottom-sheet.styles';
-import { JS_SHEET } from './sheet-presentation';
+import { JS_SHEET, SheetDragContext } from './sheet-presentation';
 
 export interface SheetFrameProps {
   title: string;
@@ -22,6 +22,7 @@ export const SheetFrame = ({ title, description, onClose, children }: PropsWithC
   const insets = useSafeAreaInsets();
   const keyboardUp = useKeyboardHeight() > 0;
   const bottomInset = JS_SHEET && keyboardUp ? 0 : insets.bottom;
+  const dragHandlers = use(SheetDragContext);
 
   return (
     // Keeps the children inside this view. Fabric otherwise hoists them into the screen's content wrapper, where
@@ -30,13 +31,15 @@ export const SheetFrame = ({ title, description, onClose, children }: PropsWithC
       collapsable={false}
       style={[
         styles.sheet,
-        { paddingTop: spacing.space8, paddingBottom: bottomInset + spacing.space20 },
+        { paddingBottom: bottomInset + spacing.space20 },
       ]}
     >
-      <View style={styles.handle} />
-      <View style={styles.header}>
-        <Text variant='title' style={styles.title} accessibilityRole='header'>{title}</Text>
-        {onClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
+      <View {...dragHandlers} style={styles.dragArea} testID='sheet-drag-area'>
+        <View style={styles.handle} />
+        <View style={styles.header}>
+          <Text variant='title' style={styles.title} accessibilityRole='header'>{title}</Text>
+          {onClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
+        </View>
       </View>
       {description && <Text variant='body' color='secondary'>{description}</Text>}
       <View collapsable={false} style={styles.content}>{children}</View>
