@@ -2,6 +2,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement } from 'react';
 import { Share } from 'react-native';
 
+import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
 import { ReceivePage } from '../../../components/pages';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
@@ -27,7 +28,7 @@ export const ReceiveScreen = ({ navigation }: NativeStackScreenProps<MainStackPa
 
   const handleScan = (): void => navigation.replace('QrScanner');
 
-  return (
+  const page = (
     <ReceivePage
       accountName={account?.name ?? ''}
       address={address}
@@ -39,4 +40,6 @@ export const ReceiveScreen = ({ navigation }: NativeStackScreenProps<MainStackPa
       onScan={handleScan}
     />
   );
+
+  return JS_SHEET ? <SheetPresentation dismissible onDismiss={navigation.goBack}>{page}</SheetPresentation> : page;
 };

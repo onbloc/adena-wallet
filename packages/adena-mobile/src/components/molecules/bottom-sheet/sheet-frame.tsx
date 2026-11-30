@@ -1,10 +1,12 @@
 import React, { PropsWithChildren, ReactElement } from 'react';
-import { Platform, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useKeyboardHeight } from '../../../hooks/use-keyboard-height';
 import { spacing } from '../../../theme';
 import { IconButton, Text } from '../../atoms';
 import { useStyles } from './bottom-sheet.styles';
+import { JS_SHEET } from './sheet-presentation';
 
 export interface SheetFrameProps {
   title: string;
@@ -13,24 +15,25 @@ export interface SheetFrameProps {
   onClose?: () => void;
 }
 
-// Sheet chrome: title, close button, description and a 24px inset. iOS draws the native grabber and
-// lays the sheet out above the home indicator; Android's sheet runs under the navigation bar.
+// Sheet chrome: grabber, title, close button, description and a 24px inset. The sheet runs under the home
+// indicator or navigation bar, so the bottom inset is kept clear, except above the iOS keyboard.
 export const SheetFrame = ({ title, description, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const nativeGrabber = Platform.OS === 'ios';
+  const keyboardUp = useKeyboardHeight() > 0;
+  const bottomInset = JS_SHEET && keyboardUp ? 0 : insets.bottom;
 
   return (
     // Keeps the children inside this view. Fabric otherwise hoists them into the screen's content wrapper, where
-    // react-native-screens finds the ScrollView and stretches it over the whole sheet (iOS formSheet).
+    // react-native-screens finds the ScrollView and stretches it over the whole sheet (native formSheet).
     <View
       collapsable={false}
       style={[
         styles.sheet,
-        { paddingTop: nativeGrabber ? spacing.space20 : spacing.space8, paddingBottom: (nativeGrabber ? 0 : insets.bottom) + spacing.space20 },
+        { paddingTop: spacing.space8, paddingBottom: bottomInset + spacing.space20 },
       ]}
     >
-      {!nativeGrabber && <View style={styles.handle} />}
+      <View style={styles.handle} />
       <View style={styles.header}>
         <Text variant='title' style={styles.title} accessibilityRole='header'>{title}</Text>
         {onClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
