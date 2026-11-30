@@ -18,8 +18,8 @@
 		A0C1D2E3F4051627384950A1 /* AdenaCloudBackupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0C1D2E3F4051627384950A2 /* AdenaCloudBackupStore.swift */; };
 		A0C1D2E3F4051627384950A3 /* AdenaCloudBackup.mm in Sources */ = {isa = PBXBuildFile; fileRef = A0C1D2E3F4051627384950A4 /* AdenaCloudBackup.mm */; };
 		B1D2E3F405162738495A6B01 /* AdenaSecureClipboard.mm in Sources */ = {isa = PBXBuildFile; fileRef = B1D2E3F405162738495A6B02 /* AdenaSecureClipboard.mm */; };
-		C2E3F405162738495A6B7C03 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C04 /* Vision.framework */; };
 		C2E3F405162738495A6B7C01 /* AdenaQrImageScanner.mm in Sources */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C02 /* AdenaQrImageScanner.mm */; };
+		C2E3F405162738495A6B7C03 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C2E3F405162738495A6B7C04 /* Vision.framework */; };
 		E5B26D17A257A9AE12CE8A37 /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5181AA330E86C988E6E73B72 /* Inter-Regular.ttf */; };
 		ECA4983C50E9B365C922C917 /* Inter-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 6C4A1DB47C2AE8F4B6C903CA /* Inter-SemiBold.ttf */; };
 /* End PBXBuildFile section */
