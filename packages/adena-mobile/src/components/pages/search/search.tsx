@@ -153,8 +153,8 @@ const Explore = (props: SearchPageProps): ReactElement => {
       )}
       {explore.tab === 'nfts' && (
         <>
-          <ExploreList title='Just minted' section={explore.justMinted} empty='No recent mints' renderItem={renderCollection} />
           <ExploreList title='Rising · 24h' section={explore.rising} empty='No collection activity in the last 24h' renderItem={renderCollection} />
+          <ExploreList title='Just minted' section={explore.justMinted} empty='No recent mints' renderItem={renderCollection} />
         </>
       )}
     </>

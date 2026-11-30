@@ -81,7 +81,9 @@ describe('SearchPage', () => {
 
     await renderPage(<SearchPage {...page} />);
 
-    expect(screen.getByText('Just minted')).toBeTruthy();
+    const headers = screen.getAllByRole('header').map(header => header.props.children);
+
+    expect(headers.indexOf('Rising · 24h')).toBeLessThan(headers.indexOf('Just minted'));
     expect(screen.getByText('No collection activity in the last 24h')).toBeTruthy();
     await fireEvent.press(screen.getByText('GNOSWAP NFT #1'));
 
