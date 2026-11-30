@@ -230,6 +230,9 @@ construction as the vault.
 - **Every master-key signature is approved by the user.** Session creation
   and revocation always open a popup; master account transactions are off by
   default and open a popup when allowed. There is no automatic approval.
+- **Errors reveal nothing internal.** Adena's own errors have fixed messages;
+  an unexpected error is reported as `internal_error` with a fixed text and
+  logged to the extension console.
 - **Only the approved process can ask.** Requests that read the account or
   open a popup need the token issued to the calling process, checked
   against the encrypted grants.

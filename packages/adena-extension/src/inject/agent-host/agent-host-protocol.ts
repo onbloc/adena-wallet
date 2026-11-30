@@ -575,6 +575,8 @@ export const toErrorResponse = (id: string, error: unknown): AgentHostResponse =
   if (error instanceof AgentHostRequestError) {
     return { id, error: { code: error.code, message: error.message } };
   }
-  const message = error instanceof Error ? error.message : 'unexpected error';
-  return { id, error: { code: 'internal_error', message } };
+  // An unexpected error's message may carry anything from inside Adena, so it
+  // stays in the extension console and the agent gets a fixed text.
+  console.warn('agent request failed', error);
+  return { id, error: { code: 'internal_error', message: 'internal error in Adena' } };
 };

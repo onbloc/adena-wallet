@@ -347,8 +347,12 @@ describe('toErrorResponse', () => {
     });
   });
 
-  it('maps unknown errors to internal_error', () => {
-    expect(toErrorResponse('1', new Error('boom')).error?.code).toBe('internal_error');
+  it('maps unknown errors to internal_error without their message', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(toErrorResponse('1', new Error('boom')).error).toEqual({
+      code: 'internal_error',
+      message: 'internal error in Adena',
+    });
   });
 });
 

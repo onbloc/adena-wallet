@@ -12,6 +12,7 @@ referred to here.
   - [The agent host](#the-agent-host)
   - [The connection token](#the-connection-token)
   - [Stopping an agent](#stopping-an-agent)
+  - [What can reach the agent](#what-can-reach-the-agent)
 - [What limits an agent](#what-limits-an-agent)
 - [Local processes](#local-processes)
 - [Web pages and other extensions](#web-pages-and-other-extensions)
@@ -127,6 +128,23 @@ socket and Adena, and sets each request's `peer` from the OS (see
   `sign_transaction` stays valid too. The AI Agent Connection screen says so
   and links to Manage Sessions, where the user sees the master account's
   sessions and revokes them (one, or all).
+
+### What can reach the agent
+
+Neither key nor anything that unlocks one (private key, mnemonic, password,
+session key) is sent to the agent or written anywhere it can read. Checked
+against the code:
+
+| Path | What it carries |
+|---|---|
+| Adena's results | Each method builds its result from named fields only: `get_status` (version, wallet and connection state, policy, chain id, RPC URL), `connect` (address, chain id, RPC URL, connection token), `get_account` (address, chain id, RPC URL), `create_session` / `revoke_session` / `send_transaction` (transaction hash, height, address, chain id, RPC URL), `sign_transaction` (the signed transaction, signer address, chain id). From a popup's answer only the hash and height, or the encoded signed transaction, are taken. Adena accepts no other method |
+| Adena's errors | Fixed messages. A failed transaction carries the chain's log. An unexpected error is reported as `internal_error` with a fixed text; its details stay in the extension console |
+| Approval popups | The request's messages, memo, gas, network and account id. Signing happens inside Adena |
+| Agent host | Rewrites only each request's `id` and `peer` and passes the rest through. It logs errors and its start, never request contents or tokens |
+| adena-mcp | A session key formats, logs and serializes as its address only (`String`, `GoString`, `Format`, `LogValue`, `MarshalJSON`, `MarshalText`; `TestFormattingNeverExposesInternals`). Tool results carry the public session record. The connection token is removed from `connect_wallet`'s result and kept in memory. `sessions.json` holds public data only |
+| Tool inputs | No tool takes a private key, mnemonic or password, and the agent instructions forbid asking the user for one |
+
+A signed transaction carries a signature, not a key.
 
 ## What limits an agent
 

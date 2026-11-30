@@ -280,7 +280,8 @@ In short (details in [docs/security.md](docs/security.md)):
 
 - Adena signs with the master key only after the user approves a popup, and
   no agent request returns key material. Master account requests are off by
-  default.
+  default. What can reach the agent, path by path, is listed in
+  [What can reach the agent](docs/security.md#what-can-reach-the-agent).
 - Session keys exist only in adena-mcp's hardened, locked memory, are never
   stored or shown, and are wiped when destroyed. adena-mcp refuses to make
   keys if it cannot harden itself.
