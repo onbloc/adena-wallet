@@ -8,6 +8,8 @@ export interface NftRepository {
   // Image URI (http(s) or data:) or null when the collection exposes none.
   getTokenUri(packagePath: string, nftId: string, network: Network): Promise<string | null>;
   getMetadata(packagePath: string, nftId: string, network: Network): Promise<NftMetadata | null>;
+  // Curated collection logos keyed by package path.
+  getCollectionLogos(network: Network): Promise<Record<string, string>>;
   buildTransferMessages(params: NftTransferParams): unknown[];
 }
 

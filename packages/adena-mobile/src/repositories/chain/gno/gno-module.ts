@@ -26,7 +26,7 @@ export const createGnoModule = ({ providerFactory, http }: GnoModuleDeps): Chain
     chain: new GnoChainRepository(providerFactory),
     assets: new GnoAssetRepository(providerFactory, tokenResources, new GnoGrc20Registry(providerFactory), api),
     swap: new GnoSwapRepository(providerFactory, new GnoswapApiClient(http), tokenResources),
-    nfts: new GnoNftRepository(providerFactory, api),
+    nfts: new GnoNftRepository(providerFactory, api, tokenResources),
     history: new GnoHistoryRepository(api),
   };
 };

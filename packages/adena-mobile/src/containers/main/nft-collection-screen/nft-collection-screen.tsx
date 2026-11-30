@@ -10,7 +10,7 @@ import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useAddressNftItemsQuery, useCollectionItemsQuery } from '../../../queries/explore.queries';
-import { refetchUnresolvedNftUris, useNftItemsQuery } from '../../../queries/nft.queries';
+import { refetchUnresolvedNftUris, useNftCollectionLogos, useNftItemsQuery } from '../../../queries/nft.queries';
 
 export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftCollection'>): ReactElement => {
   const { collection, ownerAddress, allItems = false } = route.params;
@@ -34,6 +34,7 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
     enabled: collection.supportsTokenUri,
   }])[collection.id];
 
+  const logos = useNftCollectionLogos(network);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const pull = usePullToRefresh(() => {
@@ -64,6 +65,7 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
       subtitle={collection.packagePath}
       thumbnailUri={thumbnail?.uri}
       thumbnailLoading={thumbnail?.loading}
+      logoUrl={logos[collection.packagePath]}
       stats={[
         ...(allItems ? [] : [{ label: 'Owned', value: String(collection.ownedCount) }]),
         { label: 'Symbol', value: collection.symbol },

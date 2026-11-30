@@ -76,6 +76,14 @@ describe('SearchPage', () => {
     expect(page.onExploreTabChange).toHaveBeenCalledWith('nfts');
   });
 
+  it('shows a rising collection with its curated logo instead of initials', async () => {
+    const rising = { items: [{ key: 'c', name: 'Logo Club', caption: '+1 mint · 2 transfers', imageLoading: false, logoUrl: 'https://resource.test/logo.png' }], loading: false };
+    const { container } = await renderPage(<SearchPage {...props({ query: '', searching: false, explore: explore({ tab: 'nfts', rising }) })} />);
+
+    expect(container.queryAll(node => node.type === 'Image' && (node.props.source as { uri?: string })?.uri === 'https://resource.test/logo.png')).toHaveLength(1);
+    expect(screen.queryByText('LC')).toBeNull();
+  });
+
   it('shows the NFT highlights on the NFTs tab', async () => {
     const page = props({ query: '', searching: false, explore: explore({ tab: 'nfts', rising: emptySection }) });
 

@@ -32,6 +32,8 @@ export interface SearchCollectionView {
   caption: string;
   imageUri?: string | null;
   imageLoading: boolean;
+  // Curated collection logo, used when there is no item image.
+  logoUrl?: string;
   value?: string;
 }
 
@@ -101,7 +103,9 @@ const CollectionRow = ({ collection, onOpen }: { collection: SearchCollectionVie
     <ListRow
       leading={collection.imageUri || collection.imageLoading
         ? <View style={styles.collectionThumbnail}><NftImage uri={collection.imageUri} loading={collection.imageLoading} /></View>
-        : <Avatar name={collection.name} />}
+        : collection.logoUrl
+          ? <TokenImage symbol={collection.name} imageUrl={collection.logoUrl} />
+          : <Avatar name={collection.name} />}
       label={collection.name}
       description={collection.caption}
       value={collection.value}

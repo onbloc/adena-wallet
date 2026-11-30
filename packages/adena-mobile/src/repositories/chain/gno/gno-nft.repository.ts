@@ -7,6 +7,7 @@ import { NftRepository, NftTransferParams } from '../nft-repository';
 import { GnoMessage, GnoMessageType } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
 import { decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
+import { GnoTokenResourceRepository } from './gno-token-resource.repository';
 
 const MAX_URI_LENGTH = 2 * 1024 * 1024;
 // Bounds how many API pages one getItems call reads while skipping empty or operated-only pages.
@@ -76,7 +77,15 @@ const toMetadata = (json: Record<string, unknown>): NftMetadata => {
 export class GnoNftRepository implements NftRepository {
   readonly family = ChainFamily.GNO;
 
-  constructor(private readonly providerFactory: GnoProviderFactory, private readonly api: OnblocApiClient) {}
+  constructor(
+    private readonly providerFactory: GnoProviderFactory,
+    private readonly api: OnblocApiClient,
+    private readonly tokenResources: GnoTokenResourceRepository,
+  ) {}
+
+  getCollectionLogos(network: Network): Promise<Record<string, string>> {
+    return this.tokenResources.getCollectionLogos(network);
+  }
 
   // Collections come from the account API, as in the extension; no API means no NFT listing.
   // Realms are grouped into one entry that keeps every collection id. Tokens the account only

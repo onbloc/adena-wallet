@@ -41,6 +41,10 @@ export class NftService {
     return this.chainRegistry.nfts(network).getItems(address, collection, network, cursor);
   }
 
+  getCollectionLogos(network: Network): Promise<Record<string, string>> {
+    return this.chainRegistry.nfts(network).getCollectionLogos(network);
+  }
+
   getTokenUri(network: Network, packagePath: string, nftId: string): Promise<string | null> {
     const key = `${network.chainId}:${packagePath}:${nftId}`;
     let cached = this.uriCache.get(key);

@@ -12,7 +12,7 @@ import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { formatDeltaPct, formatRelativeTime, formatRisingActivity, formatTransfers } from '../../../presenters/explore.presenter';
 import { useExploreNftsQuery, useExploreTokensQuery } from '../../../queries/explore.queries';
-import { useNftCollectionsQuery } from '../../../queries/nft.queries';
+import { useNftCollectionLogos, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { toExploreCollection } from '../../../services/explore.service';
 import { NftService } from '../../../services/nft.service';
@@ -114,12 +114,14 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     })),
     ...justMinted.map(mint => ({ key: `mint:${mint.collectionId}:${mint.nftId}`, packagePath: mint.packagePath, nftId: mint.nftId, enabled: !needle })),
   ]);
+  const logos = useNftCollectionLogos(network);
   const collections: SearchCollectionView[] = matchedCollections.map(collection => ({
     key: collection.id,
     name: collection.name,
     caption: `${network.chainName} · NFT collection`,
     imageUri: thumbnails[collection.id]?.uri,
     imageLoading: thumbnails[collection.id]?.loading ?? false,
+    logoUrl: logos[collection.packagePath],
   }));
 
   const ownTokenIds = useMemo(() => new Set((tokenList.data ?? []).map(token => token.id)), [tokenList.data]);
@@ -155,6 +157,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       name: collection.name,
       caption: formatRisingActivity(collection),
       imageLoading: false,
+      logoUrl: logos[collection.packagePath],
     }))),
   };
 

@@ -3,7 +3,7 @@ import { RefreshControl, View } from 'react-native';
 
 import { useRefreshControlColors } from '../../../theme';
 import { Avatar, Button, Text } from '../../atoms';
-import { EmptyState, InlineAlert, NftCard, NftImage, Screen, TopBar } from '../../molecules';
+import { EmptyState, InlineAlert, NftCard, NftImage, Screen, TokenImage, TopBar } from '../../molecules';
 import { NftCardView } from '../../view-models';
 import { styles } from './nft-collection.styles';
 
@@ -14,6 +14,8 @@ export interface NftCollectionPageProps {
   subtitle?: string;
   thumbnailUri?: string | null;
   thumbnailLoading?: boolean;
+  // Curated collection logo; shown instead of the item thumbnail when present.
+  logoUrl?: string;
   stats: { label: string; value: string }[];
   items: NftCardView[];
   loading: boolean;
@@ -43,9 +45,11 @@ export const NftCollectionPage = (props: NftCollectionPageProps): ReactElement =
     >
       <View style={styles.identity}>
         <View style={styles.thumbnail}>
-          {props.thumbnailUri || props.thumbnailLoading
-            ? <NftImage uri={props.thumbnailUri} loading={props.thumbnailLoading} retryKey={props.imageRetryKey} />
-            : <Avatar name={props.name} size={styles.thumbnail.width} />}
+          {props.logoUrl
+            ? <TokenImage symbol={props.name} imageUrl={props.logoUrl} size={styles.thumbnail.width} />
+            : props.thumbnailUri || props.thumbnailLoading
+              ? <NftImage uri={props.thumbnailUri} loading={props.thumbnailLoading} retryKey={props.imageRetryKey} />
+              : <Avatar name={props.name} size={styles.thumbnail.width} />}
         </View>
         <View style={styles.names}>
           <Text variant='title' numberOfLines={1} accessibilityRole='header'>{props.name}</Text>
