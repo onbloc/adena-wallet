@@ -13,7 +13,7 @@ import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { useNftTokenUriQuery } from '../../../queries/nft.queries';
+import { useNftArtworkQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
 import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../../utils/amount';
@@ -35,7 +35,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const { account, accounts, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
-  const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
+  const image = useNftArtworkQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
   const [prepared, setPrepared] = useState<PreparedNftTransfer | null>(null);
   const [appliedScan, setAppliedScan] = useState<string>();

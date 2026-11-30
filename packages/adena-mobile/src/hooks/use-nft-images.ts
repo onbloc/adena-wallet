@@ -34,7 +34,7 @@ export const useNftImages = (network: Network, requests: NftImageRequest[]): Rec
   const results = useQueries({
     queries: [...lookups.values()].map(lookup => ({
       queryKey: queryKeys.nftUri(network.id, lookup.packagePath, lookup.nftId ?? ''),
-      queryFn: (): Promise<string | null> => nftService.getTokenUri(network, lookup.packagePath, lookup.nftId as string),
+      queryFn: (): Promise<string | null> => nftService.getArtwork(network, lookup.packagePath, lookup.nftId as string),
       enabled: lookup.enabled && Boolean(lookup.nftId),
       staleTime: nftLookupStaleTime,
     })),

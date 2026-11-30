@@ -8,12 +8,16 @@ import { ChatDraftView, ChatMessageView, ChatSetup } from '../../../components/v
 import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { Activity } from '../../../domain/activity';
 import { AiConfig, AiLocalModel, AiTransferDraft, AiTransferOutcome } from '../../../domain/ai';
+import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
 import { useAiTransferReview } from '../../../hooks/use-ai-transfer-review';
+import { ChatNftSet, useChatNfts } from '../../../hooks/use-chat-nfts';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { useTokenPricesQuery } from '../../../queries/token.queries';
+import { groupActivities, toActivitySectionViews } from '../../../presenters/activity.presenter';
+import { useTokenListQuery, useTokenPricesQuery } from '../../../queries/token.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatTokenAmount } from '../../../utils/amount';
@@ -37,7 +41,13 @@ const draftView = (draft: AiTransferDraft): ChatDraftView => ({
   state: 'pending',
 });
 
-const Conversation = ({ wallet, onBack, onOpenActivity }: { wallet: WalletSnapshot; onBack: () => void; onOpenActivity: () => void }): ReactElement => {
+const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction }: {
+  wallet: WalletSnapshot;
+  onBack: () => void;
+  onOpenActivity: () => void;
+  onOpenNft: (collection: NftCollection, item: NftItem) => void;
+  onOpenTransaction: (activity: Activity) => void;
+}): ReactElement => {
   const { aiAssistantService: assistant, accountService, networkService } = useContainer();
   const toast = useToastStore(state => state.show);
   const { account, network } = wallet;
@@ -63,6 +73,8 @@ const Conversation = ({ wallet, onBack, onOpenActivity }: { wallet: WalletSnapsh
   // Drafts prepared by the reply that is running.
   const turnDraftsRef = useRef(new Set<string>());
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
+  const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
+  const [activitySets, setActivitySets] = useState<Record<string, Activity[]>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
   const isCurrentScope = (): boolean => {
     const selectedAccount = accountService.getCurrentAccount();
@@ -248,6 +260,12 @@ const Conversation = ({ wallet, onBack, onOpenActivity }: { wallet: WalletSnapsh
             setDraftTokens(current => current.some(token => token.id === event.draft.token.id) ? current : [...current, event.draft.token]);
             update(message => ({ ...message, drafts: [...(message.drafts ?? []), draftView(event.draft)] }));
             break;
+          case 'nfts':
+            setNftSets(current => ({ ...current, [id]: { address: event.address, items: event.items } }));
+            break;
+          case 'activities':
+            setActivitySets(current => ({ ...current, [id]: event.activities }));
+            break;
           case 'error':
             update(message => ({ ...message, error: event.message }));
             break;
@@ -381,21 +399,29 @@ const Conversation = ({ wallet, onBack, onOpenActivity }: { wallet: WalletSnapsh
     ? { kind: 'local-model', ...local }
     : ready && config.hasApiKey ? { kind: 'ready' } : { kind: 'needs-key' };
 
+  const nfts = useChatNfts(network, wallet.address, nftSets);
   const prices = useTokenPricesQuery(network, draftTokens);
+  const tokens = useTokenListQuery(account, network).data;
   const viewMessages = useMemo(() => messages.map((message) => {
-    if (!message.drafts) {
+    const nftViews = nfts.views[message.id];
+    const activities = activitySets[message.id];
+
+    if (!message.drafts && !nftViews && !activities) {
       return message;
     }
 
     return {
       ...message,
-      drafts: message.drafts.map((view) => {
+      drafts: message.drafts?.map((view) => {
         const draft = draftMetaRef.current.get(view.id);
 
         return draft ? { ...view, fiatLabel: PriceService.fiatLabel(draft.amount, draft.token, prices.data) } : view;
       }),
+      nfts: nftViews?.cards,
+      nftsMore: nftViews?.more,
+      activities: activities && toActivitySectionViews(groupActivities(activities, tokens ?? [])),
     };
-  }), [messages, prices.data]);
+  }), [messages, prices.data, nfts.views, activitySets, tokens]);
 
   return (
     <Chat
@@ -410,12 +436,28 @@ const Conversation = ({ wallet, onBack, onOpenActivity }: { wallet: WalletSnapsh
       onOpenSettings={openSettings}
       onBack={onBack}
       onOpenActivity={onOpenActivity}
+      onOpenNft={(key): void => {
+        const target = nfts.resolve(key);
+
+        if (target) {
+          onOpenNft(target.collection, target.item);
+        }
+      }}
+      onOpenTransaction={(hash): void => {
+        const activity = Object.values(activitySets).flat().find(item => item.hash === hash);
+
+        if (activity) {
+          onOpenTransaction(activity);
+        }
+      }}
       review={transferReview.review}
       onNewChat={(): void => {
         stop();
         assistant.reset(scope);
         draftMetaRef.current.clear();
         setDraftTokens([]);
+        setNftSets({});
+        setActivitySets({});
         setMessages([]);
       }}
       onReviewDraft={(id) => {
@@ -452,6 +494,8 @@ export const ChatScreen = ({ navigation }: NativeStackScreenProps<MainStackParam
       wallet={wallet}
       onBack={navigation.goBack}
       onOpenActivity={(): void => navigation.navigate('Main', { screen: 'Activity' })}
+      onOpenNft={(collection, item): void => navigation.navigate('NftDetail', { collection, item })}
+      onOpenTransaction={(activity): void => navigation.navigate('ActivityDetail', { activity })}
     />
   );
 };

@@ -95,6 +95,11 @@ export interface ChatMessageView {
   warnings?: string[];
   tools?: ChatToolView[];
   drafts?: ChatDraftView[];
+  // NFTs the assistant looked up, drawn like the NFT tab does; `nftsMore` counts the ones not shown.
+  nfts?: NftCardView[];
+  nftsMore?: number;
+  // Transactions the assistant looked up, grouped by day like the Activity tab.
+  activities?: ActivitySectionView[];
 }
 
 export type ChatLocalModelState = 'idle' | 'downloading' | 'loading' | 'ready' | 'error';

@@ -42,12 +42,12 @@ export const useNftItemsQuery = (account: Account | null, network: Network, coll
   });
 };
 
-export const useNftTokenUriQuery = (network: Network, packagePath: string, nftId?: string, enabled = true): UseQueryResult<string | null, Error> => {
+export const useNftArtworkQuery = (network: Network, packagePath: string, nftId?: string, enabled = true): UseQueryResult<string | null, Error> => {
   const { nftService } = useContainer();
 
   return useQuery({
     queryKey: queryKeys.nftUri(network.id, packagePath, nftId ?? ''),
-    queryFn: () => nftService.getTokenUri(network, packagePath, nftId as string),
+    queryFn: () => nftService.getArtwork(network, packagePath, nftId as string),
     enabled: enabled && Boolean(nftId),
     staleTime: nftLookupStaleTime,
   });

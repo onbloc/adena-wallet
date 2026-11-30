@@ -2,7 +2,9 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 import { AppState, AppStateStatus } from 'react-native';
 
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
+import { Activity } from '../../../../src/domain/activity';
 import { AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
+import { NftCollection } from '../../../../src/domain/nft';
 import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
@@ -35,7 +37,7 @@ const setup = async () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
   };
 
-  return { env, draftFor, done, record, run, ask };
+  return { env, draftFor, done, record, run, ask, address };
 };
 
 describe('ChatScreen transfer drafts', () => {
@@ -139,5 +141,124 @@ describe('ChatScreen transfer drafts', () => {
     await fireEvent.press(screen.getByTestId('chat-draft-activity-transfer'));
 
     expect(navigation.navigate).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+  });
+});
+
+describe('ChatScreen NFT lookups', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const collection: NftCollection = {
+    id: 'gno.land/r/gnoswap/gnft.GNFT.0000000',
+    packagePath: 'gno.land/r/gnoswap/gnft',
+    name: 'Gnoswap NFT',
+    symbol: 'GNFT',
+    ownedCount: 1,
+    supportsTokenUri: true,
+    supportsMetadata: true,
+  };
+  const ref = { collectionId: collection.id, packagePath: collection.packagePath, nftId: '4' };
+  const FOREIGN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+  const lookup = async (owner: 'own' | 'foreign') => {
+    const { env, done, run, ask, address } = await setup();
+
+    jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'nfts', address: owner === 'own' ? address : FOREIGN, items: [ref] };
+      yield done;
+    });
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await ask('show my NFTs');
+    await screen.findByTestId('chat-nfts');
+
+    return { navigation, env };
+  };
+
+  it('draws the NFTs a lookup returned like the NFT tab, with the collection name from the app data', async () => {
+    const { env } = await lookup('own');
+
+    expect(await screen.findByText('Gnoswap NFT')).toBeTruthy();
+    expect(screen.getByText('#4')).toBeTruthy();
+    expect(env.container.nftService.getCollectionsOf).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: 'gnoland-1' }));
+  });
+
+  it('opens the NFT detail for the account’s own NFT', async () => {
+    const { navigation } = await lookup('own');
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Gnoswap NFT #4' }));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('NftDetail', {
+      collection,
+      item: { collectionId: collection.id, packagePath: collection.packagePath, nftId: '4', name: 'Gnoswap NFT', symbol: 'GNFT' },
+    });
+  });
+
+  it('shows an NFT of another address without opening a detail screen that could send it', async () => {
+    const { navigation } = await lookup('foreign');
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Gnoswap NFT #4' }));
+
+    expect(navigation.navigate).not.toHaveBeenCalledWith('NftDetail', expect.anything());
+  });
+});
+
+describe('ChatScreen transaction lookups', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const received: Activity = {
+    hash: 'd70d3d608e8b481259a5baa77df5f16e7aca1c5025a81b59ac8b9c089e0d0a29',
+    type: 'TRANSFER',
+    typeName: 'Receive',
+    title: 'Receive',
+    status: 'SUCCESS',
+    direction: 'in',
+    amount: { value: '399000000', denom: 'ugnot' },
+    from: 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q',
+    to: 'g12dz0vh9gk50wsjc7jvefs7l8fafraalcrvtypr',
+    timestamp: '2025-01-02T10:00:00Z',
+  };
+  const approved: Activity = {
+    hash: 'a'.repeat(64),
+    type: 'CONTRACT_CALL',
+    typeName: 'Contract Interaction',
+    title: 'Approve',
+    status: 'SUCCESS',
+    direction: 'none',
+    timestamp: '2025-01-01T10:00:00Z',
+  };
+
+  const lookup = async () => {
+    const { env, done, run, ask } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'activities', address: received.to as string, activities: [received, approved] };
+      yield done;
+    });
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await ask('show my recent transactions');
+
+    return { navigation };
+  };
+
+  it('lists the transactions like the Activity tab: transfers and approvals under their day', async () => {
+    await lookup();
+
+    expect(await screen.findByText('Receive')).toBeTruthy();
+    expect(screen.getByText('Approve')).toBeTruthy();
+    expect(screen.getByText('2025-01-02')).toBeTruthy();
+    expect(screen.getByText('2025-01-01')).toBeTruthy();
+  });
+
+  it('opens the transaction detail of a tapped row', async () => {
+    const { navigation } = await lookup();
+
+    await fireEvent.press(await screen.findByText('Approve'));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: approved });
   });
 });

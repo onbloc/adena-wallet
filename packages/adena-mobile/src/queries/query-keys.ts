@@ -26,6 +26,7 @@ export const queryKeys = {
   tokenLookup: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-lookup', networkId, tokenId] as const,
   prices: (networkId: string, tokenIds: string[]) => [...queryKeys.all, 'prices', networkId, tokenIds.join(',')] as const,
   nftCollections: (networkId: string, accountId: string) => [...queryKeys.all, 'nft-collections', networkId, accountId] as const,
+  nftCollectionsOf: (networkId: string, address: string) => [...queryKeys.all, 'nft-collections-of', networkId, address] as const,
   nftItems: (networkId: string, accountId: string, collectionId: string) =>
     [...queryKeys.all, 'nft-items', networkId, accountId, collectionId] as const,
   nftUris: (networkId: string) => [...queryKeys.all, 'nft-uri', networkId] as const,

@@ -1,4 +1,5 @@
 import { Account } from './account';
+import { Activity } from './activity';
 import { Network } from './network';
 import { Token } from './token';
 import { TransactionDraft } from './transaction';
@@ -26,11 +27,23 @@ export interface AiChatTurn {
 
 export type AiToolStatus = 'running' | 'done' | 'error';
 
+// An NFT the assistant's lookup returned: ids only; the artwork and names come from the app's own NFT data.
+export interface AiNftRef {
+  // On-chain collection id "{pkgPath}.{symbol}.{seq}".
+  collectionId: string;
+  packagePath: string;
+  nftId: string;
+}
+
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
     | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
     | { type: 'draft'; draft: AiTransferDraft }
+    // The NFTs an account owns, as the lookup returned them.
+    | { type: 'nfts'; address: string; items: AiNftRef[] }
+    // An account's recent transactions, mapped like the Activity tab does.
+    | { type: 'activities'; address: string; activities: Activity[] }
     | { type: 'done'; aborted: boolean; warnings: string[] }
     | { type: 'error'; message: string };
 

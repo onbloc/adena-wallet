@@ -19,6 +19,8 @@ const props = (overrides: Partial<ChatProps> = {}): ChatProps => ({
   onReviewDraft: jest.fn(),
   onDismissDraft: jest.fn(),
   onOpenActivity: jest.fn(),
+  onOpenNft: jest.fn(),
+  onOpenTransaction: jest.fn(),
   settings: CHAT_SETTINGS,
   ...overrides,
 });

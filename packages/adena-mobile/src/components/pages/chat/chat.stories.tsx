@@ -22,6 +22,8 @@ const meta = {
     onReviewDraft: fn(),
     onDismissDraft: fn(),
     onOpenActivity: fn(),
+    onOpenNft: fn(),
+    onOpenTransaction: fn(),
     settings: { ...CHAT_SETTINGS, onSave: fn(), onClose: fn() },
     onSelectSuggestion: fn(),
   },

@@ -24,6 +24,10 @@ export interface ChatProps {
   settings: AiSettingsSheetProps;
   // From a transfer that is still pending or whose outcome is unknown.
   onOpenActivity: () => void;
+  // A card of the NFTs a lookup returned; `key` is the card's `NftCardView.key`.
+  onOpenNft: (key: string) => void;
+  // A row of the transactions a lookup returned; `key` is the row's `ActivityItemView.key` (the hash).
+  onOpenTransaction: (key: string) => void;
   // When set, the review sheet is shown.
   review?: TransferReviewSheetProps;
   // Empty-state chips.
@@ -84,6 +88,8 @@ export const Chat = ({
   settings,
   review,
   onOpenActivity,
+  onOpenNft,
+  onOpenTransaction,
   suggestions,
   onSelectSuggestion,
 }: ChatProps): ReactElement => {
@@ -94,7 +100,7 @@ export const Chat = ({
   const scrollToEnd = (): void => listRef.current?.scrollToEnd({ animated: true });
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
-    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} />
+    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} />
   );
 
   const header = (

@@ -4,12 +4,12 @@ import React, { ReactElement } from 'react';
 import { NftDetailPage } from '../../../components/pages';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { useNftMetadataQuery, useNftTokenUriQuery } from '../../../queries/nft.queries';
+import { useNftArtworkQuery, useNftMetadataQuery } from '../../../queries/nft.queries';
 
 export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftDetail'>): ReactElement => {
   const { collection, item } = route.params;
   const { account, network } = useWalletSnapshot();
-  const uri = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
+  const uri = useNftArtworkQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const metadata = useNftMetadataQuery(network, item.packagePath, item.nftId, collection.supportsMetadata);
   const meta = metadata.data;
 

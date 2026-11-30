@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 
 import { NftCollection } from '../../../src/domain/nft';
-import { useNftCollectionsQuery, useNftItemsQuery, useNftMetadataQuery, useNftTokenUriQuery } from '../../../src/queries/nft.queries';
+import { useNftArtworkQuery, useNftCollectionsQuery, useNftItemsQuery, useNftMetadataQuery } from '../../../src/queries/nft.queries';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { ACCOUNT, createWrapper, NETWORK } from '../../helpers/query-wrapper';
 
@@ -13,7 +13,7 @@ const nftService = (supported = true) => ({
   getItems: jest.fn()
     .mockResolvedValueOnce({ items: [{ nftId: '1' }], cursor: 'next', hasNext: true })
     .mockResolvedValueOnce({ items: [{ nftId: '2' }], cursor: null, hasNext: false }),
-  getTokenUri: jest.fn().mockResolvedValue('https://x/1.png'),
+  getArtwork: jest.fn().mockResolvedValue('https://x/1.png'),
   getMetadata: jest.fn().mockResolvedValue({ name: 'One', attributes: [] }),
 });
 
@@ -67,23 +67,23 @@ describe('useNftItemsQuery', () => {
   });
 });
 
-describe('useNftTokenUriQuery', () => {
+describe('useNftArtworkQuery', () => {
   it('loads the token uri', async () => {
     const service = nftService();
     const { Wrapper } = createWrapper({ nftService: service });
-    const { result } = await renderHook(() => useNftTokenUriQuery(NETWORK, 'gno.land/r/nft', '1'), { wrapper: Wrapper });
+    const { result } = await renderHook(() => useNftArtworkQuery(NETWORK, 'gno.land/r/nft', '1'), { wrapper: Wrapper });
 
     await waitFor(() => expect(result.current.data).toBe('https://x/1.png'));
-    expect(service.getTokenUri).toHaveBeenCalledWith(NETWORK, 'gno.land/r/nft', '1');
+    expect(service.getArtwork).toHaveBeenCalledWith(NETWORK, 'gno.land/r/nft', '1');
   });
 
   it('stays idle when disabled or without an id', async () => {
     const service = nftService();
     const { Wrapper, client } = createWrapper({ nftService: service });
 
-    await renderHook(() => useNftTokenUriQuery(NETWORK, 'p', '1', false), { wrapper: Wrapper });
-    await renderHook(() => useNftTokenUriQuery(NETWORK, 'p'), { wrapper: Wrapper });
-    expect(service.getTokenUri).not.toHaveBeenCalled();
+    await renderHook(() => useNftArtworkQuery(NETWORK, 'p', '1', false), { wrapper: Wrapper });
+    await renderHook(() => useNftArtworkQuery(NETWORK, 'p'), { wrapper: Wrapper });
+    expect(service.getArtwork).not.toHaveBeenCalled();
     expect(client.getQueryCache().find({ queryKey: queryKeys.nftUri(NETWORK.id, 'p', '') })).toBeDefined();
   });
 });

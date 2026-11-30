@@ -23,6 +23,7 @@ import { AiChatRepository, AiChatScope } from '../repositories/ai-chat.repositor
 import { AiProvider, AiSettingsRepository } from '../repositories/ai-settings.repository';
 import { formatTokenAmount } from '../utils/amount';
 import { AccountService } from './account.service';
+import { toLookupEvent, withoutLookupData } from './ai-lookup-events';
 import { AiWalletService } from './ai-wallet.service';
 import { AccountScopedData } from './wallet.service';
 
@@ -203,6 +204,7 @@ export class AiAssistantService implements AccountScopedData {
     const isCurrent = (): boolean => !active.controller.signal.aborted && this.activeRuns.get(key) === active;
     let conversation: Conversation | undefined;
     let completed = false;
+    const drawn = new Set<string>();
 
     try {
       if (!isCurrent()) {
@@ -247,7 +249,19 @@ export class AiAssistantService implements AccountScopedData {
             completed = !mapped.aborted;
           }
 
-          yield mapped;
+          // What the chat draws as the app does (NFT cards, transactions) is left out of the answer's raw data.
+          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn) } : mapped;
+
+          if (shown.type !== 'text' || shown.delta) {
+            yield shown;
+          }
+        }
+
+        const lookup = toLookupEvent(event, network.chainId);
+
+        if (lookup) {
+          drawn.add(lookup.tool);
+          yield lookup.event;
         }
       }
 
