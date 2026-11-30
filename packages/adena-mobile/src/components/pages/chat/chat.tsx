@@ -1,4 +1,4 @@
-import React, { ReactElement, useRef } from 'react';
+import React, { ReactElement, useEffect, useRef } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { Button, Chip, IconButton, Text } from '../../atoms';
@@ -71,6 +71,9 @@ const keyExtractor = (message: ChatMessageView): string => message.id;
 
 const EXAMPLE_HINT = 'Send 1 GNOT to <address>';
 
+// Lets a card finish laying out its image before the list scrolls to the end.
+const ARTWORK_SCROLL_DELAY_MS = 150;
+
 // Assistant conversation: transcript, setup banner and composer, plus the settings and review sheets.
 export const Chat = ({
   messages,
@@ -98,6 +101,19 @@ export const Chat = ({
   const banner = getBanner(setup);
 
   const scrollToEnd = (): void => listRef.current?.scrollToEnd({ animated: true });
+
+  // The artwork fills in after the cards appear and can push the end further; follow it once each image has settled.
+  const artworkKey = messages.at(-1)?.nfts?.map(nft => `${nft.imageUri ?? ''}|${nft.imageLoading}`).join(',');
+
+  useEffect(() => {
+    if (!artworkKey) {
+      return undefined;
+    }
+
+    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), ARTWORK_SCROLL_DELAY_MS);
+
+    return (): void => clearTimeout(timer);
+  }, [artworkKey]);
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
     <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} />

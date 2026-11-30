@@ -1,5 +1,6 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
+import { FlatList } from 'react-native';
 
 import { Chat, ChatProps } from '../../../../src/components/pages';
 import { CHAT_MESSAGES, CHAT_REVIEW, CHAT_SETTINGS } from '../../../../src/stories/fixtures';
@@ -96,5 +97,32 @@ describe('Chat', () => {
 
     expect(screen.getByText('Review transfer')).toBeTruthy();
     expect(page.review?.onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Chat NFT artwork', () => {
+  const withNfts = (imageUri: string | null, imageLoading: boolean): ChatProps => props({
+    messages: [{ id: 'm', role: 'assistant', text: '', nfts: [{ key: 'm:1', title: '#1', subtitle: 'Gnoswap NFT', imageUri, imageLoading }] }],
+  });
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it('scrolls to the end again once the artwork of the newest NFTs has settled, not on unrelated rerenders', async () => {
+    const scrollToEnd = jest.spyOn(FlatList.prototype, 'scrollToEnd').mockImplementation(() => undefined);
+    const { rerender } = await renderPage(<Chat {...withNfts(null, true)} />);
+
+    await act(async () => jest.advanceTimersByTime(200));
+    expect(scrollToEnd).toHaveBeenCalledTimes(1);
+
+    await rerender(wrapPage(<Chat {...withNfts('https://img.example/1.png', false)} />));
+    await act(async () => jest.advanceTimersByTime(200));
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+    await rerender(wrapPage(<Chat {...withNfts('https://img.example/1.png', false)} input='typing' />));
+    await act(async () => jest.advanceTimersByTime(200));
+    expect(scrollToEnd).toHaveBeenCalledTimes(2);
+
+    scrollToEnd.mockRestore();
   });
 });
