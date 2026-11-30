@@ -29,6 +29,26 @@ described in [packages/adena-extension/AGENT-HOST.md](../../packages/adena-exten
 | [docs/security.md](docs/security.md) | Threat model, how keys and tokens are kept from leaking, the agent policy, platform hardening, limits |
 | [docs/api.md](docs/api.md) | MCP tools, messages, errors, commands, configuration, socket and native messaging protocols |
 
+## Sessions and signing
+
+- **Session keys stay in adena-mcp.** Each is generated in locked memory
+  without a seed phrase, is never written to disk, logged or shown to the
+  agent, and is wiped when destroyed. Adena receives only its public key; the
+  user approves the session in Adena, and Adena and the chain bound its
+  realms, spend limit and expiry (see [Safety model](#safety-model)).
+- **Sessions are single-use for now.** As a conservative default, agents are
+  told to create a session for a task and revoke it when the task is done.
+  This is guidance to the agent, not a limit the code enforces.
+- **Planned:** after testing, a session will live for the expiry and spend
+  limit the user approved, so follow-up work can use it without another
+  approval.
+- **The agent signs only with session keys.** For the master account it only
+  builds the transaction; the user reviews and signs it in Adena
+  (`signer: "wallet"`, refused unless the user allows master account
+  requests).
+- **Works with other MCP services.** An agent can combine these wallet tools
+  with dApps and services that offer their own MCP servers.
+
 ## Setup
 
 With the published npm package (macOS, Linux and Windows, arm64 and x64), one
@@ -49,8 +69,8 @@ only installs the host, `--dry-run` shows what would change. Then:
 1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
    Adena opens a setup page in a tab that asks for the browser permission,
    restarts Adena when the browser needs it (a running service worker does not
-   gain `connectNative`) and reopens itself, waits for the host, then lets you
-   unlock Adena and set the agent policy.
+   gain `connectNative`) and reopens itself, and waits for the host. The agent
+   policy is set afterwards on the same settings screen in the popup.
 2. Restart the AI client and ask it to connect the Adena wallet. Approve the
    connection in Adena.
 
@@ -62,17 +82,47 @@ copy in `~/.adena-agent/bin` when the release is newer, and rewrites the
 browser manifests from the allowed extension list, which also covers browsers
 installed since. It never installs the host on its own.
 
-To build from source and connect a development build of Adena:
+### Local setup (from source)
 
-```sh
-pnpm build:module && pnpm build:service   # repository root; load packages/adena-extension/dist unpacked
-make build-all
-./bin/adena-agent-host install     # offers the unpacked Adena builds it finds; confirm yours
-claude mcp add adena -- /absolute/path/to/bin/adena-mcp
-```
+To run a development build of Adena with adena-mcp built from this
+repository. Needs Node.js with pnpm, Go 1.26 and `make`.
 
-Load the unpacked build before running `install`, so its extension id is
-detected.
+1. Build Adena from the repository root:
+
+   ```sh
+   git clone https://github.com/onbloc/adena-wallet.git
+   cd adena-wallet
+   pnpm install
+   pnpm build
+   ```
+
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click
+   **Load unpacked** and pick `packages/adena-extension/dist`.
+
+3. Build the host and the server, register the host for that build, and add
+   the server to Claude Code (run from the repository root):
+
+   ```sh
+   cd misc/adena-mcp
+   make build-all
+   ./bin/adena-agent-host install -detect=false -extension-path ../../packages/adena-extension/dist
+   claude mcp add adena -- "$PWD/bin/adena-mcp"
+   ```
+
+   For Codex, replace the last line with
+   `codex mcp add adena -- "$PWD/bin/adena-mcp"`; other clients take the same
+   absolute path (see [Plugins and other clients](#plugins-and-other-clients)).
+
+4. Turn on **Settings → Security & Privacy → AI Agent Connection** in
+   Adena and follow its setup page, then restart the AI
+   client and ask it to connect the Adena wallet.
+
+`-extension-path` computes the build's extension id from its directory. If
+Chrome loaded the build through another path (a symbolic link, for example),
+or on Windows, where `-extension-path` is not supported, pass the id that
+`chrome://extensions` or Adena's setup page shows instead:
+`-chrome-extension-id <id>`. Adena's setup page prints these commands with the
+build's own id filled in.
 
 `adena-agent-host uninstall` (or `npx -y @adena-wallet/mcp uninstall-host`)
 removes the host manifests.
@@ -172,7 +222,7 @@ as `agent://<client name>.agent`.
 | `revoke_unconfirmed` | Adena did not report the revoke as committed on the session's network; the key is kept. Check `get_sessions` with `refresh` |
 | `request_too_large` | A request, usually a package deployment, is over the 1 MiB protocol limit |
 | `policy_violation` | The session request breaks Adena's agent policy: a total spend (spend limit × periods) above the maximum set on the AI Agent Connection screen, a path broader than one realm, `vm/run` while script sessions are off, `bank/multisend` or `*` |
-| Adena says another browser serves agents | Only one browser at a time can serve the socket. Close the other one, or turn off AI Agent Connection there, then reload Adena |
+| Adena says another browser serves agents | Only one browser at a time can serve the socket. Close the other one, or turn off AI Agent Connection there, then press **Check again** on Adena's setup page or reload Adena |
 
 ## Windows
 

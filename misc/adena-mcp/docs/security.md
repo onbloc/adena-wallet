@@ -9,6 +9,7 @@ referred to here.
 - [Keys and secrets](#keys-and-secrets)
   - [The master key (Adena)](#the-master-key-adena)
   - [Session keys (adena-mcp)](#session-keys-adena-mcp)
+  - [The agent host](#the-agent-host)
   - [The connection token](#the-connection-token)
   - [Stopping an agent](#stopping-an-agent)
 - [What limits an agent](#what-limits-an-agent)
@@ -98,6 +99,12 @@ and a compromised Adena or adena-mcp release.
 - Keys do not survive a restart; their sessions show `key_held: false`, can
   still be revoked, and otherwise expire on chain.
 
+### The agent host
+
+The host holds no key, token or other secret. It relays requests between the
+socket and Adena, and sets each request's `peer` from the OS (see
+[Local processes](#local-processes)).
+
 ### The connection token
 
 - 32 random bytes, issued only after the user approves a connection, and only
@@ -177,6 +184,10 @@ key if its key, scope, budget or expiry differ from the request
   Content scripts relay requests only.
 - Native messaging lets only the store builds of Adena and the ids the user
   added start the host. Other extensions cannot reach Adena's background.
+- The setup page's request to retry the host (`AGENT_HOST_RECONNECT`) is
+  accepted only from Adena's own pages: content scripts share the extension
+  id, so the sender's URL is checked too. It can only start a connection
+  attempt.
 
 ## Adena's storage
 
@@ -190,6 +201,7 @@ decide what agents may do are therefore stored encrypted and authenticated:
 | `AGENT_HOST_CONNECTION_GRANTS` | Token hashes with pid and start time, per account and agent | Same, tagged `agent-grants-v1` |
 | `AGENT_HOST_CONNECTION_TOKENS` | A plain copy of the grants | None. Used only while the wallet is locked, to tell an approved process to wait for an unlock; it never authorizes a request |
 | `AGENT_HOST_ENABLED` | The agent connection switch | None; turning it on still needs the `nativeMessaging` permission |
+| `AGENT_SETUP_RESUME` | When the setup page asked for a restart | None; at most it reopens the setup page once, within a minute of the restart |
 
 - A record that is missing, does not decrypt, or carries the wrong tag reads
   as the defaults (master requests off, 10 GNOT, scripts off, no grants).

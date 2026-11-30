@@ -76,9 +76,13 @@ from `extensions.json` (leaving identical ones untouched), which also covers
 browsers installed since. It never installs the host on its own.
 
 In Adena, the user turns on **Settings → Security & Privacy → AI Agent
-Connection → Enable agent connection**. That requests the optional
-`nativeMessaging` permission and makes the service worker call
-`connectNative`, upon which the browser starts the host.
+Connection → Enable agent connection**. Without the optional
+`nativeMessaging` permission this opens Adena's setup page, which requests
+the permission, restarts Adena if the running service worker lacks
+`connectNative` (the page reopens itself), and retries the host every few
+seconds until it connects. Once the switch is on and the permission granted,
+the service worker calls `connectNative`, upon which the browser starts the
+host.
 
 ## Connecting an agent
 
@@ -164,6 +168,10 @@ default) open no popup:
    signed.
 
 ## Revoking a session
+
+For now agents are told to treat sessions as single-use: create one for a
+task and revoke it when the task is done. Letting a session serve follow-up
+work for its approved expiry and spend limit is planned.
 
 `revoke_session` sends Adena `MsgRevokeSession` for the session's public key,
 on the account and chain that created it (`context_mismatch` otherwise). The
