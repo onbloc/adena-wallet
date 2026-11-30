@@ -100,7 +100,8 @@ func runUninstall() error {
 
 	executable, exeErr := os.Executable()
 	if exeErr != nil {
-		return errors.Join(err, fmt.Errorf("resolve executable: %w", exeErr))
+		// The copy in the agent home has a fixed name, so it still goes.
+		return errors.Join(err, fmt.Errorf("resolve executable: %w", exeErr), removeHomeCopy(hostExeName()))
 	}
 
 	// A host registered from elsewhere (a development build) keeps its marker
@@ -111,6 +112,14 @@ func runUninstall() error {
 	}
 
 	return errors.Join(err, removeHomeCopy(filepath.Base(executable)))
+}
+
+func hostExeName() string {
+	if runtime.GOOS == "windows" {
+		return "adena-agent-host.exe"
+	}
+
+	return "adena-agent-host"
 }
 
 // removeHomeCopy deletes the host copy install -copy made in the agent home.

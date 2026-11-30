@@ -301,7 +301,7 @@ func installedExecutable() (string, error) {
 		return "", err
 	}
 
-	if strings.HasPrefix(hostPath, agentHome+string(filepath.Separator)) {
+	if pathWithin(hostPath, agentHome) {
 		for _, dir := range []string{agentHome, filepath.Dir(hostPath)} {
 			if dirErr := agentpath.EnsureDir(dir); dirErr != nil {
 				return "", dirErr
@@ -314,6 +314,16 @@ func installedExecutable() (string, error) {
 	}
 
 	return hostPath, nil
+}
+
+// pathWithin reports whether path lies below dir; Windows paths ignore case.
+func pathWithin(path, dir string) bool {
+	prefix := filepath.Clean(dir) + string(filepath.Separator)
+	if runtime.GOOS == "windows" {
+		return strings.HasPrefix(strings.ToLower(filepath.Clean(path)), strings.ToLower(prefix))
+	}
+
+	return strings.HasPrefix(filepath.Clean(path), prefix)
 }
 
 func runExtensions(args []string) error {

@@ -14,10 +14,12 @@ import (
 )
 
 // Rights other processes of the user keep. Enough to wait for, identify and
-// stop the server, never to read its memory or run code in it.
+// stop the server, never to read its memory or run code in it. READ_CONTROL on
+// the process lets the agent host read its owner, since the token it would
+// otherwise read is closed to other processes.
 const (
 	allowedProcessAccess = windows.SYNCHRONIZE | windows.PROCESS_QUERY_LIMITED_INFORMATION |
-		windows.PROCESS_TERMINATE
+		windows.PROCESS_TERMINATE | windows.READ_CONTROL
 	allowedThreadAccess = windows.SYNCHRONIZE | windows.READ_CONTROL | windows.THREAD_QUERY_LIMITED_INFORMATION
 	// For objects created without a descriptor, such as the Go runtime's
 	// threads; plain standard rights suit every object type.
@@ -119,8 +121,16 @@ func restrictDefaultDACL(user *windows.SID) error {
 	}
 
 	var token windows.Token
-	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_QUERY,
-		&token); err != nil {
+
+	err = windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_DEFAULT|windows.TOKEN_QUERY, &token)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// The protected launcher's restricted default DACL also covers this
+		// process's token, so the token cannot be reopened; it already
+		// carries the restricted default.
+		return verifyDefaultDACL()
+	}
+
+	if err != nil {
 		return fmt.Errorf("restrict default dacl: open token: %w", err)
 	}
 
@@ -272,6 +282,19 @@ func verifyObjectDACL(handle windows.Handle, allowed windows.ACCESS_MASK) error 
 	}
 
 	return grantsAtMost(dacl, allowed)
+}
+
+func verifyDefaultDACL() error {
+	dacl, err := currentDefaultDACL()
+	if err != nil {
+		return fmt.Errorf("read default dacl: %w", err)
+	}
+
+	if err := grantsAtMost(dacl, allowedDefaultAccess); err != nil {
+		return fmt.Errorf("default dacl not restricted: %w", err)
+	}
+
+	return nil
 }
 
 func currentDefaultDACL() (*windows.ACL, error) {

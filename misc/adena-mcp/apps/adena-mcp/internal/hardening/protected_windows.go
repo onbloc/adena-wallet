@@ -193,6 +193,11 @@ func protectedDescriptor(user *windows.SID, access windows.ACCESS_MASK) (*window
 		return nil, fmt.Errorf("security descriptor: %w", err)
 	}
 
+	// The agent host reads the owner to tell the server runs as this user.
+	if ownerErr := sd.SetOwner(user, false); ownerErr != nil {
+		return nil, fmt.Errorf("security descriptor owner: %w", ownerErr)
+	}
+
 	if daclErr := sd.SetDACL(acl, true, false); daclErr != nil {
 		return nil, fmt.Errorf("security descriptor dacl: %w", daclErr)
 	}

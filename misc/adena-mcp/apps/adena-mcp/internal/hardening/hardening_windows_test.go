@@ -14,6 +14,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
 
 const (
@@ -182,6 +184,11 @@ func TestProtectedChildDeniesMemoryAndThreadAccess(t *testing.T) {
 		requireDenied(t, fmt.Sprintf("process access %#x", access), func() (windows.Handle, error) {
 			return windows.OpenProcess(access, false, uint32(child.pid))
 		})
+	}
+
+	// The agent host must still recognize the server as this user's.
+	if userErr := peercred.SameUser(child.pid); userErr != nil {
+		t.Fatalf("the agent host would refuse the protected server: %v", userErr)
 	}
 
 	threads, err := threadsOf(uint32(child.pid))

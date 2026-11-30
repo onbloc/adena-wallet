@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
 )
@@ -270,11 +271,15 @@ func TestSweepKeepsTheCopiesOfARunningInstaller(t *testing.T) {
 	})
 
 	live := strconv.Itoa(sleeper.Process.Pid)
+	now := strconv.FormatInt(time.Now().UnixNano(), 10)
+	dayAgo := strconv.FormatInt(time.Now().Add(-25*time.Hour).UnixNano(), 10)
 	kept := []string{
-		target + "." + live + ".123.tmp", target + "." + live + ".tmp", target + ".old." + live + ".5",
+		target + "." + live + ".123.tmp", target + "." + live + ".tmp", target + ".old." + live + "." + now,
 	}
 	swept := []string{
 		target + ".999999999.tmp", target + ".old.999999999.5", target + ".old", target + ".tmp", target + ".abc.tmp",
+		// Retired a day ago: abandoned even if its pid now belongs to another process.
+		target + ".old." + live + "." + dayAgo,
 	}
 
 	for _, path := range append(append([]string{}, kept...), swept...) {
@@ -349,5 +354,28 @@ func TestRemoveHostDeletesTheCopyAndItsMarker(t *testing.T) {
 
 	if _, statErr := os.Stat(missing); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatal("RemoveHost must not create the directory")
+	}
+}
+
+func TestSweepRemovesAStaleStagingFileOfALivePid(t *testing.T) {
+	t.Parallel()
+
+	bin := t.TempDir()
+	target := filepath.Join(bin, "adena-agent-host")
+	staging := target + "." + strconv.Itoa(os.Getppid()) + ".tmp"
+
+	if err := os.WriteFile(staging, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(staging, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	sweepRetired(target)
+
+	if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a day-old staging file was kept: %v", err)
 	}
 }

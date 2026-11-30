@@ -51,7 +51,7 @@ func Of(conn net.Conn) (*Process, error) {
 
 	defer windows.CloseHandle(process) //nolint:errcheck // nothing to do if closing a query handle fails
 
-	if err := requireSameUser(process); err != nil {
+	if err := requireSameUser(pid, process); err != nil {
 		return nil, err
 	}
 
@@ -70,17 +70,34 @@ func Of(conn net.Conn) (*Process, error) {
 	return peer, nil
 }
 
-func requireSameUser(process windows.Handle) error {
-	var token windows.Token
-	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
-		return fmt.Errorf("open peer token: %w", err)
+// SameUser reports an error unless process pid runs as the current user.
+func SameUser(pid int) error {
+	if pid <= 0 || pid > math.MaxUint32 {
+		return fmt.Errorf("invalid pid %d", pid)
 	}
 
-	defer func() { _ = token.Close() }()
+	id := uint32(pid)
 
-	peerUser, err := token.GetTokenUser()
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
 	if err != nil {
-		return fmt.Errorf("read peer user: %w", err)
+		return fmt.Errorf("open peer process: %w", err)
+	}
+
+	defer windows.CloseHandle(process) //nolint:errcheck // nothing to do if closing a query handle fails
+
+	return requireSameUser(id, process)
+}
+
+func requireSameUser(pid uint32, process windows.Handle) error {
+	peer, err := tokenUser(process)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		// adena-mcp's protected server closes its token to other processes,
+		// and sets its process owner to its user instead.
+		peer, err = processOwner(pid)
+	}
+
+	if err != nil {
+		return err
 	}
 
 	self, err := windows.GetCurrentProcessToken().GetTokenUser()
@@ -88,11 +105,48 @@ func requireSameUser(process windows.Handle) error {
 		return fmt.Errorf("read own user: %w", err)
 	}
 
-	if !peerUser.User.Sid.Equals(self.User.Sid) {
-		return fmt.Errorf("peer runs as %s", peerUser.User.Sid.String())
+	if !peer.Equals(self.User.Sid) {
+		return fmt.Errorf("peer runs as %s", peer.String())
 	}
 
 	return nil
+}
+
+func tokenUser(process windows.Handle) (*windows.SID, error) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
+		return nil, fmt.Errorf("open peer token: %w", err)
+	}
+
+	defer func() { _ = token.Close() }()
+
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return nil, fmt.Errorf("read peer user: %w", err)
+	}
+
+	return user.User.Sid.Copy()
+}
+
+func processOwner(pid uint32) (*windows.SID, error) {
+	process, err := windows.OpenProcess(windows.READ_CONTROL, false, pid)
+	if err != nil {
+		return nil, fmt.Errorf("open peer process for its owner: %w", err)
+	}
+
+	defer windows.CloseHandle(process) //nolint:errcheck // nothing to do if closing a query handle fails
+
+	sd, err := windows.GetSecurityInfo(process, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return nil, fmt.Errorf("read peer owner: %w", err)
+	}
+
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return nil, fmt.Errorf("read peer owner: %w", err)
+	}
+
+	return owner.Copy()
 }
 
 // Executable returns the executable path of pid.

@@ -487,9 +487,11 @@ func installed(goos, home string, override Registry) []string {
 // path. Browsers launch the host from the path in its manifest, so it must
 // not live somewhere transient such as the npx cache.
 //
-// Windows cannot replace a running executable but can rename one, so the
-// current host is moved to a unique ".old.<n>" name first. Retired copies
-// that are no longer running are removed on each install.
+// On macOS and Linux the copy is renamed over the current host in one step,
+// so the manifest path always exists. Windows cannot replace a running
+// executable but can rename one, so there the current host is moved to a
+// unique ".old.<n>" name first. Retired copies that are no longer running are
+// removed on each install.
 func CopyHost(src, binDir string) (string, error) {
 	// The same protection as the agent home: browsers run what lands here.
 	if err := agentpath.EnsureDir(binDir); err != nil {
@@ -511,7 +513,7 @@ func CopyHost(src, binDir string) (string, error) {
 
 	retired := ""
 
-	if _, statErr := os.Stat(target); statErr == nil {
+	if _, statErr := os.Stat(target); statErr == nil && runtime.GOOS == goosWindows {
 		retired = fmt.Sprintf("%s.old.%d.%d", target, os.Getpid(), time.Now().UnixNano())
 
 		if err := os.Rename(target, retired); err != nil {
@@ -617,7 +619,7 @@ func sweepRetired(target string) {
 
 	for _, entry := range entries {
 		pid, ok := leftoverOwner(base, entry.Name())
-		if !ok || (pid != os.Getpid() && pid > 0 && processAlive(pid)) {
+		if !ok || (pid != os.Getpid() && pid > 0 && processAlive(pid) && !staleLeftover(base, entry)) {
 			continue
 		}
 
@@ -627,6 +629,35 @@ func sweepRetired(target string) {
 
 // leftoverOwner reports whether name is a retired or staging copy of base and
 // the pid that made it; 0 means none is recorded, as in older names.
+// staleLeftoverAge is longer than any install takes, so a leftover this old
+// is abandoned even if its installer's pid now belongs to another process.
+const staleLeftoverAge = 24 * time.Hour
+
+// staleLeftover dates a retired copy by the time in its name, since a rename
+// keeps the binary's old modification time, and a staging file by its own.
+func staleLeftover(base string, entry os.DirEntry) bool {
+	var made time.Time
+
+	parts := strings.Split(strings.TrimPrefix(entry.Name(), base+"."), ".")
+	if len(parts) == 3 && parts[0] == "old" {
+		nanos, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			return false
+		}
+
+		made = time.Unix(0, nanos)
+	} else {
+		info, err := entry.Info()
+		if err != nil {
+			return false
+		}
+
+		made = info.ModTime()
+	}
+
+	return time.Since(made) > staleLeftoverAge
+}
+
 func leftoverOwner(base, name string) (int, bool) {
 	rest, found := strings.CutPrefix(name, base+".")
 	if !found {
