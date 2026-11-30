@@ -35,7 +35,7 @@ export const WebRouter = (): JSX.Element => {
   const pathname = window?.location?.pathname || '';
   const isRegister = pathname.startsWith('/register.html');
   const isExport = pathname.startsWith('/security.html');
-  // The setup page unlocks Adena itself instead of closing while locked.
+  // The setup page needs no unlocked wallet; a restart during setup locks it.
   const isAgentSetup = pathname.startsWith(`/${AGENT_SETUP_PATH}`);
   const { navigate } = useAppNavigate();
   const { existWallet, lockedWallet } = useWallet();

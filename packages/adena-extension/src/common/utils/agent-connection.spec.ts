@@ -6,24 +6,28 @@ import {
 import {
   AgentSetupState,
   agentSetupStepOf,
+  connectionStatusViewOf,
   gnotToUgnot,
   hostBusyText,
+  hostErrorText,
   sessionNoticeText,
   ugnotToGnot,
 } from './agent-connection';
 
 describe('AI Agent Connection notices', () => {
   it('says that turning agents off does not revoke sessions', () => {
-    expect(sessionNoticeText(true, 0)).toContain('does not revoke them');
-    expect(sessionNoticeText(false, 0)).toContain('does not revoke them');
+    expect(sessionNoticeText(true, 0)).toContain('does not revoke approved sessions');
+    expect(sessionNoticeText(false, 0)).toContain('does not revoke approved sessions');
   });
 
   it('counts the sessions still valid after agents are turned off', () => {
     expect(sessionNoticeText(false, 1)).toBe(
-      'Agents are off, but 1 session you approved remains valid on chain until expiry or until you '
-      + 'revoke them.',
+      'Agents are off, but 1 approved session stays valid on chain until it expires or you revoke it.',
     );
-    expect(sessionNoticeText(false, 3)).toContain('3 sessions you approved remain valid');
+    expect(sessionNoticeText(false, 3)).toBe(
+      'Agents are off, but 3 approved sessions stay valid on chain until they expire or you revoke '
+      + 'them.',
+    );
   });
 
   it('names the browser serving agents', () => {
@@ -38,7 +42,6 @@ describe('agentSetupStepOf', () => {
     hasWallet: true,
     enabled: true,
     permitted: true,
-    locked: false,
     status: { connected: true, updatedAt: 0 },
   };
 
@@ -51,11 +54,10 @@ describe('agentSetupStepOf', () => {
     expect(agentSetupStepOf({ ...ready, permitted: false })).toBe('allow');
   });
 
-  it('asks for a restart before unlocking, since a restart locks Adena', () => {
+  it('asks for a restart when the worker lacks connectNative', () => {
     expect(
       agentSetupStepOf({
         ...ready,
-        locked: true,
         status: { connected: false, error: AGENT_HOST_RELOAD_REQUIRED, updatedAt: 0 },
       }),
     ).toBe('restart');
@@ -84,9 +86,43 @@ describe('agentSetupStepOf', () => {
     ).toBe('install_host');
   });
 
-  it('asks to unlock once the host is connected', () => {
-    expect(agentSetupStepOf({ ...ready, locked: true })).toBe('unlock');
+  it('is ready once the host is connected', () => {
     expect(agentSetupStepOf(ready)).toBe('ready');
+  });
+});
+
+describe('connectionStatusViewOf', () => {
+  it('labels each state of the connection', () => {
+    expect(connectionStatusViewOf(false, 'allow', null)).toEqual({ label: 'Off', tone: 'neutral' });
+    expect(connectionStatusViewOf(true, 'ready', null).label).toBe('Connected');
+    expect(connectionStatusViewOf(true, 'restart', null).label).toBe('Restart needed');
+    expect(
+      connectionStatusViewOf(true, 'host_busy', {
+        connected: false,
+        error: AGENT_HOST_BUSY_EVENT,
+        browser: 'Brave Browser',
+        updatedAt: 0,
+      }).detail,
+    ).toContain('(Brave Browser)');
+    expect(
+      connectionStatusViewOf(true, 'install_host', {
+        connected: false,
+        error: 'Specified native messaging host not found.',
+        updatedAt: 0,
+      }),
+    ).toEqual({
+      label: 'Waiting for the agent host',
+      tone: 'warning',
+      detail: 'The agent host is not installed yet.',
+    });
+  });
+
+  it('explains a refused host and keeps unknown reasons as they are', () => {
+    expect(
+      hostErrorText('Access to the specified native messaging host is forbidden.'),
+    ).toContain('Reinstall the host');
+    expect(hostErrorText('Native host has exited.')).toBe('Native host has exited.');
+    expect(hostErrorText(undefined)).toBeUndefined();
   });
 });
 

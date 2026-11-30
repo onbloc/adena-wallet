@@ -38,7 +38,7 @@ the API.
 | `inject/message/sender-identity.ts` | Web page requests take their identity from the browser, never `agent:` |
 | `inject/message/methods/common.ts` | Popups accept answers only from Adena's own pages (and agent popups only from their window) |
 | `pages/popup/certify/agent-connection` | Settings > Security & Privacy > AI Agent Connection |
-| `pages/web/agent-setup-screen` | The setup page (`agent-setup.html`): permission, restart, host, unlock, policy |
+| `pages/web/agent-setup-screen` | The setup page (`agent-setup.html`): permission, restart, host |
 | `hooks/certify/use-agent-connection-settings.ts` | Switch, permission, status and policy state shared by both screens |
 | `common/utils/agent-connection.ts` | Setup steps, opening the setup page, restart and host retry requests |
 | `services/wallet/wallet-establish.ts` | Removing an agent under Connected Apps drops its grants |
@@ -59,8 +59,7 @@ feature adds no permission prompt on update.
 | Maximum session spend limit | 10 GNOT | The most one session may spend over its whole lifetime, gas included |
 
 **Setup page (`agent-setup.html`).** Turning the connection on without the
-permission, or while it is not connected yet (**Continue setup in a new
-tab**), opens a tab that walks through what is still missing, in this order:
+permission, or while it is not connected yet (**Continue setup**), opens a tab that walks through what is still missing, in this order:
 
 1. **Allow**: requests the `nativeMessaging` permission from the page's
    button and turns the switch on.
@@ -73,10 +72,9 @@ tab**), opens a tab that walks through what is still missing, in this order:
    every 3 seconds, so a host the agent installs is picked up without a
    restart. The background accepts that message only from Adena's own pages.
    `host_busy` names the other browser instead.
-4. **Unlock**: the page unlocks Adena itself (a restart locks it), unlike the
-   other web pages, which close while locked.
-5. **Policy**: the same settings as the popup, then a pointer to
-   `connect_wallet`.
+4. **Done**: points to `connect_wallet` and to this screen for the agent
+   policy. The page never unlocks Adena or edits the policy; it stays open
+   while locked, since the restart locks Adena.
 
 The bridge reports `connected` one second after `connectNative`, unless the
 port has gone by then: a missing or refused host disconnects at once, so the

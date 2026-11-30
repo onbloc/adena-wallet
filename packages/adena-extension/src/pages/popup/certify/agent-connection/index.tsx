@@ -1,7 +1,8 @@
 import { isSessionMasterAccount } from '@common/utils/account-session';
 import {
+  AgentConnectionStatusView,
   agentSetupStepOf,
-  hostBusyText,
+  connectionStatusViewOf,
   openAgentSetupPage,
   sessionNoticeText,
 } from '@common/utils/agent-connection';
@@ -13,11 +14,14 @@ import useAppNavigate from '@hooks/use-app-navigate';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useMasterSessions } from '@hooks/wallet/use-master-sessions';
 import mixins from '@styles/mixins';
-import { fonts } from '@styles/theme';
+import { fonts, getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import React, { useCallback, useMemo } from 'react';
-import styled, { useTheme } from 'styled-components';
+import styled, { DefaultTheme, useTheme } from 'styled-components';
+
+const toneColorOf = (tone: AgentConnectionStatusView['tone'], theme: DefaultTheme): string =>
+  tone === 'success' ? theme.green._5 : tone === 'warning' ? theme.red._8 : theme.neutral._4;
 
 export const AgentConnection = (): JSX.Element => {
   const theme = useTheme();
@@ -54,119 +58,128 @@ export const AgentConnection = (): JSX.Element => {
     [permitted, enable, disable],
   );
 
-  const setupStep = agentSetupStepOf({
-    hasWallet: true,
-    enabled,
-    permitted,
-    locked: false,
-    status,
-  });
-  const setupPending = enabled && setupStep !== 'ready';
-
-  const statusText = !enabled
-    ? 'Disabled'
-    : status?.connected
-      ? 'Connected'
-      : setupStep === 'host_busy' && status
-        ? hostBusyText(status)
-        : setupStep === 'restart'
-          ? 'Restart Adena to finish turning on the agent connection.'
-          : status?.error
-            ? `Not connected: ${status.error}`
-            : 'Not connected';
+  const setupStep = agentSetupStepOf({ hasWallet: true, enabled, permitted, status });
+  const statusView = connectionStatusViewOf(enabled, setupStep, status);
+  const statusColor = toneColorOf(statusView.tone, theme);
 
   return (
     <Wrapper>
       <Text type='header4'>AI Agent Connection</Text>
-      <Description type='body2Reg' color={theme.neutral.a}>
-        Allow AI agents on this computer to request session accounts through the Adena agent host.
-        Every session request and revocation still needs your approval.
-      </Description>
-      <ToggleRow>
-        <Text type='body2Bold'>Enable agent connection</Text>
-        <Toggle activated={enabled} onToggle={onToggle} />
-      </ToggleRow>
-      <Text type='body3Reg' color={status?.connected ? theme.green._5 : theme.neutral.a}>
-        {statusText}
+      <Text type='body2Reg' color={theme.neutral._3} margin='8px 0px 0px 0px'>
+        Let AI agents on this computer use Adena. You approve every session they ask for.
       </Text>
-      {setupPending && (
-        <ActionButton type='button' onClick={openAgentSetupPage}>
-          Continue setup in a new tab
-        </ActionButton>
-      )}
-      <Text type='body3Reg' color={!enabled && activeSessions > 0 ? theme.red._5 : theme.neutral.a}>
-        {sessionNoticeText(enabled, activeSessions)}
-      </Text>
-      {masterAddress && (
-        <ActionButton
-          type='button'
-          onClick={(): void => navigate(RoutePath.ManageSessions, { state: { masterAddress } })}
-        >
-          {activeSessions > 0
-            ? `Review and revoke sessions (${activeSessions} active)`
-            : 'Review and revoke sessions'}
-        </ActionButton>
-      )}
+
+      <Card>
+        <SettingHeader>
+          <Text type='body1Bold'>Agent connection</Text>
+          <Toggle activated={enabled} onToggle={onToggle} />
+        </SettingHeader>
+        <StatusRow>
+          <StatusDot style={{ backgroundColor: statusColor }} />
+          <Text type='body3Bold' color={statusColor}>
+            {statusView.label}
+          </Text>
+        </StatusRow>
+        {statusView.detail && <Hint>{statusView.detail}</Hint>}
+        {enabled && setupStep !== 'ready' && (
+          <PrimaryButton
+            type='button'
+            onClick={(): void => {
+              openAgentSetupPage();
+            }}
+          >
+            Continue setup
+          </PrimaryButton>
+        )}
+      </Card>
+
       {enabled && (
         <>
-          <ToggleRow>
-            <Text type='body2Bold'>Allow master account requests</Text>
-            <Toggle
-              activated={policy.masterRequestsAllowed}
-              onToggle={settings.setMasterRequestsAllowed}
+          <SectionTitle>What agents may do</SectionTitle>
+          <Card>
+            <Setting
+              title='Master account requests'
+              hint='Agents can ask you to sign with your account directly, including deployments.'
+              control={(
+                <Toggle
+                  activated={policy.masterRequestsAllowed}
+                  onToggle={settings.setMasterRequestsAllowed}
+                />
+              )}
             />
-          </ToggleRow>
-          <Text type='body3Reg' color={theme.neutral.a}>
-            When on, agents may ask you to approve and sign transactions with your account directly,
-            including package deployments. When off, agents can only act through session accounts
-            you approve.
-          </Text>
-          <ToggleRow>
-            <Text type='body2Bold'>Allow script (vm/run) sessions</Text>
-            <Toggle activated={policy.vmRunAllowed} onToggle={settings.setVmRunAllowed} />
-          </ToggleRow>
-          <Text type='body3Reg' color={theme.neutral.a}>
-            When on, agents may ask for sessions that run their own code (vm/run). That code acts as
-            you and can call any realm, including moving tokens and NFTs the spend limit does not
-            cover. When off, sessions can only call the realms you approve one by one.
-          </Text>
-          <SettingTitle type='body2Bold'>Maximum session spend limit (GNOT)</SettingTitle>
-          <InputRow>
-            <DefaultInput
-              value={maxSpendGnot}
-              inputMode='decimal'
-              error={maxSpendError !== null}
-              onChange={(event): void => settings.changeMaxSpendGnot(event.target.value)}
+            <Divider />
+            <Setting
+              title='Script (vm/run) sessions'
+              hint='Agent code runs as you and can call any realm, beyond the spend limit.'
+              control={
+                <Toggle activated={policy.vmRunAllowed} onToggle={settings.setVmRunAllowed} />
+              }
             />
-            <ActionButton
-              type='button'
-              disabled={!settings.maxSpendChanged}
-              onClick={settings.saveMaxSpend}
-            >
-              Save
-            </ActionButton>
-          </InputRow>
-          {maxSpendError && (
-            <Text type='body3Reg' color={theme.red._5}>
-              {maxSpendError}
-            </Text>
-          )}
-          <Text type='body3Reg' color={theme.neutral.a}>
-            The most GNOT one agent session can spend over its whole lifetime, gas fees included,
-            even if its spend limit resets periodically. It does not limit tokens or NFTs held by
-            realms: a session allowed to call a realm can move them, so approve realm paths with care.
-          </Text>
+            <Divider />
+            <Text type='body2Bold'>Max spend per session</Text>
+            <InputRow>
+              <DefaultInput
+                value={maxSpendGnot}
+                inputMode='decimal'
+                error={maxSpendError !== null}
+                onChange={(event): void => settings.changeMaxSpendGnot(event.target.value)}
+              />
+              <Unit>GNOT</Unit>
+              <PrimaryButton
+                type='button'
+                disabled={!settings.maxSpendChanged}
+                onClick={settings.saveMaxSpend}
+              >
+                Save
+              </PrimaryButton>
+            </InputRow>
+            {maxSpendError && <Hint color={theme.red._5}>{maxSpendError}</Hint>}
+            <Hint>
+              Over the session&apos;s whole lifetime, gas included. Tokens and NFTs held by realms are
+              not counted.
+            </Hint>
+          </Card>
         </>
       )}
-      {errorMessage && (
-        <Text type='body3Reg' color={theme.red._5} margin='8px 0px 0px 0px'>
-          {errorMessage}
-        </Text>
-      )}
+
+      <SectionTitle>Sessions</SectionTitle>
+      <Card>
+        <Hint color={!enabled && activeSessions > 0 ? theme.red._4 : undefined}>
+          {sessionNoticeText(enabled, activeSessions)}
+        </Hint>
+        {masterAddress && (
+          <SecondaryButton
+            type='button'
+            onClick={(): void => navigate(RoutePath.ManageSessions, { state: { masterAddress } })}
+          >
+            {activeSessions > 0 ? `Manage sessions (${activeSessions} active)` : 'Manage sessions'}
+          </SecondaryButton>
+        )}
+      </Card>
+
+      {errorMessage && <Hint color={theme.red._5}>{errorMessage}</Hint>}
       <BottomFixedButton onClick={goBack} />
     </Wrapper>
   );
 };
+
+const Setting = ({
+  title,
+  hint,
+  control,
+}: {
+  title: string;
+  hint: string;
+  control: ReactNode;
+}): JSX.Element => (
+  <SettingBlock>
+    <SettingHeader>
+      <Text type='body2Bold'>{title}</Text>
+      {control}
+    </SettingHeader>
+    <Hint>{hint}</Hint>
+  </SettingBlock>
+);
 
 const Wrapper = styled.main`
   ${mixins.flex({ align: 'flex-start', justify: 'flex-start' })};
@@ -177,41 +190,86 @@ const Wrapper = styled.main`
   overflow-y: auto;
 `;
 
-const Description = styled(Text)`
-  margin-top: 12px;
+const Card = styled.section`
+  ${mixins.flex({ align: 'stretch', justify: 'flex-start' })};
+  width: 100%;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 18px;
+  background-color: ${getTheme('neutral', '_9')};
+  border: 1px solid ${getTheme('neutral', '_7')};
 `;
 
-const ToggleRow = styled.div`
+const SectionTitle = styled.h2`
+  ${fonts.body3Bold};
+  margin-top: 24px;
+  color: ${getTheme('neutral', '_3')};
+`;
+
+const SettingBlock = styled.div`
+  ${mixins.flex({ align: 'stretch', justify: 'flex-start' })};
+  gap: 4px;
+`;
+
+const SettingHeader = styled.div`
   ${mixins.flex({ direction: 'row', align: 'center', justify: 'space-between' })};
   width: 100%;
-  margin: 24px 0px 8px 0px;
+  gap: 12px;
 `;
 
-const SettingTitle = styled(Text)`
-  margin: 24px 0px 8px 0px;
+const StatusRow = styled.div`
+  ${mixins.flex({ direction: 'row', align: 'center', justify: 'flex-start' })};
+  gap: 6px;
+`;
+
+const StatusDot = styled.span`
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+`;
+
+const Hint = styled.p<{ color?: string }>`
+  ${fonts.body3Reg};
+  line-height: 18px;
+  color: ${({ color, theme }): string => color ?? theme.neutral._3};
+`;
+
+const Divider = styled.hr`
+  width: 100%;
+  margin: 8px 0px;
+  border: none;
+  border-top: 1px solid ${getTheme('neutral', '_7')};
 `;
 
 const InputRow = styled.div`
   ${mixins.flex({ direction: 'row', align: 'center', justify: 'space-between' })};
   width: 100%;
   gap: 8px;
-  margin-bottom: 8px;
 `;
 
-const ActionButton = styled.button`
+const Unit = styled.span`
+  ${fonts.body2Bold};
+  color: ${getTheme('neutral', '_3')};
+`;
+
+const PrimaryButton = styled.button`
   flex-shrink: 0;
-  margin-top: 12px;
-  padding: 8px 12px;
+  padding: 10px 16px;
   border-radius: 18px;
-  background-color: ${({ theme }): string => theme.primary._6};
-  color: ${({ theme }): string => theme.neutral._1};
+  background-color: ${getTheme('primary', '_6')};
+  color: ${getTheme('neutral', '_1')};
   ${fonts.body2Bold};
   cursor: pointer;
-  ${InputRow} & {
-    margin-top: 0px;
-  }
   &:disabled {
-    opacity: 0.5;
+    opacity: 0.4;
     cursor: default;
+  }
+`;
+
+const SecondaryButton = styled(PrimaryButton)`
+  background-color: ${getTheme('neutral', '_7')};
+  &:hover {
+    background-color: ${getTheme('neutral', 'b')};
   }
 `;

@@ -32,8 +32,6 @@ export interface UseAgentConnectionSettingsReturn {
   switchOn: boolean;
   permitted: boolean;
   status: AgentHostStatus | null;
-  // The policy is encrypted with the wallet password; false while locked.
-  policyUnlocked: boolean;
   policy: AgentPolicy;
   maxSpendGnot: string;
   maxSpendChanged: boolean;
@@ -41,7 +39,6 @@ export interface UseAgentConnectionSettingsReturn {
   errorMessage: string | null;
   enable: () => Promise<boolean>;
   disable: () => Promise<void>;
-  reloadPolicy: () => Promise<void>;
   setMasterRequestsAllowed: (allowed: boolean) => Promise<void>;
   setVmRunAllowed: (allowed: boolean) => Promise<void>;
   changeMaxSpendGnot: (value: string) => void;
@@ -192,7 +189,6 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
     switchOn,
     permitted,
     status,
-    policyUnlocked: policyKey !== null,
     policy,
     maxSpendGnot,
     maxSpendChanged: maxSpendGnot !== savedMaxSpendGnot,
@@ -200,7 +196,6 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
     errorMessage,
     enable,
     disable,
-    reloadPolicy,
     setMasterRequestsAllowed,
     setVmRunAllowed,
     changeMaxSpendGnot,

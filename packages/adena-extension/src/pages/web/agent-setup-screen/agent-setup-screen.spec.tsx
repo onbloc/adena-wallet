@@ -13,25 +13,18 @@ import { ThemeProvider } from 'styled-components';
 
 import AgentSetupScreen from './index';
 
-let walletState = { existWallet: true, lockedWallet: false };
+let walletState = { existWallet: true };
 let settings: UseAgentConnectionSettingsReturn;
 
 vi.mock('@hooks/use-wallet', () => ({
-  useWallet: () => ({ ...walletState, isLoadingExistWallet: false, isLoadingLockedWallet: false }),
+  useWallet: () => ({ ...walletState, isLoadingExistWallet: false }),
 }));
 vi.mock('@hooks/certify/use-agent-connection-settings', () => ({
   useAgentConnectionSettings: () => settings,
 }));
-vi.mock('@hooks/use-context', () => ({
-  useAdenaContext: () => ({ walletService: { equalsPassword: vi.fn(), updatePassword: vi.fn() } }),
-  useWalletContext: () => ({ initWallet: vi.fn() }),
-}));
 vi.mock('@hooks/use-link', () => ({
   __esModule: true,
   default: () => ({ openRegister: vi.fn() }),
-}));
-vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 
 const makeSettings = (
@@ -43,7 +36,6 @@ const makeSettings = (
   switchOn: true,
   permitted: true,
   status,
-  policyUnlocked: true,
   policy: { ...DEFAULT_AGENT_POLICY },
   maxSpendGnot: '10',
   maxSpendChanged: false,
@@ -51,7 +43,6 @@ const makeSettings = (
   errorMessage: null,
   enable: vi.fn().mockResolvedValue(true),
   disable: vi.fn(),
-  reloadPolicy: vi.fn().mockResolvedValue(undefined),
   setMasterRequestsAllowed: vi.fn(),
   setVmRunAllowed: vi.fn(),
   changeMaxSpendGnot: vi.fn(),
@@ -77,7 +68,7 @@ const renderScreen = (): void => {
 
 describe('AgentSetupScreen', () => {
   beforeEach(() => {
-    walletState = { existWallet: true, lockedWallet: false };
+    walletState = { existWallet: true };
     (globalThis as unknown as { chrome: unknown }).chrome = chromeMock;
   });
 
@@ -124,20 +115,21 @@ describe('AgentSetupScreen', () => {
     });
   });
 
-  it('asks to unlock once the host is connected', () => {
-    walletState = { existWallet: true, lockedWallet: true };
-    settings = makeSettings({ connected: true, updatedAt: 0 });
+  it('asks for a wallet first', () => {
+    walletState = { existWallet: false };
+    settings = makeSettings(null, { enabled: false, switchOn: false, permitted: false });
     renderScreen();
 
-    expect(screen.getByPlaceholderText('Password')).toBeTruthy();
-    expect(screen.queryByText('Choose what agents may do')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Create or import a wallet' })).toBeTruthy();
   });
 
-  it('shows the agent policy when everything is ready', () => {
+  it('points to the popup settings instead of editing them once ready', () => {
     settings = makeSettings({ connected: true, updatedAt: 0 });
     renderScreen();
 
-    expect(screen.getByText('Choose what agents may do')).toBeTruthy();
-    expect(screen.getByText('Connect your AI agent')).toBeTruthy();
+    expect(screen.getByText('You\'re all set')).toBeTruthy();
+    expect(screen.getByText(/Settings → Security & Privacy → AI Agent Connection/)).toBeTruthy();
+    expect(screen.queryByPlaceholderText('Password')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
 });

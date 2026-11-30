@@ -56,20 +56,19 @@ export const readAgentHostStatus = async (): Promise<AgentHostStatus | null> => 
 
 export const hostBusyText = (status: AgentHostStatus): string =>
   `Another browser${status.browser ? ` (${status.browser})` : ''} is already serving AI agents. `
-  + 'Close it or turn off AI Agent Connection there, then reload Adena.';
+  + 'Close it or turn off AI Agent Connection there.';
 
 // Turning agents off stops adena-mcp from signing, but approved sessions stay
 // valid on chain; the screen says so and links to their revocation.
 export const sessionNoticeText = (enabled: boolean, activeSessions: number): string => {
   if (!enabled && activeSessions > 0) {
-    const sessions
-      = activeSessions === 1
-        ? '1 session you approved remains'
-        : `${activeSessions} sessions you approved remain`;
-    return `Agents are off, but ${sessions} valid on chain until expiry or until you revoke them.`;
+    return activeSessions === 1
+      ? 'Agents are off, but 1 approved session stays valid on chain until it expires or you '
+      + 'revoke it.'
+      : `Agents are off, but ${activeSessions} approved sessions stay valid on chain until they `
+        + 'expire or you revoke them.';
   }
-  return 'Turning this off disconnects every agent and stops adena-mcp from signing with its '
-    + 'sessions, but does not revoke them: approved sessions stay valid on chain until they '
+  return 'Turning this off does not revoke approved sessions. They stay valid on chain until they '
     + 'expire or you revoke them.';
 };
 
@@ -79,24 +78,20 @@ export type AgentSetupStep
     | 'restart'
     | 'host_busy'
     | 'install_host'
-    | 'unlock'
     | 'ready';
 
 export interface AgentSetupState {
   hasWallet: boolean;
   enabled: boolean;
   permitted: boolean;
-  locked: boolean;
   status: AgentHostStatus | null;
 }
 
 // The first thing still blocking agents, in the order the user resolves it.
-// Restarting Adena locks it, so unlocking comes after everything that restarts.
 export const agentSetupStepOf = ({
   hasWallet,
   enabled,
   permitted,
-  locked,
   status,
 }: AgentSetupState): AgentSetupStep => {
   if (!hasWallet) {
@@ -111,10 +106,59 @@ export const agentSetupStepOf = ({
   if (status?.error === AGENT_HOST_BUSY_EVENT) {
     return 'host_busy';
   }
-  if (!status?.connected) {
-    return 'install_host';
+  return status?.connected ? 'ready' : 'install_host';
+};
+
+// Chrome's reasons for closing a native port, in the user's terms.
+export const hostErrorText = (error: string | undefined): string | undefined => {
+  if (!error) {
+    return undefined;
   }
-  return locked ? 'unlock' : 'ready';
+  if (/not found/i.test(error)) {
+    return 'The agent host is not installed yet.';
+  }
+  if (/forbidden/i.test(error)) {
+    return 'The installed agent host does not allow this Adena. Reinstall the host.';
+  }
+  return error;
+};
+
+export interface AgentConnectionStatusView {
+  label: string;
+  tone: 'success' | 'warning' | 'neutral';
+  detail?: string;
+}
+
+export const connectionStatusViewOf = (
+  enabled: boolean,
+  step: AgentSetupStep,
+  status: AgentHostStatus | null,
+): AgentConnectionStatusView => {
+  if (!enabled) {
+    return { label: 'Off', tone: 'neutral' };
+  }
+  switch (step) {
+    case 'ready':
+      return { label: 'Connected', tone: 'success' };
+    case 'restart':
+      return {
+        label: 'Restart needed',
+        tone: 'warning',
+        detail: 'Restart Adena to finish turning this on.',
+      };
+    case 'host_busy':
+      return {
+        label: 'Used by another browser',
+        tone: 'warning',
+        detail: status ? hostBusyText(status) : undefined,
+      };
+    default:
+      return {
+        label: 'Waiting for the agent host',
+        tone: 'warning',
+        detail: hostErrorText(status?.error),
+      };
+  }
 };
 
 export const openAgentSetupPage = async (): Promise<void> => {
