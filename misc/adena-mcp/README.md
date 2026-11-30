@@ -106,9 +106,9 @@ builds found in the browsers that are not allowed yet.
 |---|---|
 | `get_status` | Setup state and the next step; when ready, the account, sessions and the user's policy |
 | `connect_wallet` | Installs the host when missing and asks the user to approve the connection in Adena |
-| `create_session` | Returns a held session that already covers the request, or generates a session key and asks the user to authorize it, then checks it on chain against the request |
-| `get_sessions` | This agent's sessions; `refresh` checks them on chain and reports what each has left to spend |
-| `revoke_session` | Asks the user to revoke a session, then destroys its key. Meant for when the user is done with it, not after every task |
+| `create_session` | Generates a session key and asks the user to authorize it, then checks it on chain against the request |
+| `get_sessions` | This agent's sessions; `refresh` checks them on chain |
+| `revoke_session` | Asks the user to revoke a session, then destroys its key |
 | `send_transaction` | Signs and broadcasts `/vm.m_call`, `/vm.m_run`, `/vm.m_addpkg`, `/bank.MsgSend` messages |
 | `sign_transaction` | Same, but returns the signed transaction without broadcasting |
 

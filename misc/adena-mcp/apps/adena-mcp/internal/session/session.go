@@ -94,19 +94,6 @@ func (r *Record) Allows(route, pkgPath string) bool {
 	return false
 }
 
-// CoversAll reports whether the session already allows every allow-path
-// entry, such as "vm/exec:gno.land/r/demo/counter" or "bank/send".
-func (r *Record) CoversAll(allowPaths []string) bool {
-	for _, entry := range allowPaths {
-		route, path, _ := strings.Cut(entry, ":")
-		if !r.Allows(route, path) {
-			return false
-		}
-	}
-
-	return true
-}
-
 // Store persists records as one JSON file. Every adena-mcp process of the
 // user shares it, so each access also holds an exclusive lock on a sibling
 // lock file.

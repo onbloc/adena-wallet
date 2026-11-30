@@ -36,27 +36,18 @@ const skipHostCheckEnv = "ADENA_MCP_SKIP_HOST_CHECK"
 const instructions = "adena tools let you act on gno.land as the user of the Adena wallet.\n" +
 	"- Start with get_status. If it is not ready, follow its next_step; connect_wallet installs the " +
 	"agent host when missing and asks the user to approve the connection in Adena.\n" +
-	"- The default flow is sessions. The user approves a session in Adena once; send_transaction and " +
-	"sign_transaction then sign with the session key without popups, so one session should serve the " +
-	"user's whole piece of work, not a single call.\n" +
-	"- Before create_session, work out what the user intends to do in this conversation: every realm " +
-	"they will call (\"vm/exec:<full realm path>\" each, up to 8), whether they send GNOT (\"bank/send\"; " +
-	"\"vm/run\" only if get_status reports vm_run_allowed), roughly how much GNOT the work moves and how " +
-	"long they will keep working. If that is unclear, ask the user once and propose values, e.g. \"a " +
-	"session for gno.land/r/demo/counter and bank/send, up to 5 GNOT, for 8 hours?\". Scope it to that " +
-	"intent and no wider: spend_limit covering the GNOT sent plus gas (spend_period 0), expires_in " +
-	"matching the working time.\n" +
-	"- Reuse sessions: get_sessions (refresh=true shows spend_remaining) lists held ones; send_transaction " +
-	"picks a covering session by itself, and create_session returns a covering session instead of asking " +
-	"again. Gas fees count against the spend limit, and the total a session may spend cannot exceed " +
+	"- The default flow is sessions: create_session with the narrowest allow_paths the task needs " +
+	"(\"vm/exec:<full realm path>\" per realm, \"bank/send\"; \"vm/run\" only if get_status reports " +
+	"vm_run_allowed), a low spend_limit, spend_period 0 and a short expires_in. The user approves it in " +
+	"Adena once; send_transaction and sign_transaction then sign with the session key without popups. " +
+	"Gas fees count against the spend limit, and the total a session may spend cannot exceed " +
 	"max_spend_limit from get_status.\n" +
 	"- Use signer=\"wallet\" only when the user asks to approve a transaction directly, or for " +
 	"/vm.m_addpkg, which sessions can never sign. The user approves each such transaction in Adena. " +
 	"This works only when the user has turned on \"Allow master account requests\" in Adena; " +
 	"get_status reports it as master_requests_allowed.\n" +
-	"- Do not revoke a session after each task. Call revoke_session when the user says they are done or " +
-	"asks for it, when a new session replaces it, or when its key was lost: session keys live only in " +
-	"this server's memory and are lost on restart.\n" +
+	"- Call revoke_session when the task is done. Session keys live only in this server's memory and " +
+	"are lost on restart; revoke such sessions and create new ones.\n" +
 	"- Never ask the user for a seed phrase or private key."
 
 func main() {

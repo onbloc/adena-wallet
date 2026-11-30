@@ -46,24 +46,16 @@ Adena is not reachable yet. Idempotent for a connected process.
 | `spend_limit` | `5000000ugnot`, or the user's maximum if lower | One ugnot amount per period, gas included |
 | `spend_period` | `0` | Seconds after which the limit resets; `0` makes it a cap for the whole session. The total over the lifetime must stay within `max_spend_limit` |
 | `expires_in` | `1h` | Go duration, at most `168h` |
-| `new` | `false` | Create a new session even if a held one covers the request |
 
-Without `new`, a session this agent holds is returned instead (`reused:
-true`, no approval) when it is usable, belongs to the current account and
-network, covers every `allow_paths` entry, has at least the requested
-`spend_limit` and still has something left to spend on chain.
-
-Otherwise blocks until the user decides. Returns the session record:
-`session_address`, `master_address`, `chain_id`, `rpc_url`, `allow_paths`,
-`spend_limit`, `spend_period`, `expires_at`, `status`, `key_held`, `usable`,
-`tx_hash`; a reused session adds `reused`, `spend_used` and
-`spend_remaining`.
+Blocks until the user decides. Returns the session record: `session_address`,
+`master_address`, `chain_id`, `rpc_url`, `allow_paths`, `spend_limit`,
+`spend_period`, `expires_at`, `status`, `key_held`, `usable`, `tx_hash`.
 
 ### `get_sessions`
 
 | Input | Meaning |
 |---|---|
-| `refresh` | Look each session up on chain; ones the chain no longer holds are marked `revoked`, each entry gets `on_chain`, and held ones get `spend_used` and `spend_remaining` (in the current period) |
+| `refresh` | Look each session up on chain; ones the chain no longer holds are marked `revoked`, and each entry gets `on_chain` |
 
 Returns `sessions`: this agent's records (fields as above). `key_held` is
 whether this process holds the key; `usable` whether it can sign now.
