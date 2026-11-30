@@ -22,6 +22,7 @@ import (
 const (
 	hostBinEnv     = "ADENA_AGENT_HOST_BIN"
 	hostBinaryName = "adena-agent-host"
+	goosWindows    = "windows"
 	versionTimeout = 5 * time.Second
 )
 
@@ -173,14 +174,43 @@ func (h hostInstaller) VerifyHost(p *peercred.Process) error {
 		return err
 	}
 
+	exe := runningPath(p.Exe)
+
 	allowed := append(hostinstall.InstalledHostPaths(runtime.GOOS, home), filepath.Join(h.binDir(), hostFileName()))
 	for _, path := range allowed {
-		if samePath(p.Exe, path) {
+		if samePath(exe, path) {
 			return nil
 		}
 	}
 
+	if h.isRetiredHost(exe) {
+		return nil
+	}
+
 	return fmt.Errorf("it is %s (pid %d)", p.Exe, p.PID)
+}
+
+// runningPath is where a running executable was started from. Linux reports a
+// file replaced since then with a " (deleted)" suffix, as after an upgrade.
+func runningPath(exe string) string {
+	if runtime.GOOS == "linux" {
+		return strings.TrimSuffix(exe, " (deleted)")
+	}
+
+	return exe
+}
+
+// isRetiredHost reports a host an upgrade moved aside in the agent home's bin
+// directory while it kept running (Windows cannot replace a running file).
+func (h hostInstaller) isRetiredHost(exe string) bool {
+	name := filepath.Base(exe)
+	prefix := hostFileName() + ".old."
+
+	if runtime.GOOS == goosWindows {
+		name, prefix = strings.ToLower(name), strings.ToLower(prefix)
+	}
+
+	return strings.HasPrefix(name, prefix) && samePath(filepath.Dir(exe), h.binDir())
 }
 
 func (h hostInstaller) binDir() string {
@@ -188,7 +218,7 @@ func (h hostInstaller) binDir() string {
 }
 
 func hostFileName() string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == goosWindows {
 		return hostBinaryName + ".exe"
 	}
 
@@ -204,7 +234,7 @@ func samePath(a, b string) bool {
 		b = resolved
 	}
 
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == goosWindows {
 		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 	}
 
