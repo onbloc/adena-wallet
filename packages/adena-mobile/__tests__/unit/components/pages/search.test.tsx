@@ -65,8 +65,9 @@ describe('SearchPage', () => {
 
     await renderPage(<SearchPage {...page} />);
 
-    expect(screen.getByText('Newly added')).toBeTruthy();
-    expect(screen.getByText('Most active · 24h')).toBeTruthy();
+    const headers = screen.getAllByRole('header').map(header => header.props.children);
+
+    expect(headers.indexOf('Most active · 24h')).toBeLessThan(headers.indexOf('Newly added'));
     expect(screen.queryByText('Just minted')).toBeNull();
     await fireEvent.press(screen.getByText('Foo'));
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));

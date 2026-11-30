@@ -147,8 +147,8 @@ const Explore = (props: SearchPageProps): ReactElement => {
       <Tabs items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }]} selected={explore.tab} onSelect={props.onExploreTabChange} />
       {explore.tab === 'tokens' && (
         <>
-          <ExploreList title='Newly added' section={explore.newlyAdded} empty='No tokens added yet' renderItem={renderToken} />
           <ExploreList title='Most active · 24h' section={explore.mostActive} empty='No token activity in the last 24h' renderItem={renderToken} />
+          <ExploreList title='Newly added' section={explore.newlyAdded} empty='No tokens added yet' renderItem={renderToken} />
         </>
       )}
       {explore.tab === 'nfts' && (
