@@ -84,7 +84,7 @@ interface TokenSelectorProps {
   onPress: () => void;
 }
 
-// Pill beside the amount that opens the token picker.
+// Pill at the right end of the amount row that opens the token picker.
 const TokenSelector = ({ symbol, localIcon, imageUrl, onPress }: TokenSelectorProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();

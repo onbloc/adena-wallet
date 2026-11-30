@@ -26,11 +26,19 @@ export class NftService {
   }
 
   getCollections(account: Account, network: Network): Promise<NftCollection[]> {
-    return this.chainRegistry.nfts(network).getCollections(this.accountService.getAddress(account, network), network);
+    return this.getCollectionsOf(this.accountService.getAddress(account, network), network);
+  }
+
+  getCollectionsOf(address: string, network: Network): Promise<NftCollection[]> {
+    return this.chainRegistry.nfts(network).getCollections(address, network);
   }
 
   getItems(account: Account, network: Network, collection: NftCollection, cursor?: string | null): Promise<Page<NftItem>> {
-    return this.chainRegistry.nfts(network).getItems(this.accountService.getAddress(account, network), collection, network, cursor);
+    return this.getItemsOf(this.accountService.getAddress(account, network), network, collection, cursor);
+  }
+
+  getItemsOf(address: string, network: Network, collection: NftCollection, cursor?: string | null): Promise<Page<NftItem>> {
+    return this.chainRegistry.nfts(network).getItems(address, collection, network, cursor);
   }
 
   getTokenUri(network: Network, packagePath: string, nftId: string): Promise<string | null> {

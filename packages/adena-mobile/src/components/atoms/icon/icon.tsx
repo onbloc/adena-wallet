@@ -12,6 +12,7 @@ import {
   Cloud,
   Copy,
   Delete,
+  Ellipsis,
   Eye,
   EyeOff,
   Fingerprint,
@@ -31,6 +32,7 @@ import {
   ScanFace,
   ScanLine,
   Search,
+  Send,
   Settings,
   Share2,
   Shield,
@@ -87,6 +89,8 @@ const ICONS = {
   image: ImageGlyph,
   cloud: Cloud,
   shield: Shield,
+  more: Ellipsis,
+  send: Send,
 } satisfies Record<string, LucideIcon | ((props: GlyphProps) => ReactElement)>;
 
 export type IconName = keyof typeof ICONS;

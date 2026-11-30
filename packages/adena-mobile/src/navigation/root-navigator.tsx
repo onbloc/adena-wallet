@@ -3,6 +3,7 @@ import React, { ReactElement, useMemo } from 'react';
 
 import { SHEET_ROUTE, SheetScreen, useSheetScreenOptions } from '../components/molecules';
 import { SplashPage } from '../components/pages';
+import { AccountProfileScreen } from '../containers/main/account-profile-screen';
 import { AccountSettingsScreen } from '../containers/main/account-settings-screen';
 import { AccountsScreen } from '../containers/main/accounts-screen';
 import { ActivityDetailScreen } from '../containers/main/activity-detail-screen';
@@ -131,6 +132,7 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='Networks' component={NetworksScreen} />
       <MainStack.Screen name='AddNetwork' component={AddNetworkScreen} />
       <MainStack.Screen name='Search' component={SearchScreen} />
+      <MainStack.Screen name='AccountProfile' component={AccountProfileScreen} />
       <MainStack.Screen name='BuyCrypto' component={BuyCryptoScreen} />
       <MainStack.Screen name='Checkout' component={CheckoutScreen} />
       <MainStack.Screen name='Swap' component={SwapScreen} options={{ presentation: 'fullScreenModal' }} />

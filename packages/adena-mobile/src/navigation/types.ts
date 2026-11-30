@@ -49,8 +49,9 @@ export type MainStackParamList = {
   ManageTokens: undefined;
   // `query` prefills the registry search (e.g. from a Search result that is not in the wallet yet).
   AddToken: { query?: string } | undefined;
-  NftCollection: { collection: NftCollection };
-  NftDetail: { collection: NftCollection; item: NftItem };
+  // `ownerAddress` lists another address's items (a Search profile); absent means the current account.
+  NftCollection: { collection: NftCollection; ownerAddress?: string };
+  NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string };
   Accounts: undefined;
   ImportAccount: { mode: SecretImportMode };
   AccountSettings: { accountId: string };
@@ -70,6 +71,7 @@ export type MainStackParamList = {
   AddNetwork: undefined;
   DappRequest: undefined;
   Search: undefined;
+  AccountProfile: { address: string };
   BuyCrypto: { tokenId?: string } | undefined;
   // `amount` is the fiat amount in USD as a plain decimal string.
   Checkout: { tokenId: string; amount: string };

@@ -29,6 +29,24 @@ describe('TokenService', () => {
   const address = fakeAddress(fromBase64(account.publicKey), GNO_NETWORK);
   const gnot = getDefaultTokensFor(GNO_NETWORK)[0];
 
+  describe('getHoldingsOf', () => {
+    it('keeps the native coin and drops held tokens with a zero balance', async () => {
+      const { service, assets } = setup();
+      const foo = makeToken({ id: 'gno.land/r/demo/foo.FOO', symbol: 'FOO' });
+      const bar = makeToken({ id: 'gno.land/r/demo/bar.BAR', symbol: 'BAR' });
+
+      assets.discoverHeldTokens.mockResolvedValue([foo, bar]);
+      assets.getBalances.mockResolvedValue({ [gnot.id]: '0', [foo.id]: '5', [bar.id]: '0' });
+
+      const { tokens, balances } = await service.getHoldingsOf('g1other', GNO_NETWORK);
+
+      expect(tokens.map(token => token.id)).toEqual([gnot.id, foo.id]);
+      expect(balances[foo.id]).toBe('5');
+      expect(assets.discoverHeldTokens).toHaveBeenCalledWith('g1other', GNO_NETWORK);
+      expect(assets.getBalances).toHaveBeenCalledWith('g1other', [expect.objectContaining({ id: gnot.id }), foo, bar], GNO_NETWORK);
+    });
+  });
+
   describe('getCachedTokenList', () => {
     it('lists the network coins and the saved tokens without network calls', () => {
       const { service, repository, assets } = setup();

@@ -39,6 +39,7 @@ import { BalanceService } from '../services/balance.service';
 import { CloudBackupService } from '../services/cloud-backup.service';
 import { ConnectedAppService } from '../services/connected-app.service';
 import { DappService } from '../services/dapp.service';
+import { ExploreService } from '../services/explore.service';
 import { HapticEngine, HapticsService, NOOP_HAPTIC_ENGINE } from '../services/haptics.service';
 import { KeyringSession } from '../services/keyring-session';
 import { MarketDataService } from '../services/market-data.service';
@@ -102,6 +103,7 @@ export interface Services {
   marketDataService: MarketDataService;
   nftService: NftService;
   activityService: ActivityService;
+  exploreService: ExploreService;
   addressBookService: AddressBookService;
   onrampService: OnrampService;
   appResetService: AppResetService;
@@ -194,6 +196,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
     appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
+    exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,
     dappService: overrides.dappService
       ?? new DappService(networkService, accountService, transactionService, connectedAppService, new StorageProcessedDappRequestRepository(keyValueStore, infra.now), infra.now),

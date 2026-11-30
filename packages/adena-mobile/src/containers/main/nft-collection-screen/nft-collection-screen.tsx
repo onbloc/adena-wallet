@@ -9,12 +9,15 @@ import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { useAddressNftItemsQuery } from '../../../queries/explore.queries';
 import { refetchUnresolvedNftUris, useNftItemsQuery } from '../../../queries/nft.queries';
 
 export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftCollection'>): ReactElement => {
-  const { collection } = route.params;
+  const { collection, ownerAddress } = route.params;
   const { account, network } = useWalletSnapshot();
-  const itemsQuery = useNftItemsQuery(account, network, collection);
+  const ownItemsQuery = useNftItemsQuery(ownerAddress ? null : account, network, collection);
+  const addressItemsQuery = useAddressNftItemsQuery(network, ownerAddress, collection);
+  const itemsQuery = ownerAddress ? addressItemsQuery : ownItemsQuery;
   const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data]);
   const images = useNftImages(network, items.map(item => ({
     key: nftItemKey(item),
@@ -44,7 +47,7 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
     const item = items.find(entry => nftItemKey(entry) === key);
 
     if (item) {
-      navigation.navigate('NftDetail', { collection, item });
+      navigation.navigate('NftDetail', { collection, item, ownerAddress });
     }
   };
 
