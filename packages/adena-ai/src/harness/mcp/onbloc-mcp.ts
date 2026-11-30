@@ -54,10 +54,22 @@ const paginatedReads: Readonly<Record<string, true>> = {
   list_token_transfers: true,
 };
 
-function limitItems(remote: RemoteTool): RemoteTool {
+// The server's default page (20) overflows the result cap for an account with many transactions, which made the
+// whole lookup fail. A missing or larger `limit` becomes this size; a smaller one is kept.
+const accountTransactionsPage = 10;
+
+function withPageSize(input: unknown, size: number): unknown {
+  const base = input === undefined ? {} : input;
+  if (typeof base !== 'object' || base === null || Array.isArray(base)) return input;
+  const { limit } = base as { limit?: unknown };
+  return limit === undefined || limit === null || (typeof limit === 'number' && limit > size) ? { ...base, limit: size } : input;
+}
+
+function limitItems(remote: RemoteTool, pageSize?: number): RemoteTool {
   return {
     ...remote,
-    async execute(input) {
+    async execute(given) {
+      const input = pageSize === undefined ? given : withPageSize(given, pageSize);
       const result = await remote.execute(input);
       if (result.kind !== 'result' || !input || typeof input !== 'object' || !('limit' in input) ||
         !Number.isSafeInteger(input.limit) || typeof input.limit !== 'number' || input.limit <= 0 ||
@@ -130,7 +142,7 @@ export function createOnblocReader({
                     'address' in item && item.address !== address)))));
             },
           });
-          if (remote) tools.set(name, Object.hasOwn(paginatedReads, name) ? limitItems(remote) : remote);
+          if (remote) tools.set(name, Object.hasOwn(paginatedReads, name) ? limitItems(remote, name === 'list_account_transactions' ? accountTransactionsPage : undefined) : remote);
         }
         cursor = page.nextCursor;
         if (cursor !== undefined) {

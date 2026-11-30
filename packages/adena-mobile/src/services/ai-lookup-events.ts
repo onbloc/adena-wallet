@@ -17,7 +17,7 @@ const LookupResult = z.object({
   kind: z.literal('result'),
   value: z.object({
     chainId: z.string(),
-    untrustedData: z.object({ address: z.string().max(64), items: z.array(z.unknown()) }),
+    untrustedData: z.object({ address: z.string().max(64).optional(), items: z.array(z.unknown()) }),
   }),
 });
 
@@ -55,8 +55,22 @@ const validItems = <T>(schema: z.ZodType<T>, items: unknown[], max: number): T[]
     return parsed.success ? [parsed.data] : [];
   });
 
+// Addresses a text names, in order.
+export const addressesIn = (text: string): string[] => text.match(/g1[0-9a-z]{38}/g) ?? [];
+
+// A transaction list does not name its account, but every transaction involves it. The first hint (an address the
+// user typed, then the wallet's own) that is a party of every transaction wins; a lone common party works without one.
+const accountOf = (transactions: TransactionHistoryItem[], hints: readonly string[]): string | undefined => {
+  const common = transactions
+    .map(item => new Set([item.fromAddress, item.toAddress].filter(Boolean)))
+    .reduce((shared, parties) => new Set([...shared].filter(party => parties.has(party))));
+
+  return hints.find(hint => common.has(hint)) ?? (common.size === 1 ? [...common][0] : undefined);
+};
+
 // What the UI draws for a lookup result, with the tool it came from; null when it has nothing usable to draw.
-export const toLookupEvent = (event: AgentEvent, chainId: string): { tool: string; event: AiRunEvent } | null => {
+// `hints` are addresses the lookup may have been for, most likely first.
+export const toLookupEvent = (event: AgentEvent, chainId: string, hints: readonly string[] = []): { tool: string; event: AiRunEvent } | null => {
   if (event.type !== 'tool-result' || (event.name !== NFT_LOOKUP_TOOL && event.name !== TRANSACTIONS_LOOKUP_TOOL)) {
     return null;
   }
@@ -72,12 +86,13 @@ export const toLookupEvent = (event: AgentEvent, chainId: string): { tool: strin
   if (event.name === NFT_LOOKUP_TOOL) {
     const refs: AiNftRef[] = validItems(NftItem, items, MAX_NFT_ITEMS).map(item => ({ collectionId: item.tokenId, packagePath: item.packagePath, nftId: item.nftId }));
 
-    return refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs } } : null;
+    return address && refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs } } : null;
   }
 
-  const activities = validItems<TransactionHistoryItem>(Transaction, items, MAX_TRANSACTIONS).map(item => mapApiHistoryItem(item, address));
+  const transactions = validItems<TransactionHistoryItem>(Transaction, items, MAX_TRANSACTIONS);
+  const account = transactions.length > 0 ? (address ?? accountOf(transactions, hints)) : undefined;
 
-  return activities.length > 0 ? { tool: event.name, event: { type: 'activities', address, activities } } : null;
+  return account ? { tool: event.name, event: { type: 'activities', address: account, activities: transactions.map(item => mapApiHistoryItem(item, account)) } } : null;
 };
 
 // The answer lists each read's data under this header (adena-ai answerGuard), a block running to the next blank line.

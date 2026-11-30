@@ -272,6 +272,18 @@ describe('Onbloc discovered read policy', () => {
     },
   );
 
+  it('reads account transactions in a page that fits the result cap: a missing or larger limit becomes 10, a smaller one stays', async () => {
+    const { run, calls } = await open([{ name: 'list_account_transactions', output: { address: account, items: [] } }]);
+    try {
+      await run.dispatch({ name: 'list_account_transactions', input: {} });
+      await run.dispatch({ name: 'list_account_transactions', input: { limit: 50 } });
+      await run.dispatch({ name: 'list_account_transactions', input: { limit: 3 } });
+      expect(calls.map(call => call.arguments)).toEqual([
+        { address: account, limit: 10 }, { address: account, limit: 10 }, { address: account, limit: 3 },
+      ]);
+    } finally { run.close(); }
+  });
+
   it('does not project unknown result shapes or unrelated reads', async () => {
     const entries = [1, 2, 3, 4];
     const { run } = await open([

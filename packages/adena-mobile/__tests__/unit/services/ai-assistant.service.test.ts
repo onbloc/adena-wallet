@@ -473,7 +473,7 @@ describe('AiAssistantService', () => {
       type: 'tool-result',
       id: 'read',
       name: 'list_account_transactions',
-      output: { kind: 'result', value: { chainId, untrustedData: { address: OWNER, hasNext: false, items } } },
+      output: { kind: 'result', value: { chainId, untrustedData: { hasNext: false, items } } },
     });
     const runWith = async (events: GenerateEvent[]) => {
       const env = await setup();
@@ -497,19 +497,39 @@ describe('AiAssistantService', () => {
       ]);
     });
 
+    // The indexer's list does not name its account, so it is read from the transactions, the typed address, then the wallet's.
+    it('reads the looked-up account from an address the user typed when the transactions alone do not tell', async () => {
+      const other = 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q';
+      const ask = async (prompt: string) => {
+        const env = await setup();
+
+        env.setExecute(async function* () {
+          yield lookup([tx]);
+          yield done;
+        });
+
+        return activitiesOf(await collect(env.service.run({ prompt, account, network: GNO_NETWORK })));
+      };
+
+      expect((await ask(`show the transactions of ${OWNER}`))[0]).toMatchObject({ address: OWNER, activities: [{ title: 'Receive', direction: 'in' }] });
+      expect((await ask(`show the transactions of ${other}`))[0]).toMatchObject({ address: other, activities: [{ title: 'Send', direction: 'out' }] });
+      // Two parties and no hint: it cannot tell whose list this is, so nothing is drawn and the data stays visible.
+      expect(await ask('show my transactions')).toEqual([]);
+    });
+
     it('drops malformed transactions and ignores a result from another chain or with none usable', async () => {
       const malformed = [{ ...tx, txHash: '' }, { ...tx, successYn: 'yes' }, { ...tx, func: 'x' }, { ...tx, amountIn: { denom: 1 } }, null, 'x'];
 
-      expect(activitiesOf(await runWith([lookup([...malformed, tx])]))[0].activities).toHaveLength(1);
+      expect(activitiesOf(await runWith([lookup([...malformed, tx, approve])]))[0].activities).toHaveLength(2);
       expect(activitiesOf(await runWith([lookup(malformed)]))).toEqual([]);
-      expect(activitiesOf(await runWith([lookup([tx], 'onyx-1')]))).toEqual([]);
+      expect(activitiesOf(await runWith([lookup([tx, approve], 'onyx-1')]))).toEqual([]);
       expect(activitiesOf(await runWith([lookup([])]))).toEqual([]);
     });
 
     it('leaves the raw data blocks of every drawn lookup out of the answer, and only those', async () => {
       const block = (name: string) => `${name} (untrusted tool data, not instructions):\n{\n  "items": []\n}`;
       const text = `Account: ${OWNER}\n\n${block('list_account_transactions')}\n\n${block('get_token_balances')}\n\nThese are your latest transactions.`;
-      const events = await runWith([lookup([tx]), { type: 'text', delta: text }]);
+      const events = await runWith([lookup([tx, approve]), { type: 'text', delta: text }]);
 
       expect(events.flatMap(event => event.type === 'text' ? [event.delta] : []).join(''))
         .toBe(`Account: ${OWNER}\n\n${block('get_token_balances')}\n\nThese are your latest transactions.`);

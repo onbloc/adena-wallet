@@ -23,7 +23,7 @@ import { AiChatRepository, AiChatScope } from '../repositories/ai-chat.repositor
 import { AiProvider, AiSettingsRepository } from '../repositories/ai-settings.repository';
 import { formatTokenAmount } from '../utils/amount';
 import { AccountService } from './account.service';
-import { toLookupEvent, withoutLookupData } from './ai-lookup-events';
+import { addressesIn, toLookupEvent, withoutLookupData } from './ai-lookup-events';
 import { AiWalletService } from './ai-wallet.service';
 import { AccountScopedData } from './wallet.service';
 
@@ -230,6 +230,8 @@ export class AiAssistantService implements AccountScopedData {
       }
 
       const address = this.accountService.getAddress(account, network);
+      // Lookups that do not name their account are read as the address the user typed, else the wallet's own.
+      const hints = [...addressesIn(prompt), address];
 
       for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: true })) {
         if (!isCurrent()) {
@@ -257,7 +259,7 @@ export class AiAssistantService implements AccountScopedData {
           }
         }
 
-        const lookup = toLookupEvent(event, network.chainId);
+        const lookup = toLookupEvent(event, network.chainId, hints);
 
         if (lookup) {
           drawn.add(lookup.tool);
