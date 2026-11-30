@@ -29,7 +29,6 @@ export const RecoveryPhrasePage = (props: RecoveryPhrasePageProps): ReactElement
         leadingIcon='copy'
         fullWidth={false}
         disabled={!props.words}
-        style={styles.copy}
         onPress={props.onCopy}
       />
     </View>

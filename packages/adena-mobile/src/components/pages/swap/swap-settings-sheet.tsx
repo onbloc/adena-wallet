@@ -88,7 +88,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
     setTimeout(() => slippageRef.current?.focus(), 0);
   };
 
-  const backButton = <Button label='Back' tone='tertiary' size='compact' leadingIcon='arrowLeft' fullWidth={false} onPress={back} testID='swap-settings-back' />;
+  const backButton = <Button label='Back' tone='tertiary' size='compact' leadingIcon='arrowLeft' fullWidth={false} style={styles.settingsBack} onPress={back} testID='swap-settings-back' />;
 
   return (
     <BottomSheet visible={props.visible} title={TITLES[view]} onClose={props.onClose}>

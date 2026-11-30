@@ -13,5 +13,6 @@ export const useStyles = makeStyles(colors => ({
     borderColor: 'transparent',
   },
   focused: { borderColor: colors.border.focus, backgroundColor: colors.background.surface },
-  input: { ...typography.body, flex: 1, paddingVertical: 0 },
+  // No lineHeight: on iOS it pushes single-line input text below the field's center.
+  input: { fontFamily: typography.body.fontFamily, fontSize: typography.body.fontSize, flex: 1, paddingVertical: 0 },
 }));

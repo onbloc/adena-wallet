@@ -92,6 +92,8 @@ export const useStyles = makeStyles(colors => ({
   tokenRowName: { flexShrink: 1 },
   tokenRowBalance: { flexShrink: 0, maxWidth: '45%', alignItems: 'flex-end' },
   settingsContent: { gap: spacing.space16 },
+  // The arrow lines up with the sheet content; the hugging button's own inset stays for the pressed state.
+  settingsBack: { marginLeft: -spacing.space16 },
   settingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8, minHeight: sizes.assetRow, borderRadius: radius.input },
   settingRowPressed: { backgroundColor: colors.background.pressed },
   settingLabel: { flex: 1 },

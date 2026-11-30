@@ -14,7 +14,7 @@ export interface ScreenProps {
   testID?: string;
 }
 
-// A modal sheet has no top inset; `maximum` keeps a small gap there instead of drawing the top bar on the sheet's edge.
+// A modal sheet has no top inset; `maximum` keeps a 20pt gap there instead of drawing the top bar on the sheet's edge.
 const SAFE_AREA_EDGES = { top: 'maximum', bottom: 'additive' } as const;
 
 // Page template: safe area, 24px screen inset, optional pinned header and footer.
