@@ -38,6 +38,9 @@ the API.
 | `inject/message/sender-identity.ts` | Web page requests take their identity from the browser, never `agent:` |
 | `inject/message/methods/common.ts` | Popups accept answers only from Adena's own pages (and agent popups only from their window) |
 | `pages/popup/certify/agent-connection` | Settings > Security & Privacy > AI Agent Connection |
+| `pages/web/agent-setup-screen` | The setup page (`agent-setup.html`): permission, restart, host |
+| `hooks/certify/use-agent-connection-settings.ts` | Switch, permission, status and policy state shared by both screens |
+| `common/utils/agent-connection.ts` | Setup steps, opening the setup page, restart and host retry requests |
 | `services/wallet/wallet-establish.ts` | Removing an agent under Connected Apps drops its grants |
 | `services/wallet/wallet.ts` | Password change re-encrypts the agent records; reset deletes them |
 
@@ -50,10 +53,52 @@ feature adds no permission prompt on update.
 
 | Control | Default | Effect |
 |---|---|---|
-| Enable agent connection | off | Requests the `nativeMessaging` permission and opens the native port. A service worker started before the permission was granted has no `connectNative`; the screen then offers **Reload Adena** |
+| Enable agent connection | off | Opens the native port. Without the `nativeMessaging` permission it opens the setup page instead (see below) |
 | Allow master account requests | off | Lets agents ask for `send_transaction` / `sign_transaction` with the master account. Off, they are refused before any popup |
 | Allow script (vm/run) sessions | off | Lets agents ask for sessions with `vm/run`. A script can call any realm as the user |
 | Maximum session spend limit | 10 GNOT | The most one session may spend over its whole lifetime, gas included |
+
+**Setup page (`agent-setup.html`).** Turning the connection on without the
+permission, or while it is not connected yet (**Continue setup**), opens a
+tab that walks through what is still missing, in this order:
+
+```mermaid
+flowchart TD
+    T[Popup: turn on AI Agent Connection] -->|permission granted| C[Connect the host]
+    T -->|no permission| P[Setup page]
+    P --> A[Allow: request nativeMessaging, turn the switch on]
+    A -->|connectNative missing| R[Restart Adena]
+    R -->|background reopens the page| H
+    A -->|connectNative present| H[Host step: show install commands, retry every 3 s]
+    H -->|host_busy| B[Name the other browser, Check again]
+    B --> H
+    H -->|connected| D[Done: point to connect_wallet and the popup settings]
+    C --> D
+```
+
+1. **Allow**: requests the `nativeMessaging` permission from the page's
+   button and turns the switch on.
+2. **Restart**: a service worker started before the permission was granted
+   has no `connectNative`. The page records `AGENT_SETUP_RESUME` in local
+   storage and calls `chrome.runtime.reload()`; the background reopens the
+   page if the record is at most a minute old.
+3. **Host**: while the host is not connected the page shows how to install
+   it for this build (`chrome.management.getSelf().installType` and the
+   extension id): store builds get `npx -y @adena-wallet/mcp install-host`;
+   an unpacked build gets the repository build with
+   `adena-agent-host install -chrome-extension-id <its id>` and
+   `claude mcp add`; any other id gets `extensions add <id>` first. It sends
+   `AGENT_HOST_RECONNECT`
+   every 3 seconds, so a host the agent installs is picked up without a
+   restart. The background accepts that message only from Adena's own pages.
+   `host_busy` names the other browser instead.
+4. **Done**: points to `connect_wallet` and to this screen for the agent
+   policy. The page never unlocks Adena or edits the policy; it stays open
+   while locked, since the restart locks Adena.
+
+The bridge reports `connected` one second after `connectNative`, unless the
+port has gone by then: a missing or refused host disconnects at once, so the
+status does not flash **Connected**.
 
 The screen shows the connection status, including when another browser
 already serves agents (the host's `host_busy` notification). Turning the

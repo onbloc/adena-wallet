@@ -224,6 +224,7 @@ export default defineConfig(({ mode }) => {
         input: {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
+          'agent-setup': resolve(root, 'agent-setup.html'),
         },
         output: {
           codeSplitting: {

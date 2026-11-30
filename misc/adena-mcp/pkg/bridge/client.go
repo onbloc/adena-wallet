@@ -79,8 +79,9 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 	if err != nil {
 		return &Error{
 			Code: CodeHostUnavailable,
-			Message: "cannot reach the Adena agent host; open the browser with Adena and enable " +
-				"Settings > Security & Privacy > AI Agent Connection (" + err.Error() + ")",
+			Message: "cannot reach the Adena agent host; open the browser with Adena and go to " +
+				"Settings > Security & Privacy > AI Agent Connection: turn it on if it is off, or choose " +
+				"Continue setup if it is already on (" + err.Error() + ")",
 		}
 	}
 

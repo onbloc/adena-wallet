@@ -1,0 +1,357 @@
+import IconCheck from '@assets/web/web-check-circle.svg';
+import {
+  AgentHostInstallGuide,
+  AgentSetupStep,
+  agentSetupStepOf,
+  hostBusyText,
+  hostErrorText,
+  readAgentHostInstallGuide,
+  requestAgentHostReconnect,
+  restartAdenaForAgentSetup,
+} from '@common/utils/agent-connection';
+import { closeCurrentSurface } from '@common/utils/browser-utils';
+import { Row, View, WebButton, WebErrorText, WebImg, WebMain, WebText } from '@components/atoms';
+import { WebCopyButton } from '@components/atoms/web-copy-button';
+import { useAgentConnectionSettings } from '@hooks/certify/use-agent-connection-settings';
+import useLink from '@hooks/use-link';
+import { useWallet } from '@hooks/use-wallet';
+import { getTheme } from '@styles/theme';
+import React, { ReactElement, ReactNode, useEffect, useState } from 'react';
+import styled, { useTheme } from 'styled-components';
+
+// The host has no way to tell Adena it was installed, so the page keeps asking.
+const HOST_RETRY_INTERVAL_MS = 3_000;
+
+type StepState = 'done' | 'current' | 'pending';
+
+const SETUP_STEPS: { title: string; steps: AgentSetupStep[] }[] = [
+  { title: 'Allow Adena to talk to the agent host', steps: ['allow', 'restart'] },
+  { title: 'Connect the agent host', steps: ['host_busy', 'install_host'] },
+];
+
+const STEP_ORDER: AgentSetupStep[] = [
+  'create_wallet',
+  'allow',
+  'restart',
+  'host_busy',
+  'install_host',
+  'ready',
+];
+
+const stepStateOf = (current: AgentSetupStep, steps: AgentSetupStep[]): StepState => {
+  if (steps.includes(current)) {
+    return 'current';
+  }
+  const currentIndex = STEP_ORDER.indexOf(current);
+  return steps.every(step => STEP_ORDER.indexOf(step) < currentIndex) ? 'done' : 'pending';
+};
+
+const SETTINGS_PATH = 'Settings → Security & Privacy → AI Agent Connection';
+
+const AgentSetupScreen = (): ReactElement => {
+  const theme = useTheme();
+  const { openRegister } = useLink();
+  const { existWallet, isLoadingExistWallet } = useWallet();
+  const { loaded, enabled, permitted, status, errorMessage, enable } = useAgentConnectionSettings();
+  const [installGuide, setInstallGuide] = useState<AgentHostInstallGuide | null>(null);
+
+  useEffect(() => {
+    readAgentHostInstallGuide().then(setInstallGuide);
+  }, []);
+
+  const step = agentSetupStepOf({ hasWallet: existWallet === true, enabled, permitted, status });
+
+  useEffect(() => {
+    if (step !== 'install_host') {
+      return;
+    }
+    requestAgentHostReconnect();
+    const timer = window.setInterval(requestAgentHostReconnect, HOST_RETRY_INTERVAL_MS);
+    return (): void => window.clearInterval(timer);
+  }, [step]);
+
+  if (!loaded || isLoadingExistWallet) {
+    return <WebMain />;
+  }
+
+  if (step === 'create_wallet') {
+    return (
+      <WebMain width='520px'>
+        <SetupIntro />
+        <Card>
+          <Lead>You need an Adena wallet first.</Lead>
+          <Hint>{`After creating one, come back from ${SETTINGS_PATH}.`}</Hint>
+          <WebButton
+            figure='primary'
+            size='full'
+            text='Create or import a wallet'
+            onClick={(): void => openRegister()}
+          />
+        </Card>
+      </WebMain>
+    );
+  }
+
+  const hostError = hostErrorText(status?.error);
+
+  const renderStepBody = (): ReactNode => {
+    switch (step) {
+      case 'allow':
+        return (
+          <>
+            <Lead>Your browser will ask for permission to communicate with native applications.</Lead>
+            <WebButton figure='primary' size='full' text='Allow' onClick={enable} />
+            {errorMessage && <WebErrorText text={errorMessage} />}
+          </>
+        );
+      case 'restart':
+        return (
+          <>
+            <Lead>Adena needs one restart to use the permission.</Lead>
+            <Hint>This page opens again by itself.</Hint>
+            <WebButton
+              figure='primary'
+              size='full'
+              text='Restart Adena'
+              onClick={restartAdenaForAgentSetup}
+            />
+          </>
+        );
+      case 'host_busy':
+        return (
+          <>
+            <Notice>{status ? hostBusyText(status) : ''}</Notice>
+            <WebButton
+              figure='secondary'
+              size='full'
+              text='Check again'
+              onClick={requestAgentHostReconnect}
+            />
+          </>
+        );
+      case 'install_host':
+        return (
+          <>
+            {installGuide && <InstallGuide guide={installGuide} />}
+            <Row style={{ columnGap: 8, alignItems: 'center' }}>
+              <PulseDot />
+              <WebText type='body5' color={theme.webNeutral._400}>
+                Waiting for the agent host…
+              </WebText>
+            </Row>
+            {hostError && <Hint>{hostError}</Hint>}
+          </>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <WebMain width='520px' spacing={160}>
+      <SetupIntro />
+      <View style={{ rowGap: 12, width: '100%' }}>
+        {SETUP_STEPS.map(({ title, steps }, index) => {
+          const state = stepStateOf(step, steps);
+          return (
+            <Card key={title} state={state}>
+              <Row style={{ columnGap: 12, alignItems: 'center' }}>
+                <StepBadge state={state}>{state === 'done' ? '✓' : index + 1}</StepBadge>
+                <WebText
+                  type='title4'
+                  color={state === 'pending' ? theme.webNeutral._600 : theme.webNeutral._100}
+                >
+                  {title}
+                </WebText>
+              </Row>
+              {state === 'current' && <StepBody>{renderStepBody()}</StepBody>}
+            </Card>
+          );
+        })}
+      </View>
+
+      {step === 'ready' && (
+        <Card state='current'>
+          <Row style={{ columnGap: 12, alignItems: 'center' }}>
+            <WebImg src={IconCheck} size={28} />
+            <WebText type='title2'>You&apos;re all set</WebText>
+          </Row>
+          <Lead>
+            Ask your AI agent to connect to your Adena wallet. Adena shows a popup to approve it.
+          </Lead>
+          <InfoBox>
+            <WebText type='title5'>Agent permissions</WebText>
+            <Hint>
+              {`To change what agents may do (master account requests, script sessions, spend limit), open the Adena popup and go to ${SETTINGS_PATH}.`}
+            </Hint>
+          </InfoBox>
+          <WebButton figure='primary' size='full' text='Done' onClick={closeCurrentSurface} />
+        </Card>
+      )}
+    </WebMain>
+  );
+};
+
+const INSTALL_TEXTS: Record<AgentHostInstallGuide['kind'], { lead: string; hint: string }> = {
+  store: {
+    lead: 'Ask your AI agent to connect to Adena. It installs the host for you.',
+    hint: 'Or install it yourself in a terminal:',
+  },
+  local: {
+    lead: 'This is a development build of Adena.',
+    hint: 'Build the host and adena-mcp from the repository root, and register them for this build:',
+  },
+  unlisted: {
+    lead: 'This Adena build is not one the host allows by default.',
+    hint: 'Allow it and install the host in a terminal:',
+  },
+};
+
+const InstallGuide = ({ guide }: { guide: AgentHostInstallGuide }): ReactElement => {
+  const text = INSTALL_TEXTS[guide.kind];
+  const commands = guide.commands.join('\n');
+  return (
+    <>
+      <Lead>{text.lead}</Lead>
+      <Hint>{text.hint}</Hint>
+      <Row style={{ columnGap: 8, width: '100%', alignItems: 'flex-start' }}>
+        <CommandBox>{commands}</CommandBox>
+        <WebCopyButton width={80} copyText={commands} />
+      </Row>
+      {guide.kind === 'local' && (
+        <Hint>
+          The last line adds adena-mcp to Claude Code; see misc/adena-mcp/README.md for other clients.
+        </Hint>
+      )}
+    </>
+  );
+};
+
+const SetupIntro = (): ReactElement => {
+  const theme = useTheme();
+  return (
+    <View style={{ rowGap: 8, width: '100%' }}>
+      <WebText type='headline4'>Connect AI agents to Adena</WebText>
+      <WebText type='body4' color={theme.webNeutral._400}>
+        Agents act only through sessions you approve. Your keys never leave Adena.
+      </WebText>
+    </View>
+  );
+};
+
+const Lead = ({ children }: { children: string }): ReactElement => {
+  const theme = useTheme();
+  return (
+    <WebText type='body4' color={theme.webNeutral._200}>
+      {children}
+    </WebText>
+  );
+};
+
+const Hint = ({ children }: { children: string }): ReactElement => {
+  const theme = useTheme();
+  return (
+    <WebText type='body5' color={theme.webNeutral._400}>
+      {children}
+    </WebText>
+  );
+};
+
+const Notice = ({ children }: { children: string }): ReactElement => {
+  const theme = useTheme();
+  return (
+    <WarningBox>
+      <WebText type='body5' color={theme.webWarning._100}>
+        {children}
+      </WebText>
+    </WarningBox>
+  );
+};
+
+const Card = styled(View).withConfig({
+  shouldForwardProp: (prop): boolean => prop !== 'state',
+})<{ state?: StepState }>`
+  width: 100%;
+  row-gap: 16px;
+  padding: 24px;
+  border-radius: 16px;
+  border: 1px solid
+    ${({ state, theme }): string =>
+      state === 'current' ? theme.webPrimary._100 : theme.webNeutral._800};
+  background: ${getTheme('webInput', '_100')};
+  opacity: ${({ state }): number => (state === 'pending' ? 0.6 : 1)};
+`;
+
+const StepBadge = styled.span.withConfig({
+  shouldForwardProp: (prop): boolean => prop !== 'state',
+})<{ state: StepState }>`
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  color: ${({ state, theme }): string =>
+    state === 'done' ? theme.webSuccess._100 : theme.webNeutral._0};
+  background: ${({ state, theme }): string =>
+    state === 'done'
+      ? theme.webSuccess._200
+      : state === 'current'
+        ? theme.webPrimary._100
+        : theme.webNeutral._800};
+`;
+
+const StepBody = styled(View)`
+  width: 100%;
+  row-gap: 12px;
+  padding-left: 40px;
+`;
+
+const InfoBox = styled(View)`
+  width: 100%;
+  row-gap: 6px;
+  padding: 16px;
+  border-radius: 12px;
+  background: ${getTheme('webNeutral', '_900')};
+`;
+
+const WarningBox = styled(View)`
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid ${getTheme('webWarning', '_100')}29;
+  background: ${getTheme('webWarning', '_100')}14;
+`;
+
+const CommandBox = styled.code`
+  flex: 1;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: ${getTheme('webNeutral', '_900')};
+  color: ${getTheme('webNeutral', '_100')};
+  font-family: monospace;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre;
+  overflow-x: auto;
+  user-select: all;
+`;
+
+const PulseDot = styled.span`
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: ${getTheme('webWarning', '_100')};
+  animation: pulse 1.2s ease-in-out infinite;
+
+  @keyframes pulse {
+    50% {
+      opacity: 0.3;
+    }
+  }
+`;
+
+export default AgentSetupScreen;

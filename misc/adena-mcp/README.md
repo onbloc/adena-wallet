@@ -25,9 +25,29 @@ described in [packages/adena-extension/AGENT-HOST.md](../../packages/adena-exten
 
 | Document | Covers |
 |---|---|
-| [docs/how-it-works.md](docs/how-it-works.md) | Installation, connecting, sessions, signing, revoking, cancellation |
+| [docs/how-it-works.md](docs/how-it-works.md) | Design decisions, installation, and the connect, session, signing and revoke flows with sequence diagrams |
 | [docs/security.md](docs/security.md) | Threat model, how keys and tokens are kept from leaking, the agent policy, platform hardening, limits |
 | [docs/api.md](docs/api.md) | MCP tools, messages, errors, commands, configuration, socket and native messaging protocols |
+
+## Sessions and signing
+
+- **Session keys stay in adena-mcp.** Each is generated in locked memory
+  without a seed phrase, is never written to disk, logged or shown to the
+  agent, and is wiped when destroyed. Adena receives only its public key; the
+  user approves the session in Adena, and Adena and the chain bound its
+  realms, spend limit and expiry (see [Safety model](#safety-model)).
+- **Sessions are single-use for now.** As a conservative default, agents are
+  told to create a session for a task and revoke it when the task is done.
+  This is guidance to the agent, not a limit the code enforces.
+- **Planned:** after testing, a session will live for the expiry and spend
+  limit the user approved, so follow-up work can use it without another
+  approval.
+- **The agent signs only with session keys.** For the master account it only
+  builds the transaction; the user reviews and signs it in Adena
+  (`signer: "wallet"`, refused unless the user allows master account
+  requests).
+- **Works with other MCP services.** An agent can combine these wallet tools
+  with dApps and services that offer their own MCP servers.
 
 ## Setup
 
@@ -46,9 +66,11 @@ that is not plain JSON is left alone, and an existing `adena` entry is kept
 unless `--force`). `--clients claude,cursor` picks clients, `--no-clients`
 only installs the host, `--dry-run` shows what would change. Then:
 
-1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**
-   (reload Adena if the screen asks: a running service worker does not gain
-   `connectNative`).
+1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
+   Adena opens a setup page in a tab that asks for the browser permission,
+   restarts Adena when the browser needs it (a running service worker does not
+   gain `connectNative`) and reopens itself, and waits for the host. The agent
+   policy is set afterwards on the same settings screen in the popup.
 2. Restart the AI client and ask it to connect the Adena wallet. Approve the
    connection in Adena.
 
@@ -60,17 +82,47 @@ copy in `~/.adena-agent/bin` when the release is newer, and rewrites the
 browser manifests from the allowed extension list, which also covers browsers
 installed since. It never installs the host on its own.
 
-To build from source and connect a development build of Adena:
+### Local setup (from source)
 
-```sh
-pnpm build:module && pnpm build:service   # repository root; load packages/adena-extension/dist unpacked
-make build-all
-./bin/adena-agent-host install     # offers the unpacked Adena builds it finds; confirm yours
-claude mcp add adena -- /absolute/path/to/bin/adena-mcp
-```
+To run a development build of Adena with adena-mcp built from this
+repository. Needs Node.js with pnpm, Go 1.26 and `make`.
 
-Load the unpacked build before running `install`, so its extension id is
-detected.
+1. Build Adena from the repository root:
+
+   ```sh
+   git clone https://github.com/onbloc/adena-wallet.git
+   cd adena-wallet
+   pnpm install
+   pnpm build
+   ```
+
+2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, click
+   **Load unpacked** and pick `packages/adena-extension/dist`.
+
+3. Build the host and the server, register the host for that build, and add
+   the server to Claude Code (run from the repository root):
+
+   ```sh
+   cd misc/adena-mcp
+   make build-all
+   ./bin/adena-agent-host install -detect=false -extension-path ../../packages/adena-extension/dist
+   claude mcp add adena -- "$PWD/bin/adena-mcp"
+   ```
+
+   For Codex, replace the last line with
+   `codex mcp add adena -- "$PWD/bin/adena-mcp"`; other clients take the same
+   absolute path (see [Plugins and other clients](#plugins-and-other-clients)).
+
+4. Turn on **Settings → Security & Privacy → AI Agent Connection** in
+   Adena and follow its setup page, then restart the AI
+   client and ask it to connect the Adena wallet.
+
+`-extension-path` computes the build's extension id from its directory. If
+Chrome loaded the build through another path (a symbolic link, for example),
+or on Windows, where `-extension-path` is not supported, pass the id that
+`chrome://extensions` or Adena's setup page shows instead:
+`-chrome-extension-id <id>`. Adena's setup page prints these commands with the
+build's own id filled in.
 
 `adena-agent-host uninstall` (or `npx -y @adena-wallet/mcp uninstall-host`)
 removes the host manifests.
@@ -116,6 +168,22 @@ it needs **Allow master account requests** (off by default) and is the only
 way to deploy (`/vm.m_addpkg`). Inputs, results and errors are in
 [docs/api.md](docs/api.md).
 
+## Examples
+
+What the user asks the agent, and what the user sees in Adena. The first
+request of an agent process also asks to approve the connection.
+
+| Ask the agent | What the agent does | Approvals in Adena |
+|---|---|---|
+| "What is in my Adena wallet?" | `get_status` | None |
+| "Send 1 GNOT to g1…" | `create_session` with `bank/send` and a spend limit covering 1 GNOT plus gas, `send_transaction`, then `revoke_session` | Session, then revocation |
+| "Call `Incr` on gno.land/r/demo/counter three times" | `create_session` with `vm/exec:gno.land/r/demo/counter`, three `send_transaction` calls, `revoke_session` | Session, then revocation; the calls open none |
+| "Deploy this package to gno.land/p/<namespace>/foo" | `send_transaction` with `/vm.m_addpkg` and `signer: "wallet"`; sessions cannot deploy | The transaction itself; needs **Allow master account requests** |
+| "Send 20 GNOT to g1…" | A session cannot spend more than the maximum set in Adena (10 GNOT by default), so Adena refuses it (`policy_violation`). The user raises the maximum, or allows master account requests for a `signer: "wallet"` transaction | Depends on the user's choice |
+
+Read each approval: the session popup shows the allowed paths, spend limit,
+period and expiry.
+
 ## Plugins and other clients
 
 `plugin/` packages the server with an `adena` skill for Claude Code, Codex,
@@ -159,7 +227,7 @@ as `agent://<client name>.agent`.
 | `host_untrusted` | Another program serves `~/.adena-agent/agent.sock`. Stop it and run `install-host` again |
 | `key_protection_unavailable` | This process could not protect session keys (see `key_protection` in `get_status`). Restart the server; `ADENA_MCP_ALLOW_UNHARDENED=1` accepts the risk |
 | `session_mismatch` / `session_not_found` | The session on chain differs from the request, or is missing: the request was changed on its way to Adena. The key is destroyed; revoke unknown sessions in Adena > Manage Sessions and reinstall the host |
-| `adena_unreachable` | Open the browser, unlock Adena and turn on AI Agent Connection |
+| `adena_unreachable` | Open the browser and go to AI Agent Connection in Adena: turn it on if it is off, or choose **Continue setup** if it is already on (turning it off drops the agents' approvals) |
 | `not_connected` | Call `connect_wallet` and approve it in Adena |
 | `session_required` | Create a session with the `required_allow_paths` in the error, or use `signer: "wallet"` |
 | `master_requests_disabled` | Use a session, or turn on *Allow master account requests* in Adena |
@@ -170,7 +238,7 @@ as `agent://<client name>.agent`.
 | `revoke_unconfirmed` | Adena did not report the revoke as committed on the session's network; the key is kept. Check `get_sessions` with `refresh` |
 | `request_too_large` | A request, usually a package deployment, is over the 1 MiB protocol limit |
 | `policy_violation` | The session request breaks Adena's agent policy: a total spend (spend limit × periods) above the maximum set on the AI Agent Connection screen, a path broader than one realm, `vm/run` while script sessions are off, `bank/multisend` or `*` |
-| Adena says another browser serves agents | Only one browser at a time can serve the socket. Close the other one, or turn off AI Agent Connection there, then reload Adena |
+| Adena says another browser serves agents | Only one browser at a time can serve the socket. Close the other one, or turn off AI Agent Connection there, then press **Check again** on Adena's setup page or reload Adena |
 
 ## Windows
 
@@ -244,6 +312,27 @@ make test                                   # go test -race ./...
 make lint                                   # golangci-lint with .golangci.yaml
 make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/dist
 ```
+
+### What is verified
+
+| Area | Automated | Where |
+|---|---|---|
+| adena-mcp and the host: vet, unit tests, build | Linux, macOS, Windows (`-race` except on Windows) | `adena-mcp CI` workflow |
+| adena-mcp lint | Linux | `adena-mcp CI` workflow |
+| Session keys: locked memory, masking, destruction | Unit tests on all three OSes | `internal/sessionkey` |
+| Process hardening and the Windows DACL | Unit tests on each OS | `internal/hardening` |
+| Host install, extension detection, registry, agent home ACL | Unit tests on all three OSes | `pkg/hostinstall`, `pkg/agentpath` |
+| Peer credentials | Unit test on Linux | `pkg/peercred` |
+| Socket client and host relay | Unit tests on all three OSes | `pkg/bridge`, `apps/adena-agent-host/internal/relay` |
+| Tools against a fake Adena and chain | Unit tests | `internal/tools` |
+| Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
+| Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
+| npm release build | macOS, with `-race` | `Publish adena-mcp to npm` workflow |
+
+Not automated: the end-to-end flow in a real browser (installing the host,
+the permission prompt, the restart, approving popups, signing on a network).
+It has to be checked by hand per OS and browser (Chrome, Brave, Edge,
+Chromium, Firefox) before a release.
 
 ## Releasing to npm
 

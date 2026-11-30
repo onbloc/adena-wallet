@@ -12,6 +12,10 @@ export const AGENT_HOST_STATUS_STORAGE_KEY = 'AGENT_HOST_STATUS';
 export const AGENT_HOST_RELOAD_REQUIRED = 'reload_required';
 // Sent by a host that found another browser already serving agents.
 export const AGENT_HOST_BUSY_EVENT = 'host_busy';
+// Set right before the setup page restarts Adena, so it opens again afterwards.
+export const AGENT_SETUP_RESUME_STORAGE_KEY = 'AGENT_SETUP_RESUME';
+// Asks the background to retry the host, e.g. after the user installed it.
+export const AGENT_HOST_RECONNECT_MESSAGE = 'AGENT_HOST_RECONNECT';
 // The user's agent policy (master requests, spend cap, vm/run sessions),
 // encrypted with the wallet password.
 export const AGENT_POLICY_STORAGE_KEY = 'AGENT_HOST_POLICY';
