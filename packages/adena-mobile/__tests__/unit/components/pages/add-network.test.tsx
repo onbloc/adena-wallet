@@ -7,11 +7,10 @@ import { renderPage } from './render-page';
 const props = (overrides: Partial<AddNetworkPageProps> = {}): AddNetworkPageProps => ({
   name: 'My node',
   rpcUrl: 'https://rpc.example.com:443',
-  baseNetworkName: 'Gno.land',
-  endpointLabel: 'RPC URL',
+  chainId: 'gnoland-1',
   onChangeName: jest.fn(),
   onChangeRpcUrl: jest.fn(),
-  onSelectBaseNetwork: jest.fn(),
+  onChangeChainId: jest.fn(),
   submitting: false,
   onSubmit: jest.fn(),
   onBack: jest.fn(),
@@ -19,18 +18,19 @@ const props = (overrides: Partial<AddNetworkPageProps> = {}): AddNetworkPageProp
 });
 
 describe('AddNetworkPage', () => {
-  it('reports edits, base network selection and submission', async () => {
+  it('reports edits and submission', async () => {
     const page = props();
 
     await renderPage(<AddNetworkPage {...page} />);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Chain type: Gno.land' }));
     await fireEvent.changeText(screen.getByLabelText('Network name'), 'Local');
     await fireEvent.changeText(screen.getByLabelText('RPC URL'), 'http://127.0.0.1:26657');
+    await fireEvent.changeText(screen.getByLabelText('Chain ID'), 'dev');
     await fireEvent.press(screen.getByRole('button', { name: 'Add network' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
-    expect(page.onSelectBaseNetwork).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Chain type')).toBeNull();
+    expect(page.onChangeChainId).toHaveBeenCalledWith('dev');
     expect(page.onChangeName).toHaveBeenCalledWith('Local');
     expect(page.onChangeRpcUrl).toHaveBeenCalledWith('http://127.0.0.1:26657');
     expect(page.onSubmit).toHaveBeenCalledTimes(1);
@@ -40,6 +40,7 @@ describe('AddNetworkPage', () => {
   it.each([
     ['blank name', { name: '   ' }],
     ['blank url', { rpcUrl: ' ' }],
+    ['blank chain id', { chainId: ' ' }],
     ['submitting', { submitting: true }],
   ])('does not submit with %s', async (_, overrides) => {
     const page = props(overrides);

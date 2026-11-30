@@ -2,16 +2,15 @@ import React, { ReactElement, useRef } from 'react';
 import { TextInputInstance } from 'react-native';
 
 import { Button, Text } from '../../atoms';
-import { Screen, SelectField, TextField, TopBar } from '../../molecules';
+import { Screen, TextField, TopBar } from '../../molecules';
 
 export interface AddNetworkPageProps {
   name: string;
   rpcUrl: string;
-  baseNetworkName: string;
-  endpointLabel: string;
+  chainId: string;
   onChangeName: (value: string) => void;
   onChangeRpcUrl: (value: string) => void;
-  onSelectBaseNetwork: () => void;
+  onChangeChainId: (value: string) => void;
   error?: string;
   submitting: boolean;
   onSubmit: () => void;
@@ -20,10 +19,11 @@ export interface AddNetworkPageProps {
 
 export const AddNetworkPage = (props: AddNetworkPageProps): ReactElement => {
   const rpcRef = useRef<TextInputInstance>(null);
-  const canSubmit = Boolean(props.name.trim() && props.rpcUrl.trim()) && !props.submitting;
+  const chainIdRef = useRef<TextInputInstance>(null);
+  const filled = Boolean(props.name.trim() && props.rpcUrl.trim() && props.chainId.trim());
 
   const handleSubmitEditing = (): void => {
-    if (canSubmit) {
+    if (filled && !props.submitting) {
       props.onSubmit();
     }
   };
@@ -35,14 +35,13 @@ export const AddNetworkPage = (props: AddNetworkPageProps): ReactElement => {
         <Button
           label='Add network'
           loadingLabel='Checking node…'
-          disabled={!props.name.trim() || !props.rpcUrl.trim()}
+          disabled={!filled}
           loading={props.submitting}
           onPress={props.onSubmit}
         />
       )}
     >
-      <Text variant='body' color='secondary'>The chain ID is read from the node before the network is saved.</Text>
-      <SelectField label='Chain type' value={props.baseNetworkName} placeholder='Select a base network' onPress={props.onSelectBaseNetwork} />
+      <Text variant='body' color='secondary'>The chain ID must match the one the node reports. For AtomOne, enter the REST (LCD) URL.</Text>
       <TextField
         label='Network name'
         value={props.name}
@@ -55,7 +54,7 @@ export const AddNetworkPage = (props: AddNetworkPageProps): ReactElement => {
       />
       <TextField
         ref={rpcRef}
-        label={props.endpointLabel}
+        label='RPC URL'
         value={props.rpcUrl}
         onChangeText={props.onChangeRpcUrl}
         placeholder='https://rpc.example.com:443'
@@ -63,6 +62,18 @@ export const AddNetworkPage = (props: AddNetworkPageProps): ReactElement => {
         autoCorrect={false}
         keyboardType='url'
         textContentType='URL'
+        returnKeyType='next'
+        submitBehavior='submit'
+        onSubmitEditing={() => chainIdRef.current?.focus()}
+      />
+      <TextField
+        ref={chainIdRef}
+        label='Chain ID'
+        value={props.chainId}
+        onChangeText={props.onChangeChainId}
+        placeholder='gnoland-1'
+        autoCapitalize='none'
+        autoCorrect={false}
         returnKeyType='go'
         submitBehavior='blurAndSubmit'
         onSubmitEditing={handleSubmitEditing}

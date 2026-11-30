@@ -7,8 +7,8 @@ import { BUILT_IN_NETWORKS, DEFAULT_NETWORK_ID } from '../resources';
 export interface CustomNetworkInput {
   networkName: string;
   rpcUrl: string;
-  // Reuses the family, prefix and native token of this built-in network.
-  baseNetworkId: string;
+  // Must match the chain id the node reports.
+  chainId: string;
 }
 
 // localhost, emulator host (10.0.2.2), private IPv4 ranges, `.local` and unqualified LAN names.
@@ -71,8 +71,12 @@ export class NetworkService {
   }
 
   async addCustomNetwork(input: CustomNetworkInput): Promise<Network> {
-    const base = this.getNetwork(input.baseNetworkId);
+    const chainId = input.chainId.trim();
     const rpcUrl = input.rpcUrl.trim().replace(/\/+$/, '');
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Enter the chain ID');
+    }
 
     const endpoint = /^(https?):\/\/(\[[^\]]*\]|[^/:?#]+)/i.exec(rpcUrl);
 
@@ -85,23 +89,7 @@ export class NetworkService {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'Use an https:// URL. http:// is only allowed for localhost or a private network address.');
     }
 
-    // Cosmos networks are reached through their LCD REST endpoint.
-    const draft: Network = {
-      ...base,
-      id: '',
-      rpcUrl,
-      restUrl: base.family === ChainFamily.COSMOS ? rpcUrl : undefined,
-      networkName: input.networkName.trim(),
-      fallbackRpcUrl: undefined,
-      // Custom networks never inherit the base network's data sources or explorer.
-      apiUrl: undefined,
-      linkUrl: undefined,
-      isCustom: true,
-      isMainnet: false,
-    };
-    // The chain id always comes from the node so a typo cannot mislabel a network.
-    const chainId = await this.chainRegistry.forNetwork(draft).getChainId(draft);
-    const network: Network = { ...draft, id: `custom:${chainId}:${rpcUrl}`, chainId };
+    const network = await this.probeCustomNetwork(input.networkName.trim(), rpcUrl, chainId);
 
     if (this.getNetworks().some(item => item.id === network.id)) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'This network is already added');
@@ -109,6 +97,55 @@ export class NetworkService {
 
     this.networkRepository.saveCustomNetworks([...this.networkRepository.getCustomNetworks(), network]);
     return network;
+  }
+
+  // The family comes from the node: each family's endpoint is asked for its chain id, and only an exact
+  // match with the typed one is accepted, so a typo or a wrong URL cannot mislabel a network.
+  private async probeCustomNetwork(networkName: string, rpcUrl: string, chainId: string): Promise<Network> {
+    const builtIn = this.builtInNetworks.filter(network => this.chainRegistry.supports(network.family));
+    const sameChain = builtIn.find(network => network.chainId === chainId);
+    const bases = builtIn.filter((network, index) => builtIn.findIndex(item => item.family === network.family) === index)
+      .sort((a, b) => Number(b.family === sameChain?.family) - Number(a.family === sameChain?.family))
+      .map(network => (sameChain && network.family === sameChain.family ? sameChain : network));
+    let reported: string | undefined;
+    let failure: unknown;
+
+    for (const base of bases) {
+      // Cosmos networks are reached through their LCD REST endpoint. Custom networks never inherit the
+      // base network's data sources or explorer.
+      const draft: Network = {
+        ...base,
+        id: '',
+        chainId,
+        rpcUrl,
+        restUrl: base.family === ChainFamily.COSMOS ? rpcUrl : undefined,
+        networkName,
+        fallbackRpcUrl: undefined,
+        apiUrl: undefined,
+        linkUrl: undefined,
+        isCustom: true,
+        isMainnet: false,
+      };
+
+      try {
+        const nodeChainId = await this.chainRegistry.forNetwork(draft).getChainId(draft);
+
+        if (nodeChainId === chainId) {
+          return { ...draft, id: `custom:${chainId}:${rpcUrl}` };
+        }
+
+        reported ??= nodeChainId;
+      }
+      catch (error) {
+        failure ??= error;
+      }
+    }
+
+    if (reported !== undefined) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, `This node reports chain ID "${reported}", not "${chainId}"`);
+    }
+
+    throw failure ?? new AppError(AppErrorCode.INVALID_REQUEST, 'Couldn’t reach the node');
   }
 
   removeCustomNetwork(networkId: string): void {

@@ -4,29 +4,29 @@ import React, { ReactElement, useRef, useState } from 'react';
 import { AddNetworkPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
-import { ChainFamily } from '../../../domain/network';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
 
 export const AddNetworkScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddNetwork'>): ReactElement => {
   const { networkService } = useContainer();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
-  const baseNetworks = networkService.getNetworks().filter(network => !network.isCustom);
-  const [baseIndex, setBaseIndex] = useState(0);
   const [name, setName] = useState('');
   const [rpcUrl, setRpcUrl] = useState('');
+  const [chainId, setChainId] = useState('');
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   // `submitting` reaches the button a render later; the ref blocks a second tap in between.
   const submittingRef = useRef(false);
-  const base = baseNetworks[baseIndex];
 
   const handleChangeRpcUrl = (value: string): void => {
     setRpcUrl(value);
     setError(undefined);
   };
 
-  const handleSelectBaseNetwork = (): void => setBaseIndex(index => (index + 1) % baseNetworks.length);
+  const handleChangeChainId = (value: string): void => {
+    setChainId(value);
+    setError(undefined);
+  };
 
   const handleSubmit = async (): Promise<void> => {
     if (submittingRef.current) {
@@ -37,7 +37,7 @@ export const AddNetworkScreen = ({ navigation }: NativeStackScreenProps<MainStac
     setSubmitting(true);
 
     try {
-      const network = await networkService.addCustomNetwork({ networkName: name, rpcUrl, baseNetworkId: base.id });
+      const network = await networkService.addCustomNetwork({ networkName: name, rpcUrl, chainId });
 
       networkService.selectNetwork(network.id);
       bumpRevision();
@@ -57,11 +57,10 @@ export const AddNetworkScreen = ({ navigation }: NativeStackScreenProps<MainStac
     <AddNetworkPage
       name={name}
       rpcUrl={rpcUrl}
-      baseNetworkName={`${base.chainName} (${base.networkName})`}
-      endpointLabel={base.family === ChainFamily.COSMOS ? 'REST (LCD) URL' : 'RPC URL'}
+      chainId={chainId}
       onChangeName={setName}
       onChangeRpcUrl={handleChangeRpcUrl}
-      onSelectBaseNetwork={handleSelectBaseNetwork}
+      onChangeChainId={handleChangeChainId}
       error={error}
       submitting={submitting}
       onSubmit={handleSubmit}

@@ -22,6 +22,7 @@ describe('AddNetworkScreen', () => {
     await render(wrapPage(<Wrapper><AddNetworkScreen {...props} /></Wrapper>));
     await fireEvent.changeText(screen.getByLabelText('Network name'), 'Local');
     await fireEvent.changeText(screen.getByLabelText('RPC URL'), 'http://localhost:26657');
+    await fireEvent.changeText(screen.getByLabelText('Chain ID'), 'dev');
 
     return { networkService, navigation };
   };

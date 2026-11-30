@@ -72,11 +72,11 @@ describe('NetworkService', () => {
   });
 
   describe('addCustomNetwork', () => {
-    it('adds a Gno network with the chain id reported by the node', async () => {
+    it('adds a Gno network whose node reports the typed chain id', async () => {
       const { service, modules } = setup();
 
       modules.gno.chain.getChainId.mockResolvedValue('local-dev');
-      const network = await service.addCustomNetwork({ networkName: '  Local  ', rpcUrl: ' http://localhost:26657/// ', baseNetworkId: 'gnoland-1' });
+      const network = await service.addCustomNetwork({ networkName: '  Local  ', rpcUrl: ' http://localhost:26657/// ', chainId: ' local-dev ' });
 
       expect(network).toMatchObject({
         id: 'custom:local-dev:http://localhost:26657',
@@ -97,25 +97,54 @@ describe('NetworkService', () => {
       expect(service.findByChainId('local-dev')).toEqual(network);
     });
 
-    it('uses the URL as the LCD endpoint for Cosmos networks', async () => {
+    it('falls back to a Cosmos LCD endpoint when the Gno RPC does not answer', async () => {
       const { service, modules } = setup();
 
+      modules.gno.chain.getChainId.mockRejectedValue(new Error('not a gno node'));
       modules.cosmos.chain.getChainId.mockResolvedValue('atomone-local');
-      const network = await service.addCustomNetwork({ networkName: 'Local', rpcUrl: 'https://lcd.example', baseNetworkId: 'atomone-1' });
+      const network = await service.addCustomNetwork({ networkName: 'Local', rpcUrl: 'https://lcd.example', chainId: 'atomone-local' });
 
       expect(network).toMatchObject({ family: 'cosmos', restUrl: 'https://lcd.example', feeToken: { denom: 'uphoton' } });
+    });
+
+    it('asks the family of a built-in network with the same chain id first', async () => {
+      const { service, modules } = setup();
+
+      modules.cosmos.chain.getChainId.mockResolvedValue('atomone-1');
+      const network = await service.addCustomNetwork({ networkName: 'My AtomOne', rpcUrl: 'https://lcd.example', chainId: 'atomone-1' });
+
+      expect(network).toMatchObject({ family: 'cosmos', chainId: 'atomone-1' });
+      expect(modules.gno.chain.getChainId).not.toHaveBeenCalled();
+    });
+
+    it('rejects a chain id the node does not report', async () => {
+      const { service, modules } = setup();
+
+      modules.gno.chain.getChainId.mockResolvedValue('gnoland-1');
+      modules.cosmos.chain.getChainId.mockRejectedValue(new Error('not an LCD'));
+      const error = await catchError(() => service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', chainId: 'gnoland-2' }));
+
+      expect(error).toMatchObject({ code: 'INVALID_REQUEST', message: 'This node reports chain ID "gnoland-1", not "gnoland-2"' });
+      expect(service.getNetworks()).toHaveLength(BUILT_IN_NETWORKS.length);
+    });
+
+    it('requires a chain id', async () => {
+      const { service, modules } = setup();
+
+      expect(await codeOf(() => service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', chainId: '  ' }))).toBe('INVALID_REQUEST');
+      expect(modules.gno.chain.getChainId).not.toHaveBeenCalled();
     });
 
     it.each(['ws://node', 'node.example', ''])('rejects the URL %p', async (rpcUrl) => {
       const { service, modules } = setup();
 
-      expect(await codeOf(() => service.addCustomNetwork({ networkName: 'x', rpcUrl, baseNetworkId: 'gnoland-1' }))).toBe('INVALID_REQUEST');
+      expect(await codeOf(() => service.addCustomNetwork({ networkName: 'x', rpcUrl, chainId: 'fake-chain' }))).toBe('INVALID_REQUEST');
       expect(modules.gno.chain.getChainId).not.toHaveBeenCalled();
     });
 
     it.each(['http://node.example.com', 'http://8.8.8.8:26657', 'http://172.32.0.1', 'HTTP://rpc.gno.land', 'http://[2001:db8::1]:26657'])('rejects public cleartext URL %p', async (rpcUrl) => {
       const { service, modules } = setup();
-      const error = await catchError(() => service.addCustomNetwork({ networkName: 'x', rpcUrl, baseNetworkId: 'gnoland-1' }));
+      const error = await catchError(() => service.addCustomNetwork({ networkName: 'x', rpcUrl, chainId: 'fake-chain' }));
 
       expect(error).toMatchObject({ code: 'INVALID_REQUEST', message: expect.stringMatching(/^Use an https:\/\/ URL/) });
       expect(modules.gno.chain.getChainId).not.toHaveBeenCalled();
@@ -127,16 +156,12 @@ describe('NetworkService', () => {
     ])('allows local cleartext URL %p for development', async (rpcUrl) => {
       const { service } = setup();
 
-      await expect(service.addCustomNetwork({ networkName: 'x', rpcUrl, baseNetworkId: 'gnoland-1' })).resolves.toMatchObject({ rpcUrl });
-    });
-
-    it('rejects an unknown base network', async () => {
-      expect(await codeOf(() => setup().service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', baseNetworkId: 'nope' }))).toBe('INVALID_REQUEST');
+      await expect(service.addCustomNetwork({ networkName: 'x', rpcUrl, chainId: 'fake-chain' })).resolves.toMatchObject({ rpcUrl });
     });
 
     it('rejects the same chain and URL twice', async () => {
       const { service } = setup();
-      const input = { networkName: 'Local', rpcUrl: 'https://node.example', baseNetworkId: 'gnoland-1' };
+      const input = { networkName: 'Local', rpcUrl: 'https://node.example', chainId: 'fake-chain' };
 
       await service.addCustomNetwork(input);
       await expect(catchError(() => service.addCustomNetwork({ ...input, rpcUrl: 'https://node.example/' }))).resolves.toThrow('This network is already added');
@@ -147,7 +172,8 @@ describe('NetworkService', () => {
       const { service, modules } = setup();
 
       modules.gno.chain.getChainId.mockRejectedValue(new Error('offline'));
-      await expect(service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', baseNetworkId: 'gnoland-1' })).rejects.toThrow('offline');
+      modules.cosmos.chain.getChainId.mockRejectedValue(new Error('offline too'));
+      await expect(service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', chainId: 'fake-chain' })).rejects.toThrow('offline');
       expect(service.getNetworks()).toHaveLength(BUILT_IN_NETWORKS.length);
     });
   });
@@ -155,7 +181,7 @@ describe('NetworkService', () => {
   describe('removeCustomNetwork', () => {
     it('returns to the default network when the selected one is removed', async () => {
       const { service } = setup();
-      const network = await service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', baseNetworkId: 'onyx-1' });
+      const network = await service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', chainId: 'fake-chain' });
 
       service.selectNetwork(network.id);
       service.removeCustomNetwork(network.id);
@@ -165,7 +191,7 @@ describe('NetworkService', () => {
 
     it('keeps the selection when another network is removed', async () => {
       const { service } = setup();
-      const network = await service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', baseNetworkId: 'gnoland-1' });
+      const network = await service.addCustomNetwork({ networkName: 'x', rpcUrl: 'https://n', chainId: 'fake-chain' });
 
       service.selectNetwork('onyx-1');
       service.removeCustomNetwork(network.id);

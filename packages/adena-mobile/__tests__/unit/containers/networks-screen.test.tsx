@@ -27,7 +27,7 @@ describe('NetworksScreen', () => {
 
   it('removes the selected custom network', async () => {
     const { env } = await setupWallet();
-    const custom = await env.container.networkService.addCustomNetwork({ networkName: 'My node', rpcUrl: 'https://my.node', baseNetworkId: 'gnoland-1' });
+    const custom = await env.container.networkService.addCustomNetwork({ networkName: 'My node', rpcUrl: 'https://my.node', chainId: 'gnoland-1' });
 
     env.container.networkService.selectNetwork(custom.id);
     const { navigation } = await renderScreen(NetworksScreen, { env });
