@@ -71,20 +71,17 @@ describe('SearchScreen', () => {
     setTimeout(done, 0);
   })));
 
-  it('starts with a hint and searches tokens on every built-in network', async () => {
+  it('starts with a hint and searches only the current network', async () => {
     const { getCachedTokenList } = await setup();
 
     expect(screen.getByText('Search your wallet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'All networks' })).toBeNull();
     await search('gno');
 
     expect(screen.getByRole('button', { name: 'Gno.land, GNOT' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
-    expect(getCachedTokenList.mock.calls.map(([, network]) => network.id)).not.toContain(CUSTOM.id);
-
-    await fireEvent.press(screen.getByRole('button', { name: 'All networks' }));
     expect(screen.queryByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Gno.land Testnet' })).toBeTruthy();
+    expect(getCachedTokenList).not.toHaveBeenCalled();
   });
 
   it('opens tokens, wallets and collections', async () => {
@@ -105,21 +102,6 @@ describe('SearchScreen', () => {
       ['SendRecipient', { scannedAddress: CONTACT_ADDRESS }],
       ['NftCollection', { collection: COLLECTION }],
     ]);
-  });
-
-  it('asks before switching to the token network', async () => {
-    const { navigation, selectNetwork } = await setup();
-
-    await search('gnot');
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' }));
-    expect(screen.getByText('Switch to Gno.land Other?')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
-    expect(selectNetwork).not.toHaveBeenCalled();
-
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Switch' }));
-    expect(selectNetwork).toHaveBeenCalledWith(OTHER.id);
-    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: 'ugnot' });
   });
 
   it('shows the no-result state', async () => {

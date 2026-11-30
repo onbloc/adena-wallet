@@ -4,8 +4,8 @@ import { View } from 'react-native';
 import { AvatarColor } from '../../../domain/account';
 import { LocalTokenIcon } from '../../../domain/token';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, Button, Text } from '../../atoms';
-import { Dialog, EmptyState, ListRow, NftImage, Screen, SearchField, TokenImage, TopBar } from '../../molecules';
+import { Avatar, Text } from '../../atoms';
+import { EmptyState, ListRow, NftImage, Screen, SearchField, TokenImage, TopBar } from '../../molecules';
 import { styles } from './search.styles';
 
 export interface SearchTokenView {
@@ -14,7 +14,7 @@ export interface SearchTokenView {
   symbol: string;
   localIcon?: LocalTokenIcon;
   imageUrl?: string;
-  // e.g. "GNOT" or "GNOT · Gno.land Testnet" for another network.
+  // e.g. "GNOT" or "GNOT · Not added".
   caption: string;
 }
 
@@ -34,17 +34,9 @@ export interface SearchCollectionView {
   imageLoading: boolean;
 }
 
-export interface NetworkSwitchPrompt {
-  title: string;
-  description: string;
-}
-
 export interface SearchPageProps {
   query: string;
   onChangeQuery: (value: string) => void;
-  // Current scope, e.g. "All networks" or "Gno.land Mainnet"; tapping toggles it.
-  scopeLabel: string;
-  onToggleScope: () => void;
   // False while the input is empty, so the page shows a hint instead of results.
   searching: boolean;
   tokens: SearchTokenView[];
@@ -53,9 +45,6 @@ export interface SearchPageProps {
   onOpenToken: (key: string) => void;
   onOpenWallet: (key: string) => void;
   onOpenCollection: (key: string) => void;
-  networkSwitch?: NetworkSwitchPrompt;
-  onConfirmNetworkSwitch: () => void;
-  onCancelNetworkSwitch: () => void;
   onBack: () => void;
 }
 
@@ -79,15 +68,12 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         returnKeyType='search'
         testID='search-input'
       />
-      <View style={styles.resultsHeader}>
-        <Text variant='section' accessibilityRole='header' style={styles.resultsTitle}>Search results</Text>
-        <Button label={props.scopeLabel} tone='secondary' size='compact' fullWidth={false} style={styles.scope} onPress={props.onToggleScope} />
-      </View>
+      <Text variant='section' accessibilityRole='header'>Search results</Text>
       {!props.searching && (
         <EmptyState title='Search your wallet' description='Find tokens, saved wallets and NFT collections by name, symbol or address.' />
       )}
       {props.searching && empty && (
-        <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or search all networks.' />
+        <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (
         <Section title='Tokens'>
@@ -142,14 +128,6 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
           })}
         </Section>
       )}
-      <Dialog
-        visible={Boolean(props.networkSwitch)}
-        title={props.networkSwitch?.title ?? ''}
-        description={props.networkSwitch?.description}
-        confirmLabel='Switch'
-        onConfirm={props.onConfirmNetworkSwitch}
-        onCancel={props.onCancelNetworkSwitch}
-      />
     </Screen>
   );
 };

@@ -11,8 +11,6 @@ const meta = {
   args: {
     query: 'gn',
     onChangeQuery: fn(),
-    scopeLabel: 'All networks',
-    onToggleScope: fn(),
     searching: true,
     tokens: [
       { key: 'ugnot', name: 'Gno.land', symbol: 'GNOT', localIcon: 'gnot', caption: 'GNOT' },
@@ -26,8 +24,6 @@ const meta = {
     onOpenToken: fn(),
     onOpenWallet: fn(),
     onOpenCollection: fn(),
-    onConfirmNetworkSwitch: fn(),
-    onCancelNetworkSwitch: fn(),
     onBack: fn(),
   },
 } satisfies Meta<typeof SearchPage>;
@@ -40,8 +36,4 @@ export const Results: Story = {};
 
 export const Idle: Story = { args: { query: '', searching: false, tokens: [], wallets: [], collections: [] } };
 
-export const NoResults: Story = { args: { query: 'zzz', scopeLabel: 'Gno.land Mainnet', tokens: [], wallets: [], collections: [] } };
-
-export const SwitchNetwork: Story = {
-  args: { networkSwitch: { title: 'Switch to Gno.land Testnet?', description: 'GNOT is on Gno.land Testnet. Your wallet will switch networks to open it.' } },
-};
+export const NoResults: Story = { args: { query: 'zzz', tokens: [], wallets: [], collections: [] } };

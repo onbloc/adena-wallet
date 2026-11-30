@@ -1,9 +1,8 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useMemo, useState } from 'react';
 
-import { NetworkSwitchPrompt, SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView } from '../../../components/pages';
+import { SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
-import { Network } from '../../../domain/network';
 import { Token } from '../../../domain/token';
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useNftImages } from '../../../hooks/use-nft-images';
@@ -13,76 +12,53 @@ import { toAvatarColor } from '../../../presenters/account.presenter';
 import { useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { NftService } from '../../../services/nft.service';
-import { useSessionStore } from '../../../stores/session.store';
 
 const SEARCH_DEBOUNCE_MS = 200;
 
-type Destination = { kind: 'token'; token: Token; network: Network; inWallet: boolean }
+type Destination = { kind: 'token'; token: Token; inWallet: boolean }
   | { kind: 'account'; accountId: string }
-  | { kind: 'contact'; address: string; network?: Network };
+  | { kind: 'contact'; address: string };
 
 interface SearchResult<T> {
   view: T;
   destination: Destination;
 }
 
-interface PendingSwitch {
-  network: Network;
-  destination: Destination;
-  prompt: NetworkSwitchPrompt;
-}
-
-const networkLabel = (network: Network): string => `${network.chainName} ${network.networkName}`;
-
 const includes = (needle: string, ...values: (string | undefined)[]): boolean =>
   values.some(value => value?.toLowerCase().includes(needle));
 
-// Searches data the wallet already loads (token lists, registry, collections) plus local accounts and contacts.
+// Searches the current network's data the wallet already loads (token list, registry, collections) plus local accounts and contacts.
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
-  const { tokenService, accountService, accountPhotoService, addressBookService, networkService, chainRegistry, nftService } = useContainer();
-  const { account, accounts, network, networks } = useWalletSnapshot();
-  const bumpRevision = useSessionStore(state => state.bumpRevision);
+  const { accountService, accountPhotoService, addressBookService, nftService } = useContainer();
+  const { account, accounts, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
-  const [allNetworks, setAllNetworks] = useState(true);
-  const [pending, setPending] = useState<PendingSwitch | null>(null);
   const needle = useDebouncedValue(query.trim().toLowerCase(), SEARCH_DEBOUNCE_MS);
   const tokenList = useTokenListQuery(account, network);
   const registry = useTokenRegistryQuery(network);
   const collectionsQuery = useNftCollectionsQuery(account, network);
-
-  // Built-in networks plus the current one, even if it is custom.
-  const scope = useMemo(
-    () => (allNetworks ? networks.filter(item => !item.isCustom || item.id === network.id) : [network]),
-    [allNetworks, network, networks],
-  );
 
   const tokenResults: SearchResult<SearchTokenView>[] = useMemo(() => {
     if (!needle || !account) {
       return [];
     }
 
-    return scope.flatMap((item) => {
-      const current = item.id === network.id;
-      const owned = current && tokenList.data ? tokenList.data : tokenService.getCachedTokenList(account, item);
-      const registryOnly = current
-        ? (registry.data?.pages ?? []).flatMap(page => page.tokens).filter(token => !owned.some(own => own.id === token.id))
-        : [];
+    const owned = tokenList.data ?? [];
+    const registryOnly = (registry.data?.pages ?? []).flatMap(page => page.tokens).filter(token => !owned.some(own => own.id === token.id));
 
-      return [...owned.map(token => ({ token, inWallet: true })), ...registryOnly.map(token => ({ token, inWallet: false }))]
-        .filter(({ token }) => includes(needle, token.name, token.symbol))
-        .map(({ token, inWallet }) => ({ token, inWallet, network: item }));
-    }).map(({ token, inWallet, network: tokenNetwork }) => ({
-      view: {
-        key: `token:${tokenNetwork.id}:${token.id}`,
-        name: token.name,
-        symbol: token.symbol,
-        localIcon: token.localIcon,
-        imageUrl: token.imageUrl,
-        caption: [token.symbol, tokenNetwork.id !== network.id && networkLabel(tokenNetwork), !inWallet && 'Not added'].filter(Boolean).join(' · '),
-      },
-      destination: { kind: 'token', token, network: tokenNetwork, inWallet },
-    }));
-  }, [account, needle, network.id, registry.data, scope, tokenList.data, tokenService]);
+    return [...owned.map(token => ({ token, inWallet: true })), ...registryOnly.map(token => ({ token, inWallet: false }))]
+      .filter(({ token }) => includes(needle, token.name, token.symbol))
+      .map(({ token, inWallet }) => ({
+        view: {
+          key: `token:${token.id}`,
+          name: token.name,
+          symbol: token.symbol,
+          localIcon: token.localIcon,
+          imageUrl: token.imageUrl,
+          caption: [token.symbol, !inWallet && 'Not added'].filter(Boolean).join(' · '),
+        },
+        destination: { kind: 'token', token, inWallet },
+      }));
+  }, [account, needle, registry.data, tokenList.data]);
 
   const walletResults: SearchResult<SearchWalletView>[] = useMemo(() => {
     if (!needle) {
@@ -96,20 +72,15 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
         view: { key: `account:${item.id}`, name: item.name, address, avatarColor: toAvatarColor(item), avatarPhoto: accountPhotoService.get(item.id) },
         destination: { kind: 'account', accountId: item.id },
       }));
-    const contacts = (allNetworks ? addressBookService.getEntries() : addressBookService.getEntriesFor(network))
+    const contacts = addressBookService.getEntriesFor(network)
       .filter(entry => includes(needle, entry.name, entry.address))
-      .map((entry): SearchResult<SearchWalletView> => {
-        const validHere = chainRegistry.forNetwork(network).isValidAddress(entry.address, network);
-        const home = validHere ? undefined : networks.find(item => chainRegistry.forNetwork(item).isValidAddress(entry.address, item));
-
-        return {
-          view: { key: `contact:${entry.id}`, name: entry.name, address: entry.address },
-          destination: { kind: 'contact', address: entry.address, network: home },
-        };
-      });
+      .map((entry): SearchResult<SearchWalletView> => ({
+        view: { key: `contact:${entry.id}`, name: entry.name, address: entry.address },
+        destination: { kind: 'contact', address: entry.address },
+      }));
 
     return [...own, ...contacts];
-  }, [accountPhotoService, accountService, accounts, addressBookService, allNetworks, chainRegistry, needle, network, networks]);
+  }, [accountPhotoService, accountService, accounts, addressBookService, needle, network]);
 
   // Collections hidden on the home grid stay hidden here too.
   const matchedCollections = useMemo(
@@ -148,37 +119,18 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     }
   };
 
-  const openOrAskToSwitch = (destination: Destination, target: Network | undefined, subject: string): void => {
-    if (!target || target.id === network.id) {
-      open(destination);
-      return;
-    }
-
-    setPending({
-      network: target,
-      destination,
-      prompt: {
-        title: `Switch to ${networkLabel(target)}?`,
-        description: `${subject} is on ${networkLabel(target)}. Your wallet will switch to that network to continue.`,
-      },
-    });
-  };
-
   const handleOpenToken = (key: string): void => {
     const destination = findDestination(tokenResults, key);
 
-    if (destination?.kind === 'token') {
-      openOrAskToSwitch(destination, destination.network, destination.token.symbol);
+    if (destination) {
+      open(destination);
     }
   };
 
   const handleOpenWallet = (key: string): void => {
     const destination = findDestination(walletResults, key);
 
-    if (destination?.kind === 'contact') {
-      openOrAskToSwitch(destination, destination.network, 'This address');
-    }
-    else if (destination) {
+    if (destination) {
       open(destination);
     }
   };
@@ -191,27 +143,10 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     }
   };
 
-  const handleConfirmSwitch = (): void => {
-    if (!pending) {
-      return;
-    }
-
-    networkService.selectNetwork(pending.network.id);
-    bumpRevision();
-    setPending(null);
-    open(pending.destination);
-  };
-
-  const handleCancelSwitch = (): void => setPending(null);
-
-  const handleToggleScope = (): void => setAllNetworks(value => !value);
-
   return (
     <SearchPage
       query={query}
       onChangeQuery={setQuery}
-      scopeLabel={allNetworks ? 'All networks' : networkLabel(network)}
-      onToggleScope={handleToggleScope}
       searching={needle.length > 0}
       tokens={tokenResults.map(result => result.view)}
       wallets={walletResults.map(result => result.view)}
@@ -219,9 +154,6 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       onOpenToken={handleOpenToken}
       onOpenWallet={handleOpenWallet}
       onOpenCollection={handleOpenCollection}
-      networkSwitch={pending?.prompt}
-      onConfirmNetworkSwitch={handleConfirmSwitch}
-      onCancelNetworkSwitch={handleCancelSwitch}
       onBack={navigation.goBack}
     />
   );
