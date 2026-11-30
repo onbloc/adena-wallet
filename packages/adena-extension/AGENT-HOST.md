@@ -59,7 +59,22 @@ feature adds no permission prompt on update.
 | Maximum session spend limit | 10 GNOT | The most one session may spend over its whole lifetime, gas included |
 
 **Setup page (`agent-setup.html`).** Turning the connection on without the
-permission, or while it is not connected yet (**Continue setup**), opens a tab that walks through what is still missing, in this order:
+permission, or while it is not connected yet (**Continue setup**), opens a
+tab that walks through what is still missing, in this order:
+
+```mermaid
+flowchart TD
+    T[Popup: turn on AI Agent Connection] -->|permission granted| C[Connect the host]
+    T -->|no permission| P[Setup page]
+    P --> A[Allow: request nativeMessaging, turn the switch on]
+    A -->|connectNative missing| R[Restart Adena]
+    R -->|background reopens the page| H
+    A -->|connectNative present| H[Host step: show install commands, retry every 3 s]
+    H -->|host_busy| B[Name the other browser, Check again]
+    B --> H
+    H -->|connected| D[Done: point to connect_wallet and the popup settings]
+    C --> D
+```
 
 1. **Allow**: requests the `nativeMessaging` permission from the page's
    button and turns the switch on.

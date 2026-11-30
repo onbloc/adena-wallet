@@ -25,7 +25,7 @@ described in [packages/adena-extension/AGENT-HOST.md](../../packages/adena-exten
 
 | Document | Covers |
 |---|---|
-| [docs/how-it-works.md](docs/how-it-works.md) | Installation, connecting, sessions, signing, revoking, cancellation |
+| [docs/how-it-works.md](docs/how-it-works.md) | Design decisions, installation, and the connect, session, signing and revoke flows with sequence diagrams |
 | [docs/security.md](docs/security.md) | Threat model, how keys and tokens are kept from leaking, the agent policy, platform hardening, limits |
 | [docs/api.md](docs/api.md) | MCP tools, messages, errors, commands, configuration, socket and native messaging protocols |
 
@@ -168,6 +168,22 @@ it needs **Allow master account requests** (off by default) and is the only
 way to deploy (`/vm.m_addpkg`). Inputs, results and errors are in
 [docs/api.md](docs/api.md).
 
+## Examples
+
+What the user asks the agent, and what the user sees in Adena. The first
+request of an agent process also asks to approve the connection.
+
+| Ask the agent | What the agent does | Approvals in Adena |
+|---|---|---|
+| "What is in my Adena wallet?" | `get_status` | None |
+| "Send 1 GNOT to g1…" | `create_session` with `bank/send` and a spend limit covering 1 GNOT plus gas, `send_transaction`, then `revoke_session` | Session, then revocation |
+| "Call `Incr` on gno.land/r/demo/counter three times" | `create_session` with `vm/exec:gno.land/r/demo/counter`, three `send_transaction` calls, `revoke_session` | Session, then revocation; the calls open none |
+| "Deploy this package to gno.land/p/<namespace>/foo" | `send_transaction` with `/vm.m_addpkg` and `signer: "wallet"`; sessions cannot deploy | The transaction itself; needs **Allow master account requests** |
+| "Send 20 GNOT to g1…" | A session cannot spend more than the maximum set in Adena (10 GNOT by default), so Adena refuses it (`policy_violation`). The user raises the maximum, or allows master account requests for a `signer: "wallet"` transaction | Depends on the user's choice |
+
+Read each approval: the session popup shows the allowed paths, spend limit,
+period and expiry.
+
 ## Plugins and other clients
 
 `plugin/` packages the server with an `adena` skill for Claude Code, Codex,
@@ -296,6 +312,27 @@ make test                                   # go test -race ./...
 make lint                                   # golangci-lint with .golangci.yaml
 make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/dist
 ```
+
+### What is verified
+
+| Area | Automated | Where |
+|---|---|---|
+| adena-mcp and the host: vet, unit tests, build | Linux, macOS, Windows (`-race` except on Windows) | `adena-mcp CI` workflow |
+| adena-mcp lint | Linux | `adena-mcp CI` workflow |
+| Session keys: locked memory, masking, destruction | Unit tests on all three OSes | `internal/sessionkey` |
+| Process hardening and the Windows DACL | Unit tests on each OS | `internal/hardening` |
+| Host install, extension detection, registry, agent home ACL | Unit tests on all three OSes | `pkg/hostinstall`, `pkg/agentpath` |
+| Peer credentials | Unit test on Linux | `pkg/peercred` |
+| Socket client and host relay | Unit tests on all three OSes | `pkg/bridge`, `apps/adena-agent-host/internal/relay` |
+| Tools against a fake Adena and chain | Unit tests | `internal/tools` |
+| Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
+| Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
+| npm release build | macOS, with `-race` | `Publish adena-mcp to npm` workflow |
+
+Not automated: the end-to-end flow in a real browser (installing the host,
+the permission prompt, the restart, approving popups, signing on a network).
+It has to be checked by hand per OS and browser (Chrome, Brave, Edge,
+Chromium, Firefox) before a release.
 
 ## Releasing to npm
 
