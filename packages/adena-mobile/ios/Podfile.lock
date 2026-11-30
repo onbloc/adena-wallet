@@ -2501,7 +2501,7 @@ SPEC CHECKSUMS:
   NitroImage: eb713c7afe8fe1f6122d26e28d5c35f2b6495b82
   NitroMmkv: 1cbda910413acda474751ac9b2522a6d466f74ad
   NitroModules: f1a11047ebbb0202a7d0033d6e99ad0527d34b00
-  QuickCrypto: 94aaff6acb73956506a05a46089304bcbf370cf1
+  QuickCrypto: 1eed456e6997d94f48daa6af90b0f16b92ede350
   RCT-Folly: 82921e585c0400eda46fac1068297aa9dfb035e4
   RCTDeprecation: c62b9b3fbf0d26b76755f3ebd1c913a4fb469dde
   RCTRequired: d0563e2484633b657976195f0543e180133afd3a
