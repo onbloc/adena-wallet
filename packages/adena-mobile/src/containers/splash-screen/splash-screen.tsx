@@ -1,6 +1,7 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useRef } from 'react';
+import { View } from 'react-native';
 
 import { SplashPage } from '../../components/pages';
 import { AppErrorCode, isAppError } from '../../core/errors';
@@ -10,6 +11,7 @@ import { LockedStackParamList } from '../../navigation/types';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery } from '../../queries/wallet.queries';
 import { SessionStatus, useSessionStore } from '../../stores/session.store';
+import { useThemeColors } from '../../theme';
 import { getBiometryLabel } from '../../utils/biometry';
 
 // First screen of every lock episode: one biometric attempt, then the password screen on any failure.
@@ -18,6 +20,8 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
   const queryClient = useQueryClient();
   const biometric = useBiometricStatusQuery();
   const attemptedRef = useRef(false);
+  const relock = useSessionStore(state => state.unlockedBefore);
+  const canvas = useThemeColors().background.canvas;
   const mountedRef = useRef(false);
 
   useEffect(() => {
@@ -62,5 +66,8 @@ export const SplashScreen = ({ navigation }: NativeStackScreenProps<LockedStackP
     );
   }, [biometric.data, biometric.isPending, navigation, queryClient, walletService]);
 
-  return <SplashPage accessibilityLabel='Adena, unlocking' />;
+  // A re-lock mid-use shows a plain canvas, so the launch logo does not flash before the password screen.
+  return relock
+    ? <View style={{ flex: 1, backgroundColor: canvas }} accessible accessibilityLabel='Adena, unlocking' testID='relock' />
+    : <SplashPage accessibilityLabel='Adena, unlocking' />;
 };

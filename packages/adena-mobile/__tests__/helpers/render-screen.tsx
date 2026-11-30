@@ -49,7 +49,7 @@ export const createMockNavigation = () => {
 export type MockNavigation = ReturnType<typeof createMockNavigation>;
 
 export const resetStores = (): void => {
-  useSessionStore.setState({ status: SessionStatus.BOOTING, revision: 0 });
+  useSessionStore.setState({ status: SessionStatus.BOOTING, revision: 0, unlockedBefore: false });
   useOnboardingStore.getState().clear();
   useToastStore.setState({ toast: null });
   useDappRequestStore.setState({ queue: [], active: null, inFlight: false });

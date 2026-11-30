@@ -13,6 +13,8 @@ interface SessionState {
   status: SessionStatus;
   // Bumped whenever accounts/networks change so selectors re-read services.
   revision: number;
+  // The wallet was unlocked earlier in this launch, so a lock now is a re-lock rather than a cold start.
+  unlockedBefore: boolean;
   setStatus: (status: SessionStatus) => void;
   bumpRevision: () => void;
 }
@@ -21,6 +23,7 @@ interface SessionState {
 export const useSessionStore = create<SessionState>(set => ({
   status: SessionStatus.BOOTING,
   revision: 0,
-  setStatus: (status): void => set({ status }),
+  unlockedBefore: false,
+  setStatus: (status): void => set(state => ({ status, unlockedBefore: state.unlockedBefore || status === SessionStatus.UNLOCKED })),
   bumpRevision: (): void => set(state => ({ revision: state.revision + 1 })),
 }));
