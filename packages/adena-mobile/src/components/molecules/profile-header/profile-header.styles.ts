@@ -16,7 +16,8 @@ export const useStyles = makeStyles(colors => ({
   },
   identity: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    // The avatar and the action share a center line on the band's bottom edge.
+    alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: sizes.screenInset,
     marginTop: -(PROFILE_AVATAR / 2 + AVATAR_RING),
@@ -32,7 +33,6 @@ export const useStyles = makeStyles(colors => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space8,
-    marginBottom: spacing.space4,
     paddingHorizontal: spacing.space20,
     borderRadius: radius.circle,
     borderWidth: 1,
