@@ -1,8 +1,9 @@
 name: Release adena-mcp
 
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
-# to npm and tags the commit in one go: a tag pushed with GITHUB_TOKEN would not
-# start another workflow.
+# to npm and tags the commit in one go. Tags, the version bump PR and GitHub
+# releases are made by the onbloc-release app (RELEASE_APP_ID and
+# RELEASE_APP_PRIVATE_KEY), so the PR's checks run like any other.
 #   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always
 #            the patch after the latest release (0.0.1 without releases).
 #   rc       X.Y.Z-rc.<unix seconds>, dist-tags rc and qa. main only. Opens a
@@ -47,8 +48,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # the version bump branch
-      pull-requests: write # the version bump PR
+      contents: read
     env:
       CHANNEL: ${{ inputs.channel || 'qa' }}
     outputs:
@@ -59,10 +59,22 @@ jobs:
       ref: ${{ steps.ref.outputs.ref }}
       proceed: ${{ steps.pins.outputs.proceed }}
     steps:
+      # Only rc may open the version bump PR, so only rc asks for pull requests.
+      - name: Issue the release app token
+        id: app
+        if: env.CHANNEL == 'rc'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -105,7 +117,7 @@ jobs:
         env:
           CORE: ${{ steps.plan.outputs.core }}
           REF: ${{ steps.ref.outputs.ref }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           git checkout --quiet "$REF"
           if [ "$CHANNEL" = "qa" ] || node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
@@ -118,8 +130,8 @@ jobs:
           fi
 
           branch="chore/adena-mcp-$CORE"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "onbloc-release[bot]"
+          git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
           git switch --quiet -c "$branch"
           node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
           git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
@@ -184,7 +196,7 @@ jobs:
     # Holds NPM_TOKEN; protect it with required reviewers in the repository settings.
     environment: npm-release
     permissions:
-      contents: write # the release tag and GitHub release
+      contents: read
       id-token: write # npm provenance
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -193,10 +205,19 @@ jobs:
       ALSO_TAGS: ${{ needs.plan.outputs.also_tags }}
       REF: ${{ needs.plan.outputs.ref }}
     steps:
+      - name: Issue the release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.plan.outputs.ref }}
+          token: ${{ steps.app.outputs.token }}
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -235,7 +256,7 @@ jobs:
       - name: Create the GitHub release
         if: needs.plan.outputs.npm_tag != 'qa'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           flags=""
           [ "$NPM_TAG" = "latest" ] || flags="--prerelease"

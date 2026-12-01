@@ -380,9 +380,12 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - A release ships plugin files that pin it, so the rc it comes from must pin
   `X.Y.Z`. When the plugin files pin another version, an rc run opens a PR
   (`chore/adena-mcp-X.Y.Z`) that pins them and stops; merge it and run rc again
-  with that version. The PR is opened with `GITHUB_TOKEN`, so its checks do not
-  start on their own (close and reopen it, or push to it), and the repository
-  must allow GitHub Actions to create pull requests.
+  with that version.
+- Tags, the version bump PR and GitHub releases are made by the
+  `onbloc-release` app, through the organization's `RELEASE_APP_ID` variable
+  and `RELEASE_APP_PRIVATE_KEY` secret, so the PR's checks run like any other.
+  The app needs contents (read and write) and, for the rc bump PR, pull
+  requests (read and write). qa runs ask for contents only.
 - rc and release runs also create a GitHub release for the tag.
 - Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
   every channel; give that environment required reviewers. Moving to npm
