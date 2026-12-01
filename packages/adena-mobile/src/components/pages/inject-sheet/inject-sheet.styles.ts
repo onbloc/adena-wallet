@@ -18,6 +18,7 @@ export const useStyles = makeStyles(colors => ({
   body: { flexGrow: 0 },
   bodyContent: { gap: spacing.space12 },
   origin: { paddingBottom: spacing.space4 },
+  auth: { gap: spacing.space8 },
   actions: { flexDirection: 'row', gap: spacing.space8 },
   action: { flex: 1 },
 }));
