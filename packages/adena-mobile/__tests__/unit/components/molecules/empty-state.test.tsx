@@ -10,6 +10,7 @@ describe('EmptyState', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Add' }));
     expect(onAction).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Add' })).toHaveStyle({ alignSelf: 'center' });
     await rerender(<EmptyState title='Nothing' actionLabel='Add' />);
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByText('Add one')).toBeNull();

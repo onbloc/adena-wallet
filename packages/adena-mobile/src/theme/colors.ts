@@ -1,13 +1,14 @@
 import type { AvatarColor } from '../domain/account';
 import type { ColorScheme } from '../domain/preferences';
 
-// ADENA / Bold Monochrome light primitives (12).
+// ADENA / Bold Monochrome light primitives (13).
 export const palette = {
   neutral0: '#FFFFFF',
   neutral50: '#F7F8F9',
   neutral100: '#F1F3F4',
   neutral150: '#E6E6E6',
   neutral200: '#E2E2E2',
+  neutral300: '#C4C4C4',
   neutral400: '#858585',
   neutral500: '#636363',
   neutral600: '#333333',
@@ -39,8 +40,8 @@ type Roles<K extends string> = Readonly<Record<K, string>>;
 
 export interface ThemeColors {
   background: Roles<'canvas' | 'surface' | 'subtle' | 'pressed'>;
-  // `thumb` is the off-state switch knob, which must stand out from the secondary track.
-  action: Roles<'primary' | 'primaryPressed' | 'secondary' | 'secondaryPressed' | 'disabled' | 'thumb'>;
+  // `track`/`thumb` are the off-state switch track and knob, which must stand out from card surfaces.
+  action: Roles<'primary' | 'primaryPressed' | 'secondary' | 'secondaryPressed' | 'disabled' | 'track' | 'thumb'>;
   text: Roles<'primary' | 'secondary' | 'inverse' | 'disabled'>;
   icon: Roles<'primary' | 'secondary'>;
   border: Roles<'subtle' | 'input' | 'focus'>;
@@ -62,6 +63,7 @@ export const lightColors: ThemeColors = {
     secondary: palette.neutral100,
     secondaryPressed: palette.neutral150,
     disabled: palette.neutral150,
+    track: palette.neutral300,
     thumb: palette.neutral0,
   },
   text: {
@@ -108,6 +110,7 @@ export const darkColors: ThemeColors = {
     secondary: darkPalette.gray850,
     secondaryPressed: darkPalette.gray750,
     disabled: darkPalette.gray750,
+    track: darkPalette.gray700,
     thumb: darkPalette.gray300,
   },
   text: {

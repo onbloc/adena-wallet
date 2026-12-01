@@ -5,7 +5,7 @@ import { ACCOUNT_NAME_MAX_LENGTH, AvatarColor } from '../../../domain/account';
 import { useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
 import { Avatar, Button, Icon, IconButton, Text } from '../../atoms';
-import { BottomSheet, ListRow, PopoverMenu, Screen, TextField, TopBar } from '../../molecules';
+import { BottomSheet, PopoverMenu, Screen, SheetMenuRow, TextField, TopBar } from '../../molecules';
 import { AVATAR_SIZE, BADGE_SIZE, useStyles } from './edit-profile.styles';
 
 export interface EditProfilePageProps {
@@ -50,8 +50,8 @@ export const EditProfilePage = (props: EditProfilePageProps): ReactElement => {
     >
       {props.saved && (
         <View accessibilityRole='alert' style={styles.saved} testID='edit-profile-saved'>
-          <Icon name='check' size={18} color={colors.icon.primary} />
-          <Text variant='meta'>Profile updated</Text>
+          <Icon name='check' size={22} color={colors.icon.primary} />
+          <Text variant='row'>Profile updated</Text>
         </View>
       )}
       <View style={styles.identity}>
@@ -77,9 +77,9 @@ export const EditProfilePage = (props: EditProfilePageProps): ReactElement => {
         error={props.nameError}
       />
       <BottomSheet visible={props.photoSheetVisible} title='Choose photo' onClose={props.onClosePhotoSheet} onDismissed={props.onPhotoSheetDismissed}>
-        <View style={styles.options}>
-          <ListRow leadingIcon='camera' label='Choose from camera roll' showChevron={false} onPress={props.onChoosePhoto} />
-          <ListRow leadingIcon='trash' label='Remove photo' destructive showChevron={false} onPress={props.onRemovePhoto} />
+        <View>
+          <SheetMenuRow icon='camera' label='Choose from camera roll' onPress={props.onChoosePhoto} />
+          <SheetMenuRow icon='trash' label='Remove photo' destructive onPress={props.onRemovePhoto} />
         </View>
       </BottomSheet>
     </Screen>

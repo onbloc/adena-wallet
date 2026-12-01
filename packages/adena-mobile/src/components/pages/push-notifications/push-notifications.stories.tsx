@@ -7,7 +7,7 @@ const meta = {
   title: 'Pages/Onboarding/PushNotifications',
   component: PushNotificationsPage,
   parameters: { layout: 'fullscreen' },
-  args: { onEnable: fn(), onSkip: fn(), onBack: fn() },
+  args: { onEnable: fn(), onSkip: fn() },
 } satisfies Meta<typeof PushNotificationsPage>;
 
 export default meta;

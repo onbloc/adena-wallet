@@ -2,13 +2,12 @@ import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '../../atoms';
-import { OptionCard, PageHeading, Screen, TopBar } from '../../molecules';
+import { OptionCard, PageHeading, Screen, TopBar, TopBarTextButton } from '../../molecules';
 import { styles } from './push-notifications.styles';
 
 export interface PushNotificationsPageProps {
   onEnable: () => void;
   onSkip: () => void;
-  onBack?: () => void;
 }
 
 // Illustrative only: what Adena notifications look like once they are on.
@@ -18,13 +17,10 @@ const SAMPLES = [
   { key: 'dapp', title: 'Connection request', description: 'New request from a dApp', time: '34m ago' },
 ] as const;
 
-export const PushNotificationsPage = ({ onEnable, onSkip, onBack }: PushNotificationsPageProps): ReactElement => (
+export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPageProps): ReactElement => (
   <Screen
     header={(
-      <TopBar
-        onBack={onBack}
-        trailing={<Button label='Skip' tone='tertiary' size='compact' fullWidth={false} onPress={onSkip} testID='notifications-skip' />}
-      />
+      <TopBar trailing={<TopBarTextButton label='Skip' onPress={onSkip} testID='notifications-skip' />} />
     )}
     footer={<Button label='Enable' onPress={onEnable} testID='notifications-enable' />}
   >

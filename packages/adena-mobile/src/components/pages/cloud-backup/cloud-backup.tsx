@@ -289,7 +289,7 @@ export const CloudBackupPage = (props: CloudBackupPageProps): ReactElement => {
   const { state, providerName } = props;
 
   return (
-    <Screen header={<TopBar title={`${providerName} backup`} variant='large' onBack={props.onBack} />} footer={<Footer props={props} />}>
+    <Screen header={<TopBar title={`${providerName} backup`} onBack={props.onBack} />} footer={<Footer props={props} />}>
       {props.notice && <InlineAlert tone='error' title={props.notice.title} description={props.notice.description} />}
       {props.backupForm
         ? <BackupPasswordForm providerName={providerName} form={props.backupForm} />

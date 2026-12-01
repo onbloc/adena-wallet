@@ -9,8 +9,8 @@ export const useStyles = makeStyles(colors => ({
   saved: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.space8,
-    paddingBottom: spacing.space12,
+    gap: spacing.space12,
+    paddingBottom: spacing.space16,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border.subtle,
   },
@@ -18,7 +18,6 @@ export const useStyles = makeStyles(colors => ({
   texts: { flex: 1, gap: 2 },
   // Camera badge hangs off the avatar's bottom edge, as in the design.
   badge: { position: 'absolute', bottom: -spacing.space8, alignSelf: 'center', borderRadius: radius.circle, borderWidth: 2, borderColor: colors.background.canvas },
-  options: { gap: spacing.space4 },
 }));
 
 export const AVATAR_SIZE = AVATAR;

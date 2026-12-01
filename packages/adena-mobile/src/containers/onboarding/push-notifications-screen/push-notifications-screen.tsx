@@ -15,5 +15,5 @@ export const PushNotificationsScreen = ({ navigation }: NativeStackScreenProps<O
     navigation.navigate('ProtectWallet');
   };
 
-  return <PushNotificationsPage onEnable={() => choose(true)} onSkip={() => choose(false)} onBack={navigation.goBack} />;
+  return <PushNotificationsPage onEnable={() => choose(true)} onSkip={() => choose(false)} />;
 };

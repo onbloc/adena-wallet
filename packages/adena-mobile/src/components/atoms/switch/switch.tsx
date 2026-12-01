@@ -23,7 +23,7 @@ export const Switch = ({ value, onValueChange, disabled = false, accessibilityLa
   }, [position, value]);
 
   const translateX = position.interpolate({ inputRange: [0, 1], outputRange: [0, TRACK_WIDTH - THUMB - OFFSET * 2] });
-  const trackColor = disabled ? colors.action.disabled : value ? colors.action.primary : colors.action.secondary;
+  const trackColor = disabled ? colors.action.disabled : value ? colors.action.primary : colors.action.track;
   const thumbColor = disabled ? colors.text.disabled : value ? colors.text.inverse : colors.action.thumb;
 
   const handlePress = (): void => {
@@ -41,7 +41,7 @@ export const Switch = ({ value, onValueChange, disabled = false, accessibilityLa
       onPress={handlePress}
       style={[styles.track, { backgroundColor: trackColor }]}
     >
-      <Animated.View style={[styles.thumb, { backgroundColor: thumbColor, transform: [{ translateX }] }]} />
+      <Animated.View style={[styles.thumb, { backgroundColor: thumbColor, shadowColor: colors.overlay.shadow, transform: [{ translateX }] }]} />
     </Pressable>
   );
 };
