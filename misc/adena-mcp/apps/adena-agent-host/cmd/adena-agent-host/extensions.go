@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -151,18 +152,39 @@ func (s *extensionSetup) register(hostPath string) ([]string, error) {
 func (s *extensionSetup) resync() error {
 	paths := hostinstall.InstalledHostPaths(runtime.GOOS, s.home)
 	if len(paths) == 0 {
-		fmt.Fprintln(s.out, "the agent host is not installed yet; the list applies once it is "+
-			"(npx -y @adena-wallet/mcp setup)")
+		fmt.Fprintf(s.out, "the agent host is not installed yet; the list applies once it is (%s)\n",
+			hostinstall.SetupCommand(version, ""))
 
 		return nil
 	}
 
 	written, err := s.register(paths[0])
-	for _, path := range written {
-		fmt.Fprintln(s.out, "updated", path)
-	}
+	s.report(written)
 
 	return err
+}
+
+// report lists the manifests written per browser and the allowed ids, and
+// says where the list lives, since a manifest edited by hand is rewritten.
+func (s *extensionSetup) report(written []string) {
+	fmt.Fprintln(s.out, "Agent host manifests:")
+
+	if browsers, err := hostinstall.Browsers(runtime.GOOS, s.home); err == nil {
+		for _, b := range browsers {
+			path := hostinstall.ManifestPath(b)
+			if slices.Contains(written, path) {
+				fmt.Fprintf(s.out, "  %-15s %s\n", b.Name, path)
+			} else {
+				fmt.Fprintf(s.out, "  %-15s not found, skipped\n", b.Name)
+			}
+		}
+	}
+
+	s.print()
+	fmt.Fprintf(s.out, "The allowed ids are kept in %s. Every setup and adena-mcp start rewrites the "+
+		"manifests from it, so a manifest edited by hand is overwritten; change the list with "+
+		"\"extensions add <id>\" or \"setup --extension-id <id>\".\n",
+		filepath.Join(s.agent, hostinstall.ExtensionsFile))
 }
 
 func (s *extensionSetup) print() {
@@ -252,9 +274,7 @@ func runInstall(args []string) error {
 	}
 
 	written, err := s.register(hostPath)
-	for _, path := range written {
-		fmt.Println("installed", path)
-	}
+	s.report(written)
 
 	if err != nil {
 		return err

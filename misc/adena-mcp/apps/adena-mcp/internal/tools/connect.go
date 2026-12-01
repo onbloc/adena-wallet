@@ -7,6 +7,7 @@ import (
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 )
 
 func registerConnectWallet(r *server.Registry, d *Deps) {
@@ -36,7 +37,7 @@ func connectWallet(ctx context.Context, d *Deps) (server.Result, error) {
 		if installErr != nil {
 			return server.Result{}, &server.ToolError{
 				Code:    "host_install_failed",
-				Message: installErr.Error() + "; have the user run: npx -y @adena-wallet/mcp install-host",
+				Message: installErr.Error() + "; have the user run: " + hostinstall.SetupCommand(d.Version, ""),
 			}
 		}
 
@@ -45,11 +46,11 @@ func connectWallet(ctx context.Context, d *Deps) (server.Result, error) {
 	}
 
 	if state == stateAdenaUnreachable || state == stateNoWallet || state == stateHostUntrusted {
-		notes = append(notes, setupSteps[state], "Call connect_wallet again once that is done.")
+		notes = append(notes, setupStep(d, state), "Call connect_wallet again once that is done.")
 
 		return server.Result{
 			Text:              strings.Join(notes, "\n") + "\n",
-			StructuredContent: map[string]any{"state": state, "connected": false, "next_step": setupSteps[state]},
+			StructuredContent: map[string]any{"state": state, "connected": false, "next_step": setupStep(d, state)},
 		}, nil
 	}
 

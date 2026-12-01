@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/semver"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/tools"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
@@ -155,11 +156,29 @@ func (h hostInstaller) Hints() []string {
 
 	for _, u := range list.Unregistered(hostinstall.DetectUnpacked(browsers)) {
 		hints = append(hints, fmt.Sprintf("An unpacked Adena build %s (%s) is not allowed to use the agent "+
-			"host. If the user uses that build, have them run: npx -y @adena-wallet/mcp extensions add %s",
-			u.ID, u.Describe(), u.ID))
+			"host. If the user uses that build, have them run: %s",
+			u.ID, u.Describe(), hostinstall.SetupCommand(version, u.ID)))
 	}
 
 	return hints
+}
+
+// Registration reports the installed manifests and the ids they allow.
+func (h hostInstaller) Registration() tools.HostRegistration {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return tools.HostRegistration{}
+	}
+
+	list, err := hostinstall.LoadExtensions(h.agentHome)
+	if err != nil {
+		return tools.HostRegistration{Manifests: hostinstall.Installed(runtime.GOOS, home)}
+	}
+
+	return tools.HostRegistration{
+		Manifests:  hostinstall.Installed(runtime.GOOS, home),
+		AllowedIDs: append(list.ChromeIDs(), list.FirefoxIDs()...),
+	}
 }
 
 // VerifyHost accepts only a socket served by a host executable that a

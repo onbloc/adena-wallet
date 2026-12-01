@@ -12,7 +12,7 @@
   "bin": {
     "adena-mcp": "bin/adena-mcp.js"
   },
-  "files": ["bin", "README.md", "LICENSE"],
+  "files": ["bin", "README.md", "GUIDE.md", "LICENSE"],
   "engines": {
     "node": ">=18"
   },

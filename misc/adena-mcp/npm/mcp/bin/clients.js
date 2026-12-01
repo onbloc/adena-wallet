@@ -107,6 +107,15 @@ function jsonClient(id, name, file, key, entry) {
       if (servers[SERVER_NAME] && !force) {
         return `already configured in ${file} (use --force to replace it)`;
       }
+      // A linked or read-only config is managed elsewhere (e.g. Home Manager);
+      // replacing it would break that link.
+      const manual = `add ${JSON.stringify({ [key]: { [SERVER_NAME]: entry(server) } })} where it is managed`;
+      if (isLink(file)) {
+        throw new Error(`${file} is a link; ${manual}`);
+      }
+      if (!writable(file)) {
+        throw new Error(`${file} is not writable; ${manual}`);
+      }
       if (dryRun) {
         return `would add "${SERVER_NAME}" to ${key} in ${file}`;
       }
@@ -115,6 +124,24 @@ function jsonClient(id, name, file, key, entry) {
       return `added to ${file}`;
     },
   };
+}
+
+function isLink(file) {
+  try {
+    return fs.lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function writable(file) {
+  const target = fs.existsSync(file) ? file : path.dirname(file);
+  try {
+    fs.accessSync(target, fs.constants.W_OK);
+    return true;
+  } catch {
+    return !fs.existsSync(target);
+  }
 }
 
 function writeJSONAtomic(file, value) {
@@ -181,15 +208,15 @@ function registerClients(version, { only, dryRun, force }) {
     }
   }
   if (lines.length === 0) {
-    lines.push(
-      `No supported AI client was found. Add this server by hand: ${server.command} ${server.args.join(' ')}`,
-    );
+    lines.push('No supported AI client was found.');
   }
+  lines.push(`Other MCP clients (stdio): ${JSON.stringify({ [SERVER_NAME]: stdioEntry(server) })}`);
   return lines;
 }
 
 module.exports = {
   registerClients,
+  jsonClient,
   serverCommand,
   prereleaseChannel,
   cliClient,

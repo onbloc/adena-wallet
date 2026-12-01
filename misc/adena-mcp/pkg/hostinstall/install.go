@@ -317,6 +317,9 @@ func manifestPath(browser Browser) string {
 	return filepath.Join(browser.Dir, HostName+".json")
 }
 
+// ManifestPath is where the host manifest for browser is written.
+func ManifestPath(browser Browser) string { return manifestPath(browser) }
+
 func writeManifest(browser Browser, opts Options) (string, error) {
 	m := manifest{
 		Name:        HostName,

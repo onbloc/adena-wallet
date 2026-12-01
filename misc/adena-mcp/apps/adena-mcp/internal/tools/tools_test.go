@@ -238,14 +238,17 @@ func (f *fakeBridge) createdSession(sessionAddress string) *chain.Session {
 }
 
 type fakeHost struct {
-	hints     []string
-	installs  int
-	installed bool
+	registration HostRegistration
+	hints        []string
+	installs     int
+	installed    bool
 }
 
 func (f *fakeHost) Installed() bool { return f.installed }
 
 func (f *fakeHost) Hints() []string { return f.hints }
+
+func (f *fakeHost) Registration() HostRegistration { return f.registration }
 
 func (f *fakeHost) Install() ([]string, error) {
 	f.installs++
@@ -1287,5 +1290,37 @@ func TestBuildSessionMsgCarriesRunMaxSend(t *testing.T) {
 
 	if _, err := buildSessionMsg(txMessage{typ: msgRun, value: run("bad")}, master); err == nil {
 		t.Fatal("invalid max_send was accepted")
+	}
+}
+
+func TestStatusReportsTheRegistrationWhenAdenaIsUnreachable(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.deps.Version = "0.2.0-qa.1796117400"
+	env.host.registration = HostRegistration{
+		Manifests:  []string{"/chrome/xyz.onbloc.adena_agent.json"},
+		AllowedIDs: []string{"oefglhbffgfkcpboeackfgdagmlnihnh"},
+	}
+	env.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeHostUnavailable, Message: "down"}
+
+	res, err := env.call(t, "get_status", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{
+		"/chrome/xyz.onbloc.adena_agent.json",
+		"oefglhbffgfkcpboeackfgdagmlnihnh",
+		"npx -y @adena-wallet/mcp@qa setup --extension-id <extension id>",
+		"Continue setup",
+	} {
+		if !strings.Contains(res.Text, want) {
+			t.Errorf("missing %q in %q", want, res.Text)
+		}
+	}
+
+	if ids, ok := res.StructuredContent["allowed_extension_ids"].([]string); !ok || len(ids) != 1 {
+		t.Fatalf("allowed_extension_ids: %v", res.StructuredContent["allowed_extension_ids"])
 	}
 }

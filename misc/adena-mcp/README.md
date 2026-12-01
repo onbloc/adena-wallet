@@ -51,6 +51,10 @@ described in [packages/adena-extension/AGENT-HOST.md](../../packages/adena-exten
 
 ## Setup
 
+[docs/setup-guide.md](docs/setup-guide.md) is a short guide for people and
+agents: channels, development builds, other clients, browser paths and what to
+do in each state (`npx -y @adena-wallet/mcp guide` prints it).
+
 With the published npm package (macOS, Linux and Windows, arm64 and x64), one
 command sets up the machine:
 
@@ -150,11 +154,15 @@ removes the host manifests.
 
 The store builds of Adena (Chrome Web Store id `oefglhbffgfkcpboeackfgdagmlnihnh`,
 Firefox `adena-wallet@onbloc.xyz`) may always start the host. Any other build,
-such as an unpacked development build, must be added to the list in
+such as a qa, rc or unpacked development build, must be added to the list in
 `~/.adena-agent/extensions.json`, which installs, upgrades and every
-`adena-mcp` start apply to the browser manifests:
+`adena-mcp` start apply to the browser manifests. A manifest edited by hand is
+therefore overwritten; the list is kept across setup runs and updates. Setup
+adds an id with `--extension-id`, using the channel of the build (Adena's
+setup page prints the command):
 
 ```sh
+npx -y @adena-wallet/mcp@qa setup --extension-id <id>     # qa or development build; @rc for an rc build
 npx -y @adena-wallet/mcp extensions                 # list allowed ids and unallowed Adena builds found
 npx -y @adena-wallet/mcp extensions add <id>         # Chromium id (32 letters a-p) or Firefox add-on id
 npx -y @adena-wallet/mcp extensions add -path <dir>  # unpacked build directory (not on Windows)
@@ -242,7 +250,7 @@ as `agent://<client name>.agent`.
 | Error | Fix |
 |---|---|
 | `Specified native messaging host not found.` | Run `setup` (or `install-host`) again |
-| `Access to the specified native messaging host is forbidden.` | The extension id is not allowed: `npx -y @adena-wallet/mcp extensions add <id>` |
+| `Access to the specified native messaging host is forbidden.` | The extension id is not allowed: `npx -y @adena-wallet/mcp@<channel> setup --extension-id <id>` |
 | `host_untrusted` | Another program serves `~/.adena-agent/agent.sock`. Stop it and run `install-host` again |
 | `key_protection_unavailable` | This process could not protect session keys (see `key_protection` in `get_status`). Restart the server; `ADENA_MCP_ALLOW_UNHARDENED=1` accepts the risk |
 | `session_mismatch` / `session_not_found` | The session on chain differs from the request, or is missing: the request was changed on its way to Adena. The key is destroyed; revoke unknown sessions in Adena > Manage Sessions and reinstall the host |

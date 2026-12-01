@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { cliClient, prereleaseChannel, serverCommand } = require('../mcp/bin/clients.js');
+const { cliClient, jsonClient, prereleaseChannel, serverCommand } = require('../mcp/bin/clients.js');
 
 const specOf = (version) => serverCommand(version).args.at(-1);
 
@@ -74,4 +74,21 @@ test('--force reports a remove that failed', () => {
       : { status: 1, stdout: '', stderr: 'MCP server adena already exists' };
   const client = cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add'], ['mcp', 'remove'], run);
   assert.throws(() => client.register(serverCommand('0.2.0'), { force: true }), /could not remove the existing adena entry: permission denied/);
+});
+
+test('a JSON client leaves a linked config alone', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adena-clients-'));
+  const managed = path.join(dir, 'managed.json');
+  const file = path.join(dir, 'mcp.json');
+  fs.writeFileSync(managed, '{}\n');
+  fs.symlinkSync(managed, file);
+
+  const client = jsonClient('x', 'X', file, 'mcpServers', (server) => server);
+  assert.throws(() => client.register(serverCommand('0.2.0'), { dryRun: false, force: false }), /is a link/);
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.equal(fs.readFileSync(managed, 'utf8'), '{}\n');
+  fs.rmSync(dir, { recursive: true });
 });

@@ -16,6 +16,7 @@ import (
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 )
 
 const (
@@ -295,7 +296,7 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 			Message: "Adena reported the session as approved, but the chain has no session for this " +
 				"server's key " + record.SessionAddress + ". The request may have been changed on its way " +
 				"to Adena: have the user revoke any session they do not recognize in Adena > Manage " +
-				"Sessions, and reinstall the agent host (npx -y @adena-wallet/mcp install-host)",
+				"Sessions, and reinstall the agent host (" + hostinstall.SetupCommand(d.Version, "") + ")",
 		}
 	}
 

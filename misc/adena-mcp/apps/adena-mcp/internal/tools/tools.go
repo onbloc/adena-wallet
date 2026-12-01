@@ -46,6 +46,14 @@ type Host interface {
 	// Hints explain setup problems found on this machine, such as an Adena
 	// build that is not allowed to start the host.
 	Hints() []string
+	// Registration reports the manifests written and the extension ids they allow.
+	Registration() HostRegistration
+}
+
+// HostRegistration is where the host is registered and for which Adena builds.
+type HostRegistration struct {
+	Manifests  []string
+	AllowedIDs []string
 }
 
 // Updates reports a newer published adena-mcp, or nil.
@@ -62,6 +70,8 @@ type Deps struct {
 	Updates Updates
 	Keys    *sessionkey.Keyring
 	Store   *session.Store
+	// Version is this server's version; it picks the npm channel in commands.
+	Version string
 	// verified holds the network each key was confirmed on, in memory only.
 	verified verifiedKeys
 	Now      func() time.Time
