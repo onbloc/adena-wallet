@@ -38,7 +38,7 @@ const setup = () => {
   };
   initSidePanelHost();
 
-  const connectPanel = (windowId: number, url = `${ORIGIN}sidepanel-app.html#/wallet`) => {
+  const connectPanel = (windowId: number, url = `${ORIGIN}sidepanel.html#/wallet`) => {
     const portMessage = createEvent<[unknown]>();
     const disconnect = createEvent<[]>();
     const posted: unknown[] = [];
@@ -117,11 +117,11 @@ describe('side panel host', () => {
     trackRequestWindow('k1', 1);
     const { sendResponse } = open('k1');
 
-    onMessage.emit({ key: 'other' }, { url: `${ORIGIN}sidepanel-app.html` });
+    onMessage.emit({ key: 'other' }, { url: `${ORIGIN}sidepanel.html` });
     onMessage.emit({ key: 'k1', status: 'success' }, { url: 'https://evil.example/' });
     expect(sendResponse).not.toHaveBeenCalled();
 
-    onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel-app.html` });
+    onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel.html` });
 
     expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
     expect(panel.posted[panel.posted.length - 1]).toEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED' });
@@ -150,7 +150,7 @@ describe('side panel host', () => {
     const { sendResponse } = open('k1');
 
     panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED' });
-    onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel-app.html` });
+    onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel.html` });
     vi.advanceTimersByTime(APPROVAL_CLOSE_GRACE_MS);
 
     expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });

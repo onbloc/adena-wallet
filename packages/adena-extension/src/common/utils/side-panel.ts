@@ -1,6 +1,4 @@
-// The panel opens a thin shell page that iframes the wallet app.
 export const SIDE_PANEL_PAGE = 'sidepanel.html';
-export const SIDE_PANEL_APP_PAGE = 'sidepanel-app.html';
 export const TOOLBAR_POPUP_PAGE = 'popup.html';
 export const SIDE_PANEL_MODE_STORAGE_KEY = 'ADENA_SIDE_PANEL_MODE';
 
@@ -40,7 +38,7 @@ const getChromeSidePanel = (): typeof chrome.sidePanel | undefined => {
 
 /** Whether this document is the wallet rendered in the browser side panel. */
 export const isSidePanelSurface = (): boolean =>
-  typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_APP_PAGE}`);
+  typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_PAGE}`);
 
 export const isSidePanelSupported = (): boolean =>
   typeof getChromeSidePanel()?.open === 'function' || typeof getSidebarAction()?.open === 'function';

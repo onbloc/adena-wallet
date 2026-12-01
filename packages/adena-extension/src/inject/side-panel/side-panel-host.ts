@@ -1,5 +1,5 @@
 import {
-  SIDE_PANEL_APP_PAGE,
+  SIDE_PANEL_PAGE,
   SIDE_PANEL_PORT_NAME,
   SidePanelHostMessage,
   SidePanelPortMessage,
@@ -47,7 +47,7 @@ const settleLater = (pending: PendingApproval, response: unknown): void => {
 const isSidePanelPort = (port: chrome.runtime.Port): boolean =>
   port.name === SIDE_PANEL_PORT_NAME
   && port.sender?.id === chrome.runtime.id
-  && (port.sender?.url ?? '').startsWith(chrome.runtime.getURL(SIDE_PANEL_APP_PAGE));
+  && (port.sender?.url ?? '').startsWith(chrome.runtime.getURL(SIDE_PANEL_PAGE));
 
 const unregister = (port: chrome.runtime.Port): void => {
   const windowId = windowsByPanel.get(port);
