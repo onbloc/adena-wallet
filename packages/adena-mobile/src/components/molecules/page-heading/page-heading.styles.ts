@@ -1,8 +1,17 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, radius, spacing } from '../../../theme';
 
-import { spacing } from '../../../theme';
-
-export const styles = StyleSheet.create({
+export const useStyles = makeStyles(colors => ({
   root: { gap: spacing.space8, marginBottom: spacing.space8 },
   eyebrow: { fontSize: 14, letterSpacing: 0.4 },
-});
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.space12 },
+  title: { flex: 1 },
+  iconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.input,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background.subtle,
+  },
+  description: { fontSize: 14, lineHeight: 20 },
+}));

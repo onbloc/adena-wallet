@@ -1,7 +1,9 @@
 export * from './activity-list';
+export * from './action-grid';
 export * from './activity-row';
 export * from './address-row';
 export * from './asset-row';
+export * from './balance-card';
 export * from './balance-header';
 export * from './bottom-navigation';
 export * from './bottom-sheet';
@@ -20,6 +22,7 @@ export * from './numeric-keypad';
 export * from './option-card';
 export * from './page-heading';
 export * from './password-sheet';
+export * from './popover-menu';
 export * from './price-chart';
 export * from './profile-header';
 export * from './qr-code';
