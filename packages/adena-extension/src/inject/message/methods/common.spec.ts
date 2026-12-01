@@ -74,6 +74,27 @@ describe('removePopups', () => {
     expect(remove).toHaveBeenCalledWith(11);
   });
 
+  it('keeps an agent popup open after it navigates away from its query', async () => {
+    const { remove } = install();
+    await createPopup('/approve', request(AGENT_REQUEST_PROTOCOL), request(AGENT_REQUEST_PROTOCOL), vi.fn());
+    const [agent] = await chrome.windows.getAll({ populate: true });
+    (agent.tabs as chrome.tabs.Tab[])[0].url = 'chrome-extension://adena/popup.html#/approve/ledger-loading';
+
+    await removePopups();
+
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('refuses a request whose key carries URL syntax', async () => {
+    install();
+    const sendResponse = vi.fn();
+    const forged = { ...request('https:'), key: 'k&protocol=agent:&#' } as InjectionMessage;
+
+    await createPopup('/approve', forged, forged, sendResponse);
+
+    expect(sendResponse).toHaveBeenCalledWith(expect.objectContaining({ status: 'failure' }));
+  });
+
   it('opens a dApp popup beside an open agent popup', async () => {
     install();
     const create = vi.spyOn(

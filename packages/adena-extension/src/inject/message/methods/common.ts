@@ -1,6 +1,7 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
+import { isSafeRequestKey } from '@inject/message/sender-identity';
 
 import { InjectionMessage, InjectionMessageInstance } from '../message';
 import { InjectCore } from './core';
@@ -15,14 +16,44 @@ const programmaticallyClosedPopups = new Set<number>();
 // be approved and waiting for its block. Agent popups are told apart by their
 // own URL, which is set when the window is created, so a request arriving
 // before Chrome reports the window id still sees it.
+// The window id is the main record: a popup may navigate to a route without
+// its query (Ledger signing), dropping the mark from its URL. The URL covers a
+// window whose id is not known yet. Request keys cannot carry URL syntax
+// (isSafeRequestKey), so no other popup's URL can contain the mark.
 const AGENT_POPUP_MARK = `&protocol=${AGENT_REQUEST_PROTOCOL}&`;
+const agentPopupIds = new Set<number>();
 
 const isAgentPopup = (window: chrome.windows.Window): boolean => {
+  if (window.id !== undefined && agentPopupIds.has(window.id)) {
+    return true;
+  }
   const popupPage = chrome.runtime.getURL('popup.html');
   return !!window.tabs?.some((tab) => {
     const url = tab.url || tab.pendingUrl || '';
     return url.startsWith(popupPage) && url.includes(AGENT_POPUP_MARK);
   });
+};
+
+const trackAgentPopup = (windowId: number): void => {
+  agentPopupIds.add(windowId);
+  const forget = (removedId: number): void => {
+    if (removedId === windowId) {
+      agentPopupIds.delete(windowId);
+      chrome.windows.onRemoved.removeListener(forget);
+    }
+  };
+  chrome.windows.onRemoved.addListener(forget);
+};
+
+// A failed window lookup only loses the placement, never the request.
+const agentPopupOpen = async (): Promise<boolean> => {
+  try {
+    const windows = await chrome.windows.getAll({ populate: true });
+    return windows.some(window => window.type === 'popup' && isAgentPopup(window));
+  }
+  catch {
+    return false;
+  }
 };
 
 // Only Adena's own pages may answer an approval; a content script (or the
@@ -50,13 +81,16 @@ export const createPopup = async (
   sendResponse: (response: any) => void,
   onWindowCreated?: (windowId: number) => void,
 ): Promise<void> => {
+  if (!isSafeRequestKey(message.key)) {
+    sendResponse(
+      InjectionMessageInstance.failure(WalletResponseFailureType.UNEXPECTED_ERROR, {}, message.key),
+    );
+    return;
+  }
+
   // A dApp popup opens beside an open agent popup instead of over it, so
   // neither hides the other.
-  const besideAgent
-    = message.protocol !== AGENT_REQUEST_PROTOCOL
-      && (await chrome.windows.getAll({ populate: true })).some(
-        window => window.type === 'popup' && isAgentPopup(window),
-      );
+  const besideAgent = message.protocol !== AGENT_REQUEST_PROTOCOL && (await agentPopupOpen());
   const popupOption: chrome.windows.CreateData = {
     url: chrome.runtime.getURL(
       `popup.html#${popupPath}`
@@ -85,6 +119,9 @@ export const createPopup = async (
       return;
     }
     if (windowResponse.id !== undefined) {
+      if (message.protocol === AGENT_REQUEST_PROTOCOL) {
+        trackAgentPopup(windowResponse.id);
+      }
       onWindowCreated?.(windowResponse.id);
     }
 

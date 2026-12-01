@@ -468,11 +468,14 @@ const requesterOf = (peer: AgentPeer | undefined): Record<string, string> => ({
   ...(peer?.exe ? { program: peer.exe } : {}),
 });
 
-// The key connection popups are paused by: the program that started the
-// agent and the agent's name, so two clients in one terminal or editor are
-// paused apart.
-const connectProgramOf = (agentName: string, peer: AgentPeer | undefined): string =>
-  `${peer?.client ?? peer?.exe ?? 'unidentified program'} ${agentName}`;
+// Connection popups are paused per agent (program and name), so two clients
+// in one terminal or editor are paused apart, and per program after repeated
+// declines.
+const connectProgramOf = (peer: AgentPeer | undefined): string =>
+  peer?.client ?? peer?.exe ?? 'unidentified program';
+
+const connectAgentOf = (agentName: string, peer: AgentPeer | undefined): string =>
+  `${connectProgramOf(peer)} ${agentName}`;
 
 // Connections are handled one at a time from check to token, so two processes
 // connecting under one name cannot ride on each other's approval.
@@ -504,9 +507,10 @@ const handleConnect = async (
 
   // A paused program does not take a queue slot; a valid token is checked
   // in the queue and never paused.
-  const program = connectProgramOf(agentName, request.peer);
+  const program = connectProgramOf(request.peer);
+  const agent = connectAgentOf(agentName, request.peer);
   if (!request.token) {
-    connectThrottle.check(program);
+    connectThrottle.check(agent, program);
   }
 
   const grant = await connectQueue.run(async () => {
@@ -524,7 +528,7 @@ const handleConnect = async (
 
     const establishedBefore = await core.establishService.isEstablishedBy(accountId, siteName);
     const rejectType = WalletResponseRejectType.CONNECTION_REJECTED;
-    const response = await connectThrottle.run(program, async () => {
+    const response = await connectThrottle.run(agent, program, async () => {
       const answer = await openPopup(signal, agentName, {
         route: RoutePath.ApproveEstablish,
         type: 'ADD_ESTABLISH',

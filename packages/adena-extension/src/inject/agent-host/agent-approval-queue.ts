@@ -55,19 +55,27 @@ const isDeclined = (error: unknown): boolean =>
   || (error instanceof AgentHostRequestError
     && (error.code === 'rejected' || error.code === 'approval_timeout'));
 
-// Pauses connection popups for a program after the user rejects or ignores
-// one. It is a speed limit, not a boundary: a program that changes its path
-// gets a new key.
+// Pauses connection popups after the user rejects or ignores one: that agent
+// (program and name) for a cooldown, and the whole program once it has been
+// declined repeatedly, so renaming the agent does not get past it. It is a
+// speed limit, not a boundary: a program that changes its path gets new keys.
 export class AgentConnectThrottle {
   private readonly pausedUntil = new Map<string, number>();
+
+  private readonly declines = new Map<string, number[]>();
 
   constructor(
     private readonly cooldownMs: number,
     private readonly now: () => number = Date.now,
+    private readonly programDeclines = 3,
+    private readonly programWindowMs = 10 * 60 * 1000,
   ) {}
 
-  public check(program: string): void {
-    const remainingMs = (this.pausedUntil.get(program) ?? 0) - this.now();
+  public check(agent: string, program: string = agent): void {
+    const remainingMs = Math.max(
+      (this.pausedUntil.get(agent) ?? 0) - this.now(),
+      (this.pausedUntil.get(program) ?? 0) - this.now(),
+    );
     if (remainingMs > 0) {
       throw new AgentHostRequestError(
         'connect_cooldown',
@@ -76,23 +84,39 @@ export class AgentConnectThrottle {
     }
   }
 
-  public pause(program: string): void {
-    this.pausedUntil.set(program, this.now() + this.cooldownMs);
+  public pause(agent: string, program: string = agent): void {
+    const now = this.now();
+    this.pausedUntil.set(agent, now + this.cooldownMs);
+
+    const recent = (this.declines.get(program) ?? []).filter(at => now - at < this.programWindowMs);
+    recent.push(now);
+    this.declines.set(program, recent);
+    if (recent.length >= this.programDeclines) {
+      this.pausedUntil.set(program, now + this.cooldownMs);
+    }
+    this.forgetExpired(now);
   }
 
-  // Runs a popup for program unless it is paused, and pauses it when the
-  // user rejects or ignores the popup.
-  public async run<T>(program: string, popup: () => Promise<T>): Promise<T> {
-    this.check(program);
+  // Runs a popup unless the agent or its program is paused, and pauses them
+  // when the user rejects or ignores the popup.
+  public async run<T>(agent: string, program: string, popup: () => Promise<T>): Promise<T> {
+    this.check(agent, program);
     try {
       return await popup();
     }
     catch (error) {
       if (isDeclined(error)) {
-        this.pause(program);
+        this.pause(agent, program);
       }
       throw error;
     }
+  }
+
+  private forgetExpired(now: number): void {
+    this.pausedUntil.forEach((until, key) => until <= now && this.pausedUntil.delete(key));
+    this.declines.forEach((times, key) =>
+      times.every(at => now - at >= this.programWindowMs) && this.declines.delete(key),
+    );
   }
 }
 

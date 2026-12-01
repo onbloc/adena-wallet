@@ -193,7 +193,7 @@ describe('policy checks', () => {
 describe('connection cooldown', () => {
   it('still answers a connected process while its program is paused', async () => {
     const token = await connect();
-    connectThrottle.pause(`${PEER.exe} claude-code`);
+    connectThrottle.pause(`${PEER.exe} claude-code`, PEER.exe);
 
     const response = await call('connect', token);
 
@@ -202,7 +202,7 @@ describe('connection cooldown', () => {
   });
 
   it('refuses a new connection from a paused program before any popup', async () => {
-    connectThrottle.pause(`${PEER.exe} claude-code`);
+    connectThrottle.pause(`${PEER.exe} claude-code`, PEER.exe);
 
     expect((await call('connect', undefined))?.error?.code).toBe('connect_cooldown');
     expect((await call('connect', undefined, { agent_name: 'codex' }))?.error?.code).not.toBe(

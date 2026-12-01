@@ -150,20 +150,36 @@ describe('AgentRequestRegistry', () => {
 });
 
 describe('AgentConnectThrottle', () => {
-  it('pauses only the program whose popup was declined', async () => {
-    const throttle = new AgentConnectThrottle(60_000, () => 0);
-    const rejected = async (): Promise<never> => {
-      throw new AgentHostRequestError('rejected', 'no');
-    };
+  const rejected = async (): Promise<never> => {
+    throw new AgentHostRequestError('rejected', 'no');
+  };
 
-    expect(await codeOf(throttle.run('/bin/claude', rejected))).toBe('rejected');
-    expect(() => throttle.check('/bin/claude')).toThrow(AgentHostRequestError);
-    await expect(throttle.run('/bin/codex', async () => 'ok')).resolves.toBe('ok');
+  it('pauses only the agent whose popup was declined', async () => {
+    const throttle = new AgentConnectThrottle(60_000, () => 0);
+
+    expect(await codeOf(throttle.run('/bin/claude a', '/bin/claude', rejected))).toBe('rejected');
+    expect(() => throttle.check('/bin/claude a', '/bin/claude')).toThrow(AgentHostRequestError);
+    await expect(throttle.run('/bin/claude b', '/bin/claude', async () => 'ok')).resolves.toBe('ok');
+    await expect(throttle.run('/bin/codex a', '/bin/codex', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('pauses the whole program after repeated declines under new names', async () => {
+    let now = 0;
+    const throttle = new AgentConnectThrottle(60_000, () => now);
+
+    for (const name of ['a', 'b', 'c']) {
+      await throttle.run(`/bin/x ${name}`, '/bin/x', rejected).catch(() => undefined);
+      now += 1_000;
+    }
+
+    expect(await codeOf(throttle.run('/bin/x d', '/bin/x', async () => undefined))).toBe('connect_cooldown');
+    now += 60_000;
+    await expect(throttle.run('/bin/x d', '/bin/x', async () => 'ok')).resolves.toBe('ok');
   });
 
   it('pauses after a rejection, a timeout or a popup the agent abandoned', async () => {
     let now = 0;
-    const throttle = new AgentConnectThrottle(60_000, () => now);
+    const throttle = new AgentConnectThrottle(60_000, () => now, 100);
     const fail = (error: Error) => async (): Promise<never> => {
       throw error;
     };
@@ -173,15 +189,15 @@ describe('AgentConnectThrottle', () => {
       new AgentHostRequestError('approval_timeout', 'late'),
       new PopupAbandonedError(),
     ]) {
-      await throttle.run('/bin/agent', fail(error)).catch(() => undefined);
-      expect(await codeOf(throttle.run('/bin/agent', async () => undefined))).toBe('connect_cooldown');
+      await throttle.run('/bin/agent', '/bin/agent', fail(error)).catch(() => undefined);
+      expect(await codeOf(throttle.run('/bin/agent', '/bin/agent', async () => undefined))).toBe('connect_cooldown');
       now += 60_000;
     }
 
     // A cancel before the popup opened, or another failure, does not pause.
     for (const code of ['cancelled', 'wallet_locked'] as const) {
-      await throttle.run('/bin/agent', fail(new AgentHostRequestError(code, code))).catch(() => undefined);
-      await expect(throttle.run('/bin/agent', async () => 'ok')).resolves.toBe('ok');
+      await throttle.run('/bin/agent', '/bin/agent', fail(new AgentHostRequestError(code, code))).catch(() => undefined);
+      await expect(throttle.run('/bin/agent', '/bin/agent', async () => 'ok')).resolves.toBe('ok');
     }
   });
 });
