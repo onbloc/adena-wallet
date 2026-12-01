@@ -28,6 +28,10 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// hostTakeoverWait is how long a new host waits for an exiting one to release
+// the socket before it reports another browser as serving agents.
+const hostTakeoverWait = 3 * time.Second
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "adena-agent-host:", err)
@@ -163,7 +167,7 @@ func serve(args []string) error {
 
 	socket := agentpath.SocketPath(home)
 
-	listener, err := relay.Listen(socket)
+	listener, err := relay.ListenWait(socket, hostTakeoverWait)
 	if err != nil {
 		if errors.Is(err, relay.ErrHostRunning) {
 			busy := runningBrowser(socket)

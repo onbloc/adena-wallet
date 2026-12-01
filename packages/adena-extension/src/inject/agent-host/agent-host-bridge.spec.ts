@@ -79,3 +79,84 @@ describe('isAgentHostReconnectRequest', () => {
     expect(isAgentHostReconnectRequest({ type: 'ping' }, { id: EXTENSION_ID })).toBe(false);
   });
 });
+
+describe('agent host reconnection', () => {
+  type Listener = () => void;
+
+  let disconnectListeners: Listener[];
+  let sessionSet: ReturnType<typeof vi.fn>;
+  let connectNative: ReturnType<typeof vi.fn>;
+
+  const lastStatus = (): { connected: boolean } =>
+    sessionSet.mock.calls[sessionSet.mock.calls.length - 1][0].AGENT_HOST_STATUS;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.resetModules();
+    disconnectListeners = [];
+    sessionSet = vi.fn().mockResolvedValue(undefined);
+    connectNative = vi.fn(() => ({
+      onMessage: { addListener: vi.fn() },
+      onDisconnect: {
+        addListener: (listener: Listener): void => {
+          disconnectListeners.push(listener);
+        },
+      },
+      postMessage: vi.fn(),
+      disconnect: vi.fn(),
+    }));
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: { connectNative, lastError: undefined },
+      storage: {
+        local: { get: vi.fn().mockResolvedValue({ AGENT_HOST_ENABLED: true }) },
+        session: { set: sessionSet },
+      },
+      permissions: { contains: vi.fn().mockResolvedValue(true) },
+    };
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('reconnects on its own after the host goes away', async () => {
+    const { syncAgentHostConnection, RECONNECT_DELAYS_MS } = await import('./agent-host-bridge');
+    const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
+
+    await syncAgentHostConnection(provider);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(connectNative).toHaveBeenCalledTimes(1);
+    expect(lastStatus().connected).toBe(true);
+
+    // The host exits, e.g. because an earlier one still held the socket.
+    disconnectListeners[0]();
+    expect(lastStatus().connected).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]);
+    expect(connectNative).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(lastStatus().connected).toBe(true);
+  });
+
+  it('rewrites a stale status when a page asks while the host is connected', async () => {
+    const { syncAgentHostConnection } = await import('./agent-host-bridge');
+    const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
+
+    await syncAgentHostConnection(provider);
+    await vi.advanceTimersByTimeAsync(1_000);
+    sessionSet.mockClear();
+
+    await syncAgentHostConnection(provider);
+    expect(connectNative).toHaveBeenCalledTimes(1);
+    expect(lastStatus().connected).toBe(true);
+  });
+
+  it('backs off between attempts', async () => {
+    const { reconnectDelayOf, RECONNECT_DELAYS_MS } = await import('./agent-host-bridge');
+
+    expect(reconnectDelayOf(0)).toBe(RECONNECT_DELAYS_MS[0]);
+    expect(reconnectDelayOf(100)).toBe(RECONNECT_DELAYS_MS[RECONNECT_DELAYS_MS.length - 1]);
+  });
+});

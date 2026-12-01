@@ -32,6 +32,8 @@ const (
 	clientQueueSize    = 16
 	maxClients         = 32
 	maxPendingCalls    = 16
+	// How often ListenWait checks whether the socket was released.
+	listenRetryInterval = 200 * time.Millisecond
 )
 
 // ErrHostRunning means another host already serves the socket, typically
@@ -61,6 +63,23 @@ func Listen(socketPath string) (net.Listener, error) {
 	}
 
 	return listener, nil
+}
+
+// ListenWait is Listen, retrying for up to wait while another host still
+// serves the socket. A host of this browser that is shutting down, e.g. after
+// Adena restarted, releases it within moments; reporting it as another browser
+// would leave Adena without a host once it exits.
+func ListenWait(socketPath string, wait time.Duration) (net.Listener, error) {
+	deadline := time.Now().Add(wait)
+
+	for {
+		listener, err := Listen(socketPath)
+		if !errors.Is(err, ErrHostRunning) || !time.Now().Before(deadline) {
+			return listener, err
+		}
+
+		time.Sleep(listenRetryInterval)
+	}
 }
 
 // clearSocket removes a socket file nobody serves, or one another user owns:

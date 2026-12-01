@@ -4,6 +4,7 @@ import {
   NATIVE_MESSAGING_PERMISSION,
   readAgentHostStatus,
   readAgentHostSwitch,
+  requestAgentHostReconnect,
   ugnotToGnot,
 } from '@common/utils/agent-connection';
 import {
@@ -24,6 +25,9 @@ import { useCallback, useEffect, useState } from 'react';
 const LOCKED_POLICY_MESSAGE = 'Unlock Adena to change the agent settings.';
 const PERMISSION_DENIED_MESSAGE = 'Permission to communicate with the agent host was not granted.';
 const INVALID_MAX_SPEND_MESSAGE = 'Enter a positive GNOT amount with up to 6 decimal places.';
+// How long a page waits for the background to confirm the connection before
+// it trusts a stored status that says otherwise.
+export const CONNECTION_CHECK_TIMEOUT_MS = 2_500;
 
 export interface UseAgentConnectionSettingsReturn {
   loaded: boolean;
@@ -32,6 +36,9 @@ export interface UseAgentConnectionSettingsReturn {
   switchOn: boolean;
   permitted: boolean;
   status: AgentHostStatus | null;
+  // The background is still confirming the connection; the stored status may
+  // be stale, e.g. right after Adena or the browser restarted.
+  checking: boolean;
   policy: AgentPolicy;
   maxSpendGnot: string;
   maxSpendChanged: boolean;
@@ -50,6 +57,7 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
   const [switchOn, setSwitchOn] = useState(false);
   const [permitted, setPermitted] = useState(false);
   const [status, setStatus] = useState<AgentHostStatus | null>(null);
+  const [checking, setChecking] = useState(true);
   const [policyKey, setPolicyKey] = useState<AgentPolicyKey | null>(null);
   const [policy, setPolicy] = useState<AgentPolicy>({ ...DEFAULT_AGENT_POLICY });
   const [savedMaxSpendGnot, setSavedMaxSpendGnot] = useState('');
@@ -73,6 +81,7 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
 
   useEffect(() => {
     let active = true;
+    let checkTimer: ReturnType<typeof setTimeout> | undefined;
     const refreshPermission = (): void => {
       hasNativeMessagingPermission().then(value => active && setPermitted(value));
     };
@@ -90,6 +99,14 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
       setPermitted(granted);
       setStatus(current);
       setLoaded(true);
+      if (!on || !granted || current?.connected) {
+        setChecking(false);
+        return;
+      }
+      // Wakes the background, which reconnects if needed and rewrites the
+      // status; the change arrives through onChanged below.
+      requestAgentHostReconnect();
+      checkTimer = setTimeout(() => active && setChecking(false), CONNECTION_CHECK_TIMEOUT_MS);
     });
 
     const onChanged = (
@@ -97,7 +114,11 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
       areaName: string,
     ): void => {
       if (areaName === 'session' && AGENT_HOST_STATUS_STORAGE_KEY in changes) {
-        setStatus((changes[AGENT_HOST_STATUS_STORAGE_KEY].newValue as AgentHostStatus) ?? null);
+        const next = (changes[AGENT_HOST_STATUS_STORAGE_KEY].newValue as AgentHostStatus) ?? null;
+        setStatus(next);
+        if (next?.connected) {
+          setChecking(false);
+        }
       }
       if (areaName === 'local' && AGENT_HOST_ENABLED_STORAGE_KEY in changes) {
         setSwitchOn(changes[AGENT_HOST_ENABLED_STORAGE_KEY].newValue === true);
@@ -108,6 +129,7 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
     chrome.permissions?.onRemoved?.addListener(refreshPermission);
     return (): void => {
       active = false;
+      clearTimeout(checkTimer);
       chrome.storage.onChanged.removeListener(onChanged);
       chrome.permissions?.onAdded?.removeListener(refreshPermission);
       chrome.permissions?.onRemoved?.removeListener(refreshPermission);
@@ -189,6 +211,7 @@ export const useAgentConnectionSettings = (): UseAgentConnectionSettingsReturn =
     switchOn,
     permitted,
     status,
+    checking,
     policy,
     maxSpendGnot,
     maxSpendChanged: maxSpendGnot !== savedMaxSpendGnot,

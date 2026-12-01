@@ -19,7 +19,7 @@ without popups.
    - `host_untrusted`: another program serves the agent socket; ask the user
      to stop it and run `npx -y @adena-wallet/mcp install-host`.
    - `adena_unreachable`: ask the user to open the browser and go to
-     *Settings → Security & Privacy → AI Agent Connection*. If it is off,
+     *Settings → AI Agent Connection*. If it is off,
      they turn it on; if it is already on, they choose **Continue setup**
      (turning it off and on again drops the agents' approvals). Adena's
      setup page walks them through the rest.
@@ -77,7 +77,7 @@ in Adena with their master account. Use it when:
   sign.
 
 This only works if the user turned on **Allow master account requests** in
-Adena (*Settings → Security & Privacy → AI Agent Connection*). `get_status`
+Adena (*Settings → AI Agent Connection*). `get_status`
 reports it as `master_requests_allowed`. When it is off, the request fails
 with `master_requests_disabled`; use a session, or ask the user to turn the
 setting on.

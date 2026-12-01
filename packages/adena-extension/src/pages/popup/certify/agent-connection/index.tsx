@@ -1,3 +1,4 @@
+import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
 import { isSessionMasterAccount } from '@common/utils/account-session';
 import {
   AgentConnectionStatusView,
@@ -12,6 +13,7 @@ import { BottomFixedButton } from '@components/molecules';
 import { useAgentConnectionSettings } from '@hooks/certify/use-agent-connection-settings';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import useLink from '@hooks/use-link';
 import { useMasterSessions } from '@hooks/wallet/use-master-sessions';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
@@ -26,6 +28,7 @@ const toneColorOf = (tone: AgentConnectionStatusView['tone'], theme: DefaultThem
 export const AgentConnection = (): JSX.Element => {
   const theme = useTheme();
   const { goBack, navigate } = useAppNavigate();
+  const { openLink } = useLink();
   const { currentAccount, currentAddress } = useCurrentAccount();
   // Sessions are revoked on chain only; switching agents off just pauses them.
   const masterAddress
@@ -38,7 +41,8 @@ export const AgentConnection = (): JSX.Element => {
     [sessions],
   );
   const settings = useAgentConnectionSettings();
-  const { enabled, permitted, status, policy, maxSpendGnot, maxSpendError, errorMessage } = settings;
+  const { enabled, permitted, status, checking, policy, maxSpendGnot, maxSpendError, errorMessage }
+    = settings;
   const { enable, disable } = settings;
 
   // Granting the permission can restart Adena, which closes this popup; the
@@ -59,14 +63,17 @@ export const AgentConnection = (): JSX.Element => {
   );
 
   const setupStep = agentSetupStepOf({ hasWallet: true, enabled, permitted, status });
-  const statusView = connectionStatusViewOf(enabled, setupStep, status);
+  const statusView = connectionStatusViewOf(enabled, setupStep, status, checking);
   const statusColor = toneColorOf(statusView.tone, theme);
 
   return (
     <Wrapper>
       <Text type='header4'>AI Agent Connection</Text>
       <Text type='body2Reg' color={theme.neutral._3} margin='8px 0px 0px 0px'>
-        Let AI agents on this computer use Adena. You approve every session they ask for.
+        Agents act through Gno session accounts, within limits you set — never with your keys.{' '}
+        <DocsLink type='button' onClick={(): void => openLink(ADENA_DOCS_PAGE)}>
+          Learn more in the Adena Docs
+        </DocsLink>
       </Text>
 
       <Card>
@@ -81,7 +88,7 @@ export const AgentConnection = (): JSX.Element => {
           </Text>
         </StatusRow>
         {statusView.detail && <Hint>{statusView.detail}</Hint>}
-        {enabled && setupStep !== 'ready' && (
+        {enabled && !checking && setupStep !== 'ready' && (
           <PrimaryButton
             type='button'
             onClick={(): void => {
@@ -99,7 +106,7 @@ export const AgentConnection = (): JSX.Element => {
           <Card>
             <Setting
               title='Master account requests'
-              hint='Agents can ask you to sign with your account directly, including deployments.'
+              hint='Agents can ask you to sign with your master account — any transaction, including package deployments.'
               control={(
                 <Toggle
                   activated={policy.masterRequestsAllowed}
@@ -110,7 +117,7 @@ export const AgentConnection = (): JSX.Element => {
             <Divider />
             <Setting
               title='Script (vm/run) sessions'
-              hint='Agent code runs as you and can call any realm, beyond the spend limit.'
+              hint='Agents can run scripts with your account’s full authority. Scripts can call any realm — only the spend limit applies.'
               control={
                 <Toggle activated={policy.vmRunAllowed} onToggle={settings.setVmRunAllowed} />
               }
@@ -135,8 +142,7 @@ export const AgentConnection = (): JSX.Element => {
             </InputRow>
             {maxSpendError && <Hint color={theme.red._5}>{maxSpendError}</Hint>}
             <Hint>
-              Over the session&apos;s whole lifetime, gas included. Tokens and NFTs held by realms are
-              not counted.
+              $GNOT over the session’s whole lifetime, gas included. Tokens and NFTs are not counted.
             </Hint>
           </Card>
         </>
@@ -227,6 +233,14 @@ const StatusDot = styled.span`
   width: 8px;
   height: 8px;
   border-radius: 4px;
+`;
+
+const DocsLink = styled.button`
+  ${fonts.body2Reg};
+  padding: 0;
+  color: ${getTheme('primary', '_6')};
+  text-decoration: underline;
+  cursor: pointer;
 `;
 
 const Hint = styled.p<{ color?: string }>`

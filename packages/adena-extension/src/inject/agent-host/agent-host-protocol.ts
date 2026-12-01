@@ -363,7 +363,7 @@ const parseAllowPathEntry = (entry: string, vmRunAllowed: boolean): string => {
     if (!vmRunAllowed) {
       throw policyViolation(
         'vm/run sessions can run any code as the user, including calls to every realm, and are '
-        + 'turned off in Adena (Settings > Security & Privacy > AI Agent Connection > Allow script '
+        + 'turned off in Adena (Settings > AI Agent Connection > Allow script '
         + '(vm/run) sessions). Use vm/exec:<realm path> entries, or ask the user to turn it on',
       );
     }

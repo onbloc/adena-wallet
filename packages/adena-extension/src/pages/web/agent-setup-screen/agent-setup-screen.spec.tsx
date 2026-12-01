@@ -36,6 +36,7 @@ const makeSettings = (
   switchOn: true,
   permitted: true,
   status,
+  checking: false,
   policy: { ...DEFAULT_AGENT_POLICY },
   maxSpendGnot: '10',
   maxSpendChanged: false,
@@ -115,6 +116,7 @@ describe('AgentSetupScreen', () => {
     renderScreen();
 
     expect(await screen.findByText('npx -y @adena-wallet/mcp@latest install-host')).toBeTruthy();
+    expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: AGENT_HOST_RECONNECT_MESSAGE,
     });
@@ -136,6 +138,20 @@ describe('AgentSetupScreen', () => {
     expect(await screen.findByText(/This is a development build/)).toBeTruthy();
     expect(screen.getByText(/make build-all/)).toBeTruthy();
     expect(screen.queryByText(/It installs the host for you/)).toBeNull();
+    expect(screen.getByText(/claude mcp add adena/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }));
+    expect(screen.getByText(/codex mcp add adena/)).toBeTruthy();
+  });
+
+  it('shows how to add Adena to the agent the user picks once ready', async () => {
+    settings = makeSettings({ connected: true, updatedAt: 0 });
+    renderScreen();
+
+    expect(await screen.findByText('npx -y @adena-wallet/mcp@latest setup --clients claude')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }));
+    expect(screen.getByText('npx -y @adena-wallet/mcp@latest setup --clients codex')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Gemini CLI/ }));
+    expect(screen.getByText('npx -y @adena-wallet/mcp@latest setup --clients gemini')).toBeTruthy();
   });
 
   it('points to the popup settings instead of editing them once ready', () => {
@@ -143,7 +159,7 @@ describe('AgentSetupScreen', () => {
     renderScreen();
 
     expect(screen.getByText('You\'re all set')).toBeTruthy();
-    expect(screen.getByText(/Settings → Security & Privacy → AI Agent Connection/)).toBeTruthy();
+    expect(screen.getByText(/Settings → AI Agent Connection/)).toBeTruthy();
     expect(screen.queryByPlaceholderText('Password')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });

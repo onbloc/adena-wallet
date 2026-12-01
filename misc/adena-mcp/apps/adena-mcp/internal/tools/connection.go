@@ -25,8 +25,8 @@ func requireLiveConnection(ctx context.Context, d *Deps) error {
 			return &server.ToolError{
 				Code: "adena_unreachable",
 				Message: "sessions sign only while Adena runs with the agent connection on, so it can stop " +
-					"them: ask the user to open the browser with Adena and go to Settings > Security & " +
-					"Privacy > AI Agent Connection, turning it on if it is off or choosing Continue setup if " +
+					"them: ask the user to open the browser with Adena and go to Settings > AI Agent " +
+					"Connection, turning it on if it is off or choosing Continue setup if " +
 					"it is already on. Turning it off does not revoke sessions on chain",
 			}
 		}

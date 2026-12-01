@@ -97,7 +97,7 @@ export enum RoutePath {
   RemoveAccount = '/settings/security-privacy/remove-account',
   ResetWallet = '/settings/security-privacy/reset-wallet',
   SettingAutoLockTimer = '/settings/security-privacy/auto-lock-timer',
-  SettingAgentConnection = '/settings/security-privacy/agent-connection',
+  SettingAgentConnection = '/settings/agent-connection',
 
   // web
   WebNotFound = '/web/not-found',

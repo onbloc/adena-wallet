@@ -19,8 +19,39 @@ import { dropConnectionGrants } from './agent-host-settings';
 const SETUP_RESUME_WINDOW_MS = 60_000;
 // A missing or refused host disconnects at once; report connected only after.
 const CONNECTED_STATUS_DELAY_MS = 1_000;
+// After the host goes away while agents are on, try again on this schedule.
+// A host that left because an earlier one still held the socket, or one the
+// user installed later, then connects without anyone reopening the setup page.
+export const RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000, 30_000, 60_000];
 
 let port: chrome.runtime.Port | null = null;
+// Set once the port has stayed open past CONNECTED_STATUS_DELAY_MS.
+let portReady = false;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectAttempt = 0;
+
+export const reconnectDelayOf = (attempt: number): number =>
+  RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
+
+const cancelReconnect = (): void => {
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  reconnectAttempt = 0;
+};
+
+const scheduleReconnect = (inMemoryProvider: MemoryProvider): void => {
+  if (reconnectTimer !== null) {
+    return;
+  }
+  const delay = reconnectDelayOf(reconnectAttempt);
+  reconnectAttempt += 1;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    syncAgentHostConnection(inMemoryProvider);
+  }, delay);
+};
 
 // A host that found another browser serving agents says so once, then exits.
 export const hostBusyStatusOf = (
@@ -41,17 +72,24 @@ const writeStatus = async (status: Omit<AgentHostStatus, 'updatedAt'>): Promise<
 };
 
 const disconnect = (): void => {
+  cancelReconnect();
   if (!port) {
     return;
   }
   const current = port;
   port = null;
+  portReady = false;
   cancelAllAgentApprovals();
   current.disconnect();
 };
 
 const connect = (inMemoryProvider: MemoryProvider): void => {
   if (port) {
+    // A page asking again gets a fresh status; an older failure may still be
+    // stored, e.g. from a host that exited while this one took over.
+    if (portReady) {
+      writeStatus({ connected: true });
+    }
     return;
   }
 
@@ -94,16 +132,21 @@ const connect = (inMemoryProvider: MemoryProvider): void => {
     // Reading lastError marks it handled; it explains why the host went away
     // (for example, the host manifest is not installed).
     const reason = chrome.runtime.lastError?.message;
-    if (port === connected) {
-      port = null;
-      cancelAllAgentApprovals();
+    if (port !== connected) {
+      return;
     }
+    port = null;
+    portReady = false;
+    cancelAllAgentApprovals();
     // The exit that follows host_busy must not hide why the host left.
     writeStatus(busy ?? { connected: false, error: reason });
+    scheduleReconnect(inMemoryProvider);
   });
 
   setTimeout(() => {
     if (port === connected && !busy) {
+      portReady = true;
+      reconnectAttempt = 0;
       writeStatus({ connected: true });
     }
   }, CONNECTED_STATUS_DELAY_MS);
@@ -116,6 +159,11 @@ export const syncAgentHostConnection = async (inMemoryProvider: MemoryProvider):
   ]);
 
   if (enabled && permitted) {
+    if (reconnectTimer !== null) {
+      // Asked directly: connect now instead of waiting for the timer.
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
     connect(inMemoryProvider);
     return;
   }

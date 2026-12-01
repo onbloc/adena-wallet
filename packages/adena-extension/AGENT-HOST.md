@@ -37,7 +37,7 @@ the API.
 | `inject/agent-host/agent-popup.ts` | Popup size check and detection of open Adena popups |
 | `inject/message/sender-identity.ts` | Web page requests take their identity from the browser, never `agent:` |
 | `inject/message/methods/common.ts` | Popups accept answers only from Adena's own pages (and agent popups only from their window) |
-| `pages/popup/certify/agent-connection` | Settings > Security & Privacy > AI Agent Connection |
+| `pages/popup/certify/agent-connection` | Settings > AI Agent Connection |
 | `pages/web/agent-setup-screen` | The setup page (`agent-setup.html`): permission, restart, host |
 | `hooks/certify/use-agent-connection-settings.ts` | Switch, permission, status and policy state shared by both screens |
 | `common/utils/agent-connection.ts` | Setup steps, opening the setup page, restart and host retry requests |
@@ -49,7 +49,7 @@ feature adds no permission prompt on update.
 
 ## Turning it on
 
-**Settings → Security & Privacy → AI Agent Connection:**
+**Settings → AI Agent Connection:**
 
 | Control | Default | Effect |
 |---|---|---|
