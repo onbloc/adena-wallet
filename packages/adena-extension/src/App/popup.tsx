@@ -1,7 +1,9 @@
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
+import { isSidePanelSurface } from '@common/utils/side-panel';
 import { Spinner } from '@components/atoms';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
+import { useSidePanelSync } from '@hooks/use-side-panel-sync';
 import { useWallet } from '@hooks/use-wallet';
 import { PopupRouter } from '@router/popup/index';
 import { GlobalPopupStyle } from '@styles/global-style';
@@ -27,6 +29,7 @@ const StyledBootLoading = styled.div`
 const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
+  useSidePanelSync(isSidePanelSurface());
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
   const { openRegister } = useLink();
 
@@ -60,7 +63,7 @@ const App = (): ReactElement => {
 
   return (
     <AppProvider>
-      <GlobalPopupStyle $pinPanelSize={pinPanelSize} />
+      <GlobalPopupStyle $pinPanelSize={pinPanelSize} $sidePanel={isSidePanelSurface()} />
       <HashRouter>
         <RunApp />
       </HashRouter>

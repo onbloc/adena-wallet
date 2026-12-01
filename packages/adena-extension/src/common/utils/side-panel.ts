@@ -1,0 +1,100 @@
+export const SIDE_PANEL_PAGE = 'sidepanel.html';
+export const TOOLBAR_POPUP_PAGE = 'popup.html';
+export const SIDE_PANEL_MODE_STORAGE_KEY = 'ADENA_SIDE_PANEL_MODE';
+
+interface SidebarAction {
+  open: () => Promise<void>;
+  toggle?: () => Promise<void>;
+}
+
+// Firefox's sidebar API; not part of the chrome typings.
+const getSidebarAction = (): SidebarAction | undefined => {
+  const scope = globalThis as unknown as {
+    browser?: { sidebarAction?: SidebarAction };
+    chrome?: { sidebarAction?: SidebarAction };
+  };
+  return scope.browser?.sidebarAction ?? scope.chrome?.sidebarAction;
+};
+
+const getChromeSidePanel = (): typeof chrome.sidePanel | undefined => {
+  try {
+    return typeof chrome !== 'undefined' ? chrome.sidePanel : undefined;
+  }
+  catch {
+    return undefined;
+  }
+};
+
+/** Whether this document is the wallet rendered in the browser side panel. */
+export const isSidePanelSurface = (): boolean =>
+  typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_PAGE}`);
+
+export const isSidePanelSupported = (): boolean =>
+  typeof getChromeSidePanel()?.open === 'function' || typeof getSidebarAction()?.open === 'function';
+
+export const getSidePanelMode = async (): Promise<boolean> => {
+  const values = await chrome.storage.local.get(SIDE_PANEL_MODE_STORAGE_KEY);
+  return values[SIDE_PANEL_MODE_STORAGE_KEY] === true;
+};
+
+/**
+ * Points the toolbar icon at the side panel or back at the popup. Action state
+ * set at runtime does not survive a browser restart, so the background calls
+ * this again whenever it starts.
+ */
+export const applySidePanelMode = async (enabled: boolean): Promise<void> => {
+  const useSidePanel = enabled && isSidePanelSupported();
+
+  await chrome.action.setPopup({ popup: useSidePanel ? '' : TOOLBAR_POPUP_PAGE });
+  await getChromeSidePanel()
+    ?.setPanelBehavior?.({ openPanelOnActionClick: useSidePanel })
+    .catch(() => undefined);
+};
+
+export const setSidePanelMode = async (enabled: boolean): Promise<void> => {
+  await chrome.storage.local.set({ [SIDE_PANEL_MODE_STORAGE_KEY]: enabled });
+  await applySidePanelMode(enabled);
+};
+
+export const restoreSidePanelMode = async (): Promise<void> => {
+  const enabled = await getSidePanelMode().catch(() => false);
+  await applySidePanelMode(enabled);
+};
+
+/**
+ * Opens the side panel. Both browsers only allow this during a user gesture,
+ * so call it synchronously from the click handler, before any `await`.
+ */
+export const openSidePanel = (windowId: number | undefined): Promise<void> => {
+  const sidebarAction = getSidebarAction();
+  if (sidebarAction?.open) {
+    return sidebarAction.open();
+  }
+
+  const sidePanel = getChromeSidePanel();
+  if (sidePanel?.open && windowId !== undefined) {
+    return sidePanel.open({ windowId });
+  }
+
+  return Promise.reject(new Error('Side panel is not available'));
+};
+
+/** Fallback for a toolbar click that reaches `action.onClicked` while in side panel mode. */
+export const toggleSidePanelFromAction = (tab: chrome.tabs.Tab): Promise<void> => {
+  const sidebarAction = getSidebarAction();
+  if (sidebarAction?.toggle) {
+    return sidebarAction.toggle();
+  }
+  return openSidePanel(tab.windowId);
+};
+
+/**
+ * Closes a toolbar popup or popup window after it handed the user off to a
+ * tab. The side panel is meant to stay open alongside the page, so it is kept.
+ */
+export const closeUnlessSidePanel = (): void => {
+  if (isSidePanelSurface()) {
+    return;
+  }
+  window.close();
+};
