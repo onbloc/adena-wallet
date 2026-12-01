@@ -1,3 +1,22 @@
+import { GNO_MAINNET_CHAIN } from '../../../harness/mcp';
+import { DEFAULT_ONBLOC_ACCOUNT, DEFAULT_ONBLOC_MCP_URL, resolveOnblocSettings } from './onblocSettings';
+
+/** A custom network must be paired with a host-supplied endpoint. */
+export function resolveOnblocEnv(env: Readonly<Record<string, string | undefined>>) {
+  const chainId = env.ONBLOC_CHAIN_ID ?? GNO_MAINNET_CHAIN;
+  if (chainId !== GNO_MAINNET_CHAIN && !env.ONBLOC_MCP_URL?.trim()) {
+    throw new Error('A non-mainnet ONBLOC_CHAIN_ID requires ONBLOC_MCP_URL.');
+  }
+  const settings = resolveOnblocSettings(
+    env.ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL,
+    env.ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT,
+    chainId
+  );
+  const error = settings.chainIdError ?? settings.endpointError ?? settings.accountError;
+  if (error) throw new Error(`Invalid Onbloc configuration: ${error}`);
+  return { endpoint: settings.endpoint, account: settings.account, chainId: settings.chainId };
+}
+
 export type ParsedArgs = { values: Map<string, string>; flags: Set<string> };
 
 /** Parses `--key value` options and bare `--flag`s; rejects anything else. */
@@ -38,8 +57,8 @@ export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPr
     throw new Error('--allow-realm-calls requires --allow-transaction-preparation.');
   }
   const remote = parsed.flags.has('remote');
-  if (remote && (parsed.values.has('url') || parsed.values.has('model'))) {
-    throw new Error('--url and --model apply to the local server, not --remote.');
+  if (remote && parsed.values.has('url')) {
+    throw new Error('--url applies to the local server, not --remote.');
   }
   return { ...parsed, allowTransactionPreparation, allowRealmCalls, remote };
 }

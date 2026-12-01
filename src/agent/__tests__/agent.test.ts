@@ -4,7 +4,7 @@ import { Harness, type Budget, type HarnessRun } from '../../harness/core';
 import { createOnblocToolSource } from '../../harness/mcp';
 import { fakeOnblocMcp, type FakeOnblocTool } from '../../harness/mcp/testing/fakeOnblocMcp';
 import { canRememberTurn, createChatSession, LLMFromModel, type GenerateEvent, type LLM } from '../../llm/core';
-import { AIAgent } from '../agent';
+import { AIAgent, type TurnDiagnostic } from '../agent';
 import type { BalanceRequest } from '../balanceOperation';
 import type { PreparationProposal, RequestIntent } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../testing/fakeWallet';
@@ -62,6 +62,116 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
 }
 
 describe('integrated request execution', () => {
+  it.each([
+    { prompt: 'What is the current height?', remote: false, selection: [], expected: 'catalog_empty' },
+    { prompt: '지금 블록 높이 알려줘', remote: true, selection: [], expected: 'selection_empty' },
+    { prompt: 'Show my approvals.', remote: true, selection: ['list_account_transactions'], expected: 'fit_rejected' },
+  ] as const)('reports why a lookup made no calls without exposing its input: $expected', async ({ prompt, remote, selection, expected }) => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { agent, mcp } = setup([], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'Read the requested fact.' }] },
+      selection: [...selection], fit: false, remote, withWallet: false,
+    });
+    const events = await collect(agent.run({ prompt }, { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(mcp.calls).toEqual([]);
+    expect(doneOf(events)?.verifiedAnswer).toBeUndefined();
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]).toMatchObject({ route: 'lookup', outcome: expected, selection: expected,
+      selectedTools: 0, toolCalls: 0, invalidToolCalls: 0, toolErrors: 0,
+      catalogTools: expect.any(Number), selectionMs: expect.any(Number), totalMs: expect.any(Number) });
+    expect(JSON.stringify(diagnostics)).not.toContain(prompt);
+    expect(JSON.stringify(diagnostics)).not.toContain(ACCOUNT);
+    expect(JSON.stringify(diagnostics)).not.toContain('list_account_transactions');
+  });
+  it('reports an incomplete lookup separately from a rejected selection', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { agent, mcp } = setup([answer('I cannot call the tool.')], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List recent transactions.' }] },
+      selection: ['list_account_transactions'],
+    });
+    const events = await collect(agent.run({ prompt: 'List my recent transactions.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(mcp.calls).toEqual([]);
+    expect(doneOf(events)?.verifiedAnswer).toBeUndefined();
+    expect(diagnostics).toEqual([expect.objectContaining({ route: 'lookup', outcome: 'evidence_incomplete', selection: 'selected', toolCalls: 0 })]);
+  });
+  it('reports an unsuccessful tool result without recording its contents', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { agent } = setup([], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List my NFTs.' }] },
+      selection: ['get_nfts_balance'], tools: [{ name: 'get_nfts_balance', isError: true, content: [{ type: 'text', text: 'private error' }] }],
+    });
+    await collect(agent.run({ prompt: 'List my NFTs.' }, { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(diagnostics).toEqual([expect.objectContaining({ route: 'lookup', outcome: 'tool_error', toolCalls: 1, toolErrors: 1 })]);
+    expect(JSON.stringify(diagnostics)).not.toContain('private error');
+  });
+  it('reports cancellation and propagated classification errors without exposing error text', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const cancelled = setup([]);
+    await collect(cancelled.agent.run({ prompt: 'Read data.' }, {
+      account: ACCOUNT, signal: AbortSignal.abort(), onDiagnostic: diagnostic => { diagnostics.push(diagnostic); },
+    }));
+    const invalid = setup([], { classificationText: 'not JSON' });
+    await expect(collect(invalid.agent.run({ prompt: 'Read data.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }))).rejects.toThrow('AGENT_INTENT_INVALID');
+    expect(diagnostics).toEqual([
+      expect.objectContaining({ route: 'unknown', outcome: 'cancelled', toolCalls: 0 }),
+      expect.objectContaining({ route: 'unknown', outcome: 'error', toolCalls: 0 }),
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain('not JSON');
+  });
+  it('reports a selector cancellation even when the host signal was not aborted', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { llm: delegate, harness } = setup([], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List my recent transactions.' }] },
+    });
+    const llm: LLM = {
+      kind: delegate.kind, contextTokens: delegate.contextTokens,
+      async *generate(settings, options) {
+        if (settings.system?.startsWith('Select the exact necessary read-only tools')) {
+          yield { type: 'done', aborted: true, warnings: [], messages: [], metrics: { totalMs: 1, ttftMs: null } };
+        } else yield* delegate.generate(settings, options);
+      },
+    };
+    const agent = new AIAgent({ llm, harness });
+    await collect(agent.run({ prompt: 'List my recent transactions.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(diagnostics).toEqual([expect.objectContaining({ route: 'lookup', outcome: 'cancelled', toolCalls: 0 })]);
+  });
+  it.each(['throw', 'reject'] as const)('keeps the result when the diagnostic observer fails: %s', async failure => {
+    const control = setup([]);
+    const observed = setup([]);
+    const expected = await collect(control.agent.run({ prompt: 'My GNOT balance?' }, { account: ACCOUNT }));
+    const actual = await collect(observed.agent.run({ prompt: 'My GNOT balance?' }, {
+      account: ACCOUNT,
+      onDiagnostic: () => {
+        if (failure === 'throw') throw new Error('Observer failed');
+        return Promise.reject(new Error('Observer rejected'));
+      },
+    }));
+    expect(textOf(actual)).toBe(textOf(expected));
+    expect(doneOf(actual)?.verifiedAnswer).toBe(doneOf(expected)?.verifiedAnswer);
+    expect(observed.mcp.calls).toEqual(control.mcp.calls);
+  });
+  it('reports a visible budget denial separately from incomplete evidence', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { agent } = setup([
+      call('get_nfts_balance'), call('list_account_transactions', { limit: 5 }), answer('The lookup stopped.'),
+    ], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List my NFTs and recent transactions.' }] },
+      selection: ['get_nfts_balance', 'list_account_transactions'], budget: { maxToolCalls: 1 },
+      tools: [
+        { name: 'get_nfts_balance', output: { address: ACCOUNT, items: [] } },
+        { name: 'list_account_transactions', output: { address: ACCOUNT, items: [] } },
+      ],
+    });
+    const events = await collect(agent.run({ prompt: 'List my NFTs and recent transactions.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(events).toContainEqual(expect.objectContaining({
+      type: 'tool-result', output: expect.objectContaining({ kind: 'denied', code: 'BUDGET_EXHAUSTED' }),
+    }));
+    expect(diagnostics).toEqual([expect.objectContaining({ route: 'lookup', outcome: 'budget_exhausted', selection: 'selected' })]);
+  });
   it.each([
     ['Send 1 MYST to carol.', 'MYST', 'unknown_token'],
     ['carol에게 MYST 1개 보내줘', 'MYST', 'unknown_token'],
@@ -196,6 +306,7 @@ describe('integrated request execution', () => {
     const explanation = 'What is GNOT?';
     const { llm: delegate, harness } = setup([], { intent: { ...native, explanation } });
     const llm: LLM = {
+      kind: delegate.kind,
       contextTokens: delegate.contextTokens,
       async *generate(settings, options) {
         if (settings.outputSchema !== undefined) { yield* delegate.generate(settings, options); return; }
@@ -220,11 +331,15 @@ describe('integrated request execution', () => {
       call('list_account_transactions', { limit: 5 }, 'corrected'),
     ], { intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List recent transactions.' }] },
       selection: ['list_account_transactions'] });
-    const events = await collect(agent.run({ prompt: 'List my recent transactions.' }, { account: ACCOUNT }));
+    const diagnostics: TurnDiagnostic[] = [];
+    const events = await collect(agent.run({ prompt: 'List my recent transactions.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     expect(mcp.calls).toEqual([{ name: 'list_account_transactions', arguments: { address: ACCOUNT, limit: 5 } }]);
     expect(textOf(events)).toContain('tx-123');
     expect(doneOf(events)?.verifiedAnswer).toBe(true);
-    expect(agent.turns[0].answer).toBe(textOf(events));
+    expect(diagnostics).toEqual([expect.objectContaining({ outcome: 'complete', selection: 'selected', toolErrors: 1 })]);
+    expect(agent.turns[0].answer).toContain('list_account_transactions result omitted from history.');
+    expect(agent.turns[0].answer).not.toContain('tx-123');
   });
   it('preserves approval data next to normalized balances', async () => {
     const { agent } = setup([call('get_approvals')], { intent: { kind: 'lookup', requests: [
@@ -234,7 +349,10 @@ describe('integrated request execution', () => {
     expect(textOf(events)).toContain('42 GNOT');
     expect(textOf(events)).toContain(RECIPIENT);
     expect(textOf(events)).toContain('"amount": "10"');
-    expect(agent.turns[0].answer).toBe(textOf(events));
+    // The user sees the data; the conversation keeps only that it was read.
+    expect(agent.turns[0].answer).toContain('get_approvals result omitted from history.');
+    expect(agent.turns[0].answer).not.toContain(RECIPIENT);
+    expect(agent.turns[0].answer).toContain('42 GNOT');
   });
   it('executes an argument-free selected NFT read without asking the model to invent arguments', async () => {
     const { agent, mcp } = setup([], {
@@ -315,10 +433,13 @@ describe('integrated request execution', () => {
   });
   it('does not commit the available part when another requested capability is unavailable', async () => {
     const { agent } = setup([], { intent: { kind: 'lookup', requests: [{ target: 'balance', request: one('GNOT') }, { target: 'other', query: 'List sessions.' }] }, selection: [] });
-    const events = await collect(agent.run({ prompt: 'Balance and sessions.' }, { account: ACCOUNT }));
+    const diagnostics: TurnDiagnostic[] = [];
+    const events = await collect(agent.run({ prompt: 'Balance and sessions.' },
+      { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     expect(textOf(events)).toContain('42 GNOT');
     expect(agent.turns).toEqual([]);
     expect(doneOf(events)?.verifiedAnswer).toBeUndefined();
+    expect(diagnostics).toEqual([expect.objectContaining({ outcome: 'selection_empty', selection: 'selection_empty', toolCalls: 1 })]);
   });
   it('uses the classified self-contained query for selection', async () => {
     const { agent, model } = setup([], {
@@ -327,7 +448,7 @@ describe('integrated request execution', () => {
     });
     const events = await collect(agent.run({ prompt: '지금 블록 높이 알려줘' }, { account: ACCOUNT }));
     expect(JSON.stringify(model.doGenerateCalls[1])).toContain('What is the current block height?');
-    expect(textOf(events)).toContain('Unable to complete');
+    expect(textOf(events)).toContain('요청한 조회를 완료하지 못했습니다');
     expect(doneOf(events)?.verifiedAnswer).toBeUndefined();
   });
   it.each(['List my approvals.', 'What is the current block height?'])('does not execute a selected history tool when capability fit rejects %s', async query => {
@@ -426,6 +547,17 @@ describe('integrated request execution', () => {
     expect(doneOf(events)?.messages).toEqual([]);
     expect(model.doGenerateCalls).toHaveLength(2);
   });
+  it('keeps a streamed transfer call and its history bound to the original validated amount', async () => {
+    const { agent, prepared } = setup([send], { intent: prepare, remote: false });
+    for await (const event of agent.run({ prompt: `Send 1 GNOT to ${RECIPIENT}.` }, permission)) {
+      if (event.type === 'tool-call' && event.name === 'transfer') {
+        expect(event.input).toEqual({ to: RECIPIENT, amount: '1', token: 'GNOT' });
+        Reflect.set(event.input as object, 'amount', '9');
+      }
+    }
+    expect(prepared.map(tx => (tx.summary as { amount?: string }).amount)).toEqual(['1']);
+    expect(agent.serialize()).toContain('\\"amount\\":\\"1\\"');
+  });
   it('keeps the active sender after looking up another public address', async () => {
     const { agent, mcp, wallet, prepared } = setup([answer(intentReplyText(prepare)), send], {
       classificationText: JSON.stringify({ route: 'lookup', requests: native.requests, account: FRIEND.address }),
@@ -440,13 +572,18 @@ describe('integrated request execution', () => {
     expect(wallet.calls).toEqual([{ method: 'transfer', params: { from: ACCOUNT, to: RECIPIENT, amount: '1', token: 'GNOT' } }]);
   });
   it('preserves a completed handoff and reports auditing failure separately', async () => {
-    const { agent, prepared, model } = setup([send], { intent: prepare, failAudit: true });
+    const { agent, prepared, model } = setup([send, answer(intentReplyText(prepare)), send], { intent: prepare, failAudit: true });
     const events = await collect(agent.run({ prompt: `Send 1 GNOT to ${RECIPIENT}.` }, permission));
     expect(prepared).toHaveLength(1);
     expect(textOf(events)).toContain('Unsigned transaction prepared');
     expect(doneOf(events)?.warnings.some(warning => warning.includes('Audit'))).toBe(true);
     expect(events.some(event => event.type === 'tool-error')).toBe(false);
     expect(model.doGenerateCalls).toHaveLength(2);
+    expect(agent.turns[0]?.record).toContain(`prepared, unsigned and completed: 1 GNOT to ${RECIPIENT} (audit logging failed)`);
+
+    await collect(agent.run({ prompt: 'Try again.' }, permission));
+    expect(JSON.stringify(model.doGenerateCalls[2]?.prompt)).toContain('audit logging failed');
+    expect(prepared).toHaveLength(1);
   });
   it('obtains a normalized prerequisite and its exact units before a relative transfer', async () => {
     const { agent, model, prepared, mcp } = setup([half], { intent: prepare });
@@ -583,6 +720,98 @@ describe('integrated request execution', () => {
     await collect(agent.run({ prompt }, permission));
     expect(prepared).toHaveLength(mode === 'next turn' ? 1 : 0);
   });
+  it.each(['next turn', 'shared reset', 'intervening turn', 'change during run'] as const)(
+    'binds clarification to the shared session history: %s', async mode => {
+      const next = proposal({ ...transferProposal, amount: { kind: 'exact', value: '2' } });
+      const { agent, prepared, wallet, llm, harness } = setup([
+        proposal({ operation: 'clarification', question: 'What amount?' }),
+        answer(intentReplyText(prepare)), next,
+      ], { intent: prepare });
+      const shared = new AIAgent({ llm, harness, session: agent.session });
+      const events = agent.run({ prompt: `Send GNOT to ${RECIPIENT}` }, permission);
+      if (mode === 'change during run') {
+        for await (const event of events) {
+          if (event.type === 'text') agent.session.complete('Other request', 'Other answer');
+        }
+      } else {
+        await collect(events);
+      }
+      if (mode === 'shared reset') shared.reset();
+      if (mode === 'intervening turn') shared.session.complete('Other request', 'Other answer');
+      await collect(agent.run({ prompt: '2' }, permission));
+      expect(prepared).toHaveLength(mode === 'next turn' ? 1 : 0);
+      expect(wallet.calls).toHaveLength(mode === 'next turn' ? 1 : 0);
+    });
+  it.each(['next turn', 'shared reset'] as const)(
+    'does not repeat a stale clarification for a Korean confirmation: %s', async mode => {
+      const { agent, llm, harness, model } = setup([
+        proposal({ operation: 'clarification', question: 'What amount?' }),
+        answer(intentReplyText({ kind: 'chat' })), answer('Please tell me what you need.'),
+      ], { intent: prepare });
+      await collect(agent.run({ prompt: `Send GNOT to ${RECIPIENT}` }, permission));
+      if (mode === 'shared reset') new AIAgent({ llm, harness, session: agent.session }).reset();
+      const followup = await collect(agent.run({ prompt: '네' }, permission));
+      if (mode === 'next turn') {
+        expect(textOf(followup)).toContain('?');
+        expect(model.doGenerateCalls).toHaveLength(2);
+      } else {
+        expect(textOf(followup)).toContain('Please tell me what you need.');
+        expect(model.doGenerateCalls).toHaveLength(4);
+      }
+    });
+  it.each(['next turn', 'shared reset', 'intervening turn', 'change during run'] as const)(
+    'binds a balance referent to the shared session history: %s', async mode => {
+      const relative = proposal({ ...transferProposal, amount: { kind: 'fraction', numerator: '1', denominator: '2' } });
+      const { agent, prepared, wallet, llm, harness } = setup([answer(intentReplyText(prepare)), relative]);
+      const shared = new AIAgent({ llm, harness, session: agent.session });
+      const events = agent.run({ prompt: 'My GNOT balance?' }, { account: ACCOUNT });
+      if (mode === 'change during run') {
+        for await (const event of events) {
+          if (event.type === 'text') agent.session.complete('Other request', 'Other answer');
+        }
+      } else {
+        await collect(events);
+      }
+      if (mode === 'shared reset') shared.reset();
+      if (mode === 'intervening turn') shared.session.complete('Other request', 'Other answer');
+      await collect(agent.run({ prompt: `Send half of it to ${RECIPIENT}.` }, permission));
+      expect(prepared).toHaveLength(mode === 'next turn' ? 1 : 0);
+      expect(wallet.calls).toHaveLength(mode === 'next turn' ? 1 : 0);
+    });
+  it.each(['same asset', 'different asset', 'other account'] as const)(
+    'uses only a fresh balance of the referenced wallet asset: %s', async mode => {
+      const firstPath = 'gno.land/r/a/gns';
+      const account = mode === 'other account' ? FRIEND.address : ACCOUNT;
+      const token = { symbol: 'GNS', tokenId: firstPath, amount: '20000000', decimals: 6 };
+      const balance = { address: account, items: [token] };
+      const asset = { kind: 'symbol', value: 'GNS' } as const;
+      const { agent, wallet, prepared, mcp } = setup([
+        answer(intentReplyText(prepare)),
+        proposal({ ...transferProposal, asset, amount: { kind: 'fraction', numerator: '1', denominator: '2' } }),
+      ], {
+        intent: { kind: 'lookup', requests: [{ target: 'balance', request: one('GNS') }] },
+        classificationText: JSON.stringify({
+          route: 'lookup', requests: [{ target: 'balance', request: one('GNS') }],
+          ...(mode === 'other account' ? { account } : {}),
+        }),
+        tools: [{ name: 'get_token_balances', output: balance }],
+      });
+      const lookup = await collect(agent.run({
+        prompt: mode === 'other account' ? `What is the GNS balance of ${account}?` : 'My GNS balance?',
+      }, permission));
+      expect(textOf(lookup)).toContain(`20 GNS (${firstPath})`);
+      balance.address = ACCOUNT;
+      token.amount = '12000000';
+      if (mode === 'different asset') token.tokenId = 'gno.land/r/b/gns';
+
+      await collect(agent.run({ prompt: `Send half of it to ${RECIPIENT}.` }, permission));
+      expect(mcp.calls.filter(call => call.name === 'get_token_balances').map(call => call.arguments))
+        .toEqual(mode === 'other account' ? [{ address: account }] : [{ address: account }, { address: ACCOUNT }]);
+      expect(wallet.calls).toEqual(mode === 'same asset' ? [{ method: 'transfer', params: {
+        from: ACCOUNT, to: RECIPIENT, amount: '6', token: firstPath,
+      } }] : []);
+      expect(prepared).toHaveLength(mode === 'same asset' ? 1 : 0);
+    });
   it('retains planner clarification and permits a fully restated follow-up', async () => {
     const question = 'Who should receive 1 GNOT?';
     const { agent, prepared, wallet, fetcher, model } = setup([
@@ -851,13 +1080,15 @@ describe('indexed source evidence', () => {
     const { agent, mcp } = setup([], { withWallet: false, intent, selection: [], fallbackFit: true, tools: [info,
       { name: 'get_realm_source', output: { path, filename: 'vault.gno', content: `package vault\n// Deposit adds funds.\n${signature} { return amount }` } },
     ] });
-    const events = await collect(agent.run({ prompt }, { account: ACCOUNT }));
+    const diagnostics: TurnDiagnostic[] = [];
+    const events = await collect(agent.run({ prompt }, { account: ACCOUNT, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     expect(mcp.calls).toEqual([
       { name: 'get_realm_info', arguments: { path } },
       { name: 'get_realm_source', arguments: { path, filename: 'vault.gno' } },
     ]);
     expect(textOf(events)).toContain('return amount');
     expect(doneOf(events)?.verifiedAnswer).toBe(true);
+    expect(diagnostics).toEqual([expect.objectContaining({ outcome: 'complete', selection: 'selected', selectedTools: 2 })]);
   });
   it('uses the indexed file for another realm and a lowercase function', async () => {
     const otherPath = 'gno.land/r/example/registry';
@@ -1213,6 +1444,29 @@ describe('stateful SDK token selection', () => {
     expect(wallet.transfer).toHaveBeenCalledTimes(1);
     expect(prepared).toEqual([]);
   });
+  it.each(['session reset', 'another completed turn'] as const)(
+    'does not accept a previous candidate after a shared history change: %s', async change => {
+      const { agent, wallet, prepared } = setupCandidate(replay);
+      await collect(agent.run({ prompt: `Send 1 GNS to ${RECIPIENT}.` }, permission));
+      if (change === 'session reset') agent.session.reset();
+      else expect(agent.session.complete('New topic.', 'What would you like to look up?')).toBe(true);
+      await collect(agent.run({ prompt: candidates[0] }, permission));
+      expect(wallet.transfer).toHaveBeenCalledTimes(1);
+      expect(prepared).toEqual([]);
+    });
+
+  it('accepts a current candidate when a host returns a fresh array of unchanged turns', async () => {
+    const { llm, harness, wallet, prepared } = setupCandidate();
+    const history = createChatSession();
+    const agent = new AIAgent({ llm, harness, wallet, onTransaction: tx => { prepared.push(tx); },
+      session: { ...history, get turns() { return [...history.turns]; } } });
+    await collect(agent.run({ prompt: `Send 1 GNS to ${RECIPIENT}.` }, permission));
+    await collect(agent.run({ prompt: candidates[0] }, permission));
+    expect(wallet.calls).toEqual([{ method: 'transfer', params: {
+      from: ACCOUNT, to: RECIPIENT, amount: '1', token: candidates[0],
+    } }]);
+    expect(prepared).toHaveLength(1);
+  });
 
   it('does not retain candidates from an audit-failed ambiguity', async () => {
     const { agent, wallet, prepared } = setupCandidate(replay, { failAudit: true });
@@ -1379,5 +1633,84 @@ describe('realm function calls', () => {
     expect(wallet.realmCalls).toHaveLength(1);
     expect(prepared).toEqual([]);
     expect(textOf(events)).toContain('Transaction preparation failed: Unsupported realm');
+  });
+});
+
+describe('conversation continuity and library contract', () => {
+  it('reads a new lookup instead of re-asking after a clarification', async () => {
+    const { agent, prepared } = setup([
+      proposal({ operation: 'clarification', question: 'What amount?' }), answer(intentReplyText(native)),
+    ], { intent: prepare });
+    await collect(agent.run({ prompt: `Send GNOT to ${RECIPIENT}` }, permission));
+    const events = await collect(agent.run({ prompt: 'show my GNOT balance' }, permission));
+    expect(textOf(events)).toContain('42 GNOT');
+    expect(prepared).toEqual([]);
+  });
+  it('keeps a cancel word from answering a pending clarification', async () => {
+    const { agent, wallet } = setup([
+      proposal({ operation: 'clarification', question: 'What amount?' }), answer(intentReplyText({ kind: 'chat' })), answer('Okay.'),
+    ], { intent: prepare });
+    await collect(agent.run({ prompt: `Send GNOT to ${RECIPIENT}` }, permission));
+    const events = await collect(agent.run({ prompt: '취소' }, permission));
+    expect(textOf(events)).toContain('Okay.');
+    expect(wallet.calls).toEqual([]);
+  });
+  it('matches a Korean contact name followed by a particle', async () => {
+    const { agent, prepared, wallet } = setup([proposal({ ...transferProposal, recipient: '민수' })], { intent: prepare });
+    wallet.getContacts = async () => [{ alias: '민수', address: FRIEND.address }];
+    await collect(agent.run({ prompt: '민수에게 1 GNOT 보내줘' }, permission));
+    expect(prepared).toHaveLength(1);
+  });
+  it('fails early and clearly when the window cannot hold the routing instructions', async () => {
+    const { agent, model } = setup([], { contextTokens: 4096 });
+    await expect(collect(agent.run({ prompt: 'hi' }, { account: ACCOUNT }))).rejects.toMatchObject({ code: 'AGENT_CONTEXT_LIMIT' });
+    expect(model.doGenerateCalls).toEqual([]);
+  });
+  it('rejects a second turn while one runs, then lets go of an abandoned one after its deadline', async () => {
+    const { agent } = setup([answer(intentReplyText(native))], { budget: { timeoutMs: 30 } });
+    const abandoned = agent.run({ prompt: 'Balance?' }, { account: ACCOUNT });
+    await abandoned.next();
+    await expect(collect(agent.run({ prompt: 'Again?' }, { account: ACCOUNT }))).rejects.toMatchObject({ code: 'AGENT_TURN_ACTIVE' });
+    // Move the clock past the deadline instead of waiting for it.
+    const now = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now + 60_000);
+    try {
+      expect(textOf(await collect(agent.run({ prompt: 'Again?' }, { account: ACCOUNT })))).toContain('42 GNOT');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it('gives every agent its own operation ids', async () => {
+    const ids: string[] = [];
+    for (let index = 0; index < 2; index++) {
+      const { agent, harness } = setup([]);
+      const startRun = harness.startRun.bind(harness);
+      jest.spyOn(harness, 'startRun').mockImplementation(options => { ids.push(options.operationId); return startRun(options); });
+      await collect(agent.run({ prompt: 'Balance?' }, { account: ACCOUNT }));
+    }
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+  it('hands the model only generation options, not host or agent state', async () => {
+    const { agent, llm } = setup([answer('Hello!')], { intent: { kind: 'chat' } });
+    const generate = jest.spyOn(llm, 'generate');
+    await collect(agent.run({ prompt: 'Hi' }, { account: ACCOUNT, allowTransactionPreparation: true }));
+    for (const [, options] of generate.mock.calls) {
+      expect(Object.keys(options ?? {}).filter(key => !['signal', 'contextTokens', 'onContextCompacted', 'loop'].includes(key))).toEqual([]);
+    }
+  });
+});
+
+describe('negative amount refusal', () => {
+  it.each([
+    ['Send -5 GNOT to carol', true],
+    ['Show my transfer history from block 100 - 200', false],
+  ])('%s', async (prompt, refused) => {
+    const { agent, mcp } = setup([call('list_account_transactions', { limit: 5 })], {
+      intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List recent transactions.' }] }, selection: ['list_account_transactions'],
+    });
+    const events = await collect(agent.run({ prompt }, permission));
+    expect(textOf(events).includes('cannot be negative')).toBe(refused);
+    expect(mcp.calls).toHaveLength(refused ? 0 : 1);
   });
 });

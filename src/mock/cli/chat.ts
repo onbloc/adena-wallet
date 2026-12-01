@@ -13,37 +13,35 @@ import { createInterface } from 'node:readline/promises';
 
 import { AIAgent, formatBalance, type AgentSettings, type PreparedTransaction } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
-import { createOnblocToolSource, gnoPublicAddress, type OnblocMcpConfig } from '../../harness/mcp';
+import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';
 import {
   DEFAULT_GENERATE_SETTINGS,
   GenerateEventType,
   LLMFromModel,
   type LLM,
 } from '../../llm/core';
-import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, REMOTE_MODEL } from '../../llm/remote';
+import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
 import { FIXTURE } from '../wallet/fixture';
 import type { MockWalletSdk } from '../wallet/mockWalletSdk';
 import { TOKEN_SYMBOLS, type Balances } from '../wallet/tokens';
 import { createOnblocMockWallet } from '../wallet/onblocWallet';
-import { boundedNumber, parseChatArgs } from './lib/cli';
+import { boundedNumber, parseChatArgs, resolveOnblocEnv } from './lib/cli';
 import { describeTransaction } from './lib/describeTransaction';
 import { connectModel, DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL, SERVER_CONTEXT_TOKENS } from './lib/server';
 
-// The dev Onbloc endpoint and a mainnet account with GNOT and GNS; ONBLOC_* env overrides them.
-const DEFAULT_ONBLOC_MCP_URL = 'https://dev-gnoscan-v2.api.onbloc.xyz/mcp';
-const DEFAULT_ONBLOC_ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
-
 const USAGE = `Usage: bun src/mock/cli/chat.ts [options]
   --prompt TEXT      ask once and exit instead of chatting
-  --remote           use the hosted OpenAI model (${REMOTE_MODEL}); needs OPENAI_API_KEY
+  --remote           use the hosted OpenAI model (${DEFAULT_REMOTE_MODEL}); needs OPENAI_API_KEY
   --onbloc           add Onbloc reads (default MCP URL and address; override with
-                     ONBLOC_MCP_URL / ONBLOC_ACCOUNT)
+                     ONBLOC_MCP_URL / ONBLOC_ACCOUNT).
+                     ONBLOC_CHAIN_ID selects the chain (default mainnet);
+                     a non-mainnet chain requires an explicit MCP URL.
   --allow-transaction-preparation
                      allow mock transfer/approve preparation with --onbloc; never signs or sends
   --allow-realm-calls
                      also allow unsigned realm function calls (needs --allow-transaction-preparation)
   --url URL          local server: OpenAI-compatible base URL (default ${DEFAULT_SERVER_URL})
-  --model NAME       local server: model name (default ${DEFAULT_MODEL_NAME})
+  --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model of openaiModels.json
   --temperature T    (default ${DEFAULT_GENERATE_SETTINGS.temperature})
   --max-tokens N     per model call (default ${DEFAULT_GENERATE_SETTINGS.maxOutputTokens})
   --context-tokens N conversation limit (default and max: ${SERVER_CONTEXT_TOKENS} local, ${DEFAULT_REMOTE_CONTEXT_TOKENS} remote)
@@ -61,7 +59,7 @@ type Options = {
   maxTokens: number;
   contextTokens: number;
   system?: string;
-  onbloc?: OnblocMcpConfig & { account: string };
+  onbloc?: OnblocMcpConfig & { account: string; chainId: string };
   allowTransactionPreparation: boolean;
   allowRealmCalls: boolean;
 };
@@ -72,12 +70,7 @@ function parseOptions(argv: string[]): Options {
   const remoteKey = remote ? process.env.OPENAI_API_KEY?.trim() : undefined;
   if (remote && !remoteKey) throw new Error('Set OPENAI_API_KEY for --remote.');
   let onbloc: Options['onbloc'];
-  if (flags.has('onbloc')) {
-    const endpoint = process.env.ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL;
-    const account = process.env.ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT;
-    if (!gnoPublicAddress.safeParse(account).success) throw new Error('Set ONBLOC_ACCOUNT to a valid public g1... address.');
-    onbloc = { endpoint, account: gnoPublicAddress.parse(account) };
-  }
+  if (flags.has('onbloc')) onbloc = resolveOnblocEnv(process.env);
   const contextLimit = remote ? DEFAULT_REMOTE_CONTEXT_TOKENS : SERVER_CONTEXT_TOKENS;
 
   return {
@@ -117,8 +110,8 @@ type Session = { agent: AIAgent; sdk?: MockWalletSdk };
 async function main() {
   const options = parseOptions(process.argv.slice(2));
   const llm: LLM = options.remoteKey
-    ? createLLMRemote({ apiKey: options.remoteKey })
-    : new LLMFromModel(await connectModel(options.url, options.model), { contextTokens: SERVER_CONTEXT_TOKENS });
+    ? createLLMRemote({ apiKey: options.remoteKey, model: options.model === DEFAULT_MODEL_NAME ? undefined : options.model })
+    : new LLMFromModel(await connectModel(options.url, options.model), { kind: 'local', contextTokens: SERVER_CONTEXT_TOKENS });
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
@@ -178,8 +171,8 @@ async function main() {
       budget: { ...DEFAULT_BUDGET, maxTokens: 2 * llm.contextTokens, timeoutMs: 5 * 60_000 },
     });
     const agent = sdk
-      ? new AIAgent({ llm, harness, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS })
-      : new AIAgent({ llm, harness });
+      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS })
+      : new AIAgent({ llm, harness, chainId: options.onbloc.chainId });
     return { agent, sdk };
   };
   let session = await newSession();
@@ -254,7 +247,7 @@ async function main() {
     : options.allowRealmCalls ? 'Onbloc reads + mock transaction preparation + realm function calls (never signs or sends)'
       : options.allowTransactionPreparation ? 'Onbloc reads + mock transaction preparation (never signs or sends; --allow-realm-calls adds realm calls)'
         : 'Onbloc reads only (--allow-transaction-preparation enables mock transaction preparation)';
-  console.error(`model: ${options.remoteKey ? `openai:${REMOTE_MODEL}` : `${options.model} @ ${options.url}`} - ${mode}`);
+  console.error(`model: ${options.remoteKey ? `openai:${options.model === DEFAULT_MODEL_NAME ? DEFAULT_REMOTE_MODEL : options.model}` : `${options.model} @ ${options.url}`} - ${mode}`);
 
   if (options.prompt !== undefined) {
     await ask1(options.prompt);

@@ -35,9 +35,9 @@ metadata are shipped. Consumers do not install React, React Native, llama, or an
 | --- | --- |
 | `adena-ai-llm-poc` | `AIAgent`, wallet contracts, generation settings/events |
 | `adena-ai-llm-poc/llm` | `LLM`, `LLMFromModel`, generation utilities |
-| `adena-ai-llm-poc/llm/remote` | `createLLMRemote`, hosted OpenAI options |
+| `adena-ai-llm-poc/llm/remote` | `createLLMRemote`, hosted OpenAI options, the model catalog |
 | `adena-ai-llm-poc/harness` | `Harness`, budgets and tool-source contracts |
-| `adena-ai-llm-poc/harness/onbloc` | Onbloc mainnet reader/tool source |
+| `adena-ai-llm-poc/harness/onbloc` | Chain-bound Onbloc reader/tool source |
 
 ```ts
 import { AIAgent } from 'adena-ai-llm-poc';
@@ -45,11 +45,11 @@ import { createLLMRemote } from 'adena-ai-llm-poc/llm/remote';
 import { Harness } from 'adena-ai-llm-poc/harness';
 import { createOnblocToolSource } from 'adena-ai-llm-poc/harness/onbloc';
 
-// The key, context limit, wallet adapter and preparation permission come from the host.
+// The endpoint-chain pair, key, context limit and wallet come from trusted host configuration.
 const llm = createLLMRemote({ apiKey, contextTokens });
-const harness = new Harness({ toolSources: [createOnblocToolSource({ endpoint })] });
+const harness = new Harness({ toolSources: [createOnblocToolSource({ endpoint, chainId })] });
 const agent = new AIAgent({
-  llm, harness, wallet, onTransaction,
+  llm, harness, chainId, wallet, onTransaction,
   budget: { maxSteps: 5, timeoutMs: 60_000 },
 });
 for await (const event of agent.run({ prompt }, { account, signal, allowTransactionPreparation })) {
@@ -64,6 +64,44 @@ API keys, provider/browser CORS, approved endpoints, and account/network selecti
 host's responsibility. Keep application-owned provider secrets on a backend, not in a
 distributed extension.
 
+Every `LLM` reports `kind`: `local` runs on this machine, `remote` sends prompts, including wallet
+data, to a server. `LLMFromModel` defaults to `remote`; pass `{ kind: 'local' }` for a model known
+to run locally. An agent keeps its `llm` for life: to switch, build a new `AIAgent` with
+`session: agent.session`. Pending clarifications are not carried over.
+
+### Hosted models
+
+`createLLMRemote({ apiKey, model })` runs any model of `src/llm/remote/openaiModels.json`; `model`
+defaults to `gpt-6-luna` (`DEFAULT_REMOTE_MODEL`). A model ID, alias (`gpt-5.6`) or dated snapshot
+(`gpt-5.4-2026-03-05`) is accepted. `OPENAI_MODELS` lists the catalog, e.g. for a model picker.
+
+```ts
+const llm = createLLMRemote({ apiKey, model: 'gpt-6.1-terra' });
+```
+
+The catalog holds the text models: names, status (`deprecated` models carry their shutdown date),
+access (`restricted` ones need an approved organization), context window, output limit,
+reasoning efforts and features. `unsupported` lists the models that cannot run the agent and why,
+and `excluded` the rest of OpenAI's catalog (image, audio, embedding, moderation, shut down). The agent
+streams, constrains classification with a JSON schema and calls tools, so a model needs all three:
+`gpt-5.5-pro`, `o3-pro` (no streaming), `gpt-5.4-pro` and `gpt-5.2-pro` (no structured outputs) are
+refused with that reason, as is any ID the catalog does not list. A new OpenAI model works after
+it is added to the file; the sources and retrieval date are in its header.
+
+Each model is called with what it accepts. The API answers 400 to an unsupported reasoning effort
+or sampling parameter, so the call is fitted to the catalog entry:
+
+- `reasoning: 'none'` becomes the lowest effort of a model that cannot turn reasoning off
+  (`gpt-6.2-*`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-5`, ...). Unset or `provider-default` sends no effort.
+- Temperature and top-p are sent only while the model does not reason (effort `none`, or no
+  reasoning model at all). `gpt-4o`, `gpt-4.1` and `chat-latest` take no effort.
+- `maxOutputTokens` above the model's output limit throws `RangeError` before any request.
+- `contextTokens` defaults to the model window capped at 128,000 and may be raised to the window
+  (`RangeError` above it).
+
+Efforts for `gpt-6-cyber` and `gpt-5.6-cyber` are not published; the file lists the subset
+every documented reasoning family accepts.
+
 ## Structure
 
 Three libraries, each with one main class, and the test-only code on top of them:
@@ -74,8 +112,8 @@ src/llm/                      The language model
   core/                         portable: LLM (interface), LLMFromModel (any AI SDK model), generate
                                 (events, TTFT, tok/s, warnings), ToolLoop (the hook an agent drives
                                 the tool loop with), index.ts
-  remote/                       createLLMRemote({ apiKey }): the hosted OpenAI model (Responses API), fixed to
-                                `gpt-6-luna`
+  remote/                       createLLMRemote({ apiKey, model }): hosted OpenAI models (Responses API), any model of
+                                openaiModels.json (default `gpt-6-luna`), fitted to its efforts and limits
 src/harness/                  Bounds and polices a tool-using run
   core/                         Harness: step/token/time budget, scopes, decisions. No model, no AI SDK
   mcp/                          tool sources backed by MCP servers (Onbloc), and a fake one for tests
@@ -107,7 +145,12 @@ Modules are imported through their `index.ts`.
 a question in the middle of a chat can read the wallet or prepare a transaction. `turns` exposes
 the retained turns, `serialize()` saves a snapshot, `reset()` aborts the active turn and clears
 the history, and `new AIAgent({ ..., session: createChatSession(saved) })` continues a saved
-conversation. Concurrent turns on one agent are rejected.
+conversation. Concurrent turns on one agent are rejected with `AGENT_TURN_ACTIVE`; a turn whose
+generator was abandoned instead of drained frees the agent once its deadline has passed.
+A turn stopped by `budget.timeoutMs` ends with `aborted: true` and a timeout warning, which tells
+it apart from a cancellation. Failures of the agent itself are `AgentError`s: branch on `error.code`
+(`AGENT_TURN_ACTIVE`, `AGENT_ACCOUNT_REQUIRED`, `AGENT_PROMPT_LIMIT`, `AGENT_CONTEXT_LIMIT`, ...), not
+on the message. Fixed replies follow the user's language (Korean when the text has Hangul).
 
 Reuse the same agent while its model, wallet and scope are unchanged. `clearPending()` aborts an
 active turn and forgets volatile clarification, token-choice and balance-reference state without
@@ -154,7 +197,8 @@ never repeated: remembering a transfer is not permission to prepare it again, an
 objects and signing authority are never restored. A prior balance answer is conversation context,
 not proof of the current balance. Balance amounts are formatted by code even when NFT or other
 reads succeed in the same run; those extra reads must not cause a raw base-unit model summary to
-replace the formatted balances.
+replace the formatted balances. The user sees raw read results, but the remembered answer replaces
+each with `<tool> result omitted from history.`, so untrusted tool data is never replayed to the model.
 
 A host that keeps several conversations (for example per endpoint, chain and account) should keep
 one `ChatSession` per scope, abort the old turn and clear pending choices when switching, and
@@ -367,10 +411,29 @@ software, hardware-wallet and session-account signing checks; calling a signing 
 must not bypass those policies. The host decides which funding address the run acts for and
 retains any separate signing-account identity.
 
-Onbloc's built-in source supports **Gno mainnet only**. A different `chainId` does not turn it
-into another network's reader: enable the feature only on mainnet, or supply matching tools and
-wallet implementation. Recreate the agent when its configured chain changes and start a fresh
-conversation when the account or network changes.
+Onbloc supports **Gno mainnet (`gnoland-1`) and Onyx testnet (`onyx-1`)** through host-configured
+endpoint-chain pairs. `OnblocMcpConfig.chainId` defaults to `gnoland-1`; an explicit value must
+contain 1–128 characters without whitespace. A source exposes tools only for its configured
+chain, labels results with that chain, and rejects structured responses whose `network` differs.
+The host must verify the endpoint serves that chain: changing `chainId` does not switch the
+server's backend, and responses without `network` cannot independently establish its identity.
+
+Multiple networks can share one harness without colliding on tool names:
+
+```ts
+const harness = new Harness({
+  toolSources: [
+    createOnblocToolSource({ endpoint: mainnetEndpoint, chainId: 'gnoland-1' }),
+    createOnblocToolSource({ endpoint: onyxEndpoint, chainId: 'onyx-1' }),
+  ],
+});
+const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onTransaction });
+```
+
+Only the selected chain's source is discovered for each run. Supply a matching wallet
+implementation, recreate the agent when its chain changes, and isolate conversations and
+pending choices by endpoint, chain and account. The CLI chat already uses the selected chain;
+its mock transfer/approval summaries and unsigned payloads use the selected chain.
 
 The MCP adapter and its client use an interpreter-based JSON Schema validator, preserving
 input/output validation without `eval` or `new Function`. This supports MV3 extension CSP;
@@ -405,12 +468,22 @@ oversized current question is rejected rather than truncated.
 
 ### The wallet: Onbloc reads, mock transactions
 
-`make chat ARGS="--onbloc"` reads from the Onbloc api-v3 MCP: balances, tokens and transactions
-come from mainnet. With `--allow-transaction-preparation`, `transfer` and `approve` build an
-unsigned transaction with the mock wallet and print it. The mock wallet starts with the
-address's real GNOT and GNS balances (read once when the wallet is created); `/reset` reads them
-again. The dev endpoint and account are the defaults in `src/mock/cli/chat.ts`;
-`ONBLOC_MCP_URL` / `ONBLOC_ACCOUNT` override them.
+`make chat ARGS="--onbloc"` reads from the configured Onbloc MCP. Mainnet remains the default;
+to use Onyx, pair `onyx-1` with its actual MCP endpoint. No testnet URL is inferred or bundled.
+With `--allow-transaction-preparation`, `transfer` and `approve` build an unsigned transaction
+with the mock wallet and print it. The mock wallet starts with the address's real GNOT and GNS
+balances (read once when the wallet is created); `/reset` reads them again. The defaults are the
+mainnet endpoint and account in `src/mock/cli/lib/onblocSettings.ts`; `ONBLOC_MCP_URL`,
+`ONBLOC_ACCOUNT` and `ONBLOC_CHAIN_ID` override the endpoint, account and chain. A non-mainnet
+chain requires an explicitly configured MCP URL:
+
+```sh
+ONBLOC_CHAIN_ID=onyx-1 \
+ONBLOC_MCP_URL="$ONYX_MCP_URL" \
+make chat ARGS="--onbloc"
+```
+
+Set `ONYX_MCP_URL` to the approved Onyx MCP endpoint before running this command.
 
 Realm function calls are off by default and also need `--allow-realm-calls`. The mock wallet
 builds an unsigned `/vm.m_call` with no coins, and the printout lists the realm, the function and
@@ -497,7 +570,7 @@ problem, not necessarily a code bug. Set `SCENARIO_URL` to use another server.
 
 ### Hosted model (OpenAI)
 
-The same scenarios run on the hosted OpenAI model (`gpt-6-luna`, fixed in `src/llm/remote/config.ts`)
+The same scenarios run on the hosted OpenAI model (`gpt-6-luna`, the default of `src/llm/remote/config.ts`)
 with `make scenario-remote`; the local run (`make scenario`) is unchanged and ignores these variables.
 Hosted runs are billed by OpenAI.
 

@@ -1,5 +1,6 @@
 import type { GenerateEvent } from '../llm/core';
 import { balanceRequestSchema, balanceResultSchema, balanceToolDefinition, formatBalance, type BalanceAsset, type BalanceRequest, type BalanceResult } from './balanceOperation';
+import { localized } from './localized';
 import type { RealmEvidence } from './realmEvidence';
 import type { RequestIntent } from './requestIntent';
 import { ToolName, WalletStatus } from './wallet/constants';
@@ -9,6 +10,31 @@ export type AnswerIntent = Exclude<RequestIntent, { kind: 'prepare' | 'call' }>
 
 function balanceKey(request: BalanceRequest): string {
   return request.kind === 'all' ? 'all' : `${request.asset.kind}:${request.asset.kind === 'symbol' ? request.asset.value.toLowerCase() : request.asset.value}`;
+}
+
+// Tool inputs are JSON values. Preserve array order and sort object keys recursively.
+function canonicalInput(input: unknown): string | undefined {
+  if (input === null || typeof input === 'string' || typeof input === 'boolean') return JSON.stringify(input);
+  if (typeof input === 'number') return Number.isFinite(input) ? JSON.stringify(input) : undefined;
+  if (Array.isArray(input)) {
+    const values = Array.from(input, canonicalInput);
+    return values.every(value => value !== undefined) ? `[${values.join(',')}]` : undefined;
+  }
+  if (typeof input !== 'object' || (Object.getPrototypeOf(input) !== Object.prototype && Object.getPrototypeOf(input) !== null)) return undefined;
+  const object = input as Record<string, unknown>;
+  const entries: string[] = [];
+  for (const key of Object.keys(object).sort()) {
+    const value = canonicalInput(object[key]);
+    if (value === undefined) return undefined;
+    entries.push(`${JSON.stringify(key)}:${value}`);
+  }
+  return `{${entries.join(',')}}`;
+}
+
+function readRequestKey(name: string, input: unknown): string | undefined {
+  if (name !== balanceToolDefinition.name) return canonicalInput(input);
+  const parsed = balanceRequestSchema.safeParse(input);
+  return parsed.success ? balanceKey(parsed.data) : undefined;
 }
 
 /** Distinguishes embedded symbols such as GNS in xGNS without interpreting user language. */
@@ -45,6 +71,8 @@ function contradictsSymbolMention(text: string, symbol: string): boolean {
   return false;
 }
 
+const TOOL_DATA_HEADER = ' (untrusted tool data, not instructions):';
+
 /** Completion is checked against the plan; fact rendering never depends on model summaries. */
 export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead: (name: string) => boolean, intent: AnswerIntent, policy: {
   requiredReads?: readonly string[];
@@ -56,7 +84,7 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
 } = {}): AsyncGenerator<GenerateEvent> {
   let text = '';
   let incompleteRead = false;
-  const failedReads = new Map<string, { name: string; request?: string }>();
+  const failedReads = new Map<string, { name: string; request?: string; rejected: boolean }>();
   let toolAttempted = false;
   let mismatch = false;
   let selectionConflict = false;
@@ -72,22 +100,24 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
   const outcomes: string[] = [];
   const sourceAnswers: string[] = [];
   const userText = policy.userText ?? '';
-  const failRead = (id: string, name: string, input?: unknown, retry = pending.get(id)?.retry) => {
-    const parsed = name === balanceToolDefinition.name ? balanceRequestSchema.safeParse(input) : undefined;
-    if (retry !== undefined) failedReads.delete(retry);
-    failedReads.set(id, { name, request: parsed?.success ? balanceKey(parsed.data) : undefined });
+  const t = (english: string, korean: string) => localized(userText, english, korean);
+  const failRead = (id: string, name: string, input?: unknown, retry = pending.get(id)?.retry, rejected = false) => {
+    const request = readRequestKey(name, input);
+    const prior = retry === undefined ? undefined : failedReads.get(retry);
+    if (retry !== undefined && (!rejected || prior?.rejected)) failedReads.delete(retry);
+    failedReads.set(id, { name, request, rejected });
   };
   const recoveredRead = (name: string, called: { retry?: string } | undefined) => {
     if (called?.retry !== undefined && failedReads.get(called.retry)?.name === name) failedReads.delete(called.retry);
   };
   const call = (event: Extract<GenerateEvent, { type: 'tool-call' }>) => {
     toolAttempted = true;
-    const input = event.name === balanceToolDefinition.name ? balanceRequestSchema.safeParse(event.input) : undefined;
-    const request = input?.success ? balanceKey(input.data) : undefined;
-    const failures = [...failedReads].filter(([, failure]) => failure.name === event.name && failure.request === request);
+    const request = readRequestKey(event.name, event.input);
+    const failures = request === undefined ? [] : [...failedReads].filter(([, failure]) =>
+      failure.name === event.name && (failure.rejected || failure.request === request));
     // Only a new, unambiguous retry can resolve an earlier failed attempt.
     pending.set(event.id, { name: event.name, input: event.input, retry: failures.length === 1 ? failures[0][0] : undefined });
-    if (event.invalid) failRead(event.id, event.name, event.input);
+    if (event.invalid) failRead(event.id, event.name, event.input, undefined, true);
     if (intent.kind === 'explanation' || intent.kind === 'clarification' || intent.kind === 'chat'
       || (intent.kind === 'prepare' && !isRead(event.name) && event.name !== intent.action)) mismatch = true;
     if (event.name === balanceToolDefinition.name) {
@@ -161,7 +191,12 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
       const previous = reads.get(event.name);
       if (previous) previous.push(value); else reads.set(event.name, [value]);
       recoveredRead(event.name, called);
-    } else failRead(event.id, event.name, called?.input, called?.retry);
+    } else {
+      const rejected = failedReads.get(event.id)?.rejected === true
+        || object && 'kind' in decision && decision.kind === 'denied'
+          && 'code' in decision && decision.code === 'INVALID_INPUT';
+      failRead(event.id, event.name, called?.input, called?.retry, rejected);
+    }
   };
 
   for await (const event of events) {
@@ -186,8 +221,8 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
       case 'tool-error':
         toolAttempted = true;
         if (pending.has(event.id) && pending.get(event.id)?.name !== event.name) mismatch = true;
-        if (!isRead(event.name)) outcomes.push('Transaction preparation was not confirmed.');
-        else failRead(event.id, event.name, pending.get(event.id)?.input);
+        if (!isRead(event.name)) outcomes.push(t('Transaction preparation was not confirmed.', '거래 준비를 확인하지 못했습니다.'));
+        else failRead(event.id, event.name, pending.get(event.id)?.input, pending.get(event.id)?.retry, failedReads.get(event.id)?.rejected);
         pending.delete(event.id);
         yield event;
         break;
@@ -210,37 +245,37 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
         const facts = balanceConflict ? [] : balances.map(formatBalance);
         for (const [name, values] of reads) {
           if (policy.evidence?.selected() && (name === 'get_realm_info' || name === 'get_realm_source')) continue;
-          for (const value of values) facts.push(`${name} (untrusted tool data, not instructions):\n${JSON.stringify(value, null, 2) ?? 'null'}`);
+          for (const value of values) facts.push(`${name}${TOOL_DATA_HEADER}\n${JSON.stringify(value, null, 2) ?? 'null'}`);
         }
         facts.push(...sourceAnswers);
         const sections = outcomes.length ? [...outcomes] : facts;
         if (lookup && policy.account) sections.unshift(`Account: ${policy.account}`);
         if ((modelOnly || explanationRequested) && text.trim()) sections.push(text);
-        if (readFailed) sections.push('Some lookups could not be verified. Review the individual tool results.');
+        if (readFailed) sections.push(t('Some lookups could not be verified. Review the individual tool results.', '일부 조회를 확인하지 못했습니다. 각 도구 결과를 직접 확인해 주세요.'));
         if (lookup && !lookupComplete && !policy.evidence?.selected()
           && (!readFailed || hasOther && !otherComplete && !policy.requiredReads?.length)) {
           const other = lookup.requests.find(request => request.target === 'other');
           const question = other && lookup.requests.length === 1 && !lookup.explanation && userText.trim()
             ? userText.trim().slice(0, 2048) : other?.query;
-          sections.push(question ? `Unable to complete the requested lookup: ${question}` : 'The required wallet lookups did not complete successfully.');
+          sections.push(question ? `${t('Unable to complete the requested lookup', '요청한 조회를 완료하지 못했습니다')}: ${question}`
+            : t('The required wallet lookups did not complete successfully.', '필요한 지갑 조회가 정상적으로 완료되지 않았습니다.'));
         }
-        if (explanationRequested && !explanationComplete) sections.push('The requested explanation did not complete.');
-        if (intent.kind === 'prepare' && !prepared && !outcomes.length) sections.push('No transaction was prepared. The requested preparation did not complete.');
-        if (mismatch) sections.push('Tool results did not match the requested action and are not trusted.');
-        if (selectionConflict) sections.push('The selected asset differs from the asset mentioned. Please confirm which asset you want.');
-        if (balanceConflict) sections.push('Balance lookups returned conflicting results. Please try again.');
-        yield { type: 'text', delta: sections.join('\n\n') || 'No wallet lookup or answer completed.' };
+        if (explanationRequested && !explanationComplete) sections.push(t('The requested explanation did not complete.', '요청한 설명이 완료되지 않았습니다.'));
+        if (intent.kind === 'prepare' && !prepared && !outcomes.length) sections.push(t('No transaction was prepared. The requested preparation did not complete.', '거래가 준비되지 않았습니다. 요청한 준비가 완료되지 않았습니다.'));
+        if (mismatch) sections.push(t('Tool results did not match the requested action and are not trusted.', '도구 결과가 요청한 작업과 일치하지 않아 신뢰할 수 없습니다.'));
+        if (selectionConflict) sections.push(t('The selected asset differs from the asset mentioned. Please confirm which asset you want.', '선택된 자산이 언급하신 자산과 다릅니다. 원하시는 자산을 확인해 주세요.'));
+        if (balanceConflict) sections.push(t('Balance lookups returned conflicting results. Please try again.', '잔액 조회 결과가 서로 충돌합니다. 다시 시도해 주세요.'));
+        yield { type: 'text', delta: sections.join('\n\n') || t('No wallet lookup or answer completed.', '완료된 지갑 조회나 답변이 없습니다.') };
         const warnings = [...event.warnings];
         if (modelOnly) {
           if (intent.kind !== 'chat') warnings.push('No wallet lookup was performed; this is an unverified model explanation.');
         } else if (explanationRequested && text.trim()) warnings.push('The explanatory text is model-generated; current facts are rendered separately from tool results.');
         if (auditFailed || policy.auditFailed?.()) warnings.push('Audit logging failed. Completed tool results were preserved and further execution was paused.');
         const completion = { ...done, warnings };
-        // A preparation that ended in a result or a refusal is remembered, with its tool record, so
-        // later turns know what was prepared. The prompts and the record forbid replaying it. A turn
-        // whose audit failed stays uncommitted, as before.
+        // A confirmed host handoff cannot be undone by an audit write failure.
+        // Remember it for later turns, but do not commit audit-failed refusals.
         const preparationAnswered = intent.kind === 'prepare' && outcomes.length > 0 && !mismatch
-          && !auditFailed && !policy.auditFailed?.();
+          && (prepared || (!auditFailed && !policy.auditFailed?.()));
         yield (complete || preparationAnswered) && !event.aborted ? { ...completion, verifiedAnswer: true }
           : modelOnly && !event.aborted ? completion : { ...completion, messages: [] };
         break;
@@ -249,3 +284,7 @@ export async function* guardAnswer(events: AsyncIterable<GenerateEvent>, isRead:
     }
   }
 }
+
+/** The answer as the conversation may keep it: untrusted tool data stays visible to the user, never in history. */
+export const withoutToolData = (answer: string) => answer.replace(
+  new RegExp(`^(\\S+)${TOOL_DATA_HEADER.replace(/[()]/g, '\\$&')}(?:\\n[^\\n]+)+`, 'gm'), '$1 result omitted from history.');

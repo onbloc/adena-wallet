@@ -103,6 +103,16 @@ describe('LLMFromModel', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('closes the tool loop once when the context budget is invalid', async () => {
+    const close = jest.fn();
+    const llm = new LLMFromModel(answering('hello'));
+
+    await expect(async () => collect(llm.generate({ prompt: 'hi' }, { contextTokens: 8193, loop: { options: {}, close } })))
+      .rejects.toThrow(RangeError);
+
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('ends with an aborted done event when the signal is already aborted', async () => {
     const llm = new LLMFromModel(answering('hello'));
     const controller = new AbortController();
@@ -116,5 +126,10 @@ describe('LLMFromModel', () => {
   it('reports the context size it was given, else 8192', () => {
     expect(new LLMFromModel(answering('x')).contextTokens).toBe(8192);
     expect(new LLMFromModel(answering('x'), { contextTokens: 4096 }).contextTokens).toBe(4096);
+  });
+
+  it('assumes prompts leave the device unless told the model is local', () => {
+    expect(new LLMFromModel(answering('x')).kind).toBe('remote');
+    expect(new LLMFromModel(answering('x'), { kind: 'local' }).kind).toBe('local');
   });
 });

@@ -2,18 +2,21 @@ import { ToolChoiceViolationError, type ModelMessage } from 'ai';
 import { balanceShareEvidence, exactAmountEvidence, fractionEvidence, pairedDecimalAmount } from './amountEvidence';
 import { preparationEvidence } from './preparationEvidence';
 import { createAiSdkRun } from './aiSdkBridge';
-import { guardAnswer } from './answerGuard';
+import { guardAnswer, withoutToolData } from './answerGuard';
 import { balanceRequestSchema, balanceResultSchema, balanceToolDefinition, getBalance as readBalance } from './balanceOperation';
 import type { BalanceAdapter, BalanceRequest, BalanceResult } from './balanceOperation';
 import { describeToolRecord } from './toolRecord';
 import { buildWalletPrompt } from './prompts';
 import { realmEvidence } from './realmEvidence';
 import type { RealmEvidence } from './realmEvidence';
-import { askWhichRecipient, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
+import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
 import { argumentMentioned, canonicalArgument, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths } from './realmCall';
 import { ToolName } from './wallet/constants';
 import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from './wallet/port';
 import { fromBaseUnits } from './wallet/amount';
+import { KOREAN_PARTICLE } from './koreanParticle';
+import { AgentError, isAgentError } from './errors';
+import { localized } from './localized';
 import { createWalletTools } from './wallet/tools';
 import type { Budget, Decision, Harness, HarnessRun, WalletTool } from '../harness/core';
 import { GNO_MAINNET_CHAIN, isValidGnoAddress } from '../harness/mcp';
@@ -31,6 +34,7 @@ import {
   type GenerateEvent,
   type GenerateSettings,
   type LLM,
+  type LLMGenerateOptions,
   type ToolLoop,
 } from '../llm/core';
 
@@ -78,7 +82,12 @@ export type AIAgentOptions = {
 );
 type ClarificationSlot = 'recipient' | 'asset' | 'amount';
 type PendingClarification = { text: string; slot?: ClarificationSlot };
-type BalanceReferent = Extract<BalanceRequest, { kind: 'one' }>['asset'];
+type BalanceReferent = {
+  request: Extract<BalanceRequest, { kind: 'one' }>['asset'];
+  kind: 'native' | 'token';
+  assetId: string;
+  decimals: number;
+};
 function clarificationSlot(question: string): ClarificationSlot | undefined {
   const slots: ClarificationSlot[] = [];
   if (/\b(?:who|recipient|receiver|spender)\b|받는\s*사람|누구/iu.test(question)) slots.push('recipient');
@@ -92,6 +101,50 @@ type PendingPreparation = {
   account: string;
   chainId: string;
 };
+
+// Hosts may return a new array view of the same immutable turn records.
+function sameHistory(left: ChatSession['turns'], right: ChatSession['turns']): boolean {
+  return left === right || (left.length === right.length && left.every((turn, index) => turn === right[index]));
+}
+
+/** Privacy-preserving summary of one accepted turn; no prompt, account, arguments, tool names or errors are included. */
+export type TurnDiagnostic = Readonly<{
+  route: RequestIntent['kind'] | 'unknown';
+  /** A completed lookup is verified; other routes report terminal completion, not task success. */
+  outcome: 'complete' | 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'tool_error'
+    | 'evidence_incomplete' | 'cancelled' | 'timeout' | 'budget_exhausted' | 'step_unavailable' | 'error' | 'interrupted';
+  /** Applies only to an "other" lookup; an empty selection can coexist with structured balance calls. */
+  selection?: 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'selected';
+  catalogTools?: number;
+  selectedTools?: number;
+  /** The existing model-reported selection and fit time, when available. */
+  selectionMs?: number;
+  /** Public tool-call events, including invalid and synthetic calls, not provider dispatches. */
+  toolCalls: number;
+  /** Invalid tool-call events (also included in toolCalls). */
+  invalidToolCalls: number;
+  /** Tool-error events plus denied or error-status tool-result events; retries may be counted separately. */
+  toolErrors: number;
+  /** Wall time after turn validation, including time the consumer takes between events. */
+  totalMs: number;
+}>;
+
+type TurnDiagnosticState = {
+  route: TurnDiagnostic['route'];
+  selection?: TurnDiagnostic['selection'];
+  catalogTools?: number;
+  selectedTools?: number;
+  selectionMs?: number;
+  toolCalls: number;
+  invalidToolCalls: number;
+  toolErrors: number;
+  verified?: boolean;
+  aborted?: boolean;
+  timedOut?: boolean;
+  budgetDenied?: boolean;
+  failure?: 'cancelled' | 'budget_exhausted' | 'step_unavailable' | 'error';
+};
+
 export type AgentRunOptions = {
   account?: string;
   signal?: AbortSignal;
@@ -104,6 +157,8 @@ export type AgentRunOptions = {
    */
   allowRealmCalls?: boolean;
   onContextCompacted?: (droppedTurns: number) => void;
+  /** Called once after an accepted turn finishes, fails, or is closed; observer failures are ignored. */
+  onDiagnostic?: (diagnostic: TurnDiagnostic) => void | Promise<void>;
 };
 /** What one turn needs from the host: the prompt, and how the model should answer it. */
 export type AgentSettings = Omit<GenerateSettings, 'prompt' | 'messages'> & { prompt: string };
@@ -118,9 +173,13 @@ type RunOptions = AgentRunOptions & {
   /** Host-owned, one-turn state from a prior SDK ambiguity; never derived from model text. */
   pendingPreparation?: PendingPreparation;
   onAmbiguousPreparation?: (pending: PendingPreparation) => void;
+  diagnostics?: TurnDiagnosticState;
 };
 type AccountRunOptions = RunOptions & { account: string };
 type AnswerSettings = Omit<GenerateSettings, 'prompt' | 'messages'> & { messages: ModelMessage[] };
+// Only these reach the LLM; the rest of RunOptions is host and agent state.
+const llmOptions = ({ signal, contextTokens, onContextCompacted }: RunOptions): LLMGenerateOptions =>
+  ({ signal, contextTokens, onContextCompacted });
 type DoneEvent = Extract<GenerateEvent, { type: 'done' }>;
 const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const ANSWER_INSTRUCTIONS = {
@@ -154,7 +213,8 @@ function mentionsIdentifier(text: string, value: string, exact = false, minimum 
   for (let index = source.indexOf(needle); needle && index !== -1; index = source.indexOf(needle, index + 1)) {
     const before = Array.from(source.slice(0, index)).at(-1) ?? '';
     const after = Array.from(source.slice(index + needle.length))[0] ?? '';
-    const koreanParticle = !exact && /^[a-z0-9.]+$/i.test(needle) && /^\p{Script=Hangul}$/u.test(after);
+    const koreanParticle = !exact && (/^[a-z0-9.]+$/i.test(needle)
+      ? /^\p{Script=Hangul}$/u.test(after) : KOREAN_PARTICLE.test(source.slice(index + needle.length)));
     const punctuation = /^\.+(?:$|[^\p{L}\p{M}\p{N}_/:.-])/u.test(source.slice(index + needle.length));
     if (!identifier.test(before) && (!identifier.test(after) || koreanParticle || punctuation) && ++matches >= minimum) return true;
   }
@@ -171,12 +231,12 @@ function restatementQuestion(text: string): string {
 function isClarificationReply(text: string): boolean {
   return text.length > 0 && text.length <= 100
     && !bareConfirmation.test(text.trim())
-    && !/[?!;]|(?:\b(?:send|transfer|pay|approve|allow|if|not|never|instead|actually)\b)|(?:보내|송금|전송|승인|허용|하지|아니|만약)/iu.test(text);
+    && !/[?!;]|(?:\b(?:send|transfer|pay|approve|allow|if|not|never|instead|actually|cancel|stop|forget)\b)|(?:보내|송금|전송|승인|허용|하지|아니|만약|취소|그만|됐)/iu.test(text);
 }
 
 /** A wallet action acts for an account: without one the host has to link a wallet first. */
 function requireAccount(options: RunOptions): AccountRunOptions {
-  if (!options.account) throw new Error('AGENT_ACCOUNT_REQUIRED: Link a wallet to read wallet data or prepare transactions.');
+  if (!options.account) throw new AgentError('AGENT_ACCOUNT_REQUIRED', 'Link a wallet to read wallet data or prepare transactions.');
   return { ...options, account: options.account };
 }
 
@@ -236,10 +296,22 @@ export class AIAgent {
   private readonly balanceAdapter: BalanceAdapter;
   private readonly tokenSymbols: readonly string[];
   private readonly budget: Partial<Budget>;
-  private active?: AbortController;
-  private continuation?: { account?: string; clarification?: PendingClarification; balance?: BalanceReferent; preparation?: PendingPreparation };
+  private active?: { controller: AbortController; expiresAt: number };
+  private continuation?: {
+    account?: string;
+    history: ChatSession['turns'];
+    clarification?: PendingClarification;
+    balance?: BalanceReferent;
+    preparation?: PendingPreparation;
+  };
   private revision = 0;
   private runs = 0;
+  // Operation ids reach audit logs and budget reservations shared across agents and restarts.
+  private readonly instance = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+  private operationId(kind: 'balance' | 'prepare' | 'lookup') {
+    return `${kind}-${this.instance}-${++this.runs}`;
+  }
 
   constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], budget = {} }: AIAgentOptions) {
     this.llm = llm;
@@ -271,7 +343,7 @@ export class AIAgent {
   clearPending(): void {
     this.revision++;
     this.continuation = undefined;
-    this.active?.abort();
+    this.active?.controller.abort();
     this.active = undefined;
   }
 
@@ -292,7 +364,7 @@ export class AIAgent {
   /** Structured queries need no model; every provider call stays in the same run. */
   async getBalance(request: BalanceRequest, { account, signal }: { account: string; signal?: AbortSignal }): Promise<BalanceResult> {
     const parsed = balanceRequestSchema.parse(request);
-    const run = await this.harness.startRun({ account, chainId: this.chainId, operationId: `balance-${++this.runs}`,
+    const run = await this.harness.startRun({ account, chainId: this.chainId, operationId: this.operationId('balance'),
       scope: 'read-only', purpose: 'mainnet-read', signal, budget: this.executionBudget(this.llm.contextTokens) });
     try {
       return await readBalance(run, parsed, { account, chainId: this.chainId, adapter: this.balanceAdapter });
@@ -309,10 +381,14 @@ export class AIAgent {
     const { signal, contextTokens = this.llm.contextTokens, onContextCompacted } = options;
     if (!Number.isSafeInteger(contextTokens) || contextTokens <= 0 || contextTokens > this.llm.contextTokens) throw new RangeError('contextTokens must be a positive integer within the model context.');
     const budget = this.executionBudget(contextTokens);
-    if (this.active) throw new Error('A conversation already has an active turn.');
+    if (this.active) {
+      if (Date.now() < this.active.expiresAt) throw new AgentError('AGENT_TURN_ACTIVE', 'A conversation already has an active turn.');
+      // The turn outlived its deadline: its generator was abandoned, not drained. Evict it.
+      this.clearPending();
+    }
     if (!settings.prompt.trim()) throw new TypeError('A conversation prompt must not be empty.');
     if (settings.prompt.length > CHAT_PROMPT_MAX_LENGTH) {
-      throw new RangeError(`AGENT_PROMPT_LIMIT: Prompts must not exceed ${CHAT_PROMPT_MAX_LENGTH} characters; shorten the request.`);
+      throw new AgentError('AGENT_PROMPT_LIMIT', `Prompts must not exceed ${CHAT_PROMPT_MAX_LENGTH} characters; shorten the request.`);
     }
     const outputTokens = settings.maxOutputTokens ?? DEFAULT_GENERATE_SETTINGS.maxOutputTokens;
     if (!Number.isSafeInteger(outputTokens) || outputTokens <= 0) throw new RangeError('maxOutputTokens must be a positive integer.');
@@ -320,13 +396,18 @@ export class AIAgent {
     // Every turn starts with the structured classification call, which is capped at 512 tokens.
     const reservedOutput = Math.min(outputTokens, 512);
     // Reject an oversized current request unchanged, before discovery or wallet access.
-    if (estimateContextInput([settings.system, [{ role: 'user', content: settings.prompt }]]) + reservedOutput > contextTokens) {
-      throw new Error('AGENT_CONTEXT_LIMIT: Current request exceeds the conversation context; shorten it.');
+    const current = [{ role: 'user' as const, content: settings.prompt }];
+    if (estimateContextInput([settings.system, current]) + reservedOutput > contextTokens) {
+      throw new AgentError('AGENT_CONTEXT_LIMIT', 'Current request exceeds the conversation context; shorten it.');
+    }
+    // Classification runs first with the agent's own fixed instructions, so a small window fails here, clearly.
+    if (estimateContextInput([CLASSIFIER_PROMPT, current]) + reservedOutput > contextTokens) {
+      throw new AgentError('AGENT_CONTEXT_LIMIT', 'The context window cannot hold the agent’s routing instructions and this request; raise contextTokens.');
     }
 
     const revision = this.revision;
     const controller = new AbortController();
-    this.active = controller;
+    this.active = { controller, expiresAt: Date.now() + budget.timeoutMs };
     const abort = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
@@ -334,7 +415,13 @@ export class AIAgent {
     let answer = '';
     let calls: CallRecord[] = [];
     let completed = false;
-    const continuation = this.continuation?.account === options.account ? this.continuation : undefined;
+    const diagnostics: TurnDiagnosticState | undefined = options.onDiagnostic
+      ? { route: 'unknown', toolCalls: 0, invalidToolCalls: 0, toolErrors: 0 } : undefined;
+    const diagnosticStarted = diagnostics ? Date.now() : 0;
+    let history = this.session.turns;
+    const saved = this.continuation;
+    const continuation = saved && saved.account === options.account && sameHistory(saved.history, history) ? saved : undefined;
+    const preparation = continuation?.preparation;
     this.continuation = undefined;
     let nextClarification: PendingClarification | undefined;
     let nextBalanceReferent: BalanceReferent | undefined;
@@ -345,7 +432,8 @@ export class AIAgent {
         signal: controller.signal,
         contextTokens,
         budget,
-        pendingPreparation: options.allowTransactionPreparation ? continuation?.preparation : undefined,
+        diagnostics,
+        pendingPreparation: options.allowTransactionPreparation ? preparation : undefined,
         onAmbiguousPreparation: (pending) => { nextPreparation = pending; },
         pendingClarification: options.allowTransactionPreparation ? continuation?.clarification : undefined,
         onPreparationClarification: (text, slot) => { nextClarification = { text, slot }; },
@@ -356,11 +444,31 @@ export class AIAgent {
           nextClarification = undefined;
           nextBalanceReferent = undefined;
           nextPreparation = undefined;
+          const unchanged = sameHistory(history, this.session.turns);
           this.session.trimOldest(count);
+          if (unchanged) history = this.session.turns;
           onContextCompacted?.(count);
         },
       });
       for await (const event of events) {
+        if (diagnostics) {
+          if (event.type === GenerateEventType.ToolCall) {
+            diagnostics.toolCalls++;
+            if (event.invalid) diagnostics.invalidToolCalls++;
+          } else if (event.type === GenerateEventType.ToolError) diagnostics.toolErrors++;
+          else if (event.type === GenerateEventType.ToolResult && typeof event.output === 'object' && event.output !== null) {
+            const output = event.output;
+            if ('kind' in output && output.kind === 'denied') {
+              diagnostics.toolErrors++;
+              if ('code' in output && output.code === 'BUDGET_EXHAUSTED') diagnostics.budgetDenied = true;
+            } else if ('kind' in output && output.kind === 'result' && 'value' in output
+              && typeof output.value === 'object' && output.value !== null
+              && 'status' in output.value && output.value.status === 'error') diagnostics.toolErrors++;
+          } else if (event.type === GenerateEventType.Done) {
+            if (event.aborted) diagnostics.aborted = true;
+            diagnostics.verified = event.verifiedAnswer === true;
+          }
+        }
         if (event.type === GenerateEventType.Text) answer += event.delta;
         else if (event.type === GenerateEventType.ToolCall || event.type === GenerateEventType.ToolResult || event.type === GenerateEventType.ToolError) {
           calls = applyToolEvent(calls, event);
@@ -368,12 +476,16 @@ export class AIAgent {
         if (event.type === GenerateEventType.Done && !completed) {
           completed = true;
           if (revision === this.revision && !controller.signal.aborted && !event.aborted) {
-            if (event.finishReason === 'stop') {
-              this.continuation = { account: options.account,
-                clarification: options.allowTransactionPreparation ? nextClarification : undefined, balance: nextBalanceReferent,
-                preparation: options.allowTransactionPreparation ? nextPreparation : undefined };
+            const unchanged = sameHistory(history, this.session.turns);
+            const remember = canRememberTurn(event);
+            const remembered = remember && this.session.complete(prompt, withoutToolData(answer), describeToolRecord(calls));
+            if (event.finishReason === 'stop' && unchanged && (!remember || remembered)) {
+              this.continuation = { account: options.account, history: this.session.turns,
+                clarification: options.allowTransactionPreparation ? nextClarification : undefined,
+                balance: remembered && event.verifiedAnswer ? nextBalanceReferent : undefined,
+                preparation: remembered && options.allowTransactionPreparation ? nextPreparation : undefined };
             }
-            if (canRememberTurn(event) && !this.session.complete(prompt, answer, describeToolRecord(calls))) {
+            if (remember && !remembered) {
               yield { ...event, warnings: [...event.warnings, 'This completed answer exceeds conversation storage limits and was not retained. Future turns will not include this exchange.'] };
               continue;
             }
@@ -381,11 +493,39 @@ export class AIAgent {
         }
         yield event;
       }
+    } catch (error) {
+      if (diagnostics) diagnostics.failure = isAgentError(error, 'AGENT_RUN_CANCELLED') ? 'cancelled'
+        : isAgentError(error, 'AGENT_CLOUD_BUDGET_EXHAUSTED') ? 'budget_exhausted'
+          : isAgentError(error, 'AGENT_RUN_CANNOT_START_STEP') ? 'step_unavailable' : 'error';
+      throw error;
     } finally {
+      const wasAborted = controller.signal.aborted;
       if (revision === this.revision && (controller.signal.aborted || !completed)) this.continuation = undefined;
       controller.abort();
       signal?.removeEventListener('abort', abort);
-      if (this.active === controller) this.active = undefined;
+      if (this.active?.controller === controller) this.active = undefined;
+      if (diagnostics && options.onDiagnostic) {
+        const { route, selection, catalogTools, selectedTools, selectionMs, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
+        const outcome: TurnDiagnostic['outcome'] = diagnostics.timedOut && !signal?.aborted ? 'timeout'
+          : wasAborted || diagnostics.aborted || diagnostics.failure === 'cancelled' ? 'cancelled'
+            : diagnostics.failure ?? (!completed ? 'interrupted'
+              : route === 'lookup' && !diagnostics.verified
+                ? diagnostics.budgetDenied ? 'budget_exhausted'
+                  : toolErrors || invalidToolCalls ? 'tool_error'
+                    : selection && selection !== 'selected' ? selection : 'evidence_incomplete'
+                : diagnostics.budgetDenied ? 'budget_exhausted'
+                  : !diagnostics.verified && (toolErrors || invalidToolCalls) ? 'tool_error' : 'complete');
+        const diagnostic: TurnDiagnostic = { route, outcome, toolCalls, invalidToolCalls, toolErrors,
+          totalMs: Date.now() - diagnosticStarted,
+          ...(selection === undefined ? {} : { selection }),
+          ...(catalogTools === undefined ? {} : { catalogTools }),
+          ...(selectedTools === undefined ? {} : { selectedTools }),
+          ...(selectionMs === undefined ? {} : { selectionMs }) };
+        try {
+          const result = options.onDiagnostic(diagnostic);
+          if (result) void Promise.resolve(result).catch(() => {});
+        } catch { /* Diagnostics must not change the turn. */ }
+      }
     }
   }
 
@@ -393,13 +533,17 @@ export class AIAgent {
   private async *execute(settings: GenerateSettings, {
     account, signal, contextTokens, budget, onContextCompacted, allowTransactionPreparation = false, allowRealmCalls = false,
     pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent,
-    pendingPreparation, onAmbiguousPreparation,
+    pendingPreparation, onAmbiguousPreparation, diagnostics,
   }: RunOptions): AsyncGenerator<GenerateEvent> {
     const started = Date.now();
     const controller = new AbortController();
     const abort = () => controller.abort(signal?.reason);
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; controller.abort(new Error('Wallet request timed out.')); }, budget.timeoutMs);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      if (diagnostics) diagnostics.timedOut = true;
+      controller.abort(new Error('Wallet request timed out.'));
+    }, budget.timeoutMs);
     // A deadline stops the turn like a cancellation; the warning tells the host which one it was.
     const timeoutWarnings = () => timedOut && !signal?.aborted ? [`The request timed out after ${budget.timeoutMs} ms.`] : [];
     signal?.addEventListener('abort', abort, { once: true });
@@ -436,14 +580,18 @@ export class AIAgent {
           metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] as string[] }
         : await classifyRequest(this.llm, settings, { signal: controller.signal, contextTokens, onContextCompacted: compact });
       if (classified.aborted || controller.signal.aborted) {
+        if (diagnostics) diagnostics.aborted = true;
         yield { ...this.done(controller.signal), warnings: [...classified.warnings, ...timeoutWarnings()], metrics: { ...classified.metrics, totalMs: Date.now() - started, ttftMs: null } };
         return;
       }
       const options: RunOptions = activeOptions = { account, signal: controller.signal, contextTokens, budget, onContextCompacted: compact, allowTransactionPreparation, allowRealmCalls,
         onAmbiguousPreparation, pendingPreparation: selected ? pendingPreparation : undefined,
-        pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent };
+        pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent, diagnostics };
       const { prompt: _prompt, ...answerSettings } = settings;
-      const intent = pendingClarification?.slot && isClarificationReply(choice) ? { kind: 'prepare' as const } : classified.intent;
+      // A short reply continues a clarification, unless the classifier read it as a new lookup.
+      const intent = pendingClarification?.slot && classified.intent.kind !== 'lookup' && isClarificationReply(choice)
+        ? { kind: 'prepare' as const } : classified.intent;
+      if (diagnostics) diagnostics.route = intent.kind;
       const events = this.answerRequest(intent, { ...answerSettings, messages: classified.messages }, options);
       for await (const event of events) {
         if (firstVisibleAt === undefined && (event.type === 'text' || event.type === 'reasoning' || event.type === 'tool-call')) firstVisibleAt = Date.now();
@@ -467,7 +615,8 @@ export class AIAgent {
 
   private async *answerRequest(intent: RequestIntent, settings: AnswerSettings, options: RunOptions): AsyncGenerator<GenerateEvent> {
     const text = this.userText(settings);
-    if (options.allowTransactionPreparation && /(?:^|[^\p{L}\p{N}])[-−]\s*\d/u.test(text)
+    // A dash after a number is a range (block 100 - 200), not a sign.
+    if (options.allowTransactionPreparation && /(?<!\d\s*)(?:^|[^\p{L}\p{N}])[-−]\s*\d/u.test(text)
       && /(?:\b(?:send|transfer|pay|approve|allow)\b|보내|송금|전송|승인|허용)/iu.test(text)) {
       const question = /[\uac00-\ud7a3]/u.test(text)
         ? '거래 금액은 음수일 수 없습니다. 유효한 금액을 입력해 주세요. 거래는 준비되지 않았습니다.'
@@ -483,11 +632,11 @@ export class AIAgent {
           options.allowTransactionPreparation
             ? 'The host permits unsigned preparation for eligible requests, but this response uses no tools and prepares nothing. Do not claim preparation is globally disabled.'
             : 'This run cannot prepare transactions.'].join('\n\n'),
-      }, options), () => true, intent);
+      }, llmOptions(options)), () => true, intent);
     } else if (intent.kind === 'lookup') {
       const target = lookupAccount(intent, settings.messages);
       if (target === null) {
-        const question = 'Which single valid Gno public address should I look up?';
+        const question = localized(this.userText(settings), 'Which single valid Gno public address should I look up?', '조회할 Gno 공개 주소 하나를 정확히 알려 주세요.');
         yield { type: 'text', delta: question };
         yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: question }] };
         return;
@@ -507,8 +656,8 @@ export class AIAgent {
       const pending = options.pendingClarification;
       const hasPriorTurn = settings.messages.some(message => message.role === 'user' && message.content === pending?.text);
       const planningReply = options.balanceReferent
-        ? reply.replace(/\bof\s+(?:it|that)\b/iu, `of my ${options.balanceReferent.value}`)
-          .replace(/그\s*(?=절반|전부|일부|반)/u, `내 ${options.balanceReferent.value} `)
+        ? reply.replace(/\bof\s+(?:it|that)\b/iu, `of my ${options.balanceReferent.request.value}`)
+          .replace(/그\s*(?=절반|전부|일부|반)/u, `내 ${options.balanceReferent.request.value} `)
         : reply;
       const messages: ModelMessage[] = pending?.slot && isClarificationReply(reply) && !hasPriorTurn
         ? [{ role: 'user', content: `${pending.text}\n${reply}` }]
@@ -522,7 +671,7 @@ export class AIAgent {
         try {
           planned = await proposePreparation(this.llm, messages, { ...options, tokenSymbols: this.tokenSymbols });
         } catch (error) {
-          if (!(error instanceof Error) || !error.message.startsWith('AGENT_PREPARATION_INVALID:')) throw error;
+          if (!isAgentError(error, 'AGENT_PREPARATION_INVALID')) throw error;
           options.onPreparationClarification?.(reply);
           const question = restatementQuestion(reply);
           yield { type: 'text', delta: question };
@@ -558,10 +707,11 @@ export class AIAgent {
         && !preparationEvidence(prior + '\n' + current, proposal);
       const relative = /(?:\b(?:half|quarter|third|all)\s+of\s+(?:it|that)\b|그\s*(?:절반|전부|일부|반))/iu.test(current);
       const referent = options.balanceReferent;
-      const referencedAsset = relative && referent && proposal.asset.kind === referent.kind
-        && proposal.asset.value.toLowerCase() === referent.value.toLowerCase();
+      const referencedAsset = relative && referent && proposal.asset.kind === referent.request.kind
+        && (proposal.asset.kind === 'id' ? proposal.asset.value === referent.request.value
+          : proposal.asset.value.toLowerCase() === referent.request.value.toLowerCase());
       const authorizedText = continuation ? prior + '\n' + current : referencedAsset
-        ? current.replace(/\bof\s+(?:it|that)\b/iu, `of my ${referent.value}`).replace(/그\s*(?=절반|전부|일부|반)/u, `내 ${referent.value} `)
+        ? current.replace(/\bof\s+(?:it|that)\b/iu, `of my ${referent.request.value}`).replace(/그\s*(?=절반|전부|일부|반)/u, `내 ${referent.request.value} `)
         : current;
       const referentShare = referencedAsset ? balanceShareEvidence(authorizedText) : undefined;
       if (referentShare) proposal = { ...proposal, amount: { kind: 'fraction', ...referentShare } };
@@ -638,7 +788,7 @@ export class AIAgent {
         yield completion;
         return;
       }
-      const run = await this.harness.startRun({ account, chainId: this.chainId, operationId: `prepare-${++this.runs}`,
+      const run = await this.harness.startRun({ account, chainId: this.chainId, operationId: this.operationId('prepare'),
         scope: 'prepare-wallet', purpose: 'mainnet-read', walletTools: { [action]: all[action] }, signal: options.signal, budget: options.budget });
       try {
         for (const contact of await loadContacts(this.wallet, run.signal)) contacts.push(contact);
@@ -653,7 +803,7 @@ export class AIAgent {
           const recipient = contacts.find(contact => contact.alias.trim().toLowerCase() === proposal.recipient.trim().toLowerCase())?.address
             ?? proposal.recipient;
           options.onAmbiguousPreparation?.({ ...pending, proposal: { ...pending.proposal, recipient } });
-        }, current, options.onPreparationClarification);
+        }, current, options.onPreparationClarification, referentShare ? referent : undefined);
       } catch (error) {
         if (!run.signal.aborted) throw error;
         yield { ...completion, aborted: true };
@@ -663,28 +813,34 @@ export class AIAgent {
 
   private async *prepareEvents(proposal: Exclude<PreparationProposal, { operation: 'clarification' }>,
     run: HarnessRun, completion: DoneEvent, onAmbiguousPreparation: ((pending: PendingPreparation) => void) | undefined,
-    userText: string, onClarification?: (text: string) => void): AsyncGenerator<GenerateEvent> {
+    userText: string, onClarification?: (text: string) => void, referent?: BalanceReferent): AsyncGenerator<GenerateEvent> {
     let amount: string;
+    let token = proposal.asset.value;
     if (proposal.amount.kind === 'fraction') {
-      const request: BalanceRequest = { kind: 'one', asset: proposal.asset };
+      const request: BalanceRequest = Object.freeze({ kind: 'one', asset: Object.freeze(proposal.asset) });
       const id = `${run.operationId}:balance`;
       yield { type: 'tool-call', id, name: balanceToolDefinition.name, input: request, invalid: false };
       const output = await this.balanceDecision(run, request);
       yield { type: 'tool-result', id, name: balanceToolDefinition.name, output };
       const result = output.kind === 'result' ? balanceResultSchema.safeParse(output.value) : undefined;
       let failure: string | undefined;
-      if (!result?.success || result.data.status !== 'complete') {
+      const asset = result?.success && result.data.status === 'complete' ? result.data.assets[0] : undefined;
+      if (!asset || referent && (asset.kind !== referent.kind || asset.assetId !== referent.assetId
+        || asset.decimals !== referent.decimals || asset.kind === 'token' && !asset.assetId.includes('/'))) {
         failure = /[\uac00-\ud7a3]/u.test(userText)
           ? '자산의 잔액을 정확히 확인하지 못했습니다. 정확한 토큰 심볼 또는 경로와 수량을 포함해 요청을 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
           : 'The asset balance could not be verified. Could you restate the request with the exact token symbol or path and amount? No transaction was prepared.';
       } else {
-        const asset = result.data.assets[0];
+        // Display amounts must reach the wallet with the same asset, never an ambiguous symbol or base-unit alias.
+        if (referent) token = asset.kind === 'token' ? asset.assetId : asset.symbol;
         const numerator = BigInt(asset.amount) * BigInt(proposal.amount.numerator);
         const denominator = BigInt(proposal.amount.denominator);
         if (numerator % denominator !== 0n) {
           failure = 'The requested share cannot be represented in this asset’s smallest unit. Specify an exact amount. No transaction was prepared.';
         } else {
-          amount = fromBaseUnits(numerator / denominator, asset.decimals);
+          const share = numerator / denominator;
+          // An ugnot token string means base units to the wallet tool.
+          amount = proposal.asset.value === 'ugnot' ? share.toString() : fromBaseUnits(share, asset.decimals);
         }
       }
       if (failure !== undefined) {
@@ -699,11 +855,12 @@ export class AIAgent {
     }
     const name = proposal.operation;
     const id = `${run.operationId}:${name}`;
-    const input = { [name === 'transfer' ? 'to' : 'spender']: proposal.recipient, amount: amount!, token: proposal.asset.value };
+    // The host sees the same validated arguments before the call is dispatched.
+    const input = Object.freeze({ [name === 'transfer' ? 'to' : 'spender']: proposal.recipient, amount: amount!, token });
     const events = (async function* (): AsyncGenerator<GenerateEvent> {
       yield { type: 'tool-call', id, name, input, invalid: false };
       const output = await run.dispatch({ name, input });
-      if (!run.signal.aborted && !run.auditFailed && proposal.asset.kind === 'symbol' && output.kind === 'result'
+      if (!referent && !run.signal.aborted && !run.auditFailed && proposal.asset.kind === 'symbol' && output.kind === 'result'
         && typeof output.value === 'object' && output.value !== null && 'code' in output.value
         && output.value.code === 'ambiguous_token' && 'candidateIds' in output.value
         && Array.isArray(output.value.candidateIds) && output.value.candidateIds.length >= 2
@@ -820,7 +977,7 @@ export class AIAgent {
         try {
           planned = await proposeRealmArguments(this.llm, text, { path, func: target.name, params: target.params }, options);
         } catch (error) {
-          if (!(error instanceof Error) || !error.message.startsWith('AGENT_REALM_ARGUMENTS_INVALID:')) throw error;
+          if (!isAgentError(error, 'AGENT_REALM_ARGUMENTS_INVALID')) throw error;
           yield* restate();
           return;
         }
@@ -858,27 +1015,45 @@ export class AIAgent {
     const other = intent.requests.find(request => request.target === 'other');
     const walletTools = this.wallet && this.onTransaction && other && options.account === activeAccount
       ? Object.fromEntries(Object.entries(createWalletTools({ sdk: this.wallet, account: options.account, contacts: [], userText: this.userText(settings), onTransaction: this.onTransaction })).filter(([, tool]) => tool.effect === 'read')) : {};
-    const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: `lookup-${++this.runs}`,
+    const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', walletTools, signal: options.signal, budget: options.budget });
     try {
       const hidden = new Set([...onblocBalanceAdapter.toolNames, ...this.balanceAdapter.toolNames]);
       const catalog = run.tools.filter(tool => !hidden.has(tool.name));
       const query = other?.query;
-      let selection = query ? await selectLookupTools(this.llm, query, catalog, { signal: run.signal, contextTokens: options.contextTokens }) : undefined;
-      if (selection?.aborted || run.signal.aborted) { yield { ...this.done(run.signal), warnings: selection?.warnings ?? [] }; return; }
+      if (query && options.diagnostics) {
+        options.diagnostics.catalogTools = catalog.length;
+        if (!catalog.length) options.diagnostics.selection = 'catalog_empty';
+      }
+      let selection = query ? await selectLookupTools(this.llm, query, catalog,
+        { signal: run.signal, contextTokens: options.contextTokens, diagnostics: options.diagnostics }) : undefined;
+      if (selection?.aborted || run.signal.aborted) {
+        if (options.diagnostics) options.diagnostics.aborted = true;
+        yield { ...this.done(run.signal), warnings: selection?.warnings ?? [] };
+        return;
+      }
       const evidence = realmEvidence(this.userText(settings), run, query);
       let realmPath = query && catalog.some(tool => tool.name === 'get_realm_info') ? evidence.requestedPath() : undefined;
       if (realmPath && query && !selection?.toolNames.includes('get_realm_info') && catalog.some(tool => tool.name === 'get_realm_source')) {
         const names = new Set(['get_realm_info', 'get_realm_source', ...(selection?.toolNames ?? [])]);
         const fit = await verifyLookupTools(this.llm, query, catalog.filter(tool => names.has(tool.name)),
           { signal: run.signal, contextTokens: options.contextTokens });
-        if (fit.aborted || run.signal.aborted) { yield { ...this.done(run.signal), warnings: fit.warnings }; return; }
+        if (fit.aborted || run.signal.aborted) {
+          if (options.diagnostics) options.diagnostics.aborted = true;
+          yield { ...this.done(run.signal), warnings: fit.warnings };
+          return;
+        }
+        if (options.diagnostics) options.diagnostics.selection = fit.toolNames.length ? 'selected' : 'fit_rejected';
         const prior = selection;
         selection = { ...fit, metrics: { ...fit.metrics, totalMs: (prior?.metrics.totalMs ?? 0) + fit.metrics.totalMs,
           outputTokens: prior?.metrics.outputTokens !== undefined && fit.metrics.outputTokens !== undefined
             ? prior.metrics.outputTokens + fit.metrics.outputTokens : undefined },
           warnings: [...(prior?.warnings ?? []), ...fit.warnings] };
         if (!fit.toolNames.length) realmPath = undefined;
+      }
+      if (selection && !selection.aborted && options.diagnostics) {
+        options.diagnostics.selectedTools = selection.toolNames.length;
+        options.diagnostics.selectionMs = selection.metrics.totalMs;
       }
       const requiredReads = realmPath
         ? ['get_realm_info', ...(selection?.toolNames ?? []).filter(name => name !== 'get_realm_info' && name !== 'get_realm_source')]
@@ -945,8 +1120,9 @@ export class AIAgent {
         && !run.auditFailed && !run.signal.aborted
         && mentionsIdentifier(this.userText(settings), request.request.asset.value, request.request.asset.kind === 'id')) {
         const result = balanceResultSchema.safeParse(output.value);
-        if (result.success && result.data.status === 'complete' && result.data.assets.length === 1) {
-          options.onBalanceReferent?.(request.request.asset);
+        if (result.success && result.data.status === 'complete') {
+          const { kind, assetId, decimals } = result.data.assets[0];
+          options.onBalanceReferent?.({ request: request.request.asset, kind, assetId, decimals });
         }
       }
     }
@@ -973,7 +1149,7 @@ export class AIAgent {
       try {
         for await (const event of this.llm.generate({ ...settings, tools: undefined, outputSchema: undefined,
           system: [settings.system ?? this.prompt(), `Obtain fresh results from every required read: ${requiredReads.join(', ')}. Unrelated reads do not complete this task.`].join('\n\n'),
-        }, { ...options, loop })) {
+        }, { ...llmOptions(options), loop })) {
           if (event.type === 'done') record(event);
           else if (event.type !== 'text') yield event;
         }

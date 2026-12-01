@@ -50,6 +50,7 @@ function heldAnswers() {
   const done = (text: string): GenerateEvent => ({ type: GenerateEventType.Done, metrics: { totalMs: 1, ttftMs: null },
     aborted: false, finishReason: 'stop', warnings: [], messages: [{ role: 'assistant', content: text }] });
   const llm: LLM = {
+    kind: 'local',
     contextTokens: 8192,
     async *generate() {
       if (calls++ % 2 === 0) {
@@ -131,7 +132,7 @@ describe('agent history', () => {
     session.complete('kept question', 'kept answer');
     const agent = new AIAgent({ llm, harness: new Harness({ toolSources: [source] }), session });
 
-    await expect(collect(agent.run({ prompt: 'x'.repeat(16_385) }))).rejects.toThrow(RangeError);
+    await expect(collect(agent.run({ prompt: 'x'.repeat(16_385) }))).rejects.toMatchObject({ code: 'AGENT_PROMPT_LIMIT' });
 
     expect(model.doGenerateCalls).toEqual([]);
     expect(source).not.toHaveBeenCalled();

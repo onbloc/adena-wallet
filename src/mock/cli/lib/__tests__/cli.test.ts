@@ -1,6 +1,34 @@
-import { boundedNumber, parseArgs, parseChatArgs } from '../cli';
+import { GNO_MAINNET_CHAIN } from '../../../../harness/mcp';
+import { boundedNumber, parseArgs, parseChatArgs, resolveOnblocEnv } from '../cli';
 
 const spec = { values: ['runs', 'out'], flags: ['verbose'] };
+
+describe('Onbloc environment', () => {
+  it('retains mainnet behavior when no overrides are supplied', () => {
+    expect(resolveOnblocEnv({}).chainId).toBe(GNO_MAINNET_CHAIN);
+  });
+
+  it('accepts an explicit endpoint-chain pair', () => {
+    expect(resolveOnblocEnv({
+      ONBLOC_MCP_URL: 'https://test.example/mcp',
+      ONBLOC_CHAIN_ID: 'onyx-1',
+    })).toMatchObject({ endpoint: 'https://test.example/mcp', chainId: 'onyx-1' });
+  });
+
+  it.each([undefined, '', ' '])('requires an endpoint for a custom chain (%p)', (endpoint) => {
+    expect(() => resolveOnblocEnv({
+      ONBLOC_MCP_URL: endpoint, ONBLOC_CHAIN_ID: 'onyx-1',
+    })).toThrow('requires ONBLOC_MCP_URL');
+  });
+
+  it.each(['', ' onyx-1', 'onyx 1', 'onyx-1\n', 'a'.repeat(129)])(
+    'rejects explicitly malformed chain %p', (chainId) => {
+      expect(() => resolveOnblocEnv({
+        ONBLOC_MCP_URL: 'https://test.example/mcp', ONBLOC_CHAIN_ID: chainId,
+      })).toThrow('Invalid Onbloc configuration');
+    }
+  );
+});
 
 describe('parseArgs', () => {
   it('reads options with values and bare flags in any order', () => {
@@ -59,8 +87,9 @@ describe('chat remote model', () => {
     expect(parseChatArgs(['--remote', '--onbloc', '--allow-transaction-preparation'])).toMatchObject({ remote: true, allowTransactionPreparation: true });
   });
 
-  it.each([['--url', 'http://127.0.0.1:1/v1'], ['--model', 'qwen']])('rejects %s, a local-server option', (flag, value) => {
-    expect(() => parseChatArgs(['--remote', flag, value])).toThrow('--url and --model apply to the local server, not --remote.');
+  it('rejects --url, a local-server option, but takes --model as the OpenAI model', () => {
+    expect(() => parseChatArgs(['--remote', '--url', 'http://127.0.0.1:1/v1'])).toThrow('--url applies to the local server, not --remote.');
+    expect(parseChatArgs(['--remote', '--model', 'gpt-5.6']).values.get('model')).toBe('gpt-5.6');
   });
 });
 

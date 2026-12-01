@@ -94,6 +94,34 @@ describe('Onbloc MCP without runtime code generation', () => {
     expect(calls).toEqual([{ name: transferTool.name, arguments: { ...input, address: account } }]);
   });
 
+  it('binds a configured testnet result envelope independently of later config mutations', async () => {
+    const chainId = 'onyx-1';
+    const testOutput = { ...output, network: chainId };
+    const { fetcher, calls } = fakeOnblocMcp([{ ...transferTool, output: testOutput }]);
+    const config = { endpoint, chainId, fetcher };
+    const read = createOnblocReader(config);
+    config.chainId = 'gnoland-1';
+    config.fetcher = async () => { throw new Error('Mutated fetcher must not be used.'); };
+    const tools = await read(account, controller.signal);
+
+    expect(await tools.get(transferTool.name)!.execute(input)).toEqual({
+      kind: 'result', value: { chainId, untrustedData: testOutput },
+    });
+    expect(calls).toEqual([{ name: transferTool.name, arguments: { ...input, address: account } }]);
+  });
+
+  it.each([
+    ['mainnet data', { ...output, network: 'gnoland-1' }],
+    ['foreign testnet data', { ...output, network: 'foreign-test-chain' }],
+    ['another account', { ...output, network: 'onyx-1', address: 'another-account' }],
+  ])('rejects %s on a configured testnet reader', async (_label, invalidOutput) => {
+    const { fetcher, calls } = fakeOnblocMcp([{ ...transferTool, output: invalidOutput }]);
+    const tools = await createOnblocReader({ endpoint, chainId: 'onyx-1', fetcher })(account, controller.signal);
+
+    expect(await tools.get(transferTool.name)!.execute(input)).toEqual({ kind: 'denied', code: 'INVALID_OUTPUT' });
+    expect(calls).toEqual([{ name: transferTool.name, arguments: { ...input, address: account } }]);
+  });
+
   it.each([
     ['missing required fields', {}],
     ['missing pagination limit', { page: input.page }],
@@ -121,5 +149,39 @@ describe('Onbloc MCP without runtime code generation', () => {
 
     expect(await tools.get(transferTool.name)!.execute(input)).toEqual({ kind: 'denied', code: 'INVALID_OUTPUT' });
     expect(calls).toEqual([{ name: transferTool.name, arguments: { ...input, address: account } }]);
+  });
+
+  describe('session termination', () => {
+    // Gives the fake server a session and records the HTTP DELETE that ends it.
+    const withSession = (inner: typeof fetch, onDelete: () => Promise<Response>) => {
+      const deleted = Promise.withResolvers<void>();
+      const fetcher: typeof fetch = async (url, init) => {
+        if (init?.method === 'DELETE') {
+          deleted.resolve();
+          return onDelete();
+        }
+        const response = await inner(url, init);
+        const headers = new Headers(response.headers);
+        headers.set('mcp-session-id', 'session-1');
+        return new Response(response.body, { status: response.status, headers });
+      };
+      return { fetcher, deleted: deleted.promise };
+    };
+
+    it('ends the server session when the run is aborted', async () => {
+      const fake = fakeOnblocMcp([transferTool]);
+      const { fetcher, deleted } = withSession(fake.fetcher, async () => new Response(null, { status: 405 }));
+      await createOnblocReader({ endpoint, fetcher })(account, controller.signal);
+      controller.abort();
+      await deleted;
+    });
+
+    it('still closes and rethrows the discovery error when ending the session fails', async () => {
+      const fake = fakeOnblocMcp([transferTool, transferTool]);
+      const { fetcher, deleted } = withSession(fake.fetcher, async () => { throw new Error('network down'); });
+      await expect(createOnblocReader({ endpoint, fetcher })(account, controller.signal))
+        .rejects.toThrow('Duplicate Onbloc tool name.');
+      await deleted;
+    });
   });
 });
