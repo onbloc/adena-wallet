@@ -50,6 +50,8 @@ Ask for one approval at a time: Adena shows them one by one and reports
 `approval_pending` while another is open. After `approval_timeout`, do not
 simply retry; check `get_sessions` (with `refresh: true`) or the account's
 transactions first, because the user may have approved just in time.
+`adena_timeout` is different: a request that needs no approval (such as
+`get_status`) went unanswered, and calling it again is safe.
 
 ## Messages
 

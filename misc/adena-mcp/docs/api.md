@@ -125,10 +125,11 @@ sources, must stay under 1 MiB.
 | `not_connected` | This process is not connected, or no longer is (the user turned the agent connection off or removed the agent); sessions are paused. Ask the user before calling `connect_wallet` |
 | `wallet_locked` | Ask the user to unlock Adena |
 | `user_rejected` | The user rejected it in Adena |
-| `approval_timeout` | No answer in time; the request was cancelled in Adena. Check before asking again |
+| `approval_timeout` | No answer in time to a request that needs approval; it was cancelled in Adena. Check before asking again |
+| `adena_timeout` | Adena did not answer a request that needs no approval (`get_status`, `get_account`, the check before a session signature) in time. It changes nothing, so calling again is safe |
 | `approval_pending` | Another Adena popup is open; retry after the user finishes it |
 | `connect_cooldown` | The user just rejected or ignored a connection from this program; wait before asking again |
-| `extension_disconnected` | Adena closed the channel while a request was open; its outcome is unknown |
+| `extension_disconnected` | Adena closed the channel while a request was open; its outcome is unknown, except for a request that needs no approval, which is safe to call again |
 | `context_mismatch` | Adena is on another account or network than the request or session |
 | `master_requests_disabled` | `signer: "wallet"` is turned off by the user |
 | `policy_violation` | The session request breaks Adena's agent policy (paths, total spend, lifetime) |

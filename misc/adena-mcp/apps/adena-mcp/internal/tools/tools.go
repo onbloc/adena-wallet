@@ -103,6 +103,7 @@ type Deps struct {
 const (
 	statusTimeout       = 10 * time.Second
 	codeApprovalTimeout = "approval_timeout"
+	codeAdenaTimeout    = "adena_timeout"
 )
 
 var agentNameUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -195,6 +196,41 @@ func bridgeError(err error) error {
 		}
 	default:
 		return &server.ToolError{Code: remote.Code, Message: remote.Message}
+	}
+}
+
+// readError maps failures of requests that need no approval and change
+// nothing in Adena (get_status, get_account): a timeout or a dropped
+// connection leaves nothing to check, so calling again is safe.
+func readError(err error) error {
+	var remote *bridge.Error
+	if errors.As(err, &remote) {
+		switch remote.Code {
+		case codeApprovalTimeout:
+			return adenaTimeoutError()
+		case bridge.CodeExtensionGone:
+			return &server.ToolError{
+				Code: bridge.CodeExtensionGone,
+				Message: "the connection to Adena closed before it answered. The request changes nothing in " +
+					"Adena, so it is safe to call again",
+			}
+		}
+
+		return bridgeError(err)
+	}
+
+	if errors.Is(err, context.DeadlineExceeded) {
+		return adenaTimeoutError()
+	}
+
+	return bridgeError(err)
+}
+
+func adenaTimeoutError() *server.ToolError {
+	return &server.ToolError{
+		Code: codeAdenaTimeout,
+		Message: "Adena did not answer in time (the browser may be busy or asleep). The request needs no " +
+			"approval and changes nothing, so it is safe to call again",
 	}
 }
 

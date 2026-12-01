@@ -139,7 +139,7 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 
 	var account bridge.Account
 	if callErr := d.Bridge.Call(approvalCtx, bridge.MethodGetAccount, agentParams(ctx), &account); callErr != nil {
-		return server.Result{}, bridgeError(callErr)
+		return server.Result{}, readError(callErr)
 	}
 
 	if rpcErr := checkRPCURL(account.RPCURL); rpcErr != nil {

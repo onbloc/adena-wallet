@@ -135,7 +135,7 @@ func walletState(ctx context.Context, d *Deps) (string, *bridge.Status, error) {
 		}
 
 		if !errors.As(err, &remote) || remote.Code != bridge.CodeHostUnavailable {
-			return "", nil, bridgeError(err)
+			return "", nil, readError(err)
 		}
 
 		if !d.Host.Installed() {
@@ -237,7 +237,7 @@ func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 
 	var account bridge.Account
 	if callErr := d.Bridge.Call(accountCtx, bridge.MethodGetAccount, agentParams(ctx), &account); callErr != nil {
-		return server.Result{}, bridgeError(callErr)
+		return server.Result{}, readError(callErr)
 	}
 
 	sessions, err := d.publicRecords(ctx)

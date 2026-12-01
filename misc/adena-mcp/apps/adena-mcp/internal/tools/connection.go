@@ -49,7 +49,7 @@ func liveStatus(ctx context.Context, d *Deps) error {
 			}
 		}
 
-		return bridgeError(err)
+		return readError(err)
 	}
 
 	if !status.HasWallet || !status.Connected {

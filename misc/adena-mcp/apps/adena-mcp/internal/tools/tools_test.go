@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -1415,5 +1416,65 @@ func TestStatusComparesEachManifestWithItsOwnBrowserFamily(t *testing.T) {
 		if got := strings.Contains(res.Text, "does not yet allow every saved id"); got != c.stale {
 			t.Errorf("%s: stale warning %v, want %v", c.name, got, c.stale)
 		}
+	}
+}
+
+func TestReadTimeoutsAreSafeToRetry(t *testing.T) {
+	t.Parallel()
+
+	timeout := fmt.Errorf("call: %w", context.DeadlineExceeded)
+
+	for _, c := range []struct {
+		setup func(*testEnv)
+		args  map[string]any
+		tool  string
+	}{
+		{tool: "get_status", setup: func(e *testEnv) { e.bridge.errs[bridge.MethodGetStatus] = timeout }},
+		{tool: "connect_wallet", setup: func(e *testEnv) { e.bridge.errs[bridge.MethodGetStatus] = timeout }},
+		{tool: "get_status", setup: func(e *testEnv) { e.bridge.errs[bridge.MethodGetAccount] = timeout }},
+		{
+			tool:  "create_session",
+			args:  map[string]any{"allow_paths": []any{"bank/send"}},
+			setup: func(e *testEnv) { e.bridge.errs[bridge.MethodGetAccount] = timeout },
+		},
+		{
+			// The check before each session signature.
+			tool: "send_transaction",
+			args: map[string]any{"messages": []any{sendMsg()}},
+			setup: func(e *testEnv) {
+				putSession(t, e, "bank/send")
+				e.bridge.errs[bridge.MethodGetStatus] = timeout
+			},
+		},
+	} {
+		env := newEnv(t)
+		c.setup(env)
+
+		_, err := env.call(t, c.tool, c.args)
+
+		var te *server.ToolError
+		if !errors.As(err, &te) || te.Code != codeAdenaTimeout || !strings.Contains(te.Message, "safe to call again") {
+			t.Fatalf("%s: got %v, want %s", c.tool, err, codeAdenaTimeout)
+		}
+	}
+
+	env := newEnv(t)
+	env.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeExtensionGone, Message: "closed"}
+
+	_, err := env.call(t, "get_status", nil)
+	if toolErrorCode(err) != bridge.CodeExtensionGone || !strings.Contains(err.Error(), "safe to call again") {
+		t.Fatalf("a dropped read must say it is safe to retry: %v", err)
+	}
+}
+
+func TestApprovalRequestsKeepTheApprovalTimeout(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.bridge.errs[bridge.MethodCreateSession] = context.DeadlineExceeded
+
+	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
+	if toolErrorCode(err) != codeApprovalTimeout {
+		t.Fatalf("got %v, want %s", err, codeApprovalTimeout)
 	}
 }
