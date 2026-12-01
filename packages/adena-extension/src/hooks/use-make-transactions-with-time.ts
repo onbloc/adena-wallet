@@ -104,7 +104,7 @@ export const useMakeTransactionsWithTime = (
       !!transactionHistoryService.supported
       && !!transactions
       && isFetchedTokens
-      && isFetchedGRC721Collections
+      && (!transactionHistoryService.supportedIndexer || isFetchedGRC721Collections)
       && !!allTokenMetainfos
       && tokenLogoMap !== null,
 
