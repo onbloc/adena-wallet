@@ -198,5 +198,41 @@ func imageName(process windows.Handle) (string, error) {
 	return windows.UTF16ToString(buf[:size]), nil
 }
 
-// Args is not read on Windows; Launcher then treats node as a launcher.
-func Args(int) ([]string, error) { return nil, errors.New("not supported on Windows") }
+// maxCommandLineBytes bounds the command line read from another process.
+const maxCommandLineBytes = 64 << 10
+
+// Args returns the command line of pid, split the way the C runtime does.
+func Args(pid int) ([]string, error) {
+	if pid <= 0 || pid > math.MaxUint32 {
+		return nil, fmt.Errorf("invalid pid %d", pid)
+	}
+
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return nil, fmt.Errorf("open process: %w", err)
+	}
+
+	defer windows.CloseHandle(process) //nolint:errcheck // nothing to do if closing a query handle fails
+
+	var size uint32
+
+	err = windows.NtQueryInformationProcess(process, windows.ProcessCommandLineInformation, nil, 0, &size)
+	if !errors.Is(err, windows.STATUS_INFO_LENGTH_MISMATCH) || size < uint32(unsafe.Sizeof(windows.NTUnicodeString{})) ||
+		size > maxCommandLineBytes {
+		return nil, fmt.Errorf("query command line size: %w", err)
+	}
+
+	// uint64 elements keep the UNICODE_STRING header aligned.
+	words := (size + 7) / 8
+	buf := make([]uint64, words)
+
+	err = windows.NtQueryInformationProcess(process, windows.ProcessCommandLineInformation,
+		unsafe.Pointer(&buf[0]), words*8, &size)
+	if err != nil {
+		return nil, fmt.Errorf("query command line: %w", err)
+	}
+
+	commandLine := (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String()
+
+	return windows.DecomposeCommandLine(commandLine)
+}

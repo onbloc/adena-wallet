@@ -2,19 +2,28 @@ package peercred
 
 import (
 	"path"
-	"path/filepath"
 	"strings"
 	"unicode"
 )
 
 const maxLauncherDepth = 6
 
-// Shells and package runners only start another program.
+// Shells, package runners and adena-mcp itself (the Windows protected relaunch
+// is a child of adena-mcp) only start another program.
 var passThrough = map[string]bool{
 	"npm": true, "npx": true, "pnpm": true, "pnpx": true, "yarn": true, "bunx": true, "uv": true, "uvx": true,
 	"sh": true, "bash": true, "zsh": true, "dash": true, "fish": true, "cmd": true, "powershell": true,
-	"pwsh": true, "env": true,
+	"pwsh": true, "env": true, "adena-mcp": true,
 }
+
+// processTree is the OS lookups Launcher walks with, replaced in tests.
+type processTree struct {
+	parent     func(int) (int, error)
+	executable func(int) (string, error)
+	args       func(int) ([]string, error)
+}
+
+var osTree = processTree{parent: Parent, executable: Executable, args: Args}
 
 // Launcher returns the nearest ancestor of pid that is not a shell, a package
 // runner or the adena-mcp launcher: the program that started an agent. A
@@ -23,24 +32,28 @@ var passThrough = map[string]bool{
 // best effort and empty when unknown, and like Executable it reports what the
 // OS records, which a process of the same user can sometimes alter.
 func Launcher(pid int) string {
+	return osTree.launcher(pid)
+}
+
+func (tree processTree) launcher(pid int) string {
 	for range maxLauncherDepth {
-		parent, err := Parent(pid)
+		parent, err := tree.parent(pid)
 		if err != nil || parent <= 1 || parent == pid {
 			return ""
 		}
 
-		exe, err := Executable(parent)
+		exe, err := tree.executable(parent)
 		if err != nil || exe == "" {
 			return ""
 		}
 
 		pid = parent
 
-		switch name := strings.ToLower(strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))); {
+		switch name := programName(exe); {
 		case passThrough[name]:
 			continue
 		case name == "node":
-			if script, runner := nodeScript(parent); !runner {
+			if script, runner := tree.nodeScript(parent); !runner {
 				return cleanLauncher(strings.TrimSpace(exe + " " + script))
 			}
 		default:
@@ -49,6 +62,14 @@ func Launcher(pid int) string {
 	}
 
 	return ""
+}
+
+// programName is the lower-case base name of exe without its extension, for
+// Windows and Unix paths alike.
+func programName(exe string) string {
+	base := exe[strings.LastIndexAny(exe, `/\`)+1:]
+
+	return strings.ToLower(strings.TrimSuffix(base, path.Ext(base)))
 }
 
 // Node options that take the next argument as their value, and those whose
@@ -63,11 +84,11 @@ var (
 
 // nodeScript returns the script a node process runs and whether it is a
 // package runner (npm, npx) or the adena-mcp launcher. Without the command
-// line (Windows), node is taken for a runner. With a command line but no
+// line, node is taken for a runner. With a command line but no
 // script, such as inline code or a title that replaced argv, node itself is
 // reported rather than skipped.
-func nodeScript(pid int) (string, bool) {
-	args, err := Args(pid)
+func (tree processTree) nodeScript(pid int) (string, bool) {
+	args, err := tree.args(pid)
 	if err != nil {
 		return "", true
 	}
@@ -98,7 +119,7 @@ func nodeScript(pid int) (string, bool) {
 // whose name already says so, so no link is followed: argv paths come from
 // another process and may sit on a slow or protected filesystem.
 func isRunnerScript(script string) bool {
-	lower := strings.ToLower(filepath.ToSlash(script))
+	lower := strings.ToLower(strings.ReplaceAll(script, `\`, "/"))
 	base := strings.TrimSuffix(path.Base(lower), path.Ext(lower))
 
 	for _, runner := range []string{"npm", "npx", "pnpm", "yarn"} {
