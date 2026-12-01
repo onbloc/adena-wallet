@@ -342,7 +342,8 @@ jobs:
 
       # Platform packages go first so the launcher never points at missing
       # versions. Each is published under a holding dist-tag; the channel's tag
-      # moves in the next step. A version already on npm is skipped.
+      # moves in the next step. A version already on npm is skipped, and so is
+      # one npm still holds as staged (hidden from reads, refused with E409).
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -353,7 +354,15 @@ jobs:
               echo "$name@$VERSION is already published"
               continue
             fi
-            npm publish "$dir" --access public --provenance --tag ci-pending
+            if ! output=$(npm publish "$dir" --access public --provenance --tag ci-pending 2>&1); then
+              echo "$output"
+              if grep -q "E409" <<< "$output" && grep -qF "previously staged version \"$VERSION\"" <<< "$output"; then
+                echo "$name@$VERSION is already staged on npm"
+                continue
+              fi
+              exit 1
+            fi
+            echo "$output"
           done
 
       # The tag goes to the newest published build of the channel, and never

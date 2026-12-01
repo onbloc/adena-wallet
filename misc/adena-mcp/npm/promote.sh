@@ -16,7 +16,9 @@
 #
 # Needs push access to origin (git credentials), NODE_AUTH_TOKEN,
 # and gh with GH_TOKEN and GITHUB_REPOSITORY to look up a holder's run.
-# PROMOTE_ATTEMPTS and PROMOTE_INTERVAL (seconds) tune the wait.
+# PROMOTE_ATTEMPTS and PROMOTE_INTERVAL (seconds) tune the wait for the lock,
+# PROMOTE_PUBLISH_ATTEMPTS the wait for this run's packages: npm holds a new
+# version as staged, answering E404, for minutes (reports reach 17).
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
@@ -31,6 +33,7 @@ shift 2
 release="$(cd "$(dirname "$0")" && pwd)/release.mjs"
 lock=adena-wallet/mcp-promote-lock
 attempts=${PROMOTE_ATTEMPTS:-90}
+publish_attempts=${PROMOTE_PUBLISH_ATTEMPTS:-180}
 interval=${PROMOTE_INTERVAL:-10}
 held=""
 
@@ -95,6 +98,29 @@ lock_tag() {
   echo "could not take the promotion lock $lock; if its run has stopped, delete the tag" >&2
   return 1
 }
+
+# A just-published version answers E404 while npm holds it as staged; any
+# other read failure stops the run.
+wait_published() {
+  local name=$1 out
+  for ((i = 0; i < publish_attempts; i++)); do
+    if out=$(npm view "$name@$version" version --prefer-online 2>&1) && [ -n "$out" ]; then
+      return 0
+    fi
+    if ! grep -q E404 <<< "$out"; then
+      echo "$out" >&2
+      return 1
+    fi
+    echo "waiting for npm to show $name@$version"
+    sleep "$interval"
+  done
+  echo "$name@$version is still not on npm" >&2
+  return 1
+}
+
+for dir in "$@"; do
+  wait_published "$(node -p "require(require('path').resolve(process.argv[1], 'package.json')).name" "$dir")"
+done
 
 lock_tag
 
