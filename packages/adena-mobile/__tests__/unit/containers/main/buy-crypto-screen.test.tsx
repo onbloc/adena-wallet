@@ -47,13 +47,23 @@ const type = async (...keys: string[]): Promise<void> => {
 };
 
 describe('BuyCryptoScreen', () => {
+  it('fills a preset amount and shows the zero equivalent before typing', async () => {
+    const { navigation } = await setup({ [`${NETWORK.id}:ugnot`]: 'GNOT' });
+
+    expect(screen.getByTestId('buy-amount').props.children).toBe('$0.00');
+    expect(screen.getByText('0 GNOT')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: '$300' }));
+    expect(screen.getByText('~750 GNOT')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('buy-continue'));
+    expect(navigation.navigate).toHaveBeenCalledWith('Checkout', { tokenId: 'ugnot', amount: '300' });
+  });
+
   it('estimates the token amount from the price and continues to checkout', async () => {
     const { navigation } = await setup({ [`${NETWORK.id}:ugnot`]: 'GNOT' });
 
     await type('1', '0', '0', '0', '.', '5', '5', '9');
-    expect(screen.getByTestId('buy-amount').props.children).toBe('1,000.55');
-    expect(screen.getByText('Estimated 2,501.375 GNOT before fees')).toBeTruthy();
-    expect(screen.getByText('Balance: 1 GNOT')).toBeTruthy();
+    expect(screen.getByTestId('buy-amount').props.children).toBe('$1,000.55');
+    expect(screen.getByText('~2,501.375 GNOT')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('buy-continue'));
     expect(navigation.navigate).toHaveBeenCalledWith('Checkout', { tokenId: 'ugnot', amount: '1000.55' });
@@ -66,7 +76,8 @@ describe('BuyCryptoScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Gnoswap, Balance: 0 GNS' }));
     await type('5');
     // No GNS price, so no estimate.
-    expect(screen.queryByText(/Estimated/)).toBeNull();
+    expect(screen.queryByText(/^~/)).toBeNull();
+    expect(screen.getByText('GNS')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('buy-continue'));
     expect(navigation.navigate).toHaveBeenCalledWith('Checkout', { tokenId: 'gns', amount: '5' });
   });
@@ -76,7 +87,7 @@ describe('BuyCryptoScreen', () => {
 
     await type('5');
     expect(screen.getByText('Buying GNOT isn’t available yet')).toBeTruthy();
-    expect(screen.queryByText(/Estimated/)).toBeNull();
+    expect(screen.queryByText(/^~/)).toBeNull();
     await fireEvent.press(screen.getByTestId('buy-continue'));
     expect(navigation.navigate).not.toHaveBeenCalled();
   });

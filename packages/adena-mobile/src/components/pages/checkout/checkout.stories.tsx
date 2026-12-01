@@ -8,11 +8,11 @@ const meta = {
   component: CheckoutPage,
   parameters: { layout: 'fullscreen' },
   args: {
-    amountLabel: '$150.00',
     tokenName: 'Gno.land',
     providers: [
-      { id: 'provider-a', name: 'Provider A', paymentMethods: 'Debit card · Apple Pay' },
-      { id: 'provider-b', name: 'Provider B', paymentMethods: 'Debit card' },
+      { id: 'provider-a', name: 'Provider A', paymentMethods: 'Debit card · Instant ACH · Apple Pay' },
+      { id: 'provider-b', name: 'Provider B', paymentMethods: 'Debit card · ACH · Apple Pay' },
+      { id: 'provider-c', name: 'Provider C', paymentMethods: 'Debit card · ACH' },
     ],
     onSelectProvider: fn(),
     onBack: fn(),

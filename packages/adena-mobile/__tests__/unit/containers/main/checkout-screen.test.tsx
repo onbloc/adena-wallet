@@ -44,8 +44,7 @@ describe('CheckoutScreen', () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
 
     await setup();
-    expect(screen.getByText('$150.50')).toBeTruthy();
-    expect(screen.getByText('Buying Gno.land')).toBeTruthy();
+    expect(screen.getByText('Checkout with')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Fixture Pay, Debit card · Apple Pay' }));
 
     expect(openURL).toHaveBeenCalledWith(`https://buy.example/?wallet=${ADDRESS}&amount=150.5&fiat=USD&asset=GNOT`);

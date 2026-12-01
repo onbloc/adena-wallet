@@ -10,15 +10,17 @@ const meta = {
   component: BuyCryptoPage,
   parameters: { layout: 'fullscreen' },
   args: {
-    amountLabel: '150',
+    amountLabel: '100',
     currency: 'USD',
-    estimateLabel: 'Estimated 357.142857 GNOT before fees',
+    estimateLabel: '~238.095238 GNOT',
     token: gnot,
     tokenOptions: [gnot, { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', balanceLabel: 'Balance: 49,985 GNS' }],
     tokenPickerVisible: false,
     onOpenTokenPicker: fn(),
     onCloseTokenPicker: fn(),
     onSelectToken: fn(),
+    presets: ['100', '300', '1000'],
+    onPreset: fn(),
     canContinue: true,
     onKeyPress: fn(),
     onContinue: fn(),
@@ -32,7 +34,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Entry: Story = {};
 
-export const Empty: Story = { args: { amountLabel: '', estimateLabel: undefined, canContinue: false } };
+export const Empty: Story = { args: { amountLabel: '', estimateLabel: '0 GNOT', canContinue: false } };
 
 export const Unavailable: Story = {
   args: {
