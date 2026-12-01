@@ -197,7 +197,8 @@ func TestRefreshReportsAnExpiredSessionStillOnChain(t *testing.T) {
 	env := newEnv(t)
 	address := putSession(t, env, "bank/send")
 
-	if _, err := env.store.Update(address, func(r *session.Record) { r.ExpiresAt = testNow.Add(-time.Minute).Unix() }); err != nil {
+	expire := func(r *session.Record) { r.ExpiresAt = testNow.Add(-time.Minute).Unix() }
+	if _, err := env.store.Update(address, expire); err != nil {
 		t.Fatal(err)
 	}
 
@@ -207,7 +208,8 @@ func TestRefreshReportsAnExpiredSessionStillOnChain(t *testing.T) {
 	}
 
 	entry := sessionEntry(t, res, address)
-	if entry["on_chain"] != true || entry["status"] != session.StatusActive || entry["expired"] != true || entry["note"] == nil {
+	if entry["on_chain"] != true || entry["status"] != session.StatusActive ||
+		entry["expired"] != true || entry["note"] == nil {
 		t.Fatalf("expiry is not absence: got %v", entry)
 	}
 
