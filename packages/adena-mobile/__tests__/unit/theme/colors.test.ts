@@ -25,7 +25,7 @@ const contrast = (a: string, b: string): number => {
 
 describe('palettes', () => {
   it('hold hex primitives', () => {
-    expect(Object.keys(palette)).toHaveLength(12);
+    expect(Object.keys(palette)).toHaveLength(13);
     [...Object.values(palette), ...Object.values(darkPalette)].forEach(hex => expect(hex).toMatch(/^#[0-9A-F]{6}$/));
   });
 });
@@ -56,6 +56,8 @@ describe.each([['light', lightColors, palette], ['dark', darkColors, darkPalette
     ['error on surfaces', c => [c.status.error, c.background.surface], 4.5],
     ['destructive action label', c => [c.text.inverse, c.status.error], 4.5],
     ['input border on surfaces', c => [c.border.input, c.background.surface], 3],
+    ['off switch track on subtle rows', c => [c.action.track, c.background.subtle], 1.3],
+    ['off switch thumb on its track', c => [c.action.thumb, c.action.track], 1.5],
   ])('keeps %s readable', (_, pick, minimum) => {
     const [foreground, background] = pick(colors);
 
