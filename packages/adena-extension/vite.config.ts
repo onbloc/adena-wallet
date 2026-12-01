@@ -34,6 +34,10 @@ const WEB3AUTH_ENV_KEYS = [
   'X_AUTH0_DOMAIN',
 ];
 
+// The git tag a QA build is made from (e.g. v1.23.0-rc.0); it picks the
+// adena-mcp channel the AI agent setup page shows. Empty for local builds.
+const BUILD_TAG_ENV_KEY = 'ADENA_BUILD_TAG';
+
 // AMO rejects any script over 5MB, so large chunks are split below it.
 const MAX_CHUNK_SIZE = 3 * 1024 * 1024;
 
@@ -193,7 +197,10 @@ export default defineConfig(({ mode }) => {
   // Real environment variables (CI secrets) take precedence over the local .env file.
   const env = loadEnv(mode, root, '');
   const define = Object.fromEntries(
-    WEB3AUTH_ENV_KEYS.map(key => [`process.env.${key}`, JSON.stringify(env[key] ?? '')]),
+    [...WEB3AUTH_ENV_KEYS, BUILD_TAG_ENV_KEY].map(key => [
+      `process.env.${key}`,
+      JSON.stringify(env[key] ?? ''),
+    ]),
   );
 
   return {
@@ -224,6 +231,7 @@ export default defineConfig(({ mode }) => {
         input: {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
+          'agent-setup': resolve(root, 'agent-setup.html'),
         },
         output: {
           codeSplitting: {

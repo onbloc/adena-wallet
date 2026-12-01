@@ -15,6 +15,7 @@ import { CosmosDocument, Document } from 'adena-module';
 
 export const REGISTER_PATH = 'register.html' as const;
 export const SECURITY_PATH = 'security.html' as const;
+export const AGENT_SETUP_PATH = 'agent-setup.html' as const;
 
 export enum RoutePath {
   Home = '/',
@@ -96,6 +97,7 @@ export enum RoutePath {
   RemoveAccount = '/settings/security-privacy/remove-account',
   ResetWallet = '/settings/security-privacy/reset-wallet',
   SettingAutoLockTimer = '/settings/security-privacy/auto-lock-timer',
+  SettingAgentConnection = '/settings/agent-connection',
 
   // web
   WebNotFound = '/web/not-found',
@@ -301,6 +303,7 @@ export type RouteParams = {
     from: 'forgot-password';
   } | null;
   [RoutePath.SettingAutoLockTimer]: null;
+  [RoutePath.SettingAgentConnection]: null;
 
   [RoutePath.WebNotFound]: null;
   [RoutePath.WebConnectLedger]: null;
