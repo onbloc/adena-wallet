@@ -12,19 +12,19 @@ import {
   pinVersion,
   planRelease,
   TAG_PREFIX,
-  utcTimestamp,
+  unixTimestamp,
 } from '../release.mjs';
 
 const tag = (v) => `${TAG_PREFIX}${v}`;
-const TS = '20261201093000';
+const TS = '1796117400';
 
 test('orders versions by semver precedence', () => {
   const ordered = [
-    '0.1.0-qa.20261201000000',
-    '0.1.0-qa.20261202000000',
-    '0.1.0-rc.20261201000000',
+    '0.1.0-qa.1796083200',
+    '0.1.0-qa.1796169600',
+    '0.1.0-rc.1796083200',
     '0.1.0',
-    '0.1.1-qa.20261130000000',
+    '0.1.1-qa.1795996800',
     '0.2.0',
   ];
   for (let i = 1; i < ordered.length; i += 1) {
@@ -38,7 +38,7 @@ test('bumps and stamps versions', () => {
   assert.equal(bumpVersion('1.2.3', 'patch'), '1.2.4');
   assert.equal(bumpVersion('1.2.3', 'minor'), '1.3.0');
   assert.equal(bumpVersion('1.2.3', 'major'), '2.0.0');
-  assert.equal(utcTimestamp(new Date('2026-12-01T09:30:00.123Z')), TS);
+  assert.equal(unixTimestamp(new Date('2026-12-01T09:30:00.123Z')), TS);
 });
 
 test('starts from 0.0.1 without tags', () => {
@@ -55,7 +55,7 @@ test('starts from 0.0.1 without tags', () => {
 });
 
 test('builds qa and rc above the latest release', () => {
-  const tags = [tag('0.1.0'), tag('0.1.1-qa.20261130000000'), tag('0.2.0-rc.20261130000000'), 'v1.22.5'];
+  const tags = [tag('0.1.0'), tag('0.1.1-qa.1795996800'), tag('0.2.0-rc.1795996800'), 'v1.22.5'];
   assert.equal(latestRelease(tags), '0.1.0');
   assert.equal(planRelease({ channel: 'qa', tags, timestamp: TS }).version, `0.1.1-qa.${TS}`);
   assert.equal(planRelease({ channel: 'qa', tags, version: '0.3.0', timestamp: TS }).version, `0.3.0-qa.${TS}`);
@@ -70,15 +70,15 @@ test('builds qa and rc above the latest release', () => {
 });
 
 test('releases the core of an rc', () => {
-  const tags = [tag('0.1.0'), tag('0.2.0-rc.20261130000000'), tag('0.2.0-rc.20261201000000')];
+  const tags = [tag('0.1.0'), tag('0.2.0-rc.1795996800'), tag('0.2.0-rc.1796083200')];
   const latest = planRelease({ channel: 'release', tags });
   assert.equal(latest.version, '0.2.0');
   assert.equal(latest.tag, tag('0.2.0'));
   assert.equal(latest.npmTag, 'latest');
-  assert.equal(latest.fromTag, tag('0.2.0-rc.20261201000000'));
+  assert.equal(latest.fromTag, tag('0.2.0-rc.1796083200'));
 
-  const chosen = planRelease({ channel: 'release', tags, rcTag: tag('0.2.0-rc.20261130000000') });
-  assert.equal(chosen.fromTag, tag('0.2.0-rc.20261130000000'));
+  const chosen = planRelease({ channel: 'release', tags, rcTag: tag('0.2.0-rc.1795996800') });
+  assert.equal(chosen.fromTag, tag('0.2.0-rc.1795996800'));
 
   assert.throws(() => planRelease({ channel: 'release', tags: [] }), /no rc tag/);
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.9.0-rc.1') }), /does not exist/);

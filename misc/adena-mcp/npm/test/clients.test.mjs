@@ -9,8 +9,8 @@ const specOf = (version) => serverCommand(version).args.at(-1);
 
 test('pins a release and follows the dist-tag for qa and rc builds', () => {
   assert.equal(specOf('0.2.0'), '@adena-wallet/mcp@0.2.0');
-  assert.equal(specOf('0.2.0-qa.20261201093000'), '@adena-wallet/mcp@qa');
-  assert.equal(specOf('0.2.0-rc.20261201093000'), '@adena-wallet/mcp@rc');
+  assert.equal(specOf('0.2.0-qa.1796117400'), '@adena-wallet/mcp@qa');
+  assert.equal(specOf('0.2.0-rc.1796117400'), '@adena-wallet/mcp@rc');
   assert.equal(specOf('0.0.0'), '@adena-wallet/mcp');
   assert.equal(prereleaseChannel('0.2.0-beta.1'), null);
 });

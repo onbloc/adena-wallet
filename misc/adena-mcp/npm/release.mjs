@@ -4,8 +4,8 @@
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
 //
-// Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<UTC
-// timestamp> and X.Y.Z-rc.<UTC timestamp>; a release is the core of an rc.
+// Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
+// seconds> and X.Y.Z-rc.<unix seconds>; a release is the core of an rc.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,8 +72,9 @@ export function bumpVersion(version, part) {
   throw new Error(`unknown bump ${part}; use patch, minor or major`);
 }
 
-export function utcTimestamp(date = new Date()) {
-  return date.toISOString().replace(/\D/g, '').slice(0, 14);
+// Ten digits until 2286, so builds also sort as plain numbers.
+export function unixTimestamp(date = new Date()) {
+  return String(Math.floor(date.getTime() / 1000));
 }
 
 const versionsOf = (tags) =>
@@ -94,7 +95,7 @@ function requireCore(version, name) {
 // Decides the version, tag and npm dist-tags for a run. qa and rc versions
 // must be above the latest release, or npx and the host upgrade would treat
 // them as older.
-export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = utcTimestamp() }) {
+export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = unixTimestamp() }) {
   const released = latestRelease(tags);
 
   if (channel === 'qa' || channel === 'rc') {

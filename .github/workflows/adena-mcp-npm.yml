@@ -3,8 +3,8 @@ name: Release adena-mcp
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
 # to npm and tags the commit in one go: a tag pushed with GITHUB_TOKEN would not
 # start another workflow.
-#   qa       X.Y.Z-qa.<UTC timestamp>, dist-tag qa. Any branch.
-#   rc       X.Y.Z-rc.<UTC timestamp>, dist-tags rc and qa. main only. Opens a
+#   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch.
+#   rc       X.Y.Z-rc.<unix seconds>, dist-tags rc and qa. main only. Opens a
 #            version bump PR first when the plugin files pin another version.
 #   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
 #            latest. main only.
