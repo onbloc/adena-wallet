@@ -407,22 +407,25 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   direction, so a machine that moves between channels never runs a server and
   a host from different builds. A release replaces only an older host.
 - A release ships plugin files that pin it, so the rc it comes from must pin
-  `X.Y.Z`. When the plugin files pin another version, the rc run commits the
-  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) in the `pin`
-  job and builds that commit. `main` requires pull requests, so the
-  `onbloc-release` app must be allowed to bypass them in the branch
-  protection; otherwise the run stops and says so. The pin lands on `main`
-  before the build and the publish approval, so a run that fails later leaves
-  it there for the next rc, and such an rc asks the `npm-release` reviewers
-  twice (pin, then publish).
+  `X.Y.Z`. When the plugin files pin another version, the rc run's `pin` job
+  commits the new pin (`chore(adena-mcp): pin the plugin to X.Y.Z`) on top of
+  the run's commit and builds that commit. The pin commit stays off `main`,
+  under the tag `adena-wallet/mcp-pin/v<rc version>` and then the rc tag,
+  because the marketplace installs from `main` and must never name a version
+  that is not on npm. A release accepts an rc tag on such a commit only if
+  its parent is on `main` and it changes nothing but the pin files.
+- Once a release has published `latest`, the run pins `main` to `X.Y.Z`.
+  `main` requires pull requests, so the `onbloc-release` app must be allowed
+  to bypass them in the branch protection; otherwise that step fails and says
+  so, and `main` can be pinned by a PR instead.
 - rc and release tags, the pin commit and GitHub releases are made by the
   `onbloc-release` app, through the `RELEASE_APP_ID` variable and the
   `RELEASE_APP_PRIVATE_KEY` secret of the `npm-release` environment. The app
   needs contents (read and write). qa tags, the promotion lock and the qa
   request tag deletion use the workflow token.
 - A failed run can be re-run, failed jobs or all: the version comes from the
-  run's creation time, an rc reuses the pin commit an earlier attempt pushed
-  (found in `main`'s history even after `main` moved on),
+  run's creation time, an rc reuses the pin commit an earlier attempt tagged,
+  a release finds `main` already pinned,
   and versions already on npm, an existing tag on the same commit and an
   existing GitHub release are skipped. A release whose tag already exists is
   accepted only from the same rc commit.

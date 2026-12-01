@@ -7,6 +7,7 @@
 //   node npm/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
+//   node npm/release.mjs pin-commit --files a,b   exits 1 unless the repo paths are pin files only
 //
 // Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
 // seconds> and X.Y.Z-rc.<unix seconds>; a release is the core of an rc.
@@ -31,6 +32,18 @@ export const PLUGIN_MANIFESTS = [
   'plugin/gemini-extension.json',
 ];
 const MARKETPLACE = path.join(repoRoot, '.claude-plugin', 'marketplace.json');
+
+// Repository paths a pin commit may change.
+export const PIN_PATHS = [
+  ...new Set([...PLUGIN_LAUNCHERS, ...PLUGIN_MANIFESTS].map((f) => `misc/adena-mcp/${f}`)),
+  '.claude-plugin/marketplace.json',
+];
+
+// An rc pin commit sits off main, so release accepts it only if it changes
+// nothing but the pin files.
+export function onlyPinFiles(changed) {
+  return changed.length > 0 && changed.every((file) => PIN_PATHS.includes(file));
+}
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 
@@ -253,7 +266,10 @@ function main([command, ...rest]) {
     pinVersion(requireCore(flags.version, '--version'));
     return 0;
   }
-  throw new Error('usage: release.mjs plan|highest|newer|pinned|pin [flags]');
+  if (command === 'pin-commit') {
+    return onlyPinFiles((flags.files ?? '').split(',').filter(Boolean)) ? 0 : 1;
+  }
+  throw new Error('usage: release.mjs plan|highest|newer|pinned|pin|pin-commit [flags]');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

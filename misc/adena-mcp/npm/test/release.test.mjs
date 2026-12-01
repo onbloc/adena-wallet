@@ -9,6 +9,8 @@ import {
   compareVersions,
   highestForChannel,
   latestRelease,
+  onlyPinFiles,
+  PIN_PATHS,
   pinProblems,
   pinVersion,
   planRelease,
@@ -151,4 +153,12 @@ test('refuses a channel outside the allowlist', () => {
   for (const channel of ['qa|rc', '.*', 'q.', '', undefined]) {
     assert.throws(() => highestForChannel(versions, channel), /unknown channel/);
   }
+});
+
+test('a pin commit may change only the pin files', () => {
+  assert.ok(onlyPinFiles(['misc/adena-mcp/plugin/.mcp.json', '.claude-plugin/marketplace.json']));
+  assert.ok(onlyPinFiles(PIN_PATHS));
+  assert.ok(!onlyPinFiles([]));
+  assert.ok(!onlyPinFiles(['misc/adena-mcp/plugin/.mcp.json', 'misc/adena-mcp/npm/release.mjs']));
+  assert.ok(!onlyPinFiles(['.github/workflows/adena-mcp-npm.yml']));
 });
