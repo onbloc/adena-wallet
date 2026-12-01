@@ -4,7 +4,7 @@ package peercred
 
 import (
 	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,35 +50,29 @@ func TestArgsOfThisProcess(t *testing.T) {
 func TestIsRunnerScript(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-	launcherJS := filepath.Join(dir, "node_modules", "@adena-wallet", "mcp", "bin", "adena-mcp.js")
-	link := filepath.Join(dir, "node_modules", ".bin", "launcher")
-
-	if err := os.MkdirAll(filepath.Dir(launcherJS), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(launcherJS, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Symlink(launcherJS, link); err != nil {
-		t.Fatal(err)
-	}
-
 	for script, want := range map[string]bool{
-		"/tmp/_npx/abc/node_modules/.bin/adena-mcp": true,
-		"/usr/lib/node_modules/npm/bin/npx-cli.js":  true,
-		link: true,
-		"/usr/lib/node_modules/@google/gemini-cli/dist/index.js": false,
-		"/opt/homebrew/bin/claude":                               false,
+		"/tmp/_npx/abc/node_modules/.bin/adena-mcp":                 true,
+		"/usr/lib/node_modules/npm/bin/npx-cli.js":                  true,
+		"/home/u/.yarn/releases/yarn-4.5.0.cjs":                     true,
+		"/usr/lib/node_modules/@adena-wallet/mcp/bin/adena-mcp.js":  true,
+		"/usr/lib/node_modules/@adena-wallet/mcp-extra/bin/tool.js": false,
+		"/usr/lib/node_modules/@google/gemini-cli/dist/index.js":    false,
+		"/opt/homebrew/bin/claude":                                  false,
 	} {
 		if got := isRunnerScript(script); got != want {
 			t.Errorf("%s: got %v, want %v", script, got, want)
 		}
+	}
+}
+
+func TestCleanLauncher(t *testing.T) {
+	t.Parallel()
+
+	if got := cleanLauncher("node /a\n\u202eb\u2028c"); got != "node /abc" {
+		t.Fatalf("got %q", got)
+	}
+
+	if got := cleanLauncher(strings.Repeat("x", 2000)); len(got) != maxLauncherLength {
+		t.Fatalf("got %d bytes", len(got))
 	}
 }

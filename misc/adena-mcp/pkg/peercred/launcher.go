@@ -4,14 +4,16 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 const maxLauncherDepth = 6
 
 // Shells and package runners only start another program.
 var passThrough = map[string]bool{
-	"npm": true, "npx": true, "sh": true, "bash": true, "zsh": true, "dash": true,
-	"fish": true, "cmd": true, "powershell": true, "pwsh": true, "env": true, "uv": true,
+	"npm": true, "npx": true, "pnpm": true, "pnpx": true, "yarn": true, "bunx": true, "uv": true, "uvx": true,
+	"sh": true, "bash": true, "zsh": true, "dash": true, "fish": true, "cmd": true, "powershell": true,
+	"pwsh": true, "env": true,
 }
 
 // Launcher returns the nearest ancestor of pid that is not a shell, a package
@@ -39,10 +41,10 @@ func Launcher(pid int) string {
 			continue
 		case name == "node":
 			if script, runner := nodeScript(parent); !runner {
-				return strings.TrimSpace(exe + " " + script)
+				return cleanLauncher(strings.TrimSpace(exe + " " + script))
 			}
 		default:
-			return exe
+			return cleanLauncher(exe)
 		}
 	}
 
@@ -80,7 +82,8 @@ func nodeScript(pid int) (string, bool) {
 			i++
 
 			continue
-		case strings.HasPrefix(arg, "-"):
+		case strings.HasPrefix(arg, "-"), isNumber(arg):
+			// A bare number is the value of an option given as "--opt value".
 			continue
 		}
 
@@ -90,26 +93,44 @@ func nodeScript(pid int) (string, bool) {
 	return "", false
 }
 
-// isRunnerScript recognizes npm, npx and the adena-mcp launcher, also through
-// a symlink such as node_modules/.bin/adena-mcp, which npx runs.
+// isRunnerScript recognizes package runners and the adena-mcp launcher by the
+// script's own path. npx runs the launcher through node_modules/.bin/adena-mcp,
+// whose name already says so, so no link is followed: argv paths come from
+// another process and may sit on a slow or protected filesystem.
 func isRunnerScript(script string) bool {
-	paths := []string{script}
+	lower := strings.ToLower(filepath.ToSlash(script))
+	base := strings.TrimSuffix(path.Base(lower), path.Ext(lower))
 
-	if filepath.IsAbs(script) {
-		if resolved, err := filepath.EvalSymlinks(script); err == nil {
-			paths = append(paths, resolved)
-		}
-	}
-
-	for _, p := range paths {
-		lower := strings.ToLower(filepath.ToSlash(p))
-		base := strings.TrimSuffix(path.Base(lower), path.Ext(lower))
-
-		if strings.Contains(base, "npm") || strings.Contains(base, "npx") || base == "adena-mcp" ||
-			strings.Contains(lower, "@adena-wallet/mcp") {
+	for _, runner := range []string{"npm", "npx", "pnpm", "yarn"} {
+		if strings.Contains(base, runner) {
 			return true
 		}
 	}
 
-	return false
+	return base == "adena-mcp" || strings.Contains(lower, "/@adena-wallet/mcp/")
+}
+
+func isNumber(arg string) bool {
+	return arg != "" && strings.Trim(arg, "0123456789") == ""
+}
+
+// maxLauncherLength bounds the reported launcher, which carries argv text.
+const maxLauncherLength = 512
+
+// cleanLauncher drops control and format characters from the text another
+// process wrote and bounds its length.
+func cleanLauncher(text string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+
+		return r
+	}, text)
+
+	if len(cleaned) > maxLauncherLength {
+		cleaned = strings.ToValidUTF8(cleaned[:maxLauncherLength], "")
+	}
+
+	return cleaned
 }
