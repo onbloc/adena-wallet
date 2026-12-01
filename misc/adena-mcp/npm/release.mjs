@@ -4,6 +4,7 @@
 //     (--version and --bump apply to rc only)
 //   node npm/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
 //     prints the newest published version of a channel, for its dist-tag
+//   node npm/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
 //
@@ -114,14 +115,15 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
   }
 
   if (channel === 'release') {
-    let rc;
-    if (rcTag) {
-      rc = rcTag.startsWith(TAG_PREFIX) ? rcTag.slice(TAG_PREFIX.length) : rcTag;
-    } else {
-      rc = latestRc(tags);
+    // Named explicitly, so a re-run releases the same rc even if a newer one
+    // was published meanwhile.
+    if (!rcTag) {
+      const newest = latestRc(tags);
+      throw new Error(`rc_tag is required${newest ? `; the newest rc is ${TAG_PREFIX}${newest}` : '; there is no rc yet'}`);
     }
-    if (!rc || !/^rc\./.test(parseVersion(rc)?.pre ?? '')) {
-      throw new Error(rcTag ? `${rcTag} is not an rc tag` : 'no rc tag to release');
+    const rc = rcTag.startsWith(TAG_PREFIX) ? rcTag.slice(TAG_PREFIX.length) : rcTag;
+    if (!/^rc\./.test(parseVersion(rc)?.pre ?? '')) {
+      throw new Error(`${rcTag} is not an rc tag`);
     }
     if (!tags.includes(`${TAG_PREFIX}${rc}`)) throw new Error(`tag ${TAG_PREFIX}${rc} does not exist`);
     const core = parseVersion(rc).core.join('.');
@@ -225,6 +227,12 @@ function main([command, ...rest]) {
     console.log(highestForChannel(list, flags.channel) ?? '');
     return 0;
   }
+  if (command === 'newer') {
+    if (!parseVersion(flags.version)) throw new Error(`--version must be a semver, got ${JSON.stringify(flags.version)}`);
+    if (!flags.than) return 0;
+    if (!parseVersion(flags.than)) throw new Error(`--than must be a semver, got ${JSON.stringify(flags.than)}`);
+    return compareVersions(flags.version, flags.than) > 0 ? 0 : 1;
+  }
   if (command === 'pinned') {
     const problems = pinProblems(requireCore(flags.version, '--version'));
     for (const problem of problems) console.error(problem);
@@ -234,7 +242,7 @@ function main([command, ...rest]) {
     pinVersion(requireCore(flags.version, '--version'));
     return 0;
   }
-  throw new Error('usage: release.mjs plan|highest|pinned|pin [flags]');
+  throw new Error('usage: release.mjs plan|highest|newer|pinned|pin [flags]');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

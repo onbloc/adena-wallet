@@ -5,16 +5,16 @@ name: Release adena-mcp
 # GitHub releases are made by the onbloc-release app (RELEASE_APP_ID and
 # RELEASE_APP_PRIVATE_KEY). A run's version comes from its creation time, so
 # "Re-run all jobs" plans the same version, and publishing, tagging and the
-# GitHub release skip what already exists. Runs are not serialized: each points
-# its dist-tag at the newest published build of its channel, not at its own, so
-# a late or concurrent run never moves a channel back.
+# GitHub release skip what already exists. Runs are not queued, so none is
+# cancelled; only the dist-tag update is exclusive (npm/promote.sh), and it
+# never moves a channel back.
 #   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always
 #            the patch after the latest release (0.0.1 without releases).
 #   rc       X.Y.Z-rc.<unix seconds>, dist-tag rc. main only. When the plugin
 #            files pin another version, commits the new pin to main first;
 #            the app must be allowed to bypass main's required pull requests.
-#   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
-#            latest. main only.
+#   release  the core X.Y.Z of the rc tag named in rc_tag, rebuilt from its
+#            commit, dist-tag latest. main only.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
 # workflow_dispatch needs this file on the default branch, a pushed tag does
 # not. <label> is any name; the request tag is deleted after a successful run.
@@ -38,7 +38,7 @@ on:
         options: [patch, minor, major]
         default: patch
       rc_tag:
-        description: "release: rc tag to release (default: the latest rc)"
+        description: "release: the rc tag to release, e.g. adena-wallet/mcp-v0.2.0-rc.1796117400 (required)"
         required: false
 
 permissions:
@@ -261,33 +261,14 @@ jobs:
             npm publish "$dir" --access public --provenance --tag ci-pending
           done
 
-      # The tag goes to the newest published build of the channel, not to this
-      # run's, so a run that finishes after a newer one leaves it alone. Checked
-      # again after a pause, which settles runs that moved it at the same time.
+      # The tag goes to the newest published build of the channel, and never
+      # lower than where it is. promote.sh holds a lock in the repository while
+      # it reads, compares and writes, so runs never interleave there; a run
+      # that finds the lock taken waits for it.
       - name: Point the dist-tag at the newest build
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          promote() {
-            versions=$(npm view @adena-wallet/mcp versions --json --prefer-online 2>/dev/null || echo '[]')
-            target=$(node misc/adena-mcp/npm/release.mjs highest --channel "$NPM_TAG" \
-              --versions "$versions" --include "$VERSION")
-            for dir in dist/mcp-*/ dist/mcp/; do
-              name=$(node -p "require('./$dir/package.json').name")
-              current=$(npm view "$name" "dist-tags.$NPM_TAG" --prefer-online 2>/dev/null || true)
-              if [ "$current" != "$target" ]; then
-                npm dist-tag add "$name@$target" "$NPM_TAG"
-              fi
-            done
-            echo "$NPM_TAG -> $target"
-          }
-          promote
-          sleep 20
-          promote
-          for dir in dist/mcp-*/ dist/mcp/; do
-            name=$(node -p "require('./$dir/package.json').name")
-            npm dist-tag rm "$name" ci-pending > /dev/null 2>&1 || true
-          done
+        run: bash misc/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       - name: Tag the commit
         run: |

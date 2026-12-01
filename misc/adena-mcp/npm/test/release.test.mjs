@@ -71,24 +71,30 @@ test('builds qa and rc above the latest release', () => {
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.2.0-rc.1' }), /must be X.Y.Z/);
 });
 
-test('releases the core of an rc', () => {
+test('releases the core of a named rc', () => {
   const tags = [tag('0.1.0'), tag('0.2.0-rc.1795996800'), tag('0.2.0-rc.1796083200')];
-  const latest = planRelease({ channel: 'release', tags });
-  assert.equal(latest.version, '0.2.0');
-  assert.equal(latest.tag, tag('0.2.0'));
-  assert.equal(latest.npmTag, 'latest');
-  assert.equal(latest.fromTag, tag('0.2.0-rc.1796083200'));
+  const plan = planRelease({ channel: 'release', tags, rcTag: tag('0.2.0-rc.1796083200') });
+  assert.equal(plan.version, '0.2.0');
+  assert.equal(plan.tag, tag('0.2.0'));
+  assert.equal(plan.npmTag, 'latest');
+  assert.equal(plan.fromTag, tag('0.2.0-rc.1796083200'));
+  assert.equal(plan.retry, false);
 
-  const chosen = planRelease({ channel: 'release', tags, rcTag: tag('0.2.0-rc.1795996800') });
-  assert.equal(chosen.fromTag, tag('0.2.0-rc.1795996800'));
-
-  assert.throws(() => planRelease({ channel: 'release', tags: [] }), /no rc tag/);
+  // The rc must be named, so a re-run cannot pick a newer one.
+  assert.throws(() => planRelease({ channel: 'release', tags }), /rc_tag is required; the newest rc is adena-wallet\/mcp-v0.2.0-rc.1796083200/);
+  assert.throws(() => planRelease({ channel: 'release', tags: [] }), /rc_tag is required; there is no rc yet/);
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.9.0-rc.1') }), /does not exist/);
-  assert.equal(latest.retry, false);
+  assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.2.0') }), /is not an rc tag/);
 
   // The released version itself passes as a retry; the workflow checks that
-  // its tag is on the rc's commit.
-  assert.equal(planRelease({ channel: 'release', tags: [...tags, tag('0.2.0')] }).retry, true);
+  // its tag is on the rc's commit. A newer rc published meanwhile is ignored.
+  const retried = planRelease({
+    channel: 'release',
+    tags: [...tags, tag('0.2.0'), tag('0.3.0-rc.1796200000')],
+    rcTag: tag('0.2.0-rc.1796083200'),
+  });
+  assert.equal(retried.version, '0.2.0');
+  assert.equal(retried.retry, true);
 
   // An old rc whose version was never released cannot become latest.
   const later = [tag('0.2.0-rc.1795996800'), tag('0.3.0-rc.1796083200'), tag('0.3.0')];

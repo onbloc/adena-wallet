@@ -351,7 +351,7 @@ release tag, versions start at `0.0.1`.
 |---|---|---|---|---|
 | `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | none. X.Y.Z is always the patch after the latest release; builds differ by their timestamp |
 | `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
-| `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag`; empty takes the latest rc. The rc's commit is rebuilt |
+| `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag` (required), e.g. `adena-wallet/mcp-v0.2.0-rc.1796117400`. The rc's commit is rebuilt |
 
 **Tags.** All adena-mcp tags start with `adena-wallet/mcp-`, so they never
 match the extension's `v*.*.*` release tags.
@@ -397,10 +397,16 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   existing GitHub release are skipped. A release whose tag already exists is
   accepted only from the same rc commit.
 - Runs are not queued against each other, so none is ever cancelled. Each
-  publishes under a holding dist-tag (`ci-pending`) and then points its
-  channel's dist-tag at the newest published build of that channel, checking
-  again after a pause. A run that finishes after a newer one therefore leaves
-  `qa`, `rc` or `latest` on the newer build.
+  publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
+  points the channel's dist-tag at the newest published build of that channel,
+  never lower than where it is. It holds the tag `adena-wallet/mcp-promote-lock`
+  while it reads, compares and writes; a run that finds the lock taken waits,
+  and a lock older than 15 minutes is taken as left by a run that died. A
+  failed registry read stops the run before anything is written. A run that
+  finishes after a newer one therefore leaves `qa`, `rc` or `latest` on the
+  newer build.
+- `release` takes the rc to release by name, so re-running it releases the
+  same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag.
 - Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
   every channel; give that environment required reviewers. Moving to npm
