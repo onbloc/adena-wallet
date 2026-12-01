@@ -1,0 +1,65 @@
+/// <reference types="node" />
+// The benchmark: the scenarios (or one prompt) run many times on the local model, or with --remote
+// on the hosted OpenAI model, then pass rates, tool-choice rates and times are reported.
+//
+//   make bench                                  all scenarios once, temperature 0
+//   make bench SET=repeat                       the six hard cases x10 at temperature 0.7
+//   make bench SET=follow RUNS=5 ARGS="--temperature 0.7"
+//   make bench PROMPT="Send half to carol"      one prompt x10, counting the distinct outcomes
+//   make bench remote SET=repeat                the hosted model (OPENAI_API_KEY)
+import { LLMFromModel, type LLM } from '../../llm/core';
+import { createLLMRemote, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
+import { runBenchmark } from '../scenario/benchmark';
+import { ACCOUNT, FAKE_ENDPOINT, fakeReads } from '../scenario/fixture';
+import { scenarioWallet } from '../scenario/harness';
+import { createScenarioRunner } from '../scenario/runner';
+import { fetchOnblocBalances } from '../wallet/onblocWallet';
+import { BENCH_USAGE, parseBenchArgs } from './lib/benchArgs';
+import { connectModel, DEFAULT_MODEL_NAME, SERVER_CONTEXT_TOKENS } from './lib/server';
+
+async function main() {
+  const argv = process.argv.slice(2);
+  if (argv.includes('--help')) {
+    console.log(BENCH_USAGE);
+    return;
+  }
+  const args = parseBenchArgs(argv);
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (args.remote && !apiKey) throw new Error('Set OPENAI_API_KEY for --remote.');
+
+  const model = args.model ?? (args.remote ? DEFAULT_REMOTE_MODEL : DEFAULT_MODEL_NAME);
+  const llm: LLM = args.remote
+    ? createLLMRemote({ apiKey: apiKey!, model: args.model })
+    : new LLMFromModel(await connectModel(args.url, model), { kind: 'local', contextTokens: SERVER_CONTEXT_TOKENS });
+
+  const abort = new AbortController();
+  // The first Ctrl-C stops after the current run and still prints the report; a second one kills.
+  process.once('SIGINT', () => abort.abort());
+
+  const { settings } = args;
+  await runBenchmark({
+    runner: createScenarioRunner({ llm, createWallet: scenarioWallet, settings }),
+    target: args.target,
+    runs: args.runs,
+    signal: abort.signal,
+    onLog: (line) => console.log(line),
+    header: [
+      `platform: ${process.platform} ${process.arch}`,
+      `model: ${args.remote ? `openai:${model}` : `local:${args.url} (${model})`}`,
+      `settings: temperature ${settings.temperature}, max output tokens ${settings.maxOutputTokens}, reasoning ${settings.reasoning}`,
+      `scenarios: ${args.label}`,
+      'wallet: mock wallet, fake Onbloc reads (10 GNOT, 250 GNS), contact carol',
+      `started: ${new Date().toISOString()}`,
+    ],
+    // The fake reads run through the MCP client; find out before the model is busy.
+    preflight: async () => {
+      const balances = await fetchOnblocBalances({ endpoint: FAKE_ENDPOINT, fetcher: fakeReads().fetcher, account: ACCOUNT }, abort.signal);
+      return `fake Onbloc reads work (${Object.entries(balances).map(([token, amount]) => `${amount} ${token}`).join(', ')})`;
+    },
+  });
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

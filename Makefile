@@ -1,5 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help init test scenario scenario-remote chat remote
+.PHONY: help init test scenario scenario-remote bench chat remote
+
+# `read -s` below is bash.
+SHELL := bash
 
 PORT   ?= 8089
 MODEL  ?= bartowski/Qwen_Qwen3.5-2B-GGUF:Q4_K_M
@@ -10,6 +13,11 @@ PROMPT ?=
 WITH_SERVER := PORT=$(PORT) MODEL=$(MODEL) src/mock/cli/with-server.sh
 URL         := http://127.0.0.1:$(PORT)/v1
 CHAT        := bun src/mock/cli/chat.ts $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
+BENCH       := bun src/mock/cli/bench.ts $(if $(SET),--set "$$SET") $(if $(RUNS),--runs "$$RUNS") $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
+
+# The OpenAI key is typed at a hidden prompt and lives only in the environment of this command:
+# never in a file or an argument. An already exported OPENAI_API_KEY is used as is.
+ASK_KEY := [ -n "$$OPENAI_API_KEY" ] || { [ -t 0 ] || { echo "set OPENAI_API_KEY or run from a terminal" >&2; exit 1; }; read -rsp "OpenAI API key (hidden, not saved): " OPENAI_API_KEY; echo >&2; [ -n "$$OPENAI_API_KEY" ] || { echo "no key entered" >&2; exit 1; }; export OPENAI_API_KEY; }
 
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -31,14 +39,20 @@ scenario-remote: ## Same scenarios on the hosted OpenAI model (costs money). Env
 	@test -n "$$OPENAI_API_KEY" || { echo "set OPENAI_API_KEY" >&2; exit 1; }
 	SCENARIO_REMOTE=1 npm run scenario
 
-chat: ## Chat with the local model; `make chat remote` uses OpenAI (OPENAI_API_KEY). Vars: PROMPT="..." asks once; ARGS="--onbloc" adds the wallet
+bench: ## Benchmark: scenarios or one prompt run many times; `make bench remote` uses OpenAI. Vars: SET=all|en|ko|typo|args|route|reads|follow|repeat RUNS=N PROMPT="..." ARGS="--temperature 0.7"
 ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
-	@test -n "$$OPENAI_API_KEY" || { echo "set OPENAI_API_KEY" >&2; exit 1; }
-	$(CHAT) --remote
+	@$(ASK_KEY); $(BENCH) --remote
+else
+	$(WITH_SERVER) $(BENCH) --url $(URL)
+endif
+
+chat: ## Chat with the local model; `make chat remote` uses OpenAI (key asked at a hidden prompt). Vars: PROMPT="..." asks once; ARGS="--onbloc" adds the wallet
+ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
+	@$(ASK_KEY); $(CHAT) --remote
 else
 	$(WITH_SERVER) $(CHAT) --url $(URL)
 endif
 
-# `remote` is only an argument of `chat`.
+# `remote` is only an argument of `chat` and `bench`.
 remote:
-	@$(if $(filter chat,$(MAKECMDGOALS)),:,echo "use: make chat remote" >&2; exit 1)
+	@$(if $(filter chat bench,$(MAKECMDGOALS)),:,echo "use: make chat remote, make bench remote" >&2; exit 1)

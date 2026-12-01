@@ -1,0 +1,95 @@
+import { DEFAULT_REMOTE_MODEL } from '../../../llm/remote';
+import type { BenchmarkTarget } from '../../scenario/benchmark';
+import type { ScenarioSettings } from '../../scenario/runner';
+import {
+  ARGUMENT_SCENARIOS,
+  ENGLISH_SCENARIOS,
+  FOLLOW_UP_SCENARIOS,
+  KOREAN_SCENARIOS,
+  READ_SCENARIOS,
+  REPEAT_SCENARIOS,
+  ROUTING_SCENARIOS,
+  SCENARIOS,
+  TYPO_SCENARIOS,
+  type Scenario,
+} from '../../scenario/scenarios';
+import { boundedNumber, parseArgs } from './cli';
+import { DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL } from './server';
+
+/** The scenario sets `--set` chooses from. */
+export const BENCH_SETS = {
+  en: ENGLISH_SCENARIOS,
+  ko: KOREAN_SCENARIOS,
+  all: SCENARIOS,
+  typo: TYPO_SCENARIOS,
+  args: ARGUMENT_SCENARIOS,
+  route: ROUTING_SCENARIOS,
+  reads: READ_SCENARIOS,
+  follow: FOLLOW_UP_SCENARIOS,
+  repeat: REPEAT_SCENARIOS,
+} as const satisfies Record<string, readonly Scenario[]>;
+
+export type BenchSet = keyof typeof BENCH_SETS;
+
+export const BENCH_RUNS_RANGE = { min: 1, max: 1000 } as const;
+/** How often a sampled set or a prompt repeats by default; the temperature-0 sets run once. */
+export const DEFAULT_REPEAT_RUNS = 10;
+
+/** Fixed, so results compare across runs and builds; only `--temperature` and `--max-tokens` change them. */
+const FIXED_SETTINGS = { maxOutputTokens: 512, reasoning: 'none' } as const;
+/** The Repeat set samples on purpose: at temperature 0 a repeat only repeats itself. */
+const REPEAT_TEMPERATURE = 0.7;
+
+export const BENCH_USAGE = `Usage: bun src/mock/cli/bench.ts [options]
+  --set NAME         scenarios to run: ${Object.keys(BENCH_SETS).join(' | ')} (default all)
+  --prompt TEXT      run this one prompt (any language) instead and count the distinct outcomes
+  --runs N           times each scenario (or the prompt) runs, ${BENCH_RUNS_RANGE.min}-${BENCH_RUNS_RANGE.max}
+                     (default ${DEFAULT_REPEAT_RUNS} for --set repeat and --prompt, else 1)
+  --temperature T    default ${REPEAT_TEMPERATURE} for --set repeat, else 0
+  --max-tokens N     per model call (default ${FIXED_SETTINGS.maxOutputTokens})
+  --remote           hosted OpenAI model (${DEFAULT_REMOTE_MODEL}); needs OPENAI_API_KEY, billed by OpenAI
+  --url URL          local server base URL (default ${DEFAULT_SERVER_URL})
+  --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model`;
+
+export type BenchArgs = {
+  target: BenchmarkTarget;
+  /** `--set` name, or `prompt`. */
+  label: string;
+  runs: number;
+  settings: Required<Pick<ScenarioSettings, 'temperature' | 'maxOutputTokens' | 'reasoning'>>;
+  remote: boolean;
+  url: string;
+  model?: string;
+};
+
+export function parseBenchArgs(argv: string[]): BenchArgs {
+  const { values, flags } = parseArgs(argv, {
+    values: ['set', 'prompt', 'runs', 'temperature', 'max-tokens', 'url', 'model'],
+    flags: ['remote'],
+  });
+  const remote = flags.has('remote');
+  if (remote && values.has('url')) throw new Error('--url applies to the local server, not --remote.');
+  if (values.has('set') && values.has('prompt')) throw new Error('--set and --prompt are alternatives.');
+
+  const prompt = values.get('prompt');
+  if (prompt !== undefined && prompt.trim() === '') throw new Error('--prompt must not be empty.');
+  const set = values.get('set') ?? 'all';
+  if (prompt === undefined && !Object.hasOwn(BENCH_SETS, set)) {
+    throw new Error(`Unknown --set "${set}"; use one of: ${Object.keys(BENCH_SETS).join(', ')}`);
+  }
+  const sampled = prompt !== undefined || set === 'repeat';
+
+  return {
+    target: prompt === undefined ? { kind: 'scenarios', scenarios: BENCH_SETS[set as BenchSet] } : { kind: 'prompt', prompt },
+    label: prompt === undefined ? set : 'prompt',
+    runs: boundedNumber(values, 'runs', sampled ? DEFAULT_REPEAT_RUNS : 1, BENCH_RUNS_RANGE.min, BENCH_RUNS_RANGE.max),
+    settings: {
+      ...FIXED_SETTINGS,
+      temperature: boundedNumber(values, 'temperature', set === 'repeat' && prompt === undefined ? REPEAT_TEMPERATURE : 0, 0, 2, false),
+      maxOutputTokens: boundedNumber(values, 'max-tokens', FIXED_SETTINGS.maxOutputTokens, 1, 4095),
+    },
+    remote,
+    url: values.get('url') ?? DEFAULT_SERVER_URL,
+    model: values.get('model'),
+  };
+}

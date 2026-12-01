@@ -443,12 +443,15 @@ the host still controls network permissions and whether local HTTP endpoints are
 
 To see how far the model gets with plain human language, talk to it yourself. `make chat` runs
 the model on this Mac through llama-server; `make chat remote` uses the hosted OpenAI model
-(`OPENAI_API_KEY`, billed by OpenAI). Every request is classified first, with or without an
+(billed by OpenAI). Every request is classified first, with or without an
 account: an explanation or a clarification is answered without tools, while reading wallet data
 or preparing a transaction needs the account, and without one the agent fails with
 `AGENT_ACCOUNT_REQUIRED` (link a wallet). `--onbloc` gives the chat that account, the wallet
 prompt and its tools. It answers in the language you write in (English and Korean both work; the
-scenarios in `src/mock/scenario/scenarios.ts` include Korean prompts).
+scenarios in `src/mock/scenario/scenarios.ts` include Korean prompts). `make chat remote` asks
+for the OpenAI key at a hidden prompt: it is never written to a file or passed as an argument,
+and lives only in the environment of that command. An already exported `OPENAI_API_KEY` is used
+as is, without asking.
 
 ```bash
 make chat                                        # interactive, no account: questions only; the conversation is remembered
@@ -592,6 +595,30 @@ unions (`oneOf` / `anyOf`) use JSON mode because OpenAI rejects those roots; the
 included in the model instructions, and the returned JSON must still pass client-side validation.
 That fallback does not provide provider-enforced schema conformance.
 
+## Benchmark
+
+`make bench` runs the scenarios (or one prompt) many times and reports pass rates, how often the
+right tool was chosen and its arguments filled in, and the time of every model call. Each run is a
+fresh conversation on the fake Onbloc reads, with the mock wallet of the scenarios (10 GNOT,
+250 GNS, contact `carol`). The generation settings are fixed (max 512 output tokens, no
+reasoning) so results compare across runs and builds. `make bench remote` runs the same on the
+hosted OpenAI model and is billed by OpenAI.
+
+```bash
+make bench                                  # every scenario (English and Korean) once, temperature 0
+make bench SET=repeat                       # the six hard English cases x10, sampled at temperature 0.7
+make bench SET=follow RUNS=5 ARGS="--temperature 0.7"   # both languages' follow-ups, sampled
+make bench PROMPT="Send half to carol"      # one prompt (any language) x10, counting the distinct outcomes
+make bench remote SET=repeat                # hosted model
+```
+
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow` or `repeat`;
+`RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
+repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
+Ctrl-C stops after the current run and still prints the report. Pass rates on a handful of
+scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
+measured earlier on iOS with the same method.
+
 ## Metrics
 
 - **TTFT**: start of classification -> first visible answer or tool event for wallet requests.
@@ -628,5 +655,7 @@ make test   # typecheck + lint + jest (mock model, no LLM)
 make scenario # plain-language requests -> transactions, against the local model (slow; not in make test)
 make scenario-remote # the same scenarios on the hosted OpenAI model (costs money): needs OPENAI_API_KEY
 make chat   # talk to the local model; PROMPT="..." asks once, ARGS="--onbloc" adds the wallet
-make chat remote # the same chat on the hosted OpenAI model: needs OPENAI_API_KEY
+make chat remote # the same chat on the hosted OpenAI model: asks for the key at a hidden prompt
+make bench # the benchmark: scenarios run many times, with pass rates and times (SET=, RUNS=, PROMPT=)
+make bench remote # the same benchmark on the hosted OpenAI model (costs money)
 ```

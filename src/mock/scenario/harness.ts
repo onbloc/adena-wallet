@@ -17,7 +17,8 @@ export const mockTransaction = ({ tx }: PreparedTransaction) => tx as MockTransa
 export const firstMessage = (prepared: PreparedTransaction) => mockTransaction(prepared).messages[0];
 export const serverUrl = () => process.env.SCENARIO_URL ?? DEFAULT_SERVER_URL;
 
-const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
+/** The wallet every scenario conversation gets: carol as contact, balances read from the fake Onbloc. */
+export const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
   let wallet: Promise<MockWalletSdk> | undefined;
   return {
     getContacts: async () => [{ alias: 'carol', address: CAROL }],
