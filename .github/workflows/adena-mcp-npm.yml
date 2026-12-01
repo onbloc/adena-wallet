@@ -8,7 +8,14 @@ name: Release adena-mcp
 #            version bump PR first when the plugin files pin another version.
 #   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
 #            latest. main only.
+# Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
+# workflow_dispatch needs this file on the default branch, a pushed tag does
+# not. A <label> of X.Y.Z sets the version. The request tag is deleted after a
+# successful run.
 on:
+  push:
+    tags:
+      - adena-wallet/mcp-qa/*
   workflow_dispatch:
     inputs:
       channel:
@@ -42,6 +49,8 @@ jobs:
     permissions:
       contents: write # the version bump branch
       pull-requests: write # the version bump PR
+    env:
+      CHANNEL: ${{ inputs.channel || 'qa' }}
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -61,8 +70,6 @@ jobs:
           node-version: 20
 
       - name: Check the branch
-        env:
-          CHANNEL: ${{ inputs.channel }}
         run: |
           if [ "$CHANNEL" != "qa" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "$CHANNEL runs from main only" >&2
@@ -73,11 +80,17 @@ jobs:
       - name: Plan the version
         id: plan
         env:
-          CHANNEL: ${{ inputs.channel }}
           VERSION: ${{ inputs.version }}
           BUMP: ${{ inputs.bump }}
           RC_TAG: ${{ inputs.rc_tag }}
         run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            label="${GITHUB_REF_NAME#adena-wallet/mcp-qa/}"
+            VERSION=""
+            if printf '%s' "$label" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              VERSION="$label"
+            fi
+          fi
           node misc/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --version "$VERSION" \
             --bump "$BUMP" --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
 
@@ -97,7 +110,6 @@ jobs:
       - name: Check the plugin version
         id: pins
         env:
-          CHANNEL: ${{ inputs.channel }}
           CORE: ${{ steps.plan.outputs.core }}
           REF: ${{ steps.ref.outputs.ref }}
           GH_TOKEN: ${{ github.token }}
@@ -236,3 +248,7 @@ jobs:
           [ "$NPM_TAG" = "latest" ] || flags="--prerelease"
           gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" $flags \
             --notes "npm: \`@adena-wallet/mcp@$VERSION\` (dist-tag \`$NPM_TAG\`). Install: \`npx -y @adena-wallet/mcp@$NPM_TAG setup\`"
+
+      - name: Delete the qa request tag
+        if: github.event_name == 'push'
+        run: git push origin ":refs/tags/$GITHUB_REF_NAME"

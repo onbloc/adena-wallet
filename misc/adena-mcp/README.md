@@ -341,7 +341,7 @@ Chromium, Firefox) before a release.
 ## Releasing to npm
 
 The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
-run by hand from the Actions tab. Each run plans the version from the
+run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
 `adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
 `@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
 hardened runtime), publishes them to npm and tags the commit. Without any
@@ -352,6 +352,28 @@ release tag, versions start at `0.0.1`.
 | `qa` | `X.Y.Z-qa.<UTC timestamp>` | `qa` | any | `version`: X.Y.Z; empty takes the patch after the latest release |
 | `rc` | `X.Y.Z-rc.<UTC timestamp>` | `rc`, and `qa` moves to it | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
 | `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag`; empty takes the latest rc. The rc's commit is rebuilt |
+
+**Tags.** All adena-mcp tags start with `adena-wallet/mcp-`, so they never
+match the extension's `v*.*.*` release tags.
+
+| Tag | Made by | Meaning |
+|---|---|---|
+| `adena-wallet/mcp-qa/<label>` | you, with `git push` | Asks for a qa build of the tagged commit. A `<label>` of `X.Y.Z` sets the version; any other label (e.g. `next`) takes the default. Deleted after a successful run |
+| `adena-wallet/mcp-vX.Y.Z-qa.<UTC timestamp>` | the workflow | A published qa build |
+| `adena-wallet/mcp-vX.Y.Z-rc.<UTC timestamp>` | the workflow | A published rc |
+| `adena-wallet/mcp-vX.Y.Z` | the workflow | A published release |
+
+A qa build can come from any branch with a request tag, which also works
+before the workflow reaches `main` (`workflow_dispatch` needs the file on the
+default branch; a pushed tag does not):
+
+```sh
+git tag adena-wallet/mcp-qa/next && git push origin adena-wallet/mcp-qa/next
+git tag adena-wallet/mcp-qa/0.2.0 && git push origin adena-wallet/mcp-qa/0.2.0   # version 0.2.0-qa.<ts>
+```
+
+If a run fails, the request tag stays; delete it before pushing the same name
+again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-wallet/mcp-qa/next`.
 
 - qa and rc versions must be above the latest release, so npx and the host's
   automatic upgrade treat them as newer. Semver orders them
