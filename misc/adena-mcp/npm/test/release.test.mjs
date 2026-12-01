@@ -58,14 +58,16 @@ test('builds qa and rc above the latest release', () => {
   const tags = [tag('0.1.0'), tag('0.1.1-qa.1795996800'), tag('0.2.0-rc.1795996800'), 'v1.22.5'];
   assert.equal(latestRelease(tags), '0.1.0');
   assert.equal(planRelease({ channel: 'qa', tags, timestamp: TS }).version, `0.1.1-qa.${TS}`);
-  assert.equal(planRelease({ channel: 'qa', tags, version: '0.3.0', timestamp: TS }).version, `0.3.0-qa.${TS}`);
+  // qa ignores a requested version: its X.Y.Z always follows the latest release.
+  assert.equal(planRelease({ channel: 'qa', tags, version: '0.3.0', timestamp: TS }).version, `0.1.1-qa.${TS}`);
+  assert.equal(planRelease({ channel: 'rc', tags, version: '0.3.0', timestamp: TS }).version, `0.3.0-rc.${TS}`);
 
   const rc = planRelease({ channel: 'rc', tags, bump: 'minor', timestamp: TS });
   assert.equal(rc.version, `0.2.0-rc.${TS}`);
   assert.equal(rc.npmTag, 'rc');
   assert.deepEqual(rc.alsoTags, ['qa']);
 
-  assert.throws(() => planRelease({ channel: 'qa', tags, version: '0.1.0' }), /above the latest release/);
+  assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.1.0' }), /above the latest release/);
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.2.0-rc.1' }), /must be X.Y.Z/);
 });
 

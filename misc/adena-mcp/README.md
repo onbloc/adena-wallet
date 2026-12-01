@@ -349,7 +349,7 @@ release tag, versions start at `0.0.1`.
 
 | Channel | Version | npm dist-tag | Branch | Inputs |
 |---|---|---|---|---|
-| `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | `version`: X.Y.Z; empty takes the patch after the latest release |
+| `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | none. X.Y.Z is always the patch after the latest release; builds differ by their timestamp |
 | `rc` | `X.Y.Z-rc.<unix seconds>` | `rc`, and `qa` moves to it | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
 | `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag`; empty takes the latest rc. The rc's commit is rebuilt |
 
@@ -358,7 +358,7 @@ match the extension's `v*.*.*` release tags.
 
 | Tag | Made by | Meaning |
 |---|---|---|
-| `adena-wallet/mcp-qa/<label>` | you, with `git push` | Asks for a qa build of the tagged commit. A `<label>` of `X.Y.Z` sets the version; any other label (e.g. `next`) takes the default. Deleted after a successful run |
+| `adena-wallet/mcp-qa/<label>` | you, with `git push` | Asks for a qa build of the tagged commit. `<label>` is any name (e.g. `next`). Deleted after a successful run |
 | `adena-wallet/mcp-vX.Y.Z-qa.<unix seconds>` | the workflow | A published qa build |
 | `adena-wallet/mcp-vX.Y.Z-rc.<unix seconds>` | the workflow | A published rc |
 | `adena-wallet/mcp-vX.Y.Z` | the workflow | A published release |
@@ -369,7 +369,6 @@ default branch; a pushed tag does not):
 
 ```sh
 git tag adena-wallet/mcp-qa/next && git push origin adena-wallet/mcp-qa/next
-git tag adena-wallet/mcp-qa/0.2.0 && git push origin adena-wallet/mcp-qa/0.2.0   # version 0.2.0-qa.<ts>
 ```
 
 If a run fails, the request tag stays; delete it before pushing the same name

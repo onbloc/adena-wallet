@@ -3,15 +3,15 @@ name: Release adena-mcp
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
 # to npm and tags the commit in one go: a tag pushed with GITHUB_TOKEN would not
 # start another workflow.
-#   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch.
+#   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always
+#            the patch after the latest release (0.0.1 without releases).
 #   rc       X.Y.Z-rc.<unix seconds>, dist-tags rc and qa. main only. Opens a
 #            version bump PR first when the plugin files pin another version.
 #   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
 #            latest. main only.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
 # workflow_dispatch needs this file on the default branch, a pushed tag does
-# not. A <label> of X.Y.Z sets the version. The request tag is deleted after a
-# successful run.
+# not. <label> is any name; the request tag is deleted after a successful run.
 on:
   push:
     tags:
@@ -24,7 +24,7 @@ on:
         options: [qa, rc, release]
         default: qa
       version:
-        description: "qa/rc: X.Y.Z (default: qa takes the next patch, rc applies bump to the latest release; 0.0.1 without releases)"
+        description: "rc: X.Y.Z (default: bump applied to the latest release; 0.0.1 without releases). Ignored by qa"
         required: false
       bump:
         description: "rc: part to bump when version is empty"
@@ -84,13 +84,6 @@ jobs:
           BUMP: ${{ inputs.bump }}
           RC_TAG: ${{ inputs.rc_tag }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            label="${GITHUB_REF_NAME#adena-wallet/mcp-qa/}"
-            VERSION=""
-            if printf '%s' "$label" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-              VERSION="$label"
-            fi
-          fi
           node misc/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --version "$VERSION" \
             --bump "$BUMP" --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
 

@@ -1,6 +1,7 @@
 // Plans adena-mcp releases from the git tags and keeps the plugin files pinned.
 //
 //   node npm/release.mjs plan --channel qa|rc|release [--version X.Y.Z] [--bump patch|minor|major] [--rc-tag TAG]
+//     (--version and --bump apply to rc only)
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
 //
@@ -92,16 +93,16 @@ function requireCore(version, name) {
   return version;
 }
 
-// Decides the version, tag and npm dist-tags for a run. qa and rc versions
-// must be above the latest release, or npx and the host upgrade would treat
-// them as older.
+// Decides the version, tag and npm dist-tags for a run. A qa build is told
+// apart by its timestamp alone; its X.Y.Z is always the patch after the latest
+// release, which keeps qa and rc above it so npx and the host upgrade treat
+// them as newer.
 export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = unixTimestamp() }) {
   const released = latestRelease(tags);
 
   if (channel === 'qa' || channel === 'rc') {
-    const core = version
-      ? requireCore(version, 'version')
-      : bumpVersion(released ?? '0.0.0', channel === 'qa' ? 'patch' : bump);
+    const core =
+      channel === 'rc' && version ? requireCore(version, 'version') : bumpVersion(released ?? '0.0.0', channel === 'qa' ? 'patch' : bump);
     if (released && compareVersions(core, released) <= 0) {
       throw new Error(`${core} must be above the latest release ${released}`);
     }
