@@ -277,8 +277,63 @@ func newerVersion(release, installed string) bool {
 		}
 	}
 
-	// A release is newer than its own prereleases.
-	return next.pre == "" && current.pre != ""
+	// A release is newer than its own prereleases (1.0.0-qa.1 < 1.0.0-rc.1 < 1.0.0).
+	switch {
+	case next.pre == "" || current.pre == "":
+		return next.pre == "" && current.pre != ""
+	default:
+		return comparePrerelease(next.pre, current.pre) > 0
+	}
+}
+
+// comparePrerelease orders prerelease strings by semver: dot-separated
+// identifiers compared in turn, numeric ones by value and below alphanumeric
+// ones, and a longer list above its own prefix.
+func comparePrerelease(a, b string) int {
+	left, right := strings.Split(a, "."), strings.Split(b, ".")
+
+	for i := 0; i < len(left) && i < len(right); i++ {
+		if c := compareIdentifier(left[i], right[i]); c != 0 {
+			return c
+		}
+	}
+
+	return len(left) - len(right)
+}
+
+func compareIdentifier(a, b string) int {
+	aNum, bNum := isNumeric(a), isNumeric(b)
+
+	switch {
+	case aNum && bNum:
+		// Without leading zeros, a longer number is larger; no overflow for
+		// timestamps.
+		if len(a) != len(b) {
+			return len(a) - len(b)
+		}
+
+		return strings.Compare(a, b)
+	case aNum:
+		return -1
+	case bNum:
+		return 1
+	default:
+		return strings.Compare(a, b)
+	}
+}
+
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+
+	return true
 }
 
 type semver struct {
@@ -287,7 +342,8 @@ type semver struct {
 }
 
 func parseVersion(v string) (semver, bool) {
-	core, pre, _ := strings.Cut(strings.TrimPrefix(v, "v"), "-")
+	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
+	core, pre, _ := strings.Cut(v, "-")
 
 	fields := strings.Split(core, ".")
 	if len(fields) != 3 {

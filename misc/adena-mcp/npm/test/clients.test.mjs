@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { cliClient, prereleaseChannel, serverCommand } = require('../mcp/bin/clients.js');
+
+const specOf = (version) => serverCommand(version).args.at(-1);
+
+test('pins a release and follows the dist-tag for qa and rc builds', () => {
+  assert.equal(specOf('0.2.0'), '@adena-wallet/mcp@0.2.0');
+  assert.equal(specOf('0.2.0-qa.20261201093000'), '@adena-wallet/mcp@qa');
+  assert.equal(specOf('0.2.0-rc.20261201093000'), '@adena-wallet/mcp@rc');
+  assert.equal(specOf('0.0.0'), '@adena-wallet/mcp');
+  assert.equal(prereleaseChannel('0.2.0-beta.1'), null);
+});
+
+// A fake CLI that remembers the registered entry like claude/codex do.
+function fakeCli() {
+  const calls = [];
+  let registered = false;
+  const run = (_binary, args) => {
+    calls.push(args.join(' '));
+    if (args[1] === 'remove') {
+      const had = registered;
+      registered = false;
+      return { status: had ? 0 : 1, stdout: '', stderr: had ? '' : 'not found' };
+    }
+    if (registered) return { status: 1, stdout: '', stderr: 'MCP server adena already exists' };
+    registered = true;
+    return { status: 0, stdout: '', stderr: '' };
+  };
+  return { calls, run };
+}
+
+test('a CLI client replaces an existing entry only with --force', () => {
+  const cli = fakeCli();
+  const client = cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add'], ['mcp', 'remove'], cli.run);
+  const server = serverCommand('0.2.0');
+
+  assert.equal(client.register(server, { force: false }), 'added');
+  assert.match(client.register(server, { force: false }), /already configured \(use --force/);
+  assert.equal(client.register(server, { force: true }), 'replaced');
+  assert.equal(cli.calls.at(-2), 'mcp remove adena');
+
+  const fresh = fakeCli();
+  const other = cliClient('codex', 'Codex CLI', 'codex', ['mcp', 'add'], ['mcp', 'remove'], fresh.run);
+  assert.equal(other.register(server, { force: true }), 'added');
+});
+
+test('a dry run shows the remove step for --force', () => {
+  const client = cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add'], ['mcp', 'remove'], () => {
+    throw new Error('must not run');
+  });
+  assert.match(client.register(serverCommand('0.2.0'), { dryRun: true, force: true }), /claude mcp remove adena && claude mcp add/);
+});
