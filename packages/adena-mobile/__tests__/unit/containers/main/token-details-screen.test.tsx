@@ -12,7 +12,7 @@ import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../../src/queries/market.queries';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../../src/queries/token.queries';
 import { useToastStore } from '../../../../src/stores/toast.store';
-import { stubMeasureInWindow } from '../../../helpers/measure';
+import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createTestQueryClient, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
@@ -170,7 +170,7 @@ describe('TokenDetailsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
     const trigger = screen.getByRole('button', { name: 'More options' });
 
-    stubMeasureInWindow(trigger);
+    anchorPopovers();
     await fireEvent.press(trigger);
     expect(screen.getByRole('menuitem', { name: 'Send' })).toBeTruthy();
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Hide token' }));
@@ -185,7 +185,7 @@ describe('TokenDetailsScreen', () => {
     const { tokenService } = await setup({ tokens: [FOO], tokenId: FOO.id, account: ACCOUNT });
     const trigger = screen.getByRole('button', { name: 'More options' });
 
-    stubMeasureInWindow(trigger);
+    anchorPopovers();
     await fireEvent.press(trigger);
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Unhide token' }));
     expect(tokenService.setVisibility).toHaveBeenCalledWith(ACCOUNT, NETWORK, FOO.id, true);
@@ -193,7 +193,7 @@ describe('TokenDetailsScreen', () => {
     await setup({ tokens: [{ ...GNOT, visible: true, source: TokenSource.DEFAULT } as ManagedToken], account: ACCOUNT });
     const coinTrigger = screen.getByRole('button', { name: 'More options' });
 
-    stubMeasureInWindow(coinTrigger);
+    anchorPopovers();
     await fireEvent.press(coinTrigger);
     expect(screen.queryByRole('menuitem', { name: 'Hide token' })).toBeNull();
   });

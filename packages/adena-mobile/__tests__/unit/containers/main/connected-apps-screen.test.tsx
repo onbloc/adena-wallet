@@ -6,9 +6,10 @@ import { ConnectedAppsScreen } from '../../../../src/containers/main/connected-a
 import { StorageConnectedAppRepository } from '../../../../src/repositories/connected-app.repository';
 import { ConnectedAppService } from '../../../../src/services/connected-app.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
+import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
-jest.mock('../../../../src/components/molecules/popover-menu', () => ({ PopoverMenu: jest.requireActual('../../../helpers/popover-menu-mock').MockPopoverMenu }));
+beforeEach(anchorPopovers);
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ORIGIN = 'https://dapp.example.com';

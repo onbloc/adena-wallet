@@ -5,7 +5,7 @@ import { HomeScreen } from '../../../src/containers/main/home-screen';
 import { NftCollection } from '../../../src/domain/nft';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
 import { getNativeTokenFor } from '../../../src/resources';
-import { stubMeasureInWindow } from '../../helpers/measure';
+import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 
 const collection = (overrides: Partial<NftCollection> = {}): NftCollection => ({
@@ -227,7 +227,7 @@ describe('HomeScreen', () => {
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
     const card = await screen.findByRole('button', { name: 'Demo' });
 
-    stubMeasureInWindow(card);
+    anchorPopovers();
     await fireEvent(card, 'longPress');
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Hide collection' }));
 

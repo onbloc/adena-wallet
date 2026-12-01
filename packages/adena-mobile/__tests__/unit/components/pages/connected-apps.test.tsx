@@ -2,9 +2,10 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { ConnectedAppsPage } from '../../../../src/components/pages';
+import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage } from './render-page';
 
-jest.mock('../../../../src/components/molecules/popover-menu', () => ({ PopoverMenu: jest.requireActual('../../../helpers/popover-menu-mock').MockPopoverMenu }));
+beforeEach(anchorPopovers);
 
 describe('ConnectedAppsPage', () => {
   it('lists apps and disconnects the pressed one', async () => {

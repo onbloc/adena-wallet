@@ -1,9 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 
 import { ConnectedAppsScreen } from '../../../src/containers/main/connected-apps-screen';
+import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 
-jest.mock('../../../src/components/molecules/popover-menu', () => ({ PopoverMenu: jest.requireActual('../../helpers/popover-menu-mock').MockPopoverMenu }));
+beforeEach(anchorPopovers);
 
 describe('ConnectedAppsScreen', () => {
   beforeEach(resetStores);
