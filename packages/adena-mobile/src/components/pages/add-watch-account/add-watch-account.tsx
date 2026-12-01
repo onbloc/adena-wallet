@@ -13,18 +13,21 @@ export interface AddWatchAccountPageProps {
   onPaste: () => void;
   // Inline validation or lookup error, e.g. "This wallet is already added".
   error?: string;
+  // Input is a well-formed address or a resolved username: full-width field with a success border, no Paste.
+  valid?: boolean;
   submitting?: boolean;
   onSubmit: () => void;
   onBack: () => void;
 }
 
-export const AddWatchAccountPage = ({ value, onChangeValue, onPaste, error, submitting = false, onSubmit, onBack }: AddWatchAccountPageProps): ReactElement => {
+export const AddWatchAccountPage = ({ value, onChangeValue, onPaste, error, valid = false, submitting = false, onSubmit, onBack }: AddWatchAccountPageProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { scheme } = useAppTheme();
   const [focused, setFocused] = useState(false);
   const canSubmit = Boolean(value.trim()) && !submitting;
-  const borderColor = error ? colors.status.error : focused ? colors.border.focus : colors.border.input;
+  const success = valid && !error;
+  const borderColor = error ? colors.status.error : success ? colors.status.success : focused ? colors.border.focus : colors.border.input;
 
   const handleSubmitEditing = (): void => {
     if (canSubmit) {
@@ -39,7 +42,7 @@ export const AddWatchAccountPage = ({ value, onChangeValue, onPaste, error, subm
     >
       <PageHeading title='Enter a wallet address' />
       <View style={styles.fieldRow}>
-        <View style={[styles.field, { borderColor, borderWidth: focused || error ? 1.5 : 1 }]}>
+        <View style={[styles.field, { borderColor, borderWidth: focused || error || success ? 1.5 : 1 }]}>
           <TextInput
             accessibilityLabel='Address or username'
             value={value}
@@ -63,7 +66,7 @@ export const AddWatchAccountPage = ({ value, onChangeValue, onPaste, error, subm
             testID='watch-input'
           />
         </View>
-        <Button label='Paste' tone='tertiary' size='compact' fullWidth={false} onPress={onPaste} testID='watch-paste' />
+        {!success && <Button label='Paste' tone='tertiary' size='compact' fullWidth={false} onPress={onPaste} testID='watch-paste' />}
       </View>
       {error && <Text variant='meta' color='error' testID='watch-error'>{error}</Text>}
       <View style={styles.info}>

@@ -12,7 +12,7 @@ const meta = {
   args: {
     amountLabel: '100',
     currency: 'USD',
-    estimateLabel: '~238.095238 GNOT',
+    estimateLabel: '~238.095 GNOT',
     token: gnot,
     tokenOptions: [gnot, { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', balanceLabel: 'Balance: 49,985 GNS' }],
     tokenPickerVisible: false,

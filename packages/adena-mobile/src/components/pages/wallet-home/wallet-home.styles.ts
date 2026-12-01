@@ -29,6 +29,17 @@ export const useStyles = makeStyles(colors => ({
     minHeight: sizes.touchTarget,
     paddingHorizontal: spacing.space12,
   },
+  hiddenToggleExpanded: { gap: spacing.space8, paddingVertical: spacing.space8 },
+  hiddenHelp: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.space12,
+    minHeight: sizes.touchTarget,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.subtle,
+  },
+  // One card for the group; rows share its background.
+  hiddenCard: { borderRadius: radius.input, backgroundColor: colors.background.subtle, overflow: 'hidden' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space16 },
   gridCell: { width: '48%' },
   loading: { paddingVertical: spacing.space32 },

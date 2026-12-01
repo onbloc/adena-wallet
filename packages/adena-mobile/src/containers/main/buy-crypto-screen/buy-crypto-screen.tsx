@@ -8,6 +8,7 @@ import { tokenPriceKey } from '../../../domain/token';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { AssetView } from '../../../presenters/asset.presenter';
+import { formatSwapAmount } from '../../../presenters/swap.presenter';
 import { ONRAMP_CURRENCY } from '../../../services/onramp.service';
 import { isPositiveAmount } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
@@ -59,7 +60,8 @@ export const BuyCryptoScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     }
 
     if (estimate) {
-      return `~${estimate.toFormat()} ${token.symbol}`;
+      // Six significant digits, as on Swap.
+      return `~${formatSwapAmount(estimate)} ${token.symbol}`;
     }
 
     return isPositiveAmount(amount) ? token.symbol : `0 ${token.symbol}`;

@@ -119,9 +119,11 @@ describe('WalletHomePage', () => {
     expect(screen.queryByText('$9.00')).toBeNull();
     await fireEvent.press(screen.getByText('Bar Token'));
     expect(onOpenToken).toHaveBeenCalledWith('bar');
+    await fireEvent.press(screen.getByTestId('home-hidden-tokens-help'));
+    expect(screen.getByText(/tokens you hid from Manage tokens/)).toBeTruthy();
 
     await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 0, hiddenAssets: [], onToggleHidden })} />));
-    expect(screen.queryByText(/Hidden tokens/)).toBeNull();
+    expect(screen.queryByText(/Hidden tokens \(/)).toBeNull();
   });
 
   it('shows the backup reminder until the view-only variant hides it with the actions', async () => {
@@ -175,6 +177,19 @@ describe('WalletHomePage', () => {
     expect(screen.queryByLabelText('Loading tokens')).toBeNull();
     expect(screen.getByText('1,234.5 GNOT')).toBeTruthy();
     expect(screen.getByText('0 GNS')).toBeTruthy();
+  });
+
+  it('replaces the token list with the receive guide for an empty wallet', async () => {
+    const onReceive = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ emptyGuide: true, onReceive })} />);
+
+    expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
+    await fireEvent.press(screen.getByTestId('home-guide-receive'));
+    expect(onReceive).toHaveBeenCalledTimes(1);
+
+    await rerender(wrapPage(<WalletHomePage {...props({ emptyGuide: true, viewOnly: true })} />));
+    expect(screen.queryByTestId('home-empty-guide')).toBeNull();
+    expect(screen.getByText('1,234.5 GNOT')).toBeTruthy();
   });
 
   it('renders an empty token list with only the manage action', async () => {

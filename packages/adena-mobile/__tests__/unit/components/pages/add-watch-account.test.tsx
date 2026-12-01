@@ -2,7 +2,7 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { AddWatchAccountPage, AddWatchAccountPageProps } from '../../../../src/components/pages';
-import { renderPage } from './render-page';
+import { renderPage, wrapPage } from './render-page';
 
 const props = (overrides: Partial<AddWatchAccountPageProps> = {}): AddWatchAccountPageProps => ({
   value: '',
@@ -52,5 +52,14 @@ describe('AddWatchAccountPage', () => {
     expect(screen.getByText('Checking…')).toBeTruthy();
     await fireEvent(screen.getByTestId('watch-input'), 'submitEditing');
     expect(page.onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('drops Paste for a valid entry unless it has an error', async () => {
+    const { rerender } = await renderPage(<AddWatchAccountPage {...props({ value: 'g1valid', valid: true })} />);
+
+    expect(screen.queryByTestId('watch-paste')).toBeNull();
+
+    await rerender(wrapPage(<AddWatchAccountPage {...props({ value: 'g1valid', valid: true, error: 'This wallet is already added' })} />));
+    expect(screen.getByTestId('watch-paste')).toBeTruthy();
   });
 });

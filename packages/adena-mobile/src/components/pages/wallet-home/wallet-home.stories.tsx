@@ -58,7 +58,7 @@ export const Loading: Story = { args: { headlineLoading: true, assetsLoading: tr
 
 export const PricesLoading: Story = { args: { headlineLoading: true, assets: SAMPLE_ASSETS.map(asset => ({ ...asset, valueLoading: true })) } };
 
-export const Empty: Story = { args: { headline: '$0.00', headlineCaption: undefined, assets: [], collections: [] } };
+export const Empty: Story = { args: { headline: '$0.00', headlineCaption: '0.00%', assets: [], hiddenCount: 0, emptyGuide: true, collections: [] } };
 
 export const Error: Story = { args: { error: 'Network request failed' } };
 
@@ -69,6 +69,6 @@ export const BackupReminder: Story = { args: { onBackUpPhrase: fn(), headline: '
 
 export const HiddenTokensExpanded: Story = { args: { hiddenExpanded: true } };
 
-export const ViewOnly: Story = { args: { viewOnly: true, accountName: 'g1semy…akl4', onBackUpPhrase: fn() } };
+export const ViewOnly: Story = { args: { viewOnly: true, accountName: 'Watch 1', onBackUpPhrase: fn() } };
 
 export const ProfilePhoto: Story = { args: { accountAvatarPhoto: SAMPLE_AVATAR_PHOTO } };

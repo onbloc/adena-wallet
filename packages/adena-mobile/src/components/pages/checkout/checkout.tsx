@@ -45,7 +45,7 @@ const ProviderRow = ({ provider, onPress }: { provider: CheckoutProviderView; on
 export const CheckoutPage = (props: CheckoutPageProps): ReactElement => (
   <Screen
     header={<TopBar title='Checkout with' onBack={props.onBack} />}
-    footer={(
+    footer={props.providers.length > 0 && (
       <Text variant='meta' color='secondary' align='center'>
         You’ll continue to the provider’s portal to see the fees associated with your transaction.
       </Text>

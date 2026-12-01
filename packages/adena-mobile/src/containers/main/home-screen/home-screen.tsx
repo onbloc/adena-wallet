@@ -18,6 +18,7 @@ import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queri
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
+import { compareAmount } from '../../../utils/amount';
 import { formatUSD, formatUSDChange } from '../../../utils/price';
 
 const MAX_PLACEHOLDER_ROWS = 6;
@@ -94,6 +95,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
     ? portfolio.usd - portfolio.usd / (1 + portfolio.change24h / 100)
     : null;
 
+  // Settled with every visible balance known and zero.
+  const emptyWallet = wallet.status === 'ready' && !wallet.error
+    && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
+
   const ownedTotal = (collections.data ?? []).reduce((sum, collection) => sum + collection.ownedCount, 0);
   const collectionCount = collections.data?.length ?? 0;
   const nftSummary = collectionCount > 0
@@ -158,7 +163,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       headline={portfolio ? formatUSD(portfolio.usd) : native?.quantityLabel}
       headlineCaption={portfolio && changeAmount !== null && portfolio.change24h !== null
         ? `${formatUSDChange(changeAmount)} (${portfolio.change24h >= 0 ? '+' : ''}${portfolio.change24h.toFixed(2)}%) today`
-        : undefined}
+        : portfolio?.usd === 0 ? '0.00%' : undefined}
       headlineCaptionColor={changeAmount === null ? 'secondary' : changeAmount >= 0 ? 'success' : 'error'}
       headlineLoading={headlineLoading}
       error={wallet.error ? toErrorMessage(wallet.error) : undefined}
@@ -169,6 +174,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       hiddenAssets={buildAssetViews(hiddenTokens, hiddenBalances.data, undefined, hiddenBalances.isPending || hiddenBalances.isPlaceholderData).map(toAssetItem)}
       hiddenExpanded={hiddenExpanded}
       onToggleHidden={handleToggleHidden}
+      emptyGuide={emptyWallet}
       collections={(collections.data ?? []).map(collection => ({
         key: collection.id,
         title: collection.name,

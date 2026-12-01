@@ -63,7 +63,7 @@ describe('BuyCryptoScreen', () => {
 
     await type('1', '0', '0', '0', '.', '5', '5', '9');
     expect(screen.getByTestId('buy-amount').props.children).toBe('$1,000.55');
-    expect(screen.getByText('~2,501.375 GNOT')).toBeTruthy();
+    expect(screen.getByText('~2,501.37 GNOT')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('buy-continue'));
     expect(navigation.navigate).toHaveBeenCalledWith('Checkout', { tokenId: 'ugnot', amount: '1000.55' });
