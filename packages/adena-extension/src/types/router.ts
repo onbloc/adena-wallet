@@ -191,6 +191,8 @@ export type RouteParams = {
     chainId: string;
     signer: string;
     data: string;
+    origin: string;
+    purpose: string;
     responseKey: string | undefined;
   };
   [RoutePath.ApproveSignCosmos]: {

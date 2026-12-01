@@ -37,7 +37,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   const { params } = useAppNavigate<RoutePath.ApproveSignArbitraryLedgerLoading>();
   const { transactionService } = useAdenaContext();
   const { currentAccount } = useCurrentAccount();
-  const { chainId, signer, data, responseKey } = params;
+  const { chainId, signer, data, origin, purpose, responseKey } = params;
 
   const [completed, setCompleted] = useState(false);
   // Stops the retry loop firing a second request at the device while one is
@@ -68,7 +68,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   };
 
   const signWithLedger = async (): Promise<boolean> => {
-    if (!currentAccount || !chainId || !signer || !data) {
+    if (!currentAccount || !chainId || !signer || !data || !origin || !purpose) {
       return false;
     }
     if (!isLedgerAccount(currentAccount)) {
@@ -85,9 +85,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       const response = await transactionService.signArbitraryDocWithLedger(
         ledgerConnector,
         currentAccount,
-        chainId,
-        signer,
-        data,
+        { chainId, signer, data, origin, purpose },
       );
       chrome.runtime.sendMessage(
         createSignArbitraryResponse('success', responseKey, { ...response }),

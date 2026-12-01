@@ -22,6 +22,15 @@ export interface SignArbitraryParams {
   // Text, not bytes: `Uint8Array` does not survive the JSON boundary to the
   // background worker, and the approval window has to display this.
   data: string;
+  // The use, as the service names it (e.g. `auth/SignIn`). The origin is not a
+  // request field: the wallet takes it from the requesting page.
+  purpose: string;
+}
+
+// What the approval window signs: the request plus the origin the background
+// established from the sender.
+export interface SignArbitraryPopupData extends SignArbitraryParams {
+  origin: string;
 }
 
 export interface SignArbitrarySignature {
