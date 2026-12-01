@@ -28,7 +28,7 @@ describe('AccountSettingsScreen', () => {
     expect(Clipboard.setString).toHaveBeenCalledWith(address);
     expect(toastMessage()).toBe('Address copied');
 
-    await fireEvent.press(screen.getByRole('button', { name: /^Manage connections/ }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Connections/ }));
     expect(navigation.navigate).toHaveBeenCalledWith('ConnectedApps');
     await fireEvent.press(screen.getByRole('button', { name: 'Recovery phrase' }));
     expect(navigation.navigate).toHaveBeenCalledWith('RecoveryPhrase', { keyringId: account.keyringId });

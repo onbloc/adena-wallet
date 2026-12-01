@@ -4,7 +4,7 @@ import React, { ReactElement, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { ErrorBoundary } from '../../../app/error-boundary';
-import { DappRequestPage } from '../../../components/pages';
+import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
 import { DappMethod } from '../../../domain/dapp';
 import { useDappRequestFlow } from '../../../hooks/use-dapp-request-flow';
@@ -76,6 +76,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       networkName={context?.network.networkName ?? request.chainId ?? '-'}
       accountName={context?.account.name ?? '-'}
       address={context?.address ?? '-'}
+      permissions={request.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
       messages={flow.messages}
       memo={request.method !== DappMethod.CONNECT ? request.memo : undefined}
       fee={flow.feeLabel}

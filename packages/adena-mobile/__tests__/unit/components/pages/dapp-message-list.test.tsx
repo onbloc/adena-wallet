@@ -29,10 +29,11 @@ describe('DappMessageList', () => {
 });
 
 describe('DappRequester', () => {
-  it('labels the self-declared return address as unverified and shows the Android caller', async () => {
+  it('labels the self-declared origin as unverified and shows the Android caller', async () => {
     await render(<DappRequester dappName='Example' origin='https://dapp.example.com' callerPackage='com.android.chrome' />);
 
-    expect(screen.getByText('Return to https://dapp.example.com · unverified')).toBeTruthy();
+    expect(screen.getByTestId('dapp-origin').props.children).toBe('https://dapp.example.com');
+    expect(screen.getByText('Unverified app')).toBeTruthy();
     expect(screen.getByText('Opened by com.android.chrome (reported by Android)')).toBeTruthy();
   });
 

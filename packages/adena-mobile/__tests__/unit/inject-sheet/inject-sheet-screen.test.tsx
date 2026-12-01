@@ -127,10 +127,11 @@ describe('InjectSheetScreen', () => {
       dappName: 'Example',
       origin: 'exampleapp:',
       rows: [
-        { label: 'Account', value: 'Account 1' },
-        { label: 'Address', value: 'g1abc', multiline: true },
         { label: 'Network', value: 'Gno.land Mainnet' },
+        { label: 'Wallet', value: 'Account 1' },
+        { label: 'Address', value: 'g1abc' },
       ],
+      permissions: undefined,
       fee: '0.1 GNOT',
       loading: false,
       unavailable: undefined,
@@ -319,7 +320,7 @@ describe('InjectSheetScreen', () => {
   });
 
   it('requires authentication for a connect request too', async () => {
-    (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ isTransaction: false, title: 'Connect app', approveLabel: 'Connect' }));
+    (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ isTransaction: false, title: 'Connect request', approveLabel: 'Connect' }));
     await renderScreen('adena://request?payload=x');
     expect(page()).toMatchObject({ auth: { mode: SheetAuthMode.PASSWORD }, canApprove: false });
     await expect(flowOptions().authorize?.()).rejects.toMatchObject({ message: 'Enter your wallet password' });

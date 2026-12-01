@@ -13,9 +13,9 @@ import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext } from '../services/dap
 import { formatTokenAmount, parseCoin } from '../utils/amount';
 
 const TITLES: Record<DappRequest['method'], { title: string; approve: string }> = {
-  [DappMethod.CONNECT]: { title: 'Connect app', approve: 'Connect' },
-  [DappMethod.SIGN_TRANSACTION]: { title: 'Sign transaction', approve: 'Sign' },
-  [DappMethod.SIGN_AND_BROADCAST]: { title: 'Confirm transaction', approve: 'Approve' },
+  [DappMethod.CONNECT]: { title: 'Connect request', approve: 'Connect' },
+  [DappMethod.SIGN_TRANSACTION]: { title: 'Signature request', approve: 'Sign' },
+  [DappMethod.SIGN_AND_BROADCAST]: { title: 'Transaction request', approve: 'Confirm' },
 };
 
 export interface DappRequestFlowOptions {

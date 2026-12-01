@@ -34,9 +34,12 @@ describe('InjectSheetPage', () => {
     expect(screen.getAllByText('Call')).toHaveLength(2);
     expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
+    expect(screen.getByText('Network cost')).toBeTruthy();
+    expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.queryByText('App permissions')).toBeNull();
 
     await fireEvent.changeText(screen.getByLabelText('Wallet password'), 'secret');
-    await fireEvent.press(screen.getByRole('button', { name: 'Reject' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
 
     expect(auth.onChangePassword).toHaveBeenCalledWith('secret');
@@ -65,8 +68,8 @@ describe('InjectSheetPage', () => {
     await renderPage(<InjectSheetPage {...page} />);
 
     expect(screen.getByText('Request expired')).toBeTruthy();
-    expect(screen.queryByText('Network fee')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.queryByText('Network cost')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
     await fireEvent.press(screen.getByTestId('inject-sheet-approve'));
     expect(page.onReject).not.toHaveBeenCalled();
     expect(page.onApprove).not.toHaveBeenCalled();

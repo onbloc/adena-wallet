@@ -47,7 +47,7 @@ describe('EditProfileScreen', () => {
     pickMock.mockReset();
   });
 
-  it('enables Save only after a change and saves the name without touching the photo', async () => {
+  it('enables Save only after a change, saves the name without touching the photo and confirms inline', async () => {
     const { navigation, updateProfile, accountPhotoService } = await setup();
 
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
@@ -59,8 +59,13 @@ describe('EditProfileScreen', () => {
     expect(updateProfile).toHaveBeenCalledWith(ACCOUNT.id, { name: 'Savings' });
     expect(accountPhotoService.save).not.toHaveBeenCalled();
     expect(accountPhotoService.remove).not.toHaveBeenCalled();
-    expect(useToastStore.getState().toast).toMatchObject({ message: 'Profile updated', tone: 'success' });
-    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Profile updated')).toBeTruthy();
+    expect(save().props.accessibilityState).toMatchObject({ disabled: true });
+    expect(navigation.goBack).not.toHaveBeenCalled();
+
+    // The next edit clears the confirmation.
+    await fireEvent.changeText(screen.getByLabelText('Account name'), 'Savings 2');
+    expect(screen.queryByText('Profile updated')).toBeNull();
   });
 
   it('opens the picker directly without a photo and saves the picked one', async () => {
@@ -103,7 +108,7 @@ describe('EditProfileScreen', () => {
     await setup({ photo: SAVED });
 
     await changePhoto();
-    await fireEvent.press(screen.getByRole('button', { name: 'Choose photo' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from camera roll' }));
     expect(pickMock).not.toHaveBeenCalled();
 
     // The sheet reports it is gone once its exit has run.

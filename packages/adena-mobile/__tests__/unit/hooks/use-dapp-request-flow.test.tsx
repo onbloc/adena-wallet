@@ -53,7 +53,7 @@ describe('useDappRequestFlow', () => {
     const dapp = createDapp();
     const { result } = await setup(dapp, request(DappMethod.CONNECT));
 
-    expect(result.current).toMatchObject({ title: 'Connect app', approveLabel: 'Connect', canApprove: true, isTransaction: false });
+    expect(result.current).toMatchObject({ title: 'Connect request', approveLabel: 'Connect', canApprove: true, isTransaction: false });
     expect(dapp.prepareTransaction).not.toHaveBeenCalled();
     await act(async () => {
       await expect(result.current.approve()).resolves.toBe('cb://connect');
@@ -70,7 +70,7 @@ describe('useDappRequestFlow', () => {
     });
     const { result } = await setup(dapp, request(DappMethod.SIGN_TRANSACTION));
 
-    expect(result.current).toMatchObject({ error: 'Not connected', canApprove: false, title: 'Sign transaction', approveLabel: 'Sign' });
+    expect(result.current).toMatchObject({ error: 'Not connected', canApprove: false, title: 'Signature request', approveLabel: 'Sign' });
     expect(result.current.rejectionUrl()).toBe('cb://fail');
     expect(dapp.fail).toHaveBeenCalledWith(expect.anything(), cause);
   });
@@ -108,7 +108,7 @@ describe('useDappRequestFlow', () => {
     const release = jest.fn();
     const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false, authorize, release });
 
-    expect(result.current).toMatchObject({ title: 'Confirm transaction', approveLabel: 'Approve', loading: true, canApprove: false });
+    expect(result.current).toMatchObject({ title: 'Transaction request', approveLabel: 'Confirm', loading: true, canApprove: false });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current).toMatchObject({ canApprove: true, messages: prepared.summaries, feeLabel: `1.5 ${network.feeToken.symbol}` });
     await act(async () => {

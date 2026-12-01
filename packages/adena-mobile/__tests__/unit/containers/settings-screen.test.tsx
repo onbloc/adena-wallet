@@ -69,15 +69,14 @@ describe('SettingsScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('RecoveryPhrase', { keyringId: account.keyringId });
   });
 
-  it('does nothing for the recovery phrase without an HD keyring', async () => {
+  it('hides the recovery phrase without an HD keyring', async () => {
     const { env, account } = await setupWallet();
 
     await env.container.walletService.importPrivateKey(PRIVATE_KEY, 'Imported');
     await env.container.walletService.removeAccount(account.id, TEST_PASSWORD);
-    const { navigation } = await renderScreen(SettingsScreen, { env });
+    await renderScreen(SettingsScreen, { env });
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Recovery phrase' }));
-    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Recovery phrase' })).toBeNull();
   });
 
   it('locks the wallet', async () => {

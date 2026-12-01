@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
 import { SAMPLE_ADDRESS, SWAP_MESSAGES } from '../../../stories/fixtures';
+import { CONNECT_PERMISSIONS } from './dapp-permissions';
 import { DappRequestPage } from './dapp-request';
 
 const meta = {
@@ -9,7 +10,7 @@ const meta = {
   component: DappRequestPage,
   parameters: { layout: 'fullscreen' },
   args: {
-    title: 'Confirm transaction',
+    title: 'Transaction request',
     dappName: 'Gnoswap',
     origin: 'https://gnoswap.io',
     networkName: 'Onyx',
@@ -19,7 +20,7 @@ const meta = {
     fee: '0.134336 GNOT',
     memo: 'Executed through gnoswap.io',
     loading: false,
-    approveLabel: 'Approve',
+    approveLabel: 'Confirm',
     approving: false,
     canApprove: true,
     onApprove: fn(),
@@ -33,7 +34,15 @@ type Story = StoryObj<typeof meta>;
 
 export const MultiMessageSwap: Story = {};
 
-export const Connect: Story = { args: { title: 'Connect app', approveLabel: 'Connect', messages: [], fee: undefined, memo: undefined } };
+export const Connect: Story = {
+  args: { title: 'Connect request', approveLabel: 'Connect', permissions: CONNECT_PERMISSIONS, messages: [], fee: undefined, memo: undefined },
+};
+
+export const Transfer: Story = {
+  args: { messages: [{ title: 'Transfer', details: [{ label: 'To', value: SAMPLE_ADDRESS }, { label: 'Amount', value: '2.182 GNOT' }] }], memo: undefined },
+};
+
+export const SignOnly: Story = { args: { title: 'Signature request', approveLabel: 'Sign' } };
 
 export const Simulating: Story = { args: { loading: true, canApprove: false, fee: undefined } };
 
