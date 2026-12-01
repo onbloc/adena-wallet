@@ -428,8 +428,11 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - `release` takes the rc to release by name, so re-running it releases the
   same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag.
-- Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
-  every channel; give that environment required reviewers. Moving to npm
+- Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa
+  and of the `npm-release` environment for rc and release. A qa run builds a
+  branch, workflow included, so restrict `npm-release` to the `main` branch and
+  give both environments required reviewers. A release is refused unless its
+  rc commit is on `main`. Moving to npm
   trusted publishing (OIDC) would drop the long-lived token; it needs the
   publisher configured on npmjs.com first. The workflow's actions are pinned to
   commit SHAs.

@@ -115,6 +115,11 @@ jobs:
             exit 0
           fi
           ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
+          # Anyone with push access can make a tag; release only commits on main.
+          if ! git merge-base --is-ancestor "$ref" origin/main; then
+            echo "::error::$FROM_TAG points at $ref, which is not on main"
+            exit 1
+          fi
           # A release that is already tagged is a retry only from the same rc commit.
           if [ "$RETRY" = "true" ] && [ "$(git rev-list -n 1 "refs/tags/$TAG")" != "$ref" ]; then
             echo "::error::$TAG is already released from another commit"
@@ -206,8 +211,9 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-latest
-    # Holds NPM_TOKEN; protect it with required reviewers in the repository settings.
-    environment: npm-release
+    # qa runs from any branch, so it publishes from its own environment;
+    # restrict npm-release to main and require reviewers on both.
+    environment: ${{ needs.plan.outputs.npm_tag == 'qa' && 'npm-qa' || 'npm-release' }}
     permissions:
       contents: read
       actions: read # whether a promotion lock's run has finished
@@ -230,7 +236,8 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.plan.outputs.ref }}
-          token: ${{ steps.app.outputs.token }}
+          # The app token is given only to the steps that push.
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -271,10 +278,20 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-        run: bash misc/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          bash misc/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       - name: Tag the commit
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
         run: |
+          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           existing=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
           if [ -n "$existing" ]; then
             if [ "$existing" != "$REF" ]; then
@@ -303,4 +320,10 @@ jobs:
 
       - name: Delete the qa request tag
         if: github.event_name == 'push'
-        run: git push origin ":refs/tags/$GITHUB_REF_NAME"
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          git push origin ":refs/tags/$GITHUB_REF_NAME"
