@@ -74,6 +74,14 @@ describe('SettingsScreen', () => {
     ]);
   });
 
+  it('opens notification settings', async () => {
+    const { navigation } = await setup();
+
+    await fireEvent.press(screen.getByTestId('settings-notifications'));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('NotificationSettings');
+  });
+
   it('persists the theme picked in the sheet and shows it on the row', async () => {
     const { preferenceService, store } = await setup();
 

@@ -34,7 +34,6 @@ export const ProtectWalletScreen = ({ navigation }: NativeStackScreenProps<Onboa
 
   return (
     <ProtectWalletPage
-      eyebrow='Setup / 1 of 2'
       biometryLabel={label}
       onEnable={() => choose(true)}
       onSkip={() => choose(false)}

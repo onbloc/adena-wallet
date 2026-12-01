@@ -21,7 +21,7 @@ describe('ImportMethodScreen', () => {
     const { navigation } = await renderScreen(ImportMethodScreen);
 
     await fireEvent.press(await screen.findByTestId('import-method-cloud'));
-    expect(screen.getByText('iCloud backup')).toBeTruthy();
+    expect(screen.getByText('Add wallets you\'ve backed up to your iCloud account.')).toBeTruthy();
     expect(navigation.navigate).toHaveBeenCalledWith('RestoreBackup');
   });
 

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
-import { BackupMethodPage } from './backup-method';
+import { BackupMethodPage, BackupNoticeSheet } from './backup-method';
 
 const meta = {
   title: 'Pages/Onboarding/BackupMethod',
@@ -17,3 +17,12 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 export const ManualOnly: Story = { args: { cloudProviderName: undefined } };
+
+export const ImportantNotice: Story = {
+  render: args => (
+    <>
+      <BackupMethodPage {...args} />
+      <BackupNoticeSheet visible onClose={fn()} onContinue={fn()} />
+    </>
+  ),
+};

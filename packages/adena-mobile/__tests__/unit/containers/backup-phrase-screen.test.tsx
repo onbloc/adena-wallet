@@ -16,10 +16,10 @@ describe('BackupPhraseScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(navigation.navigate).not.toHaveBeenCalled();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Show phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     expect(screen.getByText('about')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
     expect(useOnboardingStore.getState().phraseSaved).toBe(true);
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
@@ -28,7 +28,7 @@ describe('BackupPhraseScreen', () => {
 
   it('renders an empty grid without a mnemonic', async () => {
     await renderScreen(BackupPhraseScreen);
-    await fireEvent.press(screen.getByRole('button', { name: 'Show phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
 
     expect(screen.queryByText('about')).toBeNull();
   });

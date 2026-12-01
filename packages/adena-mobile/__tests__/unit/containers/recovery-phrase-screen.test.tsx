@@ -12,7 +12,7 @@ describe('RecoveryPhraseScreen', () => {
     const { navigation } = await renderScreen(RecoveryPhraseScreen, { env, params: { keyringId: account.keyringId } });
 
     expect(screen.queryByText('about')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     const input = screen.getByLabelText('Password');
 
     await fireEvent.changeText(input, 'wrong password');
@@ -24,12 +24,12 @@ describe('RecoveryPhraseScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal phrase' }));
 
     expect(await screen.findByText('about')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Show recovery phrase' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
 
     await act(() => navigation.emit('blur'));
     expect(screen.queryByText('about')).toBeNull();
     // Revealing again asks for the password from an empty field.
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     expect(screen.getByLabelText('Password').props.value).toBe('');
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
@@ -41,7 +41,7 @@ describe('RecoveryPhraseScreen', () => {
 
     env.container.backupReminder.require(account.keyringId);
     await renderScreen(RecoveryPhraseScreen, { env, params: { keyringId: account.keyringId } });
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     await fireEvent.changeText(screen.getByLabelText('Password'), 'wrong password');
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal phrase' }));
     await screen.findByText('Incorrect password.');
@@ -58,7 +58,7 @@ describe('RecoveryPhraseScreen', () => {
 
     await renderScreen(RecoveryPhraseScreen, { env, params: { keyringId: 'missing' } });
     jest.spyOn(env.container.walletService, 'revealMnemonic').mockRejectedValueOnce(new Error('Keyring not found'));
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     await fireEvent.changeText(screen.getByLabelText('Password'), TEST_PASSWORD);
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal phrase' }));
 

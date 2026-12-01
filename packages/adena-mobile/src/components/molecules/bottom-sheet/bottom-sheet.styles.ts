@@ -18,5 +18,13 @@ export const useStyles = makeStyles(colors => ({
   dragArea: { gap: spacing.space8, paddingTop: spacing.space8 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space12 },
   title: { flex: 1 },
+  iconTile: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.input,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.background.subtle,
+  },
   content: { marginTop: spacing.space8, gap: spacing.space12 },
 }));

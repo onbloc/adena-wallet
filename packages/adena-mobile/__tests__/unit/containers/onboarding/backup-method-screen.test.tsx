@@ -11,12 +11,27 @@ describe('BackupMethodScreen', () => {
   it('routes each backup choice', async () => {
     const { navigation } = await renderScreen(BackupMethodScreen);
 
-    await fireEvent.press(await screen.findByRole('button', { name: /iCloud backup/ }));
+    await fireEvent.press(await screen.findByRole('button', { name: /Set a recovery password/ }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('BackupPassword');
-    await fireEvent.press(screen.getByRole('button', { name: /Manual backup/ }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('PushNotifications');
+  });
+
+  it('shows the important notes before the manual backup', async () => {
+    jest.useFakeTimers();
+    const { navigation } = await renderScreen(BackupMethodScreen);
+
+    await fireEvent.press(screen.getByRole('button', { name: /Write down recovery phrase/ }));
+    expect(screen.getByText('Some important things to know')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('backup-notice-back'));
+    expect(screen.queryByText('Some important things to know')).toBeNull();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: /Write down recovery phrase/ }));
+    await fireEvent.press(screen.getByTestId('backup-notice-continue'));
+    await act(async () => jest.runOnlyPendingTimers());
     expect(navigation.navigate).toHaveBeenLastCalledWith('BackupPhrase');
-    await fireEvent.press(screen.getByRole('button', { name: 'Back up later' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('ProtectWallet');
+    jest.useRealTimers();
   });
 
   it('drops a backup password chosen before', async () => {
@@ -39,7 +54,7 @@ describe('BackupMethodScreen', () => {
   it('explains what a recovery phrase is', async () => {
     await renderScreen(BackupMethodScreen);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'What is a recovery phrase?' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'What’s a recovery phrase?' }));
     expect(screen.getByRole('button', { name: 'Got it' })).toBeTruthy();
   });
 });

@@ -93,6 +93,8 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
 
   const handleOpenNetworks = (): void => navigation.navigate('Networks');
 
+  const handleOpenNotifications = (): void => navigation.navigate('NotificationSettings');
+
   // Same destination as Account settings > Manage connections.
   const handleOpenConnectedApps = (): void => navigation.navigate('ConnectedApps');
 
@@ -139,6 +141,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
       onToggleHaptics={handleToggleHaptics}
       appVersion={packageJson.version}
       onOpenNetworks={handleOpenNetworks}
+      onOpenNotifications={handleOpenNotifications}
       onOpenConnectedApps={handleOpenConnectedApps}
       onOpenRecoveryPhrase={handleOpenRecoveryPhrase}
       onOpenChangePassword={handleOpenChangePassword}

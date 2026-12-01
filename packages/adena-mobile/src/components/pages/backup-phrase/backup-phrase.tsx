@@ -1,24 +1,25 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
-import { Button, Text } from '../../atoms';
-import { InlineAlert, MnemonicGrid, PageHeading, Screen, TopBar } from '../../molecules';
+import { useThemeColors } from '../../../theme';
+import { Button, Icon, Text } from '../../atoms';
+import { MnemonicGrid, PageHeading, Screen, TopBar } from '../../molecules';
 import { useStyles } from './backup-phrase.styles';
-
-const MASKED_PREVIEW = 4;
 
 export interface BackupPhrasePageProps {
   words: string[];
   // Words show only after the user asks; masked again while the app is in the background.
   masked: boolean;
   onReveal: () => void;
+  // Shown in place of Reveal once the words are visible.
+  onCopy?: () => void;
   // Continue stays off until the words were shown once.
   canContinue: boolean;
   onContinue: () => void;
   onBack: () => void;
 }
 
-export const BackupPhrasePage = ({ words, masked, onReveal, canContinue, onContinue, onBack }: BackupPhrasePageProps): ReactElement => {
+export const BackupPhrasePage = ({ words, masked, onReveal, onCopy, canContinue, onContinue, onBack }: BackupPhrasePageProps): ReactElement => {
   const styles = useStyles();
 
   return (
@@ -27,18 +28,30 @@ export const BackupPhrasePage = ({ words, masked, onReveal, canContinue, onConti
       footer={<Button label='Continue' disabled={!canContinue} onPress={onContinue} testID='backup-continue' />}
     >
       <PageHeading
-        eyebrow='Backup / Recovery guide'
-        title={`${words.length} words.\nOne wallet.`}
-        description='Your recovery phrase restores access to your wallet on another device.'
+        title='Write down your recovery phrase'
+        icon='copy'
+        description={`You'll need to enter all ${words.length} of these secret words to recover your wallet.`}
       />
       <View style={styles.card} testID={masked ? 'backup-phrase-masked' : 'backup-phrase-words'}>
-        <Text variant='meta' color='secondary' style={styles.cardLabel}>Your recovery phrase</Text>
-        {/* Hidden, only a preview of the first rows shows so the page stays short. */}
-        <MnemonicGrid words={masked ? words.slice(0, MASKED_PREVIEW) : words} masked={masked} cellTone='surface' />
-        {masked && <Button label='Show phrase' tone='secondary' leadingIcon='eye' onPress={onReveal} testID='backup-reveal' />}
+        <MnemonicGrid words={words} masked={masked} variant='plain' />
+        {masked
+          ? <Button label='Reveal' tone='secondary' onPress={onReveal} style={styles.cardButton} testID='backup-reveal' />
+          : onCopy && <Button label='Copy' tone='secondary' onPress={onCopy} style={styles.cardButton} testID='backup-copy' />}
       </View>
-      <InlineAlert tone='warning' title='Keep your words private' description='Anyone with these words can access your wallet.' />
-      <Text variant='meta' color='secondary'>Write them down and keep them somewhere safe.</Text>
+      <PhraseTip />
     </Screen>
+  );
+};
+
+// Shared with the Settings recovery phrase page.
+export const PhraseTip = (): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.tip}>
+      <Icon name='info' size={22} color={colors.icon.primary} />
+      <Text variant='meta' color='secondary' style={styles.tipText}>We suggest writing this on a piece of paper and storing it in a secure place, like a safe.</Text>
+    </View>
   );
 };

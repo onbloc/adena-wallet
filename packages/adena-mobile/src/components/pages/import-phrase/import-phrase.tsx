@@ -28,22 +28,22 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
   const [focused, setFocused] = useState(false);
   const [helpVisible, setHelpVisible] = useState(false);
   const words = countWords(phrase);
-  const borderColor = error ? colors.status.error : focused ? colors.border.focus : colors.border.input;
+  const borderColor = error ? colors.status.error : focused ? colors.border.focus : colors.border.subtle;
 
   return (
     <Screen
       header={<TopBar onBack={onBack} />}
       footer={(
         <>
+          <Button label='How do I find my recovery phrase?' tone='tertiary' onPress={() => setHelpVisible(true)} testID='import-help' />
           <Button label='Continue' disabled={words === 0} onPress={onSubmit} testID='import-submit' />
-          <Button label='Where do I find my phrase?' tone='tertiary' onPress={() => setHelpVisible(true)} testID='import-help' />
         </>
       )}
     >
       <PageHeading
-        eyebrow='Import / Recovery phrase'
-        title={'Enter your\nrecovery phrase.'}
-        description='Enter each word in the correct order, separated by a space.'
+        title='Enter your recovery phrase'
+        icon='copy'
+        description='Your recovery phrase will only be stored locally on your device.'
       />
       <View style={[styles.box, { borderColor, borderWidth: focused || error ? 1.5 : 1 }]}>
         {hidden
@@ -61,7 +61,7 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
                 accessibilityLabel='Recovery phrase'
                 value={phrase}
                 onChangeText={onChangePhrase}
-                placeholder='Enter your recovery phrase'
+                placeholder='Type your recovery phrase'
                 placeholderTextColor={colors.text.secondary}
                 multiline
                 // Words are space separated, so Return never inserts a newline in the phrase.
@@ -75,17 +75,13 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
                 testID='import-secret'
               />
             )}
-        <View style={styles.footerRow}>
-          <Text variant='meta' color='secondary' tabular>{`${words} ${words === 1 ? 'word' : 'words'}`}</Text>
-          <Button label='Paste' tone='secondary' size='compact' fullWidth={false} onPress={onPaste} style={styles.paste} testID='import-paste' />
-        </View>
+        {words > 0 && <Text variant='meta' color='secondary' tabular>{`${words} ${words === 1 ? 'word' : 'words'}`}</Text>}
+        <Button label='Paste' tone='secondary' onPress={onPaste} testID='import-paste' />
       </View>
-      {error
-        ? <Text variant='meta' color='error' testID='import-error'>{error}</Text>
-        : <Text variant='meta' color='secondary' style={styles.note}>Your recovery phrase will only be stored on this device.</Text>}
+      {error && <Text variant='meta' color='error' testID='import-error'>{error}</Text>}
       <BottomSheet
         visible={helpVisible}
-        title='Where do I find my phrase?'
+        title='How do I find my recovery phrase?'
         description='Your recovery phrase is the 12 or 24 words you wrote down when you created your wallet. In Adena it is under Settings > Recovery phrase.'
         onClose={() => setHelpVisible(false)}
       >

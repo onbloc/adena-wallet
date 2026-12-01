@@ -1,8 +1,14 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, radius, spacing } from '../../../theme';
 
-import { spacing } from '../../../theme';
-
-export const styles = StyleSheet.create({
-  phraseHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
-  phraseTitle: { flex: 1 },
-});
+export const useStyles = makeStyles(colors => ({
+  card: {
+    gap: spacing.space16,
+    marginTop: spacing.space8,
+    paddingTop: spacing.space20,
+    paddingBottom: spacing.space16,
+    paddingHorizontal: spacing.space16,
+    borderRadius: radius.surface,
+    backgroundColor: colors.background.subtle,
+  },
+  cardButton: { backgroundColor: colors.background.pressed },
+}));

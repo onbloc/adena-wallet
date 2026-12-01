@@ -47,6 +47,30 @@ export const THEME_OPTIONS: readonly ThemeOption[] = [
   { value: ThemePreference.DARK, name: 'Dark', description: 'Always use dark theme.' },
 ];
 
+// Push notification topics the user can opt into; delivery itself comes later.
+export type NotificationPreferenceKey = 'notifyTransactions' | 'notifyDappRequests' | 'notifySecurityAlerts';
+
+export type NotificationPreferences = Record<NotificationPreferenceKey, boolean>;
+
+export interface NotificationOption {
+  key: NotificationPreferenceKey;
+  name: string;
+  description: string;
+}
+
+export const NOTIFICATION_OPTIONS: readonly NotificationOption[] = [
+  { key: 'notifyTransactions', name: 'Transactions', description: 'Incoming and outgoing transfers.' },
+  { key: 'notifyDappRequests', name: 'dApp requests', description: 'Requests from connected dApps.' },
+  { key: 'notifySecurityAlerts', name: 'Security alerts', description: 'Changes to your wallet and backups.' },
+];
+
+// Every topic on (Enable) or off (Skip), as chosen during onboarding.
+export const allNotifications = (enabled: boolean): NotificationPreferences => ({
+  notifyTransactions: enabled,
+  notifyDappRequests: enabled,
+  notifySecurityAlerts: enabled,
+});
+
 // Balances below this USD value count as small when "Hide small balances" is on.
 export const SMALL_BALANCE_USD = 1;
 
