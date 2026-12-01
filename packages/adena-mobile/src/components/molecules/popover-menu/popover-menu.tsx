@@ -1,4 +1,4 @@
-import React, { ReactElement, useRef, useState } from 'react';
+import React, { ReactElement, ReactNode, useRef, useState } from 'react';
 import { Modal, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
@@ -18,15 +18,19 @@ export interface PopoverMenuProps {
   items: PopoverMenuItem[];
   accessibilityLabel?: string;
   testID?: string;
+  // Custom trigger (e.g. a long-pressed card); the menu then opens over the trigger's top edge.
+  renderTrigger?: (open: () => void) => ReactNode;
 }
 
 interface Anchor { top: number; right: number }
 
+const MENU_ITEM_HEIGHT = 44;
+
 // "More" button that opens a small menu anchored under it.
-export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID }: PopoverMenuProps): ReactElement => {
+export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID, renderTrigger }: PopoverMenuProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const triggerRef = useRef<React.ComponentRef<typeof View>>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
 
@@ -38,14 +42,19 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
       return;
     }
 
-    trigger.measureInWindow((x, y, w, h) => setAnchor({ top: y + h + 4, right: Math.max(0, width - (x + w)) }));
+    trigger.measureInWindow((x, y, w, h) => setAnchor({
+      top: renderTrigger ? Math.max(0, Math.min(y + 8, height - items.length * MENU_ITEM_HEIGHT - 32)) : y + h + 4,
+      right: Math.max(0, width - (x + w)),
+    }));
   };
   const close = (): void => setAnchor(null);
 
   return (
     <>
       <View ref={triggerRef} collapsable={false}>
-        <IconButton icon='more' accessibilityLabel={accessibilityLabel} onPress={open} testID={testID} />
+        {renderTrigger
+          ? renderTrigger(open)
+          : <IconButton icon='more' accessibilityLabel={accessibilityLabel} onPress={open} testID={testID} />}
       </View>
       <Modal transparent visible={anchor !== null} animationType='fade' onRequestClose={close}>
         <Pressable accessibilityLabel='Close menu' style={styles.backdrop} onPress={close}>
