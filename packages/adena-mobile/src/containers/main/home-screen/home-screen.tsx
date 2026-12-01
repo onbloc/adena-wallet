@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
-import { FEATURES } from '../../../config/features';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
@@ -13,8 +12,9 @@ import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainTabScreenProps } from '../../../navigation/screen-props';
 import { toAvatarColor } from '../../../presenters/account.presenter';
-import { filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
+import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
+import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { formatUSD, formatUSDChange } from '../../../utils/price';
@@ -58,11 +58,20 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   };
   const copy = useCopyToClipboard();
   const [tab, setTab] = useState<HomeTab>('tokens');
+  // Tokens switched off in Manage tokens; balances load only while the section is open.
+  const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
+  const [hiddenExpanded, setHiddenExpanded] = useState(false);
+  const hiddenBalances = useTokenBalancesQuery(account, network, hiddenExpanded ? hiddenTokens : []);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const pull = usePullToRefresh(() => {
     setImageRetryKey(key => key + 1);
-    return Promise.all([wallet.refetch(), collectionsQuery.refetch(), refetchUnresolvedNftUris(queryClient, network.id)]);
+    return Promise.all([
+      wallet.refetch(),
+      collectionsQuery.refetch(),
+      refetchUnresolvedNftUris(queryClient, network.id),
+      ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
+    ]);
   });
 
   const thumbnails = useNftImages(network, (collections.data ?? []).map(collection => ({
@@ -118,7 +127,16 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleManageNfts = (): void => navigation.navigate('ManageNfts');
 
-  const handleBuy = (): void => navigation.navigate('BuyCrypto');
+  const handleToggleHidden = (): void => setHiddenExpanded(value => !value);
+
+  const handleHideCollection = (collectionId: string): void => {
+    const collection = collections.data?.find(item => item.id === collectionId);
+
+    if (account && collection) {
+      nftService.setHidden(account, network, collection.packagePath, true);
+      bumpRevision();
+    }
+  };
 
   const handleSend = (): void => navigation.navigate('SendRecipient');
 
@@ -146,6 +164,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       assetsLoading={assetsLoading}
       assetPlaceholderCount={Math.min(wallet.tokens.length, MAX_PLACEHOLDER_ROWS)}
       assets={listedAssets.map(toAssetItem)}
+      hiddenCount={hiddenTokens.length}
+      hiddenAssets={buildAssetViews(hiddenTokens, hiddenBalances.data, undefined, hiddenBalances.isPending || hiddenBalances.isPlaceholderData).map(toAssetItem)}
+      hiddenExpanded={hiddenExpanded}
+      onToggleHidden={handleToggleHidden}
       collections={(collections.data ?? []).map(collection => ({
         key: collection.id,
         title: collection.name,
@@ -171,7 +193,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onOpenCollection={handleOpenCollection}
       onManageTokens={handleManageTokens}
       onManageNfts={(collectionsQuery.data?.length ?? 0) > 0 ? handleManageNfts : undefined}
-      onBuy={FEATURES.buy ? handleBuy : undefined}
+      onHideCollection={handleHideCollection}
       onSend={handleSend}
       onReceive={handleReceive}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
-import { SAMPLE_ADDRESS, SAMPLE_ASSETS, SAMPLE_AVATAR_PHOTO, SAMPLE_COLLECTIONS } from '../../../stories/fixtures';
+import { SAMPLE_ADDRESS, SAMPLE_ASSETS, SAMPLE_AVATAR_PHOTO, SAMPLE_COLLECTIONS, SAMPLE_HIDDEN_ASSETS } from '../../../stories/fixtures';
 import { WalletHomePage } from './wallet-home';
 
 const meta = {
@@ -18,6 +18,10 @@ const meta = {
     headlineCaptionColor: 'success',
     headlineLoading: false,
     assets: SAMPLE_ASSETS,
+    hiddenCount: SAMPLE_HIDDEN_ASSETS.length,
+    hiddenAssets: SAMPLE_HIDDEN_ASSETS,
+    hiddenExpanded: false,
+    onToggleHidden: fn(),
     collections: SAMPLE_COLLECTIONS,
     nftSummary: '4 collectibles · 2 collections',
     nftSupported: true,
@@ -33,10 +37,10 @@ const meta = {
     onOpenToken: fn(),
     onOpenCollection: fn(),
     onManageTokens: fn(),
-    onBuy: fn(),
     onSend: fn(),
     onReceive: fn(),
     onManageNfts: fn(),
+    onHideCollection: fn(),
   },
 } satisfies Meta<typeof WalletHomePage>;
 
@@ -58,7 +62,13 @@ export const Empty: Story = { args: { headline: '$0.00', headlineCaption: undefi
 
 export const Error: Story = { args: { error: 'Network request failed' } };
 
-// Production state until an on-ramp provider is available.
-export const BuyUnavailable: Story = { args: { onBuy: undefined } };
+// Buy stays disabled until an on-ramp provider is available.
+export const BuyEnabled: Story = { args: { onBuy: fn() } };
+
+export const BackupReminder: Story = { args: { onBackUpPhrase: fn(), headline: '$0.00', headlineCaption: undefined } };
+
+export const HiddenTokensExpanded: Story = { args: { hiddenExpanded: true } };
+
+export const ViewOnly: Story = { args: { viewOnly: true, accountName: 'g1semy…akl4', onBackUpPhrase: fn() } };
 
 export const ProfilePhoto: Story = { args: { accountAvatarPhoto: SAMPLE_AVATAR_PHOTO } };

@@ -66,7 +66,7 @@ describe('WalletHomePage', () => {
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.queryByText('Unable to load balances')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Switch account' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Scan QR code' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Settings' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));
@@ -101,6 +101,48 @@ describe('WalletHomePage', () => {
     expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
     await fireEvent.press(buy);
     expect(screen.getByRole('button', { name: 'Send' }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+  });
+
+  it('toggles the hidden tokens section and opens a hidden token', async () => {
+    const onToggleHidden = jest.fn();
+    const onOpenToken = jest.fn();
+    const hiddenAssets = [{ key: 'bar', symbol: 'BAR', name: 'Bar Token', quantity: '2.5 BAR', value: '$9.00', trend: Trend.NEUTRAL, loading: false }];
+    const { rerender } = await renderPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, onToggleHidden, onOpenToken })} />);
+
+    expect(screen.queryByText('Bar Token')).toBeNull();
+    await fireEvent.press(screen.getByText('Hidden tokens (1)'));
+    expect(onToggleHidden).toHaveBeenCalledTimes(1);
+
+    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, hiddenExpanded: true, onToggleHidden, onOpenToken })} />));
+    expect(screen.getByTestId('home-hidden-tokens').props.accessibilityState).toEqual({ expanded: true });
+    expect(screen.getByText('2.5 BAR')).toBeTruthy();
+    expect(screen.queryByText('$9.00')).toBeNull();
+    await fireEvent.press(screen.getByText('Bar Token'));
+    expect(onOpenToken).toHaveBeenCalledWith('bar');
+
+    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 0, hiddenAssets: [], onToggleHidden })} />));
+    expect(screen.queryByText(/Hidden tokens/)).toBeNull();
+  });
+
+  it('shows the backup reminder until the view-only variant hides it with the actions', async () => {
+    const onBackUpPhrase = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ onBackUpPhrase })} />);
+
+    expect(screen.getByText('Back up your wallet')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('home-backup-reminder'));
+    expect(onBackUpPhrase).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('This is a view-only wallet')).toBeNull();
+
+    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true })} />));
+    expect(screen.getByText('This is a view-only wallet')).toBeTruthy();
+    expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+
+    for (const name of ['Buy', 'Send', 'Receive', 'Scan']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy address' })).toBeTruthy();
   });
 
   it('shows the balance error, testnet badge and loading skeletons', async () => {

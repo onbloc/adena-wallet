@@ -5,6 +5,7 @@ import { HomeScreen } from '../../../src/containers/main/home-screen';
 import { NftCollection } from '../../../src/domain/nft';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
 import { getNativeTokenFor } from '../../../src/resources';
+import { stubMeasureInWindow } from '../../helpers/measure';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 
 const collection = (overrides: Partial<NftCollection> = {}): NftCollection => ({
@@ -68,7 +69,7 @@ describe('HomeScreen', () => {
     const presses: [string, unknown[]][] = [
       ['Switch account', ['Accounts']],
       ['Settings', ['Settings']],
-      ['Scan QR code', ['QrScanner']],
+      ['Scan', ['QrScanner']],
       ['Manage tokens', ['ManageTokens']],
       ['Send', ['SendRecipient']],
       ['Receive', ['Receive']],
@@ -185,6 +186,53 @@ describe('HomeScreen', () => {
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
     expect(await screen.findByRole('button', { name: 'Manage NFTs' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
+  });
+
+  it('lists only user-hidden tokens under Hidden tokens and loads their balances on expand', async () => {
+    const { env } = await setupWallet();
+    const network = env.container.networkService.getCurrentNetwork();
+    const native: ManagedToken = { ...getNativeTokenFor(network), visible: true, source: TokenSource.DEFAULT };
+    const base = { networkId: network.id, family: network.family, decimals: 6, isNative: false, source: TokenSource.DISCOVERED } as const;
+    const hidden = { ...native, ...base, id: 'gno.land/r/demo/bar.BAR', type: 'grc20', name: 'Bar Token', symbol: 'BAR', denom: undefined, visible: false } as ManagedToken;
+    const empty = { ...hidden, id: 'gno.land/r/demo/zero.ZERO', name: 'Zero Token', symbol: 'ZERO', visible: true } as ManagedToken;
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([native, hidden, empty]);
+    const getBalances = jest.spyOn(env.container.tokenService, 'getBalances').mockImplementation(async (_account, _network, tokens) =>
+      Object.fromEntries(tokens.map(token => [token.id, token.id === hidden.id ? '2500000' : '0'])));
+
+    jest.spyOn(env.container.priceService, 'getPrices').mockResolvedValue({});
+    const { navigation } = await renderScreen(HomeScreen, { env });
+
+    const toggle = await screen.findByText('Hidden tokens (1)');
+
+    expect(screen.queryByText('Bar Token')).toBeNull();
+    expect(getBalances.mock.calls.some(([, , tokens]) => tokens.some(token => token.id === hidden.id))).toBe(false);
+
+    await fireEvent.press(toggle);
+    expect(await screen.findByText('2.5 BAR')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Bar Token'));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('TokenDetails', { tokenId: hidden.id });
+
+    await fireEvent.press(screen.getByTestId('home-hidden-tokens'));
+    expect(screen.queryByText('Bar Token')).toBeNull();
+  });
+
+  it('hides a collection from its long-press menu', async () => {
+    const { env, account, network } = await setupWallet();
+
+    stubAssets(env);
+    jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+    await renderScreen(HomeScreen, { env });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    const card = await screen.findByRole('button', { name: 'Demo' });
+
+    stubMeasureInWindow(card);
+    await fireEvent(card, 'longPress');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Hide collection' }));
+
+    expect(env.container.nftService.getPreferences(account, network).hidden).toEqual([collection().packagePath]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull());
   });
 
   it('explains that NFTs are unavailable on networks without an API', async () => {

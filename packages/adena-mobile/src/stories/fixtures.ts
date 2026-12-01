@@ -11,6 +11,11 @@ export const SAMPLE_ASSETS: AssetItemView[] = [
   { key: 'gno.land/r/demo/foo.FOO', symbol: 'FOO', name: 'Foo Token', quantity: '0 FOO', trend: 'neutral', loading: false },
 ];
 
+export const SAMPLE_HIDDEN_ASSETS: AssetItemView[] = [
+  { key: 'gno.land/r/demo/bar.BAR', symbol: 'BAR', name: 'Bar Token', quantity: '73.89 BAR', trend: 'neutral', loading: false },
+  { key: 'gno.land/r/demo/baz.BAZ', symbol: 'BAZ', name: 'Baz Token', quantity: '5.26 BAZ', trend: 'neutral', loading: false },
+];
+
 export const SAMPLE_COLLECTIONS: NftCardView[] = [
   { key: 'gno.land/r/demo/nft', title: 'Gnome Punks', subtitle: '3 items', imageUri: null, imageLoading: false },
   { key: 'gno.land/r/demo/art', title: 'Onbloc Art', subtitle: '1 item', imageUri: null, imageLoading: true },
