@@ -113,10 +113,10 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '2' }));
     await act(async () => slow.resolve(ESTIMATE));
 
-    expect(screen.queryByText('Confirm send')).toBeNull();
+    expect(screen.queryByText(/^Send [0-9]/)).toBeNull();
 
     await fireEvent.press(screen.getByTestId('send-review'));
-    expect(await screen.findByText('12 GNOT')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send 12 GNOT' })).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-confirm'));
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
@@ -135,7 +135,7 @@ describe('SendAmountScreen', () => {
     await fireEvent.changeText(screen.getByLabelText('Memo (optional)'), 'invoice 7');
     await act(async () => slow.resolve(ESTIMATE));
 
-    expect(screen.queryByText('Confirm send')).toBeNull();
+    expect(screen.queryByText(/^Send [0-9]/)).toBeNull();
   });
 
   it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
@@ -161,7 +161,7 @@ describe('SendAmountScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
 
     await fireEvent.press(screen.getByTestId('send-review'));
-    expect(await screen.findByText('3 GNOT')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send 3 GNOT' })).toBeTruthy();
     expect(screen.getAllByText('≈ $6.00').length).toBeGreaterThan(1);
     expect(screen.getByText(/including network fee$/)).toBeTruthy();
   });

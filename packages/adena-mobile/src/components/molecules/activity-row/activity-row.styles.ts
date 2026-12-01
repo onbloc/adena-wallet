@@ -1,23 +1,19 @@
-import { makeStyles, radius, sizes, spacing } from '../../../theme';
+import { StyleSheet } from 'react-native';
 
+import { makeStyles, sizes, spacing } from '../../../theme';
+
+// Flat timeline row with a hairline below, as on the Activity tab.
 export const useStyles = makeStyles(colors => ({
   row: {
     minHeight: sizes.assetRow,
-    borderRadius: radius.input,
-    paddingHorizontal: spacing.space12,
-    paddingVertical: spacing.space8,
+    paddingVertical: spacing.space12,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.space12,
+    gap: spacing.space16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border.subtle,
   },
-  icon: {
-    width: 32,
-    height: 32,
-    borderRadius: radius.circle,
-    backgroundColor: colors.background.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  pressed: { backgroundColor: colors.background.pressed },
   texts: { flex: 1, gap: 2 },
-  amount: { maxWidth: '45%' },
+  trailing: { maxWidth: '45%', alignItems: 'flex-end', gap: 2 },
 }));

@@ -56,6 +56,8 @@ export const ActivityList = ({ sections, loading, error, supported, hasMore, loa
                 failed={item.failed}
                 extraInfo={item.extraInfo}
                 icon={item.icon}
+                summary={item.summary}
+                timeLabel={item.timeLabel}
                 onPress={handlePress}
               />
             );

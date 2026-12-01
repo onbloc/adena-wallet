@@ -2,23 +2,28 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { ActivityDetailPage, ActivityDetailPageProps } from '../../../../src/components/pages';
+import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage } from './render-page';
 
 const hash = 'A1B2C3D4E5F60718293A4B5C6D7E8F9011223344556677889900AABBCCDDEEFF';
 
 const onCopyAddress = jest.fn();
-const onCopyHash = jest.fn();
+const onOpenHash = jest.fn();
 
 const props = (overrides: Partial<ActivityDetailPageProps> = {}): ActivityDetailPageProps => ({
-  title: 'Sent GNOT',
-  amountLabel: '-1,000,000,000.123456 GNOT',
+  title: 'Send',
+  amountLabel: '1,000,000,000.123456 GNOT',
   amountColor: 'primary',
   status: 'Confirmed',
+  icon: 'send',
+  dateLabel: 'November 8, 2024 1:42 PM',
   rows: [
     { label: 'To', value: 'g1jg8m...fvsqf5', onCopy: onCopyAddress, copyLabel: 'Copy to address' },
-    { label: 'Transaction hash', value: 'A1B2C3...DDEEFF', onCopy: onCopyHash, copyLabel: 'Copy transaction hash' },
-    { label: 'Fee', value: '0.0001 GNOT' },
+    { label: 'Network cost', value: '0.0001 GNOT' },
+    { label: 'Transaction', value: 'A1B2C3...DDEEFF', onOpen: onOpenHash, openLabel: 'View on Gnoscan' },
   ],
+  moreRows: [{ label: 'Block', value: '42' }],
+  onCopyHash: jest.fn(),
   onOpenExplorer: jest.fn(),
   explorerName: 'Gnoscan',
   onBack: jest.fn(),
@@ -26,42 +31,70 @@ const props = (overrides: Partial<ActivityDetailPageProps> = {}): ActivityDetail
 });
 
 describe('ActivityDetailPage', () => {
-  it('renders a confirmed transfer and reports every action', async () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    anchorPopovers();
+  });
+
+  it('renders a sent transfer and reports every action', async () => {
     const page = props();
 
     await renderPage(<ActivityDetailPage {...page} />);
 
-    expect(screen.getByText('Confirmed')).toBeTruthy();
-    expect(screen.getByText('Sent GNOT')).toBeTruthy();
-    expect(screen.getByText('-1,000,000,000.123456 GNOT')).toBeTruthy();
+    expect(screen.getByRole('header', { name: '1,000,000,000.123456 GNOT' })).toBeTruthy();
+    expect(screen.getByText('Send')).toBeTruthy();
+    expect(screen.getByText('November 8, 2024 1:42 PM')).toBeTruthy();
     expect(screen.getByText('A1B2C3...DDEEFF')).toBeTruthy();
     expect(screen.queryByText(hash)).toBeNull();
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.getByText('0.0001 GNOT')).toBeTruthy();
+    expect(screen.queryByText('Confirmed')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await fireEvent.press(screen.getByRole('button', { name: 'View on Gnoscan' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Copy transaction hash' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Copy to address' }));
 
     expect(page.onBack).toHaveBeenCalledTimes(1);
-    expect(page.onOpenExplorer).toHaveBeenCalledTimes(1);
-    expect(onCopyHash).toHaveBeenCalledTimes(1);
+    expect(onOpenHash).toHaveBeenCalledTimes(1);
     expect(onCopyAddress).toHaveBeenCalledTimes(1);
   });
 
-  it('renders a failed call without amount, explorer or rows', async () => {
-    await renderPage(<ActivityDetailPage {...props({ status: 'Failed', amountLabel: undefined, amountColor: 'error', onOpenExplorer: undefined, rows: [] })} />);
+  it('copies the transaction ID and opens the explorer from the menu', async () => {
+    const page = props();
 
-    expect(screen.getByText('Failed')).toBeTruthy();
-    expect(screen.queryByText('-1,000,000,000.123456 GNOT')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Copy transaction hash' })).toBeNull();
+    await renderPage(<ActivityDetailPage {...page} />);
+
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    await fireEvent.press(screen.getByText('Copy transaction ID'));
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    await fireEvent.press(screen.getByText('View on Gnoscan'));
+
+    expect(page.onCopyHash).toHaveBeenCalledTimes(1);
+    expect(page.onOpenExplorer).toHaveBeenCalledTimes(1);
   });
 
-  it('names the explorer of the network', async () => {
+  it('reveals the secondary rows with Show more', async () => {
+    await renderPage(<ActivityDetailPage {...props()} />);
+
+    expect(screen.queryByText('42')).toBeNull();
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.getByText('42')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Show less'));
+    expect(screen.queryByText('42')).toBeNull();
+  });
+
+  it('titles a failed call without amount, menu or rows', async () => {
+    await renderPage(<ActivityDetailPage {...props({ status: 'Failed', amountLabel: undefined, amountColor: 'disabled', onCopyHash: undefined, onOpenExplorer: undefined, rows: [], moreRows: [] })} />);
+
+    expect(screen.getByRole('header', { name: 'Transaction details' })).toBeTruthy();
+    expect(screen.getByText('Failed')).toBeTruthy();
+    expect(screen.queryByTestId('activity-menu')).toBeNull();
+    expect(screen.queryByText('Show more')).toBeNull();
+  });
+
+  it('names the explorer of the network in the menu', async () => {
     await renderPage(<ActivityDetailPage {...props({ explorerName: 'Mintscan' })} />);
 
-    expect(screen.getByRole('button', { name: 'View on Mintscan' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    expect(screen.getByText('View on Mintscan')).toBeTruthy();
   });
 });
