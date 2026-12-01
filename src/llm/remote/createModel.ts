@@ -2,6 +2,8 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { REMOTE_MODEL, type RemoteLlmOptions } from './config';
 
+const OPENAI_BASE_URL = 'https://api.openai.com/v1';
+
 // OpenAI rejects a tool-schema `pattern` with Unicode property escapes (\p{L}) as "not a regex".
 // Like the SDK does for lookaround, drop it: the zod schema still validates the arguments client-side.
 const UNICODE_PROPERTY = /\\[pP]\{/;
@@ -20,7 +22,8 @@ function withoutUnicodePatterns<T>(node: T): T {
 export function createRemoteModel({ apiKey, fetch }: RemoteLlmOptions): LanguageModel {
   if (!apiKey.trim()) throw new Error('Remote LLM: apiKey is empty');
   return wrapLanguageModel({
-    model: createOpenAI({ apiKey, fetch })(REMOTE_MODEL),
+    // Explicit baseURL: the SDK would otherwise send the key to $OPENAI_BASE_URL.
+    model: createOpenAI({ apiKey, fetch, baseURL: OPENAI_BASE_URL })(REMOTE_MODEL),
     middleware: {
       specificationVersion: 'v4',
       transformParams: async ({ params: { responseFormat, tools, ...params } }) => {
