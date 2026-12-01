@@ -14,14 +14,16 @@ export interface SheetMenuRowProps {
   value?: string;
   loading?: boolean;
   disabled?: boolean;
+  destructive?: boolean;
   onPress: () => void;
   testID?: string;
 }
 
 // Flat sheet row with a hairline below, as in the wallet switcher and the Add wallet menu.
-export const SheetMenuRow = ({ label, description, icon, leading, value, loading = false, disabled = false, onPress, testID }: SheetMenuRowProps): ReactElement => {
+export const SheetMenuRow = ({ label, description, icon, leading, value, loading = false, disabled = false, destructive = false, onPress, testID }: SheetMenuRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
+  const tint = disabled ? colors.text.disabled : destructive ? colors.status.error : colors.icon.primary;
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, pressed && styles.pressed];
 
   return (
@@ -35,9 +37,9 @@ export const SheetMenuRow = ({ label, description, icon, leading, value, loading
       style={stylePressable}
     >
       {leading}
-      {icon && <Icon name={icon} size={22} color={disabled ? colors.text.disabled : colors.icon.primary} />}
+      {icon && <Icon name={icon} size={22} color={tint} />}
       <View style={styles.texts}>
-        <Text variant='row' color={disabled ? 'disabled' : 'primary'} numberOfLines={1}>{label}</Text>
+        <Text variant='row' color={disabled ? 'disabled' : destructive ? 'error' : 'primary'} numberOfLines={1}>{label}</Text>
         {description && <Text variant='meta' color='secondary' numberOfLines={1}>{description}</Text>}
       </View>
       {loading ? <Spinner /> : value !== undefined && <Text variant='meta' color='secondary' tabular numberOfLines={1} style={styles.value}>{value}</Text>}
