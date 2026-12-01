@@ -350,13 +350,53 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 }
 
 // querySession reports whether the chain still holds the session.
+// querySession reports whether the chain holds an active session; a missing
+// one is retried (sessionGone) before it counts as gone.
 func querySession(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
-	_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
-	if errors.Is(err, chain.ErrSessionNotFound) {
-		return false, nil
+	if r.Status != session.StatusActive {
+		_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
+		if errors.Is(err, chain.ErrSessionNotFound) {
+			return false, nil
+		}
+
+		return err == nil, err
 	}
 
-	return err == nil, err
+	gone, err := sessionGone(ctx, d, r)
+
+	return !gone && err == nil, err
+}
+
+// sessionGone reports whether the chain no longer holds a session: it is past
+// its expiry, or missing on every lookup, since a lagging node may not show a
+// just-committed session yet.
+func sessionGone(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
+	if r.Expired(d.Now()) {
+		return true, nil
+	}
+
+	var err error
+
+	for attempt := range verifyAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(d.verifyDelay()):
+			}
+		}
+
+		_, err = d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
+		if !errors.Is(err, chain.ErrSessionNotFound) {
+			break
+		}
+	}
+
+	if errors.Is(err, chain.ErrSessionNotFound) {
+		return true, nil
+	}
+
+	return false, err
 }
 
 func registerRevokeSession(r *server.Registry, d *Deps) {

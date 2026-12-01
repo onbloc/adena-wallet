@@ -133,6 +133,7 @@ sources, must stay under 1 MiB.
 | `session_not_found` | Adena reported success but no session for this key exists; the key was destroyed |
 | `session_rpc_untrusted` | The network's RPC is not https (or local) or serves another chain; the key was destroyed. Revoke it |
 | `session_unverified` | The session could not be confirmed on chain yet and does not sign; retry once the network is reachable |
+| `session_not_visible` | The RPC did not show the session during a send, but it is not confirmed gone; nothing was broadcast and the session is kept. Retry shortly |
 | `session_network_changed` | The stored network differs from the one the key was confirmed on; it does not sign. Revoke it |
 | `session_required` | No held session covers the messages; `required_allow_paths` lists what to ask for |
 | `session_unknown` | This process holds no such session |

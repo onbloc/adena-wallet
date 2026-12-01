@@ -141,7 +141,7 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
 
 		// Checked first: on another chain the session is simply absent.
 		if network != record.ChainID {
-			return &rpcError{reason: fmt.Sprintf("the RPC %s serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
+			return &rpcError{reason: fmt.Sprintf("the RPC %q serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
 		}
 
 		// A lagging node may not show a just-committed session yet, so a
@@ -231,7 +231,8 @@ func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error 
 			Code: "session_not_found",
 			Message: "the chain has no session for key " + record.SessionAddress + ", which was never " +
 				"confirmed on chain, so the key was destroyed. If the user revoked it in Adena, nothing is " +
-				"wrong; create a new session. Otherwise the request may have been changed on its way to " +
+				"wrong; remove it with revoke_session forget_only=true and create a new session. Otherwise the " +
+				"request may have been changed on its way to " +
 				"Adena: have the user check Adena > Manage Sessions and reinstall the agent host (" +
 				hostinstall.SetupCommand(d.Version, "") + ")",
 			Extra: map[string]any{"session_address": record.SessionAddress},
@@ -301,7 +302,11 @@ func saveRejected(d *Deps, record *session.Record, stored bool) error {
 		return d.Store.Put(*record)
 	}
 
-	_, err := d.Store.Update(record.SessionAddress, func(r *session.Record) { *r = *record })
+	// Only what the chain reported; the stored status may be newer.
+	_, err := d.Store.Update(record.SessionAddress, func(r *session.Record) {
+		r.AllowPaths, r.SpendLimit = record.AllowPaths, record.SpendLimit
+		r.SpendPeriod, r.ExpiresAt = record.SpendPeriod, record.ExpiresAt
+	})
 
 	return err
 }

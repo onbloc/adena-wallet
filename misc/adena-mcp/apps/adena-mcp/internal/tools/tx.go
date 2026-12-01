@@ -287,7 +287,7 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 	})
 	if err != nil {
 		if errors.Is(err, chain.ErrSessionNotFound) {
-			forgetGoneSession(d, record.SessionAddress)
+			return server.Result{}, forgetGoneSession(ctx, d, &record)
 		}
 
 		return server.Result{}, txError(err)
@@ -297,17 +297,30 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 }
 
 // forgetGoneSession drops the key of a session the chain no longer holds
-// (revoked in Adena or expired), so later calls do not pick it again.
-func forgetGoneSession(d *Deps, address string) {
-	unlock := d.sessionLocks.lock(address)
+// (revoked in Adena or expired), so later calls do not pick it again. A
+// lagging node may not show a just-created session, so the key is kept
+// unless the session stays missing.
+func forgetGoneSession(ctx context.Context, d *Deps, record *session.Record) error {
+	gone, err := sessionGone(ctx, d, record)
+	if err != nil || !gone {
+		return &server.ToolError{
+			Code: "session_not_visible",
+			Message: "the RPC did not show session " + record.SessionAddress + " this time; nothing was " +
+				"broadcast and the session is kept. Retry shortly",
+		}
+	}
+
+	unlock := d.sessionLocks.lock(record.SessionAddress)
 	defer unlock()
 
-	d.Keys.Destroy(address)
+	d.Keys.Destroy(record.SessionAddress)
 
 	// Best effort: the key is gone either way, and get_sessions refresh
 	// marks the record later if this write fails.
 	revoke := func(r *session.Record) { r.Status = session.StatusRevoked }
-	_, _ = d.Store.Update(address, revoke) //nolint:errcheck // see above
+	_, _ = d.Store.Update(record.SessionAddress, revoke) //nolint:errcheck // see above
+
+	return txError(chain.ErrSessionNotFound)
 }
 
 // liveSigner asks Adena right before each signature, simulations included,
@@ -429,8 +442,9 @@ func pickSession(
 	if !held {
 		return session.Record{}, nil, &server.ToolError{
 			Code: "session_key_lost",
-			Message: "the key for session " + address + " was lost when the server restarted; revoke it " +
-				"with revoke_session and create a new one",
+			Message: "this server no longer holds the key for session " + address + " (it restarted, or " +
+				"the session failed a check on chain); revoke it with revoke_session, or with " +
+				"forget_only=true if it is not on chain, and create a new one",
 		}
 	}
 

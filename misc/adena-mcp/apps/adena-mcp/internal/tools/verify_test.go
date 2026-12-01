@@ -148,6 +148,7 @@ func TestSendForgetsASessionTheChainNoLongerHolds(t *testing.T) {
 	env := newEnv(t)
 	address := putSession(t, env, "bank/send")
 	env.chain.execErr = chain.ErrSessionNotFound
+	env.chain.missing[address] = true
 
 	_, err := env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
 	if toolErrorCode(err) != "session_expired" {
@@ -161,5 +162,28 @@ func TestSendForgetsASessionTheChainNoLongerHolds(t *testing.T) {
 	record, err := env.store.Get(address)
 	if err != nil || record.Status != session.StatusRevoked {
 		t.Fatalf("got %+v %v, want a revoked record", record, err)
+	}
+}
+
+func TestSendKeepsASessionALaggingNodeDoesNotShow(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+	// Execute's node misses it, but the session is on chain.
+	env.chain.execErr = chain.ErrSessionNotFound
+
+	_, err := env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
+	if toolErrorCode(err) != "session_not_visible" {
+		t.Fatalf("got %v, want session_not_visible", err)
+	}
+
+	if _, held := env.keys.Get(address); !held {
+		t.Fatal("the key of a session still on chain must be kept")
+	}
+
+	record, err := env.store.Get(address)
+	if err != nil || record.Status != session.StatusActive {
+		t.Fatalf("got %+v %v, want the record left active", record, err)
 	}
 }

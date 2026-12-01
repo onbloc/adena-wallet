@@ -250,7 +250,7 @@ func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "State: ready. Account %s on %s (%s).\n", account.Address, account.ChainID, account.RPCURL)
+	fmt.Fprintf(&b, "State: ready. Account %s on %q (%q).\n", account.Address, account.ChainID, account.RPCURL)
 
 	if browser, ok := structured["browser"].(string); ok {
 		fmt.Fprintf(&b, "Adena in %s serves this agent.\n", browser)
