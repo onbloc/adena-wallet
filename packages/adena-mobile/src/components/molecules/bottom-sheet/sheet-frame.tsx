@@ -45,11 +45,11 @@ export const SheetFrame = ({ title, description, icon, onClose, children }: Prop
           </View>
         )}
         <View style={styles.header}>
-          <Text variant='title' style={styles.title} accessibilityRole='header'>{title}</Text>
+          <Text variant='largeTitle' style={styles.title} accessibilityRole='header'>{title}</Text>
           {onClose && !icon && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
         </View>
       </View>
-      {description && <Text variant='body' color='secondary'>{description}</Text>}
+      {description && <Text variant='meta' color='secondary'>{description}</Text>}
       <View collapsable={false} style={styles.content}>{children}</View>
     </View>
   );
