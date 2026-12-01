@@ -7,8 +7,9 @@
 // --release signs the macOS binaries with the hardened runtime, which needs
 // macOS, and for a release (not a qa or rc build) checks that the plugin
 // manifests pin this version.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -70,33 +71,49 @@ function checkPluginVersion(version) {
   if (problems.length > 0) throw new Error(problems.join('\n'));
 }
 
-function buildPlatform(platform, version, launcher, release) {
-  const target = TARGETS[platform];
-  const dir = path.join(distDir, `mcp-${platform}`);
-  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
-
-  for (const binary of BINARIES) {
-    execFileSync(
+function goBuild(target, binary, output, version) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
       'go',
-      [
-        'build',
-        '-trimpath',
-        '-ldflags',
-        `-s -w -X main.version=${version}`,
-        '-o',
-        path.join(dir, 'bin', binary + (target.exe ?? '')),
-        `./apps/${binary}/cmd/${binary}`,
-      ],
+      ['build', '-trimpath', '-ldflags', `-s -w -X main.version=${version}`, '-o', output, `./apps/${binary}/cmd/${binary}`],
       {
         cwd: moduleDir,
         stdio: 'inherit',
         env: { ...process.env, CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch },
       },
     );
-    if (release && target.goos === 'darwin') {
-      codesign(path.join(dir, 'bin', binary));
-    }
-  }
+    child.on('error', reject);
+    child.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`go build ${binary} for ${target.goos}/${target.goarch} exited ${code}`))));
+  });
+}
+
+// Runs the tasks at most limit at a time; the first failure rejects.
+async function runLimited(tasks, limit) {
+  const queue = [...tasks];
+  const workers = Array.from({ length: Math.min(limit, queue.length) }, async () => {
+    while (queue.length > 0) await queue.shift()();
+  });
+  await Promise.all(workers);
+}
+
+// Each go build is mostly single-threaded linking, so the binaries are built
+// side by side, a few per CPU.
+async function buildBinaries(platforms, version, release) {
+  const tasks = platforms.flatMap((platform) => {
+    const target = TARGETS[platform];
+    fs.mkdirSync(path.join(distDir, `mcp-${platform}`, 'bin'), { recursive: true });
+    return BINARIES.map((binary) => async () => {
+      const output = path.join(distDir, `mcp-${platform}`, 'bin', binary + (target.exe ?? ''));
+      await goBuild(target, binary, output, version);
+      if (release && target.goos === 'darwin') codesign(output);
+    });
+  });
+  await runLimited(tasks, Math.max(2, os.availableParallelism?.() ?? os.cpus().length));
+}
+
+function writePlatformPackage(platform, version, launcher) {
+  const target = TARGETS[platform];
+  const dir = path.join(distDir, `mcp-${platform}`);
 
   writeJSON(path.join(dir, 'package.json'), {
     name: `@adena-wallet/mcp-${platform}`,
@@ -138,8 +155,9 @@ if (release) {
 const launcher = JSON.parse(fs.readFileSync(path.join(npmDir, 'mcp', 'package.json'), 'utf8'));
 
 fs.rmSync(distDir, { recursive: true, force: true });
+await buildBinaries(platforms, version, release);
 for (const platform of platforms) {
-  buildPlatform(platform, version, launcher, release);
+  writePlatformPackage(platform, version, launcher);
 }
 buildLauncher(version, platforms, launcher);
 

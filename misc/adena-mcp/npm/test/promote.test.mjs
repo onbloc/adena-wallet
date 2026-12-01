@@ -11,7 +11,9 @@ const LOCK = 'refs/tags/adena-wallet/mcp-promote-lock';
 const PACKAGES = ['@adena-wallet/mcp-darwin-arm64', '@adena-wallet/mcp'];
 
 // A fake npm keeping the registry in a JSON file. NPM_FAIL_VIEW makes reads
-// fail; NPM_HOLD_FILE makes the first dist-tag write wait until it is removed.
+// fail; NPM_HIDE_FILE holds a count of reads answered E404 first, as npm does
+// for a version published moments ago; NPM_HOLD_FILE makes the first dist-tag
+// write wait until it is removed.
 const FAKE_NPM = `#!/usr/bin/env node
 const fs = require('node:fs');
 const state = () => JSON.parse(fs.readFileSync(process.env.NPM_STATE, 'utf8'));
@@ -20,6 +22,11 @@ const [cmd, ...args] = process.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
 if (cmd === 'view') {
   if (process.env.NPM_FAIL_VIEW) { console.error('E500 registry unavailable'); process.exit(1); }
+  const hide = process.env.NPM_HIDE_FILE;
+  if (hide && fs.existsSync(hide)) {
+    const left = Number(fs.readFileSync(hide, 'utf8'));
+    if (left > 0) { fs.writeFileSync(hide, String(left - 1)); console.error('npm error code E404'); process.exit(1); }
+  }
   const [spec, field] = positional;
   const at = spec.lastIndexOf('@');
   const [pkg, wanted] = at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, 'latest'];
@@ -32,6 +39,7 @@ if (cmd === 'view') {
     console.error('E404'); process.exit(1);
   }
   if (field === 'versions') console.log(JSON.stringify(p.versions));
+  else if (field === 'version') console.log(resolved);
   else console.log(p.tags[field.replace('dist-tags.', '')] ?? '');
 } else if (cmd === 'dist-tag') {
   const hold = process.env.NPM_HOLD_FILE;
@@ -248,4 +256,14 @@ test('does not delete a lock that was replaced while its holder was checked', po
   assert.notEqual(successor, first, 'the successor lock is in place');
   assert.match(ctx.git(ctx.work, 'cat-file', '-p', successor), /run 444\.1/);
   for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.1.0');
+});
+
+test('waits for npm to show a version it just published', posix, (t) => {
+  const ctx = setup(t, registryWith(['0.1.0', '0.2.0'], { latest: '0.1.0', 'ci-pending': '0.2.0' }));
+  const hide = path.join(ctx.dir, 'hide');
+  fs.writeFileSync(hide, '3');
+  const result = run(ctx, 'latest', '0.2.0', { NPM_HIDE_FILE: hide });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /waiting for npm to show/);
+  for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.2.0');
 });

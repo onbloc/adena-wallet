@@ -366,7 +366,8 @@ Chromium, Firefox) before a release.
 
 The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
 run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
-`adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
+`adena-wallet/mcp-v*` tags, builds the platform packages (in parallel; tests,
+vet and lint run in the `adena-mcp CI` workflow, not here) and the
 `@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
 hardened runtime), tags the commit (reserving the version for it) and
 publishes them to npm. Without any release tag, versions start at `0.0.1`.
