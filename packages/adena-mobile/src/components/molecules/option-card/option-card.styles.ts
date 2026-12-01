@@ -23,8 +23,7 @@ export const useStyles = makeStyles(colors => ({
     borderBottomColor: colors.border.subtle,
   },
   rowPressed: { opacity: 0.6 },
-  // Keeps the glyph on the title line rather than centered on a two-line description.
-  rowIcon: { alignSelf: 'flex-start', paddingTop: 1 },
+  rowIcon: { alignSelf: 'center' },
   iconBox: {
     width: 44,
     height: 44,
