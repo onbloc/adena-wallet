@@ -1,10 +1,13 @@
 package tools
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
@@ -186,4 +189,70 @@ func TestSendKeepsASessionALaggingNodeDoesNotShow(t *testing.T) {
 	if err != nil || record.Status != session.StatusActive {
 		t.Fatalf("got %+v %v, want the record left active", record, err)
 	}
+}
+
+func TestRefreshReportsAnExpiredSessionStillOnChain(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+
+	if _, err := env.store.Update(address, func(r *session.Record) { r.ExpiresAt = testNow.Add(-time.Minute).Unix() }); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := env.call(t, "get_sessions", map[string]any{"refresh": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entry := sessionEntry(t, res, address)
+	if entry["on_chain"] != true || entry["status"] != session.StatusActive || entry["expired"] != true || entry["note"] == nil {
+		t.Fatalf("expiry is not absence: got %v", entry)
+	}
+
+	if _, held := env.keys.Get(address); held {
+		t.Fatal("an expired key should be dropped")
+	}
+}
+
+func TestRefreshLeavesOnChainUnknownOnAQueryError(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+	env.chain.queryErr = errors.New("connection refused")
+
+	res, err := env.call(t, "get_sessions", map[string]any{"refresh": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	entry := sessionEntry(t, res, address)
+	if _, reported := entry["on_chain"]; reported || entry["chain_error"] == nil {
+		t.Fatalf("got %v, want chain_error and no on_chain", entry)
+	}
+
+	if entry["status"] != session.StatusActive {
+		t.Fatalf("a failed query must not change the status: %v", entry)
+	}
+}
+
+func sessionEntry(t *testing.T, res server.Result, address string) map[string]any {
+	t.Helper()
+
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(res.Text), &entries); err != nil {
+		t.Fatalf("decode %q: %v", res.Text, err)
+	}
+
+	for _, e := range entries {
+		if e["session_address"] == address {
+			return e
+		}
+	}
+
+	t.Fatalf("no entry for %s in %s", address, res.Text)
+
+	return nil
 }

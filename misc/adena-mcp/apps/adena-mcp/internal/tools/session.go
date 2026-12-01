@@ -311,11 +311,27 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 		entry := d.publicRecord(r)
 
 		if refresh {
+			// An expired key can never sign again; dropping it changes nothing
+			// on chain, so the record and its status stay for revoke_session.
+			if r.Expired(d.Now()) {
+				d.Keys.Destroy(r.SessionAddress)
+
+				entry = d.publicRecord(r)
+			}
+
 			onChain, queryErr := querySession(ctx, d, r)
 
 			switch {
 			case queryErr != nil:
+				// Unknown, so on_chain is left out rather than reported false.
 				entry["chain_error"] = queryErr.Error()
+
+				out = append(out, entry)
+
+				continue
+			case onChain && r.Expired(d.Now()):
+				entry["note"] = "expired but still on chain, where it counts toward the account's session " +
+					"limit; remove it with revoke_session (not forget_only)"
 			case !onChain && r.Status == session.StatusActive:
 				r.Status = session.StatusRevoked
 
@@ -367,14 +383,11 @@ func querySession(ctx context.Context, d *Deps, r *session.Record) (bool, error)
 	return !gone && err == nil, err
 }
 
-// sessionGone reports whether the chain no longer holds a session: it is past
-// its expiry, or missing on every lookup, since a lagging node may not show a
-// just-committed session yet.
+// sessionGone reports whether the chain no longer holds a session: missing on
+// every lookup, since a lagging node may not show a just-committed session
+// yet. Expiry is not absence: an expired session stays on chain, and counts
+// toward the account's session limit, until it is revoked.
 func sessionGone(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
-	if r.Expired(d.Now()) {
-		return true, nil
-	}
-
 	var err error
 
 	for attempt := range verifyAttempts {
@@ -405,7 +418,9 @@ func registerRevokeSession(r *server.Registry, d *Deps) {
 		Description: "Asks the user to revoke a session in Adena, then destroys the session key. " +
 			"Call it when the task is done. Blocks until the user approves or rejects. Works for " +
 			"sessions whose key was lost in a restart too. With forget_only=true the record and key " +
-			"are dropped without asking, for sessions already revoked or expired on chain.",
+			"are dropped without asking, for sessions get_sessions refresh=true reports as not on chain. " +
+			"An expired session stays on chain and counts toward the account's session limit until it " +
+			"is revoked, so revoke it normally.",
 		InputSchema: objectSchema(map[string]any{
 			"session_address": stringProp("Address of the session, from create_session or get_sessions."),
 			"forget_only":     map[string]any{"type": "boolean", "description": "Only delete the local key."},

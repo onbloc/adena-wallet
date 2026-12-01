@@ -231,7 +231,8 @@ func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error 
 			Code: "session_not_found",
 			Message: "the chain has no session for key " + record.SessionAddress + ", which was never " +
 				"confirmed on chain, so the key was destroyed. If the user revoked it in Adena, nothing is " +
-				"wrong; remove it with revoke_session forget_only=true and create a new session. Otherwise the " +
+				"wrong; once get_sessions refresh=true reports it not on chain, remove it with revoke_session " +
+				"forget_only=true, and create a new session. Otherwise the " +
 				"request may have been changed on its way to " +
 				"Adena: have the user check Adena > Manage Sessions and reinstall the agent host (" +
 				hostinstall.SetupCommand(d.Version, "") + ")",

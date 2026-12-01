@@ -444,7 +444,7 @@ func pickSession(
 			Code: "session_key_lost",
 			Message: "this server no longer holds the key for session " + address + " (it restarted, or " +
 				"the session failed a check on chain); revoke it with revoke_session, or with " +
-				"forget_only=true if it is not on chain, and create a new one",
+				"forget_only=true if get_sessions refresh=true reports it not on chain, and create a new one",
 		}
 	}
 

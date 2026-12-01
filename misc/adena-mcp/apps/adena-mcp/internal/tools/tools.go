@@ -248,6 +248,7 @@ func (d *Deps) publicRecord(r *session.Record) map[string]any {
 		"spend_period":    r.SpendPeriod,
 		"expires_at":      formatTime(r.ExpiresAt),
 		"status":          r.Status,
+		"expired":         r.Expired(d.Now()),
 		"key_held":        held,
 		"usable":          held && r.Usable(d.Now()),
 		"tx_hash":         r.TxHash,
