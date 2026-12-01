@@ -6,6 +6,7 @@ import { Linking } from 'react-native';
 import { TokenDetailsPage, TokenDetailsUnavailablePage, TokenMarketView } from '../../../components/pages';
 import { FEATURES } from '../../../config/features';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { ActivityFilter, ActivityFilterKind } from '../../../domain/activity';
 import { CHART_RANGES, ChartRange } from '../../../domain/market';
 import { tokenPriceKey, TokenType } from '../../../domain/token';
@@ -27,6 +28,7 @@ const RANGE_CAPTION: Record<ChartRange, string> = { [ChartRange.ONE_HOUR]: 'Past
 export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'TokenDetails'>): ReactElement => {
   const { tokenId } = route.params;
   const { account, network, allTokens, tokensLoading } = useWalletAssets();
+  const viewOnly = isWatchAccount(account);
   const showToast = useToastStore(state => state.show);
   const { marketDataService, onrampService, tokenService } = useContainer();
   const queryClient = useQueryClient();
@@ -113,9 +115,9 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
       activity={activity.listProps}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}
-      onSend={walletToken ? handleSend : undefined}
+      onSend={walletToken && !viewOnly ? handleSend : undefined}
       onReceive={walletToken ? handleReceive : undefined}
-      onBuy={FEATURES.buy && walletToken && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
+      onBuy={FEATURES.buy && walletToken && !viewOnly && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
       onAdd={walletToken ? undefined : unlisted.onAdd}
       adding={unlisted.adding}
       hidden={walletToken ? !walletToken.visible : undefined}

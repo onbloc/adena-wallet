@@ -23,8 +23,8 @@ export interface AccountSettingsPageProps {
   onOpenConnectedApps?: () => void;
   onOpenRecoveryPhrase?: () => void;
   onRequestRemove?: () => void;
-  // Removing an account is password-gated.
-  removeSheet: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
+  // Removing a signing account is password-gated; a view-only one is confirmed by the caller instead.
+  removeSheet?: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
   onBack: () => void;
 }
 
@@ -58,12 +58,14 @@ export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactEleme
           <SettingsRow icon='key' label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />
         )}
       </View>
-      <PasswordSheet
-        {...props.removeSheet}
-        title='Remove account?'
-        description='This removes the account from this device. Imported keys are deleted unless backed up.'
-        confirmLabel='Remove'
-      />
+      {props.removeSheet && (
+        <PasswordSheet
+          {...props.removeSheet}
+          title='Remove account?'
+          description='This removes the account from this device. Imported keys are deleted unless backed up.'
+          confirmLabel='Remove'
+        />
+      )}
     </Screen>
   );
 };

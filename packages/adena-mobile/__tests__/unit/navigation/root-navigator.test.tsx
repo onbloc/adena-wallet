@@ -19,6 +19,8 @@ jest.mock('../../../src/containers/main/accounts-screen', () => ({ AccountsScree
 jest.mock('../../../src/containers/main/activity-detail-screen', () => ({ ActivityDetailScreen: () => mockScreen('ActivityDetailScreen') }));
 jest.mock('../../../src/containers/main/add-network-screen', () => ({ AddNetworkScreen: () => mockScreen('AddNetworkScreen') }));
 jest.mock('../../../src/containers/main/add-token-screen', () => ({ AddTokenScreen: () => mockScreen('AddTokenScreen') }));
+jest.mock('../../../src/containers/main/add-wallet-screen', () => ({ AddWalletScreen: () => mockScreen('AddWalletScreen') }));
+jest.mock('../../../src/containers/main/add-watch-account-screen', () => ({ AddWatchAccountScreen: () => mockScreen('AddWatchAccountScreen') }));
 jest.mock('../../../src/containers/main/address-book-edit-screen', () => ({ AddressBookEditScreen: () => mockScreen('AddressBookEditScreen') }));
 jest.mock('../../../src/containers/main/address-book-screen', () => ({ AddressBookScreen: () => mockScreen('AddressBookScreen') }));
 jest.mock('../../../src/containers/main/cloud-backup-screen', () => ({ CloudBackupScreen: () => mockScreen('CloudBackupScreen') }));
@@ -38,6 +40,8 @@ jest.mock('../../../src/containers/main/send-recipient-screen', () => ({ SendRec
 jest.mock('../../../src/containers/main/settings-screen', () => ({ SettingsScreen: () => mockScreen('SettingsScreen') }));
 jest.mock('../../../src/containers/main/swap-screen', () => ({ SwapScreen: () => mockScreen('SwapScreen') }));
 jest.mock('../../../src/containers/main/token-details-screen', () => ({ TokenDetailsScreen: () => mockScreen('TokenDetailsScreen') }));
+// The gate reads the wallet; covered in view-only-gate.test.
+jest.mock('../../../src/containers/main/view-only-gate', () => ({ requireSigningAccount: <T,>(screen: T): T => screen }));
 jest.mock('../../../src/containers/onboarding/backup-phrase-screen', () => ({ BackupPhraseScreen: () => mockScreen('BackupPhraseScreen') }));
 jest.mock('../../../src/containers/onboarding/create-password-screen', () => ({ CreatePasswordScreen: () => mockScreen('CreatePasswordScreen') }));
 jest.mock('../../../src/containers/onboarding/import-wallet-screen', () => ({ ImportWalletScreen: () => mockScreen('ImportWalletScreen') }));
@@ -91,7 +95,7 @@ describe('RootNavigator', () => {
     useSessionStore.setState({ status: SessionStatus.UNLOCKED });
     await renderRoot();
     expect(screen.getByText('MainTabs')).toBeTruthy();
-    expect(navigationRef.getRootState()?.routeNames).toHaveLength(34);
+    expect(navigationRef.getRootState()?.routeNames).toHaveLength(36);
 
     await act(async () => navigationRef.navigate('DappRequest'));
     expect(await screen.findByText('DappRequestScreen')).toBeTruthy();

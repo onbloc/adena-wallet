@@ -1,47 +1,49 @@
 import { act, render } from '@testing-library/react-native';
 import React from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { AccountsScreen } from '../../../../src/containers/main/accounts-screen/accounts-screen';
-import { Account } from '../../../../src/domain/account';
+import { AddWalletScreen } from '../../../../src/containers/main/add-wallet-screen/add-wallet-screen';
+import { KeyAccount } from '../../../../src/domain/account';
 import { createWrapper } from '../../../helpers/query-wrapper';
+import { SAFE_AREA_METRICS } from '../../../helpers/render-screen';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../../helpers/test-container';
 
-const mockPage: { props?: { onAddAccount: () => Promise<void> } } = {};
+const mockPage: { props?: { onCreate: () => Promise<void> } } = {};
 
 jest.mock('../../../../src/components/pages', () => ({
   ...jest.requireActual('../../../../src/components/pages'),
-  AccountsPage: (props: { onAddAccount: () => Promise<void> }) => {
+  AddWalletPage: (props: { onCreate: () => Promise<void> }) => {
     mockPage.props = props;
     return null;
   },
 }));
 
-describe('AccountsScreen', () => {
+describe('AddWalletScreen', () => {
   it('adds one account per tap even when the second tap lands before the re-render', async () => {
     const env = createTestContainer();
 
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
-    let finish: (account: Account) => void = () => undefined;
+    let finish: (account: KeyAccount) => void = () => undefined;
     const create = jest.spyOn(env.container.accountService, 'createAccount').mockImplementation(() => new Promise((resolve) => {
       finish = resolve;
     }));
     const { Wrapper } = createWrapper({ ...env.container });
-    const Screen = AccountsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
+    const Screen = AddWalletScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
-    await render(<Wrapper><Screen navigation={{ navigate: jest.fn(), goBack: jest.fn() }} route={{ key: 'Accounts', name: 'Accounts' }} /></Wrapper>);
-    const { onAddAccount } = mockPage.props!;
+    await render(<SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}><Wrapper><Screen navigation={{ navigate: jest.fn(), replace: jest.fn(), goBack: jest.fn() }} route={{ key: 'AddWallet', name: 'AddWallet' }} /></Wrapper></SafeAreaProvider>);
+    const { onCreate } = mockPage.props!;
 
     // Both taps reach the same handler before React re-renders with `adding`.
     let first: Promise<void> = Promise.resolve();
 
     await act(async () => {
-      first = onAddAccount();
-      void onAddAccount();
+      first = onCreate();
+      void onCreate();
     });
     expect(create).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      finish(env.container.accountService.getAccounts()[0]);
+      finish(env.container.accountService.getKeyAccounts()[0]);
       await first;
     });
   });

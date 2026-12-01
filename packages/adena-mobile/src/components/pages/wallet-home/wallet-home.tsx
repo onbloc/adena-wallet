@@ -5,7 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AvatarColor } from '../../../domain/account';
 import { useRefreshControlColors, useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, Badge, Button, Icon, IconButton, Text, TextColor } from '../../atoms';
+import { Badge, Button, Icon, IconButton, Text, TextColor } from '../../atoms';
 import {
   ActionGrid,
   AssetRow,
@@ -18,6 +18,7 @@ import {
   Tabs,
   TokenImage,
   useFloatingNavigationClearance,
+  WalletAvatar,
 } from '../../molecules';
 import { AssetItemView, NftCardView } from '../../view-models';
 import { useStyles } from './wallet-home.styles';
@@ -122,6 +123,18 @@ const NftGrid = ({ collections, imageRetryKey, onOpen, onHide }: NftGridProps): 
 
 const DEFAULT_PLACEHOLDER_ROWS = 3;
 
+const ViewOnlyFooter = (): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.viewOnlyFooter} testID='home-view-only'>
+      <Icon name='eye' size={20} color={colors.icon.primary} />
+      <Text variant='row'>This is a view-only wallet</Text>
+    </View>
+  );
+};
+
 const AssetListSkeleton = ({ count }: { count: number }): ReactElement => {
   const styles = useStyles();
 
@@ -202,9 +215,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         <View style={styles.identity}>
           {/* Extra touch target; screen readers use the name button below. */}
           <Pressable onPress={props.onOpenAccounts} accessible={false} importantForAccessibility='no-hide-descendants'>
-            {props.viewOnly
-              ? <View style={styles.viewOnlyAvatar}><Icon name='eye' size={24} color={colors.icon.primary} /></View>
-              : <Avatar name={props.accountName} size={40} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} />}
+            <WalletAvatar name={props.accountName} size={40} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} viewOnly={props.viewOnly} />
           </Pressable>
           <View style={styles.identityTexts}>
             <Pressable accessibilityRole='button' accessibilityLabel='Switch account' onPress={props.onOpenAccounts} style={styles.identityName}>
@@ -295,12 +306,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         {props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
           <Button label='Manage NFTs' tone='tertiary' size='compact' onPress={props.onManageNfts} />
         )}
-        {props.viewOnly && (
-          <View style={styles.viewOnlyFooter} testID='home-view-only'>
-            <Icon name='eye' size={20} color={colors.icon.primary} />
-            <Text variant='row'>This is a view-only wallet</Text>
-          </View>
-        )}
+        {props.viewOnly && <ViewOnlyFooter />}
       </ScrollView>
     </SafeAreaView>
   );

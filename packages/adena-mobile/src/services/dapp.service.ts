@@ -1,6 +1,6 @@
-import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
-import { Account } from '../domain/account';
+import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
 import { Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
@@ -86,7 +86,8 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
 
 export interface DappRequestContext {
   network: Network;
-  account: Account;
+  // dApps always talk to the selected account, which must be able to sign.
+  account: KeyAccount;
   address: string;
   // True when the request targets a network other than the selected one.
   requiresNetworkSwitch: boolean;
@@ -174,6 +175,10 @@ export class DappService {
 
     if (!account) {
       throw new AppError(AppErrorCode.WALLET_NOT_FOUND, 'No account available');
+    }
+
+    if (isWatchAccount(account)) {
+      throw new AppError(AppErrorCode.VIEW_ONLY_ACCOUNT, VIEW_ONLY_ACCOUNT_MESSAGE);
     }
 
     // Like the extension's checkEstablished: transactions need a prior connect from this origin

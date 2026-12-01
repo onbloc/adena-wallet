@@ -1,19 +1,53 @@
+import { AppError, AppErrorCode, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { KeyringType } from '../crypto/keyring';
 
-// Public account metadata. Addresses are derived per network from the public key,
-// so one account works on every chain that shares the key scheme.
-export interface Account {
+export const AccountKind = {
+  KEY: 'key',
+  WATCH: 'watch',
+} as const;
+
+export type AccountKind = (typeof AccountKind)[keyof typeof AccountKind];
+
+interface AccountBase {
   id: string;
-  keyringId: string;
-  keyringType: KeyringType;
   name: string;
-  hdIndex: number;
-  // Base64 33-byte compressed secp256k1 public key.
-  publicKey: string;
   createdAt: number;
   // Local-only avatar background; unknown or missing values fall back to the default.
   avatarColor?: AvatarColor;
 }
+
+// Signing account backed by a vault keyring. Addresses are derived per network from the public key,
+// so one account works on every chain that shares the key scheme. Records stored before view-only
+// accounts existed have no `kind`.
+export interface KeyAccount extends AccountBase {
+  kind?: typeof AccountKind.KEY;
+  keyringId: string;
+  keyringType: KeyringType;
+  hdIndex: number;
+  // Base64 33-byte compressed secp256k1 public key.
+  publicKey: string;
+}
+
+// View-only account: a canonical `g1…` address with no key, re-encoded per network prefix.
+export interface WatchAccount extends AccountBase {
+  kind: typeof AccountKind.WATCH;
+  address: string;
+}
+
+export type Account = KeyAccount | WatchAccount;
+
+export const isWatchAccount = (account: Account | null | undefined): account is WatchAccount => account?.kind === AccountKind.WATCH;
+
+export const isKeyAccount = (account: Account | null | undefined): account is KeyAccount => Boolean(account) && !isWatchAccount(account);
+
+// Guards every path that signs or reads key material.
+export const requireKeyAccount = (account: Account): KeyAccount => {
+  if (isWatchAccount(account)) {
+    throw new AppError(AppErrorCode.VIEW_ONLY_ACCOUNT, VIEW_ONLY_ACCOUNT_MESSAGE);
+  }
+
+  return account;
+};
 
 export const AvatarColor = {
   INK: 'ink',

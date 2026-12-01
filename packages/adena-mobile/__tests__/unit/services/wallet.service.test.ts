@@ -88,7 +88,7 @@ describe('WalletService', () => {
       const { wallet, accounts } = await setup();
 
       expect(await codeOf(() => wallet.createWallet({ mnemonic: OTHER_MNEMONIC, password: TEST_PASSWORD }))).toBe('WALLET_ALREADY_EXISTS');
-      expect(accounts.getAccounts()).toHaveLength(1);
+      expect(accounts.getKeyAccounts()).toHaveLength(1);
     });
 
     it('drops stale account metadata left from a previous wallet', async () => {
@@ -98,7 +98,7 @@ describe('WalletService', () => {
       keyValueStore.setString('accounts', JSON.stringify({ accounts: [{ id: 'stale', keyringId: 'gone' }], currentAccountId: 'stale' }));
       const account = await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
 
-      expect(container.accountService.getAccounts()).toEqual([account]);
+      expect(container.accountService.getKeyAccounts()).toEqual([account]);
     });
   });
 
@@ -127,7 +127,7 @@ describe('WalletService', () => {
       wallet.lock();
       keyValueStore.clearAll();
       await wallet.unlock(TEST_PASSWORD);
-      expect(accounts.getAccounts().map(item => [item.keyringId, item.hdIndex, item.publicKey])).toEqual([
+      expect(accounts.getKeyAccounts().map(item => [item.keyringId, item.hdIndex, item.publicKey])).toEqual([
         [account.keyringId, 0, account.publicKey],
         [imported.keyringId, 0, imported.publicKey],
       ]);
@@ -145,7 +145,7 @@ describe('WalletService', () => {
       wallet.lock();
       keyValueStore.clearAll();
       await expect(wallet.unlock(TEST_PASSWORD)).resolves.toBeUndefined();
-      expect(accounts.getAccounts().map(item => item.publicKey)).toEqual([account.publicKey]);
+      expect(accounts.getKeyAccounts().map(item => item.publicKey)).toEqual([account.publicKey]);
       expect(imported.publicKey).toBe(account.publicKey);
       expect(second.publicKey).not.toBe(account.publicKey);
 
@@ -166,11 +166,11 @@ describe('WalletService', () => {
 
     it('keeps existing accounts untouched', async () => {
       const { wallet, accounts } = await setup();
-      const before = accounts.getAccounts();
+      const before = accounts.getKeyAccounts();
 
       wallet.lock();
       await wallet.unlock(TEST_PASSWORD);
-      expect(accounts.getAccounts()).toEqual(before);
+      expect(accounts.getKeyAccounts()).toEqual(before);
     });
   });
 
@@ -435,7 +435,7 @@ describe('WalletService', () => {
 
       expect(await codeOf(() => wallet.addMnemonicKeyring('not a phrase'))).toBe('INVALID_MNEMONIC');
       expect(await codeOf(() => wallet.addMnemonicKeyring(TEST_MNEMONIC))).toBe('WALLET_ALREADY_EXISTS');
-      expect(accounts.getAccounts()).toHaveLength(1);
+      expect(accounts.getKeyAccounts()).toHaveLength(1);
     });
 
     it('rejects a phrase that is already loaded even after its first account was removed', async () => {
@@ -451,9 +451,9 @@ describe('WalletService', () => {
 
       wallet.lock();
       expect(await codeOf(() => wallet.addMnemonicKeyring(OTHER_MNEMONIC))).toBe('WALLET_LOCKED');
-      expect(accounts.getAccounts()).toHaveLength(1);
+      expect(accounts.getKeyAccounts()).toHaveLength(1);
       await wallet.unlock(TEST_PASSWORD);
-      expect(accounts.getAccounts()).toHaveLength(1);
+      expect(accounts.getKeyAccounts()).toHaveLength(1);
     });
   });
 
@@ -504,7 +504,7 @@ describe('WalletService', () => {
       const imported = await wallet.importPrivateKey(PRIVATE_KEY);
 
       expect(await codeOf(() => wallet.removeAccount(imported.id, 'wrong password'))).toBe('INVALID_PASSWORD');
-      expect(accounts.getAccounts()).toHaveLength(2);
+      expect(accounts.getKeyAccounts()).toHaveLength(2);
     });
 
     it('refuses to remove the last account', async () => {
@@ -544,7 +544,7 @@ describe('WalletService', () => {
       await wallet.removeAccount(account.id, TEST_PASSWORD);
       wallet.lock();
       await wallet.unlock(TEST_PASSWORD);
-      expect(accounts.getAccounts().map(item => item.id)).toEqual([second.id]);
+      expect(accounts.getKeyAccounts().map(item => item.id)).toEqual([second.id]);
       await expect(container.keyringSession.withKeyPair(account.keyringId, 1, async () => 'ok')).resolves.toBe('ok');
     });
 
@@ -555,7 +555,7 @@ describe('WalletService', () => {
       await wallet.removeAccount(imported.id, TEST_PASSWORD);
       wallet.lock();
       await wallet.unlock(TEST_PASSWORD);
-      expect(accounts.getAccounts()).toHaveLength(1);
+      expect(accounts.getKeyAccounts()).toHaveLength(1);
       expect(await codeOf(() => container.keyringSession.withKeyPair(imported.keyringId, 0, async () => 0))).toBe('WALLET_NOT_FOUND');
     });
 
@@ -581,7 +581,7 @@ describe('WalletService', () => {
         return setItem(key, value, options);
       });
       await expect(wallet.removeAccount(imported.id, TEST_PASSWORD)).rejects.toThrow('keychain write failed');
-      expect(accounts.getAccounts().map(item => item.id)).toContain(imported.id);
+      expect(accounts.getKeyAccounts().map(item => item.id)).toContain(imported.id);
       await expect(container.keyringSession.withKeyPair(imported.keyringId, 0, async () => 'ok')).resolves.toBe('ok');
     });
   });
@@ -595,7 +595,7 @@ describe('WalletService', () => {
 
       await removing;
       expect(await codeOf(() => creating)).toBe('WALLET_NOT_FOUND');
-      expect(accounts.getAccounts().some(item => item.keyringId === other.keyringId)).toBe(false);
+      expect(accounts.getKeyAccounts().some(item => item.keyringId === other.keyringId)).toBe(false);
       expect((await container.walletService.getStatus())).toBe('unlocked');
     });
 
@@ -617,7 +617,7 @@ describe('WalletService', () => {
       ]);
 
       expect(created.map(item => item.hdIndex).sort()).toEqual([1, 2]);
-      expect(accounts.getAccounts().map(item => item.id)).toEqual([account.id, ...created.map(item => item.id)]);
+      expect(accounts.getKeyAccounts().map(item => item.id)).toEqual([account.id, ...created.map(item => item.id)]);
     });
 
     it('keeps a rename made while an account is being derived', async () => {
@@ -637,7 +637,7 @@ describe('WalletService', () => {
       ]);
 
       expect(results.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
-      expect(accounts.getAccounts()).toHaveLength(2);
+      expect(accounts.getKeyAccounts()).toHaveLength(2);
     });
 
     it('does not reopen the session when a lock lands during an unlock', async () => {
@@ -685,7 +685,7 @@ describe('WalletService', () => {
       await resetting;
       expect(await codeOf(() => unlocking)).toBe('WALLET_LOCKED');
       expect(container.keyringSession.isUnlocked()).toBe(false);
-      expect(accounts.getAccounts()).toEqual([]);
+      expect(accounts.getKeyAccounts()).toEqual([]);
       expect(await wallet.getStatus()).toBe('empty');
     });
   });
@@ -740,8 +740,8 @@ describe('WalletService import without the password', () => {
     expect(await codeOf(() => wallet.importPrivateKey('02'.repeat(32)))).toBe('WALLET_LOCKED');
 
     await wallet.unlock(TEST_PASSWORD);
-    expect(accounts.getAccounts()).toHaveLength(3);
-    await expect(wallet.revealMnemonic(accounts.getAccounts()[1].keyringId, TEST_PASSWORD)).resolves.toBe(OTHER_MNEMONIC);
+    expect(accounts.getKeyAccounts()).toHaveLength(3);
+    await expect(wallet.revealMnemonic(accounts.getKeyAccounts()[1].keyringId, TEST_PASSWORD)).resolves.toBe(OTHER_MNEMONIC);
   });
 
   it('keeps importing after a password change, a removal and a biometric unlock', async () => {
@@ -759,7 +759,7 @@ describe('WalletService import without the password', () => {
     await wallet.importPrivateKey(PRIVATE_KEY);
     wallet.lock();
     await wallet.unlock(NEXT);
-    expect(accounts.getAccounts()).toHaveLength(3);
+    expect(accounts.getKeyAccounts()).toHaveLength(3);
     expect(vaultOf(wallet).hasSessionKey()).toBe(true);
   });
 
@@ -788,7 +788,7 @@ describe('WalletService.restoreWallet', () => {
 
     expect(selected.name).toBe('Main');
     expect(container.accountService.getCurrentAccount()?.id).toBe(selected.id);
-    expect(container.accountService.getAccounts().map(item => [item.name, item.hdIndex])).toEqual([['Main', 0], ['Far', 4], ['Key', 0]]);
+    expect(container.accountService.getKeyAccounts().map(item => [item.name, item.hdIndex])).toEqual([['Main', 0], ['Far', 4], ['Key', 0]]);
     expect(await container.walletService.getStatus()).toBe('unlocked');
   });
 
@@ -799,14 +799,14 @@ describe('WalletService.restoreWallet', () => {
     await container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
     container.walletService.lock();
     await container.walletService.unlock(TEST_PASSWORD);
-    expect(container.accountService.getAccounts()).toHaveLength(2);
+    expect(container.accountService.getKeyAccounts()).toHaveLength(2);
   });
 
   it('adds index 0 for a keyring the backup lists without accounts', async () => {
     const { container } = createTestContainer();
 
     await container.walletService.restoreWallet({ keyrings: [...keyrings], accounts: [{ keyringId: 'pk', name: 'Key', hdIndex: 0 }], password: TEST_PASSWORD });
-    expect(container.accountService.getAccounts().map(item => item.keyringId).sort()).toEqual(['hd', 'pk']);
+    expect(container.accountService.getKeyAccounts().map(item => item.keyringId).sort()).toEqual(['hd', 'pk']);
   });
 
   it('rejects invalid input before touching storage', async () => {
@@ -854,7 +854,7 @@ describe('WalletService.restoreWallet', () => {
       password: TEST_PASSWORD,
     });
 
-    expect(container.accountService.getAccounts().map(item => item.avatarColor)).toEqual([undefined, undefined, 'teal']);
+    expect(container.accountService.getKeyAccounts().map(item => item.avatarColor)).toEqual([undefined, undefined, 'teal']);
   });
 
   it('lets biometrics be enabled right after the restore without another password check', async () => {
@@ -888,7 +888,7 @@ describe('WalletService.restoreWallet', () => {
       password: TEST_PASSWORD,
     }))).toEqual(new Error('derivation failed'));
     expect(await container.walletService.getStatus()).toBe('empty');
-    expect(container.accountService.getAccounts()).toEqual([]);
+    expect(container.accountService.getKeyAccounts()).toEqual([]);
     jest.restoreAllMocks();
   });
 
@@ -902,6 +902,6 @@ describe('WalletService.restoreWallet', () => {
 
     expect(await relaunched.container.walletService.getStatus()).toBe('locked');
     await relaunched.container.walletService.unlock(TEST_PASSWORD);
-    expect(relaunched.container.accountService.getAccounts()).toHaveLength(1);
+    expect(relaunched.container.accountService.getKeyAccounts()).toHaveLength(1);
   });
 });

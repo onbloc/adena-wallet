@@ -66,7 +66,7 @@ describe('CreatePasswordScreen', () => {
     await fill(TEST_PASSWORD, TEST_PASSWORD);
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
-    expect(env.container.accountService.getAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
+    expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
     await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);
     expect(env.container.cloudBackupService.getLocalStatus().kind).toBe('backedUp');
   });

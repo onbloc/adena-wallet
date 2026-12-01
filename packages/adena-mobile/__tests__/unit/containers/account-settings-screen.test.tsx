@@ -64,7 +64,7 @@ describe('AccountSettingsScreen', () => {
 
     await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
     expect(toastMessage()).toBe('Account removed');
-    expect(env.container.accountService.getAccounts().map(item => item.keyringType)).toEqual([KeyringType.HD_WALLET]);
+    expect(env.container.accountService.getKeyAccounts().map(item => item.keyringType)).toEqual([KeyringType.HD_WALLET]);
   });
 
   it('renders nothing for an unknown account', async () => {
@@ -72,5 +72,32 @@ describe('AccountSettingsScreen', () => {
 
     await renderScreen(AccountSettingsScreen, { env, params: { accountId: 'missing' } });
     expect(screen.queryByText('Account settings')).toBeNull();
+  });
+
+  it('removes a view-only wallet after a confirmation, without a password', async () => {
+    const { env, account, network } = await setupWallet();
+    const watch = await env.container.accountService.addWatchAccount('g1manfred47kzduec920z88wfr64ylksmdcedlf5', network, 'moul');
+    const { navigation } = await renderScreen(AccountSettingsScreen, { env, params: { accountId: watch.id } });
+
+    expect(screen.getByText('View-only')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Manage connections/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Recovery phrase' })).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove account' }));
+    expect(screen.getByText('Remove view-only wallet?')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove' }));
+
+    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    expect(env.container.accountService.getAccounts().map(item => item.id)).toEqual([account.id]);
+    expect(toastMessage()).toBe('View-only wallet removed');
+  });
+
+  it('keeps the last signing account even when view-only wallets remain', async () => {
+    const { env, account, network } = await setupWallet();
+
+    await env.container.accountService.addWatchAccount('g1manfred47kzduec920z88wfr64ylksmdcedlf5', network);
+    await renderScreen(AccountSettingsScreen, { env, params: { accountId: account.id } });
+
+    expect(screen.queryByRole('button', { name: 'Remove account' })).toBeNull();
   });
 });

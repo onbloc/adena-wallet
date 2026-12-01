@@ -4,6 +4,7 @@ import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 import { HomeTab, WalletHomePage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePreference } from '../../../hooks/use-preference';
@@ -32,7 +33,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const reminderKeyringId = backupReminder.getKeyringId();
   // A keyring removed since then no longer needs the reminder.
-  const reminderActive = reminderKeyringId !== null && accountService.getAccounts().some(item => item.keyringId === reminderKeyringId);
+  const reminderActive = reminderKeyringId !== null && accountService.getKeyAccounts().some(item => item.keyringId === reminderKeyringId);
   // A cloud upload still pending at onboarding clears the reminder once the provider confirms it.
   const cloudStatus = useQuery({
     queryKey: ['backup-reminder', 'cloud-status', reminderKeyringId],
@@ -197,6 +198,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onSend={handleSend}
       onReceive={handleReceive}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}
+      viewOnly={isWatchAccount(account)}
     />
   );
 };

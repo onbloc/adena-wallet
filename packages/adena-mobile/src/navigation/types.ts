@@ -54,7 +54,10 @@ export type MainStackParamList = {
   NftCollection: { collection: NftCollection; ownerAddress?: string; allItems?: boolean };
   // `viewOnly` (implied by `ownerAddress`) hides Send for NFTs the wallet does not own.
   NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string; viewOnly?: boolean };
+  // "Switch wallet" and "Add wallet" sheets; view-only wallets are added on AddWatchAccount.
   Accounts: undefined;
+  AddWallet: undefined;
+  AddWatchAccount: undefined;
   ImportAccount: { mode: SecretImportMode };
   AccountSettings: { accountId: string };
   EditProfile: { accountId: string };

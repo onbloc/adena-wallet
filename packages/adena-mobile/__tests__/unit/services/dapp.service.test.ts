@@ -96,11 +96,28 @@ describe('DappService', () => {
 
     it('scopes connections to the account that approved them', async () => {
       const { container, service, txRequest } = await setup();
-      const second = await container.accountService.createAccount(container.accountService.getAccounts()[0].keyringId, 'HD_WALLET');
+      const second = await container.accountService.createAccount(container.accountService.getKeyAccounts()[0].keyringId, 'HD_WALLET');
 
       expect(() => service.resolveContext(txRequest())).not.toThrow();
       container.accountService.selectAccount(second.id);
       expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('NOT_CONNECTED');
+    });
+
+    it('asks to switch to a signing account while a view-only wallet is selected', async () => {
+      const { container, service, network, txRequest } = await setup();
+
+      await container.accountService.addWatchAccount('g1manfred47kzduec920z88wfr64ylksmdcedlf5', network, 'moul');
+      const connect = service.parseRequestUrl(buildDappRequestUrl(payload()));
+      const error = await catchError(() => service.resolveContext(connect));
+
+      expect(isAppError(error, 'VIEW_ONLY_ACCOUNT')).toBe(true);
+      expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('VIEW_ONLY_ACCOUNT');
+      // The dApp hears the code without the account name.
+      expect(readResponse(service.fail(connect, error))).toMatchObject({ status: 'failure', error: { code: 'VIEW_ONLY_ACCOUNT' } });
+      expect((error as Error).message).not.toContain('moul');
+
+      container.accountService.selectAccount(container.accountService.getKeyAccounts()[0].id);
+      expect(() => service.resolveContext(txRequest())).not.toThrow();
     });
 
     it('accepts transactions on another network once connected anywhere', async () => {
