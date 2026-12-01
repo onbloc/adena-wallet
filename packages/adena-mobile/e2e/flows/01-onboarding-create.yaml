@@ -7,7 +7,10 @@ tags: [onboarding, smoke]
     id: welcome-create
 - tapOn:
     id: backup-method-manual
-- assertVisible: Keep your words private
+- assertVisible: Some important things to know
+- tapOn:
+    id: backup-notice-continue
+- assertVisible: Write down your recovery phrase
 - assertVisible:
     id: backup-continue
     enabled: false

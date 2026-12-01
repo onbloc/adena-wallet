@@ -29,11 +29,10 @@ describe('RecoveryPhrasePage', () => {
     await renderPage(<RecoveryPhrasePage {...page} />);
 
     expect(screen.getByLabelText('Recovery phrase hidden')).toBeTruthy();
-    expect(screen.getByText('Hidden phrase')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
     expect(screen.getAllByText('••••••')).toHaveLength(12);
     expect(screen.queryByLabelText('Password')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(page.onOpenPasswordSheet).toHaveBeenCalledTimes(1);
@@ -71,12 +70,12 @@ describe('RecoveryPhrasePage', () => {
 
     await renderPage(<RecoveryPhrasePage {...page} />);
 
-    expect(screen.getByText('3-word phrase')).toBeTruthy();
+    expect(screen.getByText('You\'ll need to enter all 3 of these secret words to recover your wallet.')).toBeTruthy();
     expect(screen.getByText('alpha')).toBeTruthy();
     expect(screen.getByText('gamma')).toBeTruthy();
     expect(screen.queryByText('••••••')).toBeNull();
     expect(screen.queryByLabelText('Password')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Show recovery phrase' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Copy' }));
     expect(page.onCopy).toHaveBeenCalledTimes(1);
   });

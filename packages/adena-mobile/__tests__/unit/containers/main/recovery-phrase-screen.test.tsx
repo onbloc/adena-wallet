@@ -36,7 +36,7 @@ describe('RecoveryPhraseScreen', () => {
         <Wrapper><Screen navigation={navigation} route={route} /></Wrapper>
       </SafeAreaProvider>,
     );
-    await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), 'secret');
   };
 
@@ -118,7 +118,7 @@ describe('RecoveryPhraseScreen', () => {
     await act(async () => emitAppState('inactive'));
 
     expect(screen.queryByText('abandon')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Show recovery phrase' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reveal' })).toBeTruthy();
   });
 
   it('wipes the copied phrase once the app goes to the background', async () => {

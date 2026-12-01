@@ -1,7 +1,7 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useState } from 'react';
 
-import { BackupPasswordPage } from '../../../components/pages';
+import { BackupPasswordPage, BackupPasswordStep } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
@@ -9,15 +9,16 @@ import { BACKUP_PASSWORD_ISSUE_MESSAGE, BackupPasswordStrength, evaluateBackupPa
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
 const STRENGTH_LABEL: Record<BackupPasswordStrength, string> = {
-  weak: 'Too weak',
-  good: 'Good password',
-  strong: 'Strong password',
+  weak: 'This password is too weak',
+  good: 'This is a good password',
+  strong: 'This is a strong password',
 };
 
 // The password is kept in memory until the wallet exists; the backup is written right after it is created.
 export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPassword'>): ReactElement => {
   const { cloudBackupService } = useContainer();
   const setBackupPassword = useOnboardingStore(state => state.setBackupPassword);
+  const [step, setStep] = useState<BackupPasswordStep>('create');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string>();
@@ -25,6 +26,20 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const strength = password ? evaluateBackupPassword(password).strength : undefined;
 
   const handleSubmit = (): void => {
+    if (step === 'create') {
+      const issue = findBackupPasswordIssue(password);
+
+      if (issue) {
+        setPasswordError(BACKUP_PASSWORD_ISSUE_MESSAGE[issue]);
+        return;
+      }
+
+      setConfirmPassword('');
+      setConfirmError(undefined);
+      setStep('confirm');
+      return;
+    }
+
     const issue = findBackupPasswordIssue(password, { confirm: confirmPassword });
 
     if (issue === PasswordIssue.NOT_MATCH) {
@@ -33,17 +48,29 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
 
     if (issue) {
+      setStep('create');
       setPasswordError(BACKUP_PASSWORD_ISSUE_MESSAGE[issue]);
       return;
     }
 
     setBackupPassword(password);
-    navigation.navigate('ProtectWallet');
+    navigation.navigate('PushNotifications');
+  };
+
+  // Back from the confirm step returns to choosing the password.
+  const handleBack = (): void => {
+    if (step === 'confirm') {
+      setStep('create');
+      return;
+    }
+
+    navigation.goBack();
   };
 
   return (
     <BackupPasswordPage
       providerName={cloudProviderName(cloudBackupService.provider)}
+      step={step}
       password={password}
       confirmPassword={confirmPassword}
       onChangePassword={(value) => {
@@ -58,7 +85,7 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       passwordError={passwordError}
       confirmError={confirmError}
       onSubmit={handleSubmit}
-      onBack={navigation.goBack}
+      onBack={handleBack}
     />
   );
 };

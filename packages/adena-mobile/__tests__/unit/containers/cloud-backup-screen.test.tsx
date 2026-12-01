@@ -33,7 +33,7 @@ describe('CloudBackupScreen', () => {
     expect(await screen.findByText('Create a backup password')).toBeTruthy();
     await enterBackupPassword();
 
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(screen.getByLabelText('Recovery phrase, Backed up')).toBeTruthy();
     expect(env.cloudBackupStore.files.size).toBe(1);
     expect(toastMessage()).toBe('Backed up to iCloud');
@@ -51,7 +51,7 @@ describe('CloudBackupScreen', () => {
     await enterBackupPassword(TEST_PASSWORD);
     expect(await screen.findByText('Use a different password from your wallet password')).toBeTruthy();
     await enterBackupPassword();
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(env.cloudBackupStore.files.size).toBe(1);
   });
 
@@ -160,11 +160,11 @@ describe('CloudBackupScreen', () => {
     await env.container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET);
     await renderScreen(CloudBackupScreen, { env });
 
-    expect(await screen.findByText('Your backup is out of date')).toBeTruthy();
+    expect(await screen.findByText('Accounts changed since your last backup')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Back up again' }));
     await enterWalletPassword();
     await enterBackupPassword();
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
   });
 
   it('deletes the backup after confirmation and keeps the wallet', async () => {
@@ -219,7 +219,7 @@ describe('CloudBackupScreen', () => {
 
     await waitFor(() => expect(env.cloudBackupStore.files.has(other)).toBe(false));
     await waitFor(() => expect(screen.queryByText('Another wallet or device')).toBeNull());
-    expect(screen.getByText('Your backup is ready')).toBeTruthy();
+    expect(screen.getByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
   });
 
   it('warns about a backup updated on another device and replaces it only after confirmation', async () => {
@@ -242,7 +242,7 @@ describe('CloudBackupScreen', () => {
     expect(JSON.parse(env.cloudBackupStore.files.get(name)!.contents).revision).toBe(2);
     await fireEvent.press(screen.getByRole('button', { name: 'Replace' }));
 
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(JSON.parse(env.cloudBackupStore.files.get(name)!.contents).revision).toBe(2);
     expect([...env.cloudBackupStore.files.values()].map(stored => JSON.parse(stored.contents).revision)).toContain(3);
   });
@@ -257,7 +257,7 @@ describe('CloudBackupScreen', () => {
     expect(await screen.findByText('iCloud is not available')).toBeTruthy();
     env.cloudBackupStore.available = true;
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
   });
 
   it('asks for Google Drive access when retrying a signed-out status check', async () => {
@@ -271,7 +271,7 @@ describe('CloudBackupScreen', () => {
     expect(await screen.findByText('Not signed in to Google Drive')).toBeTruthy();
     expect(screen.getByText('Google Drive backup')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(screen.getByText('Your backup is ready')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/^By having your recovery phrase backed up to Google Drive/)).toBeTruthy());
     expect(env.cloudBackupStore.signInCalls).toBeGreaterThan(1);
   });
 
@@ -286,18 +286,18 @@ describe('CloudBackupScreen', () => {
     await enterWalletPassword();
     await enterBackupPassword();
 
-    expect(await screen.findByText('Uploading to iCloud…')).toBeTruthy();
+    expect(await screen.findByText(/is not in iCloud yet/)).toBeTruthy();
     expect(screen.getByLabelText('Recovery phrase, Uploading')).toBeTruthy();
     expect(toastMessage()).toBeUndefined();
     expect(env.container.cloudBackupService.getLocalStatus()).toMatchObject({ uploading: {} });
 
     await act(() => navigation.emit('focus'));
-    expect(await screen.findByText('Uploading to iCloud…')).toBeTruthy();
+    expect(await screen.findByText(/is not in iCloud yet/)).toBeTruthy();
     expect(toastMessage()).toBeUndefined();
 
     env.cloudBackupStore.finishUpload([...env.cloudBackupStore.files.keys()][0]);
     await act(() => navigation.emit('focus'));
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(screen.getByLabelText('Recovery phrase, Backed up')).toBeTruthy();
     expect(toastMessage()).toBe('Backed up to iCloud');
   });
@@ -315,7 +315,7 @@ describe('CloudBackupScreen', () => {
     const [name] = [...env.cloudBackupStore.files.keys()];
 
     await renderScreen(CloudBackupScreen, { env });
-    expect(await screen.findByText('Uploading to iCloud…')).toBeTruthy();
+    expect(await screen.findByText(/is not in iCloud yet/)).toBeTruthy();
 
     env.cloudBackupStore.failUpload(name, new AppError(AppErrorCode.CLOUD_BACKUP_QUOTA, 'iCloud storage is full'));
     await act(async () => listeners.forEach(listener => listener('active')));
@@ -325,7 +325,7 @@ describe('CloudBackupScreen', () => {
 
     env.cloudBackupStore.finishUpload(name);
     await fireEvent.press(screen.getByRole('button', { name: 'Check again' }));
-    expect(await screen.findByText('Your backup is ready')).toBeTruthy();
+    expect(await screen.findByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     jest.restoreAllMocks();
   });
 });
