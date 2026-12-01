@@ -5,6 +5,7 @@ on:
     paths:
       - misc/adena-mcp/**
       - .github/workflows/adena-mcp-ci.yml
+      - .github/workflows/adena-mcp-npm.yml
   push:
     branches:
       - main
@@ -49,6 +50,15 @@ jobs:
 
       - name: Build binaries
         run: go build ./apps/...
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      # The npm launcher, client registration and release planning.
+      - name: Test npm scripts
+        run: node --test npm/test/
 
   lint:
     runs-on: ubuntu-latest

@@ -63,8 +63,11 @@ installed browser, and adds the server, pinned to that version, to the AI
 clients it finds: Claude Code and Codex through their CLIs, Cursor, Gemini
 CLI, Claude Desktop, Windsurf and OpenCode through their JSON configs (a file
 that is not plain JSON is left alone, and an existing `adena` entry is kept
-unless `--force`). `--clients claude,cursor` picks clients, `--no-clients`
-only installs the host, `--dry-run` shows what would change. Then:
+unless `--force`, which replaces it in every client). `--clients claude,cursor`
+picks clients, `--no-clients` only installs the host, `--dry-run` shows what
+would change. A qa or rc build registers its dist-tag (`@adena-wallet/mcp@qa`,
+`@rc`) instead of its version, so a newer one runs on the next client start;
+see [Releasing to npm](#releasing-to-npm). Then:
 
 1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
    Adena opens a setup page in a tab that asks for the browser permission,
@@ -337,14 +340,55 @@ Chromium, Firefox) before a release.
 
 ## Releasing to npm
 
-Bump the plugin manifests and the version pinned in `plugin/.mcp.json`,
-`plugin/mcp.json` and `plugin/gemini-extension.json` to the release version,
-then push a tag `adena-mcp-v<version>` (for example `adena-mcp-v0.1.0`). The
-`adena-mcp-npm` workflow tests and builds the platform packages and the
-`@adena-wallet/mcp` launcher on macOS, signing the macOS binaries with the
-hardened runtime, and fails if the plugin files do not pin that version. A
-separate job publishes them with the `NPM_TOKEN` secret of the `npm-release`
-environment; give that environment required reviewers. The workflow's actions
-are pinned to commit SHAs. Moving to npm trusted publishing (OIDC) would drop
-the long-lived token; it needs the publisher configured on npmjs.com first. Run manually, the
-workflow builds only, and publishes only from `main` when asked to.
+The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
+run by hand from the Actions tab. Each run plans the version from the
+`adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
+`@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
+hardened runtime), publishes them to npm and tags the commit. Without any
+release tag, versions start at `0.0.1`.
+
+| Channel | Version | npm dist-tag | Branch | Inputs |
+|---|---|---|---|---|
+| `qa` | `X.Y.Z-qa.<UTC timestamp>` | `qa` | any | `version`: X.Y.Z; empty takes the patch after the latest release |
+| `rc` | `X.Y.Z-rc.<UTC timestamp>` | `rc`, and `qa` moves to it | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
+| `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag`; empty takes the latest rc. The rc's commit is rebuilt |
+
+- qa and rc versions must be above the latest release, so npx and the host's
+  automatic upgrade treat them as newer. Semver orders them
+  `X.Y.Z-qa.* < X.Y.Z-rc.* < X.Y.Z`.
+- A release ships plugin files that pin it, so the rc it comes from must pin
+  `X.Y.Z`. When the plugin files pin another version, an rc run opens a PR
+  (`chore/adena-mcp-X.Y.Z`) that pins them and stops; merge it and run rc again
+  with that version. The PR is opened with `GITHUB_TOKEN`, so its checks do not
+  start on their own (close and reopen it, or push to it), and the repository
+  must allow GitHub Actions to create pull requests.
+- rc and release runs also create a GitHub release for the tag.
+- Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
+  every channel; give that environment required reviewers. Moving to npm
+  trusted publishing (OIDC) would drop the long-lived token; it needs the
+  publisher configured on npmjs.com first. The workflow's actions are pinned to
+  commit SHAs, and one run is allowed at a time.
+- The first publish of a package also becomes its `latest` on npm, whatever its
+  dist-tag. Until the first release, `npx -y @adena-wallet/mcp` without a tag
+  may run a qa build.
+- A broken version cannot be unpublished after 72 hours. Mark it with
+  `npm deprecate @adena-wallet/mcp@<version> "<reason>"` and point the dist-tag
+  back: `npm dist-tag add @adena-wallet/mcp@<good version> <tag>` (and the same
+  for each `@adena-wallet/mcp-<platform>` package).
+
+**QA:**
+
+```sh
+npx -y @adena-wallet/mcp@qa setup           # first install
+npx -y @adena-wallet/mcp@qa setup --force   # only if the client still pins an older version
+```
+
+After a new qa build, restart the AI client: it starts `@adena-wallet/mcp@qa`,
+which resolves to the new build, and that build upgrades the host in
+`~/.adena-agent/bin` on start. Reload the unpacked Adena build in
+`chrome://extensions` when its zip changes; extracting each zip to the same
+directory keeps its extension id, so it stays allowed.
+
+Local checks: `node --test npm/test/` (launcher, client registration and
+release planning) and `node npm/release.mjs plan --channel qa` to see what a
+run would publish.

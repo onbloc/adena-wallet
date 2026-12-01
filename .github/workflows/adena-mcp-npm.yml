@@ -1,25 +1,135 @@
-name: Publish adena-mcp to npm
+name: Release adena-mcp
 
-# Tags use their own prefix so they never trigger the extension release on v*.*.*.
+# Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
+# to npm and tags the commit in one go: a tag pushed with GITHUB_TOKEN would not
+# start another workflow.
+#   qa       X.Y.Z-qa.<UTC timestamp>, dist-tag qa. Any branch.
+#   rc       X.Y.Z-rc.<UTC timestamp>, dist-tags rc and qa. main only. Opens a
+#            version bump PR first when the plugin files pin another version.
+#   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
+#            latest. main only.
 on:
-  push:
-    tags:
-      - adena-mcp-v*
   workflow_dispatch:
     inputs:
+      channel:
+        description: What to publish
+        type: choice
+        options: [qa, rc, release]
+        default: qa
       version:
-        description: Package version, e.g. 0.1.0
-        required: true
-      publish:
-        description: Publish to npm (otherwise build only); only allowed from main
-        type: boolean
-        default: false
+        description: "qa/rc: X.Y.Z (default: qa takes the next patch, rc applies bump to the latest release; 0.0.1 without releases)"
+        required: false
+      bump:
+        description: "rc: part to bump when version is empty"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      rc_tag:
+        description: "release: rc tag to release (default: the latest rc)"
+        required: false
 
 permissions:
   contents: read
 
+# One run at a time, so two runs never plan or tag the same version.
+concurrency:
+  group: adena-mcp-release
+  cancel-in-progress: false
+
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the version bump branch
+      pull-requests: write # the version bump PR
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      also_tags: ${{ steps.plan.outputs.also_tags }}
+      ref: ${{ steps.ref.outputs.ref }}
+      proceed: ${{ steps.pins.outputs.proceed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the branch
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          if [ "$CHANNEL" != "qa" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "$CHANNEL runs from main only" >&2
+            exit 1
+          fi
+
+      # Dispatch inputs reach the shell only through env.
+      - name: Plan the version
+        id: plan
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+          BUMP: ${{ inputs.bump }}
+          RC_TAG: ${{ inputs.rc_tag }}
+        run: |
+          node misc/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --version "$VERSION" \
+            --bump "$BUMP" --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Resolve the commit
+        id: ref
+        env:
+          FROM_TAG: ${{ steps.plan.outputs.from_tag }}
+        run: |
+          if [ -n "$FROM_TAG" ]; then
+            echo "ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      # A release must ship plugin files that pin it, so the rc it is built
+      # from must already pin X.Y.Z. qa builds follow their dist-tag instead.
+      - name: Check the plugin version
+        id: pins
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          CORE: ${{ steps.plan.outputs.core }}
+          REF: ${{ steps.ref.outputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git checkout --quiet "$REF"
+          if [ "$CHANNEL" = "qa" ] || node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$CHANNEL" = "release" ]; then
+            echo "the rc commit does not pin $CORE" >&2
+            exit 1
+          fi
+
+          branch="chore/adena-mcp-$CORE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --quiet -c "$branch"
+          node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
+          git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
+          git push --force origin "$branch"
+          if ! gh pr view "$branch" > /dev/null 2>&1; then
+            gh pr create --base main --head "$branch" \
+              --title "chore(adena-mcp): pin the plugin to $CORE" \
+              --body "Pins the plugin files to $CORE before its rc. Merge it, then run Release adena-mcp with channel rc and version $CORE."
+          fi
+          echo "proceed=false" >> "$GITHUB_OUTPUT"
+          echo "::notice::Opened the version bump PR for $CORE; merge it and run rc again with version $CORE."
+
   build:
+    needs: plan
+    if: needs.plan.outputs.proceed == 'true'
     # macOS, so the darwin binaries can be signed with the hardened runtime.
     runs-on: macos-latest
     defaults:
@@ -28,6 +138,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
 
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -40,31 +152,14 @@ jobs:
         with:
           node-version: 20
 
-      # Values from the tag or the dispatch form reach the shell only through
-      # env, and must be a plain semver.
-      - name: Resolve version
-        id: version
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            version="${REF_NAME#adena-mcp-v}"
-          else
-            version="$INPUT_VERSION"
-          fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-            echo "invalid version: $version" >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
       - name: Test
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          node --test npm/test/
 
       - name: Build packages
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: node npm/build.mjs --version "$VERSION" --release
 
       # Tarred, because artifacts drop the executable bit of the binaries.
@@ -79,15 +174,25 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
-    if: github.event_name == 'push' || (inputs.publish && github.ref == 'refs/heads/main')
+    needs: [plan, build]
     runs-on: ubuntu-latest
     # Holds NPM_TOKEN; protect it with required reviewers in the repository settings.
     environment: npm-release
     permissions:
-      contents: read
+      contents: write # the release tag and GitHub release
       id-token: write # npm provenance
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
+      ALSO_TAGS: ${{ needs.plan.outputs.also_tags }}
+      REF: ${{ needs.plan.outputs.ref }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -107,7 +212,27 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for dir in dist/mcp-*/; do
-            npm publish "$dir" --access public --provenance
+          for dir in dist/mcp-*/ dist/mcp/; do
+            npm publish "$dir" --access public --provenance --tag "$NPM_TAG"
           done
-          npm publish dist/mcp --access public --provenance
+          for extra in $ALSO_TAGS; do
+            for dir in dist/mcp-*/ dist/mcp/; do
+              name=$(node -p "require('./$dir/package.json').name")
+              npm dist-tag add "$name@$VERSION" "$extra"
+            done
+          done
+
+      - name: Tag the commit
+        run: |
+          git tag "$TAG" "$REF"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create the GitHub release
+        if: needs.plan.outputs.npm_tag != 'qa'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          [ "$NPM_TAG" = "latest" ] || flags="--prerelease"
+          gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" $flags \
+            --notes "npm: \`@adena-wallet/mcp@$VERSION\` (dist-tag \`$NPM_TAG\`). Install: \`npx -y @adena-wallet/mcp@$NPM_TAG setup\`"

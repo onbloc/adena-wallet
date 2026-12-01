@@ -146,7 +146,7 @@ sources, must stay under 1 MiB.
 | Command | What it does |
 |---|---|
 | (none) | Runs the MCP server over stdio |
-| `setup [--clients a,b] [--no-clients] [--dry-run] [--force] [-- <install flags>]` | Installs the host and registers the server with the AI clients found: `claude`, `codex`, `cursor`, `gemini`, `claude-desktop`, `windsurf`, `opencode` |
+| `setup [--clients a,b] [--no-clients] [--dry-run] [--force] [-- <install flags>]` | Installs the host and registers the server with the AI clients found: `claude`, `codex`, `cursor`, `gemini`, `claude-desktop`, `windsurf`, `opencode`. `--force` replaces an existing `adena` entry. A release is registered pinned to its version; a qa or rc build is registered by its dist-tag (`@qa`, `@rc`) |
 | `install-host [<install flags>]` | Installs the host only |
 | `uninstall-host` | Removes the browser registrations and the host copy |
 | `extensions [list]` | Lists the allowed extension ids and unallowed Adena builds found |
