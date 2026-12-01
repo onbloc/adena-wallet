@@ -337,7 +337,7 @@ Environment variables (`ADENA_AGENT_HOME`, `ADENA_MCP_APPROVAL_TIMEOUT`,
 
 ```sh
 make test                                   # go test -race ./...
-make lint                                   # golangci-lint with .golangci.yaml
+make lint                                   # golangci-lint with .golangci.yaml (not run in CI)
 make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/dist
 ```
 
@@ -345,8 +345,8 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/d
 
 | Area | Automated | Where |
 |---|---|---|
-| adena-mcp and the host: vet, unit tests, build | Linux, macOS, Windows (`-race` except on Windows) | `adena-mcp CI` workflow |
-| adena-mcp lint | Linux | `adena-mcp CI` workflow |
+| adena-mcp and the host: unit tests (with `go test`'s built-in vet checks), build | Linux, macOS, Windows (`-race` except on Windows) | `adena-mcp CI` workflow |
+| adena-mcp lint (full `govet` and the other linters) | Not in CI; run `make lint` before pushing | local |
 | Session keys: locked memory, masking, destruction | Unit tests on all three OSes | `internal/sessionkey` |
 | Process hardening and the Windows DACL | Unit tests on each OS | `internal/hardening` |
 | Host install, extension detection, registry, agent home ACL | Unit tests on all three OSes | `pkg/hostinstall`, `pkg/agentpath` |
@@ -366,7 +366,8 @@ Chromium, Firefox) before a release.
 
 The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
 run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
-`adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
+`adena-wallet/mcp-v*` tags, builds the platform packages (in parallel; the
+tests run in the `adena-mcp CI` workflow, not here) and the
 `@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
 hardened runtime), tags the commit (reserving the version for it) and
 publishes them to npm. Without any release tag, versions start at `0.0.1`.

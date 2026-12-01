@@ -247,11 +247,6 @@ jobs:
         with:
           node-version: 20
 
-      - name: Test
-        run: |
-          go test -race ./...
-          node --test npm/test/
-
       - name: Build packages
         env:
           VERSION: ${{ needs.plan.outputs.version }}
