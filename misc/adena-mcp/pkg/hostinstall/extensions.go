@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -167,10 +168,16 @@ func (l Extensions) Unregistered(found []Unpacked) []Unpacked {
 }
 
 // Describe names where an unpacked build was found.
+// The path is quoted: whoever made the directory chose its name.
 func (u Unpacked) Describe() string {
 	if u.Browser == "" {
-		return u.Path
+		return strconv.Quote(u.Path)
 	}
 
-	return strings.TrimSpace(u.Browser+"/"+u.Profile) + ": " + u.Path
+	return u.Where() + ": " + strconv.Quote(u.Path)
+}
+
+// Where names the browser and profile only.
+func (u Unpacked) Where() string {
+	return strings.TrimSpace(u.Browser + "/" + u.Profile)
 }

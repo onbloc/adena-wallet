@@ -637,8 +637,14 @@ func TestCreateSessionRefusesAMissingSession(t *testing.T) {
 		t.Fatalf("got %v, want session_not_found", err)
 	}
 
-	if records, listErr := env.store.List(); listErr != nil || len(records) != 0 {
-		t.Fatalf("nothing should be stored, got %+v %v", records, listErr)
+	// Kept without its key, so revoke_session can remove it if it appears.
+	records, listErr := env.store.List()
+	if listErr != nil || len(records) != 1 {
+		t.Fatalf("the record should be kept for revoke_session, got %+v %v", records, listErr)
+	}
+
+	if _, held := env.keys.Get(records[0].SessionAddress); held {
+		t.Fatal("the key must be destroyed")
 	}
 }
 

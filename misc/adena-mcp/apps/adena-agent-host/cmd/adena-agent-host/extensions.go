@@ -298,6 +298,13 @@ func runInstall(args []string) error {
 		return err
 	}
 
+	// Checked before anything is copied or written.
+	for _, id := range append(chromeIDs, firefoxIDs...) {
+		if _, idErr := hostinstall.FamilyOf(id); idErr != nil {
+			return idErr
+		}
+	}
+
 	hostPath, err := installedExecutable()
 	if err != nil {
 		return err

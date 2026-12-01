@@ -16,3 +16,6 @@ func Executable(int) (string, error) { return "", errors.New("unsupported platfo
 
 // Parent is not supported on this platform.
 func Parent(int) (int, error) { return 0, errors.New("unsupported platform") }
+
+// Args is not supported on this platform.
+func Args(int) ([]string, error) { return nil, errors.New("unsupported platform") }

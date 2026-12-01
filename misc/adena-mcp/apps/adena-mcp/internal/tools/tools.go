@@ -85,8 +85,9 @@ type Deps struct {
 	// Version is this server's version; it picks the npm channel in commands.
 	Version string
 	// verified holds the network each key was confirmed on, in memory only.
-	verified verifiedKeys
-	Now      func() time.Time
+	verified     verifiedKeys
+	sessionLocks addressLocks
+	Now          func() time.Time
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config

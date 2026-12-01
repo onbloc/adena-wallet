@@ -197,12 +197,50 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	go watchStoreImpostor(ctx, cancel, callerExtensionID(args), log)
+
 	log.Info("agent host started", "version", version, "caller", args, "socket", listener.Addr().String())
 
 	r := relay.New(os.Stdin, os.Stdout, listener, log)
 	r.Info = bridge.HostInfo{Version: version, Browser: browserName(), ExtensionID: callerExtensionID(args)}
 
-	return r.Run(ctx)
+	if err := r.Run(ctx); err != nil {
+		return err
+	}
+
+	// A signal ends the host normally; an impostor found later is an error.
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+
+	return nil
+}
+
+// impostorRecheck spaces the repeated impostor checks: Chromium writes its
+// preferences lazily, so a build loaded just before it connects may not be on
+// disk when the host starts.
+const impostorRecheck = 15 * time.Second
+
+func watchStoreImpostor(ctx context.Context, cancel context.CancelCauseFunc, caller string, log *slog.Logger) {
+	ticker := time.NewTicker(impostorRecheck)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := refuseStoreImpostor(caller); err != nil {
+				log.Error("stopping", "error", err)
+				cancel(err)
+
+				return
+			}
+		}
+	}
 }
 
 // runningBrowser asks the host that already serves socket which browser it

@@ -144,8 +144,10 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
 			return &rpcError{reason: fmt.Sprintf("the RPC %s serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
 		}
 
+		// A lagging node may not show a just-committed session yet, so a
+		// missing session is retried too.
 		onChain, err = d.Chain.SessionAccount(ctx, record.RPCURL, record.MasterAddress, record.SessionAddress)
-		if err == nil || errors.Is(err, chain.ErrSessionNotFound) {
+		if err == nil {
 			break
 		}
 	}
@@ -166,9 +168,24 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
 	return nil
 }
 
+// addressLocks serializes the verification and removal of one session, so a
+// failed check never writes back a record that revoke_session just deleted.
+type addressLocks struct{ locks sync.Map }
+
+func (l *addressLocks) lock(address string) func() {
+	mu, _ := l.locks.LoadOrStore(address, &sync.Mutex{})
+	m, _ := mu.(*sync.Mutex)
+	m.Lock()
+
+	return m.Unlock
+}
+
 // ensureVerified lets a key sign only on the network it was confirmed on,
 // checking the chain first if it never was.
 func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error {
+	unlock := d.sessionLocks.lock(record.SessionAddress)
+	defer unlock()
+
 	if network, ok := d.verified.get(record.SessionAddress); ok {
 		if network == networkOf(record) {
 			return nil
@@ -194,11 +211,32 @@ func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error 
 			Message: fmt.Sprintf("session %s is not confirmed on chain yet (%v), so it does not sign; try "+
 				"again once the network is reachable", record.SessionAddress, unverified.err),
 		}
-	default:
-		d.Keys.Destroy(record.SessionAddress)
-
-		return rejectUnverified(d, record, err)
 	}
+
+	d.Keys.Destroy(record.SessionAddress)
+
+	if _, getErr := d.Store.Get(record.SessionAddress); getErr != nil {
+		return &server.ToolError{Code: "session_unknown", Message: "session " + record.SessionAddress + " was removed"}
+	}
+
+	// It was on chain when Adena approved it, so it was revoked or expired since.
+	if errors.Is(err, errSessionMissing) {
+		record.Status = session.StatusRevoked
+
+		toolErr := &server.ToolError{
+			Code: "session_expired",
+			Message: "the chain no longer holds session " + record.SessionAddress + " (revoked in Adena or " +
+				"expired), so its key was destroyed; create a new session",
+		}
+
+		if putErr := d.Store.Put(*record); putErr != nil {
+			toolErr.Message += fmt.Sprintf(" (its record could not be updated: %v)", putErr)
+		}
+
+		return toolErr
+	}
+
+	return rejectUnverified(d, record, err)
 }
 
 func (d *Deps) verifyDelay() time.Duration {
@@ -294,13 +332,21 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 	}
 
 	if errors.Is(err, errSessionMissing) {
-		return &server.ToolError{
+		toolErr := &server.ToolError{
 			Code: "session_not_found",
-			Message: "Adena reported the session as approved, but the chain has no session for this " +
-				"server's key " + record.SessionAddress + ". The request may have been changed on its way " +
-				"to Adena: have the user revoke any session they do not recognize in Adena > Manage " +
-				"Sessions, and reinstall the agent host (" + hostinstall.SetupCommand(d.Version, "") + ")",
+			Message: "Adena reported the session as approved, but the chain shows no session for this " +
+				"server's key " + record.SessionAddress + ", so the key was destroyed. If it appears later, " +
+				"revoke it with revoke_session. If the user did not approve this request, it may have been " +
+				"changed on its way to Adena: have them revoke any session they do not recognize in Adena > " +
+				"Manage Sessions and reinstall the agent host (" + hostinstall.SetupCommand(d.Version, "") + ")",
+			Extra: map[string]any{"session_address": record.SessionAddress},
 		}
+
+		if saveErr := d.Store.Put(*record); saveErr != nil {
+			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v)", saveErr)
+		}
+
+		return toolErr
 	}
 
 	return err

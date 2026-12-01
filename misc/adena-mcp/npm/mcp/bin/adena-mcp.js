@@ -86,7 +86,7 @@ function packagedHost() {
 // --extension-id allows a development or QA build of Adena besides the store
 // build; the host keeps it in extensions.json for later installs and updates.
 function extensionIdFlags(id) {
-  if (!id) {
+  if (!id || id.startsWith('-')) {
     fail('--extension-id needs the id shown in chrome://extensions (Developer mode)');
   }
   return [/^[a-p]{32}$/.test(id) ? '-chrome-extension-id' : '-firefox-extension-id', id];
@@ -193,10 +193,11 @@ function packageSpec(version) {
 
 // The setup guide ships in the package; a checkout reads it from docs/.
 function printGuide() {
-  for (const file of [
-    path.join(__dirname, '..', 'GUIDE.md'),
-    path.join(__dirname, '..', '..', '..', 'docs', 'setup-guide.md'),
-  ]) {
+  const files = [path.join(__dirname, '..', 'GUIDE.md')];
+  if (path.basename(path.join(__dirname, '..', '..')) === 'npm') {
+    files.push(path.join(__dirname, '..', '..', '..', 'docs', 'setup-guide.md'));
+  }
+  for (const file of files) {
     if (fs.existsSync(file)) {
       process.stdout.write(fs.readFileSync(file, 'utf8'));
       return;

@@ -1,9 +1,11 @@
 package tools
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
 
@@ -99,5 +101,42 @@ func TestCreateSessionReportsAWrongChainBeforeAMissingSession(t *testing.T) {
 	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
 	if toolErrorCode(err) != codeRPCUntrusted {
 		t.Fatalf("got %v, want session_rpc_untrusted", err)
+	}
+}
+
+func TestUnverifiedSessionRevokedMeanwhileIsMarkedRevoked(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.chain.queryErr = errors.New("connection refused")
+
+	if _, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	records, err := env.store.List()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("got %+v %v", records, err)
+	}
+
+	address := records[0].SessionAddress
+
+	env.chain.mu.Lock()
+	env.chain.queryErr = nil
+	env.chain.missing[address] = true
+	env.chain.mu.Unlock()
+
+	_, err = env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
+	if toolErrorCode(err) != "session_expired" {
+		t.Fatalf("got %v, want session_expired", err)
+	}
+
+	record, err := env.store.Get(address)
+	if err != nil || record.Status != session.StatusRevoked {
+		t.Fatalf("got %+v %v, want a revoked record", record, err)
+	}
+
+	if _, held := env.keys.Get(address); held {
+		t.Fatal("the key must be destroyed")
 	}
 }

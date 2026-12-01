@@ -69,7 +69,7 @@ func DetectUnpacked(browsers []Browser) []Unpacked {
 			profile := filepath.Base(filepath.Dir(prefs))
 
 			for id, ext := range profileExtensions(prefs) {
-				if ext.Location != unpackedLocation || !isAdenaBuild(ext.Path) {
+				if !chromeIDPattern.MatchString(id) || ext.Location != unpackedLocation || !isAdenaBuild(ext.Path) {
 					continue
 				}
 
@@ -137,23 +137,22 @@ type Loaded struct {
 	FromDirectory bool
 }
 
-// Describe names where the extension is loaded and what it says it is.
+// Describe adds what the extension's manifest calls itself and its directory,
+// quoted, since a hostile extension writes both. Meant for the user's terminal.
 func (l Loaded) Describe() string {
-	where := strings.TrimSpace(l.Browser + "/" + l.Profile)
 	if !l.FromDirectory {
-		return where + ": installed from a store"
+		return l.Where() + ": installed from a store"
 	}
 
-	what := strings.TrimSpace(l.Name + " " + l.Version)
-	if what == "" {
-		what = "no readable manifest"
-	}
-
-	return fmt.Sprintf("%s: %s, loaded from %s", where, what, l.Path)
+	return fmt.Sprintf("%s: manifest name %q, version %q, loaded from %q", l.Where(), l.Name, l.Version, l.Path)
 }
 
 // FindExtension lists where id is loaded in the Chromium profiles of browsers.
 func FindExtension(browsers []Browser, id string) []Loaded {
+	if !chromeIDPattern.MatchString(id) {
+		return nil
+	}
+
 	var found []Loaded
 
 	for _, browser := range browsers {

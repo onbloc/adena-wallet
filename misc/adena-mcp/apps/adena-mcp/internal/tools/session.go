@@ -184,7 +184,11 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	d.Keys.Put(key)
 
 	if err := d.Store.Put(record); err != nil {
-		return server.Result{}, fmt.Errorf("the session is live on chain but could not be saved: %w", err)
+		// Without a record the key can never be selected or revoked here.
+		d.Keys.Destroy(record.SessionAddress)
+
+		return server.Result{}, fmt.Errorf("the session is live on chain but could not be saved, so its key "+
+			"was destroyed; revoke %s in Adena > Manage Sessions: %w", record.SessionAddress, err)
 	}
 
 	var b strings.Builder
@@ -404,10 +408,14 @@ func sessionRevokeHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		}
 	}
 
+	unlock := d.sessionLocks.lock(address)
 	d.Keys.Destroy(address)
+	deleteErr := d.Store.Delete(address)
 
-	if err := d.Store.Delete(address); err != nil {
-		return server.Result{}, err
+	unlock()
+
+	if deleteErr != nil {
+		return server.Result{}, deleteErr
 	}
 
 	text := fmt.Sprintf("Session %s revoked by %s and its key destroyed.", address, record.MasterAddress)

@@ -197,3 +197,6 @@ func imageName(process windows.Handle) (string, error) {
 
 	return windows.UTF16ToString(buf[:size]), nil
 }
+
+// Args is not read on Windows; Launcher then treats node as a launcher.
+func Args(int) ([]string, error) { return nil, errors.New("not supported on Windows") }

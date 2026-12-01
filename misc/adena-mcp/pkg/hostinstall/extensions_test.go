@@ -104,7 +104,7 @@ func TestUnregisteredSkipsAllowedBuilds(t *testing.T) {
 	}
 
 	got := list.Unregistered(found)
-	if len(got) != 1 || got[0].ID != "ponmlkjihgfedcbaponmlkjihgfedcba" || got[0].Describe() != "Chrome/Default: /b" {
+	if len(got) != 1 || got[0].ID != "ponmlkjihgfedcbaponmlkjihgfedcba" || got[0].Describe() != `Chrome/Default: "/b"` {
 		t.Fatalf("unexpected %+v", got)
 	}
 }

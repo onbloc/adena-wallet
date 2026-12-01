@@ -68,3 +68,13 @@ func Parent(pid int) (int, error) {
 
 	return strconv.Atoi(fields[1])
 }
+
+// Args returns the command line of pid.
+func Args(pid int) ([]string, error) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil {
+		return nil, err
+	}
+
+	return strings.Split(strings.TrimRight(string(data), "\x00"), "\x00"), nil
+}

@@ -264,12 +264,7 @@ func peerOf(conn net.Conn) (*bridge.Peer, error) {
 		return nil, err
 	}
 
-	peer := &bridge.Peer{PID: process.PID, Start: process.Start, Exe: process.Exe}
-	if process.PID > 0 {
-		peer.Client = peercred.Launcher(process.PID)
-	}
-
-	return peer, nil
+	return &bridge.Peer{PID: process.PID, Start: process.Start, Exe: process.Exe}, nil
 }
 
 func (r *Relay) acceptLoop() {
@@ -316,6 +311,12 @@ func (r *Relay) acceptLoop() {
 
 func (r *Relay) serveClient(c *client) {
 	defer r.dropClient(c)
+
+	// Walking the ancestors can be slow (a process snapshot each on Windows),
+	// so it runs here, before the first request, rather than in acceptLoop.
+	if c.peer.PID > 0 {
+		c.peer.Client = peercred.Launcher(c.peer.PID)
+	}
 
 	scanner := bufio.NewScanner(c.conn)
 	// The shared limit, so wallet requests carrying package sources fit.
