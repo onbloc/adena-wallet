@@ -142,6 +142,10 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		return server.Result{}, bridgeError(callErr)
 	}
 
+	if rpcErr := checkRPCURL(account.RPCURL); rpcErr != nil {
+		return server.Result{}, &server.ToolError{Code: "session_rpc_untrusted", Message: rpcErr.Error()}
+	}
+
 	if in.spendLimit == "" {
 		in.spendLimit = defaultSpendLimit(approvalCtx, d, agentParams(ctx))
 	}
@@ -160,8 +164,18 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		return server.Result{}, err
 	}
 
-	warning, verifyErr := verifyOnChain(approvalCtx, d, &record)
-	if verifyErr != nil {
+	var (
+		warning    string
+		unverified *unverifiedError
+	)
+
+	verifyErr := verifyOnChain(approvalCtx, d, &record)
+
+	switch {
+	case errors.As(verifyErr, &unverified):
+		warning = fmt.Sprintf("Could not confirm the session on chain (%v); it signs nothing until a check "+
+			"succeeds, which send_transaction and sign_transaction retry.", unverified.err)
+	case verifyErr != nil:
 		key.Destroy()
 
 		return server.Result{}, rejectUnverified(d, &record, verifyErr)

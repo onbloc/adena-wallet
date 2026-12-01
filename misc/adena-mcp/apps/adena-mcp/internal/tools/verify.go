@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -18,6 +21,7 @@ import (
 const (
 	verifyAttempts   = 3
 	verifyRetryDelay = time.Second
+	verifyTimeout    = 30 * time.Second
 )
 
 // errSessionMissing means Adena reported the session as approved but the chain
@@ -34,12 +38,88 @@ func (m *sessionMismatchError) Error() string {
 	return "the session on chain differs from the request: " + strings.Join(m.fields, "; ")
 }
 
+// unverifiedError means the chain could not be read; the session signs nothing
+// until a later check succeeds.
+type unverifiedError struct{ err error }
+
+func (u *unverifiedError) Error() string { return u.err.Error() }
+
+func (u *unverifiedError) Unwrap() error { return u.err }
+
+// rpcError means the RPC Adena reported cannot be trusted to check or sign.
+type rpcError struct{ reason string }
+
+func (e *rpcError) Error() string { return e.reason }
+
+// verifiedKeys maps a session address to the network it was confirmed on.
+type verifiedKeys struct {
+	networks map[string]string
+	mu       sync.Mutex
+}
+
+func (v *verifiedKeys) set(address, network string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if v.networks == nil {
+		v.networks = make(map[string]string)
+	}
+
+	v.networks[address] = network
+}
+
+func (v *verifiedKeys) get(address string) (string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	network, ok := v.networks[address]
+
+	return network, ok
+}
+
+func networkOf(record *session.Record) string {
+	return record.ChainID + " " + record.RPCURL
+}
+
+// checkRPCURL accepts https, or http to a node on this machine.
+func checkRPCURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return &rpcError{reason: fmt.Sprintf("the network's RPC URL %q is not valid", raw)}
+	}
+
+	if u.Scheme == "https" || (u.Scheme == "http" && isLoopback(u.Hostname())) {
+		return nil
+	}
+
+	return &rpcError{reason: fmt.Sprintf("the network's RPC URL %q is not https; sessions use only https RPCs "+
+		"or a node on this machine", raw)}
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
+}
+
 // verifyOnChain checks that the session the user approved is the one this
-// server asked for: this key, scope, budget and expiry. A difference means the
-// request was changed on its way to Adena. An unreachable chain is reported as
-// a warning, since the session itself was committed.
-func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) (string, error) {
+// server asked for: this key, scope, budget and expiry, on the chain Adena
+// named. A difference means the request was changed on its way to Adena.
+func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
+	if err := checkRPCURL(record.RPCURL); err != nil {
+		return err
+	}
+
+	// Its own deadline, so a slow approval does not cut the check short.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), verifyTimeout)
+	defer cancel()
+
 	var (
+		network string
 		onChain *chain.Session
 		err     error
 	)
@@ -48,29 +128,73 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) (string
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return &unverifiedError{err: ctx.Err()}
 			case <-time.After(d.verifyDelay()):
 			}
 		}
 
+		network, err = d.Chain.NetworkID(ctx, record.RPCURL)
+		if err != nil {
+			continue
+		}
+
 		onChain, err = d.Chain.SessionAccount(ctx, record.RPCURL, record.MasterAddress, record.SessionAddress)
-		if err == nil {
+		if err == nil || errors.Is(err, chain.ErrSessionNotFound) {
 			break
 		}
 	}
 
 	switch {
+	case err == nil && network != record.ChainID:
+		return &rpcError{reason: fmt.Sprintf("the RPC %s serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
 	case errors.Is(err, chain.ErrSessionNotFound):
-		return "", errSessionMissing
+		return errSessionMissing
 	case err != nil:
-		return fmt.Sprintf("Could not confirm the session on chain (%v); check get_sessions with refresh=true.", err), nil
+		return &unverifiedError{err: err}
 	}
 
 	if fields := mismatchedFields(onChain, record); len(fields) > 0 {
-		return "", &sessionMismatchError{onChain: onChain, fields: fields}
+		return &sessionMismatchError{onChain: onChain, fields: fields}
 	}
 
-	return "", nil
+	d.verified.set(record.SessionAddress, networkOf(record))
+
+	return nil
+}
+
+// ensureVerified lets a key sign only on the network it was confirmed on,
+// checking the chain first if it never was.
+func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error {
+	if network, ok := d.verified.get(record.SessionAddress); ok {
+		if network == networkOf(record) {
+			return nil
+		}
+
+		return &server.ToolError{
+			Code: "session_network_changed",
+			Message: "the stored network of session " + record.SessionAddress + " no longer matches the one " +
+				"it was confirmed on, so it does not sign; revoke it with revoke_session",
+		}
+	}
+
+	err := verifyOnChain(ctx, d, record)
+
+	var unverified *unverifiedError
+
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &unverified):
+		return &server.ToolError{
+			Code: "session_unverified",
+			Message: fmt.Sprintf("session %s is not confirmed on chain yet (%v), so it does not sign; try "+
+				"again once the network is reachable", record.SessionAddress, unverified.err),
+		}
+	default:
+		d.Keys.Destroy(record.SessionAddress)
+
+		return rejectUnverified(d, record, err)
+	}
 }
 
 func (d *Deps) verifyDelay() time.Duration {
@@ -144,6 +268,22 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 
 		if saveErr := d.Store.Put(*record); saveErr != nil {
 			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v; revoke it in Adena)", saveErr)
+		}
+
+		return toolErr
+	}
+
+	var badRPC *rpcError
+	if errors.As(err, &badRPC) {
+		toolErr := &server.ToolError{
+			Code: "session_rpc_untrusted",
+			Message: badRPC.Error() + ", so the session key was destroyed. Call revoke_session for " +
+				record.SessionAddress + ", or revoke it in Adena > Manage Sessions",
+			Extra: map[string]any{"session_address": record.SessionAddress},
+		}
+
+		if saveErr := d.Store.Put(*record); saveErr != nil {
+			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v)", saveErr)
 		}
 
 		return toolErr

@@ -256,9 +256,8 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 		return server.Result{}, err
 	}
 
-	// Simulations are signed too, so every use of the key is checked.
-	if connErr := requireLiveConnection(ctx, d); connErr != nil {
-		return server.Result{}, connErr
+	if verifyErr := ensureVerified(ctx, d, &record); verifyErr != nil {
+		return server.Result{}, verifyErr
 	}
 
 	mode := chain.Broadcast
@@ -271,7 +270,7 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 	}
 
 	result, err := d.Chain.Execute(ctx, chain.TxRequest{
-		Signer: key,
+		Signer: liveSigner{Signer: key, check: func() error { return requireLiveConnection(ctx, d) }},
 		Msgs: func(master crypto.Address) ([]std.Msg, error) {
 			return buildSessionMsgs(in.messages, master)
 		},
@@ -289,6 +288,21 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 	}
 
 	return sessionResult(&record, result, mode, len(in.messages)), nil
+}
+
+// liveSigner asks Adena right before each signature, simulations included,
+// whether this process is still connected.
+type liveSigner struct {
+	chain.Signer
+	check func() error
+}
+
+func (s liveSigner) Sign(msg []byte) ([]byte, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+
+	return s.Signer.Sign(msg)
 }
 
 func sessionResult(record *session.Record, result chain.TxResult, mode chain.Mode, count int) server.Result {
@@ -449,6 +463,11 @@ func scopeError(messages []txMessage) *server.ToolError {
 }
 
 func txError(err error) error {
+	var toolErr *server.ToolError
+	if errors.As(err, &toolErr) {
+		return toolErr
+	}
+
 	var spendErr *chain.SpendError
 	if errors.As(err, &spendErr) {
 		return &server.ToolError{

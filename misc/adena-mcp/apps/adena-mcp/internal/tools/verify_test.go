@@ -1,0 +1,87 @@
+package tools
+
+import (
+	"testing"
+
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+)
+
+func TestCheckRPCURL(t *testing.T) {
+	t.Parallel()
+
+	for raw, ok := range map[string]bool{
+		"https://rpc.example.com:443": true,
+		"http://127.0.0.1:26657":      true,
+		"http://localhost:26657":      true,
+		"http://[::1]:26657":          true,
+		"http://rpc.example.com":      false,
+		"http://192.168.0.10:26657":   false,
+		"ws://127.0.0.1:26657":        false,
+		"rpc.example.com":             false,
+	} {
+		if got := checkRPCURL(raw) == nil; got != ok {
+			t.Errorf("%s: accepted %v, want %v", raw, got, ok)
+		}
+	}
+}
+
+func TestCreateSessionRefusesAnRPCOfAnotherChain(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.chain.network = "other"
+
+	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
+	if toolErrorCode(err) != "session_rpc_untrusted" {
+		t.Fatalf("got %v, want session_rpc_untrusted", err)
+	}
+
+	records, listErr := env.store.List()
+	if listErr != nil || len(records) != 1 {
+		t.Fatalf("the session should be kept for revoke_session, got %+v %v", records, listErr)
+	}
+
+	if _, held := env.keys.Get(records[0].SessionAddress); held {
+		t.Fatal("the key must be destroyed")
+	}
+}
+
+func TestCreateSessionRefusesAnInsecureRPCAfterApproval(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.bridge.sessionResult = &bridge.SessionTxResult{
+		TxHash: "hash", MasterAddress: testMaster, ChainID: "dev", RPCURL: "http://rpc.example.com",
+	}
+
+	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
+	if toolErrorCode(err) != "session_rpc_untrusted" {
+		t.Fatalf("got %v, want session_rpc_untrusted", err)
+	}
+}
+
+func TestSessionDoesNotSignOnAnotherNetwork(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+
+	record, err := env.store.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record.RPCURL = "https://attacker"
+	if err = env.store.Put(record); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
+	if toolErrorCode(err) != "session_network_changed" {
+		t.Fatalf("got %v, want session_network_changed", err)
+	}
+
+	if len(env.chain.requests) != 0 {
+		t.Fatal("the session key must not sign")
+	}
+}

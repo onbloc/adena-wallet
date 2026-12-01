@@ -79,12 +79,12 @@ func (f *fakeBridge) Call(_ context.Context, method string, params, out any) err
 			result = *f.hostInfo
 		}
 	case bridge.MethodGetAccount:
-		result = bridge.Account{Address: testMaster, ChainID: "dev", RPCURL: "http://rpc"}
+		result = bridge.Account{Address: testMaster, ChainID: "dev", RPCURL: "https://rpc"}
 	case bridge.MethodConnect:
-		result = bridge.Account{Address: testMaster, ChainID: "dev", RPCURL: "http://rpc", ConnectionToken: "secret"}
+		result = bridge.Account{Address: testMaster, ChainID: "dev", RPCURL: "https://rpc", ConnectionToken: "secret"}
 	case bridge.MethodCreateSession, bridge.MethodRevokeSession:
 		result = bridge.SessionTxResult{
-			TxHash: "hash", MasterAddress: testMaster, ChainID: "dev", RPCURL: "http://rpc",
+			TxHash: "hash", MasterAddress: testMaster, ChainID: "dev", RPCURL: "https://rpc",
 			Height: json.RawMessage(`"7"`),
 		}
 		if f.sessionResult != nil {
@@ -111,6 +111,7 @@ type fakeChain struct {
 	// makes it missing.
 	alter    func(*chain.Session) *chain.Session
 	queryErr error
+	network  string
 	bridge   *fakeBridge
 	sessions map[string]*chain.Session
 	missing  map[string]bool
@@ -145,6 +146,17 @@ func (f *fakeChain) Execute(_ context.Context, req chain.TxRequest) (chain.TxRes
 	}
 
 	return chain.TxResult{TxHash: "txhash", Height: 7, GasWanted: 300_000, GasUsed: 200_000, GasFee: "300ugnot"}, nil
+}
+
+func (f *fakeChain) NetworkID(context.Context, string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.network != "" {
+		return f.network, nil
+	}
+
+	return "dev", nil
 }
 
 func (f *fakeChain) SessionAccount(_ context.Context, _, _, sessionAddress string) (*chain.Session, error) {
@@ -250,6 +262,7 @@ type testEnv struct {
 	store   *session.Store
 	tools   map[string]*server.Tool
 	updates *fakeUpdates
+	deps    *Deps
 }
 
 type fakeUpdates struct{ notice *update.Notice }
@@ -276,7 +289,7 @@ func newEnv(t *testing.T) *testEnv {
 	env.chain.bridge = env.bridge
 
 	registry := server.NewRegistry()
-	Register(registry, &Deps{
+	env.deps = &Deps{
 		Bridge:  env.bridge,
 		Chain:   env.chain,
 		Host:    env.host,
@@ -287,7 +300,8 @@ func newEnv(t *testing.T) *testEnv {
 		Config:  config.Config{ApprovalTimeout: time.Minute, GasCeiling: 10_000_000},
 
 		VerifyRetryDelay: time.Millisecond,
-	})
+	}
+	Register(registry, env.deps)
 
 	for _, tool := range registry.All() {
 		env.tools[tool.Name] = tool
@@ -328,18 +342,21 @@ func putSession(t *testing.T, env *testEnv, allowPaths ...string) string {
 
 	env.keys.Put(key)
 
-	if err := env.store.Put(session.Record{
+	record := session.Record{
 		SessionAddress: key.Address(),
 		MasterAddress:  testMaster,
 		ChainID:        "dev",
-		RPCURL:         "http://rpc",
+		RPCURL:         "https://rpc",
 		AllowPaths:     allowPaths,
 		ExpiresAt:      testNow.Add(time.Hour).Unix(),
 		CreatedAt:      testNow.Unix(),
 		Status:         session.StatusActive,
-	}); err != nil {
+	}
+	if err := env.store.Put(record); err != nil {
 		t.Fatal(err)
 	}
+
+	env.deps.verified.set(record.SessionAddress, networkOf(&record))
 
 	return key.Address()
 }
@@ -635,6 +652,23 @@ func TestCreateSessionWarnsWhenTheChainIsUnreachable(t *testing.T) {
 
 	if !strings.Contains(res.Text, "Could not confirm the session on chain") {
 		t.Fatalf("missing warning in %q", res.Text)
+	}
+
+	_, err = env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
+	if toolErrorCode(err) != "session_unverified" {
+		t.Fatalf("got %v, want session_unverified", err)
+	}
+
+	if len(env.chain.requests) != 0 {
+		t.Fatal("an unverified session must not sign")
+	}
+
+	env.chain.mu.Lock()
+	env.chain.queryErr = nil
+	env.chain.mu.Unlock()
+
+	if _, err := env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}}); err != nil {
+		t.Fatalf("a session confirmed later should sign: %v", err)
 	}
 }
 
@@ -1140,9 +1174,10 @@ func TestCreateSessionStoresTheNetworkThatAuthorizedIt(t *testing.T) {
 
 	env := newEnv(t)
 	env.bridge.sessionResult = &bridge.SessionTxResult{
-		TxHash: "hash", MasterAddress: testMaster, ChainID: "new-chain", RPCURL: "http://new-rpc",
+		TxHash: "hash", MasterAddress: testMaster, ChainID: "new-chain", RPCURL: "https://new-rpc",
 		Height: json.RawMessage(`"3"`),
 	}
+	env.chain.network = "new-chain"
 
 	if _, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}}); err != nil {
 		t.Fatal(err)
@@ -1153,7 +1188,7 @@ func TestCreateSessionStoresTheNetworkThatAuthorizedIt(t *testing.T) {
 		t.Fatalf("got %+v %v", records, err)
 	}
 
-	if records[0].ChainID != "new-chain" || records[0].RPCURL != "http://new-rpc" {
+	if records[0].ChainID != "new-chain" || records[0].RPCURL != "https://new-rpc" {
 		t.Fatalf("stored %s at %s, want the authorizing network", records[0].ChainID, records[0].RPCURL)
 	}
 }

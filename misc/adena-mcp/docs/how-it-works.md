@@ -185,7 +185,13 @@ sequenceDiagram
 6. adena-mcp reads the session back from the chain and compares its key,
    scope, budget and expiry with the request. On a difference it destroys the
    key (`session_mismatch`, `session_not_found`); otherwise it keeps the key
-   in memory and the public record in `sessions.json`.
+   in memory and the public record in `sessions.json`. The RPC must be https
+   (or a node on this machine) and report the chain ID Adena named
+   (`session_rpc_untrusted`). If the chain cannot be read, the key is kept but
+   signs nothing until a later check succeeds (`session_unverified`); a key
+   signs only on the network it was confirmed on (`session_network_changed`).
+   This check finds a changed request after the fact: the session is already
+   on chain, so revoke it.
 
 ## Signing with a session
 

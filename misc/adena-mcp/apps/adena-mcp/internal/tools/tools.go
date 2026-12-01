@@ -33,6 +33,7 @@ type Bridge interface {
 type Chain interface {
 	Execute(ctx context.Context, req chain.TxRequest) (chain.TxResult, error)
 	SessionAccount(ctx context.Context, rpcURL, master, session string) (*chain.Session, error)
+	NetworkID(ctx context.Context, rpcURL string) (string, error)
 }
 
 // Host installs and inspects the native messaging host.
@@ -61,7 +62,9 @@ type Deps struct {
 	Updates Updates
 	Keys    *sessionkey.Keyring
 	Store   *session.Store
-	Now     func() time.Time
+	// verified holds the network each key was confirmed on, in memory only.
+	verified verifiedKeys
+	Now      func() time.Time
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config
