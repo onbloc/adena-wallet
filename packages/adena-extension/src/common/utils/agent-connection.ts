@@ -16,7 +16,7 @@ export const NATIVE_MESSAGING_PERMISSION: chrome.permissions.Permissions = {
   permissions: ['nativeMessaging'],
 };
 
-export const AGENT_HOST_INSTALL_COMMAND = 'npx -y @adena-wallet/mcp install-host';
+export const AGENT_HOST_INSTALL_COMMAND = 'npx -y @adena-wallet/mcp@latest install-host';
 // The host always allows this id and the Firefox store add-on id.
 const STORE_CHROME_EXTENSION_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
 
@@ -52,7 +52,7 @@ export const agentHostInstallGuideOf = ({
   }
   return {
     kind: 'unlisted',
-    commands: [`npx -y @adena-wallet/mcp extensions add ${extensionId}`, AGENT_HOST_INSTALL_COMMAND],
+    commands: [`npx -y @adena-wallet/mcp@latest extensions add ${extensionId}`, AGENT_HOST_INSTALL_COMMAND],
   };
 };
 
