@@ -177,10 +177,18 @@ func (h hostInstaller) Registration() tools.HostRegistration {
 		return tools.HostRegistration{}
 	}
 
+	firefox := map[string]bool{}
+
+	if browsers, browsersErr := hostinstall.Browsers(runtime.GOOS, home); browsersErr == nil {
+		for _, b := range browsers {
+			firefox[hostinstall.ManifestPath(b)] = b.Firefox
+		}
+	}
+
 	var reg tools.HostRegistration
 
 	for _, path := range hostinstall.Installed(runtime.GOOS, home) {
-		m := tools.HostManifest{Path: path}
+		m := tools.HostManifest{Path: path, Firefox: firefox[path]}
 
 		ids, readErr := hostinstall.ManifestAllowedIDs(path)
 		if readErr != nil {

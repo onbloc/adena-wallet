@@ -53,6 +53,17 @@ func setupStep(d *Deps, state string) string {
 	}
 }
 
+// appliesTo reports whether a saved id belongs in manifest m: Chromium ids
+// in Chromium manifests, add-on ids in Firefox ones.
+func appliesTo(m HostManifest, id string) bool {
+	family, err := hostinstall.FamilyOf(id)
+	if err != nil {
+		return false
+	}
+
+	return (family == hostinstall.FamilyFirefox) == m.Firefox
+}
+
 // registrationText reports which Adena builds each installed manifest
 // allows, so the agent can tell a development build that is not allowed.
 func registrationText(d *Deps, devSetup string) string {
@@ -77,7 +88,7 @@ func registrationText(d *Deps, devSetup string) string {
 		fmt.Fprintf(&b, " %s allows %s;", m.Path, strings.Join(m.AllowedIDs, ", "))
 
 		for _, id := range reg.ConfiguredIDs {
-			if !slices.Contains(m.AllowedIDs, id) {
+			if appliesTo(m, id) && !slices.Contains(m.AllowedIDs, id) {
 				stale = true
 			}
 		}

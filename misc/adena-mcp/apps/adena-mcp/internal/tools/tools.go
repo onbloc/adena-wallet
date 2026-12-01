@@ -64,6 +64,8 @@ type HostManifest struct {
 	// Error is set, and AllowedIDs unknown, when the manifest is unreadable.
 	Error      string   `json:"error,omitempty"`
 	AllowedIDs []string `json:"allowed_extension_ids"`
+	// Firefox manifests list add-on ids; the others list Chromium ids.
+	Firefox bool `json:"firefox,omitempty"`
 }
 
 // Updates reports a newer published adena-mcp, or nil.

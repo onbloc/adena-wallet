@@ -1329,3 +1329,50 @@ func TestStatusReportsTheRegistrationWhenAdenaIsUnreachable(t *testing.T) {
 		t.Fatalf("host_manifests: %v", res.StructuredContent["host_manifests"])
 	}
 }
+
+func TestStatusComparesEachManifestWithItsOwnBrowserFamily(t *testing.T) {
+	t.Parallel()
+
+	const (
+		storeChrome  = "oefglhbffgfkcpboeackfgdagmlnihnh"
+		storeFirefox = "adena-wallet@onbloc.xyz"
+		devChrome    = "abcdefghijklmnopabcdefghijklmnop"
+	)
+
+	cases := []struct {
+		name      string
+		manifests []HostManifest
+		stale     bool
+	}{
+		{
+			name: "complete Chromium and Firefox manifests",
+			manifests: []HostManifest{
+				{Path: "/chrome", AllowedIDs: []string{storeChrome, devChrome}},
+				{Path: "/firefox", AllowedIDs: []string{storeFirefox}, Firefox: true},
+			},
+		},
+		{
+			name:      "a Chromium manifest without a saved Chromium id",
+			manifests: []HostManifest{{Path: "/chrome", AllowedIDs: []string{storeChrome}}},
+			stale:     true,
+		},
+	}
+
+	for _, c := range cases {
+		env := newEnv(t)
+		env.host.registration = HostRegistration{
+			Manifests:     c.manifests,
+			ConfiguredIDs: []string{storeChrome, devChrome, storeFirefox},
+		}
+		env.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeHostUnavailable, Message: "down"}
+
+		res, err := env.call(t, "get_status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := strings.Contains(res.Text, "does not yet allow every saved id"); got != c.stale {
+			t.Errorf("%s: stale warning %v, want %v", c.name, got, c.stale)
+		}
+	}
+}
