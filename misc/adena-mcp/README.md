@@ -400,11 +400,15 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
   points the channel's dist-tag at the newest published build of that channel,
   never lower than where it is. It holds the tag `adena-wallet/mcp-promote-lock`
-  while it reads, compares and writes; a run that finds the lock taken waits,
-  and a lock older than 15 minutes is taken as left by a run that died. A
-  failed registry read stops the run before anything is written. A run that
-  finishes after a newer one therefore leaves `qa`, `rc` or `latest` on the
-  newer build.
+  while it reads, compares and writes. A run that finds the lock taken waits;
+  it takes the lock over only when the GitHub API reports the holder's run
+  attempt completed, since a lock's age does not prove its writer stopped.
+  Every lock deletion is a compare-and-delete on the observed tag object
+  (`--force-with-lease`). A failed registry read stops the run before anything
+  is written. A run that finishes after a newer one therefore leaves `qa`,
+  `rc` or `latest` on the newer build. If a run waits 15 minutes for a lock
+  whose run cannot be found, it fails; delete the tag by hand once that run is
+  known to have stopped.
 - `release` takes the rc to release by name, so re-running it releases the
   same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag.

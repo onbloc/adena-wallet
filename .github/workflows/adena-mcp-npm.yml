@@ -210,6 +210,7 @@ jobs:
     environment: npm-release
     permissions:
       contents: read
+      actions: read # whether a promotion lock's run has finished
       id-token: write # npm provenance
     env:
       VERSION: ${{ needs.plan.outputs.version }}
@@ -264,10 +265,12 @@ jobs:
       # The tag goes to the newest published build of the channel, and never
       # lower than where it is. promote.sh holds a lock in the repository while
       # it reads, compares and writes, so runs never interleave there; a run
-      # that finds the lock taken waits for it.
+      # that finds the lock taken waits, and takes it over only once the
+      # holder's run attempt has completed.
       - name: Point the dist-tag at the newest build
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: bash misc/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       - name: Tag the commit

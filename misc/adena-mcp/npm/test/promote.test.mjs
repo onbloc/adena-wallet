@@ -40,6 +40,25 @@ if (cmd === 'view') {
 }
 `;
 
+// A fake gh for the holder's run status: GH_RUN_STATUS (default in_progress).
+// With GH_SWAP_REPO, the first call replaces the remote lock with a new object
+// before answering completed, as a successor taking the lock would.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require('node:fs');
+const { execFileSync } = require('node:child_process');
+const repo = process.env.GH_SWAP_REPO;
+if (repo && !fs.existsSync(repo + '/.swapped')) {
+  fs.writeFileSync(repo + '/.swapped', '');
+  const git = (...a) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+  git('push', '--quiet', 'origin', ':refs/tags/adena-wallet/mcp-promote-lock');
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-f', '-a', 'swap-lock', '-m', 'run 444.1 pid 1 nonce 1 1');
+  git('push', '--quiet', 'origin', 'refs/tags/swap-lock:refs/tags/adena-wallet/mcp-promote-lock');
+  console.log('completed');
+  process.exit(0);
+}
+console.log(process.env.GH_RUN_STATUS || 'in_progress');
+`;
+
 function setup(t, packages) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adena-promote-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -55,6 +74,7 @@ function setup(t, packages) {
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, 'npm'), FAKE_NPM, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'gh'), FAKE_GH, { mode: 0o755 });
   const statePath = path.join(dir, 'registry.json');
   fs.writeFileSync(statePath, JSON.stringify({ packages }));
 
@@ -66,6 +86,9 @@ function setup(t, packages) {
 
   const env = {
     ...process.env,
+    GITHUB_RUN_ID: '',
+    GITHUB_RUN_ATTEMPT: '',
+    GITHUB_REPOSITORY: 'onbloc/adena-wallet',
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
     NPM_STATE: statePath,
     PROMOTE_INTERVAL: '0.1',
@@ -152,15 +175,60 @@ test('an older run waits for the lock, then leaves the newer tag alone', posix, 
   for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.3.0');
 });
 
-test('takes over a lock left by a run that died', posix, (t) => {
-  const ctx = setup(t, registryWith(['0.2.0'], { latest: '0.1.0' }));
-  const old = Math.floor(Date.now() / 1000) - 3600;
-  ctx.git(ctx.work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', 'adena-wallet/mcp-promote-lock', '-m', `run 1 ${old}`);
-  ctx.git(ctx.work, 'push', '--quiet', 'origin', LOCK);
-  ctx.git(ctx.work, 'tag', '-d', 'adena-wallet/mcp-promote-lock');
+// Pushes a lock with subject to origin, as another run would, and returns its object.
+function plantLock(ctx, subject) {
+  ctx.git(ctx.work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-f', '-a', 'planted', '-m', subject);
+  ctx.git(ctx.work, 'push', '--quiet', 'origin', `refs/tags/planted:${LOCK}`);
+  return ctx.git(ctx.work, 'ls-remote', 'origin', LOCK).split('\t')[0];
+}
 
-  const result = run(ctx, 'latest', '0.2.0');
+const lockOf = (ctx) => ctx.git(ctx.work, 'ls-remote', 'origin', LOCK).split('\t')[0];
+const longAgo = () => Math.floor(Date.now() / 1000) - 24 * 3600;
+
+test('takes over a lock once its run has completed', posix, (t) => {
+  const ctx = setup(t, registryWith(['0.2.0'], { latest: '0.1.0' }));
+  plantLock(ctx, `run 111.1 pid 1 nonce 1 ${longAgo()}`);
+
+  const result = run(ctx, 'latest', '0.2.0', { GH_RUN_STATUS: 'completed' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /removing a lock left by a run that died/);
+  assert.match(result.stdout, /taking over a lock its run no longer holds: run 111.1/);
   for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.2.0');
+  assert.equal(lockOf(ctx), '', 'the lock is released');
+});
+
+test('never takes over the lock of a run still in progress, however old', posix, (t) => {
+  // The previous writer may be paused mid-write; its age proves nothing.
+  const ctx = setup(t, registryWith(['0.2.0'], { latest: '0.1.0' }));
+  const planted = plantLock(ctx, `run 222.1 pid 1 nonce 1 ${longAgo()}`);
+
+  const result = run(ctx, 'latest', '0.2.0', { GH_RUN_STATUS: 'in_progress', PROMOTE_ATTEMPTS: '3' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /could not take the promotion lock/);
+  assert.equal(lockOf(ctx), planted, 'the holder keeps its lock');
+  for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.1.0');
+});
+
+test('never takes over a lock it cannot tie to a run', posix, (t) => {
+  const ctx = setup(t, registryWith(['0.2.0'], { latest: '0.1.0' }));
+  const planted = plantLock(ctx, `run local.1 pid 1 nonce 1 ${longAgo()}`);
+
+  const result = run(ctx, 'latest', '0.2.0', { GH_RUN_STATUS: 'completed', PROMOTE_ATTEMPTS: '3' });
+  assert.notEqual(result.status, 0);
+  assert.equal(lockOf(ctx), planted);
+  for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.1.0');
+});
+
+test('does not delete a lock that was replaced while its holder was checked', posix, (t) => {
+  // The first lock's run is reported completed, but a successor's lock has
+  // replaced it by then; the compare-and-delete must leave the successor's.
+  const ctx = setup(t, registryWith(['0.2.0'], { latest: '0.1.0' }));
+  const first = plantLock(ctx, `run 333.1 pid 1 nonce 1 ${longAgo()}`);
+
+  const result = run(ctx, 'latest', '0.2.0', { GH_SWAP_REPO: ctx.work, PROMOTE_ATTEMPTS: '3' });
+  assert.notEqual(result.status, 0);
+  const successor = lockOf(ctx);
+  assert.notEqual(successor, '');
+  assert.notEqual(successor, first, 'the successor lock is in place');
+  assert.match(ctx.git(ctx.work, 'cat-file', '-p', successor), /run 444\.1/);
+  for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.1.0');
 });

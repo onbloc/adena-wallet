@@ -5,14 +5,18 @@
 #   promote.sh <dist-tag> <version> <package dir>...
 #
 # Runs hold a lock while they read, compare and write the tag: the tag
-# adena-wallet/mcp-promote-lock in origin, created with a fresh annotated tag
-# object, which git refuses to push over an existing one. A run that finds the
-# lock taken waits for it instead of being dropped. A registry read that fails
-# stops the run before anything is written.
+# adena-wallet/mcp-promote-lock in origin, pushed as a fresh annotated tag
+# object, which git refuses to push over an existing one. The lock names the
+# workflow run and attempt that holds it. A run that finds it taken waits; it
+# takes the lock over only once the GitHub API reports that run attempt
+# completed, so a writer that is merely slow keeps its lock. Every lock
+# deletion is a compare-and-delete on the observed tag object
+# (--force-with-lease), so a waiter never deletes a newer lock. A registry read
+# that fails stops the run before anything is written.
 #
-# Needs push access to origin (the checkout's credentials) and NODE_AUTH_TOKEN.
-# PROMOTE_ATTEMPTS and PROMOTE_INTERVAL (seconds) tune the wait; a lock older
-# than PROMOTE_STALE seconds is taken as left behind by a run that died.
+# Needs push access to origin (the checkout's credentials), NODE_AUTH_TOKEN,
+# and gh with GH_TOKEN and GITHUB_REPOSITORY to look up a holder's run.
+# PROMOTE_ATTEMPTS and PROMOTE_INTERVAL (seconds) tune the wait.
 set -euo pipefail
 
 if [ $# -lt 3 ]; then
@@ -28,7 +32,6 @@ release="$(cd "$(dirname "$0")" && pwd)/release.mjs"
 lock=adena-wallet/mcp-promote-lock
 attempts=${PROMOTE_ATTEMPTS:-90}
 interval=${PROMOTE_INTERVAL:-10}
-stale=${PROMOTE_STALE:-900}
 held=""
 
 git_bot() {
@@ -36,14 +39,33 @@ git_bot() {
     -c user.email="341917426+onbloc-release[bot]@users.noreply.github.com" "$@"
 }
 
+remote_lock() {
+  git ls-remote origin "refs/tags/$lock" | cut -f1
+}
+
+# Deletes the lock only if origin still has exactly the given tag object.
+delete_lock() {
+  git push --quiet --force-with-lease="refs/tags/$lock:$1" origin ":refs/tags/$lock" 2> /dev/null
+}
+
 unlock() {
   [ -n "$held" ] || return 0
-  # Only our own lock object is removed.
-  if [ "$(git ls-remote origin "refs/tags/$lock" | cut -f1)" = "$held" ]; then
-    git push --quiet origin ":refs/tags/$lock" || true
-  fi
+  delete_lock "$held" || true
 }
 trap unlock EXIT
+
+# True only if the run attempt that wrote the lock subject has completed.
+holder_stopped() {
+  local subject=$1 run attempt status
+  if [[ ! "$subject" =~ ^run\ ([0-9]+)\.([0-9]+)\  ]]; then
+    return 1
+  fi
+  run=${BASH_REMATCH[1]}
+  attempt=${BASH_REMATCH[2]}
+  [ -n "${GITHUB_REPOSITORY:-}" ] || return 1
+  status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt" --jq .status 2> /dev/null) || return 1
+  [ "$status" = "completed" ]
+}
 
 lock_tag() {
   for _ in $(seq 1 "$attempts"); do
@@ -51,18 +73,18 @@ lock_tag() {
     owner="run ${GITHUB_RUN_ID:-local}.${GITHUB_RUN_ATTEMPT:-1} pid $$ nonce $RANDOM$RANDOM"
     git_bot tag -f -a "$lock" -m "$owner $(date +%s)" HEAD > /dev/null
     object=$(git rev-parse "refs/tags/$lock")
-    if git push --quiet origin "refs/tags/$lock" 2> /dev/null \
-      && [ "$(git ls-remote origin "refs/tags/$lock" | cut -f1)" = "$object" ]; then
+    if git push --quiet origin "refs/tags/$lock" 2> /dev/null && [ "$(remote_lock)" = "$object" ]; then
       held=$object
       return 0
     fi
 
-    if git fetch --quiet --force origin "refs/tags/$lock:refs/tags/$lock" 2> /dev/null; then
+    observed=$(remote_lock)
+    if [ -n "$observed" ] && git fetch --quiet --force origin "refs/tags/$lock:refs/tags/$lock" 2> /dev/null \
+      && [ "$(git rev-parse "refs/tags/$lock")" = "$observed" ]; then
       subject=$(git tag -l --format='%(contents:subject)' "$lock")
-      since=${subject##* }
-      if [[ "$since" =~ ^[0-9]+$ ]] && [ $(($(date +%s) - since)) -gt "$stale" ]; then
-        echo "removing a lock left by a run that died: $subject"
-        git push --quiet origin ":refs/tags/$lock" || true
+      if holder_stopped "$subject"; then
+        echo "taking over a lock its run no longer holds: $subject"
+        delete_lock "$observed" || true
         continue
       fi
       echo "waiting for the promotion lock: $subject"
@@ -70,7 +92,7 @@ lock_tag() {
     sleep "$interval"
   done
 
-  echo "could not take the promotion lock $lock" >&2
+  echo "could not take the promotion lock $lock; if its run has stopped, delete the tag" >&2
   return 1
 }
 
