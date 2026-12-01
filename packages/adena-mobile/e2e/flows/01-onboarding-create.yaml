@@ -5,8 +5,14 @@ tags: [onboarding, smoke]
 - runFlow: ../subflows/fresh-launch.yaml
 - tapOn:
     id: welcome-create
+- extendedWaitUntil:
+    visible:
+      id: backup-method-manual
+    timeout: 10000
+- waitForAnimationToEnd
 - tapOn:
     id: backup-method-manual
+    retryTapIfNoChange: true
 - assertVisible: Some important things to know
 - tapOn:
     id: backup-notice-continue
@@ -65,8 +71,12 @@ tags: [onboarding, smoke]
 - tapOn:
     id: password-submit
 - assertVisible: Passwords do not match\.?
+# Re-enter both fields: re-editing a secure field on iOS can drop characters.
 - tapOn:
-    id: password-confirm
+    id: password-input
+- eraseText: 40
+- inputText: ${PASSWORD}
+- pressKey: Enter
 - eraseText: 40
 - inputText: ${PASSWORD}
 # Submit from the keyboard; with it open the footer can cover the button.
