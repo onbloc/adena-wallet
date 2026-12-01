@@ -18,7 +18,7 @@ export const Empty: Story = {};
 
 export const Username: Story = { args: { value: 'moul' } };
 
-export const Address: Story = { args: { value: 'g1manfred47kzduec920z88wfr64ylksmdcedlf5' } };
+export const Address: Story = { args: { value: 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', valid: true } };
 
 export const Checking: Story = { args: { value: 'moul', submitting: true } };
 

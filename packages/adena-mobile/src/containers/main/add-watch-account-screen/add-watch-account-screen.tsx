@@ -8,8 +8,10 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { WATCH_ADDRESS_PREFIX } from '../../../services/account.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
+import { normalizeAddress } from '../../../utils/address';
 
 // "Enter a wallet address": an address or a username resolved on the current network becomes a view-only account.
 export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddWatchAccount'>): ReactElement => {
@@ -68,6 +70,7 @@ export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<Mai
       onChangeValue={handleChangeValue}
       onPaste={handlePaste}
       error={error}
+      valid={normalizeAddress(value.trim(), WATCH_ADDRESS_PREFIX) !== null}
       submitting={submitting}
       onSubmit={handleSubmit}
       onBack={navigation.goBack}
