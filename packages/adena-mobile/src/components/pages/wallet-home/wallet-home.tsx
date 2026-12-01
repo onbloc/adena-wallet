@@ -4,7 +4,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarColor } from '../../../domain/account';
 import { useRefreshControlColors } from '../../../theme';
-import { Avatar, Badge, Button, IconButton, Text, TextColor } from '../../atoms';
+import { useThemeColors } from '../../../theme';
+import { Badge, Button, Icon, IconButton, Text, TextColor } from '../../atoms';
 import {
   AddressRow,
   AssetRow,
@@ -17,6 +18,7 @@ import {
   Tabs,
   TokenImage,
   useFloatingNavigationClearance,
+  WalletAvatar,
 } from '../../molecules';
 import { AssetItemView, NftCardView } from '../../view-models';
 import { useStyles } from './wallet-home.styles';
@@ -68,6 +70,8 @@ export interface WalletHomePageProps {
   onBackUpPhrase?: () => void;
   // Hidden when the account holds no NFTs; collections the user hid still count.
   onManageNfts?: () => void;
+  // A watch-only account: no actions or backup reminder, and a "view-only" note below the list.
+  viewOnly?: boolean;
 }
 
 const NftGrid = ({ collections, imageRetryKey, onOpen }: { collections: NftCardView[]; imageRetryKey?: number; onOpen: (key: string) => void }): ReactElement => {
@@ -97,6 +101,18 @@ const NftGrid = ({ collections, imageRetryKey, onOpen }: { collections: NftCardV
 
 const DEFAULT_PLACEHOLDER_ROWS = 3;
 
+const ViewOnlyFooter = (): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.viewOnlyFooter} testID='home-view-only'>
+      <Icon name='eye' size={20} color={colors.icon.primary} />
+      <Text variant='row'>This is a view-only wallet</Text>
+    </View>
+  );
+};
+
 const AssetListSkeleton = ({ count }: { count: number }): ReactElement => {
   const styles = useStyles();
 
@@ -116,7 +132,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.topBar}>
         <Pressable accessibilityRole='button' accessibilityLabel='Switch account' onPress={props.onOpenAccounts} style={styles.identity}>
-          <Avatar name={props.accountName} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} />
+          <WalletAvatar name={props.accountName} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} viewOnly={props.viewOnly} />
           <Text variant='row' numberOfLines={1} style={styles.identityName}>{props.accountName}</Text>
         </Pressable>
         <IconButton icon='scan' variant='surface' accessibilityLabel='Scan QR code' onPress={props.onScan} />
@@ -140,12 +156,14 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         />
         <AddressRow address={props.address} onCopy={props.onCopyAddress} />
         {props.error && <InlineAlert tone='error' title='Unable to load balances' description={props.error} />}
-        <View style={styles.actions}>
-          <Button label='Buy' tone='secondary' size='compact' style={styles.action} disabled={!props.onBuy} onPress={props.onBuy} testID='home-buy' />
-          <Button label='Send' tone='secondary' size='compact' style={styles.action} onPress={props.onSend} testID='home-send' />
-          <Button label='Receive' tone='secondary' size='compact' style={styles.action} onPress={props.onReceive} testID='home-receive' />
-        </View>
-        {props.onBackUpPhrase && (
+        {!props.viewOnly && (
+          <View style={styles.actions}>
+            <Button label='Buy' tone='secondary' size='compact' style={styles.action} disabled={!props.onBuy} onPress={props.onBuy} testID='home-buy' />
+            <Button label='Send' tone='secondary' size='compact' style={styles.action} onPress={props.onSend} testID='home-send' />
+            <Button label='Receive' tone='secondary' size='compact' style={styles.action} onPress={props.onReceive} testID='home-receive' />
+          </View>
+        )}
+        {props.onBackUpPhrase && !props.viewOnly && (
           <OptionCard
             icon='key'
             title='Back up your recovery phrase'
@@ -201,6 +219,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         {props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
           <Button label='Manage NFTs' tone='tertiary' size='compact' onPress={props.onManageNfts} />
         )}
+        {props.viewOnly && <ViewOnlyFooter />}
       </ScrollView>
     </SafeAreaView>
   );

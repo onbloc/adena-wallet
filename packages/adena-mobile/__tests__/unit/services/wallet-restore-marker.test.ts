@@ -33,7 +33,7 @@ describe('WalletService.restoreWallet restore marker', () => {
     await restoring;
     expect(JSON.parse(marked!)).toEqual({ backupId: 'b'.repeat(32) });
     expect(keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
-    expect(container.accountService.getAccounts()).toHaveLength(2);
+    expect(container.accountService.getKeyAccounts()).toHaveLength(2);
   });
 
   it('rolls back a restore interrupted before its accounts were written on the next launch', async () => {
@@ -159,6 +159,6 @@ describe('WalletService.restoreWallet restore marker', () => {
     expect(main.keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
 
     await sheet.container.walletService.unlock(TEST_PASSWORD);
-    expect(sheet.container.accountService.getAccounts().map(account => account.keyringId)).toEqual(['hd', 'pk']);
+    expect(sheet.container.accountService.getKeyAccounts().map(account => account.keyringId)).toEqual(['hd', 'pk']);
   });
 });

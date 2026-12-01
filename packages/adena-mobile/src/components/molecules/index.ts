@@ -1,5 +1,5 @@
-export * from './activity-list';
 export * from './action-grid';
+export * from './activity-list';
 export * from './activity-row';
 export * from './address-row';
 export * from './asset-row';
@@ -33,8 +33,10 @@ export * from './screen';
 export * from './search-field';
 export * from './section-label';
 export * from './select-field';
+export * from './sheet-menu-row';
 export * from './tabs';
 export * from './text-field';
 export * from './toast';
 export * from './token-image';
 export * from './top-bar';
+export * from './wallet-avatar';

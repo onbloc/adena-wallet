@@ -133,7 +133,7 @@ describe('WalletService', () => {
     keyValueStore.clearAll();
 
     await container.walletService.unlock(TEST_PASSWORD);
-    const [restored] = container.accountService.getAccounts();
+    const [restored] = container.accountService.getKeyAccounts();
 
     expect(restored).toMatchObject({ keyringId: original.keyringId, hdIndex: 0, publicKey: original.publicKey });
   });
@@ -147,13 +147,13 @@ describe('WalletService', () => {
     await container.appResetService.resetAll();
     expect(keyValueStore.getAllKeys()).toEqual(['schema.version']);
     expect(await container.walletService.getStatus()).toBe('empty');
-    expect(container.accountService.getAccounts()).toHaveLength(0);
+    expect(container.accountService.getKeyAccounts()).toHaveLength(0);
     expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
     expect(await secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD)).toBe(false);
     expect(container.keyringSession.isUnlocked()).toBe(false);
     // Fresh schema is stamped so the next onboarding starts from a clean, current layout.
     expect(container.addressBookService.getEntries()).toHaveLength(0);
     await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: 'another password' });
-    expect(container.accountService.getAccounts()).toHaveLength(1);
+    expect(container.accountService.getKeyAccounts()).toHaveLength(1);
   });
 });

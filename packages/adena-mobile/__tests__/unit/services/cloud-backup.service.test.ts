@@ -299,7 +299,7 @@ describe('CloudBackupService', () => {
     await container.walletService.importPrivateKey(PRIVATE_KEY, 'Imported');
     await container.walletService.removeAccount(second.id, TEST_PASSWORD);
     await create(source.backup);
-    const original = container.accountService.getAccounts();
+    const original = container.accountService.getKeyAccounts();
 
     // A new device: empty wallet, same cloud.
     const target = createTestContainer({ cloudBackup: {} });
@@ -309,7 +309,7 @@ describe('CloudBackupService', () => {
     const [found] = await target.container.cloudBackupService.findBackups();
     const content = await target.container.cloudBackupService.openBackup(found.fileName, BACKUP_PASSWORD);
     const selected = await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
-    const restored = target.container.accountService.getAccounts();
+    const restored = target.container.accountService.getKeyAccounts();
 
     // Importing selected the new account on the source device, and the restore keeps that selection.
     expect(selected.name).toBe('Imported');
@@ -580,7 +580,7 @@ describe('CloudBackupService', () => {
 
     // Colors come back exactly: the default first account, the random one picked at import and the edited one.
     expect(imported.avatarColor).toBeDefined();
-    expect(target.container.accountService.getAccounts().map(({ name, avatarColor }) => ({ name, avatarColor })))
+    expect(target.container.accountService.getKeyAccounts().map(({ name, avatarColor }) => ({ name, avatarColor })))
       .toEqual([{ name: 'Account 1', avatarColor: undefined }, { name: 'Imported', avatarColor: imported.avatarColor }, { name: 'Second', avatarColor: 'violet' }]);
     expect(selected.name).toBe('Imported');
     expect(target.container.accountService.getCurrentAccount()?.name).toBe('Imported');
@@ -609,13 +609,13 @@ describe('CloudBackupService', () => {
 
     expect(await codeOf(() => target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD))).toBe(AppErrorCode.STORAGE_ERROR);
     expect(await target.container.walletService.getStatus()).toBe('empty');
-    expect(target.container.accountService.getAccounts()).toEqual([]);
+    expect(target.container.accountService.getKeyAccounts()).toEqual([]);
     expect(target.container.cloudBackupService.getLocalStatus()).toEqual({ kind: 'none' });
 
     // Nothing is left in the way of a second attempt.
     jest.restoreAllMocks();
     await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
-    expect(target.container.accountService.getAccounts()).toHaveLength(2);
+    expect(target.container.accountService.getKeyAccounts()).toHaveLength(2);
   });
 
   it('rolls an interrupted restore back on the next launch so it can be restored again', async () => {
@@ -644,11 +644,11 @@ describe('CloudBackupService', () => {
 
     expect(await relaunched.container.walletService.getStatus()).toBe('empty');
     expect(await relaunched.secureStore.hasItem(SecureKey.VAULT)).toBe(false);
-    expect(relaunched.container.accountService.getAccounts()).toEqual([]);
+    expect(relaunched.container.accountService.getKeyAccounts()).toEqual([]);
     expect(relaunched.keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
 
     await relaunched.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
-    expect(relaunched.container.accountService.getAccounts().map(account => account.name)).toEqual(['Account 1', 'Second', 'Third']);
+    expect(relaunched.container.accountService.getKeyAccounts().map(account => account.name)).toEqual(['Account 1', 'Second', 'Third']);
     expect(relaunched.container.cloudBackupService.getLocalStatus()).toMatchObject({ kind: 'backedUp', fileName, outdated: false });
     expect(relaunched.keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
   });
@@ -671,7 +671,7 @@ describe('CloudBackupService', () => {
 
   it('backs up and restores a keyring whose key already has an account elsewhere, without inventing one', async () => {
     const source = await sharedKeyWallet();
-    const original = source.container.accountService.getAccounts();
+    const original = source.container.accountService.getKeyAccounts();
     const created = await create(source.backup);
     const fileName = created.kind === 'backedUp' ? created.fileName : '';
     const target = createTestContainer({ cloudBackup: { files: source.cloudBackupStore.files } });
@@ -681,7 +681,7 @@ describe('CloudBackupService', () => {
     expect(content.keyrings.find(keyring => keyring.id === source.pkKeyringId)?.accounts).toEqual([]);
 
     await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
-    const restored = target.container.accountService.getAccounts();
+    const restored = target.container.accountService.getKeyAccounts();
 
     expect(restored.map(({ keyringId, name, hdIndex, publicKey }) => ({ keyringId, name, hdIndex, publicKey })))
       .toEqual(original.map(({ keyringId, name, hdIndex, publicKey }) => ({ keyringId, name, hdIndex, publicKey })));
@@ -709,7 +709,7 @@ describe('CloudBackupService', () => {
     };
 
     await target.container.cloudBackupService.restoreWallet(legacy, NEW_WALLET_PASSWORD);
-    expect(target.container.accountService.getAccounts().map(item => item.keyringId)).toEqual([source.hdKeyringId]);
+    expect(target.container.accountService.getKeyAccounts().map(item => item.keyringId)).toEqual([source.hdKeyringId]);
     expect(await target.container.walletService.getStatus()).toBe('unlocked');
     expect(target.keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
   });

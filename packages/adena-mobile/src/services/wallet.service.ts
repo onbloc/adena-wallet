@@ -7,7 +7,7 @@ import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError } fr
 import { deriveKeyPair, isHdIndex, keyPairFromPrivateKey, wipeKeyPair } from '../crypto/key-pair';
 import { isValidPrivateKeyHex, KeyringRecord, KeyringType } from '../crypto/keyring';
 import { generateMnemonic, isValidMnemonic, mnemonicToSeed, normalizeMnemonic } from '../crypto/mnemonic';
-import { Account, AvatarColor } from '../domain/account';
+import { AvatarColor, isWatchAccount, KeyAccount } from '../domain/account';
 import { VaultContent } from '../migration/vault-migrations';
 import { BiometricCredentialRepository } from '../repositories/biometric-credential.repository';
 import { PreferenceRepository } from '../repositories/preference.repository';
@@ -127,7 +127,7 @@ export class WalletService {
     }
   }
 
-  async createWallet({ mnemonic, password, accountName, hdIndexes, requireBackup = false }: CreateWalletInput): Promise<Account> {
+  async createWallet({ mnemonic, password, accountName, hdIndexes, requireBackup = false }: CreateWalletInput): Promise<KeyAccount> {
     if (!isValidMnemonic(mnemonic)) {
       throw new AppError(AppErrorCode.INVALID_MNEMONIC, 'Invalid recovery phrase');
     }
@@ -210,7 +210,7 @@ export class WalletService {
 
   // Rebuilds a wallet from a decrypted backup: one new vault holding every keyring, then each account at its index.
   // All or nothing: if any account cannot be rebuilt, the new vault is removed again.
-  restoreWallet({ keyrings, accounts, selected, password, backupId, onRestored }: RestoreWalletInput): Promise<Account> {
+  restoreWallet({ keyrings, accounts, selected, password, backupId, onRestored }: RestoreWalletInput): Promise<KeyAccount> {
     this.validateRestoreInput(keyrings, accounts);
     this.validatePassword(password);
     const epoch = this.keyringSession.epoch;
@@ -248,7 +248,7 @@ export class WalletService {
         this.accountService.clear();
         this.keyringSession.open(content.keyrings);
         const types = new Map(keyrings.map(keyring => [keyring.id, keyring.type]));
-        const restored: Account[] = [];
+        const restored: KeyAccount[] = [];
 
         for (const account of accounts) {
           // A backed-up account without a color keeps the default instead of getting a random one.
@@ -258,14 +258,15 @@ export class WalletService {
         await this.restoreMissingAccounts(content.keyrings);
         const current = restored.find(account => account.keyringId === selected?.keyringId && account.hdIndex === selected.hdIndex)
           ?? restored[0]
-          ?? this.accountService.getAccounts()[0];
-        const selectedAccount = this.accountService.selectAccount(current.id);
+          ?? this.accountService.getKeyAccounts()[0];
+
+        this.accountService.selectAccount(current.id);
 
         onRestored?.();
         this.restoreMarker?.clear();
         // Like createWallet, enabling biometrics right after the restore can skip another scrypt run.
         this.createdWith = { digest: digestPassword(password), epoch: this.keyringSession.epoch, vaultRevision: this.vaultService.revision };
-        return selectedAccount;
+        return current;
       }
       catch (error) {
         // The restore error is what the user needs to see; a failed cleanup keeps the marker for the next launch.
@@ -477,11 +478,11 @@ export class WalletService {
 
   // Adding a key reveals nothing, so the unlocked session writes the vault with its cached key and
   // no password is asked. Secret-revealing or destructive actions still take the password.
-  addMnemonicKeyring(mnemonic: string, accountName?: string): Promise<Account> {
+  addMnemonicKeyring(mnemonic: string, accountName?: string): Promise<KeyAccount> {
     return this.runCurrent(() => this.addMnemonic(mnemonic, accountName));
   }
 
-  importPrivateKey(privateKeyHex: string, accountName?: string): Promise<Account> {
+  importPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
     return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName));
   }
 
@@ -496,7 +497,7 @@ export class WalletService {
   }
 
   // Early check for a clear message; the vault re-checks against every stored keyring.
-  private async addMnemonic(mnemonic: string, accountName?: string): Promise<Account> {
+  private async addMnemonic(mnemonic: string, accountName?: string): Promise<KeyAccount> {
     if (!isValidMnemonic(mnemonic)) {
       throw new AppError(AppErrorCode.INVALID_MNEMONIC, 'Invalid recovery phrase');
     }
@@ -519,7 +520,7 @@ export class WalletService {
     );
   }
 
-  private async addPrivateKey(privateKeyHex: string, accountName?: string): Promise<Account> {
+  private async addPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
     const normalized = privateKeyHex.trim().replace(/^0x/, '').toLowerCase();
 
     if (!isValidPrivateKeyHex(normalized)) {
@@ -546,6 +547,10 @@ export class WalletService {
     return this.runCurrent(async () => {
       const { removed, keyringEmpty } = this.accountService.planRemoval(accountId);
 
+      if (isWatchAccount(removed)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'Remove view-only accounts with removeWatchAccount');
+      }
+
       if (keyringEmpty) {
         await this.vaultService.removeKeyring(removed.keyringId, password);
         this.keyringSession.remove(removed.keyringId);
@@ -559,9 +564,23 @@ export class WalletService {
     });
   }
 
+  // A view-only account holds no key, so removing it needs no password and leaves the vault alone.
+  removeWatchAccount(accountId: string): Promise<void> {
+    return this.runCurrent(async () => {
+      const { removed } = this.accountService.planRemoval(accountId);
+
+      if (!isWatchAccount(removed)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'Only view-only accounts can be removed without a password');
+      }
+
+      this.accountService.removeAccount(accountId);
+      this.accountScopedData.forEach(store => store.removeAccount(accountId));
+    });
+  }
+
   // Keychain items survive an iOS reinstall while general storage does not; rebuild index 0 per keyring.
   private async restoreMissingAccounts(keyrings: KeyringRecord[]): Promise<void> {
-    const accounts = this.accountService.getAccounts();
+    const accounts = this.accountService.getKeyAccounts();
 
     for (const keyring of keyrings) {
       if (!accounts.some(account => account.keyringId === keyring.id)) {
@@ -581,7 +600,7 @@ export class WalletService {
     }
   }
 
-  private async addKeyring(record: KeyringRecord, accountName?: string): Promise<Account> {
+  private async addKeyring(record: KeyringRecord, accountName?: string): Promise<KeyAccount> {
     if (!this.keyringSession.isUnlocked()) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
     }

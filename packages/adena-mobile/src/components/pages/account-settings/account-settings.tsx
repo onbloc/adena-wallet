@@ -19,11 +19,12 @@ export interface AccountSettingsPageProps {
   hasRecoveryPhrase: boolean;
   canRemove: boolean;
   onCopyAddress: () => void;
-  onOpenConnectedApps: () => void;
-  onOpenRecoveryPhrase: () => void;
+  // Rows without a handler are hidden (e.g. for a view-only account).
+  onOpenConnectedApps?: () => void;
+  onOpenRecoveryPhrase?: () => void;
   onRequestRemove: () => void;
-  // Removing an account is password-gated.
-  removeSheet: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
+  // Removing a signing account is password-gated; a view-only one is confirmed by the caller instead.
+  removeSheet?: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
   onBack: () => void;
 }
 
@@ -46,25 +47,29 @@ export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactEleme
           onCopyAddress={props.onCopyAddress}
           onBack={props.onBack}
         />
-        <View style={styles.content}>
-          <SectionLabel label='Account preferences' />
-          <View style={styles.rows}>
-            <ListRow label='Manage connections' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />
-            {props.hasRecoveryPhrase && <ListRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+        {(props.onOpenConnectedApps || (props.hasRecoveryPhrase && props.onOpenRecoveryPhrase)) && (
+          <View style={styles.content}>
+            <SectionLabel label='Account preferences' />
+            <View style={styles.rows}>
+              {props.onOpenConnectedApps && <ListRow label='Manage connections' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />}
+              {props.hasRecoveryPhrase && props.onOpenRecoveryPhrase && <ListRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+            </View>
           </View>
-        </View>
+        )}
       </ScrollView>
       {props.canRemove && (
         <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.space12 }]}>
           <Button label='Remove account' tone='destructiveText' onPress={props.onRequestRemove} />
         </View>
       )}
-      <PasswordSheet
-        {...props.removeSheet}
-        title='Remove account?'
-        description='This removes the account from this device. Imported keys are deleted unless backed up.'
-        confirmLabel='Remove'
-      />
+      {props.removeSheet && (
+        <PasswordSheet
+          {...props.removeSheet}
+          title='Remove account?'
+          description='This removes the account from this device. Imported keys are deleted unless backed up.'
+          confirmLabel='Remove'
+        />
+      )}
     </View>
   );
 };

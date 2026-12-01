@@ -9,6 +9,8 @@ import { AccountsScreen } from '../containers/main/accounts-screen';
 import { ActivityDetailScreen } from '../containers/main/activity-detail-screen';
 import { AddNetworkScreen } from '../containers/main/add-network-screen';
 import { AddTokenScreen } from '../containers/main/add-token-screen';
+import { AddWalletScreen } from '../containers/main/add-wallet-screen';
+import { AddWatchAccountScreen } from '../containers/main/add-watch-account-screen';
 import { AddressBookEditScreen } from '../containers/main/address-book-edit-screen';
 import { AddressBookScreen } from '../containers/main/address-book-screen';
 import { BuyCryptoScreen } from '../containers/main/buy-crypto-screen';
@@ -34,6 +36,7 @@ import { SendRecipientScreen } from '../containers/main/send-recipient-screen';
 import { SettingsScreen } from '../containers/main/settings-screen';
 import { SwapScreen } from '../containers/main/swap-screen';
 import { TokenDetailsScreen } from '../containers/main/token-details-screen';
+import { requireSigningAccount } from '../containers/main/view-only-gate';
 import { BackupMethodScreen } from '../containers/onboarding/backup-method-screen';
 import { BackupPasswordScreen } from '../containers/onboarding/backup-password-screen';
 import { BackupPhraseScreen } from '../containers/onboarding/backup-phrase-screen';
@@ -51,6 +54,14 @@ import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { motion, useThemeColors } from '../theme';
 import { MainTabs } from './main-tabs';
 import { LockedStackParamList, MainStackParamList, OnboardingStackParamList } from './types';
+
+// Screens that sign; a view-only selection sees a notice instead.
+const GatedSendNftScreen = requireSigningAccount(SendNftScreen);
+const GatedSendRecipientScreen = requireSigningAccount(SendRecipientScreen);
+const GatedSendAmountScreen = requireSigningAccount(SendAmountScreen);
+const GatedBuyCryptoScreen = requireSigningAccount(BuyCryptoScreen);
+const GatedCheckoutScreen = requireSigningAccount(CheckoutScreen);
+const GatedSwapScreen = requireSigningAccount(SwapScreen);
 
 const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
 const MainStack = createNativeStackNavigator<MainStackParamList>();
@@ -106,7 +117,7 @@ const MainNavigator = (): ReactElement => {
     <MainStack.Navigator screenOptions={screenOptions}>
       <MainStack.Screen name='Main' component={MainTabs} />
       <MainStack.Screen name='ManageNfts' component={ManageNftsScreen} />
-      <MainStack.Screen name='SendNft' component={SendNftScreen} />
+      <MainStack.Screen name='SendNft' component={GatedSendNftScreen} />
       <MainStack.Screen name='AddressBook' component={AddressBookScreen} />
       <MainStack.Screen name='AddressBookEdit' component={AddressBookEditScreen} />
       <MainStack.Screen name='ResetWallet' component={ResetWalletScreen} />
@@ -116,12 +127,14 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='AddToken' component={AddTokenScreen} />
       <MainStack.Screen name='NftCollection' component={NftCollectionScreen} />
       <MainStack.Screen name='NftDetail' component={NftDetailScreen} />
-      <MainStack.Screen name='Accounts' component={AccountsScreen} />
+      <MainStack.Screen name='Accounts' component={AccountsScreen} options={sheetOptions} />
+      <MainStack.Screen name='AddWallet' component={AddWalletScreen} options={sheetOptions} />
+      <MainStack.Screen name='AddWatchAccount' component={AddWatchAccountScreen} />
       <MainStack.Screen name='ImportAccount' component={ImportAccountScreen} />
       <MainStack.Screen name='AccountSettings' component={AccountSettingsScreen} />
       <MainStack.Screen name='EditProfile' component={EditProfileScreen} />
-      <MainStack.Screen name='SendRecipient' component={SendRecipientScreen} options={{ presentation: 'modal' }} />
-      <MainStack.Screen name='SendAmount' component={SendAmountScreen} />
+      <MainStack.Screen name='SendRecipient' component={GatedSendRecipientScreen} options={{ presentation: 'modal' }} />
+      <MainStack.Screen name='SendAmount' component={GatedSendAmountScreen} />
       <MainStack.Screen name='Receive' component={ReceiveScreen} options={sheetOptions} />
       <MainStack.Screen name='QrScanner' component={QrScannerScreen} options={{ presentation: 'fullScreenModal' }} />
       <MainStack.Screen name='Settings' component={SettingsScreen} />
@@ -133,9 +146,9 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='AddNetwork' component={AddNetworkScreen} />
       <MainStack.Screen name='Search' component={SearchScreen} />
       <MainStack.Screen name='AccountProfile' component={AccountProfileScreen} />
-      <MainStack.Screen name='BuyCrypto' component={BuyCryptoScreen} />
-      <MainStack.Screen name='Checkout' component={CheckoutScreen} />
-      <MainStack.Screen name='Swap' component={SwapScreen} options={{ presentation: 'fullScreenModal' }} />
+      <MainStack.Screen name='BuyCrypto' component={GatedBuyCryptoScreen} />
+      <MainStack.Screen name='Checkout' component={GatedCheckoutScreen} />
+      <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'fullScreenModal' }} />
       <MainStack.Screen
         name='DappRequest'
         component={DappRequestScreen}

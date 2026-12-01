@@ -14,4 +14,5 @@ export const useStyles = makeStyles(colors => ({
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space16 },
   gridCell: { width: '48%' },
   loading: { paddingVertical: spacing.space32 },
+  viewOnlyFooter: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12, paddingVertical: spacing.space16, borderBottomWidth: 1, borderBottomColor: colors.border.subtle },
 }));

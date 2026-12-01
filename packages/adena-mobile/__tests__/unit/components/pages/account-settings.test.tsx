@@ -49,8 +49,8 @@ describe('AccountSettingsPage', () => {
     expect(page.onOpenConnectedApps).toHaveBeenCalledTimes(1);
     expect(page.onOpenRecoveryPhrase).toHaveBeenCalledTimes(1);
     expect(page.onRequestRemove).toHaveBeenCalledTimes(1);
-    expect(page.removeSheet.onChangePassword).toHaveBeenCalledWith('secret');
-    expect(page.removeSheet.onConfirm).toHaveBeenCalledTimes(1);
+    expect(page.removeSheet!.onChangePassword).toHaveBeenCalledWith('secret');
+    expect(page.removeSheet!.onConfirm).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Remove account?')).toBeTruthy();
   });
 

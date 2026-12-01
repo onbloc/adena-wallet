@@ -39,7 +39,7 @@ describe('ImportAccountScreen', () => {
     expect(toastMessage()).toBe('Second imported');
     env.container.walletService.lock();
     await env.container.walletService.unlock(TEST_PASSWORD);
-    expect(env.container.accountService.getAccounts().filter(item => item.keyringType === KeyringType.HD_WALLET)).toHaveLength(2);
+    expect(env.container.accountService.getKeyAccounts().filter(item => item.keyringType === KeyringType.HD_WALLET)).toHaveLength(2);
   });
 
   it('rejects an invalid or duplicate phrase', async () => {
@@ -73,7 +73,7 @@ describe('ImportAccountScreen', () => {
 
     await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
     await settle();
-    expect(env.container.accountService.getAccounts().some(item => item.keyringType === KeyringType.PRIVATE_KEY)).toBe(true);
+    expect(env.container.accountService.getKeyAccounts().some(item => item.keyringType === KeyringType.PRIVATE_KEY)).toBe(true);
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();

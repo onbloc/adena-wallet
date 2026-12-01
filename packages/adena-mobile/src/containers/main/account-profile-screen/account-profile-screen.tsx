@@ -6,6 +6,7 @@ import { ActivityListProps } from '../../../components/molecules';
 import { AccountProfilePage, ProfileTab } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
@@ -22,7 +23,7 @@ import { accountExplorerUrl, explorerName } from '../../../utils/explorer';
 // Read-only view of any address, opened from Search.
 export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AccountProfile'>): ReactElement => {
   const { address } = route.params;
-  const { network } = useWalletSnapshot();
+  const { network, account } = useWalletSnapshot();
   const { nftService, activityService } = useContainer();
   const wallet = useWalletAssets();
   const copy = useCopyToClipboard();
@@ -132,7 +133,7 @@ export const AccountProfileScreen = ({ navigation, route }: NativeStackScreenPro
       onOpenExplorer={handleOpenExplorer}
       onCopyAddress={handleCopyAddress}
       onShare={handleShare}
-      onSend={handleSend}
+      onSend={isWatchAccount(account) ? undefined : handleSend}
       onOpenToken={handleOpenToken}
       onOpenCollection={handleOpenCollection}
       onBack={navigation.goBack}

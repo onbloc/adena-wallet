@@ -3,7 +3,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { KeyringRecord, KeyringType } from '../crypto/keyring';
-import { Account, isAvatarColor } from '../domain/account';
+import { Account, isAvatarColor, isKeyAccount, KeyAccount } from '../domain/account';
 import { CloudBackupState, CloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { backupFileName, backupVersionFileName, CloudBackupFile, CloudBackupProvider, CloudBackupStore, parseBackupFileName, UploadState } from '../repositories/cloud-backup/cloud-backup-store';
 import { BACKUP_VERSION, BackupAccount, BackupCodec, BackupContent, BackupHeader, BackupKeyring, headerOf, PLACEHOLDER_ACCOUNT_VERSION } from '../security/backup-codec';
@@ -342,7 +342,7 @@ export class CloudBackupService {
 
   // Rebuilds the wallet through WalletService, then records the backup as current for this device.
   // A keyring without account rows gets index 0 there, unless its key already has an account.
-  async restoreWallet(content: BackupContent, walletPassword: string): Promise<Account> {
+  async restoreWallet(content: BackupContent, walletPassword: string): Promise<KeyAccount> {
     const keyrings: KeyringRecord[] = content.keyrings.map(toKeyringRecord);
     const accounts = content.keyrings
       .flatMap(keyring => accountRowsOf(keyring, content.version).map(account => ({ keyringId: keyring.id, account })))
@@ -510,10 +510,10 @@ export class CloudBackupService {
   private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string }> {
     return this.accountService.runExclusive(async () => {
       const vault = await this.vaultService.open(walletPassword);
-      const accounts = this.accountService.getAccounts();
+      const accounts = this.accountService.getKeyAccounts();
       const keyrings = vault.keyrings.map(record => toBackupKeyring(record, accounts));
       const current = this.accountService.getCurrentAccount();
-      const selected = current && keyrings.some(keyring => keyring.id === current.keyringId && keyring.accounts.some(account => account.hdIndex === current.hdIndex))
+      const selected = isKeyAccount(current) && keyrings.some(keyring => keyring.id === current.keyringId && keyring.accounts.some(account => account.hdIndex === current.hdIndex))
         ? { keyringId: current.keyringId, hdIndex: current.hdIndex }
         : undefined;
 
@@ -590,8 +590,9 @@ const readableVersions = (versions: RemoteVersion[]): RemoteVersion[] => version
 const newestFile = (files: CloudBackupFile[]): CloudBackupFile => [...files].sort((a, b) => b.modifiedAt - a.modifiedAt)[0];
 
 // Changes when a keyring or account index is added or removed; renames do not count.
+// View-only accounts are not backed up, so they do not count either.
 export const fingerprintOf = (accounts: Account[]): string => {
-  const layout = accounts.map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
+  const layout = accounts.filter(isKeyAccount).map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
 
   return bytesToHex(sha256(new TextEncoder().encode(layout)));
 };
@@ -602,7 +603,7 @@ const countKeyrings = (keyrings: BackupKeyring[]): Pick<CloudBackupState, 'mnemo
 });
 
 // Display positions follow the account list.
-const assignPositions = (keyrings: BackupKeyring[], accounts: Account[]): void => {
+const assignPositions = (keyrings: BackupKeyring[], accounts: KeyAccount[]): void => {
   const order = new Map(accounts.map((account, index) => [`${account.keyringId}:${account.hdIndex}`, index]));
 
   keyrings
@@ -614,7 +615,7 @@ const assignPositions = (keyrings: BackupKeyring[], accounts: Account[]): void =
 };
 
 // The cached seed is left out: it is derivable from the mnemonic and would only enlarge the secret.
-const toBackupKeyring = (record: KeyringRecord, accounts: Account[]): BackupKeyring => {
+const toBackupKeyring = (record: KeyringRecord, accounts: KeyAccount[]): BackupKeyring => {
   const owned: BackupAccount[] = accounts
     .filter(account => account.keyringId === record.id)
     .sort((a, b) => a.hdIndex - b.hdIndex)

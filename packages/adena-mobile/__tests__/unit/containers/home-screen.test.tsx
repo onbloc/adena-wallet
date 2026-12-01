@@ -204,4 +204,20 @@ describe('HomeScreen', () => {
 
     expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
   });
+
+  it('shows a view-only wallet without actions or the backup reminder', async () => {
+    const { env, account, network } = await setupWallet();
+
+    stubAssets(env);
+    env.container.backupReminder.require(account.keyringId);
+    jest.spyOn(env.container.cloudBackupService, 'getStatus').mockResolvedValue({ kind: 'none' });
+    await env.container.accountService.addWatchAccount('g1manfred47kzduec920z88wfr64ylksmdcedlf5', network, 'moul');
+    await renderScreen(HomeScreen, { env });
+
+    expect(await screen.findByText('This is a view-only wallet')).toBeTruthy();
+    expect(screen.getByTestId('wallet-avatar-view-only')).toBeTruthy();
+    expect(screen.queryByTestId('home-send')).toBeNull();
+    expect(screen.queryByTestId('home-receive')).toBeNull();
+    expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+  });
 });

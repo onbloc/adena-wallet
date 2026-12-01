@@ -6,6 +6,7 @@ import packageJson from '../../../../package.json';
 import { SettingsOptionView, SettingsPage } from '../../../components/pages';
 import { KeyringType } from '../../../crypto/keyring';
 import { useContainer } from '../../../di/container-provider';
+import { isKeyAccount } from '../../../domain/account';
 import {
   isCurrencyCode,
   isLanguageCode,
@@ -51,9 +52,9 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
   const hideUnknownTokens = usePreference('hideUnknownTokens');
   const hapticsEnabled = usePreference('hapticsEnabled');
 
-  const recoveryKeyringId = account?.keyringType === KeyringType.HD_WALLET
+  const recoveryKeyringId = isKeyAccount(account) && account.keyringType === KeyringType.HD_WALLET
     ? account.keyringId
-    : accounts.find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
+    : accounts.filter(isKeyAccount).find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
 
   // Counted per origin, matching the Connected apps list.
   const connectedAppCount = new Set(connectedAppService.getConnectedApps().map(app => app.origin)).size;

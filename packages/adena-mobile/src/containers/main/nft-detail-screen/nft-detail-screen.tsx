@@ -2,6 +2,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement } from 'react';
 
 import { NftDetailPage } from '../../../components/pages';
+import { isWatchAccount } from '../../../domain/account';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftMetadataQuery, useNftTokenUriQuery } from '../../../queries/nft.queries';
@@ -37,7 +38,7 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       ]}
       traits={(meta?.attributes ?? []).map(attribute => ({ label: attribute.traitType, value: attribute.value }))}
       onOpenCollection={handleOpenCollection}
-      onSend={viewOnly ? undefined : handleSend}
+      onSend={viewOnly || isWatchAccount(account) ? undefined : handleSend}
       onBack={navigation.goBack}
     />
   );
