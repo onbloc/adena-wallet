@@ -138,4 +138,12 @@ test('points each dist-tag at the newest build of its channel', () => {
   // A late run for an older release still leaves latest on the newest one.
   assert.equal(highestForChannel(['0.3.0', '0.2.0'], 'latest'), '0.3.0');
   assert.equal(highestForChannel([], 'qa'), null);
+  assert.equal(highestForChannel(['0.2.1-qa.1796000000.1', '0.2.1-qa.x'], 'qa'), null);
+});
+
+test('refuses a channel outside the allowlist', () => {
+  const versions = ['0.2.1-qa.1796000000', '0.3.0-rc.1796000000'];
+  for (const channel of ['qa|rc', '.*', 'q.', '', undefined]) {
+    assert.throws(() => highestForChannel(versions, channel), /unknown channel/);
+  }
 });

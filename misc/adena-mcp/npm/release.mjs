@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const TAG_PREFIX = 'adena-wallet/mcp-v';
+const PRERELEASE_CHANNELS = ['qa', 'rc'];
 
 const npmDir = path.dirname(fileURLToPath(import.meta.url));
 const moduleDir = path.dirname(npmDir);
@@ -144,11 +145,17 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
 // builds, latest follows releases. Setting the tag to this, rather than to the
 // run's own version, keeps a late or concurrent run from moving it back.
 export function highestForChannel(versions, channel) {
+  const release = channel === 'latest' || channel === 'release';
+  // An allowlist, not a pattern built from the argument.
+  if (!release && !PRERELEASE_CHANNELS.includes(channel)) {
+    throw new Error(`unknown channel ${channel}; use qa, rc or latest`);
+  }
   const matches = (version) => {
     const parsed = parseVersion(version);
     if (!parsed) return false;
-    if (channel === 'latest' || channel === 'release') return !parsed.pre;
-    return new RegExp(`^${channel}\\.\\d+$`).test(parsed.pre);
+    if (release) return !parsed.pre;
+    const [name, stamp, ...rest] = parsed.pre.split('.');
+    return name === channel && /^\d+$/.test(stamp ?? '') && rest.length === 0;
   };
   return highest(versions.filter(matches));
 }
