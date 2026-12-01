@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 )
 
 // Setup states reported by get_status, in the order a user resolves them.
@@ -22,18 +24,85 @@ const (
 	stateReady            = "ready"
 )
 
-var setupSteps = map[string]string{
-	stateHostNotInstalled: "The Adena agent host is not installed. Call connect_wallet to install it " +
-		"automatically, or have the user run: npx -y @adena-wallet/mcp install-host",
-	stateHostUntrusted: "The agent socket is served by a program other than the installed Adena agent " +
-		"host. Ask the user to stop it and reinstall the host: npx -y @adena-wallet/mcp install-host",
-	stateAdenaUnreachable: "Adena is not reachable. Ask the user to open the browser with Adena and go to " +
-		"Settings > AI Agent Connection: if it is off, turn it on; if it is already on, " +
-		"choose Continue setup there (turning it off and on again drops the agents' approvals). Adena's " +
-		"setup page walks them through the rest. Adena must be installed from the browser's extension store first.",
-	stateNoWallet:     "Adena has no wallet yet. Ask the user to create or import one in Adena.",
-	stateLocked:       "Adena is locked. Ask the user to unlock it.",
-	stateNotConnected: "This agent is not connected to Adena yet. Call connect_wallet; the user approves it in Adena.",
+// setupStep tells the agent what to do in state, and what only the user can.
+func setupStep(d *Deps, state string) string {
+	setup := hostinstall.SetupCommand(d.Version, "")
+	devSetup := hostinstall.SetupCommand(d.Version, "<extension id>")
+
+	switch state {
+	case stateHostNotInstalled:
+		return "The Adena agent host is not installed. Call connect_wallet to install it, or have the user run: " +
+			setup + " (for a development or QA build of Adena: " + devSetup + ")"
+	case stateHostUntrusted:
+		return "The agent socket is served by a program other than the installed Adena agent host. Ask the " +
+			"user to stop it and run: " + setup
+	case stateAdenaUnreachable:
+		return "Adena is not reachable through the agent host. " + registrationText(d, devSetup) +
+			" The user then opens the browser with Adena and goes to Settings > AI Agent Connection: if it " +
+			"is off, they turn it on; if it is already on, they choose Continue setup. The setup page shows " +
+			"which step is blocked."
+	case stateNoWallet:
+		return "Adena has no wallet yet. Ask the user to create or import one in Adena."
+	case stateLocked:
+		return "Adena is locked. Only the user can unlock it."
+	case stateNotConnected:
+		return "This agent is not connected to Adena yet. When the user asks, call connect_wallet; only the " +
+			"user can unlock Adena and approve the connection in its popup."
+	default:
+		return ""
+	}
+}
+
+// appliesTo reports whether a saved id belongs in manifest m: Chromium ids
+// in Chromium manifests, add-on ids in Firefox ones.
+func appliesTo(m HostManifest, id string) bool {
+	family, err := hostinstall.FamilyOf(id)
+	if err != nil {
+		return false
+	}
+
+	return (family == hostinstall.FamilyFirefox) == m.Firefox
+}
+
+// registrationText reports which Adena builds each installed manifest
+// allows, so the agent can tell a development build that is not allowed.
+func registrationText(d *Deps, devSetup string) string {
+	reg := d.Host.Registration()
+	if len(reg.Manifests) == 0 {
+		return "The agent host has no browser manifest; have the user run: " + devSetup + "."
+	}
+
+	var b strings.Builder
+
+	b.WriteString("Installed host manifests:")
+
+	stale := false
+
+	for _, m := range reg.Manifests {
+		if m.Error != "" {
+			fmt.Fprintf(&b, " %s could not be read (%s), so what it allows is unknown;", m.Path, m.Error)
+
+			continue
+		}
+
+		fmt.Fprintf(&b, " %s allows %s;", m.Path, strings.Join(m.AllowedIDs, ", "))
+
+		for _, id := range reg.ConfiguredIDs {
+			if appliesTo(m, id) && !slices.Contains(m.AllowedIDs, id) {
+				stale = true
+			}
+		}
+	}
+
+	if stale {
+		b.WriteString(" a manifest does not yet allow every saved id, so the last setup did not reach it;")
+	}
+
+	fmt.Fprintf(&b, " A development or QA build of Adena has its own id, shown in chrome://extensions with "+
+		"Developer mode on. If the manifest of the user's browser does not allow that id, have the user "+
+		"run: %s.", devSetup)
+
+	return b.String()
 }
 
 func registerGetStatus(r *server.Registry, d *Deps) {
@@ -139,8 +208,14 @@ func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 		addHostInfo(ctx, d, structured)
 	}
 
+	if state == stateAdenaUnreachable {
+		reg := d.Host.Registration()
+		structured["host_manifests"] = reg.Manifests
+		structured["configured_extension_ids"] = reg.ConfiguredIDs
+	}
+
 	if state != stateReady {
-		step := setupSteps[state]
+		step := setupStep(d, state)
 
 		if state == stateHostNotInstalled || state == stateAdenaUnreachable {
 			if hints := d.Host.Hints(); len(hints) > 0 {
@@ -175,7 +250,7 @@ func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "State: ready. Account %s on %s (%s).\n", account.Address, account.ChainID, account.RPCURL)
+	fmt.Fprintf(&b, "State: ready. Account %s on %q (%q).\n", account.Address, account.ChainID, account.RPCURL)
 
 	if browser, ok := structured["browser"].(string); ok {
 		fmt.Fprintf(&b, "Adena in %s serves this agent.\n", browser)

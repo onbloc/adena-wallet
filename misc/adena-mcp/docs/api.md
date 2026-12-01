@@ -89,7 +89,8 @@ chain, then destroys the key. Works for sessions whose key was lost. Returns
 | `send_transaction` | `signer`, `session_address`, `master_address`, `chain_id`, `gas_wanted`, `gas_fee`, `tx_hash`, `height`, `gas_used`, `result` (`simulated` instead of the hash when simulating) | `signer`, `tx_hash`, `height`, `master_address`, `chain_id` |
 | `sign_transaction` | the same plus `signed_tx` (base64 amino), not broadcast | `signer`, `signed_tx`, `signer_address`, `chain_id` |
 
-With a session, nothing is signed unless Adena reports this process as still
+With a session, Adena is asked right before each signature, simulations
+included, and nothing is signed unless it reports this process as still
 connected (`not_connected`, `adena_unreachable` otherwise).
 `/vm.m_addpkg` needs `signer: "wallet"`. `signer: "wallet"` needs **Allow
 master account requests** in Adena.
@@ -122,6 +123,7 @@ sources, must stay under 1 MiB.
 | `user_rejected` | The user rejected it in Adena |
 | `approval_timeout` | No answer in time; the request was cancelled in Adena. Check before asking again |
 | `approval_pending` | Another Adena popup is open; retry after the user finishes it |
+| `connect_cooldown` | The user just rejected or ignored a connection from this program; wait before asking again |
 | `extension_disconnected` | Adena closed the channel while a request was open; its outcome is unknown |
 | `context_mismatch` | Adena is on another account or network than the request or session |
 | `master_requests_disabled` | `signer: "wallet"` is turned off by the user |
@@ -129,6 +131,10 @@ sources, must stay under 1 MiB.
 | `key_protection_unavailable` | This process could not harden itself, so it makes no keys (`key_protection` in `get_status`) |
 | `session_mismatch` | The approved session differs from the request; the key was destroyed. Revoke it |
 | `session_not_found` | Adena reported success but no session for this key exists; the key was destroyed |
+| `session_rpc_untrusted` | The network's RPC is not https (or local) or serves another chain; the key was destroyed. Revoke it |
+| `session_unverified` | The session could not be confirmed on chain yet and does not sign; retry once the network is reachable |
+| `session_not_visible` | The RPC did not show the session during a send, but it is not confirmed gone; nothing was broadcast and the session is kept. Retry shortly |
+| `session_network_changed` | The stored network differs from the one the key was confirmed on; it does not sign. Revoke it |
 | `session_required` | No held session covers the messages; `required_allow_paths` lists what to ask for |
 | `session_unknown` | This process holds no such session |
 | `session_key_lost` | The server restarted; revoke and create a new session |
@@ -263,6 +269,6 @@ From the host:
 
 From Adena: `invalid_request`, `invalid_params`, `policy_violation`,
 `no_wallet`, `not_connected`, `wallet_locked`, `master_requests_disabled`,
-`approval_pending`, `approval_timeout`, `cancelled`, `unsupported_account`,
+`approval_pending`, `connect_cooldown`, `approval_timeout`, `cancelled`, `unsupported_account`,
 `unsupported_network`, `context_mismatch`, `unidentified_agent`,
 `request_too_large`, `rejected`, `transaction_failed`, `internal_error`.

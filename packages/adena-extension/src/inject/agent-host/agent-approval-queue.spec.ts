@@ -1,4 +1,11 @@
-import { AgentApprovalQueue, AgentRequestRegistry } from './agent-approval-queue';
+import {
+  AGENT_CANCELLED,
+  AgentApprovalQueue,
+  AgentConnectThrottle,
+  AgentRequestRegistry,
+  HOST_DISCONNECTED,
+  PopupAbandonedError,
+} from './agent-approval-queue';
 import { AgentHostRequestError } from './agent-host-protocol';
 
 const deferred = (): { promise: Promise<void>; resolve: () => void } => {
@@ -139,5 +146,72 @@ describe('AgentRequestRegistry', () => {
     registry.end('1', first);
     registry.cancel('1');
     expect(second.aborted).toBe(true);
+  });
+});
+
+describe('AgentConnectThrottle', () => {
+  const rejected = async (): Promise<never> => {
+    throw new AgentHostRequestError('rejected', 'no');
+  };
+
+  it('pauses only the agent whose popup was declined', async () => {
+    const throttle = new AgentConnectThrottle(60_000, () => 0);
+
+    expect(await codeOf(throttle.run('/bin/claude a', '/bin/claude', rejected))).toBe('rejected');
+    expect(() => throttle.check('/bin/claude a', '/bin/claude')).toThrow(AgentHostRequestError);
+    await expect(throttle.run('/bin/claude b', '/bin/claude', async () => 'ok')).resolves.toBe('ok');
+    await expect(throttle.run('/bin/codex a', '/bin/codex', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('pauses the whole program after repeated declines under new names', async () => {
+    let now = 0;
+    const throttle = new AgentConnectThrottle(60_000, () => now);
+
+    for (const name of ['a', 'b', 'c']) {
+      await throttle.run(`/bin/x ${name}`, '/bin/x', rejected).catch(() => undefined);
+      now += 1_000;
+    }
+
+    expect(await codeOf(throttle.run('/bin/x d', '/bin/x', async () => undefined))).toBe('connect_cooldown');
+    now += 60_000;
+    await expect(throttle.run('/bin/x d', '/bin/x', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('pauses after a rejection, a timeout or a popup the agent abandoned', async () => {
+    let now = 0;
+    const throttle = new AgentConnectThrottle(60_000, () => now, 100);
+    const fail = (error: Error) => async (): Promise<never> => {
+      throw error;
+    };
+
+    for (const error of [
+      new AgentHostRequestError('rejected', 'no'),
+      new AgentHostRequestError('approval_timeout', 'late'),
+      new PopupAbandonedError(),
+    ]) {
+      await throttle.run('/bin/agent', '/bin/agent', fail(error)).catch(() => undefined);
+      expect(await codeOf(throttle.run('/bin/agent', '/bin/agent', async () => undefined))).toBe('connect_cooldown');
+      now += 60_000;
+    }
+
+    // A cancel before the popup opened, or another failure, does not pause.
+    for (const code of ['cancelled', 'wallet_locked'] as const) {
+      await throttle.run('/bin/agent', '/bin/agent', fail(new AgentHostRequestError(code, code))).catch(() => undefined);
+      await expect(throttle.run('/bin/agent', '/bin/agent', async () => 'ok')).resolves.toBe('ok');
+    }
+  });
+});
+
+describe('AgentRequestRegistry abort reasons', () => {
+  it('tells an agent cancel from a host disconnect', () => {
+    const registry = new AgentRequestRegistry();
+    const cancelled = registry.begin('a');
+    const disconnected = registry.begin('b');
+
+    registry.cancel('a');
+    registry.cancelAll();
+
+    expect(cancelled.reason).toBe(AGENT_CANCELLED);
+    expect(disconnected.reason).toBe(HOST_DISCONNECTED);
   });
 });

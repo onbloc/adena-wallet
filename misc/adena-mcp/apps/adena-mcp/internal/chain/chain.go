@@ -216,6 +216,24 @@ func parseGasPrice(data []byte) Price {
 	return Price{Amount: amount, Gas: gas}
 }
 
+// NetworkID returns the chain ID the node at rpcURL reports.
+func (c *Client) NetworkID(ctx context.Context, rpcURL string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+
+	cli, err := c.rpc(rpcURL)
+	if err != nil {
+		return "", err
+	}
+
+	status, err := cli.Status(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("node status: %w", err)
+	}
+
+	return status.NodeInfo.Network, nil
+}
+
 // Session is the chain's record of a session account.
 type Session struct {
 	AllowPaths []string

@@ -115,6 +115,7 @@ function buildLauncher(version, platforms, launcher) {
   const dir = path.join(distDir, 'mcp');
   fs.cpSync(path.join(npmDir, 'mcp'), dir, { recursive: true });
   fs.copyFileSync(path.join(npmDir, 'README.md'), path.join(dir, 'README.md'));
+  fs.copyFileSync(path.join(npmDir, '..', 'docs', 'setup-guide.md'), path.join(dir, 'GUIDE.md'));
   fs.copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(dir, 'LICENSE'));
 
   writeJSON(path.join(dir, 'package.json'), {

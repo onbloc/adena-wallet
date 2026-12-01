@@ -24,7 +24,7 @@ vi.mock('@hooks/certify/use-agent-connection-settings', () => ({
 }));
 vi.mock('@hooks/use-link', () => ({
   __esModule: true,
-  default: () => ({ openRegister: vi.fn() }),
+  default: () => ({ openRegister: vi.fn(), openLink: vi.fn() }),
 }));
 
 const makeSettings = (
@@ -107,7 +107,7 @@ describe('AgentSetupScreen', () => {
     expect(chromeMock.runtime.reload).toHaveBeenCalled();
   });
 
-  it('shows the install command and keeps retrying the host', async () => {
+  it('says the host is missing, shows the install command and keeps retrying the host', async () => {
     settings = makeSettings({
       connected: false,
       error: 'Specified native messaging host not found.',
@@ -115,8 +115,8 @@ describe('AgentSetupScreen', () => {
     });
     renderScreen();
 
-    expect(await screen.findByText('npx -y @adena-wallet/mcp@latest install-host')).toBeTruthy();
-    expect(screen.queryByRole('radiogroup')).toBeNull();
+    expect(await screen.findByText('npx -y @adena-wallet/mcp@latest setup')).toBeTruthy();
+    expect(screen.getByText(/not installed for this browser/)).toBeTruthy();
     expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: AGENT_HOST_RECONNECT_MESSAGE,
     });
@@ -130,17 +130,26 @@ describe('AgentSetupScreen', () => {
     expect(screen.getByRole('button', { name: 'Create or import a wallet' })).toBeTruthy();
   });
 
-  it('shows a development build how to build and register the host', async () => {
+  it('gives a development build its channel and id instead of build commands', async () => {
+    const devId = 'abcdefghijklmnopabcdefghijklmnop';
     chromeMock.management.getSelf.mockResolvedValueOnce({ installType: 'development' });
-    settings = makeSettings(null);
+    chromeMock.runtime.id = devId;
+    settings = makeSettings({
+      connected: false,
+      error: 'Access to the specified native messaging host is forbidden.',
+      updatedAt: 0,
+    });
     renderScreen();
 
-    expect(await screen.findByText(/This is a development build/)).toBeTruthy();
-    expect(screen.getByText(/make build-all/)).toBeTruthy();
-    expect(screen.queryByText(/It installs the host for you/)).toBeNull();
-    expect(screen.getByText(/claude mcp add adena/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }));
-    expect(screen.getByText(/codex mcp add adena/)).toBeTruthy();
+    expect(
+      await screen.findByText(`npx -y @adena-wallet/mcp@qa setup --extension-id ${devId}`),
+    ).toBeTruthy();
+    expect(screen.getByText(/does not allow this Adena build/)).toBeTruthy();
+    expect(screen.queryByText(/make build-all/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Ask your AI agent' }));
+    expect(screen.getByText(/npx -y @adena-wallet\/mcp@qa guide/)).toBeTruthy();
+    chromeMock.runtime.id = 'oefglhbffgfkcpboeackfgdagmlnihnh';
   });
 
   it('shows how to add Adena to the agent the user picks once ready', async () => {

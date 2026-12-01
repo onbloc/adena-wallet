@@ -154,3 +154,30 @@ func TestOwnedBy(t *testing.T) {
 		t.Error("an agent must not own another agent's records")
 	}
 }
+
+func TestUpdateDoesNotBringBackADeletedRecord(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(filepath.Join(t.TempDir(), "sessions.json"))
+	if err := store.Put(Record{SessionAddress: "g1a", Status: StatusActive}); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err := store.Update("g1a", func(r *Record) { r.Status = StatusRevoked })
+	if err != nil || !found {
+		t.Fatalf("got %v %v", found, err)
+	}
+
+	if err = store.Delete("g1a"); err != nil {
+		t.Fatal(err)
+	}
+
+	found, err = store.Update("g1a", func(r *Record) { r.Status = StatusRevoked })
+	if err != nil || found {
+		t.Fatalf("got %v %v, want no record", found, err)
+	}
+
+	if records, listErr := store.List(); listErr != nil || len(records) != 0 {
+		t.Fatalf("got %+v %v", records, listErr)
+	}
+}

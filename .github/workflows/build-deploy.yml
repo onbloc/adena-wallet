@@ -27,6 +27,8 @@ jobs:
         # Web3Auth verifier values are substituted into the bundle at build time.
         # A provider whose secret is unset is skipped at runtime.
         env:
+          # Picks the adena-mcp channel (qa, rc or latest) the AI agent setup page shows.
+          ADENA_BUILD_TAG: ${{ steps.branch-info.outputs.BRANCH_TAG }}
           WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
           GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
           GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}

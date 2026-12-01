@@ -312,6 +312,12 @@ func (r *Relay) acceptLoop() {
 func (r *Relay) serveClient(c *client) {
 	defer r.dropClient(c)
 
+	// Walking the ancestors can be slow (a process snapshot each on Windows),
+	// so it runs here, before the first request, rather than in acceptLoop.
+	if c.peer.PID > 0 {
+		c.peer.Client = peercred.Launcher(c.peer.PID)
+	}
+
 	scanner := bufio.NewScanner(c.conn)
 	// The shared limit, so wallet requests carrying package sources fit.
 	scanner.Buffer(make([]byte, 0, 4096), bridge.MaxLineSize)

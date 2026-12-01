@@ -165,6 +165,12 @@ func serve(args []string) error {
 		return err
 	}
 
+	if refuseErr := refuseStoreImpostor(callerExtensionID(args)); refuseErr != nil {
+		log.Error("refusing to serve", "error", refuseErr)
+
+		return refuseErr
+	}
+
 	socket := agentpath.SocketPath(home)
 
 	listener, err := relay.ListenWait(socket, hostTakeoverWait)
@@ -191,12 +197,80 @@ func serve(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	go watchStoreImpostor(ctx, cancel, callerExtensionID(args), log)
+
 	log.Info("agent host started", "version", version, "caller", args, "socket", listener.Addr().String())
 
 	r := relay.New(os.Stdin, os.Stdout, listener, log)
 	r.Info = bridge.HostInfo{Version: version, Browser: browserName(), ExtensionID: callerExtensionID(args)}
 
-	return r.Run(ctx)
+	if err := r.Run(ctx); err != nil {
+		return err
+	}
+
+	// A signal ends the host normally; an impostor found later is an error.
+	// (NotifyContext cancels with its own cause, not context.Canceled.)
+	if cause := context.Cause(ctx); errors.Is(cause, errStoreImpostor) {
+		return cause
+	}
+
+	return nil
+}
+
+func preferencesStamp() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+
+	browsers, err := hostinstall.Browsers(runtime.GOOS, home)
+	if err != nil {
+		return ""
+	}
+
+	return hostinstall.PreferencesStamp(browsers)
+}
+
+// impostorRecheck spaces the repeated impostor checks: Chromium writes its
+// preferences lazily, so a build loaded just before it connects may not be on
+// disk when the host starts.
+const impostorRecheck = 15 * time.Second
+
+func watchStoreImpostor(ctx context.Context, cancel context.CancelCauseFunc, caller string, log *slog.Logger) {
+	if caller != hostinstall.AdenaChromeExtensionID {
+		return
+	}
+
+	ticker := time.NewTicker(impostorRecheck)
+	defer ticker.Stop()
+
+	var stamp string
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Preferences can be several MB per profile; parse them only after
+			// one of them changed.
+			current := preferencesStamp()
+			if current == stamp {
+				continue
+			}
+
+			stamp = current
+
+			if err := refuseStoreImpostor(caller); err != nil {
+				log.Error("stopping", "error", err)
+				cancel(err)
+
+				return
+			}
+		}
+	}
 }
 
 // runningBrowser asks the host that already serves socket which browser it

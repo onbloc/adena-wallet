@@ -7,13 +7,16 @@ import {
   AGENT_CLIENTS,
   agentClientOf,
   agentHostInstallGuideOf,
-  agentHostInstallStepsOf,
+  agentSetupCommandOf,
+  agentSetupPromptOf,
   AgentSetupState,
   agentSetupStepOf,
   connectionStatusViewOf,
   gnotToUgnot,
   hostBusyText,
   hostErrorText,
+  hostProblemOf,
+  mcpChannelOfBuildTag,
   sessionNoticeText,
   ugnotToGnot,
 } from './agent-connection';
@@ -117,7 +120,7 @@ describe('connectionStatusViewOf', () => {
     ).toEqual({
       label: 'Waiting for the agent host',
       tone: 'warning',
-      detail: 'The agent host is not installed yet.',
+      detail: 'The agent host is not installed for this browser yet.',
     });
   });
 
@@ -135,7 +138,7 @@ describe('connectionStatusViewOf', () => {
   it('explains a refused host and keeps unknown reasons as they are', () => {
     expect(
       hostErrorText('Access to the specified native messaging host is forbidden.'),
-    ).toContain('Reinstall the host');
+    ).toContain('does not allow this Adena build');
     expect(hostErrorText('Native host has exited.')).toBe('Native host has exited.');
     expect(hostErrorText(undefined)).toBeUndefined();
   });
@@ -154,73 +157,89 @@ describe('GNOT amounts', () => {
   });
 });
 
+describe('hostProblemOf', () => {
+  it('tells apart a missing host, a build it refuses and no answer yet', () => {
+    expect(hostProblemOf(undefined)).toBe('waiting');
+    expect(hostProblemOf('Specified native messaging host not found.')).toBe('not_installed');
+    expect(hostProblemOf('Access to the specified native messaging host is forbidden.')).toBe(
+      'not_allowed',
+    );
+    expect(hostProblemOf('Native host has exited.')).toBe('other');
+    expect(hostProblemOf('No such native application xyz.onbloc.adena_agent')).toBe('not_installed');
+  });
+});
+
+describe('mcpChannelOfBuildTag', () => {
+  it('maps release, rc and qa build tags to the adena-mcp channel', () => {
+    expect(mcpChannelOfBuildTag('v1.22.5')).toBe('latest');
+    expect(mcpChannelOfBuildTag('v1.22.4-rc.0')).toBe('rc');
+    expect(mcpChannelOfBuildTag('v.1.23.0-feat.adena-mcp-rc.0')).toBe('rc');
+    expect(mcpChannelOfBuildTag('v.1.23.0-feat.adena-mcp-qa.2')).toBe('qa');
+    expect(mcpChannelOfBuildTag('')).toBe('qa');
+  });
+});
+
 describe('agentHostInstallGuideOf', () => {
   const STORE_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
   const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
 
-  it('classifies store, development and other builds', () => {
+  it('uses the release for the store build whatever it was built from', () => {
     expect(
-      agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false }),
-    ).toEqual({ kind: 'store', extensionId: null });
+      agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false, buildTag: '' }),
+    ).toEqual({ channel: 'latest', extensionId: null });
     expect(
       agentHostInstallGuideOf({
         installType: 'normal',
         extensionId: 'adena-wallet@onbloc.xyz',
         firefox: true,
-      }).kind,
-    ).toBe('store');
+        buildTag: '',
+      }),
+    ).toEqual({ channel: 'latest', extensionId: null });
+  });
+
+  it('gives other builds the channel of their tag and their own id', () => {
     expect(
-      agentHostInstallGuideOf({ installType: 'normal', extensionId: LOCAL_ID, firefox: false }),
-    ).toEqual({ kind: 'unlisted', extensionId: LOCAL_ID });
-  });
-});
-
-describe('agentHostInstallStepsOf', () => {
-  const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
-
-  it('gives store builds the npx host install and adds the chosen agent with setup', () => {
-    for (const client of AGENT_CLIENTS) {
-      const steps = agentHostInstallStepsOf({ kind: 'store', extensionId: null }, client.id);
-
-      expect(steps.install).toEqual(['npx -y @adena-wallet/mcp@latest install-host']);
-      expect(steps.addAgent).toEqual([`npx -y @adena-wallet/mcp@latest setup --clients ${client.id}`]);
-    }
-  });
-
-  it('allows another installed build before installing the host', () => {
-    const steps = agentHostInstallStepsOf({ kind: 'unlisted', extensionId: LOCAL_ID }, 'codex');
-
-    expect(steps.install).toEqual([
-      `npx -y @adena-wallet/mcp@latest extensions add ${LOCAL_ID}`,
-      'npx -y @adena-wallet/mcp@latest install-host',
-    ]);
-    expect(steps.addAgent).toEqual(['npx -y @adena-wallet/mcp@latest setup --clients codex']);
-  });
-
-  it('builds locally and adds the chosen agent for a development build', () => {
-    const steps = agentHostInstallStepsOf({ kind: 'local', extensionId: LOCAL_ID }, 'gemini');
-
-    expect(steps.install).toEqual([
-      'cd misc/adena-mcp',
-      'make build-all',
-      `./bin/adena-agent-host install -detect=false -chrome-extension-id ${LOCAL_ID}`,
-      'gemini mcp add adena "$PWD/bin/adena-mcp"',
-    ]);
-    expect(steps.addAgent).toEqual([
-      'cd misc/adena-mcp',
-      'gemini mcp add adena "$PWD/bin/adena-mcp"',
-    ]);
+      agentHostInstallGuideOf({
+        installType: 'development',
+        extensionId: LOCAL_ID,
+        firefox: false,
+        buildTag: 'v1.22.4-rc.0',
+      }),
+    ).toEqual({ channel: 'rc', extensionId: LOCAL_ID });
+    expect(
+      agentHostInstallGuideOf({ installType: 'development', extensionId: LOCAL_ID, firefox: false, buildTag: '' }),
+    ).toEqual({ channel: 'qa', extensionId: LOCAL_ID });
   });
 
   it('leaves the id out for a temporary Firefox add-on, which keeps the store id', () => {
     expect(
-      agentHostInstallStepsOf({ kind: 'local', extensionId: null }, 'claude').install,
-    ).toEqual([
-      'cd misc/adena-mcp',
-      'make build-all',
-      './bin/adena-agent-host install -detect=false',
-      'claude mcp add adena -- "$PWD/bin/adena-mcp"',
-    ]);
+      agentHostInstallGuideOf({
+        installType: 'development',
+        extensionId: 'adena-wallet@onbloc.xyz',
+        firefox: true,
+        buildTag: 'v.1.23.0-feat.adena-mcp-qa.2',
+      }),
+    ).toEqual({ channel: 'qa', extensionId: null });
+  });
+});
+
+describe('agentSetupCommandOf', () => {
+  const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
+
+  it('installs from the build\'s channel and allows its id, never from source', () => {
+    expect(agentSetupCommandOf({ channel: 'latest', extensionId: null })).toBe(
+      'npx -y @adena-wallet/mcp@latest setup',
+    );
+    expect(agentSetupCommandOf({ channel: 'qa', extensionId: LOCAL_ID }, 'codex')).toBe(
+      `npx -y @adena-wallet/mcp@qa setup --extension-id ${LOCAL_ID} --clients codex`,
+    );
+  });
+
+  it('gives the agent the guide, the channel and the id', () => {
+    const prompt = agentSetupPromptOf({ channel: 'rc', extensionId: LOCAL_ID });
+
+    expect(prompt).toContain('npx -y @adena-wallet/mcp@rc guide');
+    expect(prompt).toContain(LOCAL_ID);
   });
 
   it('offers one agent per major model provider', () => {

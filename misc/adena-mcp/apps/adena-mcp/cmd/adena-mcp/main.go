@@ -120,6 +120,7 @@ func run() error {
 		Store:      store,
 		Config:     conf,
 		Protection: protection,
+		Version:    version,
 	})
 
 	mcpServer := mcp.NewServer(

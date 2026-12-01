@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/semver"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/tools"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
@@ -153,13 +154,58 @@ func (h hostInstaller) Hints() []string {
 
 	hints := make([]string, 0, 2)
 
+	// Only the browser and profile: an impostor writes its own name and path.
+	for _, l := range hostinstall.StoreImpostors(browsers) {
+		hints = append(hints, fmt.Sprintf("An extension loaded from a directory in %s uses the store build's id. "+
+			"The store build is never loaded that way, so it may be posing as Adena, and the host refuses that "+
+			"id until the user removes it in chrome://extensions. Ask the user to check it.", l.Where()))
+	}
+
 	for _, u := range list.Unregistered(hostinstall.DetectUnpacked(browsers)) {
-		hints = append(hints, fmt.Sprintf("An unpacked Adena build %s (%s) is not allowed to use the agent "+
-			"host. If the user uses that build, have them run: npx -y @adena-wallet/mcp extensions add %s",
-			u.ID, u.Describe(), u.ID))
+		hints = append(hints, fmt.Sprintf("An unpacked build calling itself Adena, id %s in %s, is not allowed "+
+			"to use the agent host. If the user loaded that build themselves, have them run: %s",
+			u.ID, u.Where(), hostinstall.SetupCommand(version, u.ID)))
 	}
 
 	return hints
+}
+
+// Registration reports the ids each installed manifest allows, read from the
+// manifest itself, and the saved list they are written from.
+func (h hostInstaller) Registration() tools.HostRegistration {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return tools.HostRegistration{}
+	}
+
+	firefox := map[string]bool{}
+
+	if browsers, browsersErr := hostinstall.Browsers(runtime.GOOS, home); browsersErr == nil {
+		for _, b := range browsers {
+			firefox[hostinstall.ManifestPath(b)] = b.Firefox
+		}
+	}
+
+	var reg tools.HostRegistration
+
+	for _, path := range hostinstall.Installed(runtime.GOOS, home) {
+		m := tools.HostManifest{Path: path, Firefox: firefox[path]}
+
+		ids, readErr := hostinstall.ManifestAllowedIDs(path)
+		if readErr != nil {
+			m.Error = readErr.Error()
+		} else {
+			m.AllowedIDs = ids
+		}
+
+		reg.Manifests = append(reg.Manifests, m)
+	}
+
+	if list, listErr := hostinstall.LoadExtensions(h.agentHome); listErr == nil {
+		reg.ConfiguredIDs = append(list.ChromeIDs(), list.FirefoxIDs()...)
+	}
+
+	return reg
 }
 
 // VerifyHost accepts only a socket served by a host executable that a

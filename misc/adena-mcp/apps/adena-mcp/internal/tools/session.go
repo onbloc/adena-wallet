@@ -142,6 +142,10 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		return server.Result{}, bridgeError(callErr)
 	}
 
+	if rpcErr := checkRPCURL(account.RPCURL); rpcErr != nil {
+		return server.Result{}, &server.ToolError{Code: "session_rpc_untrusted", Message: rpcErr.Error()}
+	}
+
 	if in.spendLimit == "" {
 		in.spendLimit = defaultSpendLimit(approvalCtx, d, agentParams(ctx))
 	}
@@ -160,17 +164,31 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		return server.Result{}, err
 	}
 
-	warning, verifyErr := verifyOnChain(approvalCtx, d, &record)
-	if verifyErr != nil {
+	var (
+		warning    string
+		unverified *unverifiedError
+	)
+
+	verifyErr := verifyOnChain(approvalCtx, d, &record)
+
+	switch {
+	case errors.As(verifyErr, &unverified):
+		warning = fmt.Sprintf("Could not confirm the session on chain (%v); it signs nothing until a check "+
+			"succeeds, which send_transaction and sign_transaction retry.", unverified.err)
+	case verifyErr != nil:
 		key.Destroy()
 
-		return server.Result{}, rejectUnverified(d, &record, verifyErr)
+		return server.Result{}, rejectUnverified(d, &record, verifyErr, false)
 	}
 
 	d.Keys.Put(key)
 
 	if err := d.Store.Put(record); err != nil {
-		return server.Result{}, fmt.Errorf("the session is live on chain but could not be saved: %w", err)
+		// Without a record the key can never be selected or revoked here.
+		d.Keys.Destroy(record.SessionAddress)
+
+		return server.Result{}, fmt.Errorf("the session is live on chain but could not be saved, so its key "+
+			"was destroyed; revoke %s in Adena > Manage Sessions: %w", record.SessionAddress, err)
 	}
 
 	var b strings.Builder
@@ -293,15 +311,41 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 		entry := d.publicRecord(r)
 
 		if refresh {
+			// An expired key can never sign again; dropping it changes nothing
+			// on chain, so the record and its status stay for revoke_session.
+			if r.Expired(d.Now()) {
+				d.Keys.Destroy(r.SessionAddress)
+
+				entry = d.publicRecord(r)
+			}
+
 			onChain, queryErr := querySession(ctx, d, r)
 
 			switch {
 			case queryErr != nil:
+				// Unknown, so on_chain is left out rather than reported false.
 				entry["chain_error"] = queryErr.Error()
+
+				out = append(out, entry)
+
+				continue
+			case onChain && r.Expired(d.Now()):
+				entry["note"] = "expired but still on chain, where it counts toward the account's session " +
+					"limit; remove it with revoke_session (not forget_only)"
 			case !onChain && r.Status == session.StatusActive:
 				r.Status = session.StatusRevoked
-				if putErr := d.Store.Put(*r); putErr != nil {
-					return server.Result{}, putErr
+
+				unlock := d.sessionLocks.lock(r.SessionAddress)
+				d.Keys.Destroy(r.SessionAddress)
+				// A record revoked meanwhile is not written back.
+				_, updateErr := d.Store.Update(r.SessionAddress, func(stored *session.Record) {
+					stored.Status = session.StatusRevoked
+				})
+
+				unlock()
+
+				if updateErr != nil {
+					return server.Result{}, updateErr
 				}
 
 				entry = d.publicRecord(r)
@@ -322,13 +366,50 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 }
 
 // querySession reports whether the chain still holds the session.
+// querySession reports whether the chain holds an active session; a missing
+// one is retried (sessionGone) before it counts as gone.
 func querySession(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
-	_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
-	if errors.Is(err, chain.ErrSessionNotFound) {
-		return false, nil
+	if r.Status != session.StatusActive {
+		_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
+		if errors.Is(err, chain.ErrSessionNotFound) {
+			return false, nil
+		}
+
+		return err == nil, err
 	}
 
-	return err == nil, err
+	gone, err := sessionGone(ctx, d, r)
+
+	return !gone && err == nil, err
+}
+
+// sessionGone reports whether the chain no longer holds a session: missing on
+// every lookup, since a lagging node may not show a just-committed session
+// yet. Expiry is not absence: an expired session stays on chain, and counts
+// toward the account's session limit, until it is revoked.
+func sessionGone(ctx context.Context, d *Deps, r *session.Record) (bool, error) {
+	var err error
+
+	for attempt := range verifyAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-time.After(d.verifyDelay()):
+			}
+		}
+
+		_, err = d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
+		if !errors.Is(err, chain.ErrSessionNotFound) {
+			break
+		}
+	}
+
+	if errors.Is(err, chain.ErrSessionNotFound) {
+		return true, nil
+	}
+
+	return false, err
 }
 
 func registerRevokeSession(r *server.Registry, d *Deps) {
@@ -337,7 +418,9 @@ func registerRevokeSession(r *server.Registry, d *Deps) {
 		Description: "Asks the user to revoke a session in Adena, then destroys the session key. " +
 			"Call it when the task is done. Blocks until the user approves or rejects. Works for " +
 			"sessions whose key was lost in a restart too. With forget_only=true the record and key " +
-			"are dropped without asking, for sessions already revoked or expired on chain.",
+			"are dropped without asking, for sessions get_sessions refresh=true reports as not on chain. " +
+			"An expired session stays on chain and counts toward the account's session limit until it " +
+			"is revoked, so revoke it normally.",
 		InputSchema: objectSchema(map[string]any{
 			"session_address": stringProp("Address of the session, from create_session or get_sessions."),
 			"forget_only":     map[string]any{"type": "boolean", "description": "Only delete the local key."},
@@ -390,10 +473,14 @@ func sessionRevokeHandler(ctx context.Context, d *Deps, args map[string]any) (se
 		}
 	}
 
+	unlock := d.sessionLocks.lock(address)
 	d.Keys.Destroy(address)
+	deleteErr := d.Store.Delete(address)
 
-	if err := d.Store.Delete(address); err != nil {
-		return server.Result{}, err
+	unlock()
+
+	if deleteErr != nil {
+		return server.Result{}, deleteErr
 	}
 
 	text := fmt.Sprintf("Session %s revoked by %s and its key destroyed.", address, record.MasterAddress)

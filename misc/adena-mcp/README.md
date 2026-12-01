@@ -51,6 +51,10 @@ described in [packages/adena-extension/AGENT-HOST.md](../../packages/adena-exten
 
 ## Setup
 
+[docs/setup-guide.md](docs/setup-guide.md) is a short guide for people and
+agents: channels, development builds, other clients, browser paths and what to
+do in each state (`npx -y @adena-wallet/mcp guide` prints it).
+
 With the published npm package (macOS, Linux and Windows, arm64 and x64), one
 command sets up the machine:
 
@@ -150,11 +154,15 @@ removes the host manifests.
 
 The store builds of Adena (Chrome Web Store id `oefglhbffgfkcpboeackfgdagmlnihnh`,
 Firefox `adena-wallet@onbloc.xyz`) may always start the host. Any other build,
-such as an unpacked development build, must be added to the list in
+such as a qa, rc or unpacked development build, must be added to the list in
 `~/.adena-agent/extensions.json`, which installs, upgrades and every
-`adena-mcp` start apply to the browser manifests:
+`adena-mcp` start apply to the browser manifests. A manifest edited by hand is
+therefore overwritten; the list is kept across setup runs and updates. Setup
+adds an id with `--extension-id`, using the channel of the build (Adena's
+setup page prints the command):
 
 ```sh
+npx -y @adena-wallet/mcp@qa setup --extension-id <id>     # qa or development build; @rc for an rc build
 npx -y @adena-wallet/mcp extensions                 # list allowed ids and unallowed Adena builds found
 npx -y @adena-wallet/mcp extensions add <id>         # Chromium id (32 letters a-p) or Firefox add-on id
 npx -y @adena-wallet/mcp extensions add -path <dir>  # unpacked build directory (not on Windows)
@@ -242,7 +250,7 @@ as `agent://<client name>.agent`.
 | Error | Fix |
 |---|---|
 | `Specified native messaging host not found.` | Run `setup` (or `install-host`) again |
-| `Access to the specified native messaging host is forbidden.` | The extension id is not allowed: `npx -y @adena-wallet/mcp extensions add <id>` |
+| `Access to the specified native messaging host is forbidden.` | The extension id is not allowed: `npx -y @adena-wallet/mcp@<channel> setup --extension-id <id>` |
 | `host_untrusted` | Another program serves `~/.adena-agent/agent.sock`. Stop it and run `install-host` again |
 | `key_protection_unavailable` | This process could not protect session keys (see `key_protection` in `get_status`). Restart the server; `ADENA_MCP_ALLOW_UNHARDENED=1` accepts the risk |
 | `session_mismatch` / `session_not_found` | The session on chain differs from the request, or is missing: the request was changed on its way to Adena. The key is destroyed; revoke unknown sessions in Adena > Manage Sessions and reinstall the host |
@@ -347,7 +355,7 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/d
 | Tools against a fake Adena and chain | Unit tests | `internal/tools` |
 | Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
 | Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
-| npm release build | macOS, with `-race` | `Publish adena-mcp to npm` workflow |
+| npm release build | macOS, with `-race` | `Release adena-mcp` workflow |
 
 Not automated: the end-to-end flow in a real browser (installing the host,
 the permission prompt, the restart, approving popups, signing on a network).
@@ -400,15 +408,21 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   a host from different builds. A release replaces only an older host.
 - A release ships plugin files that pin it, so the rc it comes from must pin
   `X.Y.Z`. When the plugin files pin another version, the rc run commits the
-  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) and builds
-  that commit. `main` requires pull requests, so the `onbloc-release` app must
-  be allowed to bypass them in the branch protection; otherwise the run stops
-  and says so.
-- Tags, the pin commit and GitHub releases are made by the `onbloc-release`
-  app, through the organization's `RELEASE_APP_ID` variable and
-  `RELEASE_APP_PRIVATE_KEY` secret. The app needs contents (read and write).
+  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) in the `pin`
+  job and builds that commit. `main` requires pull requests, so the
+  `onbloc-release` app must be allowed to bypass them in the branch
+  protection; otherwise the run stops and says so. The pin lands on `main`
+  before the build and the publish approval, so a run that fails later leaves
+  it there for the next rc, and such an rc asks the `npm-release` reviewers
+  twice (pin, then publish).
+- rc and release tags, the pin commit and GitHub releases are made by the
+  `onbloc-release` app, through the `RELEASE_APP_ID` variable and the
+  `RELEASE_APP_PRIVATE_KEY` secret of the `npm-release` environment. The app
+  needs contents (read and write). qa tags, the promotion lock and the qa
+  request tag deletion use the workflow token.
 - A failed run can be re-run, failed jobs or all: the version comes from the
-  run's creation time, an rc reuses the pin commit its first attempt pushed,
+  run's creation time, an rc reuses the pin commit an earlier attempt pushed
+  (found in `main`'s history even after `main` moved on),
   and versions already on npm, an existing tag on the same commit and an
   existing GitHub release are skipped. A release whose tag already exists is
   accepted only from the same rc commit.
@@ -428,8 +442,31 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - `release` takes the rc to release by name, so re-running it releases the
   same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag.
-- Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
-  every channel; give that environment required reviewers. Moving to npm
+- Secrets and where they live:
+  - Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa,
+    and of the `npm-release` environment for rc and release.
+  - `RELEASE_APP_PRIVATE_KEY` is a secret of `npm-release` only, never at
+    repository or organization level. Only the rc pin job and rc/release
+    publishing use it.
+  - qa pushes its tags and the promotion lock with the workflow token.
+- A qa run builds a branch, workflow included, so the environments carry the
+  protection:
+  - Give both environments required reviewers who cannot approve their own
+    runs.
+  - Add a tag ruleset that lets only the release app create rc and release
+    tags: include `adena-wallet/mcp-v*` and exclude `adena-wallet/mcp-v*-qa.*`.
+    The workflow token creates the qa tags and `adena-wallet/mcp-promote-lock`,
+    so leave those outside the ruleset, and limit who may push the qa request
+    tags (`adena-wallet/mcp-qa/*`). A release accepts only an rc tag with one
+    stamp (`X.Y.Z-rc.<n>`), so a tag in the excluded pattern cannot pass as one.
+    In the same ruleset turn on "Restrict updates", "Restrict deletions" and
+    "Block force pushes": otherwise an rc tag could be moved to another `main`
+    commit that pins the same version, and that commit, never tested as the
+    rc, would be released; and deleting a release tag would make the next
+    plan go backwards.
+  - Limit `npm-release` with "Selected branches and tags" to the `main` branch
+    and no tag rules.
+- A release is refused unless its rc commit is on `main`. Moving to npm
   trusted publishing (OIDC) would drop the long-lived token; it needs the
   publisher configured on npmjs.com first. The workflow's actions are pinned to
   commit SHAs.

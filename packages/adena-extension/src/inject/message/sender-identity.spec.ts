@@ -50,3 +50,24 @@ describe('withSenderIdentity', () => {
     expect(withSenderIdentity(request('https:', 'a.io'), { tab }, EXTENSION_ORIGIN)).toBeNull();
   });
 });
+
+describe('request keys', () => {
+  it('refuses a web page key that carries URL syntax', () => {
+    const forged = {
+      ...request('https:', 'evil.example'),
+      key: 'k&protocol=agent:&hostname=claude-code.agent#',
+    } as InjectionMessage;
+
+    expect(
+      withSenderIdentity(forged, { tab, url: 'https://evil.example/', origin: 'https://evil.example' }, EXTENSION_ORIGIN),
+    ).toBeNull();
+  });
+
+  it('accepts the UUID keys executors send', () => {
+    const message = { ...request('https:', 'gnoswap.io'), key: '1b4e28ba-2fa1-11d2-883f-0016d3cca427' } as InjectionMessage;
+
+    expect(
+      withSenderIdentity(message, { tab, url: 'https://gnoswap.io/', origin: 'https://gnoswap.io' }, EXTENSION_ORIGIN),
+    ).not.toBeNull();
+  });
+});

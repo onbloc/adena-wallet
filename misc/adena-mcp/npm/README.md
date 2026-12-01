@@ -18,6 +18,16 @@ stays in locked memory and is never shown to the agent.
    CLI, Claude Desktop, Windsurf, OpenCode). `--clients claude,cursor` picks
    clients, `--no-clients` skips them, `--dry-run` only shows the changes.
 
+   For a qa, rc or other development build of Adena, add its extension id
+   and use its channel (`@qa` or `@rc`); Adena's setup page prints the
+   command:
+
+   ```sh
+   npx -y @adena-wallet/mcp@qa setup --extension-id <id>
+   ```
+
+   The id stays allowed across setup runs and updates.
+
 2. In Adena, turn on **Settings → AI Agent Connection**;
    Adena opens a setup page that walks you through the rest.
 
@@ -35,6 +45,9 @@ claude plugin install adena@adena
 
 `npx -y @adena-wallet/mcp uninstall-host` removes the host.
 
+`npx -y @adena-wallet/mcp guide` prints the [setup guide](https://github.com/onbloc/adena-wallet/blob/main/misc/adena-mcp/docs/setup-guide.md):
+other MCP clients, browser paths and what to do in each `get_status` state.
+
 ## Tools
 
 `get_status`, `connect_wallet`, `create_session`, `get_sessions`,
@@ -47,8 +60,9 @@ transaction in Adena instead.
 | Command | What it does |
 |---|---|
 | `adena-mcp` | Runs the MCP server over stdio |
-| `adena-mcp setup [--clients a,b] [--no-clients] [--dry-run] [--force] [-- <install flags>]` | Installs the host and registers the server with your AI clients |
-| `adena-mcp install-host [-extension-path <dir>] [-chrome-extension-id <id>] [-allow-detected]` | Copies the host to `~/.adena-agent/bin` and registers it with the installed browsers. It offers the unpacked Adena builds it finds in Chromium profiles and allows only those you confirm (`-detect=false` skips this). |
+| `adena-mcp setup [--extension-id <id>] [--clients a,b] [--no-clients] [--dry-run] [--force] [-- <install flags>]` | Installs the host and registers the server with your AI clients |
+| `adena-mcp guide` | Prints the setup guide |
+| `adena-mcp install-host [--extension-id <id>] [-extension-path <dir>] [-allow-detected]` | Copies the host to `~/.adena-agent/bin` and registers it with the installed browsers. It offers the unpacked Adena builds it finds in Chromium profiles and allows only those you confirm (`-detect=false` skips this). |
 | `adena-mcp extensions [list \| add <id> \| add -path <dir> \| remove <id> \| detect [-allow]]` | Manages the Adena builds besides the store build that may use the host. The list is kept in `~/.adena-agent/extensions.json` and applied on every install, upgrade and server start. |
 | `adena-mcp uninstall-host` | Removes the browser registrations and the copied host |
 | `adena-mcp version` | Prints the version |

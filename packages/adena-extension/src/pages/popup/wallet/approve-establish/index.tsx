@@ -7,7 +7,9 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
-import WalletConnect from '@components/pages/approve-establish/wallet-connect/wallet-connect';
+import WalletConnect, {
+  WalletConnectRequester,
+} from '@components/pages/approve-establish/wallet-connect/wallet-connect';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
@@ -27,6 +29,13 @@ function normalizeChainIds(value: unknown): string[] {
   return [];
 }
 
+const requesterFrom = (value: unknown): WalletConnectRequester => {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const text = (field: unknown): string | undefined =>
+    typeof field === 'string' && field.length > 0 ? field : undefined;
+  return { client: text(raw.client), program: text(raw.program) };
+};
+
 const ApproveEstablishContainer: React.FC = () => {
   const normalNavigate = useNavigate();
   const location = useLocation();
@@ -43,6 +52,7 @@ const ApproveEstablishContainer: React.FC = () => {
   const [chainIds, setChainIds] = useState<string[]>([]);
   // Agent processes ask again under a connected name; each needs its own approval.
   const [reapprove, setReapprove] = useState(false);
+  const [requester, setRequester] = useState<WalletConnectRequester>();
   const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [response, setResponse] = useState<InjectionMessage>();
@@ -79,6 +89,7 @@ const ApproveEstablishContainer: React.FC = () => {
         setAppName(message?.data?.name ?? 'Unknown');
         setChainIds(normalizeChainIds(message?.data?.chainIds));
         setReapprove(protocol === 'agent:' && message?.data?.reapprove === true);
+        setRequester(protocol === 'agent:' ? requesterFrom(message?.data?.requester) : undefined);
       }
     }
     catch (e) {
@@ -254,6 +265,7 @@ const ApproveEstablishContainer: React.FC = () => {
       loading={loading}
       logo={favicon || DefaultFavicon}
       app={appName}
+      requester={requester}
       processing={processing}
       done={done}
       onClickCancel={onClickCancel}

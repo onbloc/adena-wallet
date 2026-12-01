@@ -82,17 +82,23 @@ flowchart TD
    has no `connectNative`. The page records `AGENT_SETUP_RESUME` in local
    storage and calls `chrome.runtime.reload()`; the background reopens the
    page if the record is at most a minute old.
-3. **Host**: while the host is not connected the page shows how to install
-   it for this build (`chrome.management.getSelf().installType` and the
-   extension id): store builds get `npx -y @adena-wallet/mcp install-host`;
-   an unpacked build gets the repository build with
-   `adena-agent-host install -chrome-extension-id <its id>` and
-   `claude mcp add`; any other id gets `extensions add <id>` first. It sends
-   `AGENT_HOST_RECONNECT`
+3. **Host**: while the host is not connected the page says why, from
+   Chrome's reason for closing the port: no answer yet, host not installed,
+   or this build's id not allowed. It shows the setup command for this
+   build in two tabs: one to run in a terminal, and one with text to paste
+   to an AI agent. That text points to `npx -y @adena-wallet/mcp@<channel> guide`.
+   - Store builds get `npx -y @adena-wallet/mcp@latest setup`.
+   - Any other build also gets `--extension-id <its id>`, and the channel of
+     the tag it was built from: `ADENA_BUILD_TAG`, inlined at build time.
+     `-rc.` tags get `@rc`, release tags get `@latest`, and other tags and
+     untagged builds get `@qa`.
+   - The page never prints build-from-source commands.
+   - It sends `AGENT_HOST_RECONNECT`
    every 3 seconds, so a host the agent installs is picked up without a
    restart. The background accepts that message only from Adena's own pages.
    `host_busy` names the other browser instead.
-4. **Done**: points to `connect_wallet` and to this screen for the agent
+4. **Done**: the host is connected; the agent asks to connect and the user
+   approves it in the popup. It points to this screen for the agent
    policy. The page never unlocks Adena or edits the policy; it stays open
    while locked, since the restart locks Adena.
 
@@ -139,8 +145,28 @@ characters). A connection is bound to one process:
 - `connect` refuses a request without the peer's pid and start time
   (`unidentified_agent`); the host reads them from the OS.
 - Connections are approved one at a time. The connection popup shows
-  `<name> (<executable>)` and asks even when the name is already connected,
+  the agent's name, and below it, wrapped, the program that started it
+  and the agent's own executable, marked as reported by the operating
+  system. It asks even when the name is already connected,
   since each process needs its own approval. It unlocks the wallet if needed.
+- The starting program is the process that started the agent, past shells,
+  npm, npx and the adena-mcp launcher (also through npx's
+  `node_modules/.bin` link), as the host reads it from the OS
+  (`peer.client`). A node client such as Gemini CLI shows as node and its
+  script. Control and bidi characters in these paths are replaced before
+  they are shown. adena-mcp is the
+  peer for every MCP client, so its own path cannot tell Claude Code from
+  another program that runs it.
+- Popups are paused per starting program and agent name (the agent's
+  executable stands in when the starting program is unknown). After the user
+  rejects a connection popup, or leaves it open until the agent gives up or
+  it times out, new connection
+  popups from that agent are refused for a minute (`connect_cooldown`).
+  After 3 declines within 10 minutes the whole starting program is paused
+  for a minute, whatever name its agents use.
+  A process that already holds a valid token is answered without a popup
+  and is never paused. This is a speed limit, not a boundary: a program that
+  changes its path gets a new key.
 - On approval Adena issues 32 random bytes as the token and records its
   SHA-256 hash with the pid and start time for the approved account. The
   token is returned once and never stored.
@@ -188,7 +214,11 @@ each message passes Adena's message validators.
   context it checked.
 - Approvals are queued (at most 8) and shown one at a time. When its turn
   comes, a request is refused with `approval_pending` if another Adena popup
-  (a dApp's, say) is open; agent requests never close other popups.
+  (a dApp's, say) is open; agent requests never close other popups, and a
+  dApp request does not close an agent's popup, which may already be
+  approved and waiting for its block. Agent popups are recognized by their
+  URL, so this holds from the moment the window is created; a dApp popup
+  opens beside an open agent popup rather than over it.
 - A popup answer is accepted only from Adena's own extension pages, and an
   agent popup's only from that popup's window, so a content script or web
   page cannot answer it.

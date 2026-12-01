@@ -131,11 +131,14 @@ const connect = (inMemoryProvider: MemoryProvider): void => {
       writeStatus(busyStatus);
       return;
     }
-    handleAgentHostMessage(inMemoryProvider, message).then((response) => {
-      if (response && port === connected) {
-        connected.postMessage(response);
-      }
-    });
+    handleAgentHostMessage(inMemoryProvider, message)
+      .then((response) => {
+        if (response && port === connected) {
+          // Throws if the port closed meanwhile; the host is gone either way.
+          connected.postMessage(response);
+        }
+      })
+      .catch(() => undefined);
   });
 
   connected.onDisconnect.addListener(() => {

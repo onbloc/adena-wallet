@@ -27,6 +27,7 @@ export const existsAdenaPopups = async (): Promise<boolean> => {
   return windows.some(
     window =>
       window.type === 'popup'
-      && !!window.tabs?.some(tab => (tab.url ?? tab.pendingUrl ?? '').startsWith(popupPage)),
+      // A tab still loading reports url '', so it falls through to pendingUrl.
+      && !!window.tabs?.some(tab => (tab.url || tab.pendingUrl || '').startsWith(popupPage)),
   );
 };

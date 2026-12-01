@@ -4,7 +4,7 @@
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { sha256, toBase64, toHex } from 'adena-module';
 
-import { handleAgentHostMessage } from './agent-host-handler';
+import { connectThrottle, handleAgentHostMessage } from './agent-host-handler';
 import {
   AGENT_CONNECTION_TOKENS_STORAGE_KEY,
   agentSiteName,
@@ -187,5 +187,26 @@ describe('policy checks', () => {
       messages: [{ type: '/bank.MsgSend', value: { to_address: 'g1x', amount: '1ugnot' } }],
     });
     expect(response?.error?.code).toBe('master_requests_disabled');
+  });
+});
+
+describe('connection cooldown', () => {
+  it('still answers a connected process while its program is paused', async () => {
+    const token = await connect();
+    connectThrottle.pause(`${PEER.exe} claude-code`, PEER.exe);
+
+    const response = await call('connect', token);
+
+    expect(response?.error).toBeUndefined();
+    expect(response?.result).toMatchObject({ connection_token: token });
+  });
+
+  it('refuses a new connection from a paused program before any popup', async () => {
+    connectThrottle.pause(`${PEER.exe} claude-code`, PEER.exe);
+
+    expect((await call('connect', undefined))?.error?.code).toBe('connect_cooldown');
+    expect((await call('connect', undefined, { agent_name: 'codex' }))?.error?.code).not.toBe(
+      'connect_cooldown',
+    );
   });
 });

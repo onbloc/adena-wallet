@@ -92,7 +92,8 @@ func registerSendTransaction(r *server.Registry, d *Deps) {
 				"description": "Only simulate with the session key; nothing is broadcast (signer=session).",
 			},
 		}),
-		Annotations: server.Annotations{OpenWorld: true},
+		// Destructive, so MCP clients ask the user before a session signs.
+		Annotations: server.Annotations{Destructive: true, OpenWorld: true},
 		Handler: func(ctx context.Context, args map[string]any) (server.Result, error) {
 			return transact(ctx, d, args, false)
 		},
@@ -106,7 +107,8 @@ func registerSignTransaction(r *server.Registry, d *Deps) {
 			"returns the signed transaction (base64 amino). By default it signs with a session key; with " +
 			`signer="wallet" the user approves and signs it in Adena.`,
 		InputSchema: txSchema(nil),
-		Annotations: server.Annotations{OpenWorld: true},
+		// Destructive, so MCP clients ask the user before a session signs.
+		Annotations: server.Annotations{Destructive: true, OpenWorld: true},
 		Handler: func(ctx context.Context, args map[string]any) (server.Result, error) {
 			return transact(ctx, d, args, true)
 		},
@@ -256,9 +258,8 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 		return server.Result{}, err
 	}
 
-	// Simulations are signed too, so every use of the key is checked.
-	if connErr := requireLiveConnection(ctx, d); connErr != nil {
-		return server.Result{}, connErr
+	if verifyErr := ensureVerified(ctx, d, &record); verifyErr != nil {
+		return server.Result{}, verifyErr
 	}
 
 	mode := chain.Broadcast
@@ -271,7 +272,7 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 	}
 
 	result, err := d.Chain.Execute(ctx, chain.TxRequest{
-		Signer: key,
+		Signer: liveSigner{Signer: key, check: func() error { return requireLiveConnection(ctx, d) }},
 		Msgs: func(master crypto.Address) ([]std.Msg, error) {
 			return buildSessionMsgs(in.messages, master)
 		},
@@ -285,10 +286,56 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 		Mode:       mode,
 	})
 	if err != nil {
+		if errors.Is(err, chain.ErrSessionNotFound) {
+			return server.Result{}, forgetGoneSession(ctx, d, &record)
+		}
+
 		return server.Result{}, txError(err)
 	}
 
 	return sessionResult(&record, result, mode, len(in.messages)), nil
+}
+
+// forgetGoneSession drops the key of a session the chain no longer holds
+// (revoked in Adena or expired), so later calls do not pick it again. A
+// lagging node may not show a just-created session, so the key is kept
+// unless the session stays missing.
+func forgetGoneSession(ctx context.Context, d *Deps, record *session.Record) error {
+	gone, err := sessionGone(ctx, d, record)
+	if err != nil || !gone {
+		return &server.ToolError{
+			Code: "session_not_visible",
+			Message: "the RPC did not show session " + record.SessionAddress + " this time; nothing was " +
+				"broadcast and the session is kept. Retry shortly",
+		}
+	}
+
+	unlock := d.sessionLocks.lock(record.SessionAddress)
+	defer unlock()
+
+	d.Keys.Destroy(record.SessionAddress)
+
+	// Best effort: the key is gone either way, and get_sessions refresh
+	// marks the record later if this write fails.
+	revoke := func(r *session.Record) { r.Status = session.StatusRevoked }
+	_, _ = d.Store.Update(record.SessionAddress, revoke) //nolint:errcheck // see above
+
+	return txError(chain.ErrSessionNotFound)
+}
+
+// liveSigner asks Adena right before each signature, simulations included,
+// whether this process is still connected.
+type liveSigner struct {
+	chain.Signer
+	check func() error
+}
+
+func (s liveSigner) Sign(msg []byte) ([]byte, error) {
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+
+	return s.Signer.Sign(msg)
 }
 
 func sessionResult(record *session.Record, result chain.TxResult, mode chain.Mode, count int) server.Result {
@@ -395,8 +442,9 @@ func pickSession(
 	if !held {
 		return session.Record{}, nil, &server.ToolError{
 			Code: "session_key_lost",
-			Message: "the key for session " + address + " was lost when the server restarted; revoke it " +
-				"with revoke_session and create a new one",
+			Message: "this server no longer holds the key for session " + address + " (it restarted, or " +
+				"the session failed a check on chain); revoke it with revoke_session, or with " +
+				"forget_only=true if get_sessions refresh=true reports it not on chain, and create a new one",
 		}
 	}
 
@@ -449,6 +497,11 @@ func scopeError(messages []txMessage) *server.ToolError {
 }
 
 func txError(err error) error {
+	var toolErr *server.ToolError
+	if errors.As(err, &toolErr) {
+		return toolErr
+	}
+
 	var spendErr *chain.SpendError
 	if errors.As(err, &spendErr) {
 		return &server.ToolError{

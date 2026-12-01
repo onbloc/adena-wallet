@@ -177,9 +177,18 @@ key if its key, scope, budget or expiry differ from the request
 - The host sets each request's `peer` (pid, start time, executable) from the
   OS and replaces whatever the client sent. Adena refuses to connect a process
   without a pid and start time.
-- A process of the same user can ask to connect; the popup names the program.
-  It cannot reuse another process's connection, since the token is bound to
-  the issuing process.
+- A process of the same user, including another MCP server, can reach the
+  socket.
+  - Without a token it gets only `ping` and `get_status`: Adena's version
+    and whether a wallet exists.
+  - It can ask to connect. The popup shows the agent's name and the
+    program that started it, which the host reads from the OS. After a
+    rejected or ignored popup, that program's new connection popups pause
+    for a minute.
+  - It cannot reuse another process's connection, since the token is bound
+    to the issuing process.
+  - Every session and master account request still needs the user's
+    approval in Adena.
 - adena-mcp writes a request, and its token, only to a socket whose serving
   process is a host executable a browser manifest names (`host_untrusted`
   otherwise). This stops another program from posing as the host on the
@@ -202,6 +211,19 @@ key if its key, scope, budget or expiry differ from the request
   Content scripts relay requests only.
 - Native messaging lets only the store builds of Adena and the ids the user
   added start the host. Other extensions cannot reach Adena's background.
+- An extension the user loads from a directory, in Developer mode or with
+  `--load-extension`, can take any Chromium id through a copied manifest
+  `key`, the store build's id included.
+  - The store build is never loaded that way. While a profile has the store
+    id loaded from a directory, the host refuses to serve that id, and the
+    installer, `extensions list` and `get_status` name the build.
+  - A development build's id is derived from its directory, so another
+    extension gets that id only from the same directory.
+  - A Firefox temporary add-on can declare the store add-on id when the real
+    add-on is not installed in that profile; this is not detected.
+- Allowing an id prints where that id is loaded and what its manifest calls
+  itself, and warns that a name proves nothing. Allow only builds you loaded
+  yourself.
 - The setup page's request to retry the host (`AGENT_HOST_RECONNECT`) is
   accepted only from Adena's own pages: content scripts share the extension
   id, so the sender's URL is checked too. It can only start a connection
@@ -265,6 +287,14 @@ domain socket (Windows 10 1803 or later).
   it.
 
 ## Recommendations
+
+- Approve a connection only for the AI client you started; check the program
+  path in the popup.
+- Another MCP server, a web page or a file the agent reads can steer the
+  agent (prompt injection). Within an approved session the agent signs
+  without a popup. `send_transaction` and `sign_transaction` are marked
+  destructive so MCP clients ask before running them: do not auto-approve
+  them. Keep sessions narrow, short and low, and revoke them when done.
 
 - Read each approval in Adena: a session's key, paths, spend limit, period
   and expiry are shown there.

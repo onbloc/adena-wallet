@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
@@ -26,6 +28,7 @@ type extensionSetup struct {
 	changed bool
 	// interactive is true when a person answers on stdin.
 	interactive bool
+	cautioned   bool
 }
 
 func newExtensionSetup() (*extensionSetup, error) {
@@ -63,9 +66,66 @@ func (s *extensionSetup) add(id, source string) error {
 	if added {
 		s.changed = true
 		fmt.Fprintf(s.out, "allowed %s (%s)\n", id, source)
+		s.caution()
+		s.describeLoaded(id, "  ")
 	}
 
 	return nil
+}
+
+// caution says once that an allowed build is trusted with every agent
+// request, and that its name proves nothing.
+func (s *extensionSetup) caution() {
+	if s.cautioned {
+		return
+	}
+
+	s.cautioned = true
+
+	fmt.Fprintln(s.out, "  Allow only an Adena build you loaded yourself and checked in chrome://extensions "+
+		"(Developer mode): the host hands it every agent request, and any extension can call itself Adena.")
+}
+
+// describeLoaded says where a Chromium id is loaded and what its manifest says.
+func (s *extensionSetup) describeLoaded(id, indent string) {
+	if family, err := hostinstall.FamilyOf(id); err != nil || family != hostinstall.FamilyChrome {
+		return
+	}
+
+	browsers, err := hostinstall.Browsers(runtime.GOOS, s.home)
+	if err != nil {
+		return
+	}
+
+	found := hostinstall.FindExtension(browsers, id)
+	if len(found) == 0 {
+		fmt.Fprintf(s.out, "%snot loaded in any browser profile found here\n", indent)
+
+		return
+	}
+
+	for _, l := range found {
+		fmt.Fprintf(s.out, "%s%s\n", indent, l.Describe())
+
+		if l.FromDirectory && l.Name != "Adena" {
+			fmt.Fprintf(s.out, "%swarning: this build's manifest is named %q, not Adena\n", indent, l.Name)
+		}
+	}
+}
+
+// warnImpostors reports builds loaded from a directory under the store id,
+// which the host refuses to serve.
+func (s *extensionSetup) warnImpostors() {
+	browsers, err := hostinstall.Browsers(runtime.GOOS, s.home)
+	if err != nil {
+		return
+	}
+
+	for _, l := range hostinstall.StoreImpostors(browsers) {
+		fmt.Fprintf(s.out, "warning: the store build's id is used by an extension loaded from a directory "+
+			"(%s). The store build is never loaded that way, so it may be posing as Adena; the host refuses "+
+			"that id until it is removed in chrome://extensions\n", l.Describe())
+	}
 }
 
 func (s *extensionSetup) addPaths(paths []string) error {
@@ -93,6 +153,10 @@ func (s *extensionSetup) review(allowAll bool) error {
 	}
 
 	for _, u := range s.list.Unregistered(hostinstall.DetectUnpacked(browsers)) {
+		if s.interactive && !allowAll {
+			s.caution()
+		}
+
 		allow := allowAll
 		if !allow && s.interactive {
 			allow = s.confirm(fmt.Sprintf("Allow the unpacked Adena build %s from %s to use the agent host?",
@@ -151,18 +215,40 @@ func (s *extensionSetup) register(hostPath string) ([]string, error) {
 func (s *extensionSetup) resync() error {
 	paths := hostinstall.InstalledHostPaths(runtime.GOOS, s.home)
 	if len(paths) == 0 {
-		fmt.Fprintln(s.out, "the agent host is not installed yet; the list applies once it is "+
-			"(npx -y @adena-wallet/mcp setup)")
+		fmt.Fprintf(s.out, "the agent host is not installed yet; the list applies once it is (%s)\n",
+			hostinstall.SetupCommand(version, ""))
 
 		return nil
 	}
 
 	written, err := s.register(paths[0])
-	for _, path := range written {
-		fmt.Fprintln(s.out, "updated", path)
-	}
+	s.report(written)
 
 	return err
+}
+
+// report lists the manifests written per browser and the allowed ids, and
+// says where the list lives, since a manifest edited by hand is rewritten.
+func (s *extensionSetup) report(written []string) {
+	fmt.Fprintln(s.out, "Agent host manifests:")
+
+	if browsers, err := hostinstall.Browsers(runtime.GOOS, s.home); err == nil {
+		for _, b := range browsers {
+			path := hostinstall.ManifestPath(b)
+			if slices.Contains(written, path) {
+				fmt.Fprintf(s.out, "  %-15s %s\n", b.Name, path)
+			} else {
+				fmt.Fprintf(s.out, "  %-15s not found, skipped\n", b.Name)
+			}
+		}
+	}
+
+	s.print()
+	s.warnImpostors()
+	fmt.Fprintf(s.out, "The allowed ids are kept in %s. Every setup and adena-mcp start rewrites the "+
+		"manifests from it, so a manifest edited by hand is overwritten; change the list with "+
+		"\"extensions add <id>\" or \"setup --extension-id <id>\".\n",
+		filepath.Join(s.agent, hostinstall.ExtensionsFile))
 }
 
 func (s *extensionSetup) print() {
@@ -170,6 +256,10 @@ func (s *extensionSetup) print() {
 
 	for _, id := range s.list.ChromeIDs() {
 		fmt.Fprintf(s.out, "  %s  %s\n", id, s.source(id))
+
+		if id != hostinstall.AdenaChromeExtensionID {
+			s.describeLoaded(id, "      ")
+		}
 	}
 
 	fmt.Fprintln(s.out, "Firefox add-on ids:")
@@ -186,11 +276,40 @@ func (s *extensionSetup) source(id string) string {
 
 	for _, e := range append(append([]hostinstall.Extension(nil), s.list.Chrome...), s.list.Firefox...) {
 		if e.ID == id {
-			return e.Source
+			// Older lists and hand edits may hold raw text from a directory name.
+			return printable(e.Source)
 		}
 	}
 
 	return ""
+}
+
+// checkIDs requires each id to belong to the family of the flag it came with.
+func checkIDs(ids []string, family string) error {
+	for _, id := range ids {
+		got, err := hostinstall.FamilyOf(id)
+		if err != nil {
+			return err
+		}
+
+		if got != family {
+			return fmt.Errorf("%q is a %s id, not a %s one; pass it with -%s-extension-id", id, got, family, got)
+		}
+	}
+
+	return nil
+}
+
+// printable drops control characters, so stored text cannot rewrite the
+// terminal.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+
+		return r
+	}, text)
 }
 
 func runInstall(args []string) error {
@@ -207,6 +326,19 @@ func runInstall(args []string) error {
 
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+
+	// Checked before anything is copied or written.
+	if checkErr := checkIDs(chromeIDs, hostinstall.FamilyChrome); checkErr != nil {
+		return checkErr
+	}
+
+	if checkErr := checkIDs(firefoxIDs, hostinstall.FamilyFirefox); checkErr != nil {
+		return checkErr
+	}
+
+	if _, pathErr := hostinstall.AllowedChromeIDs(runtime.GOOS, "", nil, extensionPaths, false); pathErr != nil {
+		return pathErr
 	}
 
 	hostPath, err := installedExecutable()
@@ -252,9 +384,7 @@ func runInstall(args []string) error {
 	}
 
 	written, err := s.register(hostPath)
-	for _, path := range written {
-		fmt.Println("installed", path)
-	}
+	s.report(written)
 
 	if err != nil {
 		return err
@@ -341,6 +471,7 @@ func runExtensions(args []string) error {
 	switch command {
 	case "list":
 		s.print()
+		s.warnImpostors()
 
 		return s.review(false)
 	case "add":

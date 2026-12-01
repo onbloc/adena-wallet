@@ -16,7 +16,14 @@ import {
 import { NetworkMetainfo, RoutePath } from '@types';
 import { Account } from 'adena-module';
 
-import { AgentApprovalQueue, AgentRequestRegistry, throwIfCancelled } from './agent-approval-queue';
+import {
+  AGENT_CANCELLED,
+  AgentApprovalQueue,
+  AgentConnectThrottle,
+  AgentRequestRegistry,
+  PopupAbandonedError,
+  throwIfCancelled,
+} from './agent-approval-queue';
 import {
   AGENT_REQUEST_PROTOCOL,
   AGENT_SESSION_SPEND_DENOM,
@@ -260,25 +267,43 @@ const showPopup = async (
       complete();
     };
 
-    const onAbort = (): void =>
-      finish(() => {
-        closeWindow();
-        reject(cancelledError());
-      });
+    // Only a popup still on screen was ignored by the user; one that something
+    // else closed before its listeners were set (a dApp request racing its
+    // creation) decides nothing and must not pause the agent.
+    const popupStillOpen = async (): Promise<boolean> =>
+      windowId !== undefined
+      && chrome.windows
+        .get(windowId)
+        .then(() => true)
+        .catch(() => false);
 
-    const timer = setTimeout(
-      () =>
+    const popupGoneError = (): AgentHostRequestError =>
+      new AgentHostRequestError('cancelled', 'the approval window closed before the user answered');
+
+    // The agent gave up while its popup was on screen: the user ignored it.
+    // A host disconnect closes popups too, but decides nothing.
+    const onAbort = (): void => {
+      const agentGaveUp = signal.reason === AGENT_CANCELLED;
+      void (agentGaveUp ? popupStillOpen() : Promise.resolve(false)).then(open =>
+        finish(() => {
+          closeWindow();
+          reject(open ? new PopupAbandonedError() : cancelledError());
+        }),
+      );
+    };
+
+    const timer = setTimeout(() => {
+      void popupStillOpen().then(open =>
         finish(() => {
           closeWindow();
           reject(
-            new AgentHostRequestError(
-              'approval_timeout',
-              'the user did not respond in Adena in time',
-            ),
+            open
+              ? new AgentHostRequestError('approval_timeout', 'the user did not respond in Adena in time')
+              : popupGoneError(),
           );
         }),
-      APPROVAL_TIMEOUT_MS,
-    );
+      );
+    }, APPROVAL_TIMEOUT_MS);
 
     signal.addEventListener('abort', onAbort);
 
@@ -450,14 +475,28 @@ const handleGetStatus = async (
   };
 };
 
-// Shown in the connection popup; the executable comes from the host, not the
-// agent, and is only informational.
-const describeAgent = (agentName: string, peer: AgentPeer | undefined): string =>
-  `${agentName} (${peer?.exe ?? 'unidentified program'})`;
+// Shown in the connection popup beside the agent's own name. Both come from
+// the host's OS lookup; adena-mcp is the program for every MCP client, so the
+// one that started it is what tells clients apart.
+const requesterOf = (peer: AgentPeer | undefined): Record<string, string> => ({
+  ...(peer?.client ? { client: peer.client } : {}),
+  ...(peer?.exe ? { program: peer.exe } : {}),
+});
+
+// Connection popups are paused per agent (program and name), so two clients
+// in one terminal or editor are paused apart, and per program after repeated
+// declines.
+const connectProgramOf = (peer: AgentPeer | undefined): string =>
+  peer?.client ?? peer?.exe ?? 'unidentified program';
+
+const connectAgentOf = (agentName: string, peer: AgentPeer | undefined): string =>
+  `${connectProgramOf(peer)} ${agentName}`;
 
 // Connections are handled one at a time from check to token, so two processes
 // connecting under one name cannot ride on each other's approval.
 const connectQueue = new AgentApprovalQueue(MAX_QUEUED_APPROVALS);
+const CONNECT_COOLDOWN_MS = 60 * 1000;
+export const connectThrottle = new AgentConnectThrottle(CONNECT_COOLDOWN_MS);
 
 // Asks the user to connect this agent process, the way a dApp asks to
 // connect, and issues it a token. The approval popup also unlocks the wallet
@@ -481,6 +520,14 @@ const handleConnect = async (
     );
   }
 
+  // A paused program does not take a queue slot; a valid token is checked
+  // in the queue and never paused.
+  const program = connectProgramOf(request.peer);
+  const agent = connectAgentOf(agentName, request.peer);
+  if (!request.token) {
+    connectThrottle.check(agent, program);
+  }
+
   const grant = await connectQueue.run(async () => {
     const accountId = await requireWallet(core);
     if (request.token) {
@@ -496,18 +543,20 @@ const handleConnect = async (
 
     const establishedBefore = await core.establishService.isEstablishedBy(accountId, siteName);
     const rejectType = WalletResponseRejectType.CONNECTION_REJECTED;
-    const response = await openPopup(signal, agentName, {
-      route: RoutePath.ApproveEstablish,
-      type: 'ADD_ESTABLISH',
-      rejectType,
-      // reapprove keeps the popup from answering ALREADY_CONNECTED on its own.
-      data: { name: describeAgent(agentName, request.peer), reapprove: true },
+    const response = await connectThrottle.run(agent, program, async () => {
+      const answer = await openPopup(signal, agentName, {
+        route: RoutePath.ApproveEstablish,
+        type: 'ADD_ESTABLISH',
+        rejectType,
+        // reapprove keeps the popup from answering ALREADY_CONNECTED on its own.
+        data: { name: agentName, requester: requesterOf(request.peer), reapprove: true },
+      });
+      // Only an explicit approval issues a token; ALREADY_CONNECTED is not one.
+      if (answer?.status !== 'success') {
+        failureFrom(answer, rejectType);
+      }
+      return answer;
     });
-
-    // Only an explicit approval issues a token; ALREADY_CONNECTED is not one.
-    if (response?.status !== 'success') {
-      failureFrom(response, rejectType);
-    }
 
     // The popup reports the account it approved; another window may have
     // switched the selection meanwhile, and the token must not land there.

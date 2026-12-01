@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
 )
@@ -167,10 +169,23 @@ func (l Extensions) Unregistered(found []Unpacked) []Unpacked {
 }
 
 // Describe names where an unpacked build was found.
+// The path is quoted: whoever made the directory chose its name.
 func (u Unpacked) Describe() string {
 	if u.Browser == "" {
-		return u.Path
+		return strconv.Quote(u.Path)
 	}
 
-	return strings.TrimSpace(u.Browser+"/"+u.Profile) + ": " + u.Path
+	return u.Where() + ": " + strconv.Quote(u.Path)
+}
+
+// Where names the browser and profile only, without control characters: the
+// profile is a directory name.
+func (u Unpacked) Where() string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+
+		return r
+	}, strings.TrimSpace(u.Browser+"/"+u.Profile))
 }

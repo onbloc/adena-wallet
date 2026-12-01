@@ -14,7 +14,7 @@
 # (--force-with-lease), so a waiter never deletes a newer lock. A registry read
 # that fails stops the run before anything is written.
 #
-# Needs push access to origin (the checkout's credentials), NODE_AUTH_TOKEN,
+# Needs push access to origin (git credentials), NODE_AUTH_TOKEN,
 # and gh with GH_TOKEN and GITHUB_REPOSITORY to look up a holder's run.
 # PROMOTE_ATTEMPTS and PROMOTE_INTERVAL (seconds) tune the wait.
 set -euo pipefail
@@ -102,7 +102,7 @@ versions=$(npm view @adena-wallet/mcp versions --json --prefer-online)
 target=$(node "$release" highest --channel "$channel" --versions "$versions" --include "$version")
 
 for dir in "$@"; do
-  name=$(node -p "require(require('path').resolve('$dir', 'package.json')).name")
+  name=$(node -p "require(require('path').resolve(process.argv[1], 'package.json')).name" "$dir")
   current=$(npm view "$name" "dist-tags.$channel" --prefer-online)
   if node "$release" newer --version "$target" --than "$current"; then
     npm dist-tag add "$name@$target" "$channel"

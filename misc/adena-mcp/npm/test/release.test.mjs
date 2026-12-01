@@ -86,6 +86,11 @@ test('releases the core of a named rc', () => {
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.9.0-rc.1') }), /does not exist/);
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.2.0') }), /is not an rc tag/);
 
+  // One stamp only: a tag outside the rc ruleset cannot pass as an rc.
+  const forged = [...tags, tag('0.9.0-rc.1-qa.x')];
+  assert.throws(() => planRelease({ channel: 'release', tags: forged, rcTag: tag('0.9.0-rc.1-qa.x') }), /is not an rc tag/);
+  assert.throws(() => planRelease({ channel: 'release', tags: forged }), /the newest rc is adena-wallet\/mcp-v0.2.0-rc.1796083200/);
+
   // The released version itself passes as a retry; the workflow checks that
   // its tag is on the rc's commit. A newer rc published meanwhile is ignored.
   const retried = planRelease({

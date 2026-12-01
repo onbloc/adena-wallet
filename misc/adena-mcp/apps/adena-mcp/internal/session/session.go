@@ -166,6 +166,33 @@ func (s *Store) Put(record Record) error {
 	})
 }
 
+// Update changes the record for a session address in place and reports
+// whether it existed. A record deleted meanwhile, by this process or
+// another, is not written back.
+func (s *Store) Update(sessionAddress string, change func(*Record)) (bool, error) {
+	found := false
+
+	err := s.locked(func() error {
+		records, err := s.load()
+		if err != nil {
+			return err
+		}
+
+		i := slices.IndexFunc(records, func(r Record) bool { return r.SessionAddress == sessionAddress })
+		if i < 0 {
+			return nil
+		}
+
+		found = true
+
+		change(&records[i])
+
+		return s.save(records)
+	})
+
+	return found, err
+}
+
 // Scrub rewrites the file so fields earlier versions stored, such as keybase
 // passwords, are dropped.
 func (s *Store) Scrub() error {

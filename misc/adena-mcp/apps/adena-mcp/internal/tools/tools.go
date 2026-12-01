@@ -33,6 +33,7 @@ type Bridge interface {
 type Chain interface {
 	Execute(ctx context.Context, req chain.TxRequest) (chain.TxResult, error)
 	SessionAccount(ctx context.Context, rpcURL, master, session string) (*chain.Session, error)
+	NetworkID(ctx context.Context, rpcURL string) (string, error)
 }
 
 // Host installs and inspects the native messaging host.
@@ -45,6 +46,26 @@ type Host interface {
 	// Hints explain setup problems found on this machine, such as an Adena
 	// build that is not allowed to start the host.
 	Hints() []string
+	// Registration reports the manifests written and the extension ids they allow.
+	Registration() HostRegistration
+}
+
+// HostRegistration is where the host is registered and for which Adena builds.
+type HostRegistration struct {
+	Manifests []HostManifest
+	// ConfiguredIDs is the saved list the manifests are written from; a
+	// manifest the last write did not reach may differ.
+	ConfiguredIDs []string
+}
+
+// HostManifest is one installed manifest and the ids it actually allows.
+type HostManifest struct {
+	Path string `json:"path"`
+	// Error is set, and AllowedIDs unknown, when the manifest is unreadable.
+	Error      string   `json:"error,omitempty"`
+	AllowedIDs []string `json:"allowed_extension_ids"`
+	// Firefox manifests list add-on ids; the others list Chromium ids.
+	Firefox bool `json:"firefox,omitempty"`
 }
 
 // Updates reports a newer published adena-mcp, or nil.
@@ -61,7 +82,12 @@ type Deps struct {
 	Updates Updates
 	Keys    *sessionkey.Keyring
 	Store   *session.Store
-	Now     func() time.Time
+	// Version is this server's version; it picks the npm channel in commands.
+	Version string
+	// verified holds the network each key was confirmed on, in memory only.
+	verified     verifiedKeys
+	sessionLocks addressLocks
+	Now          func() time.Time
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config
@@ -222,6 +248,7 @@ func (d *Deps) publicRecord(r *session.Record) map[string]any {
 		"spend_period":    r.SpendPeriod,
 		"expires_at":      formatTime(r.ExpiresAt),
 		"status":          r.Status,
+		"expired":         r.Expired(d.Now()),
 		"key_held":        held,
 		"usable":          held && r.Usable(d.Now()),
 		"tx_hash":         r.TxHash,

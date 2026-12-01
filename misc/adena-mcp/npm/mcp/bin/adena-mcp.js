@@ -83,8 +83,31 @@ function packagedHost() {
   return path.join(binaryDir(), HOST_BINARY);
 }
 
+// --extension-id allows a development or QA build of Adena besides the store
+// build; the host keeps it in extensions.json for later installs and updates.
+function extensionIdFlags(id) {
+  if (!id || id.startsWith('-')) {
+    fail('--extension-id needs the id shown in chrome://extensions (Developer mode)');
+  }
+  return [/^[a-p]{32}$/.test(id) ? '-chrome-extension-id' : '-firefox-extension-id', id];
+}
+
+function hostInstallArgs(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--extension-id') {
+      out.push(...extensionIdFlags(args[(i += 1)]));
+    } else if (args[i].startsWith('--extension-id=')) {
+      out.push(...extensionIdFlags(args[i].slice('--extension-id='.length)));
+    } else {
+      out.push(args[i]);
+    }
+  }
+  return out;
+}
+
 function installHost(args) {
-  run(packagedHost(), ['install', '-copy', ...args]);
+  run(packagedHost(), ['install', '-copy', ...hostInstallArgs(args)]);
 }
 
 function packageVersion() {
@@ -109,8 +132,12 @@ function parseSetupArgs(args) {
       options.dryRun = true;
     } else if (arg === '--force') {
       options.force = true;
+    } else if (arg === '--extension-id') {
+      options.hostArgs.push(...extensionIdFlags(args[(i += 1)]));
+    } else if (arg.startsWith('--extension-id=')) {
+      options.hostArgs.push(...extensionIdFlags(arg.slice('--extension-id='.length)));
     } else if (arg === '--') {
-      options.hostArgs = args.slice(i + 1);
+      options.hostArgs.push(...args.slice(i + 1));
       break;
     } else {
       fail(`unknown setup option ${arg}; see: npx -y @adena-wallet/mcp help`);
@@ -125,7 +152,9 @@ function setup(args) {
   const options = parseSetupArgs(args);
 
   if (options.dryRun) {
-    process.stdout.write(`would copy ${HOST_BINARY} to ${path.join(agentHome(), 'bin')} and register it\n`);
+    process.stdout.write(
+      `would copy ${HOST_BINARY} to ${path.join(agentHome(), 'bin')} and run: install ${['-copy', ...options.hostArgs].join(' ')}\n`,
+    );
   } else {
     const host = spawnSync(packagedHost(), ['install', '-copy', ...options.hostArgs], {
       stdio: 'inherit',
@@ -146,12 +175,35 @@ function setup(args) {
     process.stdout.write(`\nAI clients:\n${lines.map((line) => `  ${line}`).join('\n')}\n`);
   }
 
+  const spec = packageSpec(packageVersion());
   process.stdout.write(
     '\nNext steps:\n' +
       '  1. In Adena: Settings > AI Agent Connection. Turn it on, or choose\n' +
       '     Continue setup if it is already on, and follow the setup page.\n' +
-      '  2. Restart your AI client and ask it to "connect my Adena wallet"; approve the connection in Adena.\n',
+      '  2. Restart your AI client and ask it to "connect my Adena wallet"; approve the connection in Adena.\n' +
+      `A development or QA build of Adena needs its id allowed once: npx -y ${spec} setup --extension-id <id>\n` +
+      `Other AI clients, states and browser paths: npx -y ${spec} guide\n`,
   );
+}
+
+function packageSpec(version) {
+  const { prereleaseChannel } = require('./clients');
+  return `@adena-wallet/mcp@${prereleaseChannel(version) ?? 'latest'}`;
+}
+
+// The setup guide ships in the package; a checkout reads it from docs/.
+function printGuide() {
+  const files = [path.join(__dirname, '..', 'GUIDE.md')];
+  if (path.basename(path.join(__dirname, '..', '..')) === 'npm') {
+    files.push(path.join(__dirname, '..', '..', '..', 'docs', 'setup-guide.md'));
+  }
+  for (const file of files) {
+    if (fs.existsSync(file)) {
+      process.stdout.write(fs.readFileSync(file, 'utf8'));
+      return;
+    }
+  }
+  fail('the setup guide is missing from this package');
 }
 
 function printHelp() {
@@ -163,11 +215,14 @@ function printHelp() {
       --no-clients      only install the agent host
       --dry-run         show what would change
       --force           replace an existing "adena" entry in JSON client configs
-      -- <flags>        flags for the host install, e.g. -- -chrome-extension-id <id>
-  install-host          install the agent host only
+      --extension-id id also allow this Adena build (development or QA); kept for later runs
+      -- <flags>        flags for the host install
+  install-host [--extension-id id]
+                        install the agent host only
   uninstall-host        remove the agent host
   extensions [list|add <id>|add -path <dir>|remove <id>|detect [-allow]]
                         manage the Adena builds besides the store build that may use the agent host
+  guide                 print the setup guide (states, other clients, browser paths)
   version               print the version
 `);
 }
@@ -192,6 +247,9 @@ switch (command) {
     break;
   case 'extensions':
     run(packagedHost(), ['extensions', ...rest]);
+    break;
+  case 'guide':
+    printGuide();
     break;
   case 'help':
   case '--help':
