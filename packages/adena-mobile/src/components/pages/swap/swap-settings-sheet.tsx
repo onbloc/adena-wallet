@@ -1,8 +1,8 @@
 import React, { ReactElement, useRef, useState } from 'react';
-import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, TextInputInstance, View, ViewStyle } from 'react-native';
+import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, TextInput, TextInputInstance, View, ViewStyle } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
-import { Button, Icon, Radio, Text } from '../../atoms';
+import { Button, Icon, IconButton, Text } from '../../atoms';
 import { BottomSheet, InlineAlert, TextField } from '../../molecules';
 import { useStyles } from './swap.styles';
 
@@ -21,6 +21,8 @@ export interface SwapSettingsSheetProps {
   deadlineError?: string;
   slippageValid: boolean;
   deadlineValid: boolean;
+  // e.g. "Receive at least 4.1 GNS" for the current quote at the draft slippage.
+  receiveAtLeastLabel?: string;
   // Valid and different from the saved settings.
   canSave: boolean;
   onSelectAuto: () => void;
@@ -29,11 +31,26 @@ export interface SwapSettingsSheetProps {
   onChangeDeadline: (value: string) => void;
   onSave: () => void;
   onClose: () => void;
+  // View each open starts on; the rows by default.
+  initialView?: SwapSettingsView;
 }
 
-type SettingsView = 'main' | 'slippage' | 'deadline';
+export type SwapSettingsView = 'main' | 'slippage' | 'deadline';
 
-const TITLES: Record<SettingsView, string> = { main: 'Swap settings', slippage: 'Max slippage', deadline: 'Swap deadline' };
+const TITLES: Record<SwapSettingsView, string> = { main: 'Swap settings', slippage: 'Slippage Settings', deadline: 'Swap deadline' };
+
+const SLIPPAGE_STEP = 0.1;
+const SLIPPAGE_MIN = 0.1;
+const SLIPPAGE_MAX = 50;
+
+// The value -/+ start from: the draft custom value, or Auto's.
+const steppedSlippage = (current: number, direction: 1 | -1): string => {
+  const next = Math.min(SLIPPAGE_MAX, Math.max(SLIPPAGE_MIN, Math.round((current + direction * SLIPPAGE_STEP) * 100) / 100));
+
+  return String(next);
+};
+
+const parsePercentLabel = (label: string): number => Number(label.replace('%', '').replace(',', '.')) || 0;
 
 interface SettingRowProps {
   label: string;
@@ -63,10 +80,11 @@ const SettingRow = ({ label, value, badge, onPress, testID }: SettingRowProps): 
   );
 };
 
-// Uniswap-style settings: two rows open second-level editors inside the same sheet; Save persists both.
+// Two rows open second-level editors inside the same sheet; Save persists both.
 export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement => {
   const styles = useStyles();
-  const [view, setView] = useState<SettingsView>('main');
+  const colors = useThemeColors();
+  const [view, setView] = useState<SwapSettingsView>(props.initialView ?? 'main');
   const slippageRef = useRef<TextInputInstance>(null);
   const deadlineRef = useRef<TextInputInstance>(null);
 
@@ -77,18 +95,34 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
     setWasVisible(props.visible);
 
     if (props.visible) {
-      setView('main');
+      setView(props.initialView ?? 'main');
     }
   }
 
   const back = (): void => setView('main');
 
-  const handleCustom = (): void => {
-    props.onSelectCustom();
-    setTimeout(() => slippageRef.current?.focus(), 0);
+  const autoValue = parsePercentLabel(props.autoSlippageLabel);
+
+  // Typing over Auto switches to a custom value.
+  const changeSlippage = (value: string): void => {
+    if (props.autoSlippage) {
+      props.onSelectCustom();
+    }
+
+    props.onChangeSlippage(value);
   };
 
-  const backButton = <Button label='Back' tone='tertiary' size='compact' leadingIcon='arrowLeft' fullWidth={false} style={styles.settingsBack} onPress={back} testID='swap-settings-back' />;
+  const step = (direction: 1 | -1): void => {
+    const current = props.autoSlippage ? autoValue : parsePercentLabel(props.slippageText || props.autoSlippageLabel);
+
+    changeSlippage(steppedSlippage(current, direction));
+  };
+
+  const backButton = (
+    <View style={styles.settingsBack}>
+      <IconButton icon='arrowLeft' accessibilityLabel='Back' onPress={back} testID='swap-settings-back' />
+    </View>
+  );
 
   return (
     <BottomSheet visible={props.visible} title={TITLES[view]} onClose={props.onClose}>
@@ -117,29 +151,43 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
         {view === 'slippage' && (
           <>
             {backButton}
-            <Text variant='meta' color='secondary'>Your swap reverts if the price moves against you by more than this.</Text>
-            <View style={styles.settingsOptions}>
-              <Radio label={`Auto (${props.autoSlippageLabel})`} selected={props.autoSlippage} onSelect={props.onSelectAuto} />
-              <Text variant='meta' color='secondary'>{`Auto uses ${props.autoSlippageLabel}, a safe default for most pairs.`}</Text>
-              <Radio label='Custom' selected={!props.autoSlippage} onSelect={handleCustom} />
+            <View style={styles.stepper}>
+              <IconButton icon='minusCircle' accessibilityLabel='Decrease slippage' onPress={() => step(-1)} testID='swap-settings-slippage-decrease' />
+              <Pressable
+                accessibilityRole='button'
+                accessibilityLabel='Auto slippage'
+                accessibilityState={{ selected: props.autoSlippage }}
+                onPress={props.onSelectAuto}
+                style={({ pressed }) => [styles.autoPill, props.autoSlippage ? styles.autoPillSelected : pressed && styles.autoPillPressed]}
+                testID='swap-settings-auto'
+              >
+                <Text variant='meta' style={props.autoSlippage ? styles.autoBadgeText : undefined} color={props.autoSlippage ? undefined : 'secondary'}>Auto</Text>
+              </Pressable>
+              <View style={styles.stepperValue}>
+                <TextInput
+                  ref={slippageRef}
+                  accessibilityLabel='Slippage (%)'
+                  value={props.autoSlippage ? autoValue.toFixed(2) : props.slippageText}
+                  onChangeText={changeSlippage}
+                  onFocus={props.autoSlippage ? props.onSelectCustom : undefined}
+                  placeholder={autoValue.toFixed(2)}
+                  placeholderTextColor={colors.text.disabled}
+                  keyboardType='decimal-pad'
+                  returnKeyType='done'
+                  submitBehavior='blurAndSubmit'
+                  onSubmitEditing={props.slippageValid ? back : undefined}
+                  style={styles.stepperInput}
+                  testID='swap-settings-slippage'
+                />
+                <Text variant='body' color='secondary'>%</Text>
+              </View>
+              <IconButton icon='plus' accessibilityLabel='Increase slippage' onPress={() => step(1)} testID='swap-settings-slippage-increase' />
             </View>
-            {!props.autoSlippage && (
-              <TextField
-                ref={slippageRef}
-                label='Slippage (%)'
-                value={props.slippageText}
-                onChangeText={props.onChangeSlippage}
-                placeholder={props.autoSlippageLabel.replace('%', '')}
-                keyboardType='decimal-pad'
-                returnKeyType='done'
-                submitBehavior='blurAndSubmit'
-                onSubmitEditing={props.slippageValid ? back : undefined}
-                error={props.slippageError}
-                testID='swap-settings-slippage'
-              />
-            )}
+            {props.slippageError
+              ? <Text variant='meta' color='error'>{props.slippageError}</Text>
+              : <Text variant='body' color='secondary'>{props.receiveAtLeastLabel ?? 'Your swap reverts if the price moves against you by more than this.'}</Text>}
             {props.slippageWarning && !props.slippageError && <InlineAlert tone='warning' title={props.slippageWarning} />}
-            <Button label='Done' disabled={!props.slippageValid} onPress={back} testID='swap-settings-done' />
+            <Button label='Done' tone='secondary' disabled={!props.slippageValid} onPress={back} testID='swap-settings-done' />
           </>
         )}
         {view === 'deadline' && (

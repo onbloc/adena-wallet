@@ -39,3 +39,7 @@ export const CustomChanged: Story = {
 export const HighSlippage: Story = {
   args: { autoSlippage: false, slippageText: '10', slippageValueLabel: '10.00%', slippageWarning: 'High slippage: your swap may be front-run and fill at a worse price.', canSave: true },
 };
+
+export const Slippage: Story = { args: { initialView: 'slippage', receiveAtLeastLabel: 'Receive at least 206.53016 GNS' } };
+
+export const SlippageCustom: Story = { args: { initialView: 'slippage', autoSlippage: false, slippageText: '5.5', slippageValueLabel: '5.50%', canSave: true } };
