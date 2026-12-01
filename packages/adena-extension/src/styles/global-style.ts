@@ -92,7 +92,7 @@ export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean; $si
     position: relative;
     width: 100%;
     height: 100%;
-    min-width: 360px;
+    min-width: ${({ $sidePanel }): string => ($sidePanel ? '320px' : '360px')};
     min-height: 540px;
     min-height: 492px;
     height: 100%;

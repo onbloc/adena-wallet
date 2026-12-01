@@ -3,6 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -148,7 +149,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
 
   const onClickCancel = (): void => {
     if (!requestData) {
-      window.close();
+      closeApprovalSurface();
       return;
     }
     chrome.runtime.sendMessage(

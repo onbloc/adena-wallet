@@ -34,10 +34,12 @@ import {
 } from '@inject/message/methods/transaction-event';
 
 import { InjectionMessage, MessageHandler } from './inject/message';
+import { initSidePanelHost } from './inject/side-panel/side-panel-host';
 
 const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
 initAgentHostBridge(inMemoryProvider);
+initSidePanelHost();
 
 const transactionEventStore = new TransactionEventStore();
 

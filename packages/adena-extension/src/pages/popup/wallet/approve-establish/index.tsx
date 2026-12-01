@@ -7,6 +7,7 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import WalletConnect from '@components/pages/approve-establish/wallet-connect/wallet-connect';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -238,7 +239,7 @@ const ApproveEstablishContainer: React.FC = () => {
   };
 
   const onClickCancel = (): void => {
-    window.close();
+    closeApprovalSurface();
   };
 
   const onClickConnect = (): void => {

@@ -225,6 +225,8 @@ export default defineConfig(({ mode }) => {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
           'agent-setup': resolve(root, 'agent-setup.html'),
+          // The side panel shell iframes this page; crx() only knows the shell.
+          'sidepanel-app': resolve(root, 'sidepanel-app.html'),
           // crx() picks up Chrome's `side_panel` page but not Firefox's `sidebar_action`.
           ...(isFirefox ? { sidepanel: resolve(root, 'sidepanel.html') } : {}),
         },

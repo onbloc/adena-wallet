@@ -3,6 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
@@ -94,7 +95,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           signature: response.signature,
         }),
       );
-      window.close();
+      closeApprovalSurface();
       return true;
     }
     catch (error) {
@@ -109,7 +110,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseRejectType.SIGN_REJECTED,
           ),
         );
-        window.close();
+        closeApprovalSurface();
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -124,7 +125,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseFailureType.ACCOUNT_MISMATCH,
           ),
         );
-        window.close();
+        closeApprovalSurface();
         return true;
       }
       if (message.includes('Ledger')) {
@@ -139,7 +140,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           WalletResponseFailureType.UNEXPECTED_ERROR,
         ),
       );
-      window.close();
+      closeApprovalSurface();
       return true;
     }
   };
@@ -154,7 +155,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
         WalletResponseRejectType.SIGN_REJECTED,
       ),
     );
-    window.close();
+    closeApprovalSurface();
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

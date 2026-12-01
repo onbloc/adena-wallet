@@ -15,6 +15,7 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { makeTransactionScannerUrl, toScannerNetworkInfo } from '@common/utils/scanner-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { BroadcastMultisigTransaction } from '@components/molecules/broadcast-multisig-transaction';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -438,7 +439,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
     if (currentAccount && requestData && gnoProvider) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        window.close();
+        closeApprovalSurface();
         return;
       }
       if (!isMultisigAccount(currentAccount)) {

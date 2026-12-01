@@ -10,6 +10,7 @@ import {
   getSiteName,
   parseParameters,
 } from '@common/utils/client-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import WalletConnect from '@components/pages/approve-establish/wallet-connect/wallet-connect';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -83,7 +84,7 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      window.close();
+      closeApprovalSurface();
     }
   }, [currentAccount, key]);
 
@@ -189,7 +190,7 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
         WalletResponseRejectType.CONNECTION_REJECTED,
       ),
     );
-    window.close();
+    closeApprovalSurface();
   };
 
   const onClickConnect = (): void => {
