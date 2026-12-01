@@ -37,12 +37,23 @@ export class AgentApprovalQueue {
   }
 }
 
-// Limits connection prompts per program: one waiting at a time, and a pause
-// after the user declines or ignores one, so a local process cannot keep
-// prompting until the user gives in.
-export class AgentConnectThrottle {
-  private readonly pending = new Set<string>();
+// A cancel that arrives while the approval popup is open: the agent gave up
+// waiting, so the user ignored the popup.
+export class PopupAbandonedError extends AgentHostRequestError {
+  constructor() {
+    super('cancelled', 'the agent cancelled the request');
+  }
+}
 
+const isDeclined = (error: unknown): boolean =>
+  error instanceof PopupAbandonedError
+  || (error instanceof AgentHostRequestError
+    && (error.code === 'rejected' || error.code === 'approval_timeout'));
+
+// Pauses connection popups for a program after the user rejects or ignores
+// one. It is a speed limit, not a boundary: a program that changes its path
+// gets a new key.
+export class AgentConnectThrottle {
   private readonly pausedUntil = new Map<string, number>();
 
   constructor(
@@ -50,7 +61,7 @@ export class AgentConnectThrottle {
     private readonly now: () => number = Date.now,
   ) {}
 
-  public async run<T>(program: string, task: () => Promise<T>): Promise<T> {
+  public check(program: string): void {
     const remainingMs = (this.pausedUntil.get(program) ?? 0) - this.now();
     if (remainingMs > 0) {
       throw new AgentHostRequestError(
@@ -58,28 +69,24 @@ export class AgentConnectThrottle {
         `the user recently declined a connection from this program; retry in ${Math.ceil(remainingMs / 1000)} seconds`,
       );
     }
-    if (this.pending.has(program)) {
-      throw new AgentHostRequestError(
-        'approval_pending',
-        'a connection from this program is already waiting for approval in Adena',
-      );
-    }
+  }
 
-    this.pending.add(program);
+  public pause(program: string): void {
+    this.pausedUntil.set(program, this.now() + this.cooldownMs);
+  }
+
+  // Runs a popup for program unless it is paused, and pauses it when the
+  // user rejects or ignores the popup.
+  public async run<T>(program: string, popup: () => Promise<T>): Promise<T> {
+    this.check(program);
     try {
-      return await task();
+      return await popup();
     }
     catch (error) {
-      if (
-        error instanceof AgentHostRequestError
-        && (error.code === 'rejected' || error.code === 'approval_timeout')
-      ) {
-        this.pausedUntil.set(program, this.now() + this.cooldownMs);
+      if (isDeclined(error)) {
+        this.pause(program);
       }
       throw error;
-    }
-    finally {
-      this.pending.delete(program);
     }
   }
 }

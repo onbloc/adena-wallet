@@ -20,6 +20,7 @@ import {
   AgentApprovalQueue,
   AgentConnectThrottle,
   AgentRequestRegistry,
+  PopupAbandonedError,
   throwIfCancelled,
 } from './agent-approval-queue';
 import {
@@ -265,10 +266,12 @@ const showPopup = async (
       complete();
     };
 
+    // Cancelled while its popup was on screen: the user ignored it.
     const onAbort = (): void =>
       finish(() => {
+        const shown = windowId !== undefined;
         closeWindow();
-        reject(cancelledError());
+        reject(shown ? new PopupAbandonedError() : cancelledError());
       });
 
     const timer = setTimeout(
@@ -455,16 +458,24 @@ const handleGetStatus = async (
   };
 };
 
-// Shown in the connection popup; the executable comes from the host, not the
-// agent, and is only informational.
-const describeAgent = (agentName: string, peer: AgentPeer | undefined): string =>
-  `${agentName} (${peer?.exe ?? 'unidentified program'})`;
+// Shown in the connection popup. The name is the agent's own; the programs
+// come from the host. adena-mcp is the peer for every MCP client, so the
+// program that started it is what tells one client from another.
+const describeAgent = (agentName: string, peer: AgentPeer | undefined): string => {
+  const exe = peer?.exe ?? 'unidentified program';
+  return peer?.client ? `${agentName} (started by ${peer.client}, via ${exe})` : `${agentName} (${exe})`;
+};
+
+// The key connection popups are paused by: the program that started the
+// agent, or the agent's own program and name when that is unknown.
+const connectProgramOf = (agentName: string, peer: AgentPeer | undefined): string =>
+  peer?.client ?? `${peer?.exe ?? 'unidentified program'} ${agentName}`;
 
 // Connections are handled one at a time from check to token, so two processes
 // connecting under one name cannot ride on each other's approval.
 const connectQueue = new AgentApprovalQueue(MAX_QUEUED_APPROVALS);
 const CONNECT_COOLDOWN_MS = 60 * 1000;
-const connectThrottle = new AgentConnectThrottle(CONNECT_COOLDOWN_MS);
+export const connectThrottle = new AgentConnectThrottle(CONNECT_COOLDOWN_MS);
 
 // Asks the user to connect this agent process, the way a dApp asks to
 // connect, and issues it a token. The approval popup also unlocks the wallet
@@ -488,8 +499,14 @@ const handleConnect = async (
     );
   }
 
-  const program = request.peer?.exe ?? 'unidentified program';
-  const grant = await connectThrottle.run(program, () => connectQueue.run(async () => {
+  // A paused program does not take a queue slot; a valid token is checked
+  // in the queue and never paused.
+  const program = connectProgramOf(agentName, request.peer);
+  if (!request.token) {
+    connectThrottle.check(program);
+  }
+
+  const grant = await connectQueue.run(async () => {
     const accountId = await requireWallet(core);
     if (request.token) {
       const state = await connectionStateOf(core, accountId, agentName, request);
@@ -504,18 +521,20 @@ const handleConnect = async (
 
     const establishedBefore = await core.establishService.isEstablishedBy(accountId, siteName);
     const rejectType = WalletResponseRejectType.CONNECTION_REJECTED;
-    const response = await openPopup(signal, agentName, {
-      route: RoutePath.ApproveEstablish,
-      type: 'ADD_ESTABLISH',
-      rejectType,
-      // reapprove keeps the popup from answering ALREADY_CONNECTED on its own.
-      data: { name: describeAgent(agentName, request.peer), reapprove: true },
+    const response = await connectThrottle.run(program, async () => {
+      const answer = await openPopup(signal, agentName, {
+        route: RoutePath.ApproveEstablish,
+        type: 'ADD_ESTABLISH',
+        rejectType,
+        // reapprove keeps the popup from answering ALREADY_CONNECTED on its own.
+        data: { name: describeAgent(agentName, request.peer), reapprove: true },
+      });
+      // Only an explicit approval issues a token; ALREADY_CONNECTED is not one.
+      if (answer?.status !== 'success') {
+        failureFrom(answer, rejectType);
+      }
+      return answer;
     });
-
-    // Only an explicit approval issues a token; ALREADY_CONNECTED is not one.
-    if (response?.status !== 'success') {
-      failureFrom(response, rejectType);
-    }
 
     // The popup reports the account it approved; another window may have
     // switched the selection meanwhile, and the token must not land there.
@@ -538,7 +557,7 @@ const handleConnect = async (
       await requirePolicyKey(core),
     );
     return { token: issued, accountId: approvedAccountId };
-  }, signal));
+  }, signal);
 
   // The result describes the account the token was granted for. If another
   // window selected a different one meanwhile, report that instead of

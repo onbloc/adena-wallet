@@ -181,9 +181,10 @@ key if its key, scope, budget or expiry differ from the request
   socket.
   - Without a token it gets only `ping` and `get_status`: Adena's version
     and whether a wallet exists.
-  - It can ask to connect. The popup names the program, a program has one
-    request waiting at most, and a rejected program waits a minute before
-    asking again.
+  - It can ask to connect. The popup shows the agent's name and the
+    program that started it, which the host reads from the OS. After a
+    rejected or ignored popup, that program's new connection popups pause
+    for a minute.
   - It cannot reuse another process's connection, since the token is bound
     to the issuing process.
   - Every session and master account request still needs the user's

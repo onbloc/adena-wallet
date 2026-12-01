@@ -145,11 +145,20 @@ characters). A connection is bound to one process:
 - `connect` refuses a request without the peer's pid and start time
   (`unidentified_agent`); the host reads them from the OS.
 - Connections are approved one at a time. The connection popup shows
-  `<name> (<executable>)` and asks even when the name is already connected,
+  `<name> (started by <program>, via <executable>)` and asks even when the
+  name is already connected,
   since each process needs its own approval. It unlocks the wallet if needed.
-- Each program (by executable) may have one connection waiting. After the
-  user rejects one or lets it time out, the program's connections are refused
-  for a minute (`connect_cooldown`), so a local process cannot keep prompting.
+- `<program>` is the process that started the agent, past npx, node and
+  shells, as the host reads it from the OS (`peer.client`). adena-mcp is the
+  peer for every MCP client, so its own path cannot tell Claude Code from
+  another program that runs it.
+- Popups are paused per program (`peer.client`, or the executable and agent
+  name when it is unknown). After the user rejects a connection popup, or
+  leaves it open until the agent gives up or it times out, new connection
+  popups from that program are refused for a minute (`connect_cooldown`).
+  A process that already holds a valid token is answered without a popup
+  and is never paused. This is a speed limit, not a boundary: a program that
+  changes its path gets a new key.
 - On approval Adena issues 32 random bytes as the token and records its
   SHA-256 hash with the pid and start time for the approved account. The
   token is returned once and never stored.

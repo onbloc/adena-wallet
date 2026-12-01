@@ -68,6 +68,9 @@ export interface AgentPeer {
   // Process start time, opaque. With pid it identifies one process.
   start?: string;
   exe?: string;
+  // The program that started the agent (e.g. the AI client running
+  // adena-mcp), as the host found it; best effort.
+  client?: string;
 }
 
 export interface AgentHostRequest {
@@ -228,6 +231,13 @@ const parsePeer = (value: unknown): AgentPeer | undefined => {
     && value.exe.length <= MAX_PEER_EXE_LENGTH
   ) {
     peer.exe = value.exe;
+  }
+  if (
+    typeof value.client === 'string'
+    && value.client.length > 0
+    && value.client.length <= MAX_PEER_EXE_LENGTH
+  ) {
+    peer.client = value.client;
   }
   return peer;
 };
