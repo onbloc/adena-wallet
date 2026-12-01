@@ -25,6 +25,7 @@ export const useStyles = makeStyles(colors => ({
   },
   rowValue: { flexShrink: 1 },
   traitsSection: { gap: spacing.space12 },
-  traits: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space12 },
-  trait: { width: '47%', padding: spacing.space16, borderRadius: radius.surface, backgroundColor: colors.background.subtle, gap: spacing.space12 },
+  // Two columns flush with both edges; a lone last tile stays left.
+  traits: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space12 },
+  trait: { width: '48.5%', padding: spacing.space16, borderRadius: radius.surface, backgroundColor: colors.background.subtle, gap: spacing.space12 },
 }));
