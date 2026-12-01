@@ -62,3 +62,5 @@ export const Error: Story = { args: { error: 'Network request failed' } };
 export const BuyUnavailable: Story = { args: { onBuy: undefined } };
 
 export const ProfilePhoto: Story = { args: { accountAvatarPhoto: SAMPLE_AVATAR_PHOTO } };
+
+export const ViewOnly: Story = { args: { viewOnly: true, accountName: 'moul', onBackUpPhrase: fn() } };
