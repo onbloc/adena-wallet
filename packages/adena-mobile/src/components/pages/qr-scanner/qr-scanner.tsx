@@ -1,9 +1,9 @@
 import React, { ReactElement, ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { Button, Spinner, Text } from '../../atoms';
+import { Button, IconButton, Spinner, Text } from '../../atoms';
 import { EmptyState, InlineAlert, Screen, TopBar } from '../../molecules';
-import { styles } from './qr-scanner.styles';
+import { styles, useStyles } from './qr-scanner.styles';
 
 export type QrScannerStatus = 'requesting' | 'scanning' | 'denied' | 'no-device';
 
@@ -28,36 +28,49 @@ const CORNERS = [
   { key: 'bottom-right', style: styles.bottomRight },
 ];
 
-export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onFromPhotos, onShowMyQr, onClose }: QrScannerPageProps): ReactElement => (
-  <Screen
-    header={<TopBar title='Scan QR code' variant='root' onBack={onClose} />}
-    footer={onShowMyQr && <Button label='Show my QR code' onPress={onShowMyQr} />}
-  >
-    {status === 'denied' && (
-      <EmptyState
-        title='Camera access needed'
-        description='Allow camera access in Settings to scan a wallet address QR code.'
-        actionLabel='Open settings'
-        onAction={onOpenSettings}
-      />
-    )}
-    {status === 'no-device' && <EmptyState title='No camera available' description='This device has no camera that can scan QR codes.' />}
-    {(status === 'scanning' || status === 'requesting') && (
-      <>
-        <View style={styles.viewport} testID='qr-scanner'>
-          {status === 'scanning' && <View style={StyleSheet.absoluteFill}>{camera}</View>}
-          <View style={styles.frame}>
-            {CORNERS.map(corner => <View key={corner.key} style={[styles.corner, corner.style]} />)}
-            {status === 'requesting'
-              ? <View style={styles.spinner}><Spinner tone='inverse' /></View>
-              : <View style={styles.scanLine} />}
+export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onFromPhotos, onShowMyQr, onClose }: QrScannerPageProps): ReactElement => {
+  const themed = useStyles();
+
+  // Fire and forget: the container's promise must not leak through the press handler.
+  const handleFromPhotos = (): void => {
+    onFromPhotos?.();
+  };
+
+  return (
+    <Screen
+      header={<TopBar onBack={onClose} />}
+      footer={onShowMyQr && <Button label='Show my QR code' tone='secondary' onPress={onShowMyQr} />}
+    >
+      <Text variant='title' align='center' accessibilityRole='header'>Scan a QR code</Text>
+      {status === 'denied' && (
+        <EmptyState
+          title='Camera access needed'
+          description='Allow camera access in Settings to scan a wallet address QR code.'
+          actionLabel='Open settings'
+          onAction={onOpenSettings}
+        />
+      )}
+      {status === 'no-device' && <EmptyState title='No camera available' description='This device has no camera that can scan QR codes.' />}
+      {(status === 'scanning' || status === 'requesting') && (
+        <View style={themed.card}>
+          <View style={styles.viewport} testID='qr-scanner'>
+            {status === 'scanning' && <View style={StyleSheet.absoluteFill}>{camera}</View>}
+            <View style={styles.frame}>
+              {CORNERS.map(corner => <View key={corner.key} style={[styles.corner, corner.style]} />)}
+              {status === 'requesting'
+                ? <View style={styles.spinner}><Spinner tone='inverse' /></View>
+                : <View style={styles.scanLine} />}
+            </View>
+            <Text variant='meta' color='inverse' align='center' style={styles.hint}>{hint}</Text>
           </View>
-          <Text variant='meta' color='inverse' align='center'>{hint}</Text>
         </View>
-        <Text variant='body' color='secondary' align='center'>Point your camera at a QR code to scan a wallet address.</Text>
-      </>
-    )}
-    {onFromPhotos && <Button label='From photos' leadingIcon='image' tone='secondary' size='compact' onPress={onFromPhotos} testID='qr-from-photos' />}
-    {error && <InlineAlert tone='error' title={error} />}
-  </Screen>
-);
+      )}
+      {onFromPhotos && (
+        <View style={styles.photos}>
+          <IconButton icon='image' accessibilityLabel='From photos' onPress={handleFromPhotos} testID='qr-from-photos' />
+        </View>
+      )}
+      {error && <InlineAlert tone='error' title={error} />}
+    </Screen>
+  );
+};

@@ -1,27 +1,32 @@
 import { StyleSheet } from 'react-native';
 
-import { palette, radius, spacing } from '../../../theme';
+import { fixedColors, makeStyles, radius, spacing } from '../../../theme';
 
-const FRAME_SIZE = 262;
-const CORNER_SIZE = 80;
+const CORNER_SIZE = 56;
 const CORNER_STROKE = 3;
 
+// Camera preview stays dark in both schemes.
 export const styles = StyleSheet.create({
   viewport: {
-    aspectRatio: 0.9,
-    borderRadius: radius.sheet,
+    aspectRatio: 1,
+    borderRadius: radius.surface,
     overflow: 'hidden',
-    backgroundColor: palette.neutral900,
+    backgroundColor: fixedColors.black,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.space32,
   },
-  frame: { width: FRAME_SIZE, height: FRAME_SIZE, alignItems: 'center', justifyContent: 'center' },
-  corner: { position: 'absolute', width: CORNER_SIZE, height: CORNER_SIZE, borderColor: palette.neutral0 },
-  topLeft: { top: 0, left: 0, borderTopWidth: CORNER_STROKE, borderLeftWidth: CORNER_STROKE, borderTopLeftRadius: radius.sheet },
-  topRight: { top: 0, right: 0, borderTopWidth: CORNER_STROKE, borderRightWidth: CORNER_STROKE, borderTopRightRadius: radius.sheet },
-  bottomLeft: { bottom: 0, left: 0, borderBottomWidth: CORNER_STROKE, borderLeftWidth: CORNER_STROKE, borderBottomLeftRadius: radius.sheet },
-  bottomRight: { bottom: 0, right: 0, borderBottomWidth: CORNER_STROKE, borderRightWidth: CORNER_STROKE, borderBottomRightRadius: radius.sheet },
-  scanLine: { width: '72%', height: CORNER_STROKE, borderRadius: radius.circle, backgroundColor: palette.neutral0 },
+  frame: { width: '72%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center' },
+  corner: { position: 'absolute', width: CORNER_SIZE, height: CORNER_SIZE, borderColor: fixedColors.white },
+  topLeft: { top: 0, left: 0, borderTopWidth: CORNER_STROKE, borderLeftWidth: CORNER_STROKE, borderTopLeftRadius: radius.surface },
+  topRight: { top: 0, right: 0, borderTopWidth: CORNER_STROKE, borderRightWidth: CORNER_STROKE, borderTopRightRadius: radius.surface },
+  bottomLeft: { bottom: 0, left: 0, borderBottomWidth: CORNER_STROKE, borderLeftWidth: CORNER_STROKE, borderBottomLeftRadius: radius.surface },
+  bottomRight: { bottom: 0, right: 0, borderBottomWidth: CORNER_STROKE, borderRightWidth: CORNER_STROKE, borderBottomRightRadius: radius.surface },
+  scanLine: { width: '72%', height: CORNER_STROKE, borderRadius: radius.circle, backgroundColor: fixedColors.white },
   spinner: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  hint: { position: 'absolute', bottom: spacing.space12, left: spacing.space12, right: spacing.space12 },
+  photos: { alignItems: 'center' },
 });
+
+export const useStyles = makeStyles(colors => ({
+  card: { padding: spacing.space24, borderRadius: radius.sheet, backgroundColor: colors.background.subtle },
+}));
