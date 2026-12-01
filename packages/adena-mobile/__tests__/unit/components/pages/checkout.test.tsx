@@ -31,5 +31,6 @@ describe('CheckoutPage', () => {
     await renderPage(<CheckoutPage {...props({ providers: [] })} />);
 
     expect(screen.getByText('No providers available')).toBeTruthy();
+    expect(screen.queryByText(/provider’s portal/)).toBeNull();
   });
 });
