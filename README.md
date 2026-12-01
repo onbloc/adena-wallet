@@ -1,15 +1,15 @@
 # adena-ai
 
-An injectable wallet assistant for browser and Node applications, with an on-device React Native
-playground. `AIAgent` reads through a bounded harness and prepares unsigned transactions through
-the host's `WalletSdk` implementation. It never signs, broadcasts, or handles private keys.
+An injectable wallet assistant for browser and Node applications. `AIAgent` reads through a
+bounded harness and prepares unsigned transactions through the host's `WalletSdk`
+implementation. It never signs, broadcasts, or handles private keys.
 
-The mock app and CLI are testbeds; neither is part of the library package.
+The CLI chat and the scenario tests are Mac testbeds; neither is part of the library package.
 
 ## Stack
 
-Library: TypeScript, AI SDK v7, Zod v4, MCP. Browser builds target ES2022; Node requires 22+.
-The optional native playground uses Expo SDK 58 / React Native 0.88 and llama.rn.
+Library: TypeScript, AI SDK v7, Zod v4, MCP. Browser builds target ES2022; Node requires 22.12+.
+The testbeds run the model locally through llama-server (llama.cpp) or on the hosted OpenAI model.
 
 ## Use as a library
 
@@ -24,13 +24,12 @@ module resolution. The repository builds with TypeScript 6.0.
 npm install
 npm run build
 npm pack --pack-destination /tmp
-# In the consuming project:
-npm install /tmp/adena-ai-llm-poc-1.0.0.tgz
+# In the consuming project (`ai` and `zod` are peers: their types appear in the public API, so the app supplies one shared copy):
+npm install /tmp/adena-ai-llm-poc-1.0.0.tgz ai zod
 ```
 
 The package remains private; packing does not publish it. Only `dist`, the README, and package
-metadata are shipped. Browser consumers do not install Expo, React, React Native, llama, or any
-wallet SDK.
+metadata are shipped. Consumers do not install React, React Native, llama, or any wallet SDK.
 
 | Import | Public API |
 | --- | --- |
@@ -39,7 +38,6 @@ wallet SDK.
 | `adena-ai-llm-poc/llm/remote` | `createLLMRemote`, hosted OpenAI options |
 | `adena-ai-llm-poc/harness` | `Harness`, budgets and tool-source contracts |
 | `adena-ai-llm-poc/harness/onbloc` | Onbloc mainnet reader/tool source |
-| `adena-ai-llm-poc/llm/device` | Optional native `LLMOnDevice`, `createLLM`, React hook |
 
 ```ts
 import { AIAgent } from 'adena-ai-llm-poc';
@@ -66,52 +64,6 @@ API keys, provider/browser CORS, approved endpoints, and account/network selecti
 host's responsibility. Keep application-owned provider secrets on a backend, not in a
 distributed extension.
 
-The native subpath requires optional peers `@react-native-ai/llama`, `llama.rn`, `react`,
-`react-native`, and `react-native-blob-util`. It is the only entry that exports `createLLM()`; browser code uses
-`createLLMRemote()` instead. Native hosts provide the missing Web APIs before loading the
-library; the playground demonstrates this in `src/mock/app/polyfills.js`.
-
-
-## Run
-
-llama.rn is a native module, so **Expo Go does not work**. A dev build is required
-(Xcode for iOS, Android SDK for Android).
-
-```bash
-npm install
-npm run ios       # native playground; generates src/mock/app/ios/ and builds
-npm run android   # native playground; generates src/mock/app/android/ and builds
-```
-
-`npm start` starts that playground's Metro server. `npm run native:prebuild` generates its native
-projects without launching them; it is separate from `npm run build`, which builds the library.
-
-First launch: tap **Load**. The model (~1.4 GB) is downloaded from Hugging Face once,
-then loaded from local storage (works offline afterwards).
-
-Model files are cached by the full Hugging Face model ID, not just the filename. Different
-repositories may safely use the same filename. Downloads stream to a temporary native file;
-only a successful download is published as a cached model. The former filename-only cache
-cannot establish a file's repository, so it is not reused or deleted automatically: upgrading
-from that cache requires one new download. Delete file removes only the selected model's new cache.
-
-### Release builds for a phone
-
-Connect the phone to install (iOS: unlocked, USB, trusted, Developer Mode on, a Team set in
-Xcode under Signing & Capabilities; Android: USB debugging on), then:
-
-```bash
-make build ios        # Release build only; prints the .app path (no phone needed)
-make build android    # Release build only; prints the .apk path
-make deploy ios       # build, sign missing frameworks, install and launch
-make deploy android   # build via expo run:android and install through adb
-DEVICE=<id> make deploy ios   # pick a phone when several are connected (UDID / adb serial)
-```
-
-A Release build carries its JS, so any code change needs a new `make build` / `make deploy`.
-A free Apple account signs for 7 days; after that, deploy again. On the first iOS install,
-trust the developer in Settings > General > VPN & Device Management.
-
 ## Structure
 
 Three libraries, each with one main class, and the test-only code on top of them:
@@ -119,15 +71,11 @@ Three libraries, each with one main class, and the test-only code on top of them
 ```
 src/index.ts                  Browser-safe library entry (no app registration or global polyfills)
 src/llm/                      The language model
-  core/                         portable, no React Native: LLM (interface), LLMFromModel (any AI SDK
-                                model), generate (events, TTFT, tok/s, warnings), ToolLoop (the hook
-                                an agent drives the tool loop with), index.ts
+  core/                         portable: LLM (interface), LLMFromModel (any AI SDK model), generate
+                                (events, TTFT, tok/s, warnings), ToolLoop (the hook an agent drives
+                                the tool loop with), index.ts
   remote/                       createLLMRemote({ apiKey }): the hosted OpenAI model (Responses API), fixed to
-                                `gpt-6-luna`. No React Native
-  device/                       LLMOnDevice (llama.rn): load/unload/generate, status for React;
-                                useLlm(llm) hook; runtime.ts, modelStorage.ts (namespaced native file cache),
-                                config.ts (model, context size); jsonGrammar.ts (structured output without the Jinja grammar)
-    createLlm.ts                native-only createLLM(remote?): on-device or hosted
+                                `gpt-6-luna`
 src/harness/                  Bounds and polices a tool-using run
   core/                         Harness: step/token/time budget, scopes, decisions. No model, no AI SDK
   mcp/                          tool sources backed by MCP servers (Onbloc), and a fake one for tests
@@ -135,24 +83,21 @@ src/agent/                    AIAgent({ llm, harness, wallet }): the assistant
   agent.ts, aiSdkBridge.ts      the entry point: one turn (history, classification, answer), a harness run as a ToolLoop
   toolRecord.ts                 the compact record of a turn's tool calls kept in the history
   requestIntent.ts              schema-constrained request classification before wallet execution
+  realmCall.ts                  realm function signatures, argument types and their grounding
   answerGuard.ts, prompts.ts    the answer checked against what the tools returned; the system prompt
   wallet/                       the WalletSdk port, ToolName/status constants, the zod tools
 src/mock/                     Test-only code, nothing above depends on it
   wallet/                       MockWalletSdk (read-only), fixture, tokens, funding the mock from Onbloc
-  app/                          separate Expo project with entry/config, scoped chat persistence,
-                                model/settings/transcript components and benchmark log
   cli/                          make chat (chat.ts), with-server.sh
-  scenario/                     scenarios, their check, the runner and the benchmark engine (portable: jest and app)
+  scenario/                     scenarios, their check and the runner
 ```
 
-Browser consumers use `llm/remote` or supply an AI SDK model to `LLMFromModel`. Native consumers
-import `createLLM` from `llm/device` and call `load()` before running an on-device model.
+Consumers use `llm/remote` or supply an AI SDK model to `LLMFromModel`.
 
 Dependencies point down only, and `npm run lint` enforces it: `mock` may use everything;
-`agent` may use `llm/core` and `harness`, not `mock` or `llm/device`; `llm` and `harness`
-never import each other, the agent, or the mock. `llm/core` and `llm/remote` run without
-React Native; `harness/core` does not know its plugins in `harness/mcp`. Modules are imported
-through their `index.ts`.
+`agent` may use `llm/core` and `harness`, not `mock`; `llm` and `harness` never import each
+other, the agent, or the mock. `harness/core` does not know its plugins in `harness/mcp`.
+Modules are imported through their `index.ts`.
 
 ## Conversations and context limits
 
@@ -211,10 +156,10 @@ not proof of the current balance. Balance amounts are formatted by code even whe
 reads succeed in the same run; those extra reads must not cause a raw base-unit model summary to
 replace the formatted balances.
 
-The app restores chats separately for each endpoint, chain and account; switching scopes
-aborts the old turn and clears pending choices. Keep the same separation when using `saved`
-outside the app. It keeps one `ChatSession` per scope and reuses its agent while the model and
-wallet match. Each transaction callback stays bound to its originating turn and scope.
+A host that keeps several conversations (for example per endpoint, chain and account) should keep
+one `ChatSession` per scope, abort the old turn and clear pending choices when switching, and
+reuse an agent only while the model and wallet match. Each transaction callback stays bound to its
+originating turn and scope.
 
 ## Intent-first wallet execution
 
@@ -326,7 +271,7 @@ structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)
 ```
 
 There is no account in the wallet or in the agent: each wallet method builds a transaction from
-the arguments it is given. Each run binds the account selected by the app, and the agent injects
+the arguments it is given. Each run binds the account selected by the host, and the agent injects
 it as `from`; the model never chooses it. Chat, questions and explanations work without an
 account; a lookup or a preparation without one fails with `AGENT_ACCOUNT_REQUIRED` (link a wallet).
 Use a separate agent (or `reset()`) when switching accounts.
@@ -433,16 +378,18 @@ the host still controls network permissions and whether local HTTP endpoints are
 
 ## Free chat (desktop)
 
-To see how far the model gets with plain human language, talk to it yourself. It runs on this
-Mac through llama-server. Every request is classified first, with or without an account: an
-explanation or a clarification is answered without tools, while reading wallet data or preparing a
-transaction needs the account, and without one the agent fails with `AGENT_ACCOUNT_REQUIRED` (link
-a wallet). `--onbloc` gives the chat that account, the app's prompt and its tools. It answers in the
-language you write in (English and Korean both work; the scenarios in
-`src/mock/scenario/scenarios.ts` include Korean prompts, and you can type any language into the chat).
+To see how far the model gets with plain human language, talk to it yourself. `make chat` runs
+the model on this Mac through llama-server; `make chat remote` uses the hosted OpenAI model
+(`OPENAI_API_KEY`, billed by OpenAI). Every request is classified first, with or without an
+account: an explanation or a clarification is answered without tools, while reading wallet data
+or preparing a transaction needs the account, and without one the agent fails with
+`AGENT_ACCOUNT_REQUIRED` (link a wallet). `--onbloc` gives the chat that account, the wallet
+prompt and its tools. It answers in the language you write in (English and Korean both work; the
+scenarios in `src/mock/scenario/scenarios.ts` include Korean prompts).
 
 ```bash
 make chat                                        # interactive, no account: questions only; the conversation is remembered
+make chat remote                                 # the same on the hosted OpenAI model
 make chat PROMPT="What is GNOT?"                 # one question, then exit
 make chat ARGS="--onbloc"                        # with an account: wallet data and actions (below)
 make chat ARGS="--context-tokens 4096"           # lower the chat's context budget
@@ -452,26 +399,22 @@ In the chat: tool calls and their results are printed as `>` / `->` lines, and a
 transaction as `[transaction prepared, not signed]` with its fields. `/balances` shows the mock
 balances, `/reset` forgets the conversation and resets the wallet, `/exit` quits; Ctrl-C stops
 an answer in progress. A stopped or failed question is not remembered. The context defaults to
-8192 tokens; older completed turns are automatically discarded when needed. `--context-tokens`
-sets a smaller budget; `/reset` explicitly forgets the chat. An oversized current question is
-rejected rather than truncated.
+8192 tokens locally and 128000 remotely; older completed turns are automatically discarded when
+needed. `--context-tokens` sets a smaller budget; `/reset` explicitly forgets the chat. An
+oversized current question is rejected rather than truncated.
 
 ### The wallet: Onbloc reads, mock transactions
 
-`make chat ARGS="--onbloc"` and the app's Settings tab (MCP URL and My address, both editable)
-read from the Onbloc api-v3 MCP: balances, tokens and transactions come from mainnet.
-`transfer` and `approve` build a transaction with the mock wallet and show it (the app as a card:
-"Not signed. Sign it in your wallet."). The mock wallet starts with the address's real GNOT and
-GNS balances (read once when the wallet is created); `/reset` and the app's Reset wallet read
-them again. Defaults are the dev endpoint and account in `src/mock/app/onblocSettings.ts`; for
-the CLI, `EXPO_PUBLIC_ONBLOC_MCP_URL` / `EXPO_PUBLIC_ONBLOC_ACCOUNT` override them. Clearing both
-fields in Settings leaves the chat without an account: questions are still answered, and wallet
-data or actions fail with `AGENT_ACCOUNT_REQUIRED`.
+`make chat ARGS="--onbloc"` reads from the Onbloc api-v3 MCP: balances, tokens and transactions
+come from mainnet. With `--allow-transaction-preparation`, `transfer` and `approve` build an
+unsigned transaction with the mock wallet and print it. The mock wallet starts with the
+address's real GNOT and GNS balances (read once when the wallet is created); `/reset` reads them
+again. The dev endpoint and account are the defaults in `src/mock/cli/chat.ts`;
+`ONBLOC_MCP_URL` / `ONBLOC_ACCOUNT` override them.
 
-Realm function calls are off by default. The CLI needs `--allow-transaction-preparation
---allow-realm-calls`; the app's Settings has an *Allow realm function calls* switch, available
-only while transaction preparation is on. The mock wallet builds an unsigned `/vm.m_call` with no
-coins, and the card lists the realm, the function and each `name (type)` argument with a warning.
+Realm function calls are off by default and also need `--allow-realm-calls`. The mock wallet
+builds an unsigned `/vm.m_call` with no coins, and the printout lists the realm, the function and
+each `name (type)` argument with a warning.
 
 ## Scenario tests (real model)
 
@@ -550,8 +493,7 @@ other classified lookups must produce actual successful read results.
 
 A failure prints the prompt, the model's tool calls and its answer. The model is not
 deterministic across builds or machines, so a failing scenario can be a model limit or a prompt
-problem, not necessarily a code bug. Set `SCENARIO_URL` to use another server. The jest-expo
-preset replaces `fetch` with a stub, hence the separate config.
+problem, not necessarily a code bug. Set `SCENARIO_URL` to use another server.
 
 ### Hosted model (OpenAI)
 
@@ -569,76 +511,13 @@ OPENAI_API_KEY=... make scenario-remote
 ```
 
 Keys come from the environment only, never from the repo; `.env` is git-ignored, but jest does not
-read it, so export the variable. Do not put a key in an `EXPO_PUBLIC_*` variable: those are
-bundled into the app. The test title names the target (`[openai:gpt-6-luna]`). The context window
-is far above the local 8192, so the agent's token budgets differ from a local run.
-
-In the app, Settings > *Model* switches between the on-device model and OpenAI (API key only; the
-model and endpoint are fixed). The key is kept in memory only (re-enter it after a restart), is sent
-only to OpenAI, and is not written to the benchmark log. Requests stream through `expo/fetch`.
+read it, so export the variable. The test title names the target (`[openai:gpt-6-luna]`). The
+context window is far above the local 8192, so the agent's token budgets differ from a local run.
 
 Supported root-object output schemas retain OpenAI's strict structured-output format. Root
 unions (`oneOf` / `anyOf`) use JSON mode because OpenAI rejects those roots; their schema is
 included in the model instructions, and the returned JSON must still pass client-side validation.
 That fallback does not provide provider-enforced schema conformance.
-
-## Benchmark in the app (on a phone)
-
-The Chat tab has a **Benchmark** button next to Run. It runs on the loaded model and shows a live
-log; when it ends, **Copy** puts the whole log (conditions, every run, the result) on the clipboard.
-It stops with **Stop benchmark**; a stopped run can be copied too.
-
-- **Empty prompt box:** the scenarios chosen in Settings (*Benchmark scenarios*: English 16, Korean 16,
-  both, the 18 typo scenarios, or one of Arguments, Routing, Reads and Follow-ups) run *Benchmark
-  runs* times (default 10), round by round so heat spreads over the whole run. Each Korean scenario
-  is the twin of an English one and expects the same outcome. Each run is PASS or FAIL against what
-  the scenario expects, and a FAIL says what the model got wrong. The extra sets are kept apart so
-  *Both* stays comparable between runs.
-- **Repeat:** the hard tool-calling cases (token info, an instruction hidden in tool output, a
-  chain fact no tool gives, and three follow-ups) run *Benchmark runs* times each (try 30-100) at
-  **temperature 0.7**: at temperature 0 repeats mostly give the same answer, which says little
-  about how often the model is right. The log header says so. A stopped Repeat run is still
-  balanced round by round.
-- **Text in the prompt box:** that prompt, in any language, runs *Benchmark runs* times and the
-  transactions it prepared are counted by outcome (`consistent: yes` only if every run prepared the
-  same one).
-- **Judged on summaries** (recipient or spender, amount, token, kind of transaction): what the model
-  chose. Both CLI scenarios and the app benchmark use SDK-free unsigned mock drafts.
-  `make scenario` additionally checks the actual draft message's destination, integer amount
-  and token path; this does not validate protobuf encoding or perform real signing.
-- **Fixed conditions**, so numbers compare across devices and builds: temperature 0, 512 output
-  tokens, no thinking, a fresh conversation per run, a mock wallet (10 GNOT, 250 GNS, contact `carol`)
-  and fake Onbloc reads in process. Settings values, the Settings address and the Onbloc and
-  transaction-preparation switches do not apply. Wallet and MCP reads use no network; a hosted LLM
-  still calls its model provider.
-- **Report:** passes per scenario (or outcomes per prompt), errors by code (`AGENT_INTENT_INVALID`,
-  ...), time per run (mean, p50, p95, max) and the first half against the second half, which
-  shows thermal throttling. A development build is slower on the JavaScript side than a release
-  build; the log says which one ran.
-- **Tool calling and intervals:** `tool choice` checks the expected calls and disallows unrelated
-  calls; transfer and approval scenarios allow a balance read. Scenarios that only specify no
-  transaction do not specify tool calls and are excluded. `arguments (right tool only)` checks
-  specified read inputs or the prepared transaction summary; unavailable comparisons are excluded.
-  Rates show a 95% Wilson interval, as do scenarios run at least 20 times. Interpreting these
-  intervals requires independent, identically distributed runs; repeated model outputs may be correlated.
-- **Time per model call:** every run line ends with the time of each model call, e.g.
-  `[classify 1.9s, extract 3.2s]`, and the report adds mean, p50, p95 and output tokens per call and
-  the time spent outside the model (wallet, MCP reads, JavaScript). The labels come from the
-  order of the agent's structured calls (first `classify`, then `extract`; a call without an output
-  schema is `answer`), not from the agent itself.
-- **Why a run failed:** a FAIL that prepared nothing says what the model asked the wallet for and
-  how the wallet answered (or what the model said instead), e.g. `the model asked approve({"spender":
-  "g1...가",...}); the wallet refused: invalid_address`. On Mac the Korean scenarios exposed this: the
-  model copies a particle written right after an address (`...주소가`) into the recipient.
-- **Runtime in the header:** whether a GPU is used (and why not), the devices, the CPU features
-  llama.cpp prints, the model file and the model load time. This is what tells an Android result on
-  the CPU from one on a GPU. Device model, chipset, power mode and the device's temperature are not
-  available to the app: write them down with the log.
-- Before the first run it reads the fake Onbloc once, to fail early if that does not work in the
-  phone's runtime. This works on iOS (Hermes); it has not been run on Android yet.
-
-The engine (`src/mock/scenario/benchmark.ts`) needs only a `ScenarioRunner`, so the same code runs
-against any `LLM`; `make scenario` shares the same summary check (`check.ts`).
 
 ## Metrics
 
@@ -647,34 +526,16 @@ against any `LLM`; `make scenario` shares the same summary check (`check.ts`).
   because their multiple model phases do not have one comparable decode interval. Their total
   time and output-token count include classification.
 - Provider warnings (e.g. unsupported options) are shown under the output.
-- Memory / thermal are not measured in-app; use Xcode Instruments or Android Studio Profiler.
+- Memory / thermal are not measured; use Xcode Instruments.
 
 ## Notes
 
-- Qwen3.5 thinks by default, which adds latency; the **Thinking** switch is off by default
-  (`reasoning: 'none'`).
-- The configured `n_ctx` defaults to 8192; only the final runtime fallback is 2048. Output tokens must fit below it. The desktop
-  llama-server (`-c` in `src/mock/cli/with-server.sh`, `SERVER_CONTEXT_TOKENS` in
-  `src/mock/cli/lib/server.ts`) must use the same value to match the phone. Change the model or
-  context size in `src/llm/device/config.ts`.
-- Device load, unload and file removal execute in request order. An equivalent model and
-  effective context configuration reuses the ready model; changing the configuration reloads it.
-  During `unloading`, model access is unavailable and active generations are cancelled before
-  native completion draining and release. Playground model controls are blocked during chat,
-  benchmarks, preparation and lifecycle transitions.
+- Qwen3.5 thinks by default, which adds latency; the testbeds turn it off (`reasoning: 'none'`,
+  and `--reasoning off` in `src/mock/cli/with-server.sh`).
+- The local context is 8192 tokens: `-c` in `src/mock/cli/with-server.sh` and
+  `SERVER_CONTEXT_TOKENS` in `src/mock/cli/lib/server.ts` must use the same value.
 - Caller and tool-loop cancellation signals are combined: either can stop generation, including
   before the first provider call. A loop cannot replace or disable the caller's cancellation.
-- Structured output (classification, proposals) must not use llama.rn's Jinja path: for a
-  reasoning model like Qwen3.5 its grammar is registered as a user grammar, so llama.cpp never
-  prefills the generation prompt. The grammar then asks the model to write the assistant header
-  itself and allows a free-text `<think>` block before the JSON: a 2B model fills it with long
-  reasoning (~260 tokens, ~10 s on a phone) and the JSON arrives with that text in front, so the
-  request fails with `AGENT_INTENT_INVALID`. `src/llm/device/jsonGrammar.ts` sends `jinja: false`
-  for structured calls, which gives a plain JSON-schema grammar. It relies on the model's legacy
-  chat template (ChatML for Qwen); a model whose template is not supported there fails with
-  `this custom template is not supported`. The cause is in native code shared with Android, so
-  Android should be affected the same way (not verified there). llama-server on the desktop does
-  not show it.
 
 ## Scripts
 
@@ -694,6 +555,5 @@ make test   # typecheck + lint + jest (mock model, no LLM)
 make scenario # plain-language requests -> transactions, against the local model (slow; not in make test)
 make scenario-remote # the same scenarios on the hosted OpenAI model (costs money): needs OPENAI_API_KEY
 make chat   # talk to the local model; PROMPT="..." asks once, ARGS="--onbloc" adds the wallet
-make build  # Release build only: make build ios|android
-make deploy # Release build + install on a connected phone: make deploy ios|android
+make chat remote # the same chat on the hosted OpenAI model: needs OPENAI_API_KEY
 ```

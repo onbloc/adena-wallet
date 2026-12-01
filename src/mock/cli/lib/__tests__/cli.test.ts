@@ -53,6 +53,17 @@ describe('chat realm calls', () => {
   });
 });
 
+describe('chat remote model', () => {
+  it('is opt-in and keeps the wallet flags', () => {
+    expect(parseChatArgs([]).remote).toBe(false);
+    expect(parseChatArgs(['--remote', '--onbloc', '--allow-transaction-preparation'])).toMatchObject({ remote: true, allowTransactionPreparation: true });
+  });
+
+  it.each([['--url', 'http://127.0.0.1:1/v1'], ['--model', 'qwen']])('rejects %s, a local-server option', (flag, value) => {
+    expect(() => parseChatArgs(['--remote', flag, value])).toThrow('--url and --model apply to the local server, not --remote.');
+  });
+});
+
 describe('boundedNumber', () => {
   const values = (text?: string) => new Map(text === undefined ? [] : [['n', text]]);
 

@@ -1,5 +1,5 @@
 // Runs requests through a stateful agent over fixed Onbloc reads. The caller supplies the model
-// and wallet, so jest and the native benchmark share the same runner.
+// and wallet, so local and hosted runs share the same runner.
 import { AIAgent, type PreparedTransaction, type WalletSdk } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
 import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';

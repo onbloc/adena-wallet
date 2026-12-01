@@ -1,6 +1,5 @@
-// https://docs.expo.dev/guides/using-eslint/
 const { defineConfig } = require('eslint/config');
-const expoConfig = require('eslint-config-expo/flat');
+const tseslint = require('typescript-eslint');
 
 /** A path and every file below it, whatever the number of `../` in front. */
 const ban = (...names) => names.flatMap((name) => [`**/${name}`, `**/${name}/**`]);
@@ -11,7 +10,7 @@ const ban = (...names) => names.flatMap((name) => [`**/${name}`, `**/${name}/**`
  */
 const deepImports = [
   [
-    ['**/agent/*', '**/agent/wallet/*', '**/llm/core/*', '**/llm/remote/*', '**/llm/device/*', '**/harness/core/*', '**/harness/mcp/*', '!**/testing'],
+    ['**/agent/*', '**/agent/wallet/*', '**/llm/core/*', '**/llm/remote/*', '**/harness/core/*', '**/harness/mcp/*', '!**/testing'],
     'Import a module through its index (e.g. ../agent), not its inner files.',
   ],
 ];
@@ -28,55 +27,30 @@ const llmBan = [ban('harness', 'agent', 'mock'), 'llm must not depend on harness
 const harnessBan = [ban('llm', 'agent', 'mock'), 'harness must not depend on llm, agent or mock.'];
 
 module.exports = defineConfig([
-  expoConfig,
+  { ignores: ['dist/**', 'node_modules/**'] },
+  tseslint.configs.recommended,
   {
-    ignores: ['dist/**'],
+    // Node-run config and build files.
+    files: ['*.js', 'scripts/**'],
+    languageOptions: { globals: { require: 'readonly', module: 'writable', process: 'readonly', console: 'readonly' } },
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   {
-    // `const ToolName = {...} as const; type ToolName = ...` is the enum-like
-    // pattern used for constants. tsc still rejects real redeclarations.
-    rules: { '@typescript-eslint/no-redeclare': 'off' },
+    // A leading underscore marks an intentionally unused binding.
+    rules: {
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_', ignoreRestSiblings: true }],
+    },
   },
-  {
-    // eslint-plugin-import ignores package.json `exports`, so it cannot resolve the
-    // SDK's wildcard subpaths (e.g. `client/index.js`). tsc resolves them correctly.
-    rules: { 'import/no-unresolved': ['error', { ignore: ['^@modelcontextprotocol/sdk/'] }] },
-  },
-  // Libraries use public module indexes; the mock app consumes them as a testbed.
+  // Libraries use public module indexes; the mock testbed (CLI, scenarios, wallet) consumes them.
   //   mock -> agent, llm, harness     agent -> llm/core, harness
   //   nothing outside src/mock imports it, tests included; each library tests itself with its
   //   own fakes (agent/testing, harness/mcp/testing)
   { files: ['src/**'], rules: restrict() },
   { files: ['src/llm/**'], rules: restrict(llmBan) },
+  { files: ['src/index.ts'], rules: restrict([ban('mock'), 'The library entry must not depend on the mock testbed.']) },
   {
-    // The portable core: no device runtime, no React Native.
-    files: ['src/llm/core/**'],
-    rules: restrict(
-      llmBan,
-      [ban('device'), 'llm/core must not depend on llm/device.'],
-      [['react', 'react-native', '@react-native-ai/*', 'llama.rn'], 'llm/core must run without React Native.']
-    ),
-  },
-  {
-    files: ['src/llm/remote/**', 'src/index.ts'],
-    rules: restrict(
-      [ban('device', 'mock'), 'Browser entries must not depend on native or mock modules.'],
-      [['react', 'react-native', '@react-native-ai/*', 'llama.rn'], 'Browser entries must not import native dependencies.']
-    ),
-  },
-  {
-    files: ['src/llm/device/**'],
-    rules: restrict(llmBan, [['../core/**'], 'Import llm/core through its index (../core).']),
-  },
-  {
-    // Remote models are portable too: no device runtime or native React dependencies.
     files: ['src/llm/remote/**'],
-    rules: restrict(
-      llmBan,
-      [ban('device'), 'llm/remote must not depend on llm/device.'],
-      [['react', 'react-native', '@react-native-ai/*', 'llama.rn'], 'llm/remote must run without React Native.'],
-      [['../core/**'], 'Import llm/core through its index (../core).']
-    ),
+    rules: restrict(llmBan, [['../core/**'], 'Import llm/core through its index (../core).']),
   },
   { files: ['src/harness/**'], rules: restrict(harnessBan) },
   {
@@ -89,6 +63,6 @@ module.exports = defineConfig([
   },
   {
     files: ['src/agent/**'],
-    rules: restrict([[...ban('mock'), ...ban('device')], 'agent must not depend on the mock or the on-device runtime.']),
+    rules: restrict([ban('mock'), 'agent must not depend on the mock testbed.']),
   },
 ]);

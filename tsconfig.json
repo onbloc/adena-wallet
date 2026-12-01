@@ -1,8 +1,16 @@
 {
-  "extends": "expo/tsconfig.base",
   "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["DOM", "ESNext"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true,
     "strict": true,
     "types": ["jest"]
   },
-  "exclude": ["node_modules", "dist", "src/mock/app/ios", "src/mock/app/android"]
+  "exclude": ["node_modules", "dist"]
 }

@@ -1,16 +1,15 @@
 /// <reference types="node" />
-// Talk to the model in your own words, to see how far it gets. The model runs
-// on this Mac via llama-server. Every request is classified first; without an account the chat
-// answers questions only, and --onbloc adds read-only Onbloc tools for that account, with mock
-// transaction preparation available by explicit opt-in.
+// Talk to the model in your own words, to see how far it gets. The model runs on this Mac via
+// llama-server, or with --remote on the hosted OpenAI model. Every request is classified first;
+// without an account the chat answers questions only, and --onbloc adds read-only Onbloc tools for
+// that account, with mock transaction preparation available by explicit opt-in.
 //
-//   make chat                                   interactive
+//   make chat                                   interactive, local model
+//   make chat remote                            interactive, hosted model (OPENAI_API_KEY)
 //   make chat PROMPT="Tell me a joke"            one question, then exit
 //   make chat ARGS="--onbloc"                    with the wallet
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
-
-import type { LanguageModel } from 'ai';
 
 import { AIAgent, formatBalance, type AgentSettings, type PreparedTransaction } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
@@ -19,35 +18,43 @@ import {
   DEFAULT_GENERATE_SETTINGS,
   GenerateEventType,
   LLMFromModel,
+  type LLM,
 } from '../../llm/core';
-import { describeTransaction } from '../app/describeTransaction';
-import { DEFAULT_ONBLOC_ACCOUNT, DEFAULT_ONBLOC_MCP_URL } from '../app/onblocSettings';
+import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, REMOTE_MODEL } from '../../llm/remote';
 import { FIXTURE } from '../wallet/fixture';
 import type { MockWalletSdk } from '../wallet/mockWalletSdk';
 import { TOKEN_SYMBOLS, type Balances } from '../wallet/tokens';
 import { createOnblocMockWallet } from '../wallet/onblocWallet';
 import { boundedNumber, parseChatArgs } from './lib/cli';
+import { describeTransaction } from './lib/describeTransaction';
 import { connectModel, DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL, SERVER_CONTEXT_TOKENS } from './lib/server';
+
+// The dev Onbloc endpoint and a mainnet account with GNOT and GNS; ONBLOC_* env overrides them.
+const DEFAULT_ONBLOC_MCP_URL = 'https://dev-gnoscan-v2.api.onbloc.xyz/mcp';
+const DEFAULT_ONBLOC_ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 
 const USAGE = `Usage: bun src/mock/cli/chat.ts [options]
   --prompt TEXT      ask once and exit instead of chatting
+  --remote           use the hosted OpenAI model (${REMOTE_MODEL}); needs OPENAI_API_KEY
   --onbloc           add Onbloc reads (default MCP URL and address; override with
-                     EXPO_PUBLIC_ONBLOC_MCP_URL / EXPO_PUBLIC_ONBLOC_ACCOUNT)
+                     ONBLOC_MCP_URL / ONBLOC_ACCOUNT)
   --allow-transaction-preparation
                      allow mock transfer/approve preparation with --onbloc; never signs or sends
   --allow-realm-calls
                      also allow unsigned realm function calls (needs --allow-transaction-preparation)
-  --url URL          OpenAI-compatible base URL (default ${DEFAULT_SERVER_URL})
-  --model NAME       model name sent to the server (default ${DEFAULT_MODEL_NAME})
+  --url URL          local server: OpenAI-compatible base URL (default ${DEFAULT_SERVER_URL})
+  --model NAME       local server: model name (default ${DEFAULT_MODEL_NAME})
   --temperature T    (default ${DEFAULT_GENERATE_SETTINGS.temperature})
   --max-tokens N     per model call (default ${DEFAULT_GENERATE_SETTINGS.maxOutputTokens})
-  --context-tokens N conversation limit (default ${SERVER_CONTEXT_TOKENS}; max ${SERVER_CONTEXT_TOKENS})
+  --context-tokens N conversation limit (default and max: ${SERVER_CONTEXT_TOKENS} local, ${DEFAULT_REMOTE_CONTEXT_TOKENS} remote)
   --system-file P    use this file as the system prompt
 
 In the chat: /reset (forget the conversation, reset the wallet)  /balances  /help  /exit`;
 
 type Options = {
   prompt?: string;
+  /** The OpenAI key for --remote; the local server otherwise. */
+  remoteKey?: string;
   url: string;
   model: string;
   temperature: number;
@@ -60,21 +67,22 @@ type Options = {
 };
 
 function parseOptions(argv: string[]): Options {
-  const { values, flags, allowTransactionPreparation, allowRealmCalls } = parseChatArgs(argv);
+  const { values, flags, allowTransactionPreparation, allowRealmCalls, remote } = parseChatArgs(argv);
   const systemFile = values.get('system-file');
+  const remoteKey = remote ? process.env.OPENAI_API_KEY?.trim() : undefined;
+  if (remote && !remoteKey) throw new Error('Set OPENAI_API_KEY for --remote.');
   let onbloc: Options['onbloc'];
   if (flags.has('onbloc')) {
-    // Env overrides the app's Settings defaults.
-    const endpoint = process.env.EXPO_PUBLIC_ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL;
-    const account = process.env.EXPO_PUBLIC_ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT;
-    if (!endpoint || !gnoPublicAddress.safeParse(account).success) {
-      throw new Error('Set EXPO_PUBLIC_ONBLOC_MCP_URL and a valid public EXPO_PUBLIC_ONBLOC_ACCOUNT.');
-    }
+    const endpoint = process.env.ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL;
+    const account = process.env.ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT;
+    if (!gnoPublicAddress.safeParse(account).success) throw new Error('Set ONBLOC_ACCOUNT to a valid public g1... address.');
     onbloc = { endpoint, account: gnoPublicAddress.parse(account) };
   }
+  const contextLimit = remote ? DEFAULT_REMOTE_CONTEXT_TOKENS : SERVER_CONTEXT_TOKENS;
 
   return {
     prompt: values.get('prompt'),
+    remoteKey,
     onbloc,
     allowTransactionPreparation,
     allowRealmCalls,
@@ -82,7 +90,7 @@ function parseOptions(argv: string[]): Options {
     model: values.get('model') ?? DEFAULT_MODEL_NAME,
     temperature: boundedNumber(values, 'temperature', DEFAULT_GENERATE_SETTINGS.temperature, 0, 2, false),
     maxTokens: boundedNumber(values, 'max-tokens', DEFAULT_GENERATE_SETTINGS.maxOutputTokens, 1, 4095),
-    contextTokens: boundedNumber(values, 'context-tokens', SERVER_CONTEXT_TOKENS, 1, SERVER_CONTEXT_TOKENS),
+    contextTokens: boundedNumber(values, 'context-tokens', contextLimit, 1, contextLimit),
     system: systemFile ? readFileSync(systemFile, 'utf8') : undefined,
   };
 }
@@ -108,7 +116,9 @@ type Session = { agent: AIAgent; sdk?: MockWalletSdk };
 
 async function main() {
   const options = parseOptions(process.argv.slice(2));
-  const model: LanguageModel = await connectModel(options.url, options.model);
+  const llm: LLM = options.remoteKey
+    ? createLLMRemote({ apiKey: options.remoteKey })
+    : new LLMFromModel(await connectModel(options.url, options.model), { contextTokens: SERVER_CONTEXT_TOKENS });
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
 
@@ -156,7 +166,6 @@ async function main() {
   };
 
   // Read-only runs need no mock wallet or upfront balance fetch.
-  const llm = new LLMFromModel(model, { contextTokens: SERVER_CONTEXT_TOKENS });
   const newSession = async (): Promise<Session> => {
     if (!options.onbloc) return { agent: new AIAgent({ llm, harness: new Harness() }) };
     let sdk: MockWalletSdk | undefined;
@@ -245,7 +254,7 @@ async function main() {
     : options.allowRealmCalls ? 'Onbloc reads + mock transaction preparation + realm function calls (never signs or sends)'
       : options.allowTransactionPreparation ? 'Onbloc reads + mock transaction preparation (never signs or sends; --allow-realm-calls adds realm calls)'
         : 'Onbloc reads only (--allow-transaction-preparation enables mock transaction preparation)';
-  console.error(`model: ${options.model} @ ${options.url} - ${mode}`);
+  console.error(`model: ${options.remoteKey ? `openai:${REMOTE_MODEL}` : `${options.model} @ ${options.url}`} - ${mode}`);
 
   if (options.prompt !== undefined) {
     await ask1(options.prompt);

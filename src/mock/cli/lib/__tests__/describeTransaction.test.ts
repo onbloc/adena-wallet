@@ -1,5 +1,5 @@
-import { TransactionType } from '../../../agent';
-import { TokenSymbol } from '../../wallet/tokens';
+import { TransactionType } from '../../../../agent';
+import { TokenSymbol } from '../../../wallet/tokens';
 import { describeTransaction, REALM_CALL_WARNING } from '../describeTransaction';
 
 describe('describeTransaction', () => {

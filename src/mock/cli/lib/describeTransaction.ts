@@ -1,5 +1,5 @@
-import { TransactionType } from '../../agent';
-import type { PreparedTransaction } from '../../agent';
+import { TransactionType } from '../../../agent';
+import type { PreparedTransaction } from '../../../agent';
 
 export type TransactionDescription = {
   title: string;
@@ -11,7 +11,7 @@ export type TransactionDescription = {
 export const REALM_CALL_WARNING =
   'Realm function call. Check the realm, function and arguments before signing; no coins are attached.';
 
-/** What the app shows for a prepared transaction. */
+/** What the chat prints for a prepared transaction. */
 export function describeTransaction(summary: PreparedTransaction['summary']): TransactionDescription {
   if (summary.type === TransactionType.RealmCall) {
     const rows: TransactionDescription['rows'] = [

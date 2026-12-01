@@ -1,5 +1,4 @@
-// What every scenario run shares: one account, one contact and fixed Onbloc reads. Portable: it
-// runs in the app as well as in jest.
+// What every scenario run shares: one account, one contact and fixed Onbloc reads.
 import { fakeOnblocMcp } from '../../harness/mcp/testing/fakeOnblocMcp';
 
 export const ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';

@@ -6,9 +6,9 @@ export type RemoteLlmOptions = {
   apiKey: string;
   /** Context window of `REMOTE_MODEL`, in tokens. */
   contextTokens?: number;
-  /** Custom fetch; React Native needs a streaming one (expo/fetch), its global fetch cannot stream. */
+  /** Custom fetch, e.g. one that streams in a runtime whose global fetch cannot. */
   fetch?: typeof fetch;
 };
 
-// Conservative default; hosted models are far above the on-device 8192.
+// Conservative default; hosted models are far above the local 8192.
 export const DEFAULT_REMOTE_CONTEXT_TOKENS = 128_000;

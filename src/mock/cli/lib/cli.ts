@@ -24,10 +24,10 @@ export function parseArgs(
 }
 
 /** Chat is read-only unless the host explicitly enables wallet preparation (and, on top, realm calls). */
-export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean; allowRealmCalls: boolean } {
+export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean; allowRealmCalls: boolean; remote: boolean } {
   const parsed = parseArgs(argv, {
     values: ['prompt', 'url', 'model', 'temperature', 'max-tokens', 'context-tokens', 'system-file'],
-    flags: ['onbloc', 'allow-transaction-preparation', 'allow-realm-calls'],
+    flags: ['onbloc', 'allow-transaction-preparation', 'allow-realm-calls', 'remote'],
   });
   const allowTransactionPreparation = parsed.flags.has('allow-transaction-preparation');
   if (allowTransactionPreparation && !parsed.flags.has('onbloc')) {
@@ -37,7 +37,11 @@ export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPr
   if (allowRealmCalls && !allowTransactionPreparation) {
     throw new Error('--allow-realm-calls requires --allow-transaction-preparation.');
   }
-  return { ...parsed, allowTransactionPreparation, allowRealmCalls };
+  const remote = parsed.flags.has('remote');
+  if (remote && (parsed.values.has('url') || parsed.values.has('model'))) {
+    throw new Error('--url and --model apply to the local server, not --remote.');
+  }
+  return { ...parsed, allowTransactionPreparation, allowRealmCalls, remote };
 }
 
 /** A number option within [min, max]; `fallback` when it was not given. */
