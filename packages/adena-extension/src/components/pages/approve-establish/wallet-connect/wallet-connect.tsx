@@ -11,12 +11,18 @@ export interface WalletConnectRequester {
   program?: string;
 }
 
-const MAX_SHOWN_PATH = 120;
+// The block wraps, so paths are shown whole; only text past what the host
+// sends (512 bytes) is cut, by characters so no surrogate pair is split.
+const MAX_SHOWN_PATH = 600;
 
-// Keeps both ends of a long path: the start says where it lives, the end
-// which program it is.
-const shortenMiddle = (text: string): string =>
-  text.length <= MAX_SHOWN_PATH ? text : `${text.slice(0, 50)}…${text.slice(-(MAX_SHOWN_PATH - 51))}`;
+const shortenMiddle = (text: string): string => {
+  const chars = Array.from(text);
+  if (chars.length <= MAX_SHOWN_PATH) {
+    return text;
+  }
+  const half = Math.floor((MAX_SHOWN_PATH - 1) / 2);
+  return `${chars.slice(0, half).join('')}…${chars.slice(-half).join('')}`;
+};
 
 export interface WalletConnectProps {
   loading: boolean;

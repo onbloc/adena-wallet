@@ -43,7 +43,7 @@ describe('WalletConnect Component', () => {
 
 describe('WalletConnect requester', () => {
   it('shows the programs behind an agent request, shortening long paths in the middle', () => {
-    const long = `/Applications/${'x'.repeat(200)}/claude`;
+    const long = `/Applications/${'x'.repeat(700)}/claude`;
     render(
       <JotaiProvider>
         <ThemeProvider theme={theme}>

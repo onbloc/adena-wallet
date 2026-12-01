@@ -267,28 +267,43 @@ const showPopup = async (
       complete();
     };
 
+    // Only a popup still on screen was ignored by the user; one that something
+    // else closed before its listeners were set (a dApp request racing its
+    // creation) decides nothing and must not pause the agent.
+    const popupStillOpen = async (): Promise<boolean> =>
+      windowId !== undefined
+      && chrome.windows
+        .get(windowId)
+        .then(() => true)
+        .catch(() => false);
+
+    const popupGoneError = (): AgentHostRequestError =>
+      new AgentHostRequestError('cancelled', 'the approval window closed before the user answered');
+
     // The agent gave up while its popup was on screen: the user ignored it.
     // A host disconnect closes popups too, but decides nothing.
-    const onAbort = (): void =>
-      finish(() => {
-        const abandoned = windowId !== undefined && signal.reason === AGENT_CANCELLED;
-        closeWindow();
-        reject(abandoned ? new PopupAbandonedError() : cancelledError());
-      });
+    const onAbort = (): void => {
+      const agentGaveUp = signal.reason === AGENT_CANCELLED;
+      void (agentGaveUp ? popupStillOpen() : Promise.resolve(false)).then(open =>
+        finish(() => {
+          closeWindow();
+          reject(open ? new PopupAbandonedError() : cancelledError());
+        }),
+      );
+    };
 
-    const timer = setTimeout(
-      () =>
+    const timer = setTimeout(() => {
+      void popupStillOpen().then(open =>
         finish(() => {
           closeWindow();
           reject(
-            new AgentHostRequestError(
-              'approval_timeout',
-              'the user did not respond in Adena in time',
-            ),
+            open
+              ? new AgentHostRequestError('approval_timeout', 'the user did not respond in Adena in time')
+              : popupGoneError(),
           );
         }),
-      APPROVAL_TIMEOUT_MS,
-    );
+      );
+    }, APPROVAL_TIMEOUT_MS);
 
     signal.addEventListener('abort', onAbort);
 

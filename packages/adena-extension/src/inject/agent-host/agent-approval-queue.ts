@@ -60,7 +60,11 @@ const isDeclined = (error: unknown): boolean =>
 // declined repeatedly, so renaming the agent does not get past it. It is a
 // speed limit, not a boundary: a program that changes its path gets new keys.
 export class AgentConnectThrottle {
-  private readonly pausedUntil = new Map<string, number>();
+  // Agents and programs are paused in separate maps, so a program path that
+  // ends like "<other program> <name>" cannot pause another agent.
+  private readonly agentPausedUntil = new Map<string, number>();
+
+  private readonly programPausedUntil = new Map<string, number>();
 
   private readonly declines = new Map<string, number[]>();
 
@@ -73,8 +77,8 @@ export class AgentConnectThrottle {
 
   public check(agent: string, program: string = agent): void {
     const remainingMs = Math.max(
-      (this.pausedUntil.get(agent) ?? 0) - this.now(),
-      (this.pausedUntil.get(program) ?? 0) - this.now(),
+      (this.agentPausedUntil.get(agent) ?? 0) - this.now(),
+      (this.programPausedUntil.get(program) ?? 0) - this.now(),
     );
     if (remainingMs > 0) {
       throw new AgentHostRequestError(
@@ -86,13 +90,13 @@ export class AgentConnectThrottle {
 
   public pause(agent: string, program: string = agent): void {
     const now = this.now();
-    this.pausedUntil.set(agent, now + this.cooldownMs);
+    this.agentPausedUntil.set(agent, now + this.cooldownMs);
 
     const recent = (this.declines.get(program) ?? []).filter(at => now - at < this.programWindowMs);
     recent.push(now);
     this.declines.set(program, recent);
     if (recent.length >= this.programDeclines) {
-      this.pausedUntil.set(program, now + this.cooldownMs);
+      this.programPausedUntil.set(program, now + this.cooldownMs);
     }
     this.forgetExpired(now);
   }
@@ -113,7 +117,9 @@ export class AgentConnectThrottle {
   }
 
   private forgetExpired(now: number): void {
-    this.pausedUntil.forEach((until, key) => until <= now && this.pausedUntil.delete(key));
+    for (const paused of [this.agentPausedUntil, this.programPausedUntil]) {
+      paused.forEach((until, key) => until <= now && paused.delete(key));
+    }
     this.declines.forEach((times, key) =>
       times.every(at => now - at >= this.programWindowMs) && this.declines.delete(key),
     );
