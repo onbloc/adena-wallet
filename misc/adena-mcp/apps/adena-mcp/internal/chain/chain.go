@@ -344,8 +344,22 @@ func (c *Client) Execute(ctx context.Context, req TxRequest) (TxResult, error) {
 		return TxResult{}, spendErr
 	}
 
-	if req.Mode == Simulate {
-		return c.simulateFinal(ctx, cli, &signer, tx, measured)
+	// The measurement paid a 1ugnot fee, so recheck at the real fee.
+	if req.Mode == Simulate || measured {
+		deliver, simErr := c.simulateTx(ctx, cli, &signer, tx, req.Mode)
+		if simErr != nil {
+			return TxResult{}, simErr
+		}
+
+		if req.Mode == Simulate {
+			return TxResult{
+				Simulated: true,
+				GasWanted: gasWanted,
+				GasUsed:   deliver.GasUsed,
+				GasFee:    fee.String(),
+				Data:      string(deliver.Data),
+			}, nil
+		}
 	}
 
 	signed, err := signer.sign(tx)
@@ -377,11 +391,6 @@ func (c *Client) Execute(ctx context.Context, req TxRequest) (TxResult, error) {
 	}, nil
 }
 
-type measurement struct {
-	data    string
-	gasUsed int64
-}
-
 // measure returns the gas limit to use, simulating at the ceiling when the
 // caller did not set one.
 func (c *Client) measure(
@@ -391,27 +400,22 @@ func (c *Client) measure(
 	req TxRequest,
 	msgs []std.Msg,
 	master crypto.Address,
-) (int64, *measurement, error) {
+) (int64, bool, error) {
 	if req.GasWanted > 0 {
-		return req.GasWanted, nil, nil
+		return req.GasWanted, false, nil
 	}
 
 	tx := measurementTx(msgs, req.Memo, req.GasCeiling)
 	if err := c.checkSpend(signer.acc, tx, master); err != nil {
-		return 0, nil, err
+		return 0, false, err
 	}
 
-	signed, err := signer.sign(tx)
+	deliver, err := c.simulateTx(ctx, cli, signer, tx, req.Mode)
 	if err != nil {
-		return 0, nil, err
+		return 0, false, err
 	}
 
-	deliver, err := simulate(ctx, cli, signed)
-	if err != nil {
-		return 0, nil, err
-	}
-
-	return max(deliver.GasUsed*3/2, minGasWanted), &measurement{gasUsed: deliver.GasUsed, data: string(deliver.Data)}, nil
+	return max(deliver.GasUsed*3/2, minGasWanted), true, nil
 }
 
 // measurementTx simulates at the gas ceiling with the smallest fee. The chain
@@ -422,36 +426,51 @@ func measurementTx(msgs []std.Msg, memo string, gasCeiling int64) *std.Tx {
 	return newTx(msgs, memo, gasCeiling, std.NewCoin(gasDenom, 1))
 }
 
-func (c *Client) simulateFinal(
+// simulateTx simulates tx without handing the RPC a broadcastable signature
+// unless the transaction is going to be broadcast anyway. The chain skips
+// signature checks when simulating, except for messages that carry code.
+func (c *Client) simulateTx(
 	ctx context.Context,
 	cli *rpcclient.RPCClient,
 	signer *txSigner,
 	tx *std.Tx,
-	measured *measurement,
-) (TxResult, error) {
-	result := TxResult{Simulated: true, GasWanted: tx.Fee.GasWanted, GasFee: tx.Fee.GasFee.String()}
+	mode Mode,
+) (*abci.ResponseDeliverTx, error) {
+	if !needsSimulationSignature(tx) {
+		return simulate(ctx, cli, signer.placeholder(tx))
+	}
 
-	if measured != nil {
-		result.GasUsed = measured.gasUsed
-		result.Data = measured.data
-
-		return result, nil
+	if mode == Simulate {
+		return nil, ErrSimulationNeedsSignature
 	}
 
 	signed, err := signer.sign(tx)
 	if err != nil {
-		return TxResult{}, err
+		return nil, err
 	}
 
-	deliver, err := simulate(ctx, cli, signed)
-	if err != nil {
-		return TxResult{}, err
+	return simulate(ctx, cli, signed)
+}
+
+// ErrSimulationNeedsSignature means the chain verifies signatures when
+// simulating this transaction, and a signed copy could be broadcast.
+var ErrSimulationNeedsSignature = errors.New(
+	"simulating /vm.m_run needs a real signature, which the RPC node could broadcast")
+
+// needsSimulationSignature mirrors gno.land's RequireSigForSimulate predicate.
+func needsSimulationSignature(tx *std.Tx) bool {
+	for _, msg := range tx.GetMsgs() {
+		if msg.Route() != "vm" {
+			continue
+		}
+
+		switch msg.Type() {
+		case "run", "add_package", "enable_package":
+			return true
+		}
 	}
 
-	result.GasUsed = deliver.GasUsed
-	result.Data = string(deliver.Data)
-
-	return result, nil
+	return false
 }
 
 // checkSpend runs the chain's own spend check before broadcast, so an
@@ -593,4 +612,13 @@ func (s *txSigner) sign(tx *std.Tx) (*std.Tx, error) {
 	}}
 
 	return &signed, nil
+}
+
+// placeholder attaches the session's public key without a signature, which
+// the chain accepts only for simulation.
+func (s *txSigner) placeholder(tx *std.Tx) *std.Tx {
+	unsigned := *tx
+	unsigned.Signatures = []std.Signature{{PubKey: s.signer.TMPublicKey(), SessionAddr: s.sessionAddr}}
+
+	return &unsigned
 }

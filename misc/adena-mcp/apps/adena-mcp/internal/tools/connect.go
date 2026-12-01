@@ -67,6 +67,8 @@ func connectWallet(ctx context.Context, d *Deps) (server.Result, error) {
 		account.ConnectionToken = ""
 	}
 
+	d.connected.set(account.Address)
+
 	notes = append(notes, fmt.Sprintf("Connected to Adena as %s: account %s on %s.",
 		agentName(ctx), account.Address, account.ChainID))
 

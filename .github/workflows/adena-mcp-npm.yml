@@ -5,8 +5,9 @@ name: Release adena-mcp
 # commit and GitHub releases are made by the onbloc-release app (RELEASE_APP_ID,
 # and RELEASE_APP_PRIVATE_KEY as a secret of the npm-release environment only).
 # qa tags and the promotion lock use the workflow token. A run's version comes from its creation time, so
-# "Re-run all jobs" plans the same version, and publishing, tagging and the
-# GitHub release skip what already exists. Runs are not queued, so none is
+# "Re-run all jobs" plans the same version unless a release was published in
+# between (qa and a bumped rc then plan above it), and publishing, tagging and
+# the GitHub release skip what already exists. Runs are not queued, so none is
 # cancelled; only the dist-tag update is exclusive (npm/promote.sh), and it
 # never moves a channel back.
 #   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always

@@ -89,9 +89,12 @@ chain, then destroys the key. Works for sessions whose key was lost. Returns
 | `send_transaction` | `signer`, `session_address`, `master_address`, `chain_id`, `gas_wanted`, `gas_fee`, `tx_hash`, `height`, `gas_used`, `result` (`simulated` instead of the hash when simulating) | `signer`, `tx_hash`, `height`, `master_address`, `chain_id` |
 | `sign_transaction` | the same plus `signed_tx` (base64 amino), not broadcast | `signer`, `signed_tx`, `signer_address`, `chain_id` |
 
-With a session, Adena is asked right before each signature, simulations
-included, and nothing is signed unless it reports this process as still
-connected (`not_connected`, `adena_unreachable` otherwise).
+With a session, Adena is asked right before each signature, and nothing is
+signed unless it reports this process as still connected to the session's
+master account (`not_connected`, `adena_unreachable` otherwise). Simulations
+are sent unsigned; `simulate: true` is refused for `/vm.m_run`
+(`simulation_unavailable`), which the chain only simulates with a real
+signature.
 `/vm.m_addpkg` needs `signer: "wallet"`. `signer: "wallet"` needs **Allow
 master account requests** in Adena.
 
@@ -141,6 +144,7 @@ sources, must stay under 1 MiB.
 | `session_expired` | The session is revoked or expired |
 | `session_scope` | The chain refused the session for this transaction |
 | `session_spend_limit` | The transaction would exceed the session's spend limit |
+| `simulation_unavailable` | `simulate: true` with `/vm.m_run`, which needs a real (broadcastable) signature; nothing was signed |
 | `wallet_signature_required` | The message (`/vm.m_addpkg`) cannot be signed by a session |
 | `revoke_unconfirmed` | The revoke was not reported committed on the session's chain; the key is kept |
 | `transaction_failed` | The chain or Adena reported a failed transaction |

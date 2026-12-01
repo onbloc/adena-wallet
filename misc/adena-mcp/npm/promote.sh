@@ -98,12 +98,14 @@ lock_tag() {
 
 lock_tag
 
-versions=$(npm view @adena-wallet/mcp versions --json --prefer-online)
+# Reads name it at $version: without a version, npm view answers for `latest`
+# and prints nothing before the first release, which would read as an unset tag.
+versions=$(npm view "@adena-wallet/mcp@$version" versions --json --prefer-online)
 target=$(node "$release" highest --channel "$channel" --versions "$versions" --include "$version")
 
 for dir in "$@"; do
   name=$(node -p "require(require('path').resolve(process.argv[1], 'package.json')).name" "$dir")
-  current=$(npm view "$name" "dist-tags.$channel" --prefer-online)
+  current=$(npm view "$name@$version" "dist-tags.$channel" --prefer-online)
   if node "$release" newer --version "$target" --than "$current"; then
     npm dist-tag add "$name@$target" "$channel"
   else

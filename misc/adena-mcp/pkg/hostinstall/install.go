@@ -104,8 +104,10 @@ func Browsers(goos, home string) ([]Browser, error) {
 			chromium("Brave", filepath.Join(support, "BraveSoftware", "Brave-Browser")),
 			chromium("Microsoft Edge", filepath.Join(support, "Microsoft Edge")),
 			{
+				// Firefox keeps its profiles under Firefox but reads manifests
+				// from Mozilla, which a fresh install may not have yet.
 				Name:    "Firefox",
-				Root:    filepath.Join(support, "Mozilla"),
+				Root:    filepath.Join(support, "Firefox"),
 				Dir:     filepath.Join(support, "Mozilla", "NativeMessagingHosts"),
 				Firefox: true,
 			},

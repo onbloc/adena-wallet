@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/crypto"
 	"github.com/gnolang/gno/tm2/pkg/sdk/bank"
 	"github.com/gnolang/gno/tm2/pkg/std"
@@ -190,5 +191,65 @@ func TestSessionAccountGivesUpOnAStalledNode(t *testing.T) {
 
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("gave up after %v", elapsed)
+	}
+}
+
+type countingSigner struct {
+	*sessionkey.Key
+	signs int
+}
+
+func (s *countingSigner) Sign(msg []byte) ([]byte, error) {
+	s.signs++
+
+	return s.Key.Sign(msg)
+}
+
+func TestSimulationCarriesNoBroadcastableSignature(t *testing.T) {
+	t.Parallel()
+
+	key, err := sessionkey.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sessionAddr, err := crypto.AddressFromBech32(key.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	signer := &countingSigner{Key: key}
+	s := txSigner{chainID: "dev", acc: &std.BaseSessionAccount{}, signer: signer, sessionAddr: sessionAddr}
+	master := crypto.Address{1}
+	send := bank.MsgSend{FromAddress: master, ToAddress: crypto.Address{2}, Amount: std.NewCoins(std.NewCoin("ugnot", 1))}
+	tx := newTx([]std.Msg{send}, "", 1000, std.NewCoin("ugnot", 1))
+
+	if needsSimulationSignature(tx) {
+		t.Fatal("a send simulates without a signature")
+	}
+
+	sim := s.placeholder(tx)
+	if len(sim.Signatures) != 1 || len(sim.Signatures[0].Signature) != 0 || sim.Signatures[0].SessionAddr != sessionAddr {
+		t.Fatalf("unexpected placeholder %+v", sim.Signatures)
+	}
+
+	if sim.ValidateBasic() != nil {
+		t.Fatal("the placeholder must still pass the chain's basic checks")
+	}
+
+	run := vm.MsgRun{Caller: master, Package: &std.MemPackage{Name: "main", Path: "gno.land/e/g1/run"}}
+	runTx := newTx([]std.Msg{run}, "", 1000, std.NewCoin("ugnot", 1))
+
+	if !needsSimulationSignature(runTx) {
+		t.Fatal("gno.land verifies signatures when simulating /vm.m_run")
+	}
+
+	_, simErr := NewClient().simulateTx(context.Background(), nil, &s, runTx, Simulate)
+	if !errors.Is(simErr, ErrSimulationNeedsSignature) {
+		t.Fatalf("got %v, want ErrSimulationNeedsSignature", simErr)
+	}
+
+	if signer.signs != 0 {
+		t.Fatalf("a simulation signed %d time(s)", signer.signs)
 	}
 }

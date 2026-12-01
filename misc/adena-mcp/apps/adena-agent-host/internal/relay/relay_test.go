@@ -457,6 +457,73 @@ func TestRelayStopsOnCancelWhileTheBrowserStaysOpen(t *testing.T) {
 	}
 }
 
+func TestRelayRefusesAConnectionRegisteringAfterShutdown(t *testing.T) {
+	t.Parallel()
+
+	dir, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	socket := filepath.Join(dir, "a.sock")
+
+	listener, err := Listen(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	browserIn, toHost := io.Pipe()
+	_, browserOut := io.Pipe()
+
+	t.Cleanup(func() { _ = toHost.Close() })
+
+	relay := New(browserIn, browserOut, listener, slog.New(slog.DiscardHandler))
+	accepted := make(chan struct{})
+
+	// Hold the accepted connection until shutdown has failed every client.
+	relay.peerOf = func(net.Conn) (*bridge.Peer, error) {
+		close(accepted)
+
+		for {
+			relay.mu.Lock()
+			closed := relay.closed
+			relay.mu.Unlock()
+
+			if closed {
+				return &bridge.Peer{}, nil
+			}
+
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+
+	go func() { done <- relay.Run(ctx) }()
+
+	conn := dialRaw(t, socket)
+
+	<-accepted
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run waited on a connection that registered after shutdown")
+	}
+
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("late connection read %v, want EOF", err)
+	}
+}
+
 func TestListenWaitTakesOverOnceTheSocketIsReleased(t *testing.T) {
 	t.Parallel()
 

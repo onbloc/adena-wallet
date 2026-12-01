@@ -161,6 +161,10 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	if err != nil {
 		key.Destroy()
 
+		if outcomeUnknown(err) {
+			return server.Result{}, keepUnknownSession(d, &record, err)
+		}
+
 		return server.Result{}, err
 	}
 
@@ -218,6 +222,21 @@ func authorizeKey(
 	publicKey := base64.StdEncoding.EncodeToString(key.PublicKey())
 	expiresAt := now.Add(in.expiresIn).Unix()
 
+	requested := session.Record{
+		SessionAddress:   key.Address(),
+		SessionPublicKey: publicKey,
+		MasterAddress:    account.Address,
+		ChainID:          account.ChainID,
+		RPCURL:           account.RPCURL,
+		AllowPaths:       in.allowPaths,
+		SpendLimit:       in.spendLimit,
+		SpendPeriod:      in.spendPeriod,
+		ExpiresAt:        expiresAt,
+		CreatedAt:        now.Unix(),
+		AgentName:        agent,
+		Status:           session.StatusActive,
+	}
+
 	var tx bridge.SessionTxResult
 	if callErr := d.Bridge.Call(ctx, bridge.MethodCreateSession, bridge.CreateSessionParams{
 		SessionPublicKey: publicKey,
@@ -229,7 +248,7 @@ func authorizeKey(
 		MasterAddress:    account.Address,
 		ChainID:          account.ChainID,
 	}, &tx); callErr != nil {
-		return session.Record{}, bridgeError(callErr)
+		return requested, bridgeError(callErr)
 	}
 
 	// The network that authorized the session, which Adena reports with the
@@ -239,21 +258,42 @@ func authorizeKey(
 		authorized = *account
 	}
 
-	return session.Record{
-		SessionAddress:   key.Address(),
-		SessionPublicKey: publicKey,
-		MasterAddress:    authorized.Address,
-		ChainID:          authorized.ChainID,
-		RPCURL:           authorized.RPCURL,
-		AllowPaths:       in.allowPaths,
-		SpendLimit:       in.spendLimit,
-		SpendPeriod:      in.spendPeriod,
-		ExpiresAt:        expiresAt,
-		CreatedAt:        now.Unix(),
-		TxHash:           tx.TxHash,
-		AgentName:        agent,
-		Status:           session.StatusActive,
-	}, nil
+	record := requested
+	record.MasterAddress = authorized.Address
+	record.ChainID = authorized.ChainID
+	record.RPCURL = authorized.RPCURL
+	record.TxHash = tx.TxHash
+
+	return record, nil
+}
+
+// outcomeUnknown reports a create request that Adena may have committed
+// although no result came back.
+func outcomeUnknown(err error) bool {
+	var toolErr *server.ToolError
+
+	return errors.As(err, &toolErr) &&
+		(toolErr.Code == bridge.CodeExtensionGone || toolErr.Code == codeApprovalTimeout)
+}
+
+// keepUnknownSession saves the requested session without its key, so
+// get_sessions refresh=true can find it on chain and revoke_session remove it.
+func keepUnknownSession(d *Deps, record *session.Record, cause error) error {
+	var toolErr *server.ToolError
+	if !errors.As(cause, &toolErr) || record.SessionAddress == "" {
+		return cause
+	}
+
+	if err := d.Store.Put(*record); err != nil {
+		return cause
+	}
+
+	return &server.ToolError{
+		Code: toolErr.Code,
+		Message: toolErr.Message + ". The requested session is " + record.SessionAddress + "; its key was " +
+			"destroyed, so it can never sign. If get_sessions refresh=true finds it on chain, remove it " +
+			"with revoke_session",
+	}
 }
 
 // defaultSpendLimit keeps the default within the user's maximum, so a request
@@ -372,15 +412,18 @@ func querySession(ctx context.Context, d *Deps, r *session.Record) (bool, error)
 	if r.Status != session.StatusActive {
 		_, err := d.Chain.SessionAccount(ctx, r.RPCURL, r.MasterAddress, r.SessionAddress)
 		if errors.Is(err, chain.ErrSessionNotFound) {
-			return false, nil
+			return false, confirmNetwork(ctx, d, r)
 		}
 
 		return err == nil, err
 	}
 
 	gone, err := sessionGone(ctx, d, r)
+	if err != nil {
+		return false, err
+	}
 
-	return !gone && err == nil, err
+	return !gone, nil
 }
 
 // sessionGone reports whether the chain no longer holds a session: missing on
@@ -406,10 +449,25 @@ func sessionGone(ctx context.Context, d *Deps, r *session.Record) (bool, error) 
 	}
 
 	if errors.Is(err, chain.ErrSessionNotFound) {
-		return true, nil
+		return true, confirmNetwork(ctx, d, r)
 	}
 
 	return false, err
+}
+
+// confirmNetwork checks that the session's RPC still serves its chain, so an
+// absence seen elsewhere does not drop a live session.
+func confirmNetwork(ctx context.Context, d *Deps, r *session.Record) error {
+	network, err := d.Chain.NetworkID(ctx, r.RPCURL)
+	if err != nil {
+		return err
+	}
+
+	if network != r.ChainID {
+		return &rpcError{reason: fmt.Sprintf("the RPC %q serves chain %q, not %q", r.RPCURL, network, r.ChainID)}
+	}
+
+	return nil
 }
 
 func registerRevokeSession(r *server.Registry, d *Deps) {
@@ -468,7 +526,7 @@ func sessionRevokeHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	}
 
 	if !forgetOnly {
-		if err := confirmRevoked(&record, &tx); err != nil {
+		if err := confirmRevoked(ctx, d, &record, &tx); err != nil {
 			return server.Result{}, err
 		}
 	}
@@ -499,8 +557,9 @@ func sessionRevokeHandler(ctx context.Context, d *Deps, args map[string]any) (se
 }
 
 // confirmRevoked keeps the key and record unless Adena reports the revoke as
-// committed on the session's own account and chain.
-func confirmRevoked(record *session.Record, tx *bridge.SessionTxResult) error {
+// committed on the session's own account and chain, and, when Adena used
+// another RPC, the session's own network no longer holds it.
+func confirmRevoked(ctx context.Context, d *Deps, record *session.Record, tx *bridge.SessionTxResult) error {
 	switch {
 	case tx.ChainID != record.ChainID || tx.MasterAddress != record.MasterAddress:
 		return &server.ToolError{
@@ -515,6 +574,16 @@ func confirmRevoked(record *session.Record, tx *bridge.SessionTxResult) error {
 			Message: "Adena did not report the revoke as committed; the key is kept. Check get_sessions " +
 				"with refresh=true before revoking again",
 		}
+	case tx.RPCURL != record.RPCURL:
+		if gone, err := sessionGone(ctx, d, record); err != nil || !gone {
+			return &server.ToolError{
+				Code: "revoke_unconfirmed",
+				Message: fmt.Sprintf("Adena revoked through %s, and the session's network %s does not show "+
+					"it gone; the key is kept. Check get_sessions with refresh=true", tx.RPCURL, record.RPCURL),
+			}
+		}
+
+		return nil
 	default:
 		return nil
 	}

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
@@ -87,7 +88,9 @@ type Deps struct {
 	// verified holds the network each key was confirmed on, in memory only.
 	verified     verifiedKeys
 	sessionLocks addressLocks
-	Now          func() time.Time
+	// connected is the account the connection token was issued for.
+	connected connectedAccount
+	Now       func() time.Time
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config
@@ -96,7 +99,10 @@ type Deps struct {
 	VerifyRetryDelay time.Duration
 }
 
-const statusTimeout = 10 * time.Second
+const (
+	statusTimeout       = 10 * time.Second
+	codeApprovalTimeout = "approval_timeout"
+)
 
 var agentNameUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
 
@@ -150,7 +156,7 @@ func bridgeError(err error) error {
 		}
 	case bridge.CodeRejected:
 		return &server.ToolError{Code: "user_rejected", Message: "the user rejected the request in Adena"}
-	case "approval_timeout":
+	case codeApprovalTimeout:
 		return approvalTimeoutError()
 	case bridge.CodeExtensionGone:
 		return &server.ToolError{
@@ -195,7 +201,7 @@ func bridgeError(err error) error {
 // approved just as the request was cancelled.
 func approvalTimeoutError() *server.ToolError {
 	return &server.ToolError{
-		Code: "approval_timeout",
+		Code: codeApprovalTimeout,
 		Message: "the user did not respond in Adena in time and the request was cancelled. Before " +
 			"asking again, check that it did not go through: get_sessions with refresh=true for a " +
 			"session, or the account's recent transactions for a transaction",
@@ -289,4 +295,23 @@ func objectSchema(props map[string]any, required ...string) map[string]any {
 
 func stringProp(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
+}
+
+type connectedAccount struct {
+	address string
+	mu      sync.Mutex
+}
+
+func (c *connectedAccount) set(address string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.address = address
+}
+
+func (c *connectedAccount) get() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.address
 }

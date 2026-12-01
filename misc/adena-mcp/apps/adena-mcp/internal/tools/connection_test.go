@@ -20,6 +20,11 @@ func TestSessionSigningPausesWhenTheAgentIsDisconnected(t *testing.T) {
 			want:  "not_connected",
 		},
 		{
+			name:  "connected to another account since",
+			setup: func(e *testEnv) { e.deps.connected.set("g1otheraccount") },
+			want:  "not_connected",
+		},
+		{
 			name: "Adena not running",
 			setup: func(e *testEnv) {
 				e.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeHostUnavailable, Message: "down"}

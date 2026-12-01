@@ -310,6 +310,7 @@ func newEnv(t *testing.T) *testEnv {
 		VerifyRetryDelay: time.Millisecond,
 	}
 	Register(registry, env.deps)
+	env.deps.connected.set(testMaster)
 
 	for _, tool := range registry.All() {
 		env.tools[tool.Name] = tool
@@ -1149,7 +1150,7 @@ func TestSessionAdminRequestsCarryTheExpectedContext(t *testing.T) {
 	}
 
 	env.bridge.sessionResult = &bridge.SessionTxResult{
-		MasterAddress: testMaster, ChainID: "other-chain", Height: json.RawMessage(`12`),
+		MasterAddress: testMaster, ChainID: "other-chain", RPCURL: "https://rpc", Height: json.RawMessage(`12`),
 	}
 
 	if _, callErr := env.call(t, "revoke_session", map[string]any{"session_address": address}); callErr != nil {
@@ -1249,6 +1250,10 @@ func TestConnectWalletKeepsTheTokenAndHidesIt(t *testing.T) {
 
 	if env.bridge.token != "secret" {
 		t.Fatalf("token not kept: %q", env.bridge.token)
+	}
+
+	if got := env.deps.connected.get(); got != testMaster {
+		t.Fatalf("connected account %q, want %q", got, testMaster)
 	}
 
 	data, err := json.Marshal(res.StructuredContent)

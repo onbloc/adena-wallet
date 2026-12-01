@@ -20,9 +20,17 @@ const [cmd, ...args] = process.argv.slice(2);
 const positional = args.filter((a) => !a.startsWith('--'));
 if (cmd === 'view') {
   if (process.env.NPM_FAIL_VIEW) { console.error('E500 registry unavailable'); process.exit(1); }
-  const [pkg, field] = positional;
+  const [spec, field] = positional;
+  const at = spec.lastIndexOf('@');
+  const [pkg, wanted] = at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, 'latest'];
   const p = state().packages[pkg];
   if (!p) { console.error('E404'); process.exit(1); }
+  // As npm: a bare name answers for latest, and prints nothing while it is unset.
+  const resolved = p.tags[wanted] ?? wanted;
+  if (!p.versions.includes(resolved)) {
+    if (wanted === 'latest') process.exit(0);
+    console.error('E404'); process.exit(1);
+  }
   if (field === 'versions') console.log(JSON.stringify(p.versions));
   else console.log(p.tags[field.replace('dist-tags.', '')] ?? '');
 } else if (cmd === 'dist-tag') {
@@ -129,6 +137,15 @@ test('never moves a tag down, even from a stale version list', posix, (t) => {
   assert.equal(result.status, 0, result.stderr);
   for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.3.0');
   assert.match(result.stdout, /latest stays at 0.3.0/);
+});
+
+test('reads the tags of a registry with no latest release yet', posix, (t) => {
+  // Only prereleases are published, so npm has no latest to answer a bare name with.
+  const ctx = setup(t, registryWith(['0.0.1-qa.1', '0.0.1-qa.2'], { qa: '0.0.1-qa.2' }));
+  const result = run(ctx, 'qa', '0.0.1-qa.1');
+  assert.equal(result.status, 0, result.stderr);
+  for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.qa, '0.0.1-qa.2');
+  assert.match(result.stdout, /qa stays at 0.0.1-qa.2/);
 });
 
 test('fails without writing when the registry cannot be read', posix, (t) => {

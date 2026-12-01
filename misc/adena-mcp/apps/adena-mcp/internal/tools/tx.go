@@ -272,7 +272,7 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 	}
 
 	result, err := d.Chain.Execute(ctx, chain.TxRequest{
-		Signer: liveSigner{Signer: key, check: func() error { return requireLiveConnection(ctx, d) }},
+		Signer: liveSigner{Signer: key, check: func() error { return requireLiveConnection(ctx, d, record.MasterAddress) }},
 		Msgs: func(master crypto.Address) ([]std.Msg, error) {
 			return buildSessionMsgs(in.messages, master)
 		},
@@ -323,8 +323,8 @@ func forgetGoneSession(ctx context.Context, d *Deps, record *session.Record) err
 	return txError(chain.ErrSessionNotFound)
 }
 
-// liveSigner asks Adena right before each signature, simulations included,
-// whether this process is still connected.
+// liveSigner asks Adena right before each signature whether this process is
+// still connected to the session's master account.
 type liveSigner struct {
 	chain.Signer
 	check func() error
@@ -507,6 +507,13 @@ func txError(err error) error {
 		return &server.ToolError{
 			Code:    "session_spend_limit",
 			Message: spendErr.Error() + "; create a session with a larger spend_limit",
+		}
+	}
+
+	if errors.Is(err, chain.ErrSimulationNeedsSignature) {
+		return &server.ToolError{
+			Code:    "simulation_unavailable",
+			Message: err.Error() + "; nothing was signed. Call again without simulate to broadcast it",
 		}
 	}
 

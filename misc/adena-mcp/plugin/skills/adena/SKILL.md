@@ -42,7 +42,7 @@ without popups.
    new one if the scope changes.
 3. **`send_transaction`** / **`sign_transaction`** with one or more messages.
    They sign with the session by default. Use `simulate: true` to check a
-   transaction first.
+   transaction first (not available for `/vm.m_run`).
 4. **`revoke_session`** when the task is done. The user approves it in Adena.
 
 Ask for one approval at a time: Adena shows them one by one and reports

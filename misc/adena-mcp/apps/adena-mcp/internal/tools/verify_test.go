@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -257,4 +258,84 @@ func sessionEntry(t *testing.T, res server.Result, address string) map[string]an
 	t.Fatalf("no entry for %s in %s", address, res.Text)
 
 	return nil
+}
+
+func TestRefreshKeepsASessionWhenTheRPCServesAnotherChain(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+	env.chain.missing[address] = true
+	env.chain.network = "another-chain"
+
+	res, err := env.call(t, "get_sessions", map[string]any{"refresh": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record, err := env.store.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, held := env.keys.Get(address); !held || record.Status != session.StatusActive {
+		t.Fatalf("a session missing on another chain was dropped: held=%v status=%s", held, record.Status)
+	}
+
+	if !strings.Contains(res.Text, "chain_error") {
+		t.Fatalf("the unknown outcome must be reported: %s", res.Text)
+	}
+}
+
+func TestRevokeThroughAnotherRPCIsConfirmedOnTheSessionsNetwork(t *testing.T) {
+	t.Parallel()
+
+	for _, gone := range []bool{false, true} {
+		env := newEnv(t)
+		address := putSession(t, env, "bank/send")
+		env.chain.missing[address] = gone
+		env.bridge.sessionResult = &bridge.SessionTxResult{
+			MasterAddress: testMaster, ChainID: "dev", RPCURL: "https://other-rpc", Height: json.RawMessage(`12`),
+		}
+
+		_, err := env.call(t, "revoke_session", map[string]any{"session_address": address})
+		_, held := env.keys.Get(address)
+
+		switch {
+		case gone && (err != nil || held):
+			t.Fatalf("a revoke confirmed on the session's network must drop the key: %v", err)
+		case !gone && (toolErrorCode(err) != "revoke_unconfirmed" || !held):
+			t.Fatalf("got %v (key held %v), want revoke_unconfirmed with the key kept", err, held)
+		}
+	}
+}
+
+func TestCreateWithAnUnknownOutcomeKeepsTheSessionToReconcile(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.bridge.errs[bridge.MethodCreateSession] = &bridge.Error{Code: bridge.CodeExtensionGone, Message: "closed"}
+
+	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
+	if toolErrorCode(err) != bridge.CodeExtensionGone {
+		t.Fatalf("got %v", err)
+	}
+
+	records, listErr := env.store.List()
+	if listErr != nil || len(records) != 1 {
+		t.Fatalf("records %v, %v", records, listErr)
+	}
+
+	address := records[0].SessionAddress
+	if _, held := env.keys.Get(address); held {
+		t.Fatal("the key of an unknown outcome must be destroyed")
+	}
+
+	if !strings.Contains(err.Error(), address) {
+		t.Fatalf("the error must name the session: %v", err)
+	}
+
+	if _, revokeErr := env.call(t, "revoke_session", map[string]any{"session_address": address}); revokeErr != nil {
+		t.Fatalf("the session must be revocable: %v", revokeErr)
+	}
 }

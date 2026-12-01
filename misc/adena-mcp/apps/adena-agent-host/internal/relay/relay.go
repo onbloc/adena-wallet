@@ -201,12 +201,15 @@ type Relay struct {
 	log        *slog.Logger
 	pending    map[string]pendingCall
 	clients    map[*client]struct{}
+	peerOf     func(net.Conn) (*bridge.Peer, error)
 	// Info answers host_info requests; set it before Run.
 	Info      bridge.HostInfo
 	seq       uint64
 	cancelSeq uint64
 	outMu     sync.Mutex
 	mu        sync.Mutex
+	// closed refuses connections that finish registering after failAll.
+	closed bool
 }
 
 // New creates a relay between the browser streams and the socket listener.
@@ -218,6 +221,7 @@ func New(browserIn io.Reader, browserOut io.Writer, listener net.Listener, log *
 		log:        log,
 		pending:    make(map[string]pendingCall),
 		clients:    make(map[*client]struct{}),
+		peerOf:     peerOf,
 	}
 }
 
@@ -277,7 +281,7 @@ func (r *Relay) acceptLoop() {
 			return
 		}
 
-		peer, err := peerOf(conn)
+		peer, err := r.peerOf(conn)
 		if err != nil {
 			r.log.Warn("refusing agent connection", "error", err)
 
@@ -290,11 +294,17 @@ func (r *Relay) acceptLoop() {
 
 		r.mu.Lock()
 
-		full := len(r.clients) >= maxClients
-		if !full {
+		closed, full := r.closed, len(r.clients) >= maxClients
+		if !closed && !full {
 			r.clients[c] = struct{}{}
 		}
 		r.mu.Unlock()
+
+		if closed {
+			_ = conn.Close()
+
+			return
+		}
 
 		if full {
 			r.log.Warn("refusing agent connection", "error", "too many connections")
@@ -503,6 +513,7 @@ func (r *Relay) cancel(hostID string) {
 
 func (r *Relay) failAll() {
 	r.mu.Lock()
+	r.closed = true
 	pending := r.pending
 	clients := r.clients
 	r.pending = make(map[string]pendingCall)

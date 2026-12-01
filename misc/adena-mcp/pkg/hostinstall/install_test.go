@@ -70,6 +70,32 @@ func TestInstallWritesManifestsForInstalledBrowsers(t *testing.T) {
 	}
 }
 
+func TestInstallDetectsMacFirefoxWithoutAMozillaDirectory(t *testing.T) {
+	t.Parallel()
+
+	home := t.TempDir()
+	support := filepath.Join(home, "Library", "Application Support")
+
+	if err := os.MkdirAll(filepath.Join(support, "Firefox", "Profiles"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	written, err := Install(Options{
+		HostPath:            filepath.Join(home, "bin", "adena-agent-host"),
+		FirefoxExtensionIDs: []string{AdenaFirefoxExtensionID},
+		UserHome:            home,
+		GOOS:                "darwin",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := filepath.Join(support, "Mozilla", "NativeMessagingHosts", HostName+".json")
+	if len(written) != 1 || written[0] != want {
+		t.Fatalf("wrote %v, want %s", written, want)
+	}
+}
+
 func TestInstallRequiresAbsoluteHostPath(t *testing.T) {
 	t.Parallel()
 

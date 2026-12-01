@@ -208,8 +208,8 @@ sequenceDiagram
     M->>M: pick a session covering every message
     M->>W: get_status with the token (still connected?)
     W-->>M: connected
-    M->>C: account number, sequence, simulate
-    M->>M: check the spend limit, sign with the session key
+    M->>C: account number, sequence, simulate (unsigned)
+    M->>M: check the spend limit, simulate at the final fee, sign with the session key
     M->>C: broadcast
     C->>C: enforce paths, spend limit, expiry
     C-->>M: tx hash, height
@@ -221,7 +221,9 @@ sequenceDiagram
    (`wallet_signature_required`): sessions can never deploy.
 2. It asks Adena whether this process is still connected (`get_status`
    with its token) and stops if not: `not_connected` once the user turned
-   the agent connection off or removed the agent under Connected Apps,
+   the agent connection off or removed the agent under Connected Apps, or
+   when the process has since connected to another account than the
+   session's master,
    `adena_unreachable` while the browser or Adena is closed. The wallet may be
    locked. This pauses the sessions; it does not revoke them on chain.
 3. It builds the messages with the user as caller and reads the session's
@@ -229,7 +231,13 @@ sequenceDiagram
 4. It simulates at the gas ceiling, reserves 1.5× the gas used (at least
    100,000), and prices the fee from `auth/gasprice` (floor 1 ugnot per 1,000
    gas), because the chain charges the whole offered fee to the session.
-5. It runs the chain's spend check locally, signs with the session key (the
+   Simulations carry the session's public key but no signature, so the RPC
+   never receives a transaction it could broadcast. gno.land verifies
+   signatures when simulating `/vm.m_run`, so that one is signed when it is
+   going to be broadcast anyway, and `simulate: true` refuses it
+   (`simulation_unavailable`).
+5. It simulates again at the final fee, runs the chain's spend check
+   locally, signs with the session key (the
    signature carries `session_addr`), and broadcasts with commit, or returns
    the signed transaction for `sign_transaction`.
 6. The chain enforces the session's paths, spend limit and expiry again.

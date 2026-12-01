@@ -121,8 +121,10 @@ socket and Adena, and sets each request's `peer` from the OS (see
 
 - Turning the agent connection off, or removing the agent under Connected
   Apps, stops adena-mcp from signing with its sessions: before every session
-  signature (simulations included) it checks with Adena that its process is
-  still connected, and refuses while Adena or the browser is not running.
+  signature it checks with Adena that its process is still connected to the
+  session's master account, and refuses while Adena or the browser is not
+  running. Simulations are sent without a signature, so an RPC node cannot
+  broadcast them.
 - That pauses the sessions; it does not revoke them. They stay valid on chain
   until they expire or are revoked, and a transaction already signed with
   `sign_transaction` stays valid too. The AI Agent Connection screen says so
