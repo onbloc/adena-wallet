@@ -28,6 +28,7 @@ export * from './profile-header';
 export * from './qr-code';
 export * from './range-selector';
 export * from './recipient-field';
+export * from './recipient-row';
 export * from './review-sheet';
 export * from './screen';
 export * from './search-field';

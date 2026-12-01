@@ -47,7 +47,7 @@ describe('SendAmountScreen', () => {
     const { env } = await setup();
     const { navigation } = await render(env);
 
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     expect(screen.getByText('Recipient')).toBeTruthy();
     await press('1', 'Decimal point', '5', '7', 'Delete');
     expect(screen.getByText('1.5')).toBeTruthy();
@@ -65,7 +65,7 @@ describe('SendAmountScreen', () => {
     const { env } = await setup();
 
     await render(env);
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await fireEvent.press(screen.getByRole('button', { name: 'Max' }));
     expect(await screen.findByText('2.499867')).toBeTruthy();
   });
@@ -74,7 +74,7 @@ describe('SendAmountScreen', () => {
     const { env } = await setup('100ugnot');
 
     await render(env);
-    await waitForBalance('Available 0.0001 GNOT');
+    await waitForBalance('0.0001 GNOT');
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Max' }));
     await waitFor(() => expect(screen.getAllByText('0')).toHaveLength(2));
@@ -86,7 +86,7 @@ describe('SendAmountScreen', () => {
 
     jest.spyOn(env.container.transactionService, 'maxTransferAmount').mockRejectedValueOnce(new Error('simulation failed'));
     await render(env);
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await fireEvent.press(screen.getByRole('button', { name: 'Max' }));
     expect(await screen.findByText('simulation failed')).toBeTruthy();
   });
@@ -98,7 +98,7 @@ describe('SendAmountScreen', () => {
     const { navigation } = await render(env);
 
     expect(screen.getByText('Alice')).toBeTruthy();
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await fireEvent.press(screen.getByRole('button', { name: 'Memo, Optional' }));
     await fireEvent.changeText(screen.getByLabelText('Memo (optional)'), 'thanks');
     await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
@@ -106,17 +106,17 @@ describe('SendAmountScreen', () => {
 
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
-    expect(await screen.findByText('1 GNOT')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send 1 GNOT' })).toBeTruthy();
     expect(screen.getByText('1.000111 GNOT')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Custom' }));
     await fireEvent.changeText(screen.getByLabelText('Gas multiplier'), '0.5');
     expect(screen.getByText('Network fee too low')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Confirm send' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Send [0-9]/ })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
     await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('Transaction confirmed');
@@ -128,10 +128,10 @@ describe('SendAmountScreen', () => {
     jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValueOnce(new Error('node rejected the tx'));
     const { navigation } = await render(env);
 
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send [0-9]/ }));
     expect(await screen.findByText('node rejected the tx')).toBeTruthy();
     expect(navigation.popToTop).not.toHaveBeenCalled();
 
@@ -143,7 +143,7 @@ describe('SendAmountScreen', () => {
     const { env } = await setup();
 
     await render(env, { toAddress: 'g1invalid' });
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
     expect(await screen.findByText('Enter a valid address')).toBeTruthy();
@@ -155,18 +155,18 @@ describe('SendAmountScreen', () => {
     const { env } = await setup();
 
     await render(env);
-    await waitForBalance('Available 2.5 GNOT');
+    await waitForBalance('2.5 GNOT');
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Select token, GNOT' }));
     await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
     await fireEvent.press(screen.getByRole('button', { name: 'Select token, GNOT' }));
-    await fireEvent.press(await screen.findByRole('button', { name: /^Perun/ }));
+    await fireEvent.press(await screen.findByText('Perun'));
 
-    await waitForBalance('Available 7 PERUN');
+    await waitForBalance('7 PERUN');
     expect(screen.getAllByText('0')).toHaveLength(2);
     await press('2');
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
-    expect(await screen.findByText('2 PERUN')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Send 2 PERUN' })).toBeTruthy();
     expect(screen.queryByText('Total')).toBeNull();
   });
 
@@ -179,7 +179,7 @@ describe('SendAmountScreen', () => {
 
     await render(env, { toAddress: own, tokenId: PERUN });
     expect(screen.getByText(second.name)).toBeTruthy();
-    await waitForBalance('Available 7 PERUN');
+    await waitForBalance('7 PERUN');
   });
 
   it('reports an unknown token id instead of falling back to the native token', async () => {
@@ -191,7 +191,7 @@ describe('SendAmountScreen', () => {
 
   it('cannot review without an account', async () => {
     await render(createTestContainer());
-    expect(screen.getByText('Available … GNOT')).toBeTruthy();
+    expect(screen.getByText('… GNOT')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Max' })).toBeDisabled();
   });
 });

@@ -64,7 +64,7 @@ describe('SendAmountPage', () => {
     await renderPage(<SendAmountPage {...page} />);
 
     expect(screen.getByText('12.5')).toBeTruthy();
-    expect(screen.getByText('Available 1,000 GNOT')).toBeTruthy();
+    expect(screen.getByText('1,000 GNOT')).toBeTruthy();
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Memo, Optional' })).toBeTruthy();
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '7' }));
@@ -84,7 +84,7 @@ describe('SendAmountPage', () => {
     expect(page.onOpenMemo).toHaveBeenCalledTimes(1);
     expect(page.onReview).toHaveBeenCalledTimes(1);
     expect(page.onBack).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText('Confirm send')).toBeNull();
+    expect(screen.queryByText('Send 12.5 GNOT')).toBeNull();
   });
 
   it('shows the fiat estimate and changes the recipient from its card', async () => {
@@ -126,7 +126,7 @@ describe('SendAmountPage', () => {
     await renderPage(<SendAmountPage {...page} />);
 
     expect(screen.getAllByText('0')).toHaveLength(2);
-    expect(screen.getByText('Available … GNOT')).toBeTruthy();
+    expect(screen.getByText('… GNOT')).toBeTruthy();
     expect(screen.getByText('Insufficient balance')).toBeTruthy();
     await fireEvent.press(screen.getByText('Max'));
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
@@ -157,7 +157,7 @@ describe('SendAmountPage', () => {
     expect(screen.getByText('Out of gas')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Memo, Rent for November' })).toBeTruthy();
     await fireEvent.press(screen.getByText('Slow'));
-    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Send 12.5 GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
 
     expect(transfer.fee.onSelect).toHaveBeenCalledWith(FeeTier.SLOW);
@@ -194,9 +194,9 @@ describe('SendAmountPage', () => {
 
     await renderPage(<SendAmountPage {...page} />);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, 1,000 GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnoswap, GNS' }));
-    await fireEvent.press(within(screen.getByText('Select token').parent!.parent!).getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByText('Gno.land'));
+    await fireEvent.press(screen.getByText('Gnoswap'));
+    await fireEvent.press(within(screen.getByText('Select a token').parent!.parent!).getByRole('button', { name: 'Close' }));
 
     expect(page.onSelectToken).toHaveBeenNthCalledWith(1, 'ugnot');
     expect(page.onSelectToken).toHaveBeenNthCalledWith(2, 'gns');
@@ -206,7 +206,7 @@ describe('SendAmountPage', () => {
   it('renders an empty token picker', async () => {
     await renderPage(<SendAmountPage {...props({ tokenPickerVisible: true, tokenOptions: [] })} />);
 
-    expect(screen.getByText('Select token')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Gnoswap, GNS' })).toBeNull();
+    expect(screen.getByText('Select a token')).toBeTruthy();
+    expect(screen.queryByText('Gnoswap')).toBeNull();
   });
 });

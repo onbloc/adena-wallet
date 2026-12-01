@@ -12,7 +12,7 @@ describe('SendRecipientScreen', () => {
   it('rejects invalid addresses and forwards a typed one with the token', async () => {
     const { env } = await setupWallet();
     const { navigation } = await renderScreen(SendRecipientScreen, { env, params: { tokenId: 'ugnot' } });
-    const search = screen.getByLabelText('Address');
+    const search = screen.getByLabelText('Search name or address');
 
     await fireEvent.changeText(search, 'g1nope');
     expect(screen.getByText('Enter a valid Gno.land address.')).toBeTruthy();
@@ -22,7 +22,7 @@ describe('SendRecipientScreen', () => {
     await fireEvent.press(screen.getByTestId('recipient-result'));
     expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: RECIPIENT, tokenId: 'ugnot' });
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();
   });
 
@@ -40,9 +40,14 @@ describe('SendRecipientScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: new RegExp(`^${second.name}`) }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('SendAmount', { toAddress: own, tokenId: undefined });
 
-    await fireEvent.changeText(screen.getByLabelText('Address'), RECIPIENT);
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), RECIPIENT);
     expect(screen.getAllByText('Alice')).toHaveLength(2);
-    await fireEvent.changeText(screen.getByLabelText('Address'), own);
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), own);
     expect(screen.getAllByText(second.name)).toHaveLength(2);
+
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), 'ali');
+    expect(screen.getByText('Alice')).toBeTruthy();
+    expect(screen.queryByText(second.name)).toBeNull();
+    expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
   });
 });

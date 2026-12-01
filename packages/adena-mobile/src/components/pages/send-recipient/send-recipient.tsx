@@ -2,8 +2,7 @@ import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
 import { formatAddress } from '../../../utils/address';
-import { Avatar, IconButton } from '../../atoms';
-import { InlineAlert, ListRow, RecipientField, Screen, SectionLabel, TopBar } from '../../molecules';
+import { InlineAlert, RecipientField, RecipientRow, Screen, SectionLabel, TopBar } from '../../molecules';
 import { styles } from './send-recipient.styles';
 
 export interface RecipientItem {
@@ -24,80 +23,59 @@ export interface SendRecipientPageProps {
   onClose: () => void;
 }
 
+interface RecipientSectionProps {
+  label: string;
+  items: RecipientItem[];
+  icon: 'wallet' | 'user';
+  onSelect: (address: string) => void;
+}
+
+const RecipientSection = ({ label, items, icon, onSelect }: RecipientSectionProps): ReactElement | null => {
+  if (items.length === 0) {
+    return null;
+  }
+
+  return (
+    <View style={styles.section}>
+      <SectionLabel label={label} />
+      {items.map((item) => {
+        const handlePress = (): void => onSelect(item.address);
+
+        return <RecipientRow key={item.key} icon={icon} label={item.label} description={formatAddress(item.address)} onPress={handlePress} />;
+      })}
+    </View>
+  );
+};
+
 export const SendRecipientPage = ({ query, onChangeQuery, onScan, result, error, addressBook, myAccounts, onSelectRecipient, onClose }: SendRecipientPageProps): ReactElement => {
-  const handleListRowPress = (): void => {
+  const handleSelectResult = (): void => {
     if (result) {
       onSelectRecipient(result.address);
     }
   };
 
   return (
-    <Screen
-      header={(
-        <TopBar
-          title='Send to'
-          variant='large'
-          trailing={<IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
-        />
-      )}
-    >
+    <Screen header={<TopBar title='Select recipient' onBack={onClose} />}>
       <RecipientField
         value={query}
         onChangeText={onChangeQuery}
         onScan={onScan}
+        placeholder='Search name or address'
         returnKeyType={result ? 'next' : 'done'}
-        onSubmitEditing={result ? handleListRowPress : undefined}
+        onSubmitEditing={result ? handleSelectResult : undefined}
         testID='recipient-search'
       />
       {error && <InlineAlert tone='error' title={error} />}
       {result && (
-        <View style={styles.section}>
-          <SectionLabel label='Results' />
-          <ListRow
-            testID='recipient-result'
-            leading={<Avatar name={result.label} />}
-            label={result.label}
-            description={formatAddress(result.address)}
-            onPress={handleListRowPress}
-          />
-        </View>
+        <RecipientRow
+          testID='recipient-result'
+          label={result.label}
+          description={formatAddress(result.address)}
+          onPress={handleSelectResult}
+        />
       )}
-      {addressBook.length > 0 && (
-        <View style={styles.section}>
-          <SectionLabel label='Address book' />
-          {addressBook.map((entry) => {
-            const handlePress = (): void => onSelectRecipient(entry.address);
-
-            return (
-              <ListRow
-                key={entry.key}
-                leading={<Avatar name={entry.label} />}
-                label={entry.label}
-                description={formatAddress(entry.address)}
-                onPress={handlePress}
-              />
-            );
-          })}
-        </View>
-      )}
-      {myAccounts.length > 0 && (
-        <View style={styles.section}>
-          <SectionLabel label='My accounts' />
-          {myAccounts.map((account) => {
-            const handlePress = (): void => onSelectRecipient(account.address);
-
-            return (
-              <ListRow
-                key={account.key}
-                leading={<Avatar name={account.label} />}
-                label={account.label}
-                description={formatAddress(account.address)}
-                onPress={handlePress}
-              />
-            );
-          })}
-        </View>
-      )}
+      <RecipientSection label='Address book' items={addressBook} icon='user' onSelect={onSelectRecipient} />
+      <RecipientSection label='Your wallets' items={myAccounts} icon='wallet' onSelect={onSelectRecipient} />
     </Screen>
   );
 };
