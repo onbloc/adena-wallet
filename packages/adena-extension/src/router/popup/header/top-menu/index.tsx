@@ -8,12 +8,14 @@ import {
 import { AdenaStorage } from '@common/storage';
 import { isRevokedSessionAccount } from '@common/utils/account-session';
 import { formatNickname, getSiteName } from '@common/utils/client-utils';
+import { isSidePanelSurface } from '@common/utils/side-panel';
 import { AccountSelectorButton, HamburgerMenuBtn, NetworkIconButton } from '@components/atoms';
 import { AccountAddressesPopover } from '@components/pages/router/top-menu/account-addresses-popover';
 import { SessionAddressWarningPopover } from '@components/pages/router/top-menu/session-address-warning-popover';
 import { SessionOverviewPopover } from '@components/pages/router/top-menu/session-overview-popover';
 import { useAccountChainAddresses } from '@hooks/use-account-chain-addresses';
 import { useAccountName } from '@hooks/use-account-name';
+import { useActiveTabChange } from '@hooks/use-active-tab-change';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -110,6 +112,8 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
   const { currentAccount, currentAddress, currentFundingAddress } = useCurrentAccount();
   const [isEstablish, setIsEstablish] = useState(false);
   const location = useLocation();
+  const isSidePanel = isSidePanelSurface();
+  const activeTabTick = useActiveTabChange(isSidePanel);
 
   const matchesArea = (path: string, base: string): boolean =>
     path === base || path.startsWith(`${base}/`);
@@ -225,11 +229,11 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
         setProtocol(protocol);
       }
     });
-  }, [location.pathname]);
+  }, [location.pathname, activeTabTick]);
 
   useEffect(() => {
     updateEstablished();
-  }, [location.pathname, hostname, currentAccount, currentNetwork]);
+  }, [location.pathname, hostname, currentAccount, currentNetwork, activeTabTick]);
 
   const initAccountInfo = async (): Promise<void> => {
     if (!currentAccount) {
@@ -255,7 +259,10 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
 
   const getCurrentUrl = (): Promise<unknown> => {
     return new Promise((resolver) => {
-      const queryOptions = { active: true, lastFocusedWindow: true };
+      // The side panel belongs to one window; follow that window's tab, not the last focused one.
+      const queryOptions = isSidePanel
+        ? { active: true, currentWindow: true }
+        : { active: true, lastFocusedWindow: true };
       chrome.tabs.query(queryOptions).then((currentTabs) => {
         if (currentTabs.length > 0 && currentTabs[0].url) {
           resolver(currentTabs[0].url);

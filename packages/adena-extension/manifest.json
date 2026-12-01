@@ -17,6 +17,9 @@
     "default_title": "Adena",
     "default_popup": "popup.html"
   },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "background": {
     "service_worker": "src/background.ts"
   },
@@ -25,7 +28,8 @@
     "storage",
     "tabs",
     "alarms",
-    "notifications"
+    "notifications",
+    "sidePanel"
   ],
   "optional_permissions": ["nativeMessaging"],
   "content_scripts": [

@@ -225,6 +225,8 @@ export default defineConfig(({ mode }) => {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
           'agent-setup': resolve(root, 'agent-setup.html'),
+          // crx() picks up Chrome's `side_panel` page but not Firefox's `sidebar_action`.
+          ...(isFirefox ? { sidepanel: resolve(root, 'sidepanel.html') } : {}),
         },
         output: {
           codeSplitting: {

@@ -68,12 +68,23 @@ export class ChromeLocalStorage implements Storage {
 
   private current: StorageModelLatest | null = null;
 
+  private lastWritten: string | null = null;
+
   constructor() {
     if (!chrome.storage) {
       throw new CommonError('FAILED_INITIALIZE_CHROME_API');
     }
     this.storage = chrome.storage.local;
     this.migrator = new StorageMigrator(StorageMigrator.migrations(), this.storage);
+
+    // Long-lived documents (side panel, background) share the blob with popups and
+    // tabs; drop the cached copy when another document rewrites it.
+    chrome.storage.onChanged?.addListener((changes, areaName) => {
+      const change = changes[ChromeLocalStorage.StorageKey];
+      if (areaName === 'local' && change && change.newValue !== this.lastWritten) {
+        this.current = null;
+      }
+    });
   }
 
   public get = async (key: string): Promise<any> => {
@@ -102,9 +113,7 @@ export class ChromeLocalStorage implements Storage {
     const current = await this.migrator.getCurrent();
     this.current = await this.migrator.migrate(current, password);
     if (this.current) {
-      await this.storage.set({
-        [ChromeLocalStorage.StorageKey]: JSON.stringify(this.current),
-      });
+      await this.write(this.current);
     }
     return this.current;
   };
@@ -131,8 +140,12 @@ export class ChromeLocalStorage implements Storage {
     };
 
     this.current = storageData;
-    await this.storage.set({
-      [ChromeLocalStorage.StorageKey]: JSON.stringify(storageData),
-    });
+    await this.write(storageData);
+  };
+
+  private write = async (data: unknown): Promise<void> => {
+    const serialized = JSON.stringify(data);
+    this.lastWritten = serialized;
+    await this.storage.set({ [ChromeLocalStorage.StorageKey]: serialized });
   };
 }

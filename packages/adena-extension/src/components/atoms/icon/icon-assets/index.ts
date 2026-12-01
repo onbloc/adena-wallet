@@ -16,6 +16,7 @@ export { default as IconMapRoute } from './icon-map-route';
 export { default as IconSearch } from './icon-search';
 export { default as IconSecurity } from './icon-security';
 export { default as IconSetting } from './icon-setting';
+export { default as IconSidePanel } from './icon-side-panel';
 export { default as IconSpinnerLoading } from './icon-spinner-loading';
 export { default as IconTokenAdded } from './icon-token-added';
 export { default as IconWebLink } from './icon-weblink';
