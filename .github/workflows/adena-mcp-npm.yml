@@ -1,9 +1,10 @@
 name: Release adena-mcp
 
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
-# to npm and tags the commit in one go. Tags, the plugin version commit and
-# GitHub releases are made by the onbloc-release app (RELEASE_APP_ID and
-# RELEASE_APP_PRIVATE_KEY). A run's version comes from its creation time, so
+# to npm and tags the commit in one go. rc and release tags, the plugin version
+# commit and GitHub releases are made by the onbloc-release app (RELEASE_APP_ID,
+# and RELEASE_APP_PRIVATE_KEY as a secret of the npm-release environment only).
+# qa tags and the promotion lock use the workflow token. A run's version comes from its creation time, so
 # "Re-run all jobs" plans the same version, and publishing, tagging and the
 # GitHub release skip what already exists. Runs are not queued, so none is
 # cancelled; only the dist-tag update is exclusive (npm/promote.sh), and it
@@ -56,23 +57,15 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      core: ${{ steps.plan.outputs.core }}
       ref: ${{ steps.pins.outputs.ref }}
+      pin_needed: ${{ steps.pins.outputs.pin_needed }}
     steps:
-      # Only rc may commit the plugin version to main.
-      - name: Issue the release app token
-        id: app
-        if: env.CHANNEL == 'rc'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          token: ${{ steps.app.outputs.token || github.token }}
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -129,6 +122,7 @@ jobs:
 
       # A release must ship plugin files that pin it, so the rc it is built
       # from must already pin X.Y.Z. qa builds follow their dist-tag instead.
+      # An rc that needs a new pin gets it in the pin job.
       - name: Check the plugin version
         id: pins
         env:
@@ -136,15 +130,54 @@ jobs:
           REF: ${{ steps.ref.outputs.ref }}
         run: |
           git checkout --quiet "$REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
           if [ "$CHANNEL" = "qa" ] || node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
-            echo "ref=$REF" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$CHANNEL" = "release" ]; then
             echo "the rc commit does not pin $CORE" >&2
             exit 1
           fi
+          echo "pin_needed=true" >> "$GITHUB_OUTPUT"
 
+  # Commits the plugin pin to main for rc. The release app may bypass main's
+  # required pull requests, so its key lives only in the npm-release
+  # environment, which is limited to main; no other job can read it.
+  pin:
+    needs: plan
+    if: needs.plan.outputs.pin_needed == 'true'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.pin.outputs.ref }}
+    env:
+      CORE: ${{ needs.plan.outputs.core }}
+      REF: ${{ needs.plan.outputs.ref }}
+    steps:
+      - name: Issue the release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Pin the plugin to the version
+        id: pin
+        run: |
           # A re-run finds the pin commit its first attempt pushed on top of REF.
           head=$(git rev-parse "origin/$GITHUB_REF_NAME")
           if [ "$(git rev-parse "$head^")" = "$REF" ] \
@@ -153,6 +186,7 @@ jobs:
             exit 0
           fi
 
+          git checkout --quiet "$REF"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
           node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
@@ -164,7 +198,9 @@ jobs:
           echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: plan
+    needs: [plan, pin]
+    # pin runs only when an rc needs a new pin.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.pin.result != 'failure' }}
     # macOS, so the darwin binaries can be signed with the hardened runtime.
     runs-on: macos-latest
     defaults:
@@ -174,7 +210,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.plan.outputs.ref }}
+          ref: ${{ needs.pin.outputs.ref || needs.plan.outputs.ref }}
+          persist-credentials: false
 
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -209,23 +246,27 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [plan, build]
+    needs: [plan, pin, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     # qa runs from any branch, so it publishes from its own environment;
     # restrict npm-release to main and require reviewers on both.
     environment: ${{ needs.plan.outputs.npm_tag == 'qa' && 'npm-qa' || 'npm-release' }}
     permissions:
-      contents: read
+      contents: write # qa pushes the promotion lock and tags with the workflow token
       actions: read # whether a promotion lock's run has finished
       id-token: write # npm provenance
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
       NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
-      REF: ${{ needs.plan.outputs.ref }}
+      REF: ${{ needs.pin.outputs.ref || needs.plan.outputs.ref }}
     steps:
+      # rc and release tag main with the release app; qa uses the workflow
+      # token, so the app key never reaches a branch build.
       - name: Issue the release app token
         id: app
+        if: env.NPM_TAG != 'qa'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
@@ -235,8 +276,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.plan.outputs.ref }}
-          # The app token is given only to the steps that push.
+          ref: ${{ needs.pin.outputs.ref || needs.plan.outputs.ref }}
+          # The push token is given only to the steps that push.
           persist-credentials: false
 
       - name: Setup Node
@@ -278,18 +319,20 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.app.outputs.token }}
+          PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
-          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           bash misc/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       - name: Tag the commit
         env:
-          APP_TOKEN: ${{ steps.app.outputs.token }}
+          PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
-          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           existing=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
@@ -321,9 +364,10 @@ jobs:
       - name: Delete the qa request tag
         if: github.event_name == 'push'
         env:
-          APP_TOKEN: ${{ steps.app.outputs.token }}
+          PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
-          basic=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           git push origin ":refs/tags/$GITHUB_REF_NAME"

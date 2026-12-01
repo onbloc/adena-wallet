@@ -436,11 +436,22 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - `release` takes the rc to release by name, so re-running it releases the
   same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag.
-- Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa
-  and of the `npm-release` environment for rc and release. A qa run builds a
-  branch, workflow included, so restrict `npm-release` to the `main` branch and
-  give both environments required reviewers. A release is refused unless its
-  rc commit is on `main`. Moving to npm
+- Secrets and where they live:
+  - Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa,
+    and of the `npm-release` environment for rc and release.
+  - `RELEASE_APP_PRIVATE_KEY` is a secret of `npm-release` only, never at
+    repository or organization level. Only the rc pin job and rc/release
+    publishing use it.
+  - qa pushes its tags and the promotion lock with the workflow token.
+- A qa run builds a branch, workflow included, so the environments carry the
+  protection:
+  - Restrict `npm-release` to the `main` branch.
+  - Give both environments required reviewers who cannot approve their own
+    runs.
+  - Add a tag ruleset that lets only the release app create rc and release
+    tags: include `adena-wallet/mcp-v*` and exclude `adena-wallet/mcp-v*-qa.*`.
+    The workflow token creates the qa tags and `adena-wallet/mcp-promote-lock`.
+- A release is refused unless its rc commit is on `main`. Moving to npm
   trusted publishing (OIDC) would drop the long-lived token; it needs the
   publisher configured on npmjs.com first. The workflow's actions are pinned to
   commit SHAs.
