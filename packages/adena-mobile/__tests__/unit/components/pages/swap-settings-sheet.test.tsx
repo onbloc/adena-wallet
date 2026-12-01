@@ -69,12 +69,39 @@ describe('SwapSettingsSheet', () => {
     expect(screen.getByText('Swap settings')).toBeTruthy();
   });
 
-  it('opens the custom input with a decimal keyboard', async () => {
-    await renderSheet({ autoSlippage: false, slippageText: '1' });
+  it('opens the slippage stepper with a decimal keyboard and the receive-at-least preview', async () => {
+    await renderSheet({ autoSlippage: false, slippageText: '1', receiveAtLeastLabel: 'Receive at least 4.1 GNS' });
 
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.getByText('Slippage Settings')).toBeTruthy();
     expect(screen.getByLabelText('Slippage (%)').props.keyboardType).toBe('decimal-pad');
-    expect(screen.getByText('Auto uses 0.5%, a safe default for most pairs.')).toBeTruthy();
+    expect(screen.getByText('Receive at least 4.1 GNS')).toBeTruthy();
+  });
+
+  it('steps a custom value by 0.1 and starts from Auto when Auto is on', async () => {
+    const onChangeSlippage = jest.fn();
+    const onSelectCustom = jest.fn();
+
+    await renderSheet({ onChangeSlippage, onSelectCustom });
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-increase'));
+    expect(onSelectCustom).toHaveBeenCalledTimes(1);
+    expect(onChangeSlippage).toHaveBeenLastCalledWith('0.6');
+
+    await renderSheet({ autoSlippage: false, slippageText: '1', onChangeSlippage, onSelectCustom });
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-decrease'));
+    expect(onChangeSlippage).toHaveBeenLastCalledWith('0.9');
+    expect(onSelectCustom).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns Auto back on from the stepper', async () => {
+    const onSelectAuto = jest.fn();
+
+    await renderSheet({ autoSlippage: false, slippageText: '1', onSelectAuto });
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-auto'));
+    expect(onSelectAuto).toHaveBeenCalledTimes(1);
   });
 
   it.each<ColorScheme>(['light', 'dark'])('paints the Auto badge with the %s accent', async (scheme) => {

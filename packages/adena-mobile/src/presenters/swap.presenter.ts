@@ -103,7 +103,8 @@ export const swapActionState = (input: SwapActionInput): SwapActionState => {
 
 export const swapVerbOf = (kind?: SwapKind | null): string => (kind === SwapKind.WRAP ? 'wrap' : kind === SwapKind.UNWRAP ? 'unwrap' : 'swap');
 
-const reviewLabelOf = (kind?: SwapKind | null): string => `Review ${swapVerbOf(kind)}`;
+// A plain swap reads "Review"; a wrap or unwrap names itself.
+const reviewLabelOf = (kind?: SwapKind | null): string => (kind === SwapKind.WRAP || kind === SwapKind.UNWRAP ? `Review ${swapVerbOf(kind)}` : 'Review');
 
 const BN = BigNumber.clone({ EXPONENTIAL_AT: 1e9, ROUNDING_MODE: BigNumber.ROUND_DOWN });
 
