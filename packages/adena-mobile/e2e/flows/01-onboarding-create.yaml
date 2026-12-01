@@ -14,6 +14,12 @@ tags: [onboarding, smoke]
 - assertVisible:
     id: backup-continue
     enabled: false
+# A 24-word grid pushes Reveal below the fold.
+- scrollUntilVisible:
+    element:
+      id: backup-reveal
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: backup-reveal
 - tapOn:
@@ -35,12 +41,12 @@ tags: [onboarding, smoke]
 - assertVisible: Password must be 8~256 characters
 - tapOn:
     id: password-input
-- eraseText
+- eraseText: 40
 - inputText: password1
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-confirm
-- eraseText
+- eraseText: 40
 - inputText: password1
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
@@ -48,12 +54,12 @@ tags: [onboarding, smoke]
 - assertVisible: Password is too simple\.?
 - tapOn:
     id: password-input
-- eraseText
+- eraseText: 40
 - inputText: ${PASSWORD}
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-confirm
-- eraseText
+- eraseText: 40
 - inputText: ${PASSWORD}-typo
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
@@ -61,11 +67,10 @@ tags: [onboarding, smoke]
 - assertVisible: Passwords do not match\.?
 - tapOn:
     id: password-confirm
-- eraseText
+- eraseText: 40
 - inputText: ${PASSWORD}
-- runFlow: ../subflows/dismiss-keyboard.yaml
-- tapOn:
-    id: password-submit
+# Submit from the keyboard; with it open the footer can cover the button.
+- pressKey: Enter
 - extendedWaitUntil:
     visible:
       id: home-send
