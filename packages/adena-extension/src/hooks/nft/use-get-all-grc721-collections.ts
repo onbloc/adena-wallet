@@ -7,7 +7,7 @@ import { GRC721CollectionModel } from '@types';
 export const useGetAllGRC721Collections = (
   options?: Omit<UseQueryOptions<GRC721CollectionModel[] | null, Error>, 'queryKey' | 'queryFn'>,
 ): UseQueryResult<GRC721CollectionModel[] | null> => {
-  const { tokenService } = useAdenaContext();
+  const { tokenService, transactionHistoryService } = useAdenaContext();
   const { currentNetwork } = useNetwork();
   const { currentAccount } = useCurrentAccount();
 
@@ -15,7 +15,8 @@ export const useGetAllGRC721Collections = (
     queryKey: ['nft/useGetAllGRC721Collections', currentNetwork.id],
     queryFn: () => tokenService.fetchGRC721Collections(),
     staleTime: Infinity,
-    enabled: !!currentAccount,
+    // Only indexer-backed history renders TRANSFER_GRC721; API history never needs the catalog.
+    enabled: !!currentAccount && transactionHistoryService.supportedIndexer,
     ...options,
   });
 };
