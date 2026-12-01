@@ -317,6 +317,30 @@ func manifestPath(browser Browser) string {
 	return filepath.Join(browser.Dir, HostName+".json")
 }
 
+// ManifestAllowedIDs reads the extension ids an installed manifest lets
+// start the host: Chromium origins and Firefox add-on ids.
+func ManifestAllowedIDs(path string) ([]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var m manifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+
+	ids := make([]string, 0, len(m.AllowedOrigins)+len(m.AllowedExtensions))
+
+	for _, origin := range m.AllowedOrigins {
+		if id, ok := strings.CutPrefix(origin, "chrome-extension://"); ok {
+			ids = append(ids, strings.TrimSuffix(id, "/"))
+		}
+	}
+
+	return append(ids, m.AllowedExtensions...), nil
+}
+
 // ManifestPath is where the host manifest for browser is written.
 func ManifestPath(browser Browser) string { return manifestPath(browser) }
 

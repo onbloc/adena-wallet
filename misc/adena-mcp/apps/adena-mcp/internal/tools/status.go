@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
@@ -52,18 +53,45 @@ func setupStep(d *Deps, state string) string {
 	}
 }
 
-// registrationText reports which Adena builds the installed host allows, so
-// the agent can tell a development build that is not allowed.
+// registrationText reports which Adena builds each installed manifest
+// allows, so the agent can tell a development build that is not allowed.
 func registrationText(d *Deps, devSetup string) string {
 	reg := d.Host.Registration()
 	if len(reg.Manifests) == 0 {
 		return "The agent host has no browser manifest; have the user run: " + devSetup + "."
 	}
 
-	return fmt.Sprintf("The host is registered in %s and allows the Adena extension ids %s. A development "+
-		"or QA build of Adena has its own id, shown in chrome://extensions with Developer mode on; if the "+
-		"user's id is not listed, have the user run: %s.",
-		strings.Join(reg.Manifests, ", "), strings.Join(reg.AllowedIDs, ", "), devSetup)
+	var b strings.Builder
+
+	b.WriteString("Installed host manifests:")
+
+	stale := false
+
+	for _, m := range reg.Manifests {
+		if m.Error != "" {
+			fmt.Fprintf(&b, " %s could not be read (%s), so what it allows is unknown;", m.Path, m.Error)
+
+			continue
+		}
+
+		fmt.Fprintf(&b, " %s allows %s;", m.Path, strings.Join(m.AllowedIDs, ", "))
+
+		for _, id := range reg.ConfiguredIDs {
+			if !slices.Contains(m.AllowedIDs, id) {
+				stale = true
+			}
+		}
+	}
+
+	if stale {
+		b.WriteString(" a manifest does not yet allow every saved id, so the last setup did not reach it;")
+	}
+
+	fmt.Fprintf(&b, " A development or QA build of Adena has its own id, shown in chrome://extensions with "+
+		"Developer mode on. If the manifest of the user's browser does not allow that id, have the user "+
+		"run: %s.", devSetup)
+
+	return b.String()
 }
 
 func registerGetStatus(r *server.Registry, d *Deps) {
@@ -172,7 +200,7 @@ func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 	if state == stateAdenaUnreachable {
 		reg := d.Host.Registration()
 		structured["host_manifests"] = reg.Manifests
-		structured["allowed_extension_ids"] = reg.AllowedIDs
+		structured["configured_extension_ids"] = reg.ConfiguredIDs
 	}
 
 	if state != stateReady {

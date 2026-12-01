@@ -81,6 +81,9 @@ const (
 // reports it. The host sets it on every request; clients cannot.
 type Peer struct {
 	Exe string `json:"exe,omitempty"`
+	// Client is the program that started the peer, past npx and shells,
+	// e.g. the AI client running adena-mcp. Best effort; empty when unknown.
+	Client string `json:"client,omitempty"`
 	// Start is the process start time, opaque and OS-specific. With PID it
 	// identifies one process, so a reused pid does not match.
 	Start string `json:"start,omitempty"`

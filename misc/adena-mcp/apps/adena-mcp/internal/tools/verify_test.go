@@ -3,8 +3,11 @@ package tools
 import (
 	"testing"
 
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
+
+const codeRPCUntrusted = "session_rpc_untrusted"
 
 func TestCheckRPCURL(t *testing.T) {
 	t.Parallel()
@@ -32,7 +35,7 @@ func TestCreateSessionRefusesAnRPCOfAnotherChain(t *testing.T) {
 	env.chain.network = "other"
 
 	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
-	if toolErrorCode(err) != "session_rpc_untrusted" {
+	if toolErrorCode(err) != codeRPCUntrusted {
 		t.Fatalf("got %v, want session_rpc_untrusted", err)
 	}
 
@@ -55,7 +58,7 @@ func TestCreateSessionRefusesAnInsecureRPCAfterApproval(t *testing.T) {
 	}
 
 	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
-	if toolErrorCode(err) != "session_rpc_untrusted" {
+	if toolErrorCode(err) != codeRPCUntrusted {
 		t.Fatalf("got %v, want session_rpc_untrusted", err)
 	}
 }
@@ -83,5 +86,18 @@ func TestSessionDoesNotSignOnAnotherNetwork(t *testing.T) {
 
 	if len(env.chain.requests) != 0 {
 		t.Fatal("the session key must not sign")
+	}
+}
+
+func TestCreateSessionReportsAWrongChainBeforeAMissingSession(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	env.chain.network = "other"
+	env.chain.alter = func(*chain.Session) *chain.Session { return nil }
+
+	_, err := env.call(t, "create_session", map[string]any{"allow_paths": []any{"bank/send"}})
+	if toolErrorCode(err) != codeRPCUntrusted {
+		t.Fatalf("got %v, want session_rpc_untrusted", err)
 	}
 }

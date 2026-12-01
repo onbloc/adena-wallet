@@ -155,7 +155,7 @@ add where that config is managed.
 |---|---|---|
 | MCP tools not listed | Check the client's MCP config and that the server loaded (OMP: `/mcp reload`, `/mcp list`) | Restart or reload the client |
 | `host_not_installed` | Call `connect_wallet` to install the host, or ask the user to run setup | Run the setup command |
-| `adena_unreachable` | Read `host_manifests` and `allowed_extension_ids` in the result. If the user's Adena id is not listed, ask them to run setup with `--extension-id` | In that browser's Adena, turn on **Settings → AI Agent Connection**, or choose **Continue setup** if it is already on |
+| `adena_unreachable` | Read `host_manifests` in the result: each installed manifest with the ids it actually allows (`configured_extension_ids` is the saved list). If the manifest of the user's browser does not allow their Adena id, or cannot be read, ask them to run setup with `--extension-id` | In that browser's Adena, turn on **Settings → AI Agent Connection**, or choose **Continue setup** if it is already on |
 | `no_wallet` | Wait | Create or import a wallet in Adena |
 | `not_connected` | When the user asks, call `connect_wallet` | Approve the connection in Adena's popup |
 | `locked` | Wait | Unlock Adena |

@@ -169,22 +169,34 @@ func (h hostInstaller) Hints() []string {
 	return hints
 }
 
-// Registration reports the installed manifests and the ids they allow.
+// Registration reports the ids each installed manifest allows, read from the
+// manifest itself, and the saved list they are written from.
 func (h hostInstaller) Registration() tools.HostRegistration {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return tools.HostRegistration{}
 	}
 
-	list, err := hostinstall.LoadExtensions(h.agentHome)
-	if err != nil {
-		return tools.HostRegistration{Manifests: hostinstall.Installed(runtime.GOOS, home)}
+	var reg tools.HostRegistration
+
+	for _, path := range hostinstall.Installed(runtime.GOOS, home) {
+		m := tools.HostManifest{Path: path}
+
+		ids, readErr := hostinstall.ManifestAllowedIDs(path)
+		if readErr != nil {
+			m.Error = readErr.Error()
+		} else {
+			m.AllowedIDs = ids
+		}
+
+		reg.Manifests = append(reg.Manifests, m)
 	}
 
-	return tools.HostRegistration{
-		Manifests:  hostinstall.Installed(runtime.GOOS, home),
-		AllowedIDs: append(list.ChromeIDs(), list.FirefoxIDs()...),
+	if list, listErr := hostinstall.LoadExtensions(h.agentHome); listErr == nil {
+		reg.ConfiguredIDs = append(list.ChromeIDs(), list.FirefoxIDs()...)
 	}
+
+	return reg
 }
 
 // VerifyHost accepts only a socket served by a host executable that a

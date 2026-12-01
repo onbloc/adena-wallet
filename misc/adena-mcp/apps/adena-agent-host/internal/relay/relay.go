@@ -264,7 +264,12 @@ func peerOf(conn net.Conn) (*bridge.Peer, error) {
 		return nil, err
 	}
 
-	return &bridge.Peer{PID: process.PID, Start: process.Start, Exe: process.Exe}, nil
+	peer := &bridge.Peer{PID: process.PID, Start: process.Start, Exe: process.Exe}
+	if process.PID > 0 {
+		peer.Client = peercred.Launcher(process.PID)
+	}
+
+	return peer, nil
 }
 
 func (r *Relay) acceptLoop() {

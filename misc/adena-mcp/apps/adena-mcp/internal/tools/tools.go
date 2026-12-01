@@ -52,8 +52,18 @@ type Host interface {
 
 // HostRegistration is where the host is registered and for which Adena builds.
 type HostRegistration struct {
-	Manifests  []string
-	AllowedIDs []string
+	Manifests []HostManifest
+	// ConfiguredIDs is the saved list the manifests are written from; a
+	// manifest the last write did not reach may differ.
+	ConfiguredIDs []string
+}
+
+// HostManifest is one installed manifest and the ids it actually allows.
+type HostManifest struct {
+	Path string `json:"path"`
+	// Error is set, and AllowedIDs unknown, when the manifest is unreadable.
+	Error      string   `json:"error,omitempty"`
+	AllowedIDs []string `json:"allowed_extension_ids"`
 }
 
 // Updates reports a newer published adena-mcp, or nil.

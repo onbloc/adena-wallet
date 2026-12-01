@@ -48,3 +48,23 @@ func startTimeOf(pid int) (string, error) {
 
 	return fields[startField], nil
 }
+
+// Parent returns the parent process id of pid, field 4 of /proc/<pid>/stat.
+func Parent(pid int) (int, error) {
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return 0, err
+	}
+
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 {
+		return 0, errors.New("malformed /proc stat")
+	}
+
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) < 2 {
+		return 0, errors.New("short /proc stat")
+	}
+
+	return strconv.Atoi(fields[1])
+}

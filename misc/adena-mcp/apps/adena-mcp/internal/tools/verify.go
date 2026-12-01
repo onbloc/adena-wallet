@@ -139,6 +139,11 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
 			continue
 		}
 
+		// Checked first: on another chain the session is simply absent.
+		if network != record.ChainID {
+			return &rpcError{reason: fmt.Sprintf("the RPC %s serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
+		}
+
 		onChain, err = d.Chain.SessionAccount(ctx, record.RPCURL, record.MasterAddress, record.SessionAddress)
 		if err == nil || errors.Is(err, chain.ErrSessionNotFound) {
 			break
@@ -146,8 +151,6 @@ func verifyOnChain(ctx context.Context, d *Deps, record *session.Record) error {
 	}
 
 	switch {
-	case err == nil && network != record.ChainID:
-		return &rpcError{reason: fmt.Sprintf("the RPC %s serves chain %q, not %q", record.RPCURL, network, record.ChainID)}
 	case errors.Is(err, chain.ErrSessionNotFound):
 		return errSessionMissing
 	case err != nil:

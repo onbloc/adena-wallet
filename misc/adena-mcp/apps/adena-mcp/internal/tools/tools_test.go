@@ -1299,8 +1299,11 @@ func TestStatusReportsTheRegistrationWhenAdenaIsUnreachable(t *testing.T) {
 	env := newEnv(t)
 	env.deps.Version = "0.2.0-qa.1796117400"
 	env.host.registration = HostRegistration{
-		Manifests:  []string{"/chrome/xyz.onbloc.adena_agent.json"},
-		AllowedIDs: []string{"oefglhbffgfkcpboeackfgdagmlnihnh"},
+		Manifests: []HostManifest{
+			{Path: "/chrome/xyz.onbloc.adena_agent.json", AllowedIDs: []string{"oefglhbffgfkcpboeackfgdagmlnihnh"}},
+			{Path: "/brave/xyz.onbloc.adena_agent.json", Error: "permission denied"},
+		},
+		ConfiguredIDs: []string{"oefglhbffgfkcpboeackfgdagmlnihnh", "abcdefghijklmnopabcdefghijklmnop"},
 	}
 	env.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeHostUnavailable, Message: "down"}
 
@@ -1314,13 +1317,15 @@ func TestStatusReportsTheRegistrationWhenAdenaIsUnreachable(t *testing.T) {
 		"oefglhbffgfkcpboeackfgdagmlnihnh",
 		"npx -y @adena-wallet/mcp@qa setup --extension-id <extension id>",
 		"Continue setup",
+		"could not be read (permission denied)",
+		"does not yet allow every saved id",
 	} {
 		if !strings.Contains(res.Text, want) {
 			t.Errorf("missing %q in %q", want, res.Text)
 		}
 	}
 
-	if ids, ok := res.StructuredContent["allowed_extension_ids"].([]string); !ok || len(ids) != 1 {
-		t.Fatalf("allowed_extension_ids: %v", res.StructuredContent["allowed_extension_ids"])
+	if manifests, ok := res.StructuredContent["host_manifests"].([]HostManifest); !ok || len(manifests) != 2 {
+		t.Fatalf("host_manifests: %v", res.StructuredContent["host_manifests"])
 	}
 }

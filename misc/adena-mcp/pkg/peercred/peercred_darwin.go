@@ -53,3 +53,13 @@ func startTimeOf(pid int) (string, error) {
 
 	return strconv.FormatInt(start.Sec, 10) + "." + strconv.FormatInt(int64(start.Usec), 10), nil
 }
+
+// Parent returns the parent process id of pid.
+func Parent(pid int) (int, error) {
+	info, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, err
+	}
+
+	return int(info.Eproc.Ppid), nil
+}
