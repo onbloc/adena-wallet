@@ -61,7 +61,7 @@ export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onF
                 ? <View style={styles.spinner}><Spinner tone='inverse' /></View>
                 : <View style={styles.scanLine} />}
             </View>
-            <Text variant='meta' color='inverse' align='center' style={styles.hint}>{hint}</Text>
+            <Text variant='meta' align='center' style={styles.hint}>{hint}</Text>
           </View>
         </View>
       )}

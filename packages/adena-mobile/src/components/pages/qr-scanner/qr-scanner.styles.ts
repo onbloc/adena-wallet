@@ -23,7 +23,7 @@ export const styles = StyleSheet.create({
   bottomRight: { bottom: 0, right: 0, borderBottomWidth: CORNER_STROKE, borderRightWidth: CORNER_STROKE, borderBottomRightRadius: radius.surface },
   scanLine: { width: '72%', height: CORNER_STROKE, borderRadius: radius.circle, backgroundColor: fixedColors.white },
   spinner: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
-  hint: { position: 'absolute', bottom: spacing.space12, left: spacing.space12, right: spacing.space12 },
+  hint: { color: fixedColors.white, position: 'absolute', bottom: spacing.space12, left: spacing.space12, right: spacing.space12 },
   photos: { alignItems: 'center' },
 });
 

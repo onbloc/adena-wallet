@@ -65,8 +65,8 @@ export const ReceivePage = ({
           <Text variant='meta' color='secondary' align='center' tabular selectable>{address}</Text>
         </View>
         <View style={styles.actions}>
-          <Button label='Copy address' leadingIcon='copy' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCopy} />
-          <Button label='Share' leadingIcon='share' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onShare} />
+          <Button label='Copy address' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCopy} />
+          <Button label='Share' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onShare} />
         </View>
         {onScan && <Button label='Scan a QR code' tone='secondary' onPress={onScan} />}
       </View>
