@@ -105,10 +105,11 @@ export const WalletConnectWrapper = styled.div`
     }
   }
 
+  /* Clears the fixed 96px button bar, so the last lines scroll into view. */
   .description-wrapper {
     ${mixins.flex({ align: 'flex-start' })};
     padding: 4px 0;
-    margin-bottom: 43px;
+    margin-bottom: 120px;
     color: ${getTheme('neutral', 'a')};
     ${fonts.captionReg};
   }
