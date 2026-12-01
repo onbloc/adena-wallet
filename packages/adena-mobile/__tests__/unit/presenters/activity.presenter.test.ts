@@ -3,11 +3,14 @@ import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../..
 import { ChainFamily, Network } from '../../../src/domain/network';
 import { Token, TokenType } from '../../../src/domain/token';
 import {
+  activityIcon,
   activityNetworkLabel,
+  activityTimeLabel,
   dateSectionTitle,
   findActivityToken,
   formatActivityAmount,
   formatDateTime,
+  formatLongDateTime,
   groupActivities,
   toActivitySectionViews,
   toActivityView,
@@ -83,9 +86,11 @@ describe('dateSectionTitle', () => {
     expect(dateSectionTitle(local(2024, 3, 9, 0, 0), now)).toBe('Yesterday');
   });
 
-  it('formats older and future dates', () => {
-    expect(dateSectionTitle(local(2024, 3, 8), now)).toBe('2024-03-08');
-    expect(dateSectionTitle(local(2024, 3, 11), now)).toBe('2024-03-11');
+  it('groups older and future dates by month, with the year outside the current one', () => {
+    expect(dateSectionTitle(local(2024, 3, 8), now)).toBe('March');
+    expect(dateSectionTitle(local(2024, 3, 11), now)).toBe('March');
+    expect(dateSectionTitle(local(2024, 1, 20), now)).toBe('January');
+    expect(dateSectionTitle(local(2023, 7, 16), now)).toBe('July 2023');
   });
 
   it('handles missing and invalid dates', () => {
@@ -98,11 +103,42 @@ describe('dateSectionTitle', () => {
   });
 });
 
+describe('formatLongDateTime', () => {
+  it('formats the month name and a 12-hour clock', () => {
+    expect(formatLongDateTime(local(2024, 11, 8, 13, 42))).toBe('November 8, 2024 1:42 PM');
+    expect(formatLongDateTime(local(2024, 1, 2, 0, 5))).toBe('January 2, 2024 12:05 AM');
+    expect(formatLongDateTime(local(2024, 1, 2, 12, 0))).toBe('January 2, 2024 12:00 PM');
+  });
+
+  it.each([undefined, 'garbage'])('returns undefined for %p', (value) => {
+    expect(formatLongDateTime(value)).toBeUndefined();
+  });
+});
+
+describe('activityTimeLabel', () => {
+  const now = new Date(2024, 2, 10, 15, 30);
+
+  it('is relative today', () => {
+    expect(activityTimeLabel(local(2024, 3, 10, 15, 30), now)).toBe('now');
+    expect(activityTimeLabel(local(2024, 3, 10, 15, 25), now)).toBe('5m');
+    expect(activityTimeLabel(local(2024, 3, 10, 12, 0), now)).toBe('3h');
+  });
+
+  it('shows the short date on other days', () => {
+    expect(activityTimeLabel(local(2024, 3, 9, 23, 0), now)).toBe('Mar 9');
+    expect(activityTimeLabel(local(2023, 7, 16), now)).toBe('Jul 16');
+  });
+
+  it('returns undefined without a date', () => {
+    expect(activityTimeLabel(undefined, now)).toBeUndefined();
+  });
+});
+
 describe('toActivityView', () => {
   it('builds an outgoing transfer view', () => {
     const item = activity();
 
-    expect(toActivityView(item, TOKENS)).toEqual({
+    expect(toActivityView(item, TOKENS, new Date(2024, 2, 10))).toEqual({
       key: 'h1',
       title: 'Send',
       description: 'To: g1to00...00000z',
@@ -110,6 +146,8 @@ describe('toActivityView', () => {
       tone: AmountTone.DEFAULT,
       statusLabel: 'Confirmed',
       dateLabel: '2024-03-05 09:07',
+      summary: '1.5 GNOT to g1to00...00000z',
+      timeLabel: 'Mar 5',
       extraInfo: undefined,
       activity: item,
     });
@@ -119,6 +157,7 @@ describe('toActivityView', () => {
     const view = toActivityView(activity({ direction: ActivityDirection.IN }), TOKENS);
 
     expect(view.description).toBe('From: g1from000000000000000000000000000000000');
+    expect(view.summary).toBe('1.5 GNOT from g1from000000000000000000000000000000000');
     expect(view.amountLabel).toBe('+1.5 GNOT');
     expect(view.tone).toBe(AmountTone.POSITIVE);
   });
@@ -127,6 +166,7 @@ describe('toActivityView', () => {
     const view = toActivityView(activity({ type: ActivityType.CONTRACT_CALL, typeName: 'Swap', direction: ActivityDirection.NONE, extraInfo: '+1' }), TOKENS);
 
     expect(view.description).toBe('Swap');
+    expect(view.summary).toBeUndefined();
     expect(view.amountLabel).toBe('1.5 GNOT');
     expect(view.extraInfo).toBe('+1');
   });
@@ -189,7 +229,7 @@ describe('toActivitySectionViews', () => {
     const [section] = toActivitySectionViews([{ title: 'Today', items }]);
 
     expect(section.title).toBe('Today');
-    expect(section.items.map(item => item.icon)).toEqual(['swap', 'swap', 'plus', 'link', 'link']);
+    expect(section.items.map(item => item.icon)).toEqual(['send', 'send', 'plus', 'link', 'link']);
     expect(section.items[0]).toEqual({
       key: '0',
       title: 'Send',
@@ -198,9 +238,18 @@ describe('toActivitySectionViews', () => {
       tone: AmountTone.MUTED,
       failed: true,
       extraInfo: 'x',
-      icon: 'swap',
+      icon: 'send',
+      summary: '1.5 GNOT to g1to00...00000z',
+      timeLabel: items[0].timeLabel,
     });
     expect(section.items[1].failed).toBe(false);
+  });
+
+  it('picks transfer icons by direction', () => {
+    expect(activityIcon(activity({ direction: ActivityDirection.IN }))).toBe('receive');
+    expect(activityIcon(activity({ direction: ActivityDirection.OUT }))).toBe('send');
+    expect(activityIcon(activity({ direction: ActivityDirection.NONE }))).toBe('swap');
+    expect(activityIcon(activity({ type: ActivityType.CONTRACT_CALL, direction: ActivityDirection.OUT }))).toBe('link');
   });
 
   it('maps empty input', () => {

@@ -67,11 +67,11 @@ describe('activity presenter', () => {
     expect(toActivityView({ ...base, type: 'TRANSFER_GRC721', amount: { value: '3', denom: 'gno.land/r/x/nft' } }, tokens).amountLabel).toBe('+3 nft');
   });
 
-  it('groups by day with Today / Yesterday titles', () => {
+  it('groups by Today / Yesterday, then by month', () => {
     const now = new Date('2026-11-23T12:00:00');
     const sections = groupActivities([base, { ...base, hash: 'h2', timestamp: '2026-11-22T08:00:00' }, { ...base, hash: 'h3', timestamp: '2026-11-01T08:00:00' }], tokens, now);
 
-    expect(sections.map(section => section.title)).toEqual(['Today', 'Yesterday', '2026-11-01']);
+    expect(sections.map(section => section.title)).toEqual(['Today', 'Yesterday', 'November']);
   });
 });
 
