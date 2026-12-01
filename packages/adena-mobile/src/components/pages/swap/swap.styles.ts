@@ -40,6 +40,9 @@ export const useStyles = makeStyles(colors => ({
   },
   tokenPillPressed: { backgroundColor: colors.background.pressed },
   tokenPillLabel: { flexShrink: 1 },
+  // "Select token" fits a half-width card at 390pt.
+  tokenPillEmpty: { paddingHorizontal: spacing.space4 },
+  tokenPillPlaceholder: { fontSize: 14 },
   max: { minHeight: 24, paddingHorizontal: spacing.space4, borderRadius: radius.smallControl, alignItems: 'center', justifyContent: 'center' },
   maxPressed: { backgroundColor: colors.background.pressed },
   // Sits on the gap between the two cards, level with the token pills.
@@ -135,7 +138,16 @@ export const useStyles = makeStyles(colors => ({
   // Accent pill marking Auto slippage.
   autoBadge: { borderRadius: radius.circle, paddingHorizontal: spacing.space8, paddingVertical: 2, backgroundColor: colors.action.primary },
   autoBadgeText: { color: colors.text.inverse },
-  settingsBack: { alignSelf: 'flex-start', marginLeft: -spacing.space8 },
+  // Overlays SheetFrame's blank title row (44pt, 16pt above the content), clear of its close button.
+  settingsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: sizes.touchTarget,
+    marginTop: -(sizes.touchTarget + spacing.space16),
+    marginLeft: -spacing.space8,
+    marginRight: sizes.touchTarget + spacing.space8,
+  },
+  settingsHeaderTitle: { flexShrink: 1 },
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',

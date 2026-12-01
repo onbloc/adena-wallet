@@ -118,14 +118,15 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
     changeSlippage(steppedSlippage(current, direction));
   };
 
-  const backButton = (
-    <View style={styles.settingsBack}>
-      <IconButton icon='arrowLeft' accessibilityLabel='Back' onPress={back} testID='swap-settings-back' />
-    </View>
-  );
-
   return (
-    <BottomSheet visible={props.visible} title={TITLES[view]} onClose={props.onClose}>
+    // Editors replace the sheet title with their own "← Title" row.
+    <BottomSheet visible={props.visible} title={view === 'main' ? TITLES.main : ''} onClose={props.onClose}>
+      {view !== 'main' && (
+        <View style={styles.settingsHeader}>
+          <IconButton icon='arrowLeft' accessibilityLabel='Back' onPress={back} testID='swap-settings-back' />
+          <Text variant='title' accessibilityRole='header' numberOfLines={1} adjustsFontSizeToFit style={styles.settingsHeaderTitle}>{TITLES[view]}</Text>
+        </View>
+      )}
       <ScrollView keyboardShouldPersistTaps='handled' keyboardDismissMode='interactive' contentContainerStyle={styles.settingsContent}>
         {view === 'main' && (
           <>
@@ -150,7 +151,6 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
         )}
         {view === 'slippage' && (
           <>
-            {backButton}
             <View style={styles.stepper}>
               <IconButton icon='minusCircle' accessibilityLabel='Decrease slippage' onPress={() => step(-1)} testID='swap-settings-slippage-decrease' />
               <Pressable
@@ -192,7 +192,6 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
         )}
         {view === 'deadline' && (
           <>
-            {backButton}
             <Text variant='meta' color='secondary'>Your swap reverts if it is pending for longer than this.</Text>
             <TextField
               ref={deadlineRef}
