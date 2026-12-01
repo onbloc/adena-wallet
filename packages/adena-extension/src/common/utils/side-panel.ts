@@ -5,13 +5,20 @@ export const SIDE_PANEL_MODE_STORAGE_KEY = 'ADENA_SIDE_PANEL_MODE';
 // Port the open side panel keeps to the background, used to route dApp approvals into it.
 export const SIDE_PANEL_PORT_NAME = 'adena-side-panel';
 
+// Port traffic resets the MV3 worker's idle timer; an idle port alone does not.
+export const SIDE_PANEL_HEARTBEAT_MS = 20_000;
+
 export type SidePanelPortMessage
   = | { type: 'SIDE_PANEL_READY'; windowId: number }
-    | { type: 'SIDE_PANEL_APPROVAL_CLOSED' };
+    | { type: 'SIDE_PANEL_APPROVAL_CLOSED'; key: string }
+    | { type: 'SIDE_PANEL_HEARTBEAT' };
 
 export type SidePanelHostMessage
-  = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; path: string }
-    | { type: 'SIDE_PANEL_APPROVAL_FINISHED' };
+  = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; key: string; path: string }
+    | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string };
+
+/** Every dApp approval screen, including its login and loading steps, lives under /approve. */
+export const isApprovalPathname = (pathname: string): boolean => pathname.startsWith('/approve/');
 
 interface SidebarAction {
   open: () => Promise<void>;

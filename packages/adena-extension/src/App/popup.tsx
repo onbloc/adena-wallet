@@ -1,6 +1,6 @@
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
 import { closeUnlessSidePanel, isSidePanelSurface } from '@common/utils/side-panel';
-import { Spinner } from '@components/atoms';
+import { Button, Spinner, Text } from '@components/atoms';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
 import { useSidePanelApprovalHost } from '@hooks/use-side-panel-approval-host';
@@ -27,6 +27,17 @@ const StyledBootLoading = styled.div`
   justify-content: center;
 `;
 
+const StyledSetupPrompt = styled.div`
+  display: flex;
+  width: 100%;
+  height: 100%;
+  padding: 0 20px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+`;
+
 const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
@@ -47,6 +58,20 @@ const RunApp = (): ReactElement => {
       closeUnlessSidePanel();
     }
   }, [shouldOpenRegister, openRegister]);
+
+  // The side panel stays open while setup runs in a tab; let the user get back to it.
+  if (isSidePanelSurface() && shouldOpenRegister) {
+    return (
+      <StyledSetupPrompt>
+        <Text type='body2Reg' color='#A3A3B5' textAlign='center'>
+          Set up your wallet in the Adena tab to start using it here.
+        </Text>
+        <Button fullWidth onClick={(): void => openRegister()}>
+          <Text type='body1Bold'>Open Setup</Text>
+        </Button>
+      </StyledSetupPrompt>
+    );
+  }
 
   if (isLoadingLockedWallet || !existWallet) {
     return (

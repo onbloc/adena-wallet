@@ -222,11 +222,23 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
 
   useEffect(() => {
     getCurrentUrl().then(async (currentUrl) => {
-      const hostname = new URL(currentUrl as string).hostname;
-      const protocol = new URL(currentUrl as string).protocol;
-      if (hostname !== '') {
-        setHostname(hostname);
-        setProtocol(protocol);
+      let url: URL | null = null;
+      try {
+        url = currentUrl ? new URL(currentUrl) : null;
+      }
+      catch {
+        url = null;
+      }
+      if (url && url.hostname !== '') {
+        setHostname(url.hostname);
+        setProtocol(url.protocol);
+        return;
+      }
+      // The side panel outlives tab switches; don't keep the previous site's status.
+      if (isSidePanel) {
+        setHostname('');
+        setProtocol('');
+        setIsEstablish(false);
       }
     });
   }, [location.pathname, activeTabTick]);
@@ -257,17 +269,16 @@ export const TopMenu = ({ disabled }: { disabled?: boolean }): JSX.Element => {
     }
   };
 
-  const getCurrentUrl = (): Promise<unknown> => {
+  const getCurrentUrl = (): Promise<string> => {
     return new Promise((resolver) => {
       // The side panel belongs to one window; follow that window's tab, not the last focused one.
       const queryOptions = isSidePanel
         ? { active: true, currentWindow: true }
         : { active: true, lastFocusedWindow: true };
-      chrome.tabs.query(queryOptions).then((currentTabs) => {
-        if (currentTabs.length > 0 && currentTabs[0].url) {
-          resolver(currentTabs[0].url);
-        }
-      });
+      chrome.tabs
+        .query(queryOptions)
+        .then(currentTabs => resolver(currentTabs[0]?.url ?? ''))
+        .catch(() => resolver(''));
     });
   };
 

@@ -19,7 +19,7 @@ export const APPROVAL_CLOSE_GRACE_MS = 500;
 const MAX_TRACKED_REQUESTS = 200;
 
 type PendingApproval = {
-  key: string | undefined;
+  key: string;
   // Settles the request; a no-op once it has been answered.
   settle: (response: unknown) => void;
   closeMessage: unknown;
@@ -74,7 +74,8 @@ export const initSidePanelHost = (): void => {
           break;
         case 'SIDE_PANEL_APPROVAL_CLOSED': {
           const pending = pendingByPanel.get(port);
-          if (pending) {
+          // A close for an approval that was already replaced must not end the newer one.
+          if (pending && pending.key === message.key) {
             pendingByPanel.delete(port);
             settleLater(pending, pending.closeMessage);
           }
@@ -143,8 +144,9 @@ export const openApprovalInSidePanel = (options: {
     pending.settle(message);
   };
 
+  const key = options.key;
   const pending: PendingApproval = {
-    key: options.key,
+    key,
     closeMessage: options.closeMessage,
     cancelMessage: options.cancelMessage,
     settle: (response) => {
@@ -157,7 +159,7 @@ export const openApprovalInSidePanel = (options: {
         pendingByPanel.delete(port);
       }
       options.sendResponse(response);
-      post(port, { type: 'SIDE_PANEL_APPROVAL_FINISHED' });
+      post(port, { type: 'SIDE_PANEL_APPROVAL_FINISHED', key });
     },
   };
 
@@ -165,7 +167,7 @@ export const openApprovalInSidePanel = (options: {
   pendingByPanel.get(port)?.settle(pendingByPanel.get(port)?.cancelMessage);
   pendingByPanel.set(port, pending);
   chrome.runtime.onMessage.addListener(onMessage);
-  post(port, { type: 'SIDE_PANEL_OPEN_APPROVAL', path: options.path });
+  post(port, { type: 'SIDE_PANEL_OPEN_APPROVAL', key, path: options.path });
   return true;
 };
 

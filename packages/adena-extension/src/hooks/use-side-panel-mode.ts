@@ -1,4 +1,4 @@
-import { isToolbarPanel } from '@common/utils/browser-utils';
+import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
 import {
   getSidePanelMode,
   isSidePanelSupported,
@@ -32,7 +32,12 @@ export const useSidePanelMode = (): UseSidePanelModeReturn => {
   }, []);
 
   const toggle = useCallback((next: boolean): void => {
-    const opening = next && !isSidePanelSurface() ? openSidePanel(windowIdRef.current) : null;
+    const shouldOpen = next && !isSidePanelSurface();
+    // Chrome opens the panel by window id; ignore a click that comes before it is known.
+    if (shouldOpen && !isFirefox() && windowIdRef.current === undefined) {
+      return;
+    }
+    const opening = shouldOpen ? openSidePanel(windowIdRef.current) : null;
 
     setEnabled(next);
     const saving = setSidePanelMode(next);

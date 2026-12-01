@@ -89,7 +89,7 @@ describe('side panel host', () => {
 
     expect(opened).toBe(true);
     expect(panel.posted).toEqual([
-      { type: 'SIDE_PANEL_OPEN_APPROVAL', path: '/approve/wallet/establish?key=k1' },
+      { type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' },
     ]);
     expect(hasSidePanelApprovals()).toBe(true);
   });
@@ -124,7 +124,7 @@ describe('side panel host', () => {
     onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel.html` });
 
     expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
-    expect(panel.posted[panel.posted.length - 1]).toEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED' });
+    expect(panel.posted[panel.posted.length - 1]).toEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1' });
     expect(hasSidePanelApprovals()).toBe(false);
   });
 
@@ -134,7 +134,7 @@ describe('side panel host', () => {
     trackRequestWindow('k1', 1);
     const { sendResponse } = open('k1');
 
-    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED' });
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
     expect(sendResponse).not.toHaveBeenCalled();
     vi.advanceTimersByTime(APPROVAL_CLOSE_GRACE_MS);
 
@@ -149,7 +149,7 @@ describe('side panel host', () => {
     trackRequestWindow('k1', 1);
     const { sendResponse } = open('k1');
 
-    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED' });
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
     onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel.html` });
     vi.advanceTimersByTime(APPROVAL_CLOSE_GRACE_MS);
 
@@ -198,7 +198,47 @@ describe('side panel host', () => {
     );
     expect(panel.posted[panel.posted.length - 1]).toEqual({
       type: 'SIDE_PANEL_OPEN_APPROVAL',
+      key: 'k2',
       path: '/approve/wallet/establish?key=k2',
     });
+  });
+
+  it('ignores a close for an approval that was already replaced', () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    open('k1');
+    trackRequestWindow('k2', 1);
+    const second = open('k2');
+
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+    vi.advanceTimersByTime(APPROVAL_CLOSE_GRACE_MS);
+
+    expect(second.sendResponse).not.toHaveBeenCalled();
+    expect(hasSidePanelApprovals()).toBe(true);
+  });
+
+  it('tags the finish notice with its request, so a late one cannot end a newer approval', () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    open('k1');
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+    trackRequestWindow('k2', 1);
+    open('k2');
+
+    vi.advanceTimersByTime(APPROVAL_CLOSE_GRACE_MS);
+
+    expect(panel.posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1' });
+    expect(panel.posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k2' });
+  });
+
+  it('ignores heartbeats', () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    panel.send({ type: 'SIDE_PANEL_HEARTBEAT' });
+    trackRequestWindow('k1', 1);
+
+    expect(open('k1').opened).toBe(true);
   });
 });

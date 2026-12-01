@@ -57,6 +57,13 @@ function isStorageKey(key: string): key is StorageKeyTypes {
   return StorageKeys.some(storageKey => storageKey === key);
 }
 
+const OWN_WRITES_LIMIT = 20;
+const ownWrites: string[] = [];
+
+/** Whether this document wrote the given ADENA_DATA value itself. */
+export const isOwnLocalStorageWrite = (value: unknown): boolean =>
+  typeof value === 'string' && ownWrites.includes(value);
+
 // Class to handle Chrome's local storage with migration support
 export class ChromeLocalStorage implements Storage {
   // Define the main storage key for the application
@@ -69,6 +76,8 @@ export class ChromeLocalStorage implements Storage {
   private current: StorageModelLatest | null = null;
 
   private lastWritten: string | null = null;
+
+  private writeQueue: Promise<void> = Promise.resolve();
 
   constructor() {
     if (!chrome.storage) {
@@ -118,6 +127,8 @@ export class ChromeLocalStorage implements Storage {
     return this.current;
   };
 
+  private getStorageDataFresh = async (): Promise<any | null> => this.migrator.getCurrent();
+
   private getStorageData = async (): Promise<any | null> => {
     if (this.current === null) {
       return this.migrator.getCurrent();
@@ -125,8 +136,20 @@ export class ChromeLocalStorage implements Storage {
     return this.current;
   };
 
-  private setStorageData = async (key: string, value: any): Promise<void> => {
-    this.current = await this.getStorageData();
+  // Writes are queued so each one builds on the previous write of this document.
+  private setStorageData = (key: string, value: any): Promise<void> => {
+    const run = this.writeQueue.then(() => this.applyStorageData(key, value));
+    this.writeQueue = run.catch(() => undefined);
+    return run;
+  };
+
+  private applyStorageData = async (key: string, value: any): Promise<void> => {
+    // Re-read when another document rewrote the blob, even if its onChanged event
+    // has not arrived yet; otherwise this write would put back a stale copy.
+    const stored = (await this.storage.get(ChromeLocalStorage.StorageKey))[ChromeLocalStorage.StorageKey];
+    if (this.current === null || stored !== this.lastWritten) {
+      this.current = (await this.getStorageDataFresh()) as StorageModelLatest;
+    }
     if (!this.current) {
       return;
     }
@@ -146,6 +169,10 @@ export class ChromeLocalStorage implements Storage {
   private write = async (data: unknown): Promise<void> => {
     const serialized = JSON.stringify(data);
     this.lastWritten = serialized;
+    ownWrites.push(serialized);
+    if (ownWrites.length > OWN_WRITES_LIMIT) {
+      ownWrites.shift();
+    }
     await this.storage.set({ [ChromeLocalStorage.StorageKey]: serialized });
   };
 }

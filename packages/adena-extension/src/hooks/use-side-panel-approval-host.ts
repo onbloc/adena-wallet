@@ -1,4 +1,6 @@
 import {
+  isApprovalPathname,
+  SIDE_PANEL_HEARTBEAT_MS,
   SIDE_PANEL_PORT_NAME,
   SidePanelHostMessage,
   SidePanelPortMessage,
@@ -6,7 +8,7 @@ import {
 import { setSidePanelApprovalCloser } from '@common/utils/side-panel-approval';
 import { RoutePath } from '@types';
 import { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 
 const RECONNECT_DELAY_MS = 1_000;
 
@@ -17,10 +19,42 @@ const RECONNECT_DELAY_MS = 1_000;
  */
 export const useSidePanelApprovalHost = (enabled: boolean): void => {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const navigateRef = useRef(navigate);
+  const pathnameRef = useRef(pathname);
+  const portRef = useRef<chrome.runtime.Port | null>(null);
+  // Key of the approval this panel is showing, until it is answered or left.
+  const activeKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     navigateRef.current = navigate;
+    pathnameRef.current = pathname;
   });
+
+  const send = (message: SidePanelPortMessage): void => {
+    try {
+      portRef.current?.postMessage(message);
+    }
+    catch {
+      // Disconnected; the background already treated the approval as closed.
+    }
+  };
+
+  const releaseActiveApproval = (): void => {
+    const key = activeKeyRef.current;
+    activeKeyRef.current = null;
+    if (key) {
+      send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key });
+    }
+  };
+
+  // Leaving the approval screens without answering (menu, links) rejects the
+  // request, as closing its popup window would.
+  useEffect(() => {
+    if (enabled && activeKeyRef.current && !isApprovalPathname(pathname)) {
+      releaseActiveApproval();
+    }
+  }, [enabled, pathname]);
 
   useEffect(() => {
     if (!enabled) {
@@ -28,19 +62,26 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
     }
 
     let disposed = false;
-    let port: chrome.runtime.Port | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
     const goHome = (): void => {
       navigateRef.current(RoutePath.Wallet, { replace: true });
     };
 
-    const send = (message: SidePanelPortMessage): void => {
-      try {
-        port?.postMessage(message);
+    const onHostMessage = (message: SidePanelHostMessage): void => {
+      if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
+        activeKeyRef.current = message.key;
+        navigateRef.current(message.path);
       }
-      catch {
-        // Disconnected; the background already treated the approval as closed.
+      if (message?.type === 'SIDE_PANEL_APPROVAL_FINISHED') {
+        if (message.key !== activeKeyRef.current) {
+          return;
+        }
+        activeKeyRef.current = null;
+        // The screen may already have moved on by itself, e.g. to History.
+        if (isApprovalPathname(pathnameRef.current)) {
+          goHome();
+        }
       }
     };
 
@@ -50,18 +91,13 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
         return;
       }
 
-      port = chrome.runtime.connect({ name: SIDE_PANEL_PORT_NAME });
-      port.onMessage.addListener((message: SidePanelHostMessage) => {
-        if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
-          navigateRef.current(message.path);
-        }
-        if (message?.type === 'SIDE_PANEL_APPROVAL_FINISHED') {
-          goHome();
-        }
-      });
-      // An MV3 service worker that restarts drops the port; register again.
+      const port = chrome.runtime.connect({ name: SIDE_PANEL_PORT_NAME });
+      portRef.current = port;
+      port.onMessage.addListener(onHostMessage);
       port.onDisconnect.addListener(() => {
-        port = null;
+        portRef.current = null;
+        // The background dropped any approval shown here.
+        activeKeyRef.current = null;
         if (!disposed) {
           reconnectTimer = setTimeout(() => connect().catch(console.warn), RECONNECT_DELAY_MS);
         }
@@ -70,16 +106,20 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
     };
 
     setSidePanelApprovalCloser(() => {
-      send({ type: 'SIDE_PANEL_APPROVAL_CLOSED' });
+      releaseActiveApproval();
       goHome();
     });
     connect().catch(console.warn);
+    // Keeps the worker, and with it this registration, alive while the panel is open.
+    const heartbeat = setInterval(() => send({ type: 'SIDE_PANEL_HEARTBEAT' }), SIDE_PANEL_HEARTBEAT_MS);
 
     return (): void => {
       disposed = true;
       clearTimeout(reconnectTimer);
+      clearInterval(heartbeat);
       setSidePanelApprovalCloser(null);
-      port?.disconnect();
+      portRef.current?.disconnect();
+      portRef.current = null;
     };
   }, [enabled]);
 };
