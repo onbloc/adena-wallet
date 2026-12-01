@@ -37,6 +37,14 @@ describe('preparation recovery', () => {
     expect(chat.messages('next')).toEqual([{ role: 'user', content: 'next' }]);
   });
 
+  it('records realm calls and still reads snapshots written before them', () => {
+    const history = createPreparationHistory('{"version":1,"prepared":["transfer","allowance"]}');
+    history.record('realm_call');
+
+    expect(history.serialize()).toBe('{"version":1,"prepared":["transfer","allowance","realm_call"]}');
+    expect(createPreparationHistory(history.serialize()).prepared).toEqual(['transfer', 'allowance', 'realm_call']);
+  });
+
   it('rejects malformed or executable recovery records and bounds history', () => {
     expect(createPreparationHistory('{bad').prepared).toEqual([]);
     expect(createPreparationHistory('{"version":2,"prepared":[]}').prepared).toEqual([]);

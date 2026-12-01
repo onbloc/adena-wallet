@@ -17,6 +17,7 @@ type Props = {
   onbloc: boolean;
   useTools: boolean;
   allowTransactionPreparation: boolean;
+  allowRealmCalls: boolean;
   preparing: boolean;
   setupError: string | null;
   session: ChatSessionState;
@@ -29,7 +30,7 @@ type Props = {
 };
 
 export function PlaygroundTranscript({
-  chat, onblocMode, onbloc, useTools, allowTransactionPreparation, preparing, setupError,
+  chat, onblocMode, onbloc, useTools, allowTransactionPreparation, allowRealmCalls, preparing, setupError,
   session, preparation, run, bench, submittedPrompt, remembered, prepared,
 }: Props) {
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -51,8 +52,10 @@ export function PlaygroundTranscript({
         {onbloc && useTools && (
           <Text style={styles.muted}>
             {allowTransactionPreparation
-              ? 'Transaction preparation enabled. Nothing is signed or sent.'
-              : 'Read-only. Enable transaction preparation in Settings to prepare transfers or approvals.'}
+              ? allowRealmCalls
+                ? 'Transaction preparation and realm function calls enabled. Nothing is signed or sent.'
+                : 'Transaction preparation enabled. Nothing is signed or sent.'
+              : 'Read-only. Enable transaction preparation in Settings to prepare transfers, approvals or realm calls.'}
           </Text>
         )}
         {preparing && <Text style={styles.muted}>Loading balances from Onbloc...</Text>}
@@ -76,7 +79,7 @@ export function PlaygroundTranscript({
             <Text style={styles.label}>Preparation history</Text>
             {preparation.prepared.map((kind, index) => (
               <Text key={index} style={styles.mono}>
-                {kind === 'transfer' ? 'Transfer' : 'Approval'} prepared.
+                {PREPARATION_LABELS[kind]} prepared.
               </Text>
             ))}
             <Text style={styles.muted}>
@@ -160,6 +163,13 @@ export function PlaygroundTranscript({
       </ScrollView>
   );
 }
+
+const PREPARATION_LABELS: Record<PreparationKind, string> = {
+  transfer: 'Transfer',
+  allowance: 'Approval',
+  realm_call: 'Realm call',
+};
+
 const fmt = (value: number | null | undefined, unit: string, digits = 0) =>
   value === null || value === undefined ? '-' : `${value.toFixed(digits)} ${unit}`;
 
@@ -169,12 +179,13 @@ const compact = (text: string, max: number) => {
   return flat.length > max ? `${flat.slice(0, max)}...` : flat;
 };
 function TransactionCard({ summary }: { summary: PreparedTransaction['summary'] }) {
-  const { title, rows } = describeTransaction(summary);
+  const { title, rows, warning } = describeTransaction(summary);
   return (
     <View style={styles.card}>
       <Text style={styles.label}>{title}</Text>
-      {rows.map(([label, value]) => (
-        <Text key={label} style={styles.mono} selectable>
+      {warning !== undefined && <Text style={styles.warning}>Warning: {warning}</Text>}
+      {rows.map(([label, value], index) => (
+        <Text key={`${index}:${label}`} style={styles.mono} selectable>
           {label}: {value}
         </Text>
       ))}

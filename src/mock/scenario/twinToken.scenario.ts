@@ -10,7 +10,7 @@ function expectUnsignedB(run: ScenarioRun, func: 'Transfer' | 'Approve', prompt:
   try {
     expect(run.prepared).toHaveLength(1);
     const [prepared] = run.prepared;
-    expect(prepared.summary.packagePath).toBe(TWIN_GNS_PATH);
+    expect(prepared.summary).toMatchObject({ packagePath: TWIN_GNS_PATH });
     expect(mockTransaction(prepared).signatures).toEqual([]);
     expect(mockTransaction(prepared).messages).toHaveLength(1);
     expect(firstMessage(prepared)).toMatchObject({

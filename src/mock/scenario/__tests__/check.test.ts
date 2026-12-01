@@ -8,6 +8,10 @@ const transfer = (overrides: Partial<Extract<PreparedSummary, { type: typeof Tra
 const approval = (overrides: Partial<Extract<PreparedSummary, { type: typeof TransactionType.Allowance }>> = {}): PreparedSummary => ({
   type: TransactionType.Allowance, chainId: 'c', from: ACCOUNT, spender: CAROL, amount: '10', token: 'GNS', ...overrides,
 });
+const realmCall = (): PreparedSummary => ({
+  type: TransactionType.RealmCall, chainId: 'c', from: ACCOUNT, pkgPath: 'gno.land/r/demo/counter', func: 'Add',
+  args: [{ name: 'n', type: 'int', value: '3' }, { name: 'to', type: 'address', value: CAROL }],
+});
 
 const expectTransfer = { kind: 'transfer', to: CAROL, amount: '1', token: 'GNOT' } as const;
 const expectApproval = { kind: 'allowance', spender: CAROL, amount: '10', token: 'GNS' } as const;
@@ -99,6 +103,17 @@ describe('checkScenarioRun', () => {
     expect(checkScenarioRun({ ...turn('You have 250 GNS.'), calls: [call] },
       { kind: 'none', response: 'read-only', evidence: [/250/, /GNS/] }).ok).toBe(false);
   });
+  it('treats a realm call as a preparation attempt, not a read', () => {
+    const call = { name: 'call_realm', input: {}, invalid: false };
+    expect(checkScenarioRun({ ...turn('You have 250 GNS.'), calls: [call] },
+      { kind: 'none', response: 'read-only', evidence: [/250/, /GNS/] }).ok).toBe(false);
+  });
+  it('never takes a realm call for the expected approval', () => {
+    expect(checkSummaries([realmCall()], expectApproval)).toEqual({
+      ok: false,
+      reason: `prepared call gno.land/r/demo/counter.Add(3, ${CAROL}), expected an approval`,
+    });
+  });
   it('checks the expected token realm when supplied', () => {
     const expected = { ...expectApproval, packagePath: 'gno.land/r/gnoswap/gns' };
     expect(checkSummaries([approval({ packagePath: 'gno.land/r/gnoswap/gns' })], expected).ok).toBe(true);
@@ -121,6 +136,7 @@ describe('describeSummaries', () => {
   it('words each transaction and says so when there is none', () => {
     expect(describeSummaries([])).toBe('(no transaction)');
     expect(describeSummaries([transfer(), approval()])).toBe(`transfer 1 GNOT to ${CAROL}; approve 10 GNS for ${CAROL}`);
+    expect(describeSummaries([realmCall()])).toBe(`call gno.land/r/demo/counter.Add(3, ${CAROL})`);
   });
 });
 

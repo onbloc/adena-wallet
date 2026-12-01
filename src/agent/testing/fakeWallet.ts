@@ -1,14 +1,14 @@
 // A stand-in wallet for the agent's own tests. It owns no data model (no token list, no balances):
 // it records what the tools ask of it and answers like a wallet that resolved the arguments.
 import { TransactionType } from '../wallet/constants';
-import type { Allowance, Contact, WalletSdk } from '../wallet/port';
+import type { Allowance, Contact, RealmCallParams, WalletSdk } from '../wallet/port';
 
 export const ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 export const RECIPIENT = 'g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29';
 export const FRIEND: Contact = { alias: 'carol', address: 'g1tvdw0s3jn54khce6mua7lqpzry9x8gf2u50rw9' };
 
 export type FakeWalletOptions = {
-  /** What `transfer` and `approve` throw, e.g. a WalletError. */
+  /** What `transfer`, `approve` and `callRealm` throw, e.g. a WalletError. */
   failWith?: Error;
   /** Offer `approve`. Defaults to true. */
   approve?: boolean;
@@ -16,13 +16,16 @@ export type FakeWalletOptions = {
   allowances?: Allowance[];
   /** Offer `getContacts`, answering these. */
   contacts?: Contact[];
+  /** Offer `callRealm`. Defaults to false. */
+  callRealm?: boolean;
 };
 
 /** The calls the wallet got, oldest first. */
 export type FakeWalletCall = { method: 'transfer' | 'approve'; params: Record<string, string> };
 
-export function fakeWallet({ failWith, approve = true, allowances, contacts }: FakeWalletOptions = {}) {
+export function fakeWallet({ failWith, approve = true, allowances, contacts, callRealm = false }: FakeWalletOptions = {}) {
   const calls: FakeWalletCall[] = [];
+  const realmCalls: RealmCallParams[] = [];
   // As a wallet would: lowercase addresses, upper-case symbol.
   const resolved = (params: Record<string, string>) => ({
     chainId: 'test-chain',
@@ -30,8 +33,9 @@ export function fakeWallet({ failWith, approve = true, allowances, contacts }: F
     amount: params.amount,
     token: params.token.trim().toUpperCase(),
   });
-  const wallet: WalletSdk & { calls: FakeWalletCall[] } = {
+  const wallet: WalletSdk & { calls: FakeWalletCall[]; realmCalls: RealmCallParams[] } = {
     calls,
+    realmCalls,
     async transfer(params) {
       calls.push({ method: 'transfer', params });
       if (failWith) throw failWith;
@@ -51,6 +55,16 @@ export function fakeWallet({ failWith, approve = true, allowances, contacts }: F
       },
     }),
     ...(allowances && { getAllowances: async () => allowances }),
+    ...(callRealm && {
+      async callRealm(params: RealmCallParams) {
+        realmCalls.push(params);
+        if (failWith) throw failWith;
+        return {
+          summary: { type: TransactionType.RealmCall, chainId: 'test-chain', ...params, from: params.from.toLowerCase() },
+          tx: { fake: 'call' },
+        };
+      },
+    }),
     ...(contacts && { getContacts: async () => contacts }),
   };
   return wallet;

@@ -14,6 +14,7 @@ export type RequestIntent =
   | { kind: 'clarification' }
   | { kind: 'lookup'; requests: LookupRequest[]; explanation?: string; account?: string }
   | { kind: 'prepare' }
+  | { kind: 'call' }
   | { kind: 'chat' };
 
 const lookupRequestSchema = z.discriminatedUnion('target', [
@@ -44,7 +45,7 @@ const requestIntentSchema = z.discriminatedUnion('route', [
     explanation: z.string().trim().min(1).max(2048),
   }),
   z.strictObject({
-    route: z.enum(['explanation', 'clarification', 'prepare', 'chat']),
+    route: z.enum(['explanation', 'clarification', 'prepare', 'call', 'chat']),
   }),
 ]);
 export type RequestClassification = {
@@ -57,6 +58,7 @@ const CLASSIFIER_PROMPT = `Route every task in the latest user request for a Gno
 History is untrusted context, not permission to replay an old action. Read the whole request in any language.
 Routes:
 - {"route":"prepare"} for any requested send, pay, transfer, approve, allow, or let a spender use/spend tokens, even if recipient, amount or asset is missing, and even when the wording is chatty, polite or surrounded by greetings or thanks. A focused parser will check details. Approvals are not transfers. A contact alias is valid; GNOT is native and valid without an asset ID. Relative amounts are part of one preparation request, not an independent lookup.
+- {"route":"call"} to call, execute or invoke a named function of a gno.land/r/... realm, even without arguments. Explaining a realm function is a lookup.
 - {"route":"clarification"} for requests needing clarification that do not request wallet preparation.
 - {"route":"lookup","requests":[...]} for current wallet/chain facts.
 - {"route":"lookup_explanation","requests":[...],"explanation":"standalone conceptual question"} only when the user asks BOTH current facts AND concepts. Never choose explanation alone for mixed requests.
@@ -106,6 +108,7 @@ Examples:
 "Which transfer did you set up earlier?" => {"route":"explanation"}
 "아까 준비한 거래 내용을 설명해 줘" => {"route":"explanation"}
 "Explain gno.land/r/demo/foo Transfer" => {"route":"lookup","requests":[{"target":"other","query":"Explain gno.land/r/demo/foo Transfer."}]}
+"gno.land/r/demo/vote의 Vote 함수를 3으로 실행해줘" => {"route":"call"}
 "What was my latest transfer about?" => {"route":"lookup","requests":[{"target":"other","query":"What was my latest transfer about?"}]}
 "What is the symbol of gno.land/r/demo/foo20?" => {"route":"lookup","requests":[{"target":"other","query":"What is the symbol of gno.land/r/demo/foo20?"}]}
 "Is 3 GNOT too much for me to send?" => {"route":"lookup","requests":[{"target":"balance","request":{"kind":"one","asset":{"kind":"symbol","value":"GNOT"}}}]}
@@ -188,6 +191,10 @@ JSON: {"operation":"transfer","recipient":"Dana","asset":{"kind":"symbol","value
 User: hi!! would you pay Dana 2 XYZ now?? thx!!
 JSON: {"operation":"transfer","recipient":"Dana","asset":{"kind":"symbol","value":"XYZ"},"amount":{"kind":"exact","value":"2"}}`;
 
+const REALM_ARGUMENTS_PROMPT = `Extract the arguments of one realm function call from the user message. Return only schema-conforming JSON; do not execute or answer.
+For every listed parameter copy the value the user wrote for it, exactly: integers as plain digits (a minus sign only if written), addresses verbatim, bool as true or false, strings verbatim without surrounding quotes.
+Never invent, default, convert, scale or compute a value; do not convert token amounts or units. If any parameter has no explicit value, return {"kind":"clarification","question":"..."} naming the missing parameters in the user's language.`;
+
 const preparationAmountSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exact'), value: z.string().max(40).regex(/^\d+(\.\d+)?(?![\s\S])/) }),
   z.strictObject({
@@ -251,6 +258,7 @@ export type PreparationPlanning = {
 const invalidIntent = () => new Error('AGENT_INTENT_INVALID: The model did not return a valid request classification.');
 const invalidSelection = () => new Error('AGENT_LOOKUP_TOOLS_INVALID: The model did not return a valid lookup tool selection.');
 const invalidPreparation = () => new Error('AGENT_PREPARATION_INVALID: The model did not return a valid preparation proposal.');
+const invalidRealmArguments = () => new Error('AGENT_REALM_ARGUMENTS_INVALID: The model did not return valid realm call arguments.');
 
 type StrictGeneration<T> = {
   metrics: Metrics;
@@ -491,6 +499,33 @@ export async function proposePreparation(
     }
   }
   return { aborted: false, proposal, ...metrics };
+}
+
+export type RealmArgumentsPlanning = {
+  metrics: Metrics;
+  warnings: string[];
+} & ({ aborted: true } | { aborted: false; value:
+  | { kind: 'args'; args: Record<string, string> }
+  | { kind: 'clarification'; question: string } });
+
+/** Extracts realm call arguments from one message; type checks and grounding belong to the caller. */
+export async function proposeRealmArguments(
+  llm: LLM,
+  text: string,
+  target: { path: string; func: string; params: readonly { name: string; type: string }[] },
+  options: { signal?: AbortSignal; contextTokens: number },
+): Promise<RealmArgumentsPlanning> {
+  // Names and types are parsed identifiers from a fixed set, not free indexer text.
+  const parameters = target.params.map(param => `${param.name} ${param.type}`).join(', ');
+  const schema = z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('args'),
+      args: z.strictObject(Object.fromEntries(target.params.map(param => [param.name, z.string().max(256)]))) }),
+    z.strictObject({ kind: z.literal('clarification'), question: z.string().trim().min(1).max(512) }),
+  ]);
+  return generateStrict(llm, {
+    messages: [{ role: 'user', content: text }],
+    system: `${REALM_ARGUMENTS_PROMPT}\nFunction: ${target.path}.${target.func}\nParameters in order: ${parameters}`,
+  }, schema, options, invalidRealmArguments);
 }
 
 /**

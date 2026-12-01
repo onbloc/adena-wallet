@@ -35,6 +35,24 @@ describe('chat transaction preparation', () => {
   });
 });
 
+describe('chat realm calls', () => {
+  it('are disabled by default, even with transaction preparation', () => {
+    expect(parseChatArgs(['--onbloc', '--allow-transaction-preparation']).allowRealmCalls).toBe(false);
+  });
+
+  it('need an explicit flag on top of transaction preparation', () => {
+    const parsed = parseChatArgs(['--onbloc', '--allow-transaction-preparation', '--allow-realm-calls']);
+    expect(parsed.allowTransactionPreparation).toBe(true);
+    expect(parsed.allowRealmCalls).toBe(true);
+    expect(() => parseChatArgs(['--onbloc', '--allow-realm-calls'])).toThrow(
+      '--allow-realm-calls requires --allow-transaction-preparation.'
+    );
+    expect(() => parseChatArgs(['--allow-realm-calls'])).toThrow(
+      '--allow-realm-calls requires --allow-transaction-preparation.'
+    );
+  });
+});
+
 describe('boundedNumber', () => {
   const values = (text?: string) => new Map(text === undefined ? [] : [['n', text]]);
 

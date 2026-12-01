@@ -4,8 +4,8 @@ import type { RealmEvidence } from './realmEvidence';
 import type { RequestIntent } from './requestIntent';
 import { ToolName, WalletStatus } from './wallet/constants';
 
-export type AnswerIntent = Exclude<RequestIntent, { kind: 'prepare' }>
-  | { kind: 'prepare'; action: 'transfer' | 'approve' };
+export type AnswerIntent = Exclude<RequestIntent, { kind: 'prepare' | 'call' }>
+  | { kind: 'prepare'; action: 'transfer' | 'approve' | 'call_realm' };
 
 function balanceKey(request: BalanceRequest): string {
   return request.kind === 'all' ? 'all' : `${request.asset.kind}:${request.asset.kind === 'symbol' ? request.asset.value.toLowerCase() : request.asset.value}`;

@@ -35,6 +35,8 @@ const USAGE = `Usage: bun src/mock/cli/chat.ts [options]
                      EXPO_PUBLIC_ONBLOC_MCP_URL / EXPO_PUBLIC_ONBLOC_ACCOUNT)
   --allow-transaction-preparation
                      allow mock transfer/approve preparation with --onbloc; never signs or sends
+  --allow-realm-calls
+                     also allow unsigned realm function calls (needs --allow-transaction-preparation)
   --url URL          OpenAI-compatible base URL (default ${DEFAULT_SERVER_URL})
   --model NAME       model name sent to the server (default ${DEFAULT_MODEL_NAME})
   --temperature T    (default ${DEFAULT_GENERATE_SETTINGS.temperature})
@@ -54,10 +56,11 @@ type Options = {
   system?: string;
   onbloc?: OnblocMcpConfig & { account: string };
   allowTransactionPreparation: boolean;
+  allowRealmCalls: boolean;
 };
 
 function parseOptions(argv: string[]): Options {
-  const { values, flags, allowTransactionPreparation } = parseChatArgs(argv);
+  const { values, flags, allowTransactionPreparation, allowRealmCalls } = parseChatArgs(argv);
   const systemFile = values.get('system-file');
   let onbloc: Options['onbloc'];
   if (flags.has('onbloc')) {
@@ -74,6 +77,7 @@ function parseOptions(argv: string[]): Options {
     prompt: values.get('prompt'),
     onbloc,
     allowTransactionPreparation,
+    allowRealmCalls,
     url: values.get('url') ?? DEFAULT_SERVER_URL,
     model: values.get('model') ?? DEFAULT_MODEL_NAME,
     temperature: boundedNumber(values, 'temperature', DEFAULT_GENERATE_SETTINGS.temperature, 0, 2, false),
@@ -145,8 +149,9 @@ async function main() {
 
   /** Prepared, never signed: the user signs in their own wallet. */
   const printTransaction = ({ summary }: PreparedTransaction) => {
-    const { title, rows } = describeTransaction(summary);
+    const { title, rows, warning } = describeTransaction(summary);
     console.log(`  [transaction prepared, not signed] ${title}`);
+    if (warning !== undefined) console.log(`    warning: ${warning}`);
     for (const [label, value] of rows) console.log(`    ${label}: ${value}`);
   };
 
@@ -194,6 +199,7 @@ async function main() {
         account: options.onbloc?.account,
         contextTokens: options.contextTokens,
         allowTransactionPreparation: options.allowTransactionPreparation,
+        allowRealmCalls: options.allowRealmCalls,
         signal: controller.signal,
       });
       for await (const event of events) {
@@ -236,8 +242,9 @@ async function main() {
   }
 
   const mode = !options.onbloc ? 'no account: questions only (--onbloc links the Onbloc account)'
-    : options.allowTransactionPreparation ? 'Onbloc reads + mock transaction preparation (never signs or sends)'
-      : 'Onbloc reads only (--allow-transaction-preparation enables mock transaction preparation)';
+    : options.allowRealmCalls ? 'Onbloc reads + mock transaction preparation + realm function calls (never signs or sends)'
+      : options.allowTransactionPreparation ? 'Onbloc reads + mock transaction preparation (never signs or sends; --allow-realm-calls adds realm calls)'
+        : 'Onbloc reads only (--allow-transaction-preparation enables mock transaction preparation)';
   console.error(`model: ${options.model} @ ${options.url} - ${mode}`);
 
   if (options.prompt !== undefined) {

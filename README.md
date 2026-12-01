@@ -221,7 +221,7 @@ wallet match. Each transaction callback stays bound to its originating turn and 
 Before accessing wallet tools, the agent makes a bounded, tool-free classification call. It
 uses the same conversation context, a fixed system prompt, and schema-constrained JSON output.
 The model returns `lookup` requirements, optional requested conceptual explanation, or an
-`explanation`, `prepare`, `clarification`, or `chat` route;
+`explanation`, `prepare`, `call`, `clarification`, or `chat` route;
 the agent validates it and maps it to a typed execution policy. The classification response
 itself is neither displayed as the answer nor appended to chat history.
 
@@ -231,6 +231,7 @@ itself is neither displayed as the answer nor appended to chat history.
 | Balance lookup | Normalized `get_balance` operation for each classified asset requirement | Complete fresh results for every required balance |
 | Other wallet lookup | Exact read-only catalog selection, then scoped model/tool execution | Every selected read succeeds; unrelated balances or model text do not complete it |
 | Transaction preparation | Host opt-in, strict structured proposal, then selected action dispatch with any normalized balance prerequisite | A matching actual preparation result or a reported refusal/failure |
+| Realm function call | Host opt-in (`allowRealmCalls`), indexed signature check, then one `call_realm` dispatch | A matching actual preparation result or a reported refusal/failure |
 | Small talk, anything else, or an action the wallet cannot do | Answer model without tools; it says plainly what it cannot do | A conversational answer; nothing prepared or read |
 
 Preparation requests, including incomplete ones, use a focused tool-free parser. Its proposal
@@ -288,6 +289,27 @@ Balance requirements fetch/format directly. Generic reads add catalog selection 
 tool loop; conceptual explanations use a tool-free answer. Preparation has no native tool-call
 model loop and makes no further model call after a wallet outcome.
 
+### Realm function calls
+
+`agent.run(settings, { account, allowTransactionPreparation: true, allowRealmCalls: true })` lets
+the agent prepare an unsigned call to a function of a realm the user names, when the wallet
+implements `callRealm`. Both flags default to false. There is no realm allowlist: the user
+reviews the realm, function and arguments of the unsigned call before signing.
+
+1. The latest message must contain exactly one `gno.land/r/...` path. Code, not the model,
+   reads it.
+2. `get_realm_info` lists the indexed functions of that path. The function is the one the
+   message names (exact case first); none or several names ask which one.
+3. Only crossing functions are callable: the first parameter is `cur realm`, and every other
+   parameter is named and of type `string`, `address`, `bool`, `int*` or `uint*` (at most 8).
+   Other functions are refused, including read-only getters.
+4. A tool-free model call copies each value from the message. Code checks it against its type,
+   including integer range, and requires that the user wrote the canonical value as a standalone
+   token. Integers are base units: no decimal conversion is applied. Missing, reformatted or
+   invented values ask for a restatement.
+5. `call_realm` checks the realm, function and values against the message again, then the
+   wallet builds `{ summary, tx }`. No coins are attached (`send` is empty).
+
 ## Wallet layers and tool calling
 
 ```
@@ -300,6 +322,7 @@ structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)
                        transfer({from,to,amount,token}, options?) -> { summary, tx }
                        approve?({from,spender,amount,token}, options?) -> { summary, tx }
                        getAllowances?(owner, options?) -> [{ spender, token, amount }]
+                       callRealm?({from,pkgPath,func,args}, options?) -> { summary, tx }
 ```
 
 There is no account in the wallet or in the agent: each wallet method builds a transaction from
@@ -444,6 +467,11 @@ them again. Defaults are the dev endpoint and account in `src/mock/app/onblocSet
 the CLI, `EXPO_PUBLIC_ONBLOC_MCP_URL` / `EXPO_PUBLIC_ONBLOC_ACCOUNT` override them. Clearing both
 fields in Settings leaves the chat without an account: questions are still answered, and wallet
 data or actions fail with `AGENT_ACCOUNT_REQUIRED`.
+
+Realm function calls are off by default. The CLI needs `--allow-transaction-preparation
+--allow-realm-calls`; the app's Settings has an *Allow realm function calls* switch, available
+only while transaction preparation is on. The mock wallet builds an unsigned `/vm.m_call` with no
+coins, and the card lists the realm, the function and each `name (type)` argument with a warning.
 
 ## Scenario tests (real model)
 

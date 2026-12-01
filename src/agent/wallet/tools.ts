@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { fromBaseUnits } from './amount';
+import { argumentMentioned, canonicalArgument, functionMentioned, MAX_REALM_CALL_ARGS, realmPaths } from '../realmCall';
 
 import { ToolName, WalletErrorCode, WalletStatus } from './constants';
 import { WalletError, type Contact, type PreparedTransaction, type TransactionHandler, type WalletSdk } from './port';
@@ -108,12 +109,13 @@ function mentions(text: string, value: string): boolean {
 /**
  * Tools bound to one wallet session. They prepare transactions through the wallet and hand each
  * to `onTransaction`; balances are read through the tool sources, so the model never has two
- * sources for the same fact. `approve` and `get_approvals` are offered only if the wallet
- * implements them.
+ * sources for the same fact. `approve`, `get_approvals` and `call_realm` are offered only if the
+ * wallet implements them.
  */
 export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, onTransaction }: WalletToolsContext): Record<string, WalletTool> {
   const approve = sdk.approve?.bind(sdk);
   const getAllowances = sdk.getAllowances?.bind(sdk);
+  const callRealm = sdk.callRealm?.bind(sdk);
   const text = userText.toLowerCase();
   const authorized = (target: string) => {
     const alias = target.trim().toLowerCase();
@@ -225,6 +227,38 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
           address: account,
           approvals: await getAllowances(account, { signal }),
         }),
+      }),
+    }),
+    ...(callRealm && {
+      [ToolName.CallRealm]: walletTool({
+        name: ToolName.CallRealm,
+        effect: 'prepare',
+        description:
+          'Prepare a call to an exported function of a realm with typed arguments. No coins are attached. Nothing is sent: the user signs the transaction in their wallet.',
+        schema: z.object({
+          path: z.string().describe('Realm path, e.g. gno.land/r/demo/users'),
+          func: z.string().describe('Exported function name'),
+          args: z.array(z.object({ name: z.string(), type: z.string(), value: z.string() })).max(MAX_REALM_CALL_ARGS),
+        }),
+        // The user must have written the realm, the function and every value.
+        authorize: ({ path, func, args }) => realmPaths(userText).includes(path) && functionMentioned(userText, func)
+          && args.every(arg => argumentMentioned(userText, arg.type, arg.value)),
+        run: async ({ path, func, args }, signal, cancelled) => {
+          if (args.some(arg => canonicalArgument(arg.type, arg.value) !== arg.value)) {
+            throw new WalletError(WalletErrorCode.InvalidArgument, 'An argument does not fit its parameter type.');
+          }
+          const prepared = await handoff(() => callRealm({ from: account, pkgPath: path, func, args }, { signal }), signal, cancelled);
+          if (!prepared) return undefined;
+          const { summary } = prepared;
+          return {
+            status: WalletStatus.Prepared,
+            from: summary.from,
+            pkgPath: summary.pkgPath,
+            func: summary.func,
+            args: summary.args,
+            message: PREPARED_MESSAGE,
+          };
+        },
       }),
     }),
   } satisfies Record<string, WalletTool>;

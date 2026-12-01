@@ -8,7 +8,14 @@ type Loaded = { key: string; persistent: boolean; session: ChatSession };
 type Failure = { kind: 'load' | 'save'; message: string };
 type ActiveRun = { entry: Loaded; agent: AIAgent; controller: AbortController };
 
-export type ChatSessionRunOptions = { account?: string; contextTokens?: number; signal?: AbortSignal; allowTransactionPreparation?: boolean };
+export type ChatSessionRunOptions = {
+  account?: string;
+  contextTokens?: number;
+  signal?: AbortSignal;
+  allowTransactionPreparation?: boolean;
+  /** Only takes effect with `allowTransactionPreparation`. */
+  allowRealmCalls?: boolean;
+};
 export type ChatSessionState = {
   readonly ready: boolean;
   readonly turns: readonly ChatTurn[];
@@ -132,6 +139,7 @@ export function useChatSession(scope: ChatScope): ChatSessionState {
           account: options.account,
           contextTokens: options.contextTokens,
           allowTransactionPreparation: options.allowTransactionPreparation,
+          allowRealmCalls: !!options.allowTransactionPreparation && !!options.allowRealmCalls,
           signal: controller.signal,
         });
       } finally {

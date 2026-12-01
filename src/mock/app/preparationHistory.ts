@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type { ChatScope } from '../../llm/core';
 
-const kindSchema = z.enum(['transfer', 'allowance']);
+// Version 1 snapshots written before realm calls stay valid: the enum only grew.
+const kindSchema = z.enum(['transfer', 'allowance', 'realm_call']);
 const snapshotSchema = z.strictObject({ version: z.literal(1), prepared: z.array(kindSchema).max(50) });
 export type PreparationKind = z.infer<typeof kindSchema>;
 export type PreparationHistory = {

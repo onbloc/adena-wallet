@@ -87,6 +87,12 @@ export default function PlaygroundScreen() {
   const [thinking, setThinking] = useState(false);
   const [useTools, setUseTools] = useState(true);
   const [allowTransactionPreparation, setAllowTransactionPreparation] = useState(false);
+  // Realm calls ride on transaction preparation; turning preparation off turns them off too.
+  const [allowRealmCalls, setAllowRealmCalls] = useState(false);
+  const setPreparationAllowed = (value: boolean) => {
+    setAllowTransactionPreparation(value);
+    if (!value) setAllowRealmCalls(false);
+  };
   // The mock wallet shown in Settings; `key` is the address it was created for.
   const [walletView, setWalletView] = useState<{ key: string; state: WalletState } | null>(null);
   // Prompt that started the last run, shown as the user message.
@@ -263,6 +269,7 @@ export default function PlaygroundScreen() {
       }
       return session.run(entry.agent, settings, {
         account: useTools ? onbloc?.account : undefined, signal, allowTransactionPreparation: !!onblocWallet,
+        allowRealmCalls: !!onblocWallet && allowRealmCalls,
       });
     });
     if (displayedRun.current === view && visibleScope.current === view.scope) {
@@ -332,7 +339,7 @@ export default function PlaygroundScreen() {
           <TextInput
             style={[styles.input, onblocSettings.endpointError !== null && styles.invalid]}
             value={mcpUrl}
-            onChangeText={value => { clearDisplayedRun(); setAllowTransactionPreparation(false); setMcpUrl(value); }}
+            onChangeText={value => { clearDisplayedRun(); setPreparationAllowed(false); setMcpUrl(value); }}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -346,7 +353,7 @@ export default function PlaygroundScreen() {
           <TextInput
             style={[styles.input, onblocSettings.accountError !== null && styles.invalid]}
             value={myAddress}
-            onChangeText={value => { clearDisplayedRun(); setAllowTransactionPreparation(false); setMyAddress(value); }}
+            onChangeText={value => { clearDisplayedRun(); setPreparationAllowed(false); setMyAddress(value); }}
             autoCapitalize="none"
             autoCorrect={false}
             placeholder="g1..."
@@ -381,7 +388,7 @@ export default function PlaygroundScreen() {
               <Switch value={useTools} disabled={preparing || run.running} onValueChange={value => {
                 clearDisplayedRun();
                 setUseTools(value);
-                if (!value) setAllowTransactionPreparation(false);
+                if (!value) setPreparationAllowed(false);
               }} />
               <Text style={styles.switchLabel}>Onbloc read tools</Text>
             </View>
@@ -392,9 +399,20 @@ export default function PlaygroundScreen() {
                 accessibilityLabel="Allow transaction preparation"
                 value={allowTransactionPreparation}
                 disabled={!onbloc || !useTools || preparing || run.running}
-                onValueChange={setAllowTransactionPreparation}
+                onValueChange={setPreparationAllowed}
               />
               <Text style={styles.switchLabel}>Allow mock transaction preparation</Text>
+            </View>
+          )}
+          {onblocMode && (
+            <View style={styles.rowCenter}>
+              <Switch
+                accessibilityLabel="Allow realm function calls"
+                value={allowRealmCalls}
+                disabled={!allowTransactionPreparation || !onbloc || !useTools || preparing || run.running}
+                onValueChange={setAllowRealmCalls}
+              />
+              <Text style={styles.switchLabel}>Allow realm function calls</Text>
             </View>
           )}
           <View style={styles.row}>
@@ -408,7 +426,7 @@ export default function PlaygroundScreen() {
 
       <PlaygroundTranscript
         chat={chat} onblocMode={onblocMode} onbloc={!!onbloc} useTools={useTools}
-        allowTransactionPreparation={allowTransactionPreparation} preparing={preparing}
+        allowTransactionPreparation={allowTransactionPreparation} allowRealmCalls={allowRealmCalls} preparing={preparing}
         setupError={setupError} session={session} preparation={preparation} run={run} bench={bench}
         submittedPrompt={submittedPrompt} remembered={remembered} prepared={prepared}
       />

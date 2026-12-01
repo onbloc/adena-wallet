@@ -36,12 +36,31 @@ export type AllowanceSummary = AllowanceParams & {
   packagePath?: string;
 };
 
+/** One argument of a realm function call, in signature order. `value` is canonical for `type`. */
+export type RealmCallArgument = { name: string; type: string; value: string };
+
+/** Calls an exported crossing function of a realm. No coins are attached. */
+export type RealmCallParams = {
+  from: string;
+  /** A gno.land/r/... realm path. */
+  pkgPath: string;
+  func: string;
+  /** Every parameter after the leading `cur realm`. */
+  args: RealmCallArgument[];
+};
+
+/** A realm call as the wallet resolved it. */
+export type RealmCallSummary = RealmCallParams & {
+  type: typeof TransactionType.RealmCall;
+  chainId: string;
+};
+
 /**
  * A transaction the host prepared. `summary` describes the action; `tx` is a host-defined payload
  * passed through untouched. No wallet SDK or transaction encoding is required, and the model
  * never sees `tx`. Nothing here is signed or sent.
  */
-export type PreparedTransaction<Summary = TransferSummary | AllowanceSummary> = {
+export type PreparedTransaction<Summary = TransferSummary | AllowanceSummary | RealmCallSummary> = {
   summary: Summary;
   tx: unknown;
 };
@@ -96,4 +115,6 @@ export interface WalletSdk {
   approve?(params: AllowanceParams, options?: WalletOperationOptions): Promise<PreparedTransaction<AllowanceSummary>>;
   /** The allowances an account has given, oldest first. */
   getAllowances?(owner: string, options?: WalletOperationOptions): Promise<Allowance[]>;
+  /** Builds a call to a realm function. Signs and sends nothing. */
+  callRealm?(params: RealmCallParams, options?: WalletOperationOptions): Promise<PreparedTransaction<RealmCallSummary>>;
 }

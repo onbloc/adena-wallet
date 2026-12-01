@@ -701,3 +701,38 @@ describe('wallet operation cancellation', () => {
     expect(onTransaction).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('call_realm', () => {
+  const PATH = 'gno.land/r/demo/poll';
+  const call = { path: PATH, func: 'Vote', args: [{ name: 'id', type: 'uint64', value: '3' }] };
+  function callTool(userText: string) {
+    const wallet = fakeWallet({ callRealm: true });
+    const prepared: PreparedTransaction[] = [];
+    const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, onTransaction: transaction => { prepared.push(transaction); } });
+    return { wallet, prepared, tool: tools[ToolName.CallRealm] };
+  }
+
+  it("builds the call from the user's account", async () => {
+    const { tool, wallet, prepared } = callTool(`Call Vote on ${PATH} with id 3`);
+    expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared, from: ACCOUNT, pkgPath: PATH, func: 'Vote', args: call.args });
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, ...{ pkgPath: PATH, func: 'Vote', args: call.args } }]);
+    expect(prepared).toHaveLength(1);
+  });
+
+  it.each([
+    'Call Vote on gno.land/r/demo/other with id 3',
+    `Call Vote on ${PATH} with id 4`,
+    `Call Ping on ${PATH} with id 3`,
+  ])('denies a call the user did not write: %s', async userText => {
+    const { tool, wallet } = callTool(userText);
+    expect(await tool.execute(call, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it('refuses an argument that is not in canonical form for its type', async () => {
+    const { tool, wallet } = callTool(`Call Vote on ${PATH} with id 03`);
+    expect(await run(tool, { ...call, args: [{ name: 'id', type: 'uint64', value: '03' }] }))
+      .toMatchObject({ status: WalletStatus.Error, code: WalletErrorCode.InvalidArgument });
+    expect(wallet.realmCalls).toEqual([]);
+  });
+});

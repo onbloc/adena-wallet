@@ -688,7 +688,7 @@ describe('integrated request execution', () => {
     await collect(agent.run({ prompt: `Send ${numerator}/${denominator} of my GNOT to ${RECIPIENT}.` }, permission));
     expect(prepared).toHaveLength(1);
     expect(wallet.calls).toEqual([{ method: 'transfer', params: { from: ACCOUNT, to: RECIPIENT, amount: expected, token: 'GNOT' } }]);
-    expect(prepared[0].summary.amount).toBe(expected);
+    expect(prepared[0].summary).toMatchObject({ amount: expected });
   });
   it('rejects a fractional base-unit remainder instead of rounding the transfer', async () => {
     const { agent, wallet, prepared, model } = setup([half], { intent: prepare,
@@ -1275,5 +1275,92 @@ describe('stateful SDK token selection', () => {
     await collect(agent.run({ prompt: '3' }, permission));
     expect(wallet.calls).toEqual([]);
     expect(prepared).toEqual([]);
+  });
+});
+
+describe('realm function calls', () => {
+  const POLL = 'gno.land/r/demo/poll';
+  const vote = { name: 'Vote', signature: 'func Vote(cur realm, id uint64, voter address, ok bool)' };
+  const ping = { name: 'Ping', signature: 'func Ping(cur realm)' };
+  const count = { name: 'Count', signature: 'func Count() int' };
+  const realmIndex = (functions: unknown[], path = POLL): FakeOnblocTool => ({ name: 'get_realm_info', output: { path, functions } });
+  const args = (values: Record<string, string>) => answer(JSON.stringify({ kind: 'args', args: values }));
+  const allowed = { ...permission, allowRealmCalls: true };
+  const callSetup = (steps: Step[], functions: unknown[] = [vote, ping, count], walletOptions: FakeWalletOptions = {}, path?: string) =>
+    setup(steps, { intent: { kind: 'call' }, tools: [realmIndex(functions, path)], walletOptions: { callRealm: true, ...walletOptions } });
+
+  it('prepares the named function with the values the user wrote', async () => {
+    const { agent, wallet, prepared, mcp } = callSetup([args({ id: '3', voter: RECIPIENT, ok: 'true' })]);
+    const events = await collect(agent.run({ prompt: `Call Vote on ${POLL} with id 3, voter ${RECIPIENT}, ok true.` }, allowed));
+    expect(mcp.calls).toEqual([{ name: 'get_realm_info', arguments: { path: POLL } }]);
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, pkgPath: POLL, func: 'Vote', args: [
+      { name: 'id', type: 'uint64', value: '3' },
+      { name: 'voter', type: 'address', value: RECIPIENT },
+      { name: 'ok', type: 'bool', value: 'true' },
+    ] }]);
+    expect(prepared).toHaveLength(1);
+    expect(textOf(events)).toContain('Unsigned transaction prepared');
+    expect(doneOf(events)).toMatchObject({ verifiedAnswer: true });
+  });
+
+  it('prepares a function without parameters without asking the model for arguments', async () => {
+    const { agent, wallet, model } = callSetup([]);
+    await collect(agent.run({ prompt: `${POLL}의 Ping 함수 실행해줘` }, allowed));
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, pkgPath: POLL, func: 'Ping', args: [] }]);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it.each([
+    [{ ...permission }, {}],
+    [{ account: ACCOUNT, allowRealmCalls: true }, {}],
+    [allowed, { callRealm: false }],
+  ])('needs both host permissions and a wallet that builds calls (%#)', async (options, walletOptions) => {
+    const { agent, wallet, mcp } = callSetup([], undefined, walletOptions);
+    const events = await collect(agent.run({ prompt: `Call Ping on ${POLL}.` }, options));
+    expect(mcp.calls).toEqual([]);
+    expect(wallet.realmCalls).toEqual([]);
+    expect(textOf(events)).toContain('not enabled');
+  });
+
+  it.each([
+    ['a value the user did not write', `Call Vote on ${POLL} with id 3 and ok true.`, { id: '3', voter: RECIPIENT, ok: 'true' }],
+    ['an integer outside its type', `Call Vote on ${POLL} with id 18446744073709551616, voter ${RECIPIENT}, ok true.`,
+      { id: '18446744073709551616', voter: RECIPIENT, ok: 'true' }],
+    ['a reformatted value', `Call Vote on ${POLL} with id 3, voter ${RECIPIENT}, ok true.`, { id: '3.0', voter: RECIPIENT, ok: 'true' }],
+  ])('asks again instead of using %s', async (_case, prompt, values) => {
+    const { agent, wallet, prepared } = callSetup([args(values)]);
+    const events = await collect(agent.run({ prompt }, allowed));
+    expect(wallet.realmCalls).toEqual([]);
+    expect(prepared).toEqual([]);
+    expect(textOf(events)).toContain('id (uint64), voter (address), ok (bool)');
+  });
+
+  it('refuses a function that is not a crossing call', async () => {
+    const { agent, wallet } = callSetup([]);
+    const events = await collect(agent.run({ prompt: `Call Count on ${POLL}.` }, allowed));
+    expect(wallet.realmCalls).toEqual([]);
+    expect(textOf(events)).toContain('Count cannot be called');
+  });
+
+  it('lists the callable functions when none is named', async () => {
+    const { agent, wallet } = callSetup([]);
+    const events = await collect(agent.run({ prompt: `Run something on ${POLL}.` }, allowed));
+    expect(wallet.realmCalls).toEqual([]);
+    expect(textOf(events)).toContain('Callable functions: Vote, Ping.');
+  });
+
+  it('does not trust an index of another realm', async () => {
+    const { agent, wallet } = callSetup([], [ping], {}, 'gno.land/r/demo/other');
+    const events = await collect(agent.run({ prompt: `Call Ping on ${POLL}.` }, allowed));
+    expect(wallet.realmCalls).toEqual([]);
+    expect(textOf(events)).toContain('could not be verified');
+  });
+
+  it('reports a wallet refusal without retrying', async () => {
+    const { agent, wallet, prepared } = callSetup([], [ping], { failWith: new WalletError('invalid_argument', 'Unsupported realm') });
+    const events = await collect(agent.run({ prompt: `Call Ping on ${POLL}.` }, allowed));
+    expect(wallet.realmCalls).toHaveLength(1);
+    expect(prepared).toEqual([]);
+    expect(textOf(events)).toContain('Transaction preparation failed: Unsupported realm');
   });
 });

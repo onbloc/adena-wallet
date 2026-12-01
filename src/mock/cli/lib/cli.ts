@@ -23,17 +23,21 @@ export function parseArgs(
   return { values, flags };
 }
 
-/** Chat is read-only unless the host explicitly enables wallet preparation. */
-export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean } {
+/** Chat is read-only unless the host explicitly enables wallet preparation (and, on top, realm calls). */
+export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean; allowRealmCalls: boolean } {
   const parsed = parseArgs(argv, {
     values: ['prompt', 'url', 'model', 'temperature', 'max-tokens', 'context-tokens', 'system-file'],
-    flags: ['onbloc', 'allow-transaction-preparation'],
+    flags: ['onbloc', 'allow-transaction-preparation', 'allow-realm-calls'],
   });
   const allowTransactionPreparation = parsed.flags.has('allow-transaction-preparation');
   if (allowTransactionPreparation && !parsed.flags.has('onbloc')) {
     throw new Error('--allow-transaction-preparation requires --onbloc.');
   }
-  return { ...parsed, allowTransactionPreparation };
+  const allowRealmCalls = parsed.flags.has('allow-realm-calls');
+  if (allowRealmCalls && !allowTransactionPreparation) {
+    throw new Error('--allow-realm-calls requires --allow-transaction-preparation.');
+  }
+  return { ...parsed, allowTransactionPreparation, allowRealmCalls };
 }
 
 /** A number option within [min, max]; `fallback` when it was not given. */

@@ -15,6 +15,8 @@ import {
   type AllowanceSummary,
   type Contact,
   type PreparedTransaction,
+  type RealmCallParams,
+  type RealmCallSummary,
   type TransferParams,
   type TransferSummary,
   type WalletSdk,
@@ -24,12 +26,16 @@ const MOCK_CHAIN_ID = 'gnoland-1'; // assumption, not verified
 
 export type MockMessage =
   | { type: '/bank.MsgSend'; value: { from_address: string; to_address: string; amount: string } }
-  | { type: '/vm.m_call'; value: { caller: string; pkg_path: string; func: 'Transfer' | 'Approve'; args: [string, string]; send: string } };
+  | { type: '/vm.m_call'; value: { caller: string; pkg_path: string; func: string; args: string[]; send: string } };
 
 /** Host-owned unsigned draft; never an SDK encoding or a signed transaction. */
 export type MockTransaction = { chainId: string; messages: MockMessage[]; signatures: never[] };
 
 const GNS_PATH = 'gno.land/r/gnoswap/gns';
+// A gno.land realm path and an exported Go identifier.
+const REALM_PATH = /^gno\.land\/r\/[a-z0-9_]+(?:\/[a-z0-9_]+)*$/;
+const EXPORTED_FUNC = /^[A-Z][A-Za-z0-9_]*$/;
+const MAX_REALM_CALL_ARGS = 8;
 
 /** What the wallet holds: balances by address. They never change. */
 export type WalletState = {
@@ -209,6 +215,40 @@ export class MockWalletSdk implements WalletSdk {
     const tx: MockTransaction = {
       chainId: MOCK_CHAIN_ID,
       messages: [{ type: '/vm.m_call', value: { caller: from, pkg_path: asset.packagePath, func: 'Approve', args: [spender, String(units)], send: '' } }],
+      signatures: [],
+    };
+    return { summary, tx };
+  }
+
+  /** Calls an exported realm function with no coins attached. */
+  async callRealm(params: RealmCallParams): Promise<PreparedTransaction<RealmCallSummary>> {
+    const from = this.#assertAddress(params.from, 'Caller is not a valid g1... address');
+    const { pkgPath, func, args } = params;
+    if (typeof pkgPath !== 'string' || !REALM_PATH.test(pkgPath)) {
+      throw new WalletError(WalletErrorCode.InvalidArgument, 'Not a gno.land/r/... realm path');
+    }
+    if (typeof func !== 'string' || !EXPORTED_FUNC.test(func)) {
+      throw new WalletError(WalletErrorCode.InvalidArgument, 'Function must be an exported realm function');
+    }
+    if (!Array.isArray(args) || args.length > MAX_REALM_CALL_ARGS) {
+      throw new WalletError(WalletErrorCode.InvalidArgument, `At most ${MAX_REALM_CALL_ARGS} arguments are supported`);
+    }
+    for (const arg of args) {
+      if (!arg || typeof arg.name !== 'string' || typeof arg.type !== 'string' || typeof arg.value !== 'string') {
+        throw new WalletError(WalletErrorCode.InvalidArgument, 'Each argument needs a name, type and string value');
+      }
+    }
+    const summary: RealmCallSummary = {
+      type: TransactionType.RealmCall,
+      chainId: MOCK_CHAIN_ID,
+      from,
+      pkgPath,
+      func,
+      args: args.map((arg) => ({ name: arg.name, type: arg.type, value: arg.value })),
+    };
+    const tx: MockTransaction = {
+      chainId: MOCK_CHAIN_ID,
+      messages: [{ type: '/vm.m_call', value: { caller: from, pkg_path: pkgPath, func, args: args.map((arg) => arg.value), send: '' } }],
       signatures: [],
     };
     return { summary, tx };
