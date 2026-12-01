@@ -82,17 +82,23 @@ flowchart TD
    has no `connectNative`. The page records `AGENT_SETUP_RESUME` in local
    storage and calls `chrome.runtime.reload()`; the background reopens the
    page if the record is at most a minute old.
-3. **Host**: while the host is not connected the page shows how to install
-   it for this build (`chrome.management.getSelf().installType` and the
-   extension id): store builds get `npx -y @adena-wallet/mcp install-host`;
-   an unpacked build gets the repository build with
-   `adena-agent-host install -chrome-extension-id <its id>` and
-   `claude mcp add`; any other id gets `extensions add <id>` first. It sends
-   `AGENT_HOST_RECONNECT`
+3. **Host**: while the host is not connected the page says why, from
+   Chrome's reason for closing the port: no answer yet, host not installed,
+   or this build's id not allowed. It shows the setup command for this
+   build in two tabs: one to run in a terminal, and one with text to paste
+   to an AI agent. That text points to `npx -y @adena-wallet/mcp@<channel> guide`.
+   - Store builds get `npx -y @adena-wallet/mcp@latest setup`.
+   - Any other build also gets `--extension-id <its id>`, and the channel of
+     the tag it was built from: `ADENA_BUILD_TAG`, inlined at build time.
+     `-rc.` tags get `@rc`, release tags get `@latest`, and other tags and
+     untagged builds get `@qa`.
+   - The page never prints build-from-source commands.
+   - It sends `AGENT_HOST_RECONNECT`
    every 3 seconds, so a host the agent installs is picked up without a
    restart. The background accepts that message only from Adena's own pages.
    `host_busy` names the other browser instead.
-4. **Done**: points to `connect_wallet` and to this screen for the agent
+4. **Done**: the host is connected; the agent asks to connect and the user
+   approves it in the popup. It points to this screen for the agent
    policy. The page never unlocks Adena or edits the policy; it stays open
    while locked, since the restart locks Adena.
 

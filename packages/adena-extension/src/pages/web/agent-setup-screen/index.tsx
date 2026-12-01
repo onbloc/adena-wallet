@@ -1,15 +1,17 @@
 import IconCheck from '@assets/web/web-check-circle.svg';
 import {
   AGENT_CLIENTS,
+  AGENT_SETUP_GUIDE_URL,
   AgentClientId,
-  agentClientOf,
   AgentHostInstallGuide,
-  agentHostInstallStepsOf,
+  AgentHostProblem,
+  agentSetupCommandOf,
+  agentSetupPromptOf,
   AgentSetupStep,
   agentSetupStepOf,
   DEFAULT_AGENT_CLIENT,
   hostBusyText,
-  hostErrorText,
+  hostProblemOf,
   readAgentHostInstallGuide,
   requestAgentHostReconnect,
   restartAdenaForAgentSetup,
@@ -55,7 +57,7 @@ const SETTINGS_PATH = 'Settings → AI Agent Connection';
 
 const AgentSetupScreen = (): ReactElement => {
   const theme = useTheme();
-  const { openRegister } = useLink();
+  const { openRegister, openLink } = useLink();
   const { existWallet, isLoadingExistWallet } = useWallet();
   const { loaded, enabled, permitted, status, errorMessage, enable } = useAgentConnectionSettings();
   const [installGuide, setInstallGuide] = useState<AgentHostInstallGuide | null>(null);
@@ -98,7 +100,7 @@ const AgentSetupScreen = (): ReactElement => {
     );
   }
 
-  const hostError = hostErrorText(status?.error);
+  const hostProblem = hostProblemOf(status?.error);
 
   const renderStepBody = (): ReactNode => {
     switch (step) {
@@ -138,16 +140,18 @@ const AgentSetupScreen = (): ReactElement => {
       case 'install_host':
         return (
           <>
-            {installGuide && (
-              <InstallGuide guide={installGuide} client={client} onSelectClient={setClient} />
-            )}
-            <Row style={{ columnGap: 8, alignItems: 'center' }}>
-              <PulseDot />
-              <WebText type='body5' color={theme.webNeutral._400}>
-                Waiting for the agent host…
-              </WebText>
-            </Row>
-            {hostError && <Hint>{hostError}</Hint>}
+            <HostProblem
+              problem={hostProblem}
+              error={status?.error}
+              extensionId={installGuide?.extensionId ?? null}
+            />
+            {installGuide && <InstallGuide guide={installGuide} />}
+            <WebButton
+              figure='tertiary'
+              size='small'
+              text='Setup guide'
+              onClick={(): void => openLink(AGENT_SETUP_GUIDE_URL)}
+            />
           </>
         );
       default:
@@ -185,15 +189,14 @@ const AgentSetupScreen = (): ReactElement => {
             <WebText type='title2'>You&apos;re all set</WebText>
           </Row>
           <Lead>
-            Ask your AI agent to connect to your Adena wallet. Adena shows a popup to approve it.
+            The agent host is connected. Next, ask your AI agent to connect to your Adena wallet,
+            and approve the connection in the Adena popup. Unlock Adena first if it is locked.
           </Lead>
           {installGuide && (
             <InfoBox>
               <WebText type='title5'>Add Adena to an AI agent</WebText>
               <AgentClientPicker selected={client} onSelect={setClient} />
-              <CommandBlock
-                commands={agentHostInstallStepsOf(installGuide, client).addAgent}
-              />
+              <CommandBlock commands={[agentSetupCommandOf(installGuide, client)]} />
             </InfoBox>
           )}
           <InfoBox>
@@ -209,44 +212,103 @@ const AgentSetupScreen = (): ReactElement => {
   );
 };
 
-const INSTALL_TEXTS: Record<AgentHostInstallGuide['kind'], { lead: string; hint: string }> = {
-  store: {
-    lead: 'Ask your AI agent to connect to Adena. It installs the host for you.',
-    hint: 'Or install it yourself in a terminal:',
-  },
-  local: {
-    lead: 'This is a development build of Adena.',
-    hint: 'Build the host and adena-mcp from the repository root, and register them for this build:',
-  },
-  unlisted: {
-    lead: 'This Adena build is not one the host allows by default.',
-    hint: 'Allow it and install the host in a terminal:',
-  },
+// Tells apart the host not being installed, this build not being allowed,
+// and no answer yet.
+const HostProblem = ({
+  problem,
+  error,
+  extensionId,
+}: {
+  problem: AgentHostProblem;
+  error: string | undefined;
+  extensionId: string | null;
+}): ReactElement => {
+  const theme = useTheme();
+  switch (problem) {
+    case 'not_installed':
+      return (
+        <Notice>
+          The agent host is not installed for this browser yet. Run the setup below; this page
+          connects by itself once it is done.
+        </Notice>
+      );
+    case 'not_allowed':
+      return (
+        <Notice>
+          {'The agent host is installed but does not allow this Adena build'
+            + (extensionId ? ` (extension id ${extensionId})` : '')
+            + '. Run the setup below to allow it.'}
+        </Notice>
+      );
+    case 'other':
+      return <Notice>{error ?? ''}</Notice>;
+    default:
+      return (
+        <Row style={{ columnGap: 8, alignItems: 'center' }}>
+          <PulseDot />
+          <WebText type='body5' color={theme.webNeutral._400}>
+            Waiting for the agent host…
+          </WebText>
+        </Row>
+      );
+  }
 };
 
-const InstallGuide = ({
-  guide,
-  client,
-  onSelectClient,
-}: {
-  guide: AgentHostInstallGuide;
-  client: AgentClientId;
-  onSelectClient: (client: AgentClientId) => void;
-}): ReactElement => {
-  const text = INSTALL_TEXTS[guide.kind];
+type InstallTab = 'self' | 'agent';
+
+const InstallGuide = ({ guide }: { guide: AgentHostInstallGuide }): ReactElement => {
+  const [tab, setTab] = useState<InstallTab>('self');
   return (
     <>
-      <Lead>{text.lead}</Lead>
-      {guide.kind === 'local' && (
-        <AgentClientPicker selected={client} onSelect={onSelectClient} />
-      )}
-      <Hint>{text.hint}</Hint>
-      <CommandBlock commands={agentHostInstallStepsOf(guide, client).install} />
-      {guide.kind === 'local' && (
-        <Hint>
-          {`The last line adds adena-mcp to ${agentClientOf(client).name}; see misc/adena-mcp/README.md for other clients.`}
-        </Hint>
-      )}
+      <Hint>
+        {(guide.extensionId
+          ? `Development build, extension id ${guide.extensionId}. `
+          : 'Store build. ')
+        + `Package: @adena-wallet/mcp@${guide.channel}.`}
+      </Hint>
+      <Tabs role='tablist' aria-label='How to install'>
+        <TabButton
+          type='button'
+          role='tab'
+          aria-selected={tab === 'self'}
+          selected={tab === 'self'}
+          onClick={(): void => setTab('self')}
+        >
+          Install it yourself
+        </TabButton>
+        <TabButton
+          type='button'
+          role='tab'
+          aria-selected={tab === 'agent'}
+          selected={tab === 'agent'}
+          onClick={(): void => setTab('agent')}
+        >
+          Ask your AI agent
+        </TabButton>
+      </Tabs>
+      {tab === 'self'
+        ? (
+            <>
+              <Hint>
+                Run this in a terminal. It installs the host and adds Adena to the AI agents it finds.
+              </Hint>
+              <CommandBlock commands={[agentSetupCommandOf(guide)]} />
+              {guide.extensionId && (
+                <Hint>
+                  This build stays allowed after later setup runs and updates.
+                </Hint>
+              )}
+            </>
+          )
+        : (
+            <>
+              <Hint>
+                Paste this to your AI agent. It runs the setup, but only you can unlock Adena and
+                approve the connection here.
+              </Hint>
+              <CommandBlock commands={[agentSetupPromptOf(guide)]} />
+            </>
+          )}
     </>
   );
 };
@@ -387,6 +449,7 @@ const WarningBox = styled(View)`
 
 const CommandBox = styled.code`
   flex: 1;
+  min-width: 0;
   padding: 12px 14px;
   border-radius: 8px;
   background: ${getTheme('webNeutral', '_900')};
@@ -397,6 +460,28 @@ const CommandBox = styled.code`
   white-space: pre;
   overflow-x: auto;
   user-select: all;
+`;
+
+const Tabs = styled.div`
+  display: flex;
+  width: 100%;
+  column-gap: 8px;
+`;
+
+const TabButton = styled.button.withConfig({
+  shouldForwardProp: (prop): boolean => prop !== 'selected',
+})<{ selected: boolean }>`
+  flex: 1;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid
+    ${({ selected, theme }): string => (selected ? theme.webPrimary._100 : theme.webNeutral._800)};
+  background: ${({ selected, theme }): string =>
+    selected ? `${theme.webPrimary._100}1f` : theme.webNeutral._900};
+  color: ${getTheme('webNeutral', '_100')};
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
 `;
 
 const ClientPicker = styled.div`
