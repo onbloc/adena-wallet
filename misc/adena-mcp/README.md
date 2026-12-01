@@ -414,7 +414,9 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   because the marketplace installs from `main` and must never name a version
   that is not on npm. A release accepts an rc tag on such a commit only if
   its parent is on `main` and it changes nothing but the pin files.
-- Once a release has published `latest`, the run pins `main` to `X.Y.Z`.
+- Once a release is published, the run pins `main` to the newest release on
+  npm, not to its own version, so a late or retried run never moves `main`
+  back.
   `main` requires pull requests, so the `onbloc-release` app must be allowed
   to bypass them in the branch protection; otherwise that step fails and says
   so, and `main` can be pinned by a PR instead.

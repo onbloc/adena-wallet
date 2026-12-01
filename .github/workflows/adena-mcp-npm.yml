@@ -18,8 +18,8 @@ name: Release adena-mcp
 #            so the marketplace (which installs from main) never names an
 #            unpublished version.
 #   release  the core X.Y.Z of the rc tag named in rc_tag, rebuilt from its
-#            commit, dist-tag latest. main only. Once latest is published, pins
-#            main to X.Y.Z; the app must be allowed to bypass main's required
+#            commit, dist-tag latest. main only. Then pins main to the newest
+#            release on npm; the app must be allowed to bypass main's required
 #            pull requests.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
 # workflow_dispatch needs this file on the default branch, a pushed tag does
@@ -376,12 +376,12 @@ jobs:
           gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" $flags \
             --notes "npm: \`@adena-wallet/mcp@$VERSION\` (dist-tag \`$NPM_TAG\`). Install: \`npx -y @adena-wallet/mcp@$NPM_TAG setup\`"
 
-      # The marketplace installs from main, so main names X.Y.Z only now that
-      # it is on npm. A re-run finds main already pinned.
-      - name: Pin main to the release
+      # The marketplace installs from main, so main is pinned only to a release
+      # on npm: the highest published one, never this run's own version, so a
+      # late or retried run cannot move main back. A re-run finds it pinned.
+      - name: Pin main to the newest release
         if: needs.plan.outputs.npm_tag == 'latest'
         env:
-          CORE: ${{ needs.plan.outputs.core }}
           PUSH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
@@ -390,21 +390,29 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
+          release=misc/adena-mcp/npm/release.mjs
           for attempt in 1 2 3; do
+            # Read through this run's version, which resolves without latest.
+            versions=$(npm view "@adena-wallet/mcp@$VERSION" versions --json --prefer-online)
+            target=$(node "$release" highest --channel release --versions "$versions")
+            if [ -z "$target" ]; then
+              echo "::error::npm lists no release of @adena-wallet/mcp"
+              exit 1
+            fi
             git fetch --quiet origin main
             git checkout --quiet -B pin-main FETCH_HEAD
-            if node misc/adena-mcp/npm/release.mjs pinned --version "$CORE" 2> /dev/null; then
-              echo "main already pins $CORE"
+            if node "$release" pinned --version "$target" 2> /dev/null; then
+              echo "main already pins $target"
               exit 0
             fi
-            node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
-            git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
+            node "$release" pin --version "$target"
+            git commit --quiet -am "chore(adena-mcp): pin the plugin to $target"
             if git push origin HEAD:refs/heads/main; then
               exit 0
             fi
             sleep $((attempt * 5))
           done
-          echo "::error::could not pin main to $CORE; allow the onbloc-release app to bypass main's required pull requests, or pin it by PR"
+          echo "::error::could not pin main to $target; allow the onbloc-release app to bypass main's required pull requests, or pin it by PR"
           exit 1
 
       - name: Delete the qa request tag
