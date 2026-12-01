@@ -3,6 +3,7 @@ import React, { ReactElement, useMemo, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { TokenDetailsPage, TokenDetailsUnavailablePage, TokenMarketView } from '../../../components/pages';
+import { FEATURES } from '../../../config/features';
 import { useContainer } from '../../../di/container-provider';
 import { ActivityFilter, ActivityFilterKind } from '../../../domain/activity';
 import { CHART_RANGES, ChartRange } from '../../../domain/market';
@@ -100,7 +101,7 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
       onRefresh={pull.onRefresh}
       onSend={walletToken ? handleSend : undefined}
       onReceive={walletToken ? handleReceive : undefined}
-      onBuy={walletToken && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
+      onBuy={FEATURES.buy && walletToken && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
       onAdd={walletToken ? undefined : unlisted.onAdd}
       adding={unlisted.adding}
       onOpenLink={handleOpenLink}

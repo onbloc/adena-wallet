@@ -31,6 +31,7 @@ const setup = async ({
   info = query({ stats: {}, links: [{ label: 'Website', url: 'https://good.example@evil.example/path' }] }),
   unlisted = { loading: false, adding: false } as UnlistedToken,
   tokenId = 'ugnot',
+  onrampSupported = false,
 } = {}) => {
   jest.mocked(useUnlistedToken).mockReturnValue(unlisted);
   jest.mocked(useWalletAssets).mockReturnValue({ account: null, network: NETWORK, allTokens: tokens, tokensLoading } as unknown as ReturnType<typeof useWalletAssets>);
@@ -49,7 +50,7 @@ const setup = async ({
 
   const tree = (): React.ReactElement => (
     <SafeAreaProvider initialMetrics={metrics}>
-      <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => false } }}>
+      <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => onrampSupported } }}>
         <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId } }} />
       </ContainerProvider>
     </SafeAreaProvider>
@@ -82,6 +83,13 @@ describe('TokenDetailsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Receive' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Add to wallet' }));
     expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Buy while the feature is off, even for a token a provider supports', async () => {
+    await setup({ onrampSupported: true });
+
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(screen.queryByTestId('token-buy')).toBeNull();
   });
 
   it('keeps the spinner while an unlisted token is looked up', async () => {
