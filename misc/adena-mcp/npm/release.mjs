@@ -112,7 +112,7 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
       core,
       tag: `${TAG_PREFIX}${full}`,
       npmTag: channel,
-      alsoTags: channel === 'rc' ? ['qa'] : [],
+      alsoTags: [],
       fromTag: '',
     };
   }
@@ -130,6 +130,10 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
     if (!tags.includes(`${TAG_PREFIX}${rc}`)) throw new Error(`tag ${TAG_PREFIX}${rc} does not exist`);
     const core = parseVersion(rc).core.join('.');
     if (tags.includes(`${TAG_PREFIX}${core}`)) throw new Error(`${core} is already released`);
+    // latest must never move back to an older version.
+    if (released && compareVersions(core, released) <= 0) {
+      throw new Error(`${core} must be above the latest release ${released}`);
+    }
     return { version: core, core, tag: `${TAG_PREFIX}${core}`, npmTag: 'latest', alsoTags: [], fromTag: `${TAG_PREFIX}${rc}` };
   }
 

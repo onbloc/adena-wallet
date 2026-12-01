@@ -65,7 +65,8 @@ test('builds qa and rc above the latest release', () => {
   const rc = planRelease({ channel: 'rc', tags, bump: 'minor', timestamp: TS });
   assert.equal(rc.version, `0.2.0-rc.${TS}`);
   assert.equal(rc.npmTag, 'rc');
-  assert.deepEqual(rc.alsoTags, ['qa']);
+  // qa keeps pointing at qa builds; testers on @qa never move to an rc.
+  assert.deepEqual(rc.alsoTags, []);
 
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.1.0' }), /above the latest release/);
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.2.0-rc.1' }), /must be X.Y.Z/);
@@ -85,6 +86,13 @@ test('releases the core of an rc', () => {
   assert.throws(() => planRelease({ channel: 'release', tags: [] }), /no rc tag/);
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.9.0-rc.1') }), /does not exist/);
   assert.throws(() => planRelease({ channel: 'release', tags: [...tags, tag('0.2.0')] }), /already released/);
+
+  // An old rc whose version was never released cannot become latest.
+  const later = [tag('0.2.0-rc.1795996800'), tag('0.3.0-rc.1796083200'), tag('0.3.0')];
+  assert.throws(
+    () => planRelease({ channel: 'release', tags: later, rcTag: tag('0.2.0-rc.1795996800') }),
+    /above the latest release 0.3.0/,
+  );
 });
 
 test('pins the plugin files without touching other content', () => {

@@ -350,7 +350,7 @@ release tag, versions start at `0.0.1`.
 | Channel | Version | npm dist-tag | Branch | Inputs |
 |---|---|---|---|---|
 | `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | none. X.Y.Z is always the patch after the latest release; builds differ by their timestamp |
-| `rc` | `X.Y.Z-rc.<unix seconds>` | `rc`, and `qa` moves to it | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
+| `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
 | `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag`; empty takes the latest rc. The rc's commit is rebuilt |
 
 **Tags.** All adena-mcp tags start with `adena-wallet/mcp-`, so they never
@@ -374,24 +374,32 @@ git tag adena-wallet/mcp-qa/next && git push origin adena-wallet/mcp-qa/next
 If a run fails, the request tag stays; delete it before pushing the same name
 again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-wallet/mcp-qa/next`.
 
-- qa and rc versions must be above the latest release, so npx and the host's
-  automatic upgrade treat them as newer. Semver orders them
-  `X.Y.Z-qa.* < X.Y.Z-rc.* < X.Y.Z`.
+- qa, rc and release versions must be above the latest release, so npx and
+  the host's automatic upgrade treat them as newer, and `latest` never moves
+  back. Semver orders them `X.Y.Z-qa.* < X.Y.Z-rc.* < X.Y.Z`.
+- `qa` and `rc` are separate channels: an rc does not move the `qa` dist-tag,
+  so testers on `@qa` stay on qa builds.
+- A qa or rc server makes the host match its own version on start, in either
+  direction, so a machine that moves between channels never runs a server and
+  a host from different builds. A release replaces only an older host.
 - A release ships plugin files that pin it, so the rc it comes from must pin
-  `X.Y.Z`. When the plugin files pin another version, an rc run opens a PR
-  (`chore/adena-mcp-X.Y.Z`) that pins them and stops; merge it and run rc again
-  with that version.
-- Tags, the version bump PR and GitHub releases are made by the
-  `onbloc-release` app, through the organization's `RELEASE_APP_ID` variable
-  and `RELEASE_APP_PRIVATE_KEY` secret, so the PR's checks run like any other.
-  The app needs contents (read and write) and, for the rc bump PR, pull
-  requests (read and write). qa runs ask for contents only.
+  `X.Y.Z`. When the plugin files pin another version, the rc run commits the
+  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) and builds
+  that commit. `main` requires pull requests, so the `onbloc-release` app must
+  be allowed to bypass them in the branch protection; otherwise the run stops
+  and says so.
+- Tags, the pin commit and GitHub releases are made by the `onbloc-release`
+  app, through the organization's `RELEASE_APP_ID` variable and
+  `RELEASE_APP_PRIVATE_KEY` secret. The app needs contents (read and write).
+- A failed run can be re-run: versions already on npm, an existing tag on the
+  same commit and an existing GitHub release are skipped. Runs are not queued
+  against each other, so a pending run is never cancelled by a newer one.
 - rc and release runs also create a GitHub release for the tag.
 - Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
   every channel; give that environment required reviewers. Moving to npm
   trusted publishing (OIDC) would drop the long-lived token; it needs the
   publisher configured on npmjs.com first. The workflow's actions are pinned to
-  commit SHAs, and one run is allowed at a time.
+  commit SHAs.
 - The first publish of a package also becomes its `latest` on npm, whatever its
   dist-tag. Until the first release, `npx -y @adena-wallet/mcp` without a tag
   may run a qa build.

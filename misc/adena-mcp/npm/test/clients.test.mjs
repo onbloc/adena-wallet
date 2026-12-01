@@ -54,3 +54,22 @@ test('a dry run shows the remove step for --force', () => {
   });
   assert.match(client.register(serverCommand('0.2.0'), { dryRun: true, force: true }), /claude mcp remove adena && claude mcp add/);
 });
+
+test('--force reports a removed entry it could not add back', () => {
+  const calls = [];
+  const run = (_binary, args) => {
+    calls.push(args[1]);
+    return args[1] === 'remove' ? { status: 0, stdout: '', stderr: '' } : { status: 1, stdout: '', stderr: 'boom' };
+  };
+  const client = cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add'], ['mcp', 'remove'], run);
+  assert.throws(() => client.register(serverCommand('0.2.0'), { force: true }), /removed the existing adena entry but could not add the new one \(boom\); add it by hand: claude mcp add adena/);
+});
+
+test('--force reports a remove that failed', () => {
+  const run = (_binary, args) =>
+    args[1] === 'remove'
+      ? { status: 1, stdout: '', stderr: 'permission denied' }
+      : { status: 1, stdout: '', stderr: 'MCP server adena already exists' };
+  const client = cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add'], ['mcp', 'remove'], run);
+  assert.throws(() => client.register(serverCommand('0.2.0'), { force: true }), /could not remove the existing adena entry: permission denied/);
+});

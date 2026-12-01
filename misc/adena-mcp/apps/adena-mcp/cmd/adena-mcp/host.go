@@ -114,9 +114,10 @@ func (h hostInstaller) Sync(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// upgrade replaces target with the bundled host when this release is newer.
+// upgrade replaces target with the bundled host when this release is newer,
+// or when this qa or rc build differs from it.
 func (h hostInstaller) upgrade(ctx context.Context, target string) (bool, error) {
-	if !newerVersion(version, binaryVersion(ctx, target)) {
+	if !shouldReplaceHost(version, binaryVersion(ctx, target)) {
 		return false, nil
 	}
 
@@ -256,6 +257,29 @@ func binaryVersion(ctx context.Context, path string) string {
 // newerVersion reports whether release is a newer semver than installed. An
 // installed host that reports no version is replaced; development builds
 // ("dev", git describe output) are never replaced automatically.
+// shouldReplaceHost keeps a qa or rc server and its host from the same build,
+// even after moving between channels; a release replaces only an older host.
+func shouldReplaceHost(running, installed string) bool {
+	if isChannelBuild(running) {
+		return installed != running
+	}
+
+	return newerVersion(running, installed)
+}
+
+// isChannelBuild reports a published qa or rc version, X.Y.Z-qa.N or X.Y.Z-rc.N.
+func isChannelBuild(v string) bool {
+	parsed, ok := parseVersion(v)
+
+	return ok && isChannelPrerelease(parsed.pre)
+}
+
+func isChannelPrerelease(pre string) bool {
+	channel, number, found := strings.Cut(pre, ".")
+
+	return found && (channel == "qa" || channel == "rc") && isNumeric(number)
+}
+
 func newerVersion(release, installed string) bool {
 	next, ok := parseVersion(release)
 	if !ok {
@@ -278,9 +302,12 @@ func newerVersion(release, installed string) bool {
 	}
 
 	// A release is newer than its own prereleases (1.0.0-qa.1 < 1.0.0-rc.1 < 1.0.0).
+	// Other prereleases, such as a git describe suffix, are never replaced.
 	switch {
 	case next.pre == "" || current.pre == "":
 		return next.pre == "" && current.pre != ""
+	case !isChannelPrerelease(next.pre) || !isChannelPrerelease(current.pre):
+		return false
 	default:
 		return comparePrerelease(next.pre, current.pre) > 0
 	}

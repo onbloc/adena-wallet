@@ -1,13 +1,15 @@
 name: Release adena-mcp
 
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
-# to npm and tags the commit in one go. Tags, the version bump PR and GitHub
-# releases are made by the onbloc-release app (RELEASE_APP_ID and
-# RELEASE_APP_PRIVATE_KEY), so the PR's checks run like any other.
+# to npm and tags the commit in one go. Tags, the plugin version commit and
+# GitHub releases are made by the onbloc-release app (RELEASE_APP_ID and
+# RELEASE_APP_PRIVATE_KEY). Publishing and tagging skip what already exists, so
+# a failed run can be re-run.
 #   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always
 #            the patch after the latest release (0.0.1 without releases).
-#   rc       X.Y.Z-rc.<unix seconds>, dist-tags rc and qa. main only. Opens a
-#            version bump PR first when the plugin files pin another version.
+#   rc       X.Y.Z-rc.<unix seconds>, dist-tag rc. main only. When the plugin
+#            files pin another version, commits the new pin to main first;
+#            the app must be allowed to bypass main's required pull requests.
 #   release  the core X.Y.Z of an rc tag, rebuilt from its commit, dist-tag
 #            latest. main only.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
@@ -39,11 +41,6 @@ on:
 permissions:
   contents: read
 
-# One run at a time, so two runs never plan or tag the same version.
-concurrency:
-  group: adena-mcp-release
-  cancel-in-progress: false
-
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -56,10 +53,9 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
       also_tags: ${{ steps.plan.outputs.also_tags }}
-      ref: ${{ steps.ref.outputs.ref }}
-      proceed: ${{ steps.pins.outputs.proceed }}
+      ref: ${{ steps.pins.outputs.ref }}
     steps:
-      # Only rc may open the version bump PR, so only rc asks for pull requests.
+      # Only rc may commit the plugin version to main.
       - name: Issue the release app token
         id: app
         if: env.CHANNEL == 'rc'
@@ -68,7 +64,6 @@ jobs:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
 
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -88,9 +83,11 @@ jobs:
             exit 1
           fi
 
-      # Dispatch inputs reach the shell only through env.
+      # Dispatch inputs reach the shell only through env. shell: bash adds
+      # pipefail, so a failed plan stops here instead of passing empty outputs.
       - name: Plan the version
         id: plan
+        shell: bash
         env:
           VERSION: ${{ inputs.version }}
           BUMP: ${{ inputs.bump }}
@@ -117,11 +114,10 @@ jobs:
         env:
           CORE: ${{ steps.plan.outputs.core }}
           REF: ${{ steps.ref.outputs.ref }}
-          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           git checkout --quiet "$REF"
           if [ "$CHANNEL" = "qa" ] || node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
-            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            echo "ref=$REF" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$CHANNEL" = "release" ]; then
@@ -129,24 +125,18 @@ jobs:
             exit 1
           fi
 
-          branch="chore/adena-mcp-$CORE"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
-          git switch --quiet -c "$branch"
           node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
           git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
-          git push --force origin "$branch"
-          if ! gh pr view "$branch" > /dev/null 2>&1; then
-            gh pr create --base main --head "$branch" \
-              --title "chore(adena-mcp): pin the plugin to $CORE" \
-              --body "Pins the plugin files to $CORE before its rc. Merge it, then run Release adena-mcp with channel rc and version $CORE."
+          if ! git push origin "HEAD:refs/heads/$GITHUB_REF_NAME"; then
+            echo "::error::could not push the plugin pin to $GITHUB_REF_NAME; allow the onbloc-release app to bypass its required pull requests, or pin $CORE by PR and run rc again"
+            exit 1
           fi
-          echo "proceed=false" >> "$GITHUB_OUTPUT"
-          echo "::notice::Opened the version bump PR for $CORE; merge it and run rc again with version $CORE."
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   build:
     needs: plan
-    if: needs.plan.outputs.proceed == 'true'
     # macOS, so the darwin binaries can be signed with the hardened runtime.
     runs-on: macos-latest
     defaults:
@@ -233,12 +223,18 @@ jobs:
       - name: Unpack packages
         run: tar -xzf npm-dist.tgz
 
-      # Platform packages go first so the launcher never points at missing versions.
+      # Platform packages go first so the launcher never points at missing
+      # versions. A version already on npm (from an earlier attempt) is skipped.
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           for dir in dist/mcp-*/ dist/mcp/; do
+            name=$(node -p "require('./$dir/package.json').name")
+            if [ -n "$(npm view "$name@$VERSION" version 2>/dev/null)" ]; then
+              echo "$name@$VERSION is already published"
+              continue
+            fi
             npm publish "$dir" --access public --provenance --tag "$NPM_TAG"
           done
           for extra in $ALSO_TAGS; do
@@ -250,14 +246,27 @@ jobs:
 
       - name: Tag the commit
         run: |
-          git tag "$TAG" "$REF"
-          git push origin "refs/tags/$TAG"
+          existing=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [ -n "$existing" ]; then
+            if [ "$existing" != "$REF" ]; then
+              echo "::error::$TAG already points at $existing, not $REF"
+              exit 1
+            fi
+            echo "$TAG already exists"
+          else
+            git tag "$TAG" "$REF"
+            git push origin "refs/tags/$TAG"
+          fi
 
       - name: Create the GitHub release
         if: needs.plan.outputs.npm_tag != 'qa'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "the release for $TAG already exists"
+            exit 0
+          fi
           flags=""
           [ "$NPM_TAG" = "latest" ] || flags="--prerelease"
           gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" $flags \

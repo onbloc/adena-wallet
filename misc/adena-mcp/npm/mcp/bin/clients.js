@@ -58,15 +58,26 @@ function cliClient(id, name, binary, addArgs, removeArgs, run = spawnSync) {
         return `would run: ${steps.join(' && ')}`;
       }
 
-      const replaced = force && exec(remove).status === 0;
+      const removed = force ? exec(remove) : null;
       const result = exec(args);
       if (result.status === 0) {
-        return replaced ? 'replaced' : 'added';
+        return removed?.status === 0 ? 'replaced' : 'added';
+      }
+      const reason = result.output || `${binary} exited with ${result.status}`;
+      if (removed?.status === 0) {
+        // The old entry is gone; say so, and how to put one back.
+        throw new Error(
+          `removed the existing ${SERVER_NAME} entry but could not add the new one (${reason}); ` +
+            `add it by hand: ${binary} ${args.join(' ')}`,
+        );
       }
       if (/already exists/i.test(result.output)) {
+        if (force) {
+          throw new Error(`could not remove the existing ${SERVER_NAME} entry: ${removed.output || 'unknown error'}`);
+        }
         return 'already configured (use --force to replace it)';
       }
-      throw new Error(result.output || `${binary} exited with ${result.status}`);
+      throw new Error(reason);
     },
   };
 }

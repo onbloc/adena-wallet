@@ -33,7 +33,9 @@ func TestNewerVersion(t *testing.T) {
 		{"0.1.0-qa.20261209000000", "0.1.0-rc.20261201000000", false},
 		{"0.1.0", "0.1.0-rc.20261201000000", true},
 		{"0.1.0-rc.1", "0.1.0-rc.1", false},
-		{"0.1.0-rc.1.1", "0.1.0-rc.1", true},
+		{"0.1.0-rc.1.1", "0.1.0-rc.1", false},
+		{"0.1.0-qa.1796096202", "0.1.0-3-gabc123", false},
+		{"0.1.0-3-gabc123", "0.1.0-qa.1796096202", false},
 		{"0.1.0-rc.1+build.5", "0.1.0-rc.1", false},
 	}
 
@@ -99,6 +101,33 @@ func TestVerifyHostAcceptsAHostAnUpgradeReplaced(t *testing.T) {
 	} {
 		if err := h.VerifyHost(&peercred.Process{PID: 2, Exe: exe}); err == nil {
 			t.Fatalf("%s must be refused", exe)
+		}
+	}
+}
+
+func TestShouldReplaceHost(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		running, installed string
+		want               bool
+	}{
+		// A qa or rc build makes the host match it, in either direction.
+		{"0.1.1-qa.1796100000", "0.2.0-rc.1796000000", true},
+		{"0.2.0-rc.1796000000", "0.1.1-qa.1796100000", true},
+		{"0.1.1-qa.1796100000", "0.1.1-qa.1796100000", false},
+		{"0.1.1-qa.1796100000", "", true},
+		{"0.1.1-qa.1796100000", "0.3.0", true},
+		// A release replaces only an older host.
+		{"0.2.0", "0.2.0-rc.1796000000", true},
+		{"0.2.0", "0.3.0", false},
+		{"0.2.0", "0.2.0", false},
+		{"dev", "0.1.0", false},
+	}
+
+	for _, c := range cases {
+		if got := shouldReplaceHost(c.running, c.installed); got != c.want {
+			t.Errorf("shouldReplaceHost(%q, %q) = %v, want %v", c.running, c.installed, got, c.want)
 		}
 	}
 }
