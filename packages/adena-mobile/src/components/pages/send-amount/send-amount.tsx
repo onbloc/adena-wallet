@@ -273,10 +273,11 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
           <Text variant='meta' color={props.memo ? 'primary' : 'secondary'} numberOfLines={1} style={styles.memoValue}>{props.memo || 'Optional'}</Text>
           <Icon name='chevronRight' size={16} color={colors.icon.secondary} />
         </Pressable>
+        <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
+        {/* Below the keypad so an alert appearing mid-entry never shifts the keys. */}
         {props.error && <InlineAlert tone='error' title={props.error} />}
         {!props.error && props.notice && <InlineAlert tone='warning' title={props.notice} />}
       </ScrollView>
-      <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
       {props.review && (
         <ReviewSheet
           visible

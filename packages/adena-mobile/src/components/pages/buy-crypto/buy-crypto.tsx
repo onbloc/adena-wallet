@@ -103,8 +103,8 @@ export const BuyCryptoPage = (props: BuyCryptoPageProps): ReactElement => {
           </View>
         )}
         {props.unavailable && <InlineAlert tone='neutral' title={props.unavailable.title} description={props.unavailable.description} />}
+        <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
       </ScrollView>
-      <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
       <BottomSheet visible={props.tokenPickerVisible} title='Select token' onClose={props.onCloseTokenPicker}>
         {props.tokenOptions.map((option) => {
           const handlePress = (): void => props.onSelectToken(option.key);
