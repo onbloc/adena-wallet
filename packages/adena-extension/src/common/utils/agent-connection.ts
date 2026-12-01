@@ -221,10 +221,11 @@ export const hostProblemOf = (error: string | undefined): AgentHostProblem => {
   if (!error) {
     return 'waiting';
   }
-  if (/not found/i.test(error)) {
+  // Chrome's wording, then Firefox's.
+  if (/not found|no such native application/i.test(error)) {
     return 'not_installed';
   }
-  if (/forbidden/i.test(error)) {
+  if (/forbidden|does not have permission/i.test(error)) {
     return 'not_allowed';
   }
   return 'other';

@@ -12,8 +12,18 @@ import { InjectCore } from './core';
 const programmaticallyClosedPopups = new Set<number>();
 
 // A web page's request must not close an agent's approval, which may already
-// be approved and waiting for its block.
-const agentPopups = new Set<number>();
+// be approved and waiting for its block. Agent popups are told apart by their
+// own URL, which is set when the window is created, so a request arriving
+// before Chrome reports the window id still sees it.
+const AGENT_POPUP_MARK = `&protocol=${AGENT_REQUEST_PROTOCOL}&`;
+
+const isAgentPopup = (window: chrome.windows.Window): boolean => {
+  const popupPage = chrome.runtime.getURL('popup.html');
+  return !!window.tabs?.some((tab) => {
+    const url = tab.url || tab.pendingUrl || '';
+    return url.startsWith(popupPage) && url.includes(AGENT_POPUP_MARK);
+  });
+};
 
 // Only Adena's own pages may answer an approval; a content script (or the
 // page behind it) must not be able to resolve one. An agent approval must
@@ -40,6 +50,13 @@ export const createPopup = async (
   sendResponse: (response: any) => void,
   onWindowCreated?: (windowId: number) => void,
 ): Promise<void> => {
+  // A dApp popup opens beside an open agent popup instead of over it, so
+  // neither hides the other.
+  const besideAgent
+    = message.protocol !== AGENT_REQUEST_PROTOCOL
+      && (await chrome.windows.getAll({ populate: true })).some(
+        window => window.type === 'popup' && isAgentPopup(window),
+      );
   const popupOption: chrome.windows.CreateData = {
     url: chrome.runtime.getURL(
       `popup.html#${popupPath}`
@@ -51,7 +68,7 @@ export const createPopup = async (
     type: 'popup',
     height: 590,
     width: 380,
-    left: 800,
+    left: besideAgent ? 400 : 800,
     top: 300,
   };
 
@@ -68,9 +85,6 @@ export const createPopup = async (
       return;
     }
     if (windowResponse.id !== undefined) {
-      if (message.protocol === AGENT_REQUEST_PROTOCOL) {
-        agentPopups.add(windowResponse.id);
-      }
       onWindowCreated?.(windowResponse.id);
     }
 
@@ -93,7 +107,6 @@ export const createPopup = async (
 
     const onRemovedListener = (removeWindowId: number): void => {
       if (windowResponse.id !== removeWindowId) return;
-      agentPopups.delete(removeWindowId);
       const wasProgrammatic = programmaticallyClosedPopups.has(removeWindowId);
       if (wasProgrammatic) {
         programmaticallyClosedPopups.delete(removeWindowId);
@@ -154,9 +167,9 @@ export const existsPopups = async (): Promise<boolean> => {
 };
 
 export const removePopups = async (): Promise<void> => {
-  const windows = await chrome.windows.getAll();
+  const windows = await chrome.windows.getAll({ populate: true });
   windows.forEach((window) => {
-    if (window.type === 'popup' && window.id && !agentPopups.has(window.id)) {
+    if (window.type === 'popup' && window.id && !isAgentPopup(window)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }

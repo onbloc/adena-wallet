@@ -145,16 +145,21 @@ characters). A connection is bound to one process:
 - `connect` refuses a request without the peer's pid and start time
   (`unidentified_agent`); the host reads them from the OS.
 - Connections are approved one at a time. The connection popup shows
-  `<name> (started by <program>, via <executable>)` and asks even when the
-  name is already connected,
+  the agent's name, and below it, wrapped, the program that started it
+  and the agent's own executable, marked as reported by the operating
+  system. It asks even when the name is already connected,
   since each process needs its own approval. It unlocks the wallet if needed.
-- `<program>` is the process that started the agent, past npx, node and
-  shells, as the host reads it from the OS (`peer.client`). adena-mcp is the
+- The starting program is the process that started the agent, past shells,
+  npm, npx and the adena-mcp launcher, as the host reads it from the OS
+  (`peer.client`). A node client such as Gemini CLI shows as node and its
+  script. Control and bidi characters in these paths are replaced before
+  they are shown. adena-mcp is the
   peer for every MCP client, so its own path cannot tell Claude Code from
   another program that runs it.
-- Popups are paused per program (`peer.client`, or the executable and agent
-  name when it is unknown). After the user rejects a connection popup, or
-  leaves it open until the agent gives up or it times out, new connection
+- Popups are paused per starting program and agent name (the agent's
+  executable stands in when the starting program is unknown). After the user
+  rejects a connection popup, or leaves it open until the agent gives up or
+  it times out, new connection
   popups from that program are refused for a minute (`connect_cooldown`).
   A process that already holds a valid token is answered without a popup
   and is never paused. This is a speed limit, not a boundary: a program that
@@ -208,7 +213,9 @@ each message passes Adena's message validators.
   comes, a request is refused with `approval_pending` if another Adena popup
   (a dApp's, say) is open; agent requests never close other popups, and a
   dApp request does not close an agent's popup, which may already be
-  approved and waiting for its block.
+  approved and waiting for its block. Agent popups are recognized by their
+  URL, so this holds from the moment the window is created; a dApp popup
+  opens beside an open agent popup rather than over it.
 - A popup answer is accepted only from Adena's own extension pages, and an
   agent popup's only from that popup's window, so a content script or web
   page cannot answer it.

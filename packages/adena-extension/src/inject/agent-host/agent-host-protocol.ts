@@ -214,6 +214,10 @@ export const parseAgentHostRequest = (raw: unknown): AgentHostRequest => {
   };
 };
 
+// Paths are shown to the user, so control and format characters (bidi
+// overrides, zero-width marks) cannot reorder or hide part of them.
+const displaySafe = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, '\uFFFD');
+
 const parsePeer = (value: unknown): AgentPeer | undefined => {
   if (!isRecord(value)) {
     return undefined;
@@ -230,14 +234,14 @@ const parsePeer = (value: unknown): AgentPeer | undefined => {
     && value.exe.length > 0
     && value.exe.length <= MAX_PEER_EXE_LENGTH
   ) {
-    peer.exe = value.exe;
+    peer.exe = displaySafe(value.exe);
   }
   if (
     typeof value.client === 'string'
     && value.client.length > 0
     && value.client.length <= MAX_PEER_EXE_LENGTH
   ) {
-    peer.client = value.client;
+    peer.client = displaySafe(value.client);
   }
   return peer;
 };

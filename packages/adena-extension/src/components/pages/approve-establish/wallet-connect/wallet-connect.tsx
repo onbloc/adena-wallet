@@ -5,8 +5,22 @@ import React, { useEffect } from 'react';
 
 import { WalletConnectWrapper } from './wallet-connect.styles';
 
+// The programs behind an AI agent's request, as the operating system reports them.
+export interface WalletConnectRequester {
+  client?: string;
+  program?: string;
+}
+
+const MAX_SHOWN_PATH = 120;
+
+// Keeps both ends of a long path: the start says where it lives, the end
+// which program it is.
+const shortenMiddle = (text: string): string =>
+  text.length <= MAX_SHOWN_PATH ? text : `${text.slice(0, 50)}…${text.slice(-(MAX_SHOWN_PATH - 51))}`;
+
 export interface WalletConnectProps {
   loading: boolean;
+  requester?: WalletConnectRequester;
   app: string;
   logo: string;
   domain: string;
@@ -20,6 +34,7 @@ export interface WalletConnectProps {
 
 const WalletConnect: React.FC<WalletConnectProps> = ({
   loading,
+  requester,
   app,
   logo,
   domain,
@@ -52,6 +67,22 @@ const WalletConnect: React.FC<WalletConnectProps> = ({
       <div className='domain-wrapper'>
         <span>{domain}</span>
       </div>
+
+      {requester && (
+        <div className='requester'>
+          <span className='label'>Started by</span>
+          <span className='value' title={requester.client}>
+            {shortenMiddle(requester.client ?? 'Unknown program')}
+          </span>
+          <span className='label'>Agent program</span>
+          <span className='value' title={requester.program}>
+            {shortenMiddle(requester.program ?? 'Unknown program')}
+          </span>
+          <span className='hint'>
+            Reported by the operating system. Connect only if this is the AI client you started.
+          </span>
+        </div>
+      )}
 
       <div className='info-table'>
         <div className='info-table-header'>

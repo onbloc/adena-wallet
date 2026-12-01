@@ -17,6 +17,7 @@ import { NetworkMetainfo, RoutePath } from '@types';
 import { Account } from 'adena-module';
 
 import {
+  AGENT_CANCELLED,
   AgentApprovalQueue,
   AgentConnectThrottle,
   AgentRequestRegistry,
@@ -266,12 +267,13 @@ const showPopup = async (
       complete();
     };
 
-    // Cancelled while its popup was on screen: the user ignored it.
+    // The agent gave up while its popup was on screen: the user ignored it.
+    // A host disconnect closes popups too, but decides nothing.
     const onAbort = (): void =>
       finish(() => {
-        const shown = windowId !== undefined;
+        const abandoned = windowId !== undefined && signal.reason === AGENT_CANCELLED;
         closeWindow();
-        reject(shown ? new PopupAbandonedError() : cancelledError());
+        reject(abandoned ? new PopupAbandonedError() : cancelledError());
       });
 
     const timer = setTimeout(
@@ -458,18 +460,19 @@ const handleGetStatus = async (
   };
 };
 
-// Shown in the connection popup. The name is the agent's own; the programs
-// come from the host. adena-mcp is the peer for every MCP client, so the
-// program that started it is what tells one client from another.
-const describeAgent = (agentName: string, peer: AgentPeer | undefined): string => {
-  const exe = peer?.exe ?? 'unidentified program';
-  return peer?.client ? `${agentName} (started by ${peer.client}, via ${exe})` : `${agentName} (${exe})`;
-};
+// Shown in the connection popup beside the agent's own name. Both come from
+// the host's OS lookup; adena-mcp is the program for every MCP client, so the
+// one that started it is what tells clients apart.
+const requesterOf = (peer: AgentPeer | undefined): Record<string, string> => ({
+  ...(peer?.client ? { client: peer.client } : {}),
+  ...(peer?.exe ? { program: peer.exe } : {}),
+});
 
 // The key connection popups are paused by: the program that started the
-// agent, or the agent's own program and name when that is unknown.
+// agent and the agent's name, so two clients in one terminal or editor are
+// paused apart.
 const connectProgramOf = (agentName: string, peer: AgentPeer | undefined): string =>
-  peer?.client ?? `${peer?.exe ?? 'unidentified program'} ${agentName}`;
+  `${peer?.client ?? peer?.exe ?? 'unidentified program'} ${agentName}`;
 
 // Connections are handled one at a time from check to token, so two processes
 // connecting under one name cannot ride on each other's approval.
@@ -527,7 +530,7 @@ const handleConnect = async (
         type: 'ADD_ESTABLISH',
         rejectType,
         // reapprove keeps the popup from answering ALREADY_CONNECTED on its own.
-        data: { name: describeAgent(agentName, request.peer), reapprove: true },
+        data: { name: agentName, requester: requesterOf(request.peer), reapprove: true },
       });
       // Only an explicit approval issues a token; ALREADY_CONNECTED is not one.
       if (answer?.status !== 'success') {

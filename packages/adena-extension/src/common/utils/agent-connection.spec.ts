@@ -165,6 +165,7 @@ describe('hostProblemOf', () => {
       'not_allowed',
     );
     expect(hostProblemOf('Native host has exited.')).toBe('other');
+    expect(hostProblemOf('No such native application xyz.onbloc.adena_agent')).toBe('not_installed');
   });
 });
 

@@ -37,6 +37,11 @@ export class AgentApprovalQueue {
   }
 }
 
+// Why a request was aborted: only an agent's own cancel can mean the user
+// ignored its popup.
+export const AGENT_CANCELLED = 'agent_cancelled';
+export const HOST_DISCONNECTED = 'host_disconnected';
+
 // A cancel that arrives while the approval popup is open: the agent gave up
 // waiting, so the user ignored the popup.
 export class PopupAbandonedError extends AgentHostRequestError {
@@ -110,12 +115,14 @@ export class AgentRequestRegistry {
     }
   }
 
+  // The agent gave up on this request.
   public cancel(requestId: string): void {
-    this.controllers.get(requestId)?.abort();
+    this.controllers.get(requestId)?.abort(AGENT_CANCELLED);
   }
 
+  // The host went away or agents were turned off; no agent decided anything.
   public cancelAll(): void {
-    this.controllers.forEach(controller => controller.abort());
+    this.controllers.forEach(controller => controller.abort(HOST_DISCONNECTED));
     this.controllers.clear();
   }
 }

@@ -1,6 +1,6 @@
 import { GlobalPopupStyle } from '@styles/global-style';
 import theme from '@styles/theme';
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { Provider as JotaiProvider } from 'jotai';
 import React from 'react';
 import { ThemeProvider } from 'styled-components';
@@ -38,5 +38,34 @@ describe('WalletConnect Component', () => {
         </ThemeProvider>
       </JotaiProvider>,
     );
+  });
+});
+
+describe('WalletConnect requester', () => {
+  it('shows the programs behind an agent request, shortening long paths in the middle', () => {
+    const long = `/Applications/${'x'.repeat(200)}/claude`;
+    render(
+      <JotaiProvider>
+        <ThemeProvider theme={theme}>
+          <WalletConnect
+            domain='claude-code.agent'
+            loading={false}
+            logo=''
+            app='claude-code'
+            requester={{ client: long, program: '/home/u/.adena-agent/adena-mcp' }}
+            processing={false}
+            done={false}
+            onClickConnect={vi.fn()}
+            onClickCancel={vi.fn()}
+            onResponse={vi.fn()}
+            onTimeout={vi.fn()}
+          />
+        </ThemeProvider>
+      </JotaiProvider>,
+    );
+
+    expect(screen.getByText('Started by')).toBeTruthy();
+    expect(screen.getByText(/…x+\/claude$/)).toBeTruthy();
+    expect(screen.getByText('/home/u/.adena-agent/adena-mcp')).toBeTruthy();
   });
 });

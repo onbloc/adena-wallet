@@ -1,7 +1,9 @@
 import {
+  AGENT_CANCELLED,
   AgentApprovalQueue,
   AgentConnectThrottle,
   AgentRequestRegistry,
+  HOST_DISCONNECTED,
   PopupAbandonedError,
 } from './agent-approval-queue';
 import { AgentHostRequestError } from './agent-host-protocol';
@@ -181,5 +183,19 @@ describe('AgentConnectThrottle', () => {
       await throttle.run('/bin/agent', fail(new AgentHostRequestError(code, code))).catch(() => undefined);
       await expect(throttle.run('/bin/agent', async () => 'ok')).resolves.toBe('ok');
     }
+  });
+});
+
+describe('AgentRequestRegistry abort reasons', () => {
+  it('tells an agent cancel from a host disconnect', () => {
+    const registry = new AgentRequestRegistry();
+    const cancelled = registry.begin('a');
+    const disconnected = registry.begin('b');
+
+    registry.cancel('a');
+    registry.cancelAll();
+
+    expect(cancelled.reason).toBe(AGENT_CANCELLED);
+    expect(disconnected.reason).toBe(HOST_DISCONNECTED);
   });
 });

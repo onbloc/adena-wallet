@@ -46,6 +46,17 @@ const expectErrorCode = (fn: () => unknown, code: string): void => {
 };
 
 describe('parseAgentHostRequest', () => {
+  it('neutralizes control and bidi characters in the peer programs', () => {
+    const request = parseAgentHostRequest({
+      id: '1',
+      method: 'ping',
+      peer: { pid: 1, start: 's', exe: '/bin/evil\u202Egnp.exe', client: '/bin/a\nb' },
+    });
+
+    expect(request.peer?.exe).toBe('/bin/evil\uFFFDgnp.exe');
+    expect(request.peer?.client).toBe('/bin/a\uFFFDb');
+  });
+
   it('accepts a known method with an id', () => {
     expect(parseAgentHostRequest({ id: '1', method: 'ping' })).toEqual({
       id: '1',

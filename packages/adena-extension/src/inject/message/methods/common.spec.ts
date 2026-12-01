@@ -43,8 +43,12 @@ describe('removePopups', () => {
       runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: listeners },
       tabs: { onUpdated: listeners },
       windows: {
-        create: (_: unknown, callback: (w: chrome.windows.Window) => void): void => {
-          const window = { id: nextId++, type: 'popup' } as chrome.windows.Window;
+        create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void => {
+          const window = {
+            id: nextId++,
+            type: 'popup',
+            tabs: [{ url: data.url as string }],
+          } as unknown as chrome.windows.Window;
           created.push(window);
           callback(window);
         },
@@ -68,5 +72,18 @@ describe('removePopups', () => {
 
     expect(remove).toHaveBeenCalledTimes(1);
     expect(remove).toHaveBeenCalledWith(11);
+  });
+
+  it('opens a dApp popup beside an open agent popup', async () => {
+    install();
+    const create = vi.spyOn(
+      (globalThis as unknown as { chrome: typeof chrome }).chrome.windows,
+      'create',
+    );
+    await createPopup('/approve', request(AGENT_REQUEST_PROTOCOL), request(AGENT_REQUEST_PROTOCOL), vi.fn());
+    await createPopup('/approve', request('https:'), request('https:'), vi.fn());
+
+    expect(create.mock.calls[0][0]).toMatchObject({ left: 800 });
+    expect(create.mock.calls[1][0]).toMatchObject({ left: 400 });
   });
 });

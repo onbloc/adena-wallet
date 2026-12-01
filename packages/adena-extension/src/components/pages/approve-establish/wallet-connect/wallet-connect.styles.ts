@@ -42,6 +42,33 @@ export const WalletConnectWrapper = styled.div`
     ${fonts.body2Reg};
   }
 
+  .requester {
+    ${mixins.flex({ align: 'flex-start' })};
+    width: 100%;
+    row-gap: 2px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    border-radius: 18px;
+    background-color: ${getTheme('neutral', '_9')};
+
+    .label {
+      color: ${getTheme('neutral', 'a')};
+      ${fonts.captionReg};
+    }
+
+    .value {
+      width: 100%;
+      word-break: break-all;
+      ${fonts.body2Reg};
+    }
+
+    .hint {
+      margin-top: 4px;
+      color: ${getTheme('neutral', 'a')};
+      ${fonts.captionReg};
+    }
+  }
+
   .info-table {
     width: 100%;
     height: auto;
