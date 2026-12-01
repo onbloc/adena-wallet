@@ -85,6 +85,27 @@ func DetectUnpacked(browsers []Browser) []Unpacked {
 	return found
 }
 
+// PreferencesStamp summarizes the size and modification time of every
+// Chromium preference file of browsers, so a caller can skip re-reading them
+// when nothing changed.
+func PreferencesStamp(browsers []Browser) string {
+	var b strings.Builder
+
+	for _, browser := range browsers {
+		if browser.Firefox {
+			continue
+		}
+
+		for _, file := range profilePreferences(browser.Root) {
+			if info, err := os.Stat(file); err == nil {
+				fmt.Fprintf(&b, "%s|%d|%d\n", file, info.Size(), info.ModTime().UnixNano())
+			}
+		}
+	}
+
+	return b.String()
+}
+
 // profilePreferences returns the preference files that can hold extension
 // settings, across every profile directory under root.
 func profilePreferences(root string) []string {

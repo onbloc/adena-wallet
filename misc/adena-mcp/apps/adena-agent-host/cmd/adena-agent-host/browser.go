@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -91,7 +92,10 @@ func refuseStoreImpostor(caller string) error {
 		where = append(where, l.Describe())
 	}
 
-	return fmt.Errorf("the store build's id %s is also used by an extension loaded from a directory (%s); "+
-		"the store build is never loaded that way, so it may be another extension posing as Adena. "+
-		"Remove it in chrome://extensions", caller, strings.Join(where, "; "))
+	return fmt.Errorf("%w: the store build's id %s is also used by an extension loaded from a directory "+
+		"(%s); the store build is never loaded that way, so it may be another extension posing as Adena. "+
+		"Remove it in chrome://extensions", errStoreImpostor, caller, strings.Join(where, "; "))
 }
+
+// errStoreImpostor marks a refusal because of a build posing as the store one.
+var errStoreImpostor = errors.New("refusing the store build's id")

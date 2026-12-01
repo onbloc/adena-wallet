@@ -1,6 +1,7 @@
 package peercred
 
 import (
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -48,27 +49,67 @@ func Launcher(pid int) string {
 	return ""
 }
 
+// Node options that take the next argument as their value, and those whose
+// value is inline code rather than a script.
+var (
+	nodeValueFlags = map[string]bool{
+		"-r": true, "--require": true, "--import": true, "--loader": true, "--experimental-loader": true,
+		"-C": true, "--conditions": true, "--env-file": true, "--title": true,
+	}
+	nodeCodeFlags = map[string]bool{"-e": true, "--eval": true, "-p": true, "--print": true}
+)
+
 // nodeScript returns the script a node process runs and whether it is a
 // package runner (npm, npx) or the adena-mcp launcher. Without the command
-// line, node is taken for a runner.
+// line (Windows), node is taken for a runner. With a command line but no
+// script, such as inline code or a title that replaced argv, node itself is
+// reported rather than skipped.
 func nodeScript(pid int) (string, bool) {
 	args, err := Args(pid)
 	if err != nil {
 		return "", true
 	}
 
-	for _, arg := range args[min(1, len(args)):] {
-		if strings.HasPrefix(arg, "-") {
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+
+		switch {
+		case nodeCodeFlags[arg]:
+			return "", false
+		case nodeValueFlags[arg]:
+			i++
+
+			continue
+		case strings.HasPrefix(arg, "-"):
 			continue
 		}
 
-		lower := strings.ToLower(filepath.ToSlash(arg))
-		base := filepath.Base(lower)
-		runner := strings.Contains(base, "npm") || strings.Contains(base, "npx") ||
-			strings.Contains(lower, "@adena-wallet/mcp") || base == "adena-mcp.js"
-
-		return arg, runner
+		return arg, isRunnerScript(arg)
 	}
 
-	return "", true
+	return "", false
+}
+
+// isRunnerScript recognizes npm, npx and the adena-mcp launcher, also through
+// a symlink such as node_modules/.bin/adena-mcp, which npx runs.
+func isRunnerScript(script string) bool {
+	paths := []string{script}
+
+	if filepath.IsAbs(script) {
+		if resolved, err := filepath.EvalSymlinks(script); err == nil {
+			paths = append(paths, resolved)
+		}
+	}
+
+	for _, p := range paths {
+		lower := strings.ToLower(filepath.ToSlash(p))
+		base := strings.TrimSuffix(path.Base(lower), path.Ext(lower))
+
+		if strings.Contains(base, "npm") || strings.Contains(base, "npx") || base == "adena-mcp" ||
+			strings.Contains(lower, "@adena-wallet/mcp") {
+			return true
+		}
+	}
+
+	return false
 }

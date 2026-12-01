@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
@@ -275,11 +276,40 @@ func (s *extensionSetup) source(id string) string {
 
 	for _, e := range append(append([]hostinstall.Extension(nil), s.list.Chrome...), s.list.Firefox...) {
 		if e.ID == id {
-			return e.Source
+			// Older lists and hand edits may hold raw text from a directory name.
+			return printable(e.Source)
 		}
 	}
 
 	return ""
+}
+
+// checkIDs requires each id to belong to the family of the flag it came with.
+func checkIDs(ids []string, family string) error {
+	for _, id := range ids {
+		got, err := hostinstall.FamilyOf(id)
+		if err != nil {
+			return err
+		}
+
+		if got != family {
+			return fmt.Errorf("%q is a %s id, not a %s one; pass it with -%s-extension-id", id, got, family, got)
+		}
+	}
+
+	return nil
+}
+
+// printable drops control characters, so stored text cannot rewrite the
+// terminal.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+
+		return r
+	}, text)
 }
 
 func runInstall(args []string) error {
@@ -299,10 +329,16 @@ func runInstall(args []string) error {
 	}
 
 	// Checked before anything is copied or written.
-	for _, id := range append(chromeIDs, firefoxIDs...) {
-		if _, idErr := hostinstall.FamilyOf(id); idErr != nil {
-			return idErr
-		}
+	if checkErr := checkIDs(chromeIDs, hostinstall.FamilyChrome); checkErr != nil {
+		return checkErr
+	}
+
+	if checkErr := checkIDs(firefoxIDs, hostinstall.FamilyFirefox); checkErr != nil {
+		return checkErr
+	}
+
+	if _, pathErr := hostinstall.AllowedChromeIDs(runtime.GOOS, "", nil, extensionPaths, false); pathErr != nil {
+		return pathErr
 	}
 
 	hostPath, err := installedExecutable()

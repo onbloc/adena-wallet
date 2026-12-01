@@ -86,7 +86,7 @@ func Args(pid int) ([]string, error) {
 	}
 
 	rest = bytes.TrimLeft(rest[end:], "\x00")
-	args := make([]string, 0, argc)
+	args := make([]string, 0, min(argc, bytes.Count(rest, []byte{0})+1))
 
 	for len(args) < argc && len(rest) > 0 {
 		arg, tail, _ := bytes.Cut(rest, []byte{0})

@@ -212,11 +212,26 @@ func serve(args []string) error {
 	}
 
 	// A signal ends the host normally; an impostor found later is an error.
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
+	// (NotifyContext cancels with its own cause, not context.Canceled.)
+	if cause := context.Cause(ctx); errors.Is(cause, errStoreImpostor) {
 		return cause
 	}
 
 	return nil
+}
+
+func preferencesStamp() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+
+	browsers, err := hostinstall.Browsers(runtime.GOOS, home)
+	if err != nil {
+		return ""
+	}
+
+	return hostinstall.PreferencesStamp(browsers)
 }
 
 // impostorRecheck spaces the repeated impostor checks: Chromium writes its
@@ -225,14 +240,29 @@ func serve(args []string) error {
 const impostorRecheck = 15 * time.Second
 
 func watchStoreImpostor(ctx context.Context, cancel context.CancelCauseFunc, caller string, log *slog.Logger) {
+	if caller != hostinstall.AdenaChromeExtensionID {
+		return
+	}
+
 	ticker := time.NewTicker(impostorRecheck)
 	defer ticker.Stop()
+
+	var stamp string
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			// Preferences can be several MB per profile; parse them only after
+			// one of them changed.
+			current := preferencesStamp()
+			if current == stamp {
+				continue
+			}
+
+			stamp = current
+
 			if err := refuseStoreImpostor(caller); err != nil {
 				log.Error("stopping", "error", err)
 				cancel(err)

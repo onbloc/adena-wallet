@@ -150,7 +150,8 @@ characters). A connection is bound to one process:
   system. It asks even when the name is already connected,
   since each process needs its own approval. It unlocks the wallet if needed.
 - The starting program is the process that started the agent, past shells,
-  npm, npx and the adena-mcp launcher, as the host reads it from the OS
+  npm, npx and the adena-mcp launcher (also through npx's
+  `node_modules/.bin` link), as the host reads it from the OS
   (`peer.client`). A node client such as Gemini CLI shows as node and its
   script. Control and bidi characters in these paths are replaced before
   they are shown. adena-mcp is the
@@ -160,7 +161,9 @@ characters). A connection is bound to one process:
   executable stands in when the starting program is unknown). After the user
   rejects a connection popup, or leaves it open until the agent gives up or
   it times out, new connection
-  popups from that program are refused for a minute (`connect_cooldown`).
+  popups from that agent are refused for a minute (`connect_cooldown`).
+  After 3 declines within 10 minutes the whole starting program is paused
+  for a minute, whatever name its agents use.
   A process that already holds a valid token is answered without a popup
   and is never paused. This is a speed limit, not a boundary: a program that
   changes its path gets a new key.

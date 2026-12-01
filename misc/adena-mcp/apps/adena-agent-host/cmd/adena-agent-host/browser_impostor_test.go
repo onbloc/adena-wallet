@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,11 +46,35 @@ func TestRefuseStoreImpostor(t *testing.T) {
 	}
 
 	err = refuseStoreImpostor(hostinstall.AdenaChromeExtensionID)
-	if err == nil || !strings.Contains(err.Error(), fake) {
+	if !errors.Is(err, errStoreImpostor) || !strings.Contains(err.Error(), fake) {
 		t.Fatalf("got %v, want a refusal naming %s", err, fake)
 	}
 
 	if err := refuseStoreImpostor("abcdefghijklmnopabcdefghijklmnop"); err != nil {
 		t.Fatalf("other ids are not checked here: %v", err)
+	}
+}
+
+func TestCheckIDsRequiresTheFlagsFamily(t *testing.T) {
+	t.Parallel()
+
+	if err := checkIDs([]string{"abcdefghijklmnopabcdefghijklmnop"}, hostinstall.FamilyChrome); err != nil {
+		t.Fatal(err)
+	}
+
+	if checkIDs([]string{"abcdefghijklmnopabcdefghijklmnop"}, hostinstall.FamilyFirefox) == nil {
+		t.Fatal("a Chromium id passed as a Firefox id must be refused")
+	}
+
+	if checkIDs([]string{"--dry-run"}, hostinstall.FamilyFirefox) == nil {
+		t.Fatal("an option must not pass as an id")
+	}
+}
+
+func TestPrintableDropsControlCharacters(t *testing.T) {
+	t.Parallel()
+
+	if got := printable("Chrome/Default: /a\n\x1b[2Jb\u202e"); got != "Chrome/Default: /a[2Jb" {
+		t.Fatalf("got %q", got)
 	}
 }
