@@ -244,9 +244,11 @@ func TestSimulationCarriesNoBroadcastableSignature(t *testing.T) {
 		t.Fatal("gno.land verifies signatures when simulating /vm.m_run")
 	}
 
-	_, simErr := NewClient().simulateTx(context.Background(), nil, &s, runTx, Simulate)
-	if !errors.Is(simErr, ErrSimulationNeedsSignature) {
-		t.Fatalf("got %v, want ErrSimulationNeedsSignature", simErr)
+	for _, mode := range []Mode{Simulate, SignOnly} {
+		_, simErr := NewClient().simulateTx(context.Background(), nil, &s, runTx, mode)
+		if !errors.Is(simErr, ErrSimulationNeedsSignature) {
+			t.Fatalf("mode %d: got %v, want ErrSimulationNeedsSignature", mode, simErr)
+		}
 	}
 
 	if signer.signs != 0 {

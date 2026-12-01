@@ -81,19 +81,20 @@ type Deps struct {
 	Host   Host
 	// Updates is optional; get_status reports its notice.
 	Updates Updates
-	Keys    *sessionkey.Keyring
+	Now     func() time.Time
 	Store   *session.Store
+	Keys    *sessionkey.Keyring
+	// sessionLocks serializes local changes to one session.
+	sessionLocks addressLocks
 	// Version is this server's version; it picks the npm channel in commands.
 	Version string
 	// verified holds the network each key was confirmed on, in memory only.
-	verified     verifiedKeys
-	sessionLocks addressLocks
-	// connected is the account the connection token was issued for.
-	connected connectedAccount
-	Now       func() time.Time
+	verified verifiedKeys
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config
+	// connected pairs the connection token with the account it was issued for.
+	connected connection
 	// VerifyRetryDelay spaces the on-chain lookups of a new session; zero
 	// means one second.
 	VerifyRetryDelay time.Duration
@@ -297,21 +298,35 @@ func stringProp(description string) map[string]any {
 	return map[string]any{"type": "string", "description": description}
 }
 
-type connectedAccount struct {
+// connection keeps the bridge's token and its account in step: they change
+// together, and a status check runs with both fixed.
+type connection struct {
 	address string
-	mu      sync.Mutex
+	mu      sync.RWMutex
 }
 
-func (c *connectedAccount) set(address string) {
+func (c *connection) bind(b Bridge, token, address string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
+	// An empty token clears the old one, so it never pairs with this address.
+	b.SetConnectionToken(token)
 
 	c.address = address
 }
 
-func (c *connectedAccount) get() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// whileBound runs fn with the account of the token every bridge call made
+// during fn carries.
+func (c *connection) whileBound(fn func(address string) error) error {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	return fn(c.address)
+}
+
+func (c *connection) get() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 
 	return c.address
 }

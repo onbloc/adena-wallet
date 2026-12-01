@@ -80,7 +80,7 @@ chain, then destroys the key. Works for sessions whose key was lost. Returns
 | `memo` | Transaction memo |
 | `signer` | `session` (default) or `wallet` |
 | `session_address` | Session to sign with; default the newest usable one covering every message |
-| `gas_wanted` | Gas limit; default measured by simulation (session) or set in Adena (wallet) |
+| `gas_wanted` | Gas limit; default measured by simulation (session) or set in Adena (wallet). Required for `sign_transaction` with `/vm.m_run` on a session |
 | `gas_fee` | Fee such as `10000ugnot`; default priced from `auth/gasprice` |
 | `simulate` | `send_transaction` only: simulate with the session, broadcast nothing |
 
@@ -92,9 +92,10 @@ chain, then destroys the key. Works for sessions whose key was lost. Returns
 With a session, Adena is asked right before each signature, and nothing is
 signed unless it reports this process as still connected to the session's
 master account (`not_connected`, `adena_unreachable` otherwise). Simulations
-are sent unsigned; `simulate: true` is refused for `/vm.m_run`
-(`simulation_unavailable`), which the chain only simulates with a real
-signature.
+are sent unsigned. The chain only simulates `/vm.m_run` with a real
+signature, so it is simulated only when `send_transaction` broadcasts it:
+`simulate: true`, and `sign_transaction` without `gas_wanted`, are refused for
+it (`simulation_unavailable`) before anything is signed or sent.
 `/vm.m_addpkg` needs `signer: "wallet"`. `signer: "wallet"` needs **Allow
 master account requests** in Adena.
 
@@ -144,7 +145,7 @@ sources, must stay under 1 MiB.
 | `session_expired` | The session is revoked or expired |
 | `session_scope` | The chain refused the session for this transaction |
 | `session_spend_limit` | The transaction would exceed the session's spend limit |
-| `simulation_unavailable` | `simulate: true` with `/vm.m_run`, which needs a real (broadcastable) signature; nothing was signed |
+| `simulation_unavailable` | `/vm.m_run` with `simulate: true`, or with `sign_transaction` and no `gas_wanted`: simulating it needs a real (broadcastable) signature. Nothing was signed or sent |
 | `wallet_signature_required` | The message (`/vm.m_addpkg`) cannot be signed by a session |
 | `revoke_unconfirmed` | The revoke was not reported committed on the session's chain; the key is kept |
 | `transaction_failed` | The chain or Adena reported a failed transaction |

@@ -67,7 +67,8 @@ func txSchema(extra map[string]any) map[string]any {
 			"session that covers every message."),
 		"gas_wanted": map[string]any{
 			"type": "integer", "minimum": 1,
-			"description": "Gas limit. Default: measured by simulation (session) or set in Adena (wallet).",
+			"description": "Gas limit. Default: measured by simulation (session) or set in Adena (wallet). " +
+				"Required for sign_transaction with /vm.m_run on a session, which is not simulated.",
 		},
 		"gas_fee": stringProp(`Fee in ugnot, e.g. "10000ugnot". Default: priced from the chain gas price.`),
 	}
@@ -512,8 +513,9 @@ func txError(err error) error {
 
 	if errors.Is(err, chain.ErrSimulationNeedsSignature) {
 		return &server.ToolError{
-			Code:    "simulation_unavailable",
-			Message: err.Error() + "; nothing was signed. Call again without simulate to broadcast it",
+			Code: "simulation_unavailable",
+			Message: err.Error() + "; nothing was signed or sent. send_transaction: call again without " +
+				"simulate. sign_transaction: pass gas_wanted, so no simulation is needed",
 		}
 	}
 

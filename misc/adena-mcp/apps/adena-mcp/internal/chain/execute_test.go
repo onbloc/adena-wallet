@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gnolang/gno/gno.land/pkg/sdk/vm"
 	"github.com/gnolang/gno/tm2/pkg/amino"
 	abci "github.com/gnolang/gno/tm2/pkg/bft/abci/types"
 	ctypes "github.com/gnolang/gno/tm2/pkg/bft/rpc/core/types"
@@ -104,6 +105,22 @@ func (n *fakeNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func executeAgainst(t *testing.T, node *fakeNode, mode Mode) (TxResult, *countingSigner, error) {
 	t.Helper()
 
+	send := func(m crypto.Address) std.Msg {
+		return bank.MsgSend{FromAddress: m, ToAddress: crypto.Address{2}, Amount: std.NewCoins(std.NewCoin("ugnot", 1000))}
+	}
+
+	return executeMsg(t, node, mode, 0, send)
+}
+
+func executeMsg(
+	t *testing.T,
+	node *fakeNode,
+	mode Mode,
+	gasWanted int64,
+	msg func(crypto.Address) std.Msg,
+) (TxResult, *countingSigner, error) {
+	t.Helper()
+
 	server := httptest.NewServer(node)
 	t.Cleanup(server.Close)
 
@@ -118,10 +135,9 @@ func executeAgainst(t *testing.T, node *fakeNode, mode Mode) (TxResult, *countin
 	result, err := NewClient().Execute(context.Background(), TxRequest{
 		Signer: signer,
 		Msgs: func(m crypto.Address) ([]std.Msg, error) {
-			amount := std.NewCoins(std.NewCoin("ugnot", 1000))
-
-			return []std.Msg{bank.MsgSend{FromAddress: m, ToAddress: crypto.Address{2}, Amount: amount}}, nil
+			return []std.Msg{msg(m)}, nil
 		},
+		GasWanted:  gasWanted,
 		RPCURL:     server.URL,
 		ChainID:    "dev",
 		Master:     master.String(),
@@ -172,5 +188,27 @@ func TestFinalFeeFailureStopsSimulationAndBroadcast(t *testing.T) {
 		if signer.signs != 0 {
 			t.Fatalf("mode %d: signed %d time(s) for a transaction that cannot succeed", mode, signer.signs)
 		}
+	}
+}
+
+func TestSignOnlyNeverSendsASignedRunToTheRPC(t *testing.T) {
+	t.Parallel()
+
+	run := func(m crypto.Address) std.Msg {
+		files := []*std.MemFile{{Name: "run.gno", Body: "package main\n\nfunc main() {}\n"}}
+
+		return vm.MsgRun{Caller: m, Package: &std.MemPackage{Name: "main", Files: files}}
+	}
+
+	node := &fakeNode{}
+
+	_, signer, err := executeMsg(t, node, SignOnly, 0, run)
+	if !errors.Is(err, ErrSimulationNeedsSignature) || signer.signs != 0 || len(node.simulated) != 0 {
+		t.Fatalf("without gas_wanted: err %v, %d signature(s), %d simulation(s)", err, signer.signs, len(node.simulated))
+	}
+
+	result, signer, err := executeMsg(t, node, SignOnly, 200_000, run)
+	if err != nil || len(result.SignedTx) == 0 || len(node.simulated) != 0 || signer.signs != 1 {
+		t.Fatalf("with gas_wanted: err %v, %d simulation(s), %d signature(s)", err, len(node.simulated), signer.signs)
 	}
 }

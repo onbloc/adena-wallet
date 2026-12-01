@@ -368,8 +368,8 @@ The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
 run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
 `adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
 `@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
-hardened runtime), publishes them to npm and tags the commit. Without any
-release tag, versions start at `0.0.1`.
+hardened runtime), tags the commit (reserving the version for it) and
+publishes them to npm. Without any release tag, versions start at `0.0.1`.
 
 | Channel | Version | npm dist-tag | Branch | Inputs |
 |---|---|---|---|---|
@@ -383,9 +383,10 @@ match the extension's `v*.*.*` release tags.
 | Tag | Made by | Meaning |
 |---|---|---|
 | `adena-wallet/mcp-qa/<label>` | you, with `git push` | Asks for a qa build of the tagged commit. `<label>` is any name (e.g. `next`). Deleted after a successful run |
-| `adena-wallet/mcp-vX.Y.Z-qa.<unix seconds>` | the workflow | A published qa build |
-| `adena-wallet/mcp-vX.Y.Z-rc.<unix seconds>` | the workflow | A published rc |
-| `adena-wallet/mcp-vX.Y.Z` | the workflow | A published release |
+| `adena-wallet/mcp-vX.Y.Z-qa.<unix seconds>` | the workflow | A qa build, reserved for its commit before upload |
+| `adena-wallet/mcp-vX.Y.Z-rc.<unix seconds>` | the workflow | An rc, reserved likewise; a release accepts it only once it is on npm |
+| `adena-wallet/mcp-vX.Y.Z` | the workflow | A release, reserved likewise |
+| `adena-wallet/mcp-pin/vX.Y.Z-rc.<unix seconds>` | the workflow | The rc's plugin pin commit, kept off `main` |
 
 A qa build can come from any branch with a request tag, which also works
 before the workflow reaches `main` (`workflow_dispatch` needs the file on the
@@ -425,12 +426,19 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   `RELEASE_APP_PRIVATE_KEY` secret of the `npm-release` environment. The app
   needs contents (read and write). qa tags, the promotion lock and the qa
   request tag deletion use the workflow token.
-- A failed run can be re-run, failed jobs or all: the version comes from the
-  run's creation time, an rc reuses the pin commit an earlier attempt tagged,
-  a release finds `main` already pinned,
-  and versions already on npm, an existing tag on the same commit and an
-  existing GitHub release are skipped. A release whose tag already exists is
-  accepted only from the same rc commit.
+- A run pushes its version's tag before uploading any package. The push fails
+  if the tag names another commit, so one version is never published from two
+  sources.
+- A failed run can be re-run, failed jobs or all: a qa or rc re-run finds the
+  version its first attempt tagged (by the run's creation time) and finishes
+  it while it is still above the latest release, or plans a new one above
+  it; an rc reuses the pin commit an
+  earlier attempt tagged; a release finds `main` already pinned; and versions
+  already on npm, an existing tag on the same commit and an existing GitHub
+  release are skipped. A release whose tag already exists is accepted only
+  from the same rc commit.
+- While `main` pins a version that is not released yet (the initial pin), an
+  rc plans at least that version, since `main`'s pin only moves forward.
 - Runs are not queued against each other, so none is ever cancelled. Each
   publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
   points the channel's dist-tag at the newest published build of that channel,

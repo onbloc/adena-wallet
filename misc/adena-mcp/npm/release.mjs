@@ -8,6 +8,7 @@
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
 //   node npm/release.mjs pin-commit --files a,b   exits 1 unless the repo paths are pin files only
+//   node npm/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
 //
 // Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
 // seconds> and X.Y.Z-rc.<unix seconds>; a release is the core of an rc.
@@ -32,6 +33,22 @@ export const PLUGIN_MANIFESTS = [
   'plugin/gemini-extension.json',
 ];
 const MARKETPLACE = path.join(repoRoot, '.claude-plugin', 'marketplace.json');
+
+// The version the plugin files pin, or undefined when they cannot be read.
+export function pinnedVersion(files = pluginFiles()) {
+  try {
+    return JSON.parse(read(files.manifests[0])).version;
+  } catch {
+    return undefined;
+  }
+}
+
+// main's pin only moves forward: a late or retried release, or a stale
+// registry read, must not replace a newer pin.
+export function movesPinForward(target, current) {
+  const parsed = parseVersion(current);
+  return !parsed || parsed.pre !== '' || compareVersions(target, current) > 0;
+}
 
 // Repository paths a pin commit may change.
 export const PIN_PATHS = [
@@ -114,19 +131,49 @@ function requireCore(version, name) {
   return version;
 }
 
+function isRunVersion(version, channel, timestamp) {
+  const parsed = parseVersion(version);
+  return Boolean(parsed) && parsed.pre === `${channel}.${timestamp}`;
+}
+
 // Decides the version, tag and npm dist-tags for a run. A qa build is told
 // apart by its timestamp alone; its X.Y.Z is always the patch after the latest
 // release, which keeps qa and rc above it so npx and the host upgrade treat
 // them as newer.
-export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = unixTimestamp() }) {
+//
+// pinned is the version the plugin files on the run's commit pin. main moves
+// its pin only forward, so while it pins a version not released yet, an rc
+// must be at least that version, or its release would leave main's pin on an
+// unpublished version.
+export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = unixTimestamp(), pinned }) {
   const released = latestRelease(tags);
 
   if (channel === 'qa' || channel === 'rc') {
     if (!/^\d+$/.test(timestamp)) throw new Error(`timestamp must be digits, got ${JSON.stringify(timestamp)}`);
-    const core =
+    // A run tags its version before uploading anything, so a re-run of the
+    // same run finds it and finishes that version, as long as it is still
+    // above the latest release; otherwise it plans a new one above it.
+    const reserved = highest(
+      tags
+        .filter((t) => t.startsWith(TAG_PREFIX))
+        .map((t) => t.slice(TAG_PREFIX.length))
+        .filter((v) => isRunVersion(v, channel, timestamp) && (!released || compareVersions(v, released) > 0)),
+    );
+    if (reserved) {
+      const core = parseVersion(reserved).core.join('.');
+      return { version: reserved, core, tag: `${TAG_PREFIX}${reserved}`, npmTag: channel, fromTag: '', retry: true };
+    }
+    let core =
       channel === 'rc' && version ? requireCore(version, 'version') : bumpVersion(released ?? '0.0.0', channel === 'qa' ? 'patch' : bump);
     if (released && compareVersions(core, released) <= 0) {
       throw new Error(`${core} must be above the latest release ${released}`);
+    }
+    const awaited = parseVersion(pinned) && !parseVersion(pinned).pre && (!released || compareVersions(pinned, released) > 0);
+    if (channel === 'rc' && awaited && compareVersions(core, pinned) < 0) {
+      if (version) {
+        throw new Error(`the plugin files pin ${pinned}, which is not released yet; an rc must be ${pinned} or above`);
+      }
+      core = pinned;
     }
     const full = `${core}-${channel}.${timestamp}`;
     return { version: full, core, tag: `${TAG_PREFIX}${full}`, npmTag: channel, fromTag: '', retry: false };
@@ -137,7 +184,7 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
     // was published meanwhile.
     if (!rcTag) {
       const newest = latestRc(tags);
-      throw new Error(`rc_tag is required${newest ? `; the newest rc is ${TAG_PREFIX}${newest}` : '; there is no rc yet'}`);
+      throw new Error(`rc_tag is required${newest ? `; the newest rc tag is ${TAG_PREFIX}${newest} (check it is on npm)` : '; there is no rc yet'}`);
     }
     const rc = rcTag.startsWith(TAG_PREFIX) ? rcTag.slice(TAG_PREFIX.length) : rcTag;
     if (!RC_PRERELEASE.test(parseVersion(rc)?.pre ?? '')) {
@@ -234,6 +281,7 @@ function main([command, ...rest]) {
       bump: flags.bump || undefined,
       rcTag: flags['rc-tag'] || undefined,
       timestamp: flags.timestamp || undefined,
+      pinned: pinnedVersion(),
     });
     // GITHUB_OUTPUT lines.
     console.log(`version=${plan.version}`);
@@ -266,10 +314,13 @@ function main([command, ...rest]) {
     pinVersion(requireCore(flags.version, '--version'));
     return 0;
   }
+  if (command === 'moves-pin') {
+    return movesPinForward(requireCore(flags.version, '--version'), pinnedVersion()) ? 0 : 3;
+  }
   if (command === 'pin-commit') {
     return onlyPinFiles((flags.files ?? '').split(',').filter(Boolean)) ? 0 : 1;
   }
-  throw new Error('usage: release.mjs plan|highest|newer|pinned|pin|pin-commit [flags]');
+  throw new Error('usage: release.mjs plan|highest|newer|pinned|pin|pin-commit|moves-pin [flags]');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

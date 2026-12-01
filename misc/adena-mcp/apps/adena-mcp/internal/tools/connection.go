@@ -12,8 +12,25 @@ import (
 // this process is still connected to master, the session's account. Turning
 // the agent connection off or removing the agent under Connected Apps then
 // pauses that account's sessions at once, although they stay valid on chain
-// until revoked or expired.
+// until revoked or expired. The token cannot change during the check, so the
+// grant Adena verifies is the one issued for the account compared here.
 func requireLiveConnection(ctx context.Context, d *Deps, master string) error {
+	return d.connected.whileBound(func(connected string) error {
+		// A connection approved for another account must not keep this one's
+		// sessions signing.
+		if connected != master {
+			return &server.ToolError{
+				Code: "not_connected",
+				Message: "this agent is not connected to " + master + ", the session's account, so that " +
+					"session is paused. Ask the user before calling connect_wallet for it",
+			}
+		}
+
+		return liveStatus(ctx, d)
+	})
+}
+
+func liveStatus(ctx context.Context, d *Deps) error {
 	callCtx, cancel := context.WithTimeout(ctx, statusTimeout)
 	defer cancel()
 
@@ -41,17 +58,6 @@ func requireLiveConnection(ctx context.Context, d *Deps, master string) error {
 			Message: "Adena no longer has this agent connected (the agent connection was turned off or the " +
 				"agent was removed under Connected Apps), so its sessions are paused. Ask the user before " +
 				"calling connect_wallet again",
-		}
-	}
-
-	// Adena checked the token against its current account, which is the
-	// account the token was issued for. A connection approved for another
-	// account must not keep this one's sessions signing.
-	if d.connected.get() != master {
-		return &server.ToolError{
-			Code: "not_connected",
-			Message: "this agent is connected to another account than " + master + ", the session's " +
-				"account, so that session is paused. Ask the user before calling connect_wallet for it",
 		}
 	}
 

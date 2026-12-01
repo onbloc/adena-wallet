@@ -427,8 +427,9 @@ func measurementTx(msgs []std.Msg, memo string, gasCeiling int64) *std.Tx {
 }
 
 // simulateTx simulates tx without handing the RPC a broadcastable signature
-// unless the transaction is going to be broadcast anyway. The chain skips
-// signature checks when simulating, except for messages that carry code.
+// unless the transaction is going to be broadcast anyway (not for Simulate or
+// SignOnly). The chain skips signature checks when simulating, except for
+// messages that carry code.
 func (c *Client) simulateTx(
 	ctx context.Context,
 	cli *rpcclient.RPCClient,
@@ -440,7 +441,7 @@ func (c *Client) simulateTx(
 		return simulate(ctx, cli, signer.placeholder(tx))
 	}
 
-	if mode == Simulate {
+	if mode != Broadcast {
 		return nil, ErrSimulationNeedsSignature
 	}
 
@@ -455,7 +456,8 @@ func (c *Client) simulateTx(
 // ErrSimulationNeedsSignature means the chain verifies signatures when
 // simulating this transaction, and a signed copy could be broadcast.
 var ErrSimulationNeedsSignature = errors.New(
-	"simulating /vm.m_run needs a real signature, which the RPC node could broadcast")
+	"simulating /vm.m_run needs a real signature, which the RPC node could broadcast, so it is " +
+		"simulated only for send_transaction without simulate")
 
 // needsSimulationSignature mirrors gno.land's RequireSigForSimulate predicate.
 func needsSimulationSignature(tx *std.Tx) bool {

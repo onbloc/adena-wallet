@@ -37,6 +37,8 @@ const (
 var testNow = time.Unix(1_800_000_000, 0)
 
 type fakeBridge struct {
+	// statusGate, when set, holds the first get_status call until released.
+	statusGate    *callGate
 	hostInfo      *bridge.HostInfo
 	token         string
 	errs          map[string]error
@@ -53,7 +55,30 @@ func (f *fakeBridge) SetConnectionToken(token string) {
 	f.token = token
 }
 
+// callGate pauses one call and records the token it carried.
+type callGate struct {
+	entered chan struct{}
+	release chan struct{}
+	token   chan string
+	once    sync.Once
+}
+
+func newCallGate() *callGate {
+	return &callGate{entered: make(chan struct{}), release: make(chan struct{}), token: make(chan string, 1)}
+}
+
 func (f *fakeBridge) Call(_ context.Context, method string, params, out any) error {
+	if gate := f.statusGate; gate != nil && method == bridge.MethodGetStatus {
+		gate.once.Do(func() {
+			close(gate.entered)
+			<-gate.release
+
+			f.mu.Lock()
+			gate.token <- f.token
+			f.mu.Unlock()
+		})
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -310,7 +335,7 @@ func newEnv(t *testing.T) *testEnv {
 		VerifyRetryDelay: time.Millisecond,
 	}
 	Register(registry, env.deps)
-	env.deps.connected.set(testMaster)
+	env.deps.connected.bind(env.bridge, "", testMaster)
 
 	for _, tool := range registry.All() {
 		env.tools[tool.Name] = tool

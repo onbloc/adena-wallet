@@ -233,9 +233,11 @@ sequenceDiagram
    gas), because the chain charges the whole offered fee to the session.
    Simulations carry the session's public key but no signature, so the RPC
    never receives a transaction it could broadcast. gno.land verifies
-   signatures when simulating `/vm.m_run`, so that one is signed when it is
-   going to be broadcast anyway, and `simulate: true` refuses it
-   (`simulation_unavailable`).
+   signatures when simulating `/vm.m_run`, so that one is signed only when
+   `send_transaction` is going to broadcast it anyway; `simulate: true`, and
+   `sign_transaction` without `gas_wanted`, refuse it
+   (`simulation_unavailable`). With `gas_wanted` set nothing is simulated
+   before signing.
 5. It simulates again at the final fee, runs the chain's spend check
    locally, signs with the session key (the
    signature carries `session_addr`), and broadcasts with commit, or returns
