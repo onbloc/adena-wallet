@@ -7,6 +7,7 @@ import {
   AGENT_HOST_BUSY_EVENT,
   AGENT_HOST_ENABLED_STORAGE_KEY,
   AGENT_HOST_NAME,
+  AGENT_HOST_READY_EVENT,
   AGENT_HOST_RECONNECT_MESSAGE,
   AGENT_HOST_RELOAD_REQUIRED,
   AGENT_HOST_STATUS_STORAGE_KEY,
@@ -17,15 +18,13 @@ import { dropConnectionGrants } from './agent-host-settings';
 
 // How long after a restart request the setup page is reopened.
 const SETUP_RESUME_WINDOW_MS = 60_000;
-// A missing or refused host disconnects at once; report connected only after.
-const CONNECTED_STATUS_DELAY_MS = 1_000;
 // After the host goes away while agents are on, try again on this schedule.
 // A host that left because an earlier one still held the socket, or one the
 // user installed later, then connects without anyone reopening the setup page.
 export const RECONNECT_DELAYS_MS = [1_000, 3_000, 10_000, 30_000, 60_000];
 
 let port: chrome.runtime.Port | null = null;
-// Set once the port has stayed open past CONNECTED_STATUS_DELAY_MS.
+// Set once the host says it owns the socket.
 let portReady = false;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let reconnectAttempt = 0;
@@ -52,6 +51,9 @@ const scheduleReconnect = (inMemoryProvider: MemoryProvider): void => {
     syncAgentHostConnection(inMemoryProvider);
   }, delay);
 };
+
+export const isHostReadyEvent = (message: unknown): boolean =>
+  (message as { event?: unknown } | null)?.event === AGENT_HOST_READY_EVENT;
 
 // A host that found another browser serving agents says so once, then exits.
 export const hostBusyStatusOf = (
@@ -115,6 +117,14 @@ const connect = (inMemoryProvider: MemoryProvider): void => {
   let busy: Omit<AgentHostStatus, 'updatedAt'> | null = null;
 
   connected.onMessage.addListener((message: unknown) => {
+    if (isHostReadyEvent(message)) {
+      if (port === connected) {
+        portReady = true;
+        reconnectAttempt = 0;
+        writeStatus({ connected: true });
+      }
+      return;
+    }
     const busyStatus = hostBusyStatusOf(message);
     if (busyStatus) {
       busy = busyStatus;
@@ -140,16 +150,9 @@ const connect = (inMemoryProvider: MemoryProvider): void => {
     cancelAllAgentApprovals();
     // The exit that follows host_busy must not hide why the host left.
     writeStatus(busy ?? { connected: false, error: reason });
+    // Without host_ready the backoff keeps growing, e.g. while another browser serves agents.
     scheduleReconnect(inMemoryProvider);
   });
-
-  setTimeout(() => {
-    if (port === connected && !busy) {
-      portReady = true;
-      reconnectAttempt = 0;
-      writeStatus({ connected: true });
-    }
-  }, CONNECTED_STATUS_DELAY_MS);
 };
 
 export const syncAgentHostConnection = async (inMemoryProvider: MemoryProvider): Promise<void> => {

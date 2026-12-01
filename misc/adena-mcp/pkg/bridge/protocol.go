@@ -44,6 +44,9 @@ const (
 // because another browser already serves the socket.
 const HostBusyEvent = "host_busy"
 
+// HostReadyEvent tells the extension the host owns the socket and serves agents.
+const HostReadyEvent = "host_ready"
+
 // HostEvent is a notification from the host to the extension; it carries no
 // id and expects no response.
 type HostEvent struct {

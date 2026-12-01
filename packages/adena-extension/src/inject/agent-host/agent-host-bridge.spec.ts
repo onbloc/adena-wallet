@@ -82,8 +82,10 @@ describe('isAgentHostReconnectRequest', () => {
 
 describe('agent host reconnection', () => {
   type Listener = () => void;
+  type MessageListener = (message: unknown) => void;
 
   let disconnectListeners: Listener[];
+  let messageListeners: MessageListener[];
   let sessionSet: ReturnType<typeof vi.fn>;
   let connectNative: ReturnType<typeof vi.fn>;
 
@@ -94,9 +96,14 @@ describe('agent host reconnection', () => {
     vi.useFakeTimers();
     vi.resetModules();
     disconnectListeners = [];
+    messageListeners = [];
     sessionSet = vi.fn().mockResolvedValue(undefined);
     connectNative = vi.fn(() => ({
-      onMessage: { addListener: vi.fn() },
+      onMessage: {
+        addListener: (listener: MessageListener): void => {
+          messageListeners.push(listener);
+        },
+      },
       onDisconnect: {
         addListener: (listener: Listener): void => {
           disconnectListeners.push(listener);
@@ -120,12 +127,46 @@ describe('agent host reconnection', () => {
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
   });
 
+  const ready = (attempt: number): void => messageListeners[attempt]({ event: 'host_ready' });
+
+  it('reports connected only once the host owns the socket', async () => {
+    const { syncAgentHostConnection } = await import('./agent-host-bridge');
+    const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
+
+    await syncAgentHostConnection(provider);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sessionSet.mock.calls.some(([value]) => value.AGENT_HOST_STATUS.connected)).toBe(false);
+
+    ready(0);
+    expect(lastStatus().connected).toBe(true);
+  });
+
+  it('never reports a host waiting on another browser as connected, and backs off', async () => {
+    const { syncAgentHostConnection, RECONNECT_DELAYS_MS } = await import('./agent-host-bridge');
+    const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
+
+    await syncAgentHostConnection(provider);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      // The host holds the port open while it waits for the socket.
+      await vi.advanceTimersByTimeAsync(3_000);
+      messageListeners[attempt]({ event: 'host_busy', browser: 'Brave Browser' });
+      disconnectListeners[attempt]();
+      expect(lastStatus()).toMatchObject({ connected: false, error: 'host_busy' });
+
+      await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[attempt] - 1);
+      expect(connectNative).toHaveBeenCalledTimes(attempt + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(connectNative).toHaveBeenCalledTimes(attempt + 2);
+    }
+    expect(sessionSet.mock.calls.some(([value]) => value.AGENT_HOST_STATUS.connected)).toBe(false);
+  });
+
   it('reconnects on its own after the host goes away', async () => {
     const { syncAgentHostConnection, RECONNECT_DELAYS_MS } = await import('./agent-host-bridge');
     const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
 
     await syncAgentHostConnection(provider);
-    await vi.advanceTimersByTimeAsync(1_000);
+    ready(0);
     expect(connectNative).toHaveBeenCalledTimes(1);
     expect(lastStatus().connected).toBe(true);
 
@@ -136,7 +177,7 @@ describe('agent host reconnection', () => {
     await vi.advanceTimersByTimeAsync(RECONNECT_DELAYS_MS[0]);
     expect(connectNative).toHaveBeenCalledTimes(2);
 
-    await vi.advanceTimersByTimeAsync(1_000);
+    ready(1);
     expect(lastStatus().connected).toBe(true);
   });
 
@@ -145,7 +186,7 @@ describe('agent host reconnection', () => {
     const provider = {} as Parameters<typeof syncAgentHostConnection>[0];
 
     await syncAgentHostConnection(provider);
-    await vi.advanceTimersByTimeAsync(1_000);
+    ready(0);
     sessionSet.mockClear();
 
     await syncAgentHostConnection(provider);

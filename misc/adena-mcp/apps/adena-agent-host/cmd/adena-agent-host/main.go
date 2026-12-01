@@ -173,12 +173,19 @@ func serve(args []string) error {
 			busy := runningBrowser(socket)
 			log.Warn("another browser already serves agents", "socket", socket, "browser", busy)
 
-			if notifyErr := notifyBusy(busy); notifyErr != nil {
+			if notifyErr := notify(bridge.HostEvent{Event: bridge.HostBusyEvent, Browser: busy}); notifyErr != nil {
 				log.Warn("could not tell the extension", "error", notifyErr)
 			}
 		}
 
 		return err
+	}
+
+	// An open port is not readiness: a takeover can keep it open for seconds.
+	if err := notify(bridge.HostEvent{Event: bridge.HostReadyEvent}); err != nil {
+		_ = listener.Close()
+
+		return fmt.Errorf("tell the extension the host is ready: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -208,10 +215,10 @@ func runningBrowser(socket string) string {
 	return info.Browser
 }
 
-// notifyBusy tells this browser's Adena why the host is exiting, so it can
-// show the user which browser serves agents instead.
-func notifyBusy(browser string) error {
-	message, err := json.Marshal(bridge.HostEvent{Event: bridge.HostBusyEvent, Browser: browser})
+// notify sends this browser's Adena a host event: host_ready once the host
+// owns the socket, or host_busy naming the browser that serves agents instead.
+func notify(event bridge.HostEvent) error {
+	message, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}

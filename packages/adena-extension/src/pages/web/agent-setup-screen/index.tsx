@@ -280,7 +280,8 @@ const CommandBlock = ({ commands }: { commands: string[] }): ReactElement => {
   return (
     <Row style={{ columnGap: 8, width: '100%', alignItems: 'flex-start' }}>
       <CommandBox>{text}</CommandBox>
-      <WebCopyButton width={80} copyText={text} />
+      {/* A new command gets a fresh button, so a recent copy never blocks it. */}
+      <WebCopyButton key={text} width={80} copyText={text} />
     </Row>
   );
 };

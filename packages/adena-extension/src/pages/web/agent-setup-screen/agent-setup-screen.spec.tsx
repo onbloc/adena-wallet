@@ -154,6 +154,20 @@ describe('AgentSetupScreen', () => {
     expect(screen.getByText('npx -y @adena-wallet/mcp@latest setup --clients gemini')).toBeTruthy();
   });
 
+  it('copies the newly picked agent\'s command right after copying another', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    settings = makeSettings({ connected: true, updatedAt: 0 });
+    renderScreen();
+
+    fireEvent.mouseDown(await screen.findByText('Copy'));
+    expect(writeText).toHaveBeenLastCalledWith('npx -y @adena-wallet/mcp@latest setup --clients claude');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Codex/ }));
+    fireEvent.mouseDown(screen.getByText('Copy'));
+    expect(writeText).toHaveBeenLastCalledWith('npx -y @adena-wallet/mcp@latest setup --clients codex');
+  });
+
   it('points to the popup settings instead of editing them once ready', () => {
     settings = makeSettings({ connected: true, updatedAt: 0 });
     renderScreen();
