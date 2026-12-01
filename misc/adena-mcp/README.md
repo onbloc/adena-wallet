@@ -451,7 +451,6 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   - qa pushes its tags and the promotion lock with the workflow token.
 - A qa run builds a branch, workflow included, so the environments carry the
   protection:
-  - Restrict `npm-release` to the `main` branch.
   - Give both environments required reviewers who cannot approve their own
     runs.
   - Add a tag ruleset that lets only the release app create rc and release
@@ -460,6 +459,11 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
     so leave those outside the ruleset, and limit who may push the qa request
     tags (`adena-wallet/mcp-qa/*`). A release accepts only an rc tag with one
     stamp (`X.Y.Z-rc.<n>`), so a tag in the excluded pattern cannot pass as one.
+    In the same ruleset turn on "Restrict updates", "Restrict deletions" and
+    "Block force pushes": otherwise an rc tag could be moved to another `main`
+    commit that pins the same version, and that commit, never tested as the
+    rc, would be released; and deleting a release tag would make the next
+    plan go backwards.
   - Limit `npm-release` with "Selected branches and tags" to the `main` branch
     and no tag rules.
 - A release is refused unless its rc commit is on `main`. Moving to npm

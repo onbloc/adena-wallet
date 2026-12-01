@@ -179,12 +179,20 @@ jobs:
       - name: Pin the plugin to the version
         id: pin
         run: |
-          subject="chore(adena-mcp): pin the plugin to $CORE"
+          export SUBJECT="chore(adena-mcp): pin the plugin to $CORE"
           # A re-run finds the pin commit an earlier attempt pushed on top of
-          # REF, even after the branch moved on.
-          existing=$(git rev-list --first-parent "refs/remotes/origin/$GITHUB_REF_NAME" --format='%H %P %s' --no-commit-header \
-            | awk -v ref="$REF" -v subject="$subject" '$2 == ref && substr($0, index($0, $3)) == subject { print $1; exit }')
+          # REF, even after the branch moved on; only commits after REF can be
+          # its children. ENVIRON passes the subject without awk's escapes.
+          existing=$(git rev-list --first-parent "$REF..refs/remotes/origin/$GITHUB_REF_NAME" \
+            --format='%H %P %s' --no-commit-header \
+            | awk -v ref="$REF" '$2 == ref && substr($0, index($0, $3)) == ENVIRON["SUBJECT"] { print $1; exit }')
           if [ -n "$existing" ]; then
+            # The subject alone is not proof; the commit must pin CORE.
+            git checkout --quiet "$existing"
+            if ! node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+              echo "::error::$existing looks like the pin commit for $CORE but does not pin it"
+              exit 1
+            fi
             echo "ref=$existing" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -193,10 +201,10 @@ jobs:
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
           node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
-          git commit --quiet -am "$subject"
+          git commit --quiet -am "$SUBJECT"
           if ! output=$(git push origin "HEAD:refs/heads/$GITHUB_REF_NAME" 2>&1); then
             echo "$output" >&2
-            if echo "$output" | grep -qiE "non-fast-forward|fetch first|rejected.*\(stale"; then
+            if echo "$output" | grep -qiE "non-fast-forward|fetch first"; then
               echo "::error::$GITHUB_REF_NAME moved on after this run started; run rc again from its new head"
             else
               echo "::error::could not push the plugin pin to $GITHUB_REF_NAME; allow the onbloc-release app to bypass its required pull requests, or pin $CORE by PR and run rc again"

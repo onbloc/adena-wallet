@@ -91,7 +91,7 @@ export const latestRelease = (tags) => highest(versionsOf(tags).filter((v) => !p
 
 // Channel builds carry exactly one stamp, X.Y.Z-rc.<n> or X.Y.Z-qa.<n>, so a
 // tag such as X.Y.Z-rc.1-qa.x is neither.
-const RC_PRERELEASE = /^rc\.\d+$/;
+const RC_PRERELEASE = /^rc\.[1-9]\d*$/;
 
 export const latestRc = (tags) => highest(versionsOf(tags).filter((v) => RC_PRERELEASE.test(parseVersion(v).pre)));
 
