@@ -1,4 +1,4 @@
-import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
+import { ADENA_AI_AGENTS_DOCS_PAGE } from '@common/constants/resource.constant';
 import { isSessionMasterAccount } from '@common/utils/account-session';
 import {
   AgentConnectionStatusView,
@@ -70,8 +70,9 @@ export const AgentConnection = (): JSX.Element => {
     <Wrapper>
       <Text type='header4'>AI Agent Connection</Text>
       <Text type='body2Reg' color={theme.neutral._3} margin='8px 0px 0px 0px'>
-        Agents act through Gno session accounts, within limits you set — never with your keys.{' '}
-        <DocsLink type='button' onClick={(): void => openLink(ADENA_DOCS_PAGE)}>
+        Agents act through Gno session accounts, within limits you set — never with your keys.
+        {' '}
+        <DocsLink type='button' onClick={(): void => openLink(ADENA_AI_AGENTS_DOCS_PAGE)}>
           Learn more in the Adena Docs
         </DocsLink>
       </Text>
