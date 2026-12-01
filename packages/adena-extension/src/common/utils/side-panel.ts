@@ -1,6 +1,19 @@
+// The panel opens a thin shell page that iframes the wallet app.
 export const SIDE_PANEL_PAGE = 'sidepanel.html';
+export const SIDE_PANEL_APP_PAGE = 'sidepanel-app.html';
 export const TOOLBAR_POPUP_PAGE = 'popup.html';
 export const SIDE_PANEL_MODE_STORAGE_KEY = 'ADENA_SIDE_PANEL_MODE';
+
+// Port the open side panel keeps to the background, used to route dApp approvals into it.
+export const SIDE_PANEL_PORT_NAME = 'adena-side-panel';
+
+export type SidePanelPortMessage
+  = | { type: 'SIDE_PANEL_READY'; windowId: number }
+    | { type: 'SIDE_PANEL_APPROVAL_CLOSED' };
+
+export type SidePanelHostMessage
+  = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; path: string }
+    | { type: 'SIDE_PANEL_APPROVAL_FINISHED' };
 
 interface SidebarAction {
   open: () => Promise<void>;
@@ -27,7 +40,7 @@ const getChromeSidePanel = (): typeof chrome.sidePanel | undefined => {
 
 /** Whether this document is the wallet rendered in the browser side panel. */
 export const isSidePanelSurface = (): boolean =>
-  typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_PAGE}`);
+  typeof window !== 'undefined' && window.location.pathname.endsWith(`/${SIDE_PANEL_APP_PAGE}`);
 
 export const isSidePanelSupported = (): boolean =>
   typeof getChromeSidePanel()?.open === 'function' || typeof getSidebarAction()?.open === 'function';
@@ -86,6 +99,11 @@ export const toggleSidePanelFromAction = (tab: chrome.tabs.Tab): Promise<void> =
     return sidebarAction.toggle();
   }
   return openSidePanel(tab.windowId);
+};
+
+/** Closes the side panel itself; the app runs in an iframe, which cannot close. */
+export const closeSidePanel = (): void => {
+  (window.top ?? window).close();
 };
 
 /**

@@ -2,6 +2,11 @@ import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import { isSafeRequestKey } from '@inject/message/sender-identity';
+import {
+  cancelSidePanelApprovals,
+  hasSidePanelApprovals,
+  openApprovalInSidePanel,
+} from '@inject/side-panel/side-panel-host';
 
 import { InjectionMessage, InjectionMessageInstance } from '../message';
 import { InjectCore } from './core';
@@ -88,17 +93,38 @@ export const createPopup = async (
     return;
   }
 
+  const routePath
+    = `${popupPath}`
+      + `?key=${message.key}`
+      + `&hostname=${message.hostname}`
+      + `&protocol=${message.protocol}`
+      + `&data=${encodeParameter(message)}`;
+
+  // Agent approvals stay in popup windows: their answer must come from the window they opened.
+  if (
+    message.protocol !== AGENT_REQUEST_PROTOCOL
+    && openApprovalInSidePanel({
+      key: message.key,
+      path: routePath,
+      closeMessage,
+      cancelMessage: InjectionMessageInstance.failure(
+        WalletResponseFailureType.UNEXPECTED_ERROR,
+        {},
+        message.key,
+      ),
+      isResponseSender: sender =>
+        isPopupResponseSender(sender, chrome.runtime.getURL(''), undefined, false),
+      sendResponse,
+    })
+  ) {
+    return;
+  }
+
   // A dApp popup opens beside an open agent popup instead of over it, so
   // neither hides the other.
   const besideAgent = message.protocol !== AGENT_REQUEST_PROTOCOL && (await agentPopupOpen());
   const popupOption: chrome.windows.CreateData = {
-    url: chrome.runtime.getURL(
-      `popup.html#${popupPath}`
-      + `?key=${message.key}`
-      + `&hostname=${message.hostname}`
-      + `&protocol=${message.protocol}`
-      + `&data=${encodeParameter(message)}`,
-    ),
+    url: chrome.runtime.getURL(`popup.html#${routePath}`),
     type: 'popup',
     height: 590,
     width: 380,
@@ -199,11 +225,15 @@ export const createPopup = async (
 };
 
 export const existsPopups = async (): Promise<boolean> => {
+  if (hasSidePanelApprovals()) {
+    return true;
+  }
   const windows = await chrome.windows.getAll();
   return windows.findIndex(window => window.type === 'popup') > -1;
 };
 
 export const removePopups = async (): Promise<void> => {
+  cancelSidePanelApprovals();
   const windows = await chrome.windows.getAll({ populate: true });
   windows.forEach((window) => {
     if (window.type === 'popup' && window.id && !isAgentPopup(window)) {

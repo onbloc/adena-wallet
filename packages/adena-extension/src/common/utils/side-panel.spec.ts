@@ -36,9 +36,12 @@ afterEach(() => {
 });
 
 describe('isSidePanelSurface', () => {
-  it('is true only for sidepanel.html', () => {
-    setPathname('/sidepanel.html');
+  it('is true only for the side panel app page', () => {
+    setPathname('/sidepanel-app.html');
     expect(isSidePanelSurface()).toBe(true);
+
+    setPathname('/sidepanel.html');
+    expect(isSidePanelSurface()).toBe(false);
 
     setPathname('/popup.html');
     expect(isSidePanelSurface()).toBe(false);
@@ -140,7 +143,7 @@ describe('closeUnlessSidePanel', () => {
   });
 
   it('keeps the side panel open', () => {
-    setPathname('/sidepanel.html');
+    setPathname('/sidepanel-app.html');
     closeUnlessSidePanel();
     expect(window.close).not.toHaveBeenCalled();
   });

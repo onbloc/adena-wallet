@@ -1,8 +1,9 @@
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
-import { isSidePanelSurface } from '@common/utils/side-panel';
+import { closeSidePanel, isSidePanelSurface } from '@common/utils/side-panel';
 import { Spinner } from '@components/atoms';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
+import { useSidePanelApprovalHost } from '@hooks/use-side-panel-approval-host';
 import { useSidePanelSync } from '@hooks/use-side-panel-sync';
 import { useWallet } from '@hooks/use-wallet';
 import { PopupRouter } from '@router/popup/index';
@@ -30,6 +31,7 @@ const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
   useSidePanelSync(isSidePanelSurface());
+  useSidePanelApprovalHost(isSidePanelSurface());
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
   const { openRegister } = useLink();
 
@@ -41,7 +43,12 @@ const RunApp = (): ReactElement => {
     if (shouldOpenRegister && !hasOpenedRegisterRef.current) {
       hasOpenedRegisterRef.current = true;
       openRegister();
-      window.close();
+      if (isSidePanelSurface()) {
+        closeSidePanel();
+      }
+      else {
+        window.close();
+      }
     }
   }, [shouldOpenRegister, openRegister]);
 

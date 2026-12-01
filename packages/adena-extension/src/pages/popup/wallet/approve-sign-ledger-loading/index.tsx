@@ -3,6 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
@@ -96,7 +97,7 @@ const ApproveSignLedgerLoadingContainer: React.FC = () => {
 
   const onClickCancel = (): void => {
     if (!requestData) {
-      window.close();
+      closeApprovalSurface();
       return;
     }
     chrome.runtime.sendMessage(

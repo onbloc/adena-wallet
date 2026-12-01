@@ -3,6 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
@@ -92,7 +93,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         createSignArbitraryResponse('success', responseKey, { ...response }),
       );
-      window.close();
+      closeApprovalSurface();
       return true;
     }
     catch (error) {
@@ -101,7 +102,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         chrome.runtime.sendMessage(
           InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
         );
-        window.close();
+        closeApprovalSurface();
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -114,7 +115,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
             responseKey,
           ),
         );
-        window.close();
+        closeApprovalSurface();
         return true;
       }
       return false;
@@ -125,7 +126,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
     );
-    window.close();
+    closeApprovalSurface();
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

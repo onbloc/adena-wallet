@@ -4,6 +4,7 @@ import {
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
 import { bytesToBase64 } from '@common/utils/encoding-util';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { fromBech32 } from '@cosmjs/encoding';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -85,7 +86,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
         // the background handler for the unlocked path.
         if (isSessionAccount(currentAccount)) {
           chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-          window.close();
+          closeApprovalSurface();
           return;
         }
 
@@ -95,7 +96,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
         const chainId = (message?.data as { chainId?: string } | undefined)?.chainId;
         if (!chainId) {
           sendFailure(WalletResponseFailureType.INVALID_FORMAT);
-          window.close();
+          closeApprovalSurface();
           return;
         }
 
@@ -136,7 +137,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
       }
       finally {
         sentRef.current = true;
-        window.close();
+        closeApprovalSurface();
       }
     };
     void run();

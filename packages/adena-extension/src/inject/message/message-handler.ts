@@ -1,6 +1,7 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 
+import { trackRequestWindow } from '../side-panel/side-panel-host';
 import { HandlerMethod } from '.';
 import { CommandMessageData } from './command-message';
 import { InjectionMessage, InjectionMessageInstance } from './message';
@@ -87,6 +88,7 @@ export class MessageHandler {
     // those requests force-closes the in-flight approval popup and the user
     // sees a spurious TRANSACTION_REJECTED.
     if (!NON_POPUP_REQUEST_TYPES.has(message.type)) {
+      trackRequestWindow(message.key, sender.tab?.windowId);
       const isPopup = await existsPopups();
       if (isPopup) {
         await removePopups();

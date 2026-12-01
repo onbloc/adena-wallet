@@ -11,6 +11,7 @@ import {
   getSiteName,
   parseParameters,
 } from '@common/utils/client-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { Text } from '@components/atoms';
 import { BottomFixedLoadingButtonGroup } from '@components/molecules';
 import { useChain } from '@hooks/use-chain';
@@ -89,7 +90,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      window.close();
+      closeApprovalSurface();
     }
   }, [currentAccount, key]);
 
@@ -112,7 +113,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         InjectionMessageInstance.failure(WalletResponseFailureType.UNSUPPORTED_TYPE, {}, key),
       );
-      window.close();
+      closeApprovalSurface();
     }
   }, [currentAccount, key]);
 
@@ -129,7 +130,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         InjectionMessageInstance.failure(WalletResponseFailureType.ACCOUNT_MISMATCH, {}, key),
       );
-      window.close();
+      closeApprovalSurface();
     });
 
     return () => {
@@ -169,7 +170,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, key),
     );
-    window.close();
+    closeApprovalSurface();
   }, [key]);
 
   const onClickApprove = useCallback(async () => {
@@ -181,7 +182,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           key,
         ),
       );
-      window.close();
+      closeApprovalSurface();
       return;
     }
 
@@ -206,7 +207,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
         message,
       );
       chrome.runtime.sendMessage(createSignArbitraryResponse('success', key, { ...response }));
-      window.close();
+      closeApprovalSurface();
     }
     catch (error) {
       const detail = (error as Error)?.message ?? String(error);
