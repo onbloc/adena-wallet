@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
 
@@ -89,6 +90,37 @@ func walletState(ctx context.Context, d *Deps) (string, *bridge.Status, error) {
 }
 
 func getStatus(ctx context.Context, d *Deps) (server.Result, error) {
+	notice := checkUpdate(ctx, d)
+
+	result, err := walletStatus(ctx, d)
+	if err != nil {
+		return server.Result{}, err
+	}
+
+	if n := <-notice; n != nil {
+		result.StructuredContent["update"] = n
+		result.Text += "Update: " + n.Action + "\n"
+	}
+
+	return result, nil
+}
+
+// checkUpdate looks for a newer build while the wallet is probed.
+func checkUpdate(ctx context.Context, d *Deps) <-chan *update.Notice {
+	out := make(chan *update.Notice, 1)
+
+	if d.Updates == nil {
+		out <- nil
+
+		return out
+	}
+
+	go func() { out <- d.Updates.Check(ctx) }()
+
+	return out
+}
+
+func walletStatus(ctx context.Context, d *Deps) (server.Result, error) {
 	state, status, err := walletState(ctx, d)
 	if err != nil {
 		return server.Result{}, err

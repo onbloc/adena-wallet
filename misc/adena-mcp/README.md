@@ -85,6 +85,22 @@ copy in `~/.adena-agent/bin` when the release is newer, and rewrites the
 browser manifests from the allowed extension list, which also covers browsers
 installed since. It never installs the host on its own.
 
+### Updates
+
+`get_status` asks the npm registry for the dist-tag of the running build's
+channel and reports a newer build as `update`, so the agent tells the user.
+
+- **Releases** stay pinned; nothing updates by itself. The agent suggests
+  `npx -y @adena-wallet/mcp@latest setup --force`, which pins the new release
+  in every client, then a client restart. The tag is checked at most hourly.
+- **qa and rc** always run the newest build of their channel: the client
+  starts `npx --prefer-online -y @adena-wallet/mcp@qa` (or `@rc`), which skips
+  npm's cached tag, so a restart picks up the new build. The tag is checked on
+  every `get_status`.
+
+Development builds do not check. `ADENA_MCP_NO_UPDATE_CHECK=1` turns the check
+off.
+
 ### Local setup (from source)
 
 To run a development build of Adena with adena-mcp built from this
@@ -432,8 +448,9 @@ npx -y @adena-wallet/mcp@qa setup           # first install
 npx -y @adena-wallet/mcp@qa setup --force   # only if the client still pins an older version
 ```
 
-After a new qa build, restart the AI client: it starts `@adena-wallet/mcp@qa`,
-which resolves to the new build, and that build upgrades the host in
+After a new qa build, `get_status` reports it, and a restart of the AI client
+runs it: the client starts `@adena-wallet/mcp@qa` with `--prefer-online`, which
+resolves to the new build, and that build upgrades the host in
 `~/.adena-agent/bin` on start. Reload the unpacked Adena build in
 `chrome://extensions` when its zip changes; extracting each zip to the same
 directory keeps its extension id, so it stays allowed.

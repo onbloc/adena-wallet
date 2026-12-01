@@ -21,7 +21,8 @@ function serverCommand(version) {
   const channel = prereleaseChannel(version);
   const pinned = version && version !== '0.0.0' ? `${PACKAGE}@${version}` : PACKAGE;
   const spec = channel ? `${PACKAGE}@${channel}` : pinned;
-  const args = ['-y', spec];
+  // qa and rc re-resolve their dist-tag on every start instead of trusting npm's cache.
+  const args = channel ? ['--prefer-online', '-y', spec] : ['-y', spec];
   // Windows clients start commands without a shell, and npx is a .cmd script.
   if (process.platform === 'win32') {
     return { command: 'cmd', args: ['/c', 'npx', ...args] };

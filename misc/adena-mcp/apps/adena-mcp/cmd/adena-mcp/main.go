@@ -22,6 +22,7 @@ import (
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/sessionkey"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/tools"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
@@ -35,7 +36,8 @@ const skipHostCheckEnv = "ADENA_MCP_SKIP_HOST_CHECK"
 
 const instructions = "adena tools let you act on gno.land as the user of the Adena wallet.\n" +
 	"- Start with get_status. If it is not ready, follow its next_step; connect_wallet installs the " +
-	"agent host when missing and asks the user to approve the connection in Adena.\n" +
+	"agent host when missing and asks the user to approve the connection in Adena. If it reports an " +
+	"update, tell the user its action.\n" +
 	"- The default flow is sessions: create_session with the narrowest allow_paths the task needs " +
 	"(\"vm/exec:<full realm path>\" per realm, \"bank/send\"; \"vm/run\" only if get_status reports " +
 	"vm_run_allowed), a low spend_limit, spend_period 0 and a short expires_in. The user approves it in " +
@@ -113,6 +115,7 @@ func run() error {
 		Bridge:     client,
 		Chain:      chain.NewClient(),
 		Host:       host,
+		Updates:    update.NewChecker(version),
 		Keys:       keys,
 		Store:      store,
 		Config:     conf,

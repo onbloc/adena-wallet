@@ -30,6 +30,7 @@ No input. Reports whether the agent can use Adena.
 | `locked`, `master_requests_allowed`, `max_spend_limit`, `vm_run_allowed` | Only for a connected agent; the policy fields only while the wallet is unlocked |
 | `account` | `{address, chain_id, rpc_url}`, when ready |
 | `sessions` | This agent's sessions, when ready (fields as in `get_sessions`) |
+| `update` | `{current, latest, channel, action}`, in any state, when npm has a newer build of this build's channel (`latest` for a release, `qa` or `rc` for those builds); `action` says what to tell the user |
 
 ### `connect_wallet`
 
@@ -173,6 +174,7 @@ detected build without asking).
 | `ADENA_MCP_SKIP_HOST_CHECK` | unset | `1` lets a host no manifest names serve the socket (debugging) |
 | `ADENA_AGENT_HOST_BIN` | next to `adena-mcp` | The host binary `connect_wallet` installs |
 | `ADENA_MCP_BIN_DIR` | the platform package | Where the npm launcher finds the binaries |
+| `ADENA_MCP_NO_UPDATE_CHECK` | unset | `1` stops `get_status` from asking the npm registry for a newer build |
 
 ## Socket protocol
 

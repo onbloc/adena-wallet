@@ -13,6 +13,8 @@ test('pins a release and follows the dist-tag for qa and rc builds', () => {
   assert.equal(specOf('0.2.0-rc.1796117400'), '@adena-wallet/mcp@rc');
   assert.equal(specOf('0.0.0'), '@adena-wallet/mcp');
   assert.equal(prereleaseChannel('0.2.0-beta.1'), null);
+  assert.ok(serverCommand('0.2.0-qa.1796117400').args.includes('--prefer-online'));
+  assert.ok(!serverCommand('0.2.0').args.includes('--prefer-online'));
 });
 
 // A fake CLI that remembers the registered entry like claude/codex do.

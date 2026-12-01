@@ -274,3 +274,6 @@ domain socket (Windows 10 1803 or later).
 - Keep the spend maximum low, script sessions off, and master account
   requests off unless a task needs them.
 - Pin the release in the MCP client configuration (`setup` does this).
+  `get_status` reports a newer release, so pinning does not leave you behind;
+  the check reads only the package's public dist-tags from the npm registry
+  (`ADENA_MCP_NO_UPDATE_CHECK=1` turns it off).

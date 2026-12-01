@@ -9,10 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/semver"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
@@ -254,143 +254,15 @@ func binaryVersion(ctx context.Context, path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newerVersion reports whether release is a newer semver than installed. An
-// installed host that reports no version is replaced; development builds
-// ("dev", git describe output) are never replaced automatically.
 // shouldReplaceHost keeps a qa or rc server and its host from the same build,
 // even after moving between channels; a release replaces only an older host.
+// Development builds never replace a host.
 func shouldReplaceHost(running, installed string) bool {
-	if isChannelBuild(running) {
+	if semver.IsChannelBuild(running) {
 		return installed != running
 	}
 
-	return newerVersion(running, installed)
-}
-
-// isChannelBuild reports a published qa or rc version, X.Y.Z-qa.N or X.Y.Z-rc.N.
-func isChannelBuild(v string) bool {
-	parsed, ok := parseVersion(v)
-
-	return ok && isChannelPrerelease(parsed.pre)
-}
-
-func isChannelPrerelease(pre string) bool {
-	channel, number, found := strings.Cut(pre, ".")
-
-	return found && (channel == "qa" || channel == "rc") && isNumeric(number)
-}
-
-func newerVersion(release, installed string) bool {
-	next, ok := parseVersion(release)
-	if !ok {
-		return false
-	}
-
-	if installed == "" {
-		return true
-	}
-
-	current, ok := parseVersion(installed)
-	if !ok {
-		return false
-	}
-
-	for i := range 3 {
-		if next.parts[i] != current.parts[i] {
-			return next.parts[i] > current.parts[i]
-		}
-	}
-
-	// A release is newer than its own prereleases (1.0.0-qa.1 < 1.0.0-rc.1 < 1.0.0).
-	// Other prereleases, such as a git describe suffix, are never replaced.
-	switch {
-	case next.pre == "" || current.pre == "":
-		return next.pre == "" && current.pre != ""
-	case !isChannelPrerelease(next.pre) || !isChannelPrerelease(current.pre):
-		return false
-	default:
-		return comparePrerelease(next.pre, current.pre) > 0
-	}
-}
-
-// comparePrerelease orders prerelease strings by semver: dot-separated
-// identifiers compared in turn, numeric ones by value and below alphanumeric
-// ones, and a longer list above its own prefix.
-func comparePrerelease(a, b string) int {
-	left, right := strings.Split(a, "."), strings.Split(b, ".")
-
-	for i := 0; i < len(left) && i < len(right); i++ {
-		if c := compareIdentifier(left[i], right[i]); c != 0 {
-			return c
-		}
-	}
-
-	return len(left) - len(right)
-}
-
-func compareIdentifier(a, b string) int {
-	aNum, bNum := isNumeric(a), isNumeric(b)
-
-	switch {
-	case aNum && bNum:
-		// Without leading zeros, a longer number is larger; no overflow for
-		// timestamps.
-		if len(a) != len(b) {
-			return len(a) - len(b)
-		}
-
-		return strings.Compare(a, b)
-	case aNum:
-		return -1
-	case bNum:
-		return 1
-	default:
-		return strings.Compare(a, b)
-	}
-}
-
-func isNumeric(s string) bool {
-	if s == "" {
-		return false
-	}
-
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			return false
-		}
-	}
-
-	return true
-}
-
-type semver struct {
-	pre   string
-	parts [3]int
-}
-
-func parseVersion(v string) (semver, bool) {
-	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "+")
-	core, pre, _ := strings.Cut(v, "-")
-
-	fields := strings.Split(core, ".")
-	if len(fields) != 3 {
-		return semver{}, false
-	}
-
-	var out semver
-
-	for i, field := range fields {
-		n, err := strconv.Atoi(field)
-		if err != nil || n < 0 {
-			return semver{}, false
-		}
-
-		out.parts[i] = n
-	}
-
-	out.pre = pre
-
-	return out, true
+	return semver.Newer(running, installed)
 }
 
 func hostBinary() (string, error) {
