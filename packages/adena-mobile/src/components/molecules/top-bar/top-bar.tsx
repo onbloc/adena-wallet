@@ -1,5 +1,5 @@
 import React, { ReactElement, ReactNode } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { IconButton, Text } from '../../atoms';
 import { styles } from './top-bar.styles';
@@ -24,4 +24,17 @@ export const TopBar = ({ title, onBack, variant = onBack ? 'drillDown' : 'root',
     )}
     <View style={styles.trailing}>{trailing}</View>
   </View>
+);
+
+export interface TopBarTextButtonProps {
+  label: string;
+  onPress: () => void;
+  testID?: string;
+}
+
+// Small plain-text trailing action, e.g. "Skip" in onboarding.
+export const TopBarTextButton = ({ label, onPress, testID }: TopBarTextButtonProps): ReactElement => (
+  <Pressable testID={testID} accessibilityRole='button' accessibilityLabel={label} hitSlop={12} onPress={onPress} style={({ pressed }) => pressed && styles.pressed}>
+    <Text variant='meta'>{label}</Text>
+  </Pressable>
 );

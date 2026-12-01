@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { Text } from '../../../../src/components/atoms';
-import { TopBar } from '../../../../src/components/molecules';
+import { TopBar, TopBarTextButton } from '../../../../src/components/molecules';
 
 describe('TopBar', () => {
   it('goes back on drill-down pages', async () => {
@@ -31,5 +31,15 @@ describe('TopBar', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     await rerender(<TopBar variant='drillDown' />);
     expect(screen.queryByRole('header')).toBeNull();
+  });
+
+  it('renders a small text action in the trailing slot', async () => {
+    const onPress = jest.fn();
+
+    await render(<TopBar trailing={<TopBarTextButton label='Skip' onPress={onPress} testID='skip' />} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Skip')).toHaveStyle({ fontSize: 13 });
+    expect(screen.getByTestId('skip')).toBeTruthy();
   });
 });

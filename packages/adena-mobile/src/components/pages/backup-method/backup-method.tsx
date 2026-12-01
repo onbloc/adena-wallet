@@ -2,7 +2,7 @@ import React, { ReactElement, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { Button } from '../../atoms';
-import { BottomSheet, OptionCard, PageHeading, Screen, TopBar } from '../../molecules';
+import { BottomSheet, OptionCard, PageHeading, Screen, TopBar, TopBarTextButton } from '../../molecules';
 import { styles } from './backup-method.styles';
 
 export interface BackupMethodPageProps {
@@ -72,7 +72,7 @@ export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBac
       header={(
         <TopBar
           onBack={onBack}
-          trailing={<Button label='Skip' tone='tertiary' size='compact' fullWidth={false} onPress={onBackUpLater} testID='backup-later' />}
+          trailing={<TopBarTextButton label='Skip' onPress={onBackUpLater} testID='backup-later' />}
         />
       )}
     >

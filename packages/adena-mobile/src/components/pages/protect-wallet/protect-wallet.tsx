@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
 import { Button, Icon } from '../../atoms';
-import { PageHeading, Screen, TopBar } from '../../molecules';
+import { PageHeading, Screen, TopBar, TopBarTextButton } from '../../molecules';
 import { useStyles } from './protect-wallet.styles';
 
 export interface ProtectWalletPageProps {
@@ -24,7 +24,7 @@ export const ProtectWalletPage = ({ eyebrow, biometryLabel, onEnable, onSkip, on
       header={(
         <TopBar
           onBack={onBack}
-          trailing={<Button label='Skip' tone='tertiary' size='compact' fullWidth={false} onPress={onSkip} testID='protect-skip' />}
+          trailing={<TopBarTextButton label='Skip' onPress={onSkip} testID='protect-skip' />}
         />
       )}
       footer={<Button label={`Enable ${biometryLabel}`} onPress={onEnable} testID='protect-enable' />}
