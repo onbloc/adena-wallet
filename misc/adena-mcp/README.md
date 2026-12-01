@@ -391,9 +391,16 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - Tags, the pin commit and GitHub releases are made by the `onbloc-release`
   app, through the organization's `RELEASE_APP_ID` variable and
   `RELEASE_APP_PRIVATE_KEY` secret. The app needs contents (read and write).
-- A failed run can be re-run: versions already on npm, an existing tag on the
-  same commit and an existing GitHub release are skipped. Runs are not queued
-  against each other, so a pending run is never cancelled by a newer one.
+- A failed run can be re-run, failed jobs or all: the version comes from the
+  run's creation time, an rc reuses the pin commit its first attempt pushed,
+  and versions already on npm, an existing tag on the same commit and an
+  existing GitHub release are skipped. A release whose tag already exists is
+  accepted only from the same rc commit.
+- Runs are not queued against each other, so none is ever cancelled. Each
+  publishes under a holding dist-tag (`ci-pending`) and then points its
+  channel's dist-tag at the newest published build of that channel, checking
+  again after a pause. A run that finishes after a newer one therefore leaves
+  `qa`, `rc` or `latest` on the newer build.
 - rc and release runs also create a GitHub release for the tag.
 - Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
   every channel; give that environment required reviewers. Moving to npm

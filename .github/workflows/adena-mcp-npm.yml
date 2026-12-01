@@ -3,8 +3,11 @@ name: Release adena-mcp
 # Each run plans a version from the adena-wallet/mcp-v* tags, builds, publishes
 # to npm and tags the commit in one go. Tags, the plugin version commit and
 # GitHub releases are made by the onbloc-release app (RELEASE_APP_ID and
-# RELEASE_APP_PRIVATE_KEY). Publishing and tagging skip what already exists, so
-# a failed run can be re-run.
+# RELEASE_APP_PRIVATE_KEY). A run's version comes from its creation time, so
+# "Re-run all jobs" plans the same version, and publishing, tagging and the
+# GitHub release skip what already exists. Runs are not serialized: each points
+# its dist-tag at the newest published build of its channel, not at its own, so
+# a late or concurrent run never moves a channel back.
 #   qa       X.Y.Z-qa.<unix seconds>, dist-tag qa. Any branch. X.Y.Z is always
 #            the patch after the latest release (0.0.1 without releases).
 #   rc       X.Y.Z-rc.<unix seconds>, dist-tag rc. main only. When the plugin
@@ -46,13 +49,13 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read # the run's creation time
     env:
       CHANNEL: ${{ inputs.channel || 'qa' }}
     outputs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
-      also_tags: ${{ steps.plan.outputs.also_tags }}
       ref: ${{ steps.pins.outputs.ref }}
     steps:
       # Only rc may commit the plugin version to main.
@@ -92,20 +95,32 @@ jobs:
           VERSION: ${{ inputs.version }}
           BUMP: ${{ inputs.bump }}
           RC_TAG: ${{ inputs.rc_tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # The run's creation time survives re-runs, so they plan the same version.
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          timestamp=$(date -u -d "$created" +%s)
           node misc/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --version "$VERSION" \
-            --bump "$BUMP" --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+            --bump "$BUMP" --rc-tag "$RC_TAG" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
 
       - name: Resolve the commit
         id: ref
         env:
           FROM_TAG: ${{ steps.plan.outputs.from_tag }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          RETRY: ${{ steps.plan.outputs.retry }}
         run: |
-          if [ -n "$FROM_TAG" ]; then
-            echo "ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")" >> "$GITHUB_OUTPUT"
-          else
+          if [ -z "$FROM_TAG" ]; then
             echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
+          # A release that is already tagged is a retry only from the same rc commit.
+          if [ "$RETRY" = "true" ] && [ "$(git rev-list -n 1 "refs/tags/$TAG")" != "$ref" ]; then
+            echo "::error::$TAG is already released from another commit"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
       # A release must ship plugin files that pin it, so the rc it is built
       # from must already pin X.Y.Z. qa builds follow their dist-tag instead.
@@ -123,6 +138,14 @@ jobs:
           if [ "$CHANNEL" = "release" ]; then
             echo "the rc commit does not pin $CORE" >&2
             exit 1
+          fi
+
+          # A re-run finds the pin commit its first attempt pushed on top of REF.
+          head=$(git rev-parse "origin/$GITHUB_REF_NAME")
+          if [ "$(git rev-parse "$head^")" = "$REF" ] \
+            && [ "$(git log -1 --format=%s "$head")" = "chore(adena-mcp): pin the plugin to $CORE" ]; then
+            echo "ref=$head" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
 
           git config user.name "onbloc-release[bot]"
@@ -192,7 +215,6 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       TAG: ${{ needs.plan.outputs.tag }}
       NPM_TAG: ${{ needs.plan.outputs.npm_tag }}
-      ALSO_TAGS: ${{ needs.plan.outputs.also_tags }}
       REF: ${{ needs.plan.outputs.ref }}
     steps:
       - name: Issue the release app token
@@ -224,7 +246,8 @@ jobs:
         run: tar -xzf npm-dist.tgz
 
       # Platform packages go first so the launcher never points at missing
-      # versions. A version already on npm (from an earlier attempt) is skipped.
+      # versions. Each is published under a holding dist-tag; the channel's tag
+      # moves in the next step. A version already on npm is skipped.
       - name: Publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -235,13 +258,35 @@ jobs:
               echo "$name@$VERSION is already published"
               continue
             fi
-            npm publish "$dir" --access public --provenance --tag "$NPM_TAG"
+            npm publish "$dir" --access public --provenance --tag ci-pending
           done
-          for extra in $ALSO_TAGS; do
+
+      # The tag goes to the newest published build of the channel, not to this
+      # run's, so a run that finishes after a newer one leaves it alone. Checked
+      # again after a pause, which settles runs that moved it at the same time.
+      - name: Point the dist-tag at the newest build
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          promote() {
+            versions=$(npm view @adena-wallet/mcp versions --json --prefer-online 2>/dev/null || echo '[]')
+            target=$(node misc/adena-mcp/npm/release.mjs highest --channel "$NPM_TAG" \
+              --versions "$versions" --include "$VERSION")
             for dir in dist/mcp-*/ dist/mcp/; do
               name=$(node -p "require('./$dir/package.json').name")
-              npm dist-tag add "$name@$VERSION" "$extra"
+              current=$(npm view "$name" "dist-tags.$NPM_TAG" --prefer-online 2>/dev/null || true)
+              if [ "$current" != "$target" ]; then
+                npm dist-tag add "$name@$target" "$NPM_TAG"
+              fi
             done
+            echo "$NPM_TAG -> $target"
+          }
+          promote
+          sleep 20
+          promote
+          for dir in dist/mcp-*/ dist/mcp/; do
+            name=$(node -p "require('./$dir/package.json').name")
+            npm dist-tag rm "$name" ci-pending > /dev/null 2>&1 || true
           done
 
       - name: Tag the commit

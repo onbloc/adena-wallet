@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {
   bumpVersion,
   compareVersions,
+  highestForChannel,
   latestRelease,
   pinProblems,
   pinVersion,
@@ -48,8 +49,8 @@ test('starts from 0.0.1 without tags', () => {
     core: '0.0.1',
     tag: tag(`0.0.1-qa.${TS}`),
     npmTag: 'qa',
-    alsoTags: [],
     fromTag: '',
+    retry: false,
   });
   assert.equal(planRelease({ channel: 'rc', tags: [], bump: 'minor', timestamp: TS }).version, `0.1.0-rc.${TS}`);
 });
@@ -65,8 +66,6 @@ test('builds qa and rc above the latest release', () => {
   const rc = planRelease({ channel: 'rc', tags, bump: 'minor', timestamp: TS });
   assert.equal(rc.version, `0.2.0-rc.${TS}`);
   assert.equal(rc.npmTag, 'rc');
-  // qa keeps pointing at qa builds; testers on @qa never move to an rc.
-  assert.deepEqual(rc.alsoTags, []);
 
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.1.0' }), /above the latest release/);
   assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.2.0-rc.1' }), /must be X.Y.Z/);
@@ -85,7 +84,11 @@ test('releases the core of an rc', () => {
 
   assert.throws(() => planRelease({ channel: 'release', tags: [] }), /no rc tag/);
   assert.throws(() => planRelease({ channel: 'release', tags, rcTag: tag('0.9.0-rc.1') }), /does not exist/);
-  assert.throws(() => planRelease({ channel: 'release', tags: [...tags, tag('0.2.0')] }), /already released/);
+  assert.equal(latest.retry, false);
+
+  // The released version itself passes as a retry; the workflow checks that
+  // its tag is on the rc's commit.
+  assert.equal(planRelease({ channel: 'release', tags: [...tags, tag('0.2.0')] }).retry, true);
 
   // An old rc whose version was never released cannot become latest.
   const later = [tag('0.2.0-rc.1795996800'), tag('0.3.0-rc.1796083200'), tag('0.3.0')];
@@ -111,4 +114,22 @@ test('pins the plugin files without touching other content', () => {
   assert.equal(fs.readFileSync(manifest, 'utf8'), '{\n  "name": "adena",\n  "version": "0.2.0",\n  "keywords": []\n}\n');
   assert.match(fs.readFileSync(marketplace, 'utf8'), /"version": "0.2.0"/);
   fs.rmSync(dir, { recursive: true });
+});
+
+test('re-plans the same qa or rc version from the same timestamp', () => {
+  const tags = [tag('0.1.0')];
+  const first = planRelease({ channel: 'qa', tags, timestamp: '1796117400' });
+  const again = planRelease({ channel: 'qa', tags: [...tags, first.tag], timestamp: '1796117400' });
+  assert.equal(again.version, first.version);
+  assert.throws(() => planRelease({ channel: 'qa', tags, timestamp: '2026-12-01' }), /timestamp must be digits/);
+});
+
+test('points each dist-tag at the newest build of its channel', () => {
+  const versions = ['0.1.0', '0.2.0', '0.2.1-qa.1796000000', '0.2.1-qa.1796100000', '0.3.0-rc.1796000000', '0.2.1-3-gabc'];
+  assert.equal(highestForChannel(versions, 'qa'), '0.2.1-qa.1796100000');
+  assert.equal(highestForChannel(versions, 'rc'), '0.3.0-rc.1796000000');
+  assert.equal(highestForChannel(versions, 'latest'), '0.2.0');
+  // A late run for an older release still leaves latest on the newest one.
+  assert.equal(highestForChannel(['0.3.0', '0.2.0'], 'latest'), '0.3.0');
+  assert.equal(highestForChannel([], 'qa'), null);
 });

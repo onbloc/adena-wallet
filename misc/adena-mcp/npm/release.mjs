@@ -2,6 +2,8 @@
 //
 //   node npm/release.mjs plan --channel qa|rc|release [--version X.Y.Z] [--bump patch|minor|major] [--rc-tag TAG]
 //     (--version and --bump apply to rc only)
+//   node npm/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
+//     prints the newest published version of a channel, for its dist-tag
 //   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
 //   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
 //
@@ -101,20 +103,14 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
   const released = latestRelease(tags);
 
   if (channel === 'qa' || channel === 'rc') {
+    if (!/^\d+$/.test(timestamp)) throw new Error(`timestamp must be digits, got ${JSON.stringify(timestamp)}`);
     const core =
       channel === 'rc' && version ? requireCore(version, 'version') : bumpVersion(released ?? '0.0.0', channel === 'qa' ? 'patch' : bump);
     if (released && compareVersions(core, released) <= 0) {
       throw new Error(`${core} must be above the latest release ${released}`);
     }
     const full = `${core}-${channel}.${timestamp}`;
-    return {
-      version: full,
-      core,
-      tag: `${TAG_PREFIX}${full}`,
-      npmTag: channel,
-      alsoTags: [],
-      fromTag: '',
-    };
+    return { version: full, core, tag: `${TAG_PREFIX}${full}`, npmTag: channel, fromTag: '', retry: false };
   }
 
   if (channel === 'release') {
@@ -129,15 +125,30 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
     }
     if (!tags.includes(`${TAG_PREFIX}${rc}`)) throw new Error(`tag ${TAG_PREFIX}${rc} does not exist`);
     const core = parseVersion(rc).core.join('.');
-    if (tags.includes(`${TAG_PREFIX}${core}`)) throw new Error(`${core} is already released`);
-    // latest must never move back to an older version.
-    if (released && compareVersions(core, released) <= 0) {
+    // latest must never move back to an older version. The latest release
+    // itself passes only as a retry, which the workflow accepts when its tag
+    // is on the rc's commit.
+    const retry = tags.includes(`${TAG_PREFIX}${core}`);
+    if (released && compareVersions(core, released) < (retry ? 0 : 1)) {
       throw new Error(`${core} must be above the latest release ${released}`);
     }
-    return { version: core, core, tag: `${TAG_PREFIX}${core}`, npmTag: 'latest', alsoTags: [], fromTag: `${TAG_PREFIX}${rc}` };
+    return { version: core, core, tag: `${TAG_PREFIX}${core}`, npmTag: 'latest', fromTag: `${TAG_PREFIX}${rc}`, retry };
   }
 
   throw new Error(`unknown channel ${channel}; use qa, rc or release`);
+}
+
+// The newest version a dist-tag should point at: qa and rc follow their own
+// builds, latest follows releases. Setting the tag to this, rather than to the
+// run's own version, keeps a late or concurrent run from moving it back.
+export function highestForChannel(versions, channel) {
+  const matches = (version) => {
+    const parsed = parseVersion(version);
+    if (!parsed) return false;
+    if (channel === 'latest' || channel === 'release') return !parsed.pre;
+    return new RegExp(`^${channel}\\.\\d+$`).test(parsed.pre);
+  };
+  return highest(versions.filter(matches));
 }
 
 const read = (file) => fs.readFileSync(file, 'utf8');
@@ -196,14 +207,22 @@ function main([command, ...rest]) {
       version: flags.version || undefined,
       bump: flags.bump || undefined,
       rcTag: flags['rc-tag'] || undefined,
+      timestamp: flags.timestamp || undefined,
     });
     // GITHUB_OUTPUT lines.
     console.log(`version=${plan.version}`);
     console.log(`core=${plan.core}`);
     console.log(`tag=${plan.tag}`);
     console.log(`npm_tag=${plan.npmTag}`);
-    console.log(`also_tags=${plan.alsoTags.join(' ')}`);
     console.log(`from_tag=${plan.fromTag}`);
+    console.log(`retry=${plan.retry}`);
+    return 0;
+  }
+  if (command === 'highest') {
+    const versions = JSON.parse(flags.versions || '[]');
+    const list = Array.isArray(versions) ? versions : [versions];
+    if (flags.include) list.push(flags.include);
+    console.log(highestForChannel(list, flags.channel) ?? '');
     return 0;
   }
   if (command === 'pinned') {
@@ -215,7 +234,7 @@ function main([command, ...rest]) {
     pinVersion(requireCore(flags.version, '--version'));
     return 0;
   }
-  throw new Error('usage: release.mjs plan|pinned|pin [flags]');
+  throw new Error('usage: release.mjs plan|highest|pinned|pin [flags]');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
