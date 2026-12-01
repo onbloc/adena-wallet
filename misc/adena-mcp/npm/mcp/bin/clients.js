@@ -9,11 +9,20 @@ const path = require('node:path');
 const SERVER_NAME = 'adena';
 const PACKAGE = '@adena-wallet/mcp';
 
-// The npx command line that starts the server, pinned to this release so a
-// later publish never runs without the user updating on purpose.
+// A qa or rc build follows its npm dist-tag, so a newer one runs on the next
+// client start; a release is pinned, so a later publish never runs without the
+// user updating on purpose.
+function prereleaseChannel(version) {
+  const match = /^\d+\.\d+\.\d+-(qa|rc)\./.exec(version ?? '');
+  return match ? match[1] : null;
+}
+
 function serverCommand(version) {
-  const spec = version && version !== '0.0.0' ? `${PACKAGE}@${version}` : PACKAGE;
-  const args = ['-y', spec];
+  const channel = prereleaseChannel(version);
+  const pinned = version && version !== '0.0.0' ? `${PACKAGE}@${version}` : PACKAGE;
+  const spec = channel ? `${PACKAGE}@${channel}` : pinned;
+  // qa and rc re-resolve their dist-tag on every start instead of trusting npm's cache.
+  const args = channel ? ['--prefer-online', '-y', spec] : ['-y', spec];
   // Windows clients start commands without a shell, and npx is a .cmd script.
   if (process.platform === 'win32') {
     return { command: 'cmd', args: ['/c', 'npx', ...args] };
@@ -30,26 +39,46 @@ function appData() {
   return process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
 }
 
-// Clients configured through their own CLI.
-function cliClient(id, name, binary, addArgs) {
+// Clients configured through their own CLI. --force removes an existing entry
+// first, since these CLIs refuse to add a name twice.
+function cliClient(id, name, binary, addArgs, removeArgs, run = spawnSync) {
+  const exec = (args) => {
+    const result = run(binary, args, { encoding: 'utf8', shell: process.platform === 'win32' });
+    return { status: result.status, output: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim() };
+  };
+
   return {
     id,
     name,
     detect: () => onPath(binary),
-    register(server, { dryRun }) {
+    register(server, { dryRun, force }) {
+      const remove = [...removeArgs, SERVER_NAME];
       const args = [...addArgs, SERVER_NAME, '--', server.command, ...server.args];
       if (dryRun) {
-        return `would run: ${binary} ${args.join(' ')}`;
+        const steps = force ? [`${binary} ${remove.join(' ')}`, `${binary} ${args.join(' ')}`] : [`${binary} ${args.join(' ')}`];
+        return `would run: ${steps.join(' && ')}`;
       }
-      const result = spawnSync(binary, args, { encoding: 'utf8', shell: process.platform === 'win32' });
-      const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim();
+
+      const removed = force ? exec(remove) : null;
+      const result = exec(args);
       if (result.status === 0) {
-        return 'added';
+        return removed?.status === 0 ? 'replaced' : 'added';
       }
-      if (/already exists/i.test(output)) {
-        return `already configured (remove it with "${binary} mcp remove ${SERVER_NAME}" to re-add)`;
+      const reason = result.output || `${binary} exited with ${result.status}`;
+      if (removed?.status === 0) {
+        // The old entry is gone; say so, and how to put one back.
+        throw new Error(
+          `removed the existing ${SERVER_NAME} entry but could not add the new one (${reason}); ` +
+            `add it by hand: ${binary} ${args.join(' ')}`,
+        );
       }
-      throw new Error(output || `${binary} exited with ${result.status}`);
+      if (/already exists/i.test(result.output)) {
+        if (force) {
+          throw new Error(`could not remove the existing ${SERVER_NAME} entry: ${removed.output || 'unknown error'}`);
+        }
+        return 'already configured (use --force to replace it)';
+      }
+      throw new Error(reason);
     },
   };
 }
@@ -108,8 +137,8 @@ function clients() {
       : path.join(appData(), 'Claude', 'claude_desktop_config.json');
 
   return [
-    cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add', '--scope', 'user']),
-    cliClient('codex', 'Codex CLI', 'codex', ['mcp', 'add']),
+    cliClient('claude', 'Claude Code', 'claude', ['mcp', 'add', '--scope', 'user'], ['mcp', 'remove', '--scope', 'user']),
+    cliClient('codex', 'Codex CLI', 'codex', ['mcp', 'add'], ['mcp', 'remove']),
     jsonClient('cursor', 'Cursor', path.join(home, '.cursor', 'mcp.json'), 'mcpServers', stdioEntry),
     jsonClient('gemini', 'Gemini CLI', path.join(home, '.gemini', 'settings.json'), 'mcpServers', stdioEntry),
     jsonClient('claude-desktop', 'Claude Desktop', claudeDesktop, 'mcpServers', stdioEntry),
@@ -159,4 +188,10 @@ function registerClients(version, { only, dryRun, force }) {
   return lines;
 }
 
-module.exports = { registerClients, serverCommand, clientIds: () => clients().map((c) => c.id) };
+module.exports = {
+  registerClients,
+  serverCommand,
+  prereleaseChannel,
+  cliClient,
+  clientIds: () => clients().map((c) => c.id),
+};

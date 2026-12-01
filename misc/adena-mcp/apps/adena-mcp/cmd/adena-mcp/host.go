@@ -9,10 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/semver"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
@@ -114,9 +114,10 @@ func (h hostInstaller) Sync(ctx context.Context, log *slog.Logger) {
 	}
 }
 
-// upgrade replaces target with the bundled host when this release is newer.
+// upgrade replaces target with the bundled host when this release is newer,
+// or when this qa or rc build differs from it.
 func (h hostInstaller) upgrade(ctx context.Context, target string) (bool, error) {
-	if !newerVersion(version, binaryVersion(ctx, target)) {
+	if !shouldReplaceHost(version, binaryVersion(ctx, target)) {
 		return false, nil
 	}
 
@@ -253,61 +254,15 @@ func binaryVersion(ctx context.Context, path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newerVersion reports whether release is a newer semver than installed. An
-// installed host that reports no version is replaced; development builds
-// ("dev", git describe output) are never replaced automatically.
-func newerVersion(release, installed string) bool {
-	next, ok := parseVersion(release)
-	if !ok {
-		return false
+// shouldReplaceHost keeps a qa or rc server and its host from the same build,
+// even after moving between channels; a release replaces only an older host.
+// Development builds never replace a host.
+func shouldReplaceHost(running, installed string) bool {
+	if semver.IsChannelBuild(running) {
+		return installed != running
 	}
 
-	if installed == "" {
-		return true
-	}
-
-	current, ok := parseVersion(installed)
-	if !ok {
-		return false
-	}
-
-	for i := range 3 {
-		if next.parts[i] != current.parts[i] {
-			return next.parts[i] > current.parts[i]
-		}
-	}
-
-	// A release is newer than its own prereleases.
-	return next.pre == "" && current.pre != ""
-}
-
-type semver struct {
-	pre   string
-	parts [3]int
-}
-
-func parseVersion(v string) (semver, bool) {
-	core, pre, _ := strings.Cut(strings.TrimPrefix(v, "v"), "-")
-
-	fields := strings.Split(core, ".")
-	if len(fields) != 3 {
-		return semver{}, false
-	}
-
-	var out semver
-
-	for i, field := range fields {
-		n, err := strconv.Atoi(field)
-		if err != nil || n < 0 {
-			return semver{}, false
-		}
-
-		out.parts[i] = n
-	}
-
-	out.pre = pre
-
-	return out, true
+	return semver.Newer(running, installed)
 }
 
 func hostBinary() (string, error) {

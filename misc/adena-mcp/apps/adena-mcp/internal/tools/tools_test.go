@@ -24,6 +24,7 @@ import (
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/sessionkey"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
 
@@ -242,13 +243,18 @@ func (f *fakeHost) Install() ([]string, error) {
 }
 
 type testEnv struct {
-	bridge *fakeBridge
-	chain  *fakeChain
-	host   *fakeHost
-	keys   *sessionkey.Keyring
-	store  *session.Store
-	tools  map[string]*server.Tool
+	bridge  *fakeBridge
+	chain   *fakeChain
+	host    *fakeHost
+	keys    *sessionkey.Keyring
+	store   *session.Store
+	tools   map[string]*server.Tool
+	updates *fakeUpdates
 }
+
+type fakeUpdates struct{ notice *update.Notice }
+
+func (f *fakeUpdates) Check(context.Context) *update.Notice { return f.notice }
 
 func newEnv(t *testing.T) *testEnv {
 	t.Helper()
@@ -259,24 +265,26 @@ func newEnv(t *testing.T) *testEnv {
 			params: map[string]json.RawMessage{},
 			status: bridge.Status{HasWallet: true, Connected: true},
 		},
-		chain: &fakeChain{missing: map[string]bool{}},
-		host:  &fakeHost{installed: true},
-		keys:  sessionkey.NewKeyring(),
-		store: session.NewStore(filepath.Join(t.TempDir(), "sessions.json")),
-		tools: map[string]*server.Tool{},
+		chain:   &fakeChain{missing: map[string]bool{}},
+		host:    &fakeHost{installed: true},
+		keys:    sessionkey.NewKeyring(),
+		store:   session.NewStore(filepath.Join(t.TempDir(), "sessions.json")),
+		tools:   map[string]*server.Tool{},
+		updates: &fakeUpdates{},
 	}
 
 	env.chain.bridge = env.bridge
 
 	registry := server.NewRegistry()
 	Register(registry, &Deps{
-		Bridge: env.bridge,
-		Chain:  env.chain,
-		Host:   env.host,
-		Keys:   env.keys,
-		Store:  env.store,
-		Now:    func() time.Time { return testNow },
-		Config: config.Config{ApprovalTimeout: time.Minute, GasCeiling: 10_000_000},
+		Bridge:  env.bridge,
+		Chain:   env.chain,
+		Host:    env.host,
+		Updates: env.updates,
+		Keys:    env.keys,
+		Store:   env.store,
+		Now:     func() time.Time { return testNow },
+		Config:  config.Config{ApprovalTimeout: time.Minute, GasCeiling: 10_000_000},
 
 		VerifyRetryDelay: time.Millisecond,
 	})
@@ -382,6 +390,37 @@ func TestGetStatusStates(t *testing.T) {
 
 		if (c.want == stateReady) == hasStep || (c.want == stateReady) != hasAccount {
 			t.Errorf("%s: next_step=%t account=%t", c.want, hasStep, hasAccount)
+		}
+	}
+}
+
+func TestGetStatusReportsAnUpdate(t *testing.T) {
+	t.Parallel()
+
+	for _, unreachable := range []bool{false, true} {
+		env := newEnv(t)
+		if unreachable {
+			env.bridge.errs[bridge.MethodGetStatus] = &bridge.Error{Code: bridge.CodeHostUnavailable, Message: "down"}
+		}
+
+		res, err := env.call(t, "get_status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, ok := res.StructuredContent["update"]; ok || strings.Contains(res.Text, "Update:") {
+			t.Fatalf("no update must be reported without a notice: %+v", res.StructuredContent)
+		}
+
+		env.updates.notice = &update.Notice{Current: "0.2.0", Latest: "0.3.0", Channel: "latest", Action: "run setup"}
+
+		res, err = env.call(t, "get_status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if res.StructuredContent["update"] != env.updates.notice || !strings.Contains(res.Text, "Update: run setup") {
+			t.Fatalf("the notice must reach the agent in every state: %q %+v", res.Text, res.StructuredContent)
 		}
 	}
 }

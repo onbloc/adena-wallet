@@ -114,7 +114,7 @@ describe('AgentSetupScreen', () => {
     });
     renderScreen();
 
-    expect(await screen.findByText('npx -y @adena-wallet/mcp install-host')).toBeTruthy();
+    expect(await screen.findByText('npx -y @adena-wallet/mcp@latest install-host')).toBeTruthy();
     expect(chromeMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: AGENT_HOST_RECONNECT_MESSAGE,
     });

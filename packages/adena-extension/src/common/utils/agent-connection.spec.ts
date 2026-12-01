@@ -146,7 +146,7 @@ describe('agentHostInstallGuideOf', () => {
 
   it('gives the npx command to store builds', () => {
     expect(agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false }))
-      .toEqual({ kind: 'store', commands: ['npx -y @adena-wallet/mcp install-host'] });
+      .toEqual({ kind: 'store', commands: ['npx -y @adena-wallet/mcp@latest install-host'] });
     expect(
       agentHostInstallGuideOf({
         installType: 'normal',
@@ -186,8 +186,8 @@ describe('agentHostInstallGuideOf', () => {
     ).toEqual({
       kind: 'unlisted',
       commands: [
-        `npx -y @adena-wallet/mcp extensions add ${LOCAL_ID}`,
-        'npx -y @adena-wallet/mcp install-host',
+        `npx -y @adena-wallet/mcp@latest extensions add ${LOCAL_ID}`,
+        'npx -y @adena-wallet/mcp@latest install-host',
       ],
     });
   });

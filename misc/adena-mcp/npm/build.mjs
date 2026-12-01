@@ -5,11 +5,14 @@
 // Usage: node npm/build.mjs --version 0.1.0 [--platforms darwin-arm64,linux-x64] [--release]
 //
 // --release signs the macOS binaries with the hardened runtime, which needs
-// macOS, and checks that the plugin manifests pin this version.
+// macOS, and for a release (not a qa or rc build) checks that the plugin
+// manifests pin this version.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { pinProblems } from './release.mjs';
 
 const npmDir = path.dirname(fileURLToPath(import.meta.url));
 const moduleDir = path.dirname(npmDir);
@@ -26,15 +29,6 @@ const TARGETS = {
 };
 
 const BINARIES = ['adena-mcp', 'adena-agent-host'];
-
-// Plugin files that launch the server and must pin the released version.
-const PLUGIN_LAUNCHERS = ['plugin/.mcp.json', 'plugin/mcp.json', 'plugin/gemini-extension.json'];
-const PLUGIN_MANIFESTS = [
-  'plugin/.claude-plugin/plugin.json',
-  'plugin/.codex-plugin/plugin.json',
-  'plugin/.cursor-plugin/plugin.json',
-  'plugin/gemini-extension.json',
-];
 
 function parseArgs(argv) {
   const args = { platforms: Object.keys(TARGETS), release: false };
@@ -72,18 +66,8 @@ function codesign(file) {
 }
 
 function checkPluginVersion(version) {
-  const pinned = `@adena-wallet/mcp@${version}`;
-  for (const file of PLUGIN_LAUNCHERS) {
-    if (!fs.readFileSync(path.join(moduleDir, file), 'utf8').includes(`"${pinned}"`)) {
-      throw new Error(`${file} must launch ${pinned}`);
-    }
-  }
-  for (const file of PLUGIN_MANIFESTS) {
-    const manifest = JSON.parse(fs.readFileSync(path.join(moduleDir, file), 'utf8'));
-    if (manifest.version !== version) {
-      throw new Error(`${file} has version ${manifest.version}, want ${version}`);
-    }
-  }
+  const problems = pinProblems(version);
+  if (problems.length > 0) throw new Error(problems.join('\n'));
 }
 
 function buildPlatform(platform, version, launcher, release) {
@@ -147,7 +131,8 @@ if (release) {
   if (process.platform !== 'darwin') {
     throw new Error('--release signs macOS binaries and must run on macOS');
   }
-  checkPluginVersion(version);
+  // qa and rc builds follow their dist-tag; the plugin pins releases only.
+  if (!version.includes('-')) checkPluginVersion(version);
 }
 const launcher = JSON.parse(fs.readFileSync(path.join(npmDir, 'mcp', 'package.json'), 'utf8'));
 

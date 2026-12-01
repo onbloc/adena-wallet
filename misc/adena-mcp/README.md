@@ -63,8 +63,11 @@ installed browser, and adds the server, pinned to that version, to the AI
 clients it finds: Claude Code and Codex through their CLIs, Cursor, Gemini
 CLI, Claude Desktop, Windsurf and OpenCode through their JSON configs (a file
 that is not plain JSON is left alone, and an existing `adena` entry is kept
-unless `--force`). `--clients claude,cursor` picks clients, `--no-clients`
-only installs the host, `--dry-run` shows what would change. Then:
+unless `--force`, which replaces it in every client). `--clients claude,cursor`
+picks clients, `--no-clients` only installs the host, `--dry-run` shows what
+would change. A qa or rc build registers its dist-tag (`@adena-wallet/mcp@qa`,
+`@rc`) instead of its version, so a newer one runs on the next client start;
+see [Releasing to npm](#releasing-to-npm). Then:
 
 1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
    Adena opens a setup page in a tab that asks for the browser permission,
@@ -81,6 +84,22 @@ Every `adena-mcp` start keeps the installation current: it upgrades the host
 copy in `~/.adena-agent/bin` when the release is newer, and rewrites the
 browser manifests from the allowed extension list, which also covers browsers
 installed since. It never installs the host on its own.
+
+### Updates
+
+`get_status` asks the npm registry for the dist-tag of the running build's
+channel and reports a newer build as `update`, so the agent tells the user.
+
+- **Releases** stay pinned; nothing updates by itself. The agent suggests
+  `npx -y @adena-wallet/mcp@latest setup --force`, which pins the new release
+  in every client, then a client restart. The tag is checked at most hourly.
+- **qa and rc** always run the newest build of their channel: the client
+  starts `npx --prefer-online -y @adena-wallet/mcp@qa` (or `@rc`), which skips
+  npm's cached tag, so a restart picks up the new build. The tag is checked on
+  every `get_status`.
+
+Development builds do not check. `ADENA_MCP_NO_UPDATE_CHECK=1` turns the check
+off.
 
 ### Local setup (from source)
 
@@ -337,14 +356,105 @@ Chromium, Firefox) before a release.
 
 ## Releasing to npm
 
-Bump the plugin manifests and the version pinned in `plugin/.mcp.json`,
-`plugin/mcp.json` and `plugin/gemini-extension.json` to the release version,
-then push a tag `adena-mcp-v<version>` (for example `adena-mcp-v0.1.0`). The
-`adena-mcp-npm` workflow tests and builds the platform packages and the
-`@adena-wallet/mcp` launcher on macOS, signing the macOS binaries with the
-hardened runtime, and fails if the plugin files do not pin that version. A
-separate job publishes them with the `NPM_TOKEN` secret of the `npm-release`
-environment; give that environment required reviewers. The workflow's actions
-are pinned to commit SHAs. Moving to npm trusted publishing (OIDC) would drop
-the long-lived token; it needs the publisher configured on npmjs.com first. Run manually, the
-workflow builds only, and publishes only from `main` when asked to.
+The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
+run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
+`adena-wallet/mcp-v*` tags, tests, builds the platform packages and the
+`@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
+hardened runtime), publishes them to npm and tags the commit. Without any
+release tag, versions start at `0.0.1`.
+
+| Channel | Version | npm dist-tag | Branch | Inputs |
+|---|---|---|---|---|
+| `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | none. X.Y.Z is always the patch after the latest release; builds differ by their timestamp |
+| `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
+| `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag` (required), e.g. `adena-wallet/mcp-v0.2.0-rc.1796117400`. The rc's commit is rebuilt |
+
+**Tags.** All adena-mcp tags start with `adena-wallet/mcp-`, so they never
+match the extension's `v*.*.*` release tags.
+
+| Tag | Made by | Meaning |
+|---|---|---|
+| `adena-wallet/mcp-qa/<label>` | you, with `git push` | Asks for a qa build of the tagged commit. `<label>` is any name (e.g. `next`). Deleted after a successful run |
+| `adena-wallet/mcp-vX.Y.Z-qa.<unix seconds>` | the workflow | A published qa build |
+| `adena-wallet/mcp-vX.Y.Z-rc.<unix seconds>` | the workflow | A published rc |
+| `adena-wallet/mcp-vX.Y.Z` | the workflow | A published release |
+
+A qa build can come from any branch with a request tag, which also works
+before the workflow reaches `main` (`workflow_dispatch` needs the file on the
+default branch; a pushed tag does not):
+
+```sh
+git tag adena-wallet/mcp-qa/next && git push origin adena-wallet/mcp-qa/next
+```
+
+If a run fails, the request tag stays; delete it before pushing the same name
+again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-wallet/mcp-qa/next`.
+
+- qa, rc and release versions must be above the latest release, so npx and
+  the host's automatic upgrade treat them as newer, and `latest` never moves
+  back. Semver orders them `X.Y.Z-qa.* < X.Y.Z-rc.* < X.Y.Z`.
+- `qa` and `rc` are separate channels: an rc does not move the `qa` dist-tag,
+  so testers on `@qa` stay on qa builds.
+- A qa or rc server makes the host match its own version on start, in either
+  direction, so a machine that moves between channels never runs a server and
+  a host from different builds. A release replaces only an older host.
+- A release ships plugin files that pin it, so the rc it comes from must pin
+  `X.Y.Z`. When the plugin files pin another version, the rc run commits the
+  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) and builds
+  that commit. `main` requires pull requests, so the `onbloc-release` app must
+  be allowed to bypass them in the branch protection; otherwise the run stops
+  and says so.
+- Tags, the pin commit and GitHub releases are made by the `onbloc-release`
+  app, through the organization's `RELEASE_APP_ID` variable and
+  `RELEASE_APP_PRIVATE_KEY` secret. The app needs contents (read and write).
+- A failed run can be re-run, failed jobs or all: the version comes from the
+  run's creation time, an rc reuses the pin commit its first attempt pushed,
+  and versions already on npm, an existing tag on the same commit and an
+  existing GitHub release are skipped. A release whose tag already exists is
+  accepted only from the same rc commit.
+- Runs are not queued against each other, so none is ever cancelled. Each
+  publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
+  points the channel's dist-tag at the newest published build of that channel,
+  never lower than where it is. It holds the tag `adena-wallet/mcp-promote-lock`
+  while it reads, compares and writes. A run that finds the lock taken waits;
+  it takes the lock over only when the GitHub API reports the holder's run
+  attempt completed, since a lock's age does not prove its writer stopped.
+  Every lock deletion is a compare-and-delete on the observed tag object
+  (`--force-with-lease`). A failed registry read stops the run before anything
+  is written. A run that finishes after a newer one therefore leaves `qa`,
+  `rc` or `latest` on the newer build. If a run waits 15 minutes for a lock
+  whose run cannot be found, it fails; delete the tag by hand once that run is
+  known to have stopped.
+- `release` takes the rc to release by name, so re-running it releases the
+  same rc even if a newer one appeared meanwhile.
+- rc and release runs also create a GitHub release for the tag.
+- Publishing uses the `NPM_TOKEN` secret of the `npm-release` environment for
+  every channel; give that environment required reviewers. Moving to npm
+  trusted publishing (OIDC) would drop the long-lived token; it needs the
+  publisher configured on npmjs.com first. The workflow's actions are pinned to
+  commit SHAs.
+- The first publish of a package also becomes its `latest` on npm, whatever its
+  dist-tag. Until the first release, `npx -y @adena-wallet/mcp` without a tag
+  may run a qa build.
+- A broken version cannot be unpublished after 72 hours. Mark it with
+  `npm deprecate @adena-wallet/mcp@<version> "<reason>"` and point the dist-tag
+  back: `npm dist-tag add @adena-wallet/mcp@<good version> <tag>` (and the same
+  for each `@adena-wallet/mcp-<platform>` package).
+
+**QA:**
+
+```sh
+npx -y @adena-wallet/mcp@qa setup           # first install
+npx -y @adena-wallet/mcp@qa setup --force   # only if the client still pins an older version
+```
+
+After a new qa build, `get_status` reports it, and a restart of the AI client
+runs it: the client starts `@adena-wallet/mcp@qa` with `--prefer-online`, which
+resolves to the new build, and that build upgrades the host in
+`~/.adena-agent/bin` on start. Reload the unpacked Adena build in
+`chrome://extensions` when its zip changes; extracting each zip to the same
+directory keeps its extension id, so it stays allowed.
+
+Local checks: `node --test npm/test/` (launcher, client registration and
+release planning) and `node npm/release.mjs plan --channel qa` to see what a
+run would publish.

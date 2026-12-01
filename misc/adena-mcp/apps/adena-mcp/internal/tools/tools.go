@@ -18,6 +18,7 @@ import (
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/sessionkey"
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
 )
 
@@ -46,14 +47,21 @@ type Host interface {
 	Hints() []string
 }
 
+// Updates reports a newer published adena-mcp, or nil.
+type Updates interface {
+	Check(ctx context.Context) *update.Notice
+}
+
 // Deps are the collaborators shared by every tool.
 type Deps struct {
 	Bridge Bridge
 	Chain  Chain
 	Host   Host
-	Keys   *sessionkey.Keyring
-	Store  *session.Store
-	Now    func() time.Time
+	// Updates is optional; get_status reports its notice.
+	Updates Updates
+	Keys    *sessionkey.Keyring
+	Store   *session.Store
+	Now     func() time.Time
 	// Protection is the process hardening report; create_session needs it full.
 	Protection hardening.Report
 	Config     config.Config
