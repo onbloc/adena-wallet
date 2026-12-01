@@ -355,7 +355,7 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/d
 | Tools against a fake Adena and chain | Unit tests | `internal/tools` |
 | Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
 | Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
-| npm release build | macOS, with `-race` | `Publish adena-mcp to npm` workflow |
+| npm release build | macOS, with `-race` | `Release adena-mcp` workflow |
 
 Not automated: the end-to-end flow in a real browser (installing the host,
 the permission prompt, the restart, approving popups, signing on a network).
@@ -408,15 +408,21 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   a host from different builds. A release replaces only an older host.
 - A release ships plugin files that pin it, so the rc it comes from must pin
   `X.Y.Z`. When the plugin files pin another version, the rc run commits the
-  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) and builds
-  that commit. `main` requires pull requests, so the `onbloc-release` app must
-  be allowed to bypass them in the branch protection; otherwise the run stops
-  and says so.
-- Tags, the pin commit and GitHub releases are made by the `onbloc-release`
-  app, through the organization's `RELEASE_APP_ID` variable and
-  `RELEASE_APP_PRIVATE_KEY` secret. The app needs contents (read and write).
+  new pin to `main` (`chore(adena-mcp): pin the plugin to X.Y.Z`) in the `pin`
+  job and builds that commit. `main` requires pull requests, so the
+  `onbloc-release` app must be allowed to bypass them in the branch
+  protection; otherwise the run stops and says so. The pin lands on `main`
+  before the build and the publish approval, so a run that fails later leaves
+  it there for the next rc, and such an rc asks the `npm-release` reviewers
+  twice (pin, then publish).
+- rc and release tags, the pin commit and GitHub releases are made by the
+  `onbloc-release` app, through the `RELEASE_APP_ID` variable and the
+  `RELEASE_APP_PRIVATE_KEY` secret of the `npm-release` environment. The app
+  needs contents (read and write). qa tags, the promotion lock and the qa
+  request tag deletion use the workflow token.
 - A failed run can be re-run, failed jobs or all: the version comes from the
-  run's creation time, an rc reuses the pin commit its first attempt pushed,
+  run's creation time, an rc reuses the pin commit an earlier attempt pushed
+  (found in `main`'s history even after `main` moved on),
   and versions already on npm, an existing tag on the same commit and an
   existing GitHub release are skipped. A release whose tag already exists is
   accepted only from the same rc commit.
@@ -450,7 +456,12 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
     runs.
   - Add a tag ruleset that lets only the release app create rc and release
     tags: include `adena-wallet/mcp-v*` and exclude `adena-wallet/mcp-v*-qa.*`.
-    The workflow token creates the qa tags and `adena-wallet/mcp-promote-lock`.
+    The workflow token creates the qa tags and `adena-wallet/mcp-promote-lock`,
+    so leave those outside the ruleset, and limit who may push the qa request
+    tags (`adena-wallet/mcp-qa/*`). A release accepts only an rc tag with one
+    stamp (`X.Y.Z-rc.<n>`), so a tag in the excluded pattern cannot pass as one.
+  - Limit `npm-release` with "Selected branches and tags" to the `main` branch
+    and no tag rules.
 - A release is refused unless its rc commit is on `main`. Moving to npm
   trusted publishing (OIDC) would drop the long-lived token; it needs the
   publisher configured on npmjs.com first. The workflow's actions are pinned to

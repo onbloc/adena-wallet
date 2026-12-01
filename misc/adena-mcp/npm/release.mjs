@@ -89,7 +89,11 @@ const highest = (versions) => versions.sort(compareVersions).at(-1) ?? null;
 
 export const latestRelease = (tags) => highest(versionsOf(tags).filter((v) => !parseVersion(v).pre));
 
-export const latestRc = (tags) => highest(versionsOf(tags).filter((v) => /^rc\./.test(parseVersion(v).pre)));
+// Channel builds carry exactly one stamp, X.Y.Z-rc.<n> or X.Y.Z-qa.<n>, so a
+// tag such as X.Y.Z-rc.1-qa.x is neither.
+const RC_PRERELEASE = /^rc\.\d+$/;
+
+export const latestRc = (tags) => highest(versionsOf(tags).filter((v) => RC_PRERELEASE.test(parseVersion(v).pre)));
 
 function requireCore(version, name) {
   const parsed = parseVersion(version);
@@ -123,7 +127,7 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
       throw new Error(`rc_tag is required${newest ? `; the newest rc is ${TAG_PREFIX}${newest}` : '; there is no rc yet'}`);
     }
     const rc = rcTag.startsWith(TAG_PREFIX) ? rcTag.slice(TAG_PREFIX.length) : rcTag;
-    if (!/^rc\./.test(parseVersion(rc)?.pre ?? '')) {
+    if (!RC_PRERELEASE.test(parseVersion(rc)?.pre ?? '')) {
       throw new Error(`${rcTag} is not an rc tag`);
     }
     if (!tags.includes(`${TAG_PREFIX}${rc}`)) throw new Error(`tag ${TAG_PREFIX}${rc} does not exist`);
