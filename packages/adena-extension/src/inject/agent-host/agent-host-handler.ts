@@ -160,7 +160,7 @@ const requireMasterRequestsAllowed = async (core: InjectCore): Promise<void> => 
     throw new AgentHostRequestError(
       'master_requests_disabled',
       'direct master account requests are turned off in Adena '
-      + '(Settings > Security & Privacy > AI Agent Connection)',
+      + '(Settings > AI Agent Connection)',
     );
   }
 };

@@ -37,7 +37,7 @@ the API.
 | `inject/agent-host/agent-popup.ts` | Popup size check and detection of open Adena popups |
 | `inject/message/sender-identity.ts` | Web page requests take their identity from the browser, never `agent:` |
 | `inject/message/methods/common.ts` | Popups accept answers only from Adena's own pages (and agent popups only from their window) |
-| `pages/popup/certify/agent-connection` | Settings > Security & Privacy > AI Agent Connection |
+| `pages/popup/certify/agent-connection` | Settings > AI Agent Connection |
 | `pages/web/agent-setup-screen` | The setup page (`agent-setup.html`): permission, restart, host |
 | `hooks/certify/use-agent-connection-settings.ts` | Switch, permission, status and policy state shared by both screens |
 | `common/utils/agent-connection.ts` | Setup steps, opening the setup page, restart and host retry requests |
@@ -49,7 +49,7 @@ feature adds no permission prompt on update.
 
 ## Turning it on
 
-**Settings → Security & Privacy → AI Agent Connection:**
+**Settings → AI Agent Connection:**
 
 | Control | Default | Effect |
 |---|---|---|
@@ -96,9 +96,11 @@ flowchart TD
    policy. The page never unlocks Adena or edits the policy; it stays open
    while locked, since the restart locks Adena.
 
-The bridge reports `connected` one second after `connectNative`, unless the
-port has gone by then: a missing or refused host disconnects at once, so the
-status does not flash **Connected**.
+The bridge reports `connected` only when the host sends `host_ready`, after
+it owns the socket. An open port is not enough: a new host waits up to 3
+seconds for an exiting one to release the socket before it reports
+`host_busy`. When the host goes away, the bridge reconnects on a backoff (1 s,
+3 s, 10 s, 30 s, then every 60 s) that only `host_ready` resets.
 
 The screen shows the connection status, including when another browser
 already serves agents (the host's `host_busy` notification). Turning the
@@ -113,7 +115,7 @@ Manage Sessions to revoke them.
 `agent-host-bridge.ts` connects when the switch is on and the permission is
 granted, and passes each message from the host to `handleAgentHostMessage`:
 
-1. A `host_busy` notification only updates the status.
+1. A `host_ready` or `host_busy` notification only updates the status.
 2. The request is parsed (`id`, known `method`, object `params`, the host's
    `peer`, the `token`); anything malformed is answered with
    `invalid_request`.

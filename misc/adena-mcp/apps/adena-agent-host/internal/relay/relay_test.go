@@ -456,3 +456,65 @@ func TestRelayStopsOnCancelWhileTheBrowserStaysOpen(t *testing.T) {
 		t.Fatalf("pending call got %v, want extension_disconnected", err)
 	}
 }
+
+func TestListenWaitTakesOverOnceTheSocketIsReleased(t *testing.T) {
+	t.Parallel()
+
+	dir, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	socket := filepath.Join(dir, "a.sock")
+
+	previous, err := Listen(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The previous host exits a moment after the new one starts.
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+
+		_ = previous.Close()
+	}()
+
+	listener, err := ListenWait(socket, 3*time.Second)
+	if err != nil {
+		t.Fatalf("the new host must take over the released socket: %v", err)
+	}
+
+	_ = listener.Close()
+}
+
+func TestListenWaitReportsAHostThatKeepsServing(t *testing.T) {
+	t.Parallel()
+
+	dir, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	socket := filepath.Join(dir, "a.sock")
+
+	other, err := Listen(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = other.Close() })
+
+	start := time.Now()
+
+	if _, err := ListenWait(socket, 400*time.Millisecond); !errors.Is(err, ErrHostRunning) {
+		t.Fatalf("got %v, want ErrHostRunning", err)
+	}
+
+	if waited := time.Since(start); waited < 400*time.Millisecond {
+		t.Fatalf("gave up after %v, before the wait ended", waited)
+	}
+}

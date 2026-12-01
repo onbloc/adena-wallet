@@ -20,9 +20,61 @@ export const AGENT_HOST_INSTALL_COMMAND = 'npx -y @adena-wallet/mcp@latest insta
 // The host always allows this id and the Firefox store add-on id.
 const STORE_CHROME_EXTENSION_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
 
+// The agents the setup page offers, one per major model provider. Other MCP
+// clients are covered by misc/adena-mcp/README.md.
+export type AgentClientId = 'claude' | 'codex' | 'gemini';
+
+export interface AgentClient {
+  id: AgentClientId;
+  name: string;
+  vendor: string;
+  // Adds a locally built adena-mcp, run from misc/adena-mcp, to the agent.
+  localAddCommand: string;
+}
+
+export const AGENT_CLIENTS: readonly AgentClient[] = [
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    vendor: 'Anthropic',
+    localAddCommand: 'claude mcp add adena -- "$PWD/bin/adena-mcp"',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    vendor: 'OpenAI',
+    localAddCommand: 'codex mcp add adena -- "$PWD/bin/adena-mcp"',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini CLI',
+    vendor: 'Google',
+    localAddCommand: 'gemini mcp add adena "$PWD/bin/adena-mcp"',
+  },
+];
+
+export const DEFAULT_AGENT_CLIENT: AgentClientId = 'claude';
+
+export const agentClientOf = (id: AgentClientId): AgentClient =>
+  AGENT_CLIENTS.find(client => client.id === id) ?? AGENT_CLIENTS[0];
+
+// Installs the host and adds adena-mcp, pinned to the release, to the agent.
+export const agentSetupCommandOf = (client: AgentClientId): string =>
+  `npx -y @adena-wallet/mcp@latest setup --clients ${client}`;
+
+export type AgentHostInstallKind = 'store' | 'local' | 'unlisted';
+
 export interface AgentHostInstallGuide {
-  kind: 'store' | 'local' | 'unlisted';
-  commands: string[];
+  kind: AgentHostInstallKind;
+  // Firefox builds keep the store add-on id, which the host allows already.
+  extensionId: string | null;
+}
+
+export interface AgentHostInstallSteps {
+  // Installs the host; a development build also adds adena-mcp to the agent.
+  install: string[];
+  // Adds adena-mcp to the agent.
+  addAgent: string[];
 }
 
 export const agentHostInstallGuideOf = ({
@@ -34,26 +86,44 @@ export const agentHostInstallGuideOf = ({
   extensionId: string;
   firefox: boolean;
 }): AgentHostInstallGuide => {
-  // Firefox builds keep the store add-on id, which the host allows already.
-  const idFlag = firefox ? '' : ` -chrome-extension-id ${extensionId}`;
+  const ownId = firefox ? null : extensionId;
   if (installType === 'development') {
+    return { kind: 'local', extensionId: ownId };
+  }
+  if (firefox || extensionId === STORE_CHROME_EXTENSION_ID) {
+    return { kind: 'store', extensionId: null };
+  }
+  return { kind: 'unlisted', extensionId: ownId };
+};
+
+export const agentHostInstallStepsOf = (
+  guide: AgentHostInstallGuide,
+  client: AgentClientId,
+): AgentHostInstallSteps => {
+  const setup = agentSetupCommandOf(client);
+  if (guide.kind === 'local') {
+    const idFlag = guide.extensionId ? ` -chrome-extension-id ${guide.extensionId}` : '';
+    const add = agentClientOf(client).localAddCommand;
     return {
-      kind: 'local',
-      commands: [
+      install: [
         'cd misc/adena-mcp',
         'make build-all',
         `./bin/adena-agent-host install -detect=false${idFlag}`,
-        'claude mcp add adena -- "$PWD/bin/adena-mcp"',
+        add,
       ],
+      addAgent: ['cd misc/adena-mcp', add],
     };
   }
-  if (firefox || extensionId === STORE_CHROME_EXTENSION_ID) {
-    return { kind: 'store', commands: [AGENT_HOST_INSTALL_COMMAND] };
+  if (guide.kind === 'unlisted' && guide.extensionId) {
+    return {
+      install: [
+        `npx -y @adena-wallet/mcp@latest extensions add ${guide.extensionId}`,
+        AGENT_HOST_INSTALL_COMMAND,
+      ],
+      addAgent: [setup],
+    };
   }
-  return {
-    kind: 'unlisted',
-    commands: [`npx -y @adena-wallet/mcp@latest extensions add ${extensionId}`, AGENT_HOST_INSTALL_COMMAND],
-  };
+  return { install: [AGENT_HOST_INSTALL_COMMAND], addAgent: [setup] };
 };
 
 export const readAgentHostInstallGuide = async (): Promise<AgentHostInstallGuide> => {
@@ -183,9 +253,14 @@ export const connectionStatusViewOf = (
   enabled: boolean,
   step: AgentSetupStep,
   status: AgentHostStatus | null,
+  checking = false,
 ): AgentConnectionStatusView => {
   if (!enabled) {
     return { label: 'Off', tone: 'neutral' };
+  }
+  // Until the background confirms, a stored failure may be stale.
+  if (checking && step !== 'ready') {
+    return { label: 'Checking connection…', tone: 'neutral' };
   }
   switch (step) {
     case 'ready':

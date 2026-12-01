@@ -28,6 +28,10 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// hostTakeoverWait is how long a new host waits for an exiting one to release
+// the socket before it reports another browser as serving agents.
+const hostTakeoverWait = 3 * time.Second
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "adena-agent-host:", err)
@@ -163,18 +167,25 @@ func serve(args []string) error {
 
 	socket := agentpath.SocketPath(home)
 
-	listener, err := relay.Listen(socket)
+	listener, err := relay.ListenWait(socket, hostTakeoverWait)
 	if err != nil {
 		if errors.Is(err, relay.ErrHostRunning) {
 			busy := runningBrowser(socket)
 			log.Warn("another browser already serves agents", "socket", socket, "browser", busy)
 
-			if notifyErr := notifyBusy(busy); notifyErr != nil {
+			if notifyErr := notify(bridge.HostEvent{Event: bridge.HostBusyEvent, Browser: busy}); notifyErr != nil {
 				log.Warn("could not tell the extension", "error", notifyErr)
 			}
 		}
 
 		return err
+	}
+
+	// An open port is not readiness: a takeover can keep it open for seconds.
+	if err := notify(bridge.HostEvent{Event: bridge.HostReadyEvent}); err != nil {
+		_ = listener.Close()
+
+		return fmt.Errorf("tell the extension the host is ready: %w", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -204,10 +215,10 @@ func runningBrowser(socket string) string {
 	return info.Browser
 }
 
-// notifyBusy tells this browser's Adena why the host is exiting, so it can
-// show the user which browser serves agents instead.
-func notifyBusy(browser string) error {
-	message, err := json.Marshal(bridge.HostEvent{Event: bridge.HostBusyEvent, Browser: browser})
+// notify sends this browser's Adena a host event: host_ready once the host
+// owns the socket, or host_busy naming the browser that serves agents instead.
+func notify(event bridge.HostEvent) error {
+	message, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}

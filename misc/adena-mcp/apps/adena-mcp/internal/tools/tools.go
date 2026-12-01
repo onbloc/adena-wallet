@@ -157,7 +157,7 @@ func bridgeError(err error) error {
 		return &server.ToolError{
 			Code: "master_requests_disabled",
 			Message: "the user has not allowed master account requests; sign with a session (create_session), " +
-				"or ask the user to turn on Settings > Security & Privacy > AI Agent Connection > " +
+				"or ask the user to turn on Settings > AI Agent Connection > " +
 				"Allow master account requests in Adena",
 		}
 	default:

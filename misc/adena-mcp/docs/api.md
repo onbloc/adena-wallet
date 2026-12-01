@@ -211,8 +211,15 @@ native-endian length followed by JSON: up to 1 MiB from the host, up to
 4 MiB accepted from the browser. Requests are the socket requests with the
 host's id and `peer`; responses are `{id, result}` or `{id, error}`.
 
-A host that finds another browser already serving the socket sends one
-notification and exits:
+Once the host owns the socket, it sends one notification before relaying:
+
+```json
+{"event":"host_ready"}
+```
+
+A host that finds another browser already serving the socket (after waiting
+up to 3 seconds for an exiting host to release it) sends one notification and
+exits instead:
 
 ```json
 {"event":"host_busy","browser":"<name of the browser serving agents>"}

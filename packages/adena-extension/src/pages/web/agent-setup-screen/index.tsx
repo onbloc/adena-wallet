@@ -1,8 +1,13 @@
 import IconCheck from '@assets/web/web-check-circle.svg';
 import {
+  AGENT_CLIENTS,
+  AgentClientId,
+  agentClientOf,
   AgentHostInstallGuide,
+  agentHostInstallStepsOf,
   AgentSetupStep,
   agentSetupStepOf,
+  DEFAULT_AGENT_CLIENT,
   hostBusyText,
   hostErrorText,
   readAgentHostInstallGuide,
@@ -46,7 +51,7 @@ const stepStateOf = (current: AgentSetupStep, steps: AgentSetupStep[]): StepStat
   return steps.every(step => STEP_ORDER.indexOf(step) < currentIndex) ? 'done' : 'pending';
 };
 
-const SETTINGS_PATH = 'Settings → Security & Privacy → AI Agent Connection';
+const SETTINGS_PATH = 'Settings → AI Agent Connection';
 
 const AgentSetupScreen = (): ReactElement => {
   const theme = useTheme();
@@ -54,6 +59,7 @@ const AgentSetupScreen = (): ReactElement => {
   const { existWallet, isLoadingExistWallet } = useWallet();
   const { loaded, enabled, permitted, status, errorMessage, enable } = useAgentConnectionSettings();
   const [installGuide, setInstallGuide] = useState<AgentHostInstallGuide | null>(null);
+  const [client, setClient] = useState<AgentClientId>(DEFAULT_AGENT_CLIENT);
 
   useEffect(() => {
     readAgentHostInstallGuide().then(setInstallGuide);
@@ -132,7 +138,9 @@ const AgentSetupScreen = (): ReactElement => {
       case 'install_host':
         return (
           <>
-            {installGuide && <InstallGuide guide={installGuide} />}
+            {installGuide && (
+              <InstallGuide guide={installGuide} client={client} onSelectClient={setClient} />
+            )}
             <Row style={{ columnGap: 8, alignItems: 'center' }}>
               <PulseDot />
               <WebText type='body5' color={theme.webNeutral._400}>
@@ -179,6 +187,15 @@ const AgentSetupScreen = (): ReactElement => {
           <Lead>
             Ask your AI agent to connect to your Adena wallet. Adena shows a popup to approve it.
           </Lead>
+          {installGuide && (
+            <InfoBox>
+              <WebText type='title5'>Add Adena to an AI agent</WebText>
+              <AgentClientPicker selected={client} onSelect={setClient} />
+              <CommandBlock
+                commands={agentHostInstallStepsOf(installGuide, client).addAgent}
+              />
+            </InfoBox>
+          )}
           <InfoBox>
             <WebText type='title5'>Agent permissions</WebText>
             <Hint>
@@ -207,23 +224,65 @@ const INSTALL_TEXTS: Record<AgentHostInstallGuide['kind'], { lead: string; hint:
   },
 };
 
-const InstallGuide = ({ guide }: { guide: AgentHostInstallGuide }): ReactElement => {
+const InstallGuide = ({
+  guide,
+  client,
+  onSelectClient,
+}: {
+  guide: AgentHostInstallGuide;
+  client: AgentClientId;
+  onSelectClient: (client: AgentClientId) => void;
+}): ReactElement => {
   const text = INSTALL_TEXTS[guide.kind];
-  const commands = guide.commands.join('\n');
   return (
     <>
       <Lead>{text.lead}</Lead>
+      {guide.kind === 'local' && (
+        <AgentClientPicker selected={client} onSelect={onSelectClient} />
+      )}
       <Hint>{text.hint}</Hint>
-      <Row style={{ columnGap: 8, width: '100%', alignItems: 'flex-start' }}>
-        <CommandBox>{commands}</CommandBox>
-        <WebCopyButton width={80} copyText={commands} />
-      </Row>
+      <CommandBlock commands={agentHostInstallStepsOf(guide, client).install} />
       {guide.kind === 'local' && (
         <Hint>
-          The last line adds adena-mcp to Claude Code; see misc/adena-mcp/README.md for other clients.
+          {`The last line adds adena-mcp to ${agentClientOf(client).name}; see misc/adena-mcp/README.md for other clients.`}
         </Hint>
       )}
     </>
+  );
+};
+
+const AgentClientPicker = ({
+  selected,
+  onSelect,
+}: {
+  selected: AgentClientId;
+  onSelect: (client: AgentClientId) => void;
+}): ReactElement => (
+  <ClientPicker role='radiogroup' aria-label='AI agent'>
+    {AGENT_CLIENTS.map(option => (
+      <ClientOption
+        key={option.id}
+        type='button'
+        role='radio'
+        aria-checked={option.id === selected}
+        selected={option.id === selected}
+        onClick={(): void => onSelect(option.id)}
+      >
+        <span className='name'>{option.name}</span>
+        <span className='vendor'>{option.vendor}</span>
+      </ClientOption>
+    ))}
+  </ClientPicker>
+);
+
+const CommandBlock = ({ commands }: { commands: string[] }): ReactElement => {
+  const text = commands.join('\n');
+  return (
+    <Row style={{ columnGap: 8, width: '100%', alignItems: 'flex-start' }}>
+      <CommandBox>{text}</CommandBox>
+      {/* A new command gets a fresh button, so a recent copy never blocks it. */}
+      <WebCopyButton key={text} width={80} copyText={text} />
+    </Row>
   );
 };
 
@@ -338,6 +397,40 @@ const CommandBox = styled.code`
   white-space: pre;
   overflow-x: auto;
   user-select: all;
+`;
+
+const ClientPicker = styled.div`
+  display: flex;
+  width: 100%;
+  column-gap: 8px;
+`;
+
+const ClientOption = styled.button.withConfig({
+  shouldForwardProp: (prop): boolean => prop !== 'selected',
+})<{ selected: boolean }>`
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  row-gap: 2px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid
+    ${({ selected, theme }): string => (selected ? theme.webPrimary._100 : theme.webNeutral._800)};
+  background: ${({ selected, theme }): string =>
+    selected ? `${theme.webPrimary._100}1f` : theme.webNeutral._900};
+  text-align: left;
+  cursor: pointer;
+
+  .name {
+    color: ${getTheme('webNeutral', '_100')};
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .vendor {
+    color: ${getTheme('webNeutral', '_400')};
+    font-size: 12px;
+  }
 `;
 
 const PulseDot = styled.span`

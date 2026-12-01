@@ -91,7 +91,7 @@ replaces the host copy when the release is newer, and rewrites the manifests
 from `extensions.json` (leaving identical ones untouched), which also covers
 browsers installed since. It never installs the host on its own.
 
-In Adena, the user turns on **Settings → Security & Privacy → AI Agent
+In Adena, the user turns on **Settings → AI Agent
 Connection → Enable agent connection**. Without the optional
 `nativeMessaging` permission this opens Adena's setup page, which requests
 the permission, restarts Adena if the running service worker lacks

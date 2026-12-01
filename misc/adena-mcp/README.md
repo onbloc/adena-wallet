@@ -69,7 +69,7 @@ would change. A qa or rc build registers its dist-tag (`@adena-wallet/mcp@qa`,
 `@rc`) instead of its version, so a newer one runs on the next client start;
 see [Releasing to npm](#releasing-to-npm). Then:
 
-1. In Adena, turn on **Settings → Security & Privacy → AI Agent Connection**.
+1. In Adena, turn on **Settings → AI Agent Connection**.
    Adena opens a setup page in a tab that asks for the browser permission,
    restarts Adena when the browser needs it (a running service worker does not
    gain `connectNative`) and reopens itself, and waits for the host. The agent
@@ -132,7 +132,7 @@ repository. Needs Node.js with pnpm, Go 1.26 and `make`.
    `codex mcp add adena -- "$PWD/bin/adena-mcp"`; other clients take the same
    absolute path (see [Plugins and other clients](#plugins-and-other-clients)).
 
-4. Turn on **Settings → Security & Privacy → AI Agent Connection** in
+4. Turn on **Settings → AI Agent Connection** in
    Adena and follow its setup page, then restart the AI
    client and ask it to connect the Adena wallet.
 

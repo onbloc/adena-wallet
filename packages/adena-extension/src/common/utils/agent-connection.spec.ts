@@ -4,7 +4,10 @@ import {
 } from '@inject/agent-host/agent-host-protocol';
 
 import {
+  AGENT_CLIENTS,
+  agentClientOf,
   agentHostInstallGuideOf,
+  agentHostInstallStepsOf,
   AgentSetupState,
   agentSetupStepOf,
   connectionStatusViewOf,
@@ -118,6 +121,17 @@ describe('connectionStatusViewOf', () => {
     });
   });
 
+  it('does not ask to continue setup while the background is still checking', () => {
+    const stale = { connected: false, error: 'Native host has exited.', updatedAt: 0 };
+
+    expect(connectionStatusViewOf(true, 'install_host', stale, true)).toEqual({
+      label: 'Checking connection…',
+      tone: 'neutral',
+    });
+    expect(connectionStatusViewOf(true, 'ready', null, true).label).toBe('Connected');
+    expect(connectionStatusViewOf(false, 'allow', null, true).label).toBe('Off');
+  });
+
   it('explains a refused host and keeps unknown reasons as they are', () => {
     expect(
       hostErrorText('Access to the specified native messaging host is forbidden.'),
@@ -144,9 +158,10 @@ describe('agentHostInstallGuideOf', () => {
   const STORE_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
   const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
 
-  it('gives the npx command to store builds', () => {
-    expect(agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false }))
-      .toEqual({ kind: 'store', commands: ['npx -y @adena-wallet/mcp@latest install-host'] });
+  it('classifies store, development and other builds', () => {
+    expect(
+      agentHostInstallGuideOf({ installType: 'normal', extensionId: STORE_ID, firefox: false }),
+    ).toEqual({ kind: 'store', extensionId: null });
     expect(
       agentHostInstallGuideOf({
         installType: 'normal',
@@ -154,41 +169,62 @@ describe('agentHostInstallGuideOf', () => {
         firefox: true,
       }).kind,
     ).toBe('store');
+    expect(
+      agentHostInstallGuideOf({ installType: 'normal', extensionId: LOCAL_ID, firefox: false }),
+    ).toEqual({ kind: 'unlisted', extensionId: LOCAL_ID });
+  });
+});
+
+describe('agentHostInstallStepsOf', () => {
+  const LOCAL_ID = 'abcdefghijklmnopabcdefghijklmnop';
+
+  it('gives store builds the npx host install and adds the chosen agent with setup', () => {
+    for (const client of AGENT_CLIENTS) {
+      const steps = agentHostInstallStepsOf({ kind: 'store', extensionId: null }, client.id);
+
+      expect(steps.install).toEqual(['npx -y @adena-wallet/mcp@latest install-host']);
+      expect(steps.addAgent).toEqual([`npx -y @adena-wallet/mcp@latest setup --clients ${client.id}`]);
+    }
   });
 
-  it('gives an unpacked build the local build and its own extension id', () => {
-    const guide = agentHostInstallGuideOf({
-      installType: 'development',
-      extensionId: LOCAL_ID,
-      firefox: false,
-    });
+  it('allows another installed build before installing the host', () => {
+    const steps = agentHostInstallStepsOf({ kind: 'unlisted', extensionId: LOCAL_ID }, 'codex');
 
-    expect(guide.kind).toBe('local');
-    expect(guide.commands).toContain('make build-all');
-    expect(guide.commands).toContain(
+    expect(steps.install).toEqual([
+      `npx -y @adena-wallet/mcp@latest extensions add ${LOCAL_ID}`,
+      'npx -y @adena-wallet/mcp@latest install-host',
+    ]);
+    expect(steps.addAgent).toEqual(['npx -y @adena-wallet/mcp@latest setup --clients codex']);
+  });
+
+  it('builds locally and adds the chosen agent for a development build', () => {
+    const steps = agentHostInstallStepsOf({ kind: 'local', extensionId: LOCAL_ID }, 'gemini');
+
+    expect(steps.install).toEqual([
+      'cd misc/adena-mcp',
+      'make build-all',
       `./bin/adena-agent-host install -detect=false -chrome-extension-id ${LOCAL_ID}`,
-    );
+      'gemini mcp add adena "$PWD/bin/adena-mcp"',
+    ]);
+    expect(steps.addAgent).toEqual([
+      'cd misc/adena-mcp',
+      'gemini mcp add adena "$PWD/bin/adena-mcp"',
+    ]);
   });
 
   it('leaves the id out for a temporary Firefox add-on, which keeps the store id', () => {
-    const guide = agentHostInstallGuideOf({
-      installType: 'development',
-      extensionId: 'adena-wallet@onbloc.xyz',
-      firefox: true,
-    });
-
-    expect(guide.commands).toContain('./bin/adena-agent-host install -detect=false');
+    expect(
+      agentHostInstallStepsOf({ kind: 'local', extensionId: null }, 'claude').install,
+    ).toEqual([
+      'cd misc/adena-mcp',
+      'make build-all',
+      './bin/adena-agent-host install -detect=false',
+      'claude mcp add adena -- "$PWD/bin/adena-mcp"',
+    ]);
   });
 
-  it('asks to allow another installed build before installing the host', () => {
-    expect(
-      agentHostInstallGuideOf({ installType: 'normal', extensionId: LOCAL_ID, firefox: false }),
-    ).toEqual({
-      kind: 'unlisted',
-      commands: [
-        `npx -y @adena-wallet/mcp@latest extensions add ${LOCAL_ID}`,
-        'npx -y @adena-wallet/mcp@latest install-host',
-      ],
-    });
+  it('offers one agent per major model provider', () => {
+    expect(AGENT_CLIENTS.map(client => client.id)).toEqual(['claude', 'codex', 'gemini']);
+    expect(agentClientOf('codex').vendor).toBe('OpenAI');
   });
 });
