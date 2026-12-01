@@ -21,9 +21,8 @@ const STORE_CHROME_EXTENSION_ID = 'oefglhbffgfkcpboeackfgdagmlnihnh';
 
 const MCP_PACKAGE = '@adena-wallet/mcp';
 
-// Where the agent-readable setup guide lives; `guide` also prints it.
-export const AGENT_SETUP_GUIDE_URL
-  = 'https://github.com/onbloc/adena-wallet/blob/main/misc/adena-mcp/docs/setup-guide.md';
+// The user-facing setup guide.
+export const AGENT_SETUP_GUIDE_URL = 'https://docs.adena.app/user-guide/ai-agents/set-up';
 
 // The agents the setup page offers, one per major model provider. Other MCP
 // clients are covered by the setup guide.
