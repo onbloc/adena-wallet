@@ -9,7 +9,7 @@ import { Spinner } from '../spinner';
 import { Text } from '../text';
 import { styles } from './button.styles';
 
-export type ButtonTone = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'destructiveOutline' | 'destructiveText';
+export type ButtonTone = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'destructiveOutline' | 'destructiveText' | 'destructiveSecondary';
 export type ButtonSize = 'default' | 'compact';
 
 export interface ButtonProps {
@@ -36,6 +36,8 @@ const tones = (colors: ThemeColors): Record<ButtonTone, { background: string; pr
   destructive: { background: colors.status.error, pressed: colors.status.error, text: colors.text.inverse },
   destructiveOutline: { background: 'transparent', pressed: colors.background.pressed, text: colors.status.error },
   destructiveText: { background: 'transparent', pressed: colors.background.pressed, text: colors.status.error },
+  // Filled neutral pill with a red label, e.g. "Delete backup".
+  destructiveSecondary: { background: colors.action.secondary, pressed: colors.action.secondaryPressed, text: colors.status.error },
 });
 
 export const Button = ({

@@ -94,7 +94,7 @@ export const SheetScreen = ({ navigation, route }: SheetScreenProps): ReactEleme
   }
 
   const frame = (
-    <SheetFrame title={content.title} description={content.description} onClose={content.dismissible ? content.onClose : undefined}>
+    <SheetFrame title={content.title} description={content.description} icon={content.icon} onClose={content.dismissible ? content.onClose : undefined}>
       {content.children}
     </SheetFrame>
   );

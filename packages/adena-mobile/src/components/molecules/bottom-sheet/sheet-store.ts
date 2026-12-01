@@ -1,9 +1,12 @@
 import { ReactNode } from 'react';
 import { Keyboard } from 'react-native';
 
+import type { IconName } from '../../atoms';
+
 export interface SheetContent {
   title: string;
   description?: string;
+  icon?: IconName;
   dismissible: boolean;
   onClose: () => void;
   children?: ReactNode;

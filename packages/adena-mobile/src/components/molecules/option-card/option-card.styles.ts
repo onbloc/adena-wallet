@@ -1,3 +1,5 @@
+import { StyleSheet } from 'react-native';
+
 import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
@@ -12,6 +14,17 @@ export const useStyles = makeStyles(colors => ({
   },
   pressed: { backgroundColor: colors.background.pressed },
   disabled: { opacity: 0.5 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.space16,
+    paddingVertical: spacing.space16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border.subtle,
+  },
+  rowPressed: { opacity: 0.6 },
+  // Keeps the glyph on the title line rather than centered on a two-line description.
+  rowIcon: { alignSelf: 'flex-start', paddingTop: 1 },
   iconBox: {
     width: 44,
     height: 44,
@@ -22,4 +35,5 @@ export const useStyles = makeStyles(colors => ({
   },
   texts: { flex: 1, gap: spacing.space4 },
   description: { fontSize: 14, lineHeight: 18 },
+  trailingLabel: { fontSize: 14 },
 }));
