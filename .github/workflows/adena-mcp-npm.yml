@@ -109,7 +109,8 @@ jobs:
           fi
           ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
           # Anyone with push access can make a tag; release only commits on main.
-          if ! git merge-base --is-ancestor "$ref" origin/main; then
+          # Fully qualified: a tag named origin/main would win over the branch.
+          if ! git merge-base --is-ancestor "$ref" refs/remotes/origin/main; then
             echo "::error::$FROM_TAG points at $ref, which is not on main"
             exit 1
           fi
@@ -181,7 +182,7 @@ jobs:
           subject="chore(adena-mcp): pin the plugin to $CORE"
           # A re-run finds the pin commit an earlier attempt pushed on top of
           # REF, even after the branch moved on.
-          existing=$(git rev-list --first-parent "origin/$GITHUB_REF_NAME" --format='%H %P %s' --no-commit-header \
+          existing=$(git rev-list --first-parent "refs/remotes/origin/$GITHUB_REF_NAME" --format='%H %P %s' --no-commit-header \
             | awk -v ref="$REF" -v subject="$subject" '$2 == ref && substr($0, index($0, $3)) == subject { print $1; exit }')
           if [ -n "$existing" ]; then
             echo "ref=$existing" >> "$GITHUB_OUTPUT"

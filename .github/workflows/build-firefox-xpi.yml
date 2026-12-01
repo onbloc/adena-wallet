@@ -37,6 +37,9 @@ jobs:
           pnpm build:firefox
         # Web3Auth verifier values are substituted into the bundle at build time.
         env:
+          # Picks the adena-mcp channel (qa, rc or latest) the AI agent setup
+          # page shows; a dispatch from a branch has no tag and gets qa.
+          ADENA_BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
           WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
           GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
           GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}
