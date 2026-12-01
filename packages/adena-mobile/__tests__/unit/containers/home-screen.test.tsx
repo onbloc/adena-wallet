@@ -129,6 +129,9 @@ describe('HomeScreen', () => {
     await renderScreen(HomeScreen, { env });
     expect(await screen.findAllByText('$0.00')).not.toHaveLength(0);
     expect(screen.queryByText(/today/)).toBeNull();
+    // An empty wallet shows a flat caption and the receive guide.
+    expect(screen.getByText('0.00%')).toBeTruthy();
+    expect(screen.getByTestId('home-guide-receive')).toBeTruthy();
   });
 
   it('falls back to the native balance without prices and reports balance errors', async () => {
