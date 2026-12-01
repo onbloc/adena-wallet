@@ -15,7 +15,7 @@ jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: j
 
 type ActivityDetailProps = Parameters<typeof ActivityDetailScreen>[0];
 
-const ACTIVITY: Activity = { hash: 'ABC', type: 'TRANSFER', title: 'Send', status: 'SUCCESS', direction: 'out', amount: { value: '1000000', denom: 'ugnot' } };
+const ACTIVITY: Activity = { hash: 'ABC', type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', amount: { value: '1000000', denom: 'ugnot' } };
 
 const setup = async (network: Network = NETWORK) => {
   jest.mocked(useWalletAssets).mockReturnValue({ allTokens: [], network } as unknown as ReturnType<typeof useWalletAssets>);

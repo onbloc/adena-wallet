@@ -66,15 +66,15 @@ describe('mapApiHistoryItem', () => {
       to: ME,
       timestamp: '2026-11-20T10:00:00Z',
       type: 'TRANSFER',
-      typeName: 'Receive',
-      title: 'Receive',
+      typeName: 'Received',
+      title: 'Received',
       direction: 'in',
       amount: { value: '5', denom: 'ugnot' },
     });
   });
 
   it('maps failures and blank addresses', () => {
-    expect(mapApiHistoryItem(item({ successYn: false, fromAddress: '', toAddress: '' }), ME)).toMatchObject({ status: 'FAIL', from: undefined, to: undefined, title: 'Send', direction: 'out' });
+    expect(mapApiHistoryItem(item({ successYn: false, fromAddress: '', toAddress: '' }), ME)).toMatchObject({ status: 'FAIL', from: undefined, to: undefined, title: 'Sent', direction: 'out' });
   });
 
   it('counts multi-message transactions', () => {
@@ -83,12 +83,12 @@ describe('mapApiHistoryItem', () => {
   });
 
   it('maps sends with the outgoing amount', () => {
-    expect(mapApiHistoryItem(item({ fromAddress: ME, toAddress: 'g1x' }), ME)).toMatchObject({ type: 'TRANSFER', title: 'Send', direction: 'out', amount: { value: '9', denom: 'ugnot' } });
+    expect(mapApiHistoryItem(item({ fromAddress: ME, toAddress: 'g1x' }), ME)).toMatchObject({ type: 'TRANSFER', title: 'Sent', direction: 'out', amount: { value: '9', denom: 'ugnot' } });
   });
 
   it('maps GRC20 transfers and normalizes sequenced denoms', () => {
     expect(withMessage('/vm.m_call', 'Transfer', { isGRC20Transfer: true, amountIn: { denom: 'gno.land/r/gnoswap/gns.GNS.0000000', value: '42' } }))
-      .toMatchObject({ type: 'TRANSFER', title: 'Receive', amount: { value: '42', denom: 'gno.land/r/gnoswap/gns.GNS' } });
+      .toMatchObject({ type: 'TRANSFER', title: 'Received', amount: { value: '42', denom: 'gno.land/r/gnoswap/gns.GNS' } });
   });
 
   it('fills missing amount parts and drops empty amounts', () => {

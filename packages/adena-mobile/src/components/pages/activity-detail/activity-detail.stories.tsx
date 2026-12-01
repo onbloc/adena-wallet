@@ -8,7 +8,7 @@ const meta = {
   component: ActivityDetailPage,
   parameters: { layout: 'fullscreen' },
   args: {
-    title: 'Send',
+    title: 'Sent',
     amountLabel: '5 GNOT',
     amountColor: 'primary',
     status: 'Confirmed',

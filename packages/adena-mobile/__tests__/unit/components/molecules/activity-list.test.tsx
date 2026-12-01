@@ -8,7 +8,7 @@ const props = (overrides: Partial<ActivityListProps> = {}): ActivityListProps =>
     {
       title: 'Today',
       items: [
-        { key: 'h1', title: 'Send', description: 'To g1abc', amountLabel: '-1 GNOT', tone: 'default', failed: false, icon: 'swap' },
+        { key: 'h1', title: 'Sent', description: 'To g1abc', amountLabel: '-1 GNOT', tone: 'default', failed: false, icon: 'swap' },
         { key: 'h2', title: 'Call', tone: 'muted', failed: true, extraInfo: 'Increment', icon: 'link' },
       ],
     },
@@ -49,7 +49,7 @@ describe('ActivityList', () => {
 
     await render(<ActivityList {...list} />);
     expect(screen.getByText('Today')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Send, To g1abc, -1 GNOT' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Sent, To g1abc, -1 GNOT' }));
     expect(list.onOpen).toHaveBeenCalledWith('h1');
     expect(screen.queryByText('Load more')).toBeNull();
   });
