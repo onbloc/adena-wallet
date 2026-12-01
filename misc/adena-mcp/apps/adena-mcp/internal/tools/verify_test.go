@@ -104,7 +104,7 @@ func TestCreateSessionReportsAWrongChainBeforeAMissingSession(t *testing.T) {
 	}
 }
 
-func TestUnverifiedSessionRevokedMeanwhileIsMarkedRevoked(t *testing.T) {
+func TestUnverifiedSessionMissingLaterIsNotCalledExpired(t *testing.T) {
 	t.Parallel()
 
 	env := newEnv(t)
@@ -126,17 +126,40 @@ func TestUnverifiedSessionRevokedMeanwhileIsMarkedRevoked(t *testing.T) {
 	env.chain.missing[address] = true
 	env.chain.mu.Unlock()
 
+	// Never confirmed on chain: revoked by the user, or changed on its way.
 	_, err = env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
+	if toolErrorCode(err) != "session_not_found" {
+		t.Fatalf("got %v, want session_not_found", err)
+	}
+
+	record, err := env.store.Get(address)
+	if err != nil || record.Status != session.StatusActive {
+		t.Fatalf("got %+v %v, want the record left for get_sessions refresh", record, err)
+	}
+
+	if _, held := env.keys.Get(address); held {
+		t.Fatal("the key must be destroyed")
+	}
+}
+
+func TestSendForgetsASessionTheChainNoLongerHolds(t *testing.T) {
+	t.Parallel()
+
+	env := newEnv(t)
+	address := putSession(t, env, "bank/send")
+	env.chain.execErr = chain.ErrSessionNotFound
+
+	_, err := env.call(t, "send_transaction", map[string]any{"messages": []any{sendMsg()}})
 	if toolErrorCode(err) != "session_expired" {
 		t.Fatalf("got %v, want session_expired", err)
+	}
+
+	if _, held := env.keys.Get(address); held {
+		t.Fatal("the key must be destroyed")
 	}
 
 	record, err := env.store.Get(address)
 	if err != nil || record.Status != session.StatusRevoked {
 		t.Fatalf("got %+v %v, want a revoked record", record, err)
-	}
-
-	if _, held := env.keys.Get(address); held {
-		t.Fatal("the key must be destroyed")
 	}
 }

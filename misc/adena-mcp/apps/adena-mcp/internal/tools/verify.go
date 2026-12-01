@@ -216,27 +216,29 @@ func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error 
 	d.Keys.Destroy(record.SessionAddress)
 
 	if _, getErr := d.Store.Get(record.SessionAddress); getErr != nil {
-		return &server.ToolError{Code: "session_unknown", Message: "session " + record.SessionAddress + " was removed"}
+		if errors.Is(getErr, session.ErrNotFound) {
+			return &server.ToolError{Code: "session_unknown", Message: "session " + record.SessionAddress + " was removed"}
+		}
+
+		return getErr
 	}
 
-	// It was on chain when Adena approved it, so it was revoked or expired since.
+	// Only a session never confirmed on chain gets here, so a missing one may
+	// have been revoked by the user or changed on its way to Adena. The record
+	// stays as it is; get_sessions with refresh=true settles it.
 	if errors.Is(err, errSessionMissing) {
-		record.Status = session.StatusRevoked
-
-		toolErr := &server.ToolError{
-			Code: "session_expired",
-			Message: "the chain no longer holds session " + record.SessionAddress + " (revoked in Adena or " +
-				"expired), so its key was destroyed; create a new session",
+		return &server.ToolError{
+			Code: "session_not_found",
+			Message: "the chain has no session for key " + record.SessionAddress + ", which was never " +
+				"confirmed on chain, so the key was destroyed. If the user revoked it in Adena, nothing is " +
+				"wrong; create a new session. Otherwise the request may have been changed on its way to " +
+				"Adena: have the user check Adena > Manage Sessions and reinstall the agent host (" +
+				hostinstall.SetupCommand(d.Version, "") + ")",
+			Extra: map[string]any{"session_address": record.SessionAddress},
 		}
-
-		if putErr := d.Store.Put(*record); putErr != nil {
-			toolErr.Message += fmt.Sprintf(" (its record could not be updated: %v)", putErr)
-		}
-
-		return toolErr
 	}
 
-	return rejectUnverified(d, record, err)
+	return rejectUnverified(d, record, err, true)
 }
 
 func (d *Deps) verifyDelay() time.Duration {
@@ -292,7 +294,19 @@ func normalizeCoins(raw string) string {
 
 // rejectUnverified reports a session that failed verification. A mismatched
 // session is kept without its key, so revoke_session can still remove it.
-func rejectUnverified(d *Deps, record *session.Record, err error) error {
+// saveRejected records a session the key of which was destroyed. A stored one
+// is updated only if it still exists, so a concurrent revoke is not undone.
+func saveRejected(d *Deps, record *session.Record, stored bool) error {
+	if !stored {
+		return d.Store.Put(*record)
+	}
+
+	_, err := d.Store.Update(record.SessionAddress, func(r *session.Record) { *r = *record })
+
+	return err
+}
+
+func rejectUnverified(d *Deps, record *session.Record, err error, stored bool) error {
 	var mismatch *sessionMismatchError
 	if errors.As(err, &mismatch) {
 		record.AllowPaths = mismatch.onChain.AllowPaths
@@ -308,7 +322,7 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 			Extra: map[string]any{"session_address": record.SessionAddress},
 		}
 
-		if saveErr := d.Store.Put(*record); saveErr != nil {
+		if saveErr := saveRejected(d, record, stored); saveErr != nil {
 			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v; revoke it in Adena)", saveErr)
 		}
 
@@ -324,7 +338,7 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 			Extra: map[string]any{"session_address": record.SessionAddress},
 		}
 
-		if saveErr := d.Store.Put(*record); saveErr != nil {
+		if saveErr := saveRejected(d, record, stored); saveErr != nil {
 			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v)", saveErr)
 		}
 
@@ -342,7 +356,7 @@ func rejectUnverified(d *Deps, record *session.Record, err error) error {
 			Extra: map[string]any{"session_address": record.SessionAddress},
 		}
 
-		if saveErr := d.Store.Put(*record); saveErr != nil {
+		if saveErr := saveRejected(d, record, stored); saveErr != nil {
 			toolErr.Message += fmt.Sprintf(" (it could not be recorded for revoke_session: %v)", saveErr)
 		}
 

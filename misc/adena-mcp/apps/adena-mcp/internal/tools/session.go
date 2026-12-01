@@ -178,7 +178,7 @@ func sessionCreateHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	case verifyErr != nil:
 		key.Destroy()
 
-		return server.Result{}, rejectUnverified(d, &record, verifyErr)
+		return server.Result{}, rejectUnverified(d, &record, verifyErr, false)
 	}
 
 	d.Keys.Put(key)
@@ -318,8 +318,18 @@ func getSessionsHandler(ctx context.Context, d *Deps, args map[string]any) (serv
 				entry["chain_error"] = queryErr.Error()
 			case !onChain && r.Status == session.StatusActive:
 				r.Status = session.StatusRevoked
-				if putErr := d.Store.Put(*r); putErr != nil {
-					return server.Result{}, putErr
+
+				unlock := d.sessionLocks.lock(r.SessionAddress)
+				d.Keys.Destroy(r.SessionAddress)
+				// A record revoked meanwhile is not written back.
+				_, updateErr := d.Store.Update(r.SessionAddress, func(stored *session.Record) {
+					stored.Status = session.StatusRevoked
+				})
+
+				unlock()
+
+				if updateErr != nil {
+					return server.Result{}, updateErr
 				}
 
 				entry = d.publicRecord(r)

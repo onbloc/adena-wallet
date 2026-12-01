@@ -286,10 +286,28 @@ func sessionTransact(ctx context.Context, d *Deps, in txArgs, signOnly bool) (se
 		Mode:       mode,
 	})
 	if err != nil {
+		if errors.Is(err, chain.ErrSessionNotFound) {
+			forgetGoneSession(d, record.SessionAddress)
+		}
+
 		return server.Result{}, txError(err)
 	}
 
 	return sessionResult(&record, result, mode, len(in.messages)), nil
+}
+
+// forgetGoneSession drops the key of a session the chain no longer holds
+// (revoked in Adena or expired), so later calls do not pick it again.
+func forgetGoneSession(d *Deps, address string) {
+	unlock := d.sessionLocks.lock(address)
+	defer unlock()
+
+	d.Keys.Destroy(address)
+
+	// Best effort: the key is gone either way, and get_sessions refresh
+	// marks the record later if this write fails.
+	revoke := func(r *session.Record) { r.Status = session.StatusRevoked }
+	_, _ = d.Store.Update(address, revoke) //nolint:errcheck // see above
 }
 
 // liveSigner asks Adena right before each signature, simulations included,

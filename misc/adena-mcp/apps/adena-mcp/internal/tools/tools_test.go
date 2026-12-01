@@ -111,6 +111,7 @@ type fakeChain struct {
 	// makes it missing.
 	alter    func(*chain.Session) *chain.Session
 	queryErr error
+	execErr  error
 	network  string
 	bridge   *fakeBridge
 	sessions map[string]*chain.Session
@@ -136,6 +137,10 @@ func (f *fakeChain) Execute(_ context.Context, req chain.TxRequest) (chain.TxRes
 
 	if _, err := req.Signer.Sign([]byte("probe")); err != nil {
 		return chain.TxResult{}, err
+	}
+
+	if f.execErr != nil {
+		return chain.TxResult{}, f.execErr
 	}
 
 	f.requests = append(f.requests, req)
