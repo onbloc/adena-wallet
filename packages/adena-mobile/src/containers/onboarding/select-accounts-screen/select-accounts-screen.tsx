@@ -135,7 +135,7 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
     setHdIndexes(indexes);
     // An imported phrase is one the user already has.
     setPhraseSaved(true);
-    navigation.navigate('ProtectWallet');
+    navigation.navigate('PushNotifications');
   };
 
   const accounts: SelectAccountOption[] = candidates.map(candidate => ({
