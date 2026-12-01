@@ -1,17 +1,24 @@
+import { StyleSheet } from 'react-native';
+
 import { makeStyles, radius, spacing } from '../../../theme';
 
-const AVATAR = 64;
-const RING = 4;
-const BADGE = 44;
+const AVATAR = 80;
+const BADGE = 32;
 
 export const useStyles = makeStyles(colors => ({
-  identity: { gap: spacing.space8 },
-  banner: { height: 108, borderRadius: radius.surface, backgroundColor: colors.background.subtle },
-  avatarAnchor: { marginTop: -(AVATAR / 2 + RING), marginLeft: spacing.space16, alignSelf: 'flex-start' },
-  avatarRing: { padding: RING, borderRadius: radius.circle, backgroundColor: colors.background.canvas },
-  // The badge hangs below the avatar; the address starts under it.
-  badge: { position: 'absolute', right: -spacing.space16, bottom: -spacing.space12, borderRadius: radius.circle },
-  address: { marginTop: spacing.space20 },
+  saved: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.space8,
+    paddingBottom: spacing.space12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border.subtle,
+  },
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.space16, paddingBottom: spacing.space12 },
+  texts: { flex: 1, gap: 2 },
+  // Camera badge hangs off the avatar's bottom edge, as in the design.
+  badge: { position: 'absolute', bottom: -spacing.space8, alignSelf: 'center', borderRadius: radius.circle, borderWidth: 2, borderColor: colors.background.canvas },
+  options: { gap: spacing.space4 },
 }));
 
 export const AVATAR_SIZE = AVATAR;

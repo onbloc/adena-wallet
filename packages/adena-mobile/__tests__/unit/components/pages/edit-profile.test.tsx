@@ -53,7 +53,8 @@ describe('EditProfilePage', () => {
 
     expect(screen.getByTestId('avatar-photo').props.source).toEqual({ uri: PHOTO });
     expect(screen.queryByText('A1')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Choose photo' }));
+    expect(screen.getByText('Choose photo')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Choose from camera roll' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Remove photo' }));
 
     expect(page.onChoosePhoto).toHaveBeenCalledTimes(1);
