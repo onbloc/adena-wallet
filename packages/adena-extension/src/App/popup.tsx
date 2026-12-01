@@ -1,5 +1,5 @@
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
-import { closeSidePanel, isSidePanelSurface } from '@common/utils/side-panel';
+import { closeUnlessSidePanel, isSidePanelSurface } from '@common/utils/side-panel';
 import { Spinner } from '@components/atoms';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
@@ -43,12 +43,8 @@ const RunApp = (): ReactElement => {
     if (shouldOpenRegister && !hasOpenedRegisterRef.current) {
       hasOpenedRegisterRef.current = true;
       openRegister();
-      if (isSidePanelSurface()) {
-        closeSidePanel();
-      }
-      else {
-        window.close();
-      }
+      // The side panel waits beside the register tab; useSidePanelSync loads the new wallet.
+      closeUnlessSidePanel();
     }
   }, [shouldOpenRegister, openRegister]);
 

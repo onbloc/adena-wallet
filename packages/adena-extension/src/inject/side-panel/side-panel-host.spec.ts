@@ -124,7 +124,7 @@ describe('side panel host', () => {
     onMessage.emit({ key: 'k1', status: 'success' }, { url: `${ORIGIN}sidepanel-app.html` });
 
     expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
-    expect(panel.posted.at(-1)).toEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED' });
+    expect(panel.posted[panel.posted.length - 1]).toEqual({ type: 'SIDE_PANEL_APPROVAL_FINISHED' });
     expect(hasSidePanelApprovals()).toBe(false);
   });
 
@@ -196,7 +196,7 @@ describe('side panel host', () => {
     expect(first.sendResponse).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type: 'UNEXPECTED_ERROR' }),
     );
-    expect(panel.posted.at(-1)).toEqual({
+    expect(panel.posted[panel.posted.length - 1]).toEqual({
       type: 'SIDE_PANEL_OPEN_APPROVAL',
       path: '/approve/wallet/establish?key=k2',
     });

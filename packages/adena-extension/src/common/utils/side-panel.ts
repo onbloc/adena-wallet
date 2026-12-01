@@ -101,11 +101,6 @@ export const toggleSidePanelFromAction = (tab: chrome.tabs.Tab): Promise<void> =
   return openSidePanel(tab.windowId);
 };
 
-/** Closes the side panel itself; the app runs in an iframe, which cannot close. */
-export const closeSidePanel = (): void => {
-  (window.top ?? window).close();
-};
-
 /**
  * Closes a toolbar popup or popup window after it handed the user off to a
  * tab. The side panel is meant to stay open alongside the page, so it is kept.
