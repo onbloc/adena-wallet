@@ -141,6 +141,9 @@ characters). A connection is bound to one process:
 - Connections are approved one at a time. The connection popup shows
   `<name> (<executable>)` and asks even when the name is already connected,
   since each process needs its own approval. It unlocks the wallet if needed.
+- Each program (by executable) may have one connection waiting. After the
+  user rejects one or lets it time out, the program's connections are refused
+  for a minute (`connect_cooldown`), so a local process cannot keep prompting.
 - On approval Adena issues 32 random bytes as the token and records its
   SHA-256 hash with the pid and start time for the approved account. The
   token is returned once and never stored.
@@ -188,7 +191,9 @@ each message passes Adena's message validators.
   context it checked.
 - Approvals are queued (at most 8) and shown one at a time. When its turn
   comes, a request is refused with `approval_pending` if another Adena popup
-  (a dApp's, say) is open; agent requests never close other popups.
+  (a dApp's, say) is open; agent requests never close other popups, and a
+  dApp request does not close an agent's popup, which may already be
+  approved and waiting for its block.
 - A popup answer is accepted only from Adena's own extension pages, and an
   agent popup's only from that popup's window, so a content script or web
   page cannot answer it.

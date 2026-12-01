@@ -1,4 +1,4 @@
-import { AgentApprovalQueue, AgentRequestRegistry } from './agent-approval-queue';
+import { AgentApprovalQueue, AgentConnectThrottle, AgentRequestRegistry } from './agent-approval-queue';
 import { AgentHostRequestError } from './agent-host-protocol';
 
 const deferred = (): { promise: Promise<void>; resolve: () => void } => {
@@ -139,5 +139,40 @@ describe('AgentRequestRegistry', () => {
     registry.end('1', first);
     registry.cancel('1');
     expect(second.aborted).toBe(true);
+  });
+});
+
+describe('AgentConnectThrottle', () => {
+  it('allows one waiting connection per program', async () => {
+    const throttle = new AgentConnectThrottle(60_000);
+    const gate = deferred();
+    const first = throttle.run('/bin/agent', () => gate.promise);
+
+    expect(await codeOf(throttle.run('/bin/agent', async () => undefined))).toBe('approval_pending');
+    await expect(throttle.run('/bin/other', async () => 'ok')).resolves.toBe('ok');
+
+    gate.resolve();
+    await first;
+    await expect(throttle.run('/bin/agent', async () => 'ok')).resolves.toBe('ok');
+  });
+
+  it('pauses a program after a rejection or timeout', async () => {
+    let now = 0;
+    const throttle = new AgentConnectThrottle(60_000, () => now);
+    const fail = (code: 'rejected' | 'approval_timeout' | 'wallet_locked') => async (): Promise<never> => {
+      throw new AgentHostRequestError(code, code);
+    };
+
+    expect(await codeOf(throttle.run('/bin/agent', fail('rejected')))).toBe('rejected');
+    expect(await codeOf(throttle.run('/bin/agent', async () => undefined))).toBe('connect_cooldown');
+
+    now = 60_000;
+    expect(await codeOf(throttle.run('/bin/agent', fail('approval_timeout')))).toBe('approval_timeout');
+    now = 119_999;
+    expect(await codeOf(throttle.run('/bin/agent', async () => undefined))).toBe('connect_cooldown');
+
+    now = 120_000;
+    expect(await codeOf(throttle.run('/bin/agent', fail('wallet_locked')))).toBe('wallet_locked');
+    await expect(throttle.run('/bin/agent', async () => 'ok')).resolves.toBe('ok');
   });
 });

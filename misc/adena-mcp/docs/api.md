@@ -123,6 +123,7 @@ sources, must stay under 1 MiB.
 | `user_rejected` | The user rejected it in Adena |
 | `approval_timeout` | No answer in time; the request was cancelled in Adena. Check before asking again |
 | `approval_pending` | Another Adena popup is open; retry after the user finishes it |
+| `connect_cooldown` | The user just rejected or ignored a connection from this program; wait before asking again |
 | `extension_disconnected` | Adena closed the channel while a request was open; its outcome is unknown |
 | `context_mismatch` | Adena is on another account or network than the request or session |
 | `master_requests_disabled` | `signer: "wallet"` is turned off by the user |
@@ -267,6 +268,6 @@ From the host:
 
 From Adena: `invalid_request`, `invalid_params`, `policy_violation`,
 `no_wallet`, `not_connected`, `wallet_locked`, `master_requests_disabled`,
-`approval_pending`, `approval_timeout`, `cancelled`, `unsupported_account`,
+`approval_pending`, `connect_cooldown`, `approval_timeout`, `cancelled`, `unsupported_account`,
 `unsupported_network`, `context_mismatch`, `unidentified_agent`,
 `request_too_large`, `rejected`, `transaction_failed`, `internal_error`.

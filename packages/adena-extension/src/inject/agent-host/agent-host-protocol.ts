@@ -96,6 +96,7 @@ export type AgentHostErrorCode
     | 'not_connected'
     | 'master_requests_disabled'
     | 'approval_pending'
+    | 'connect_cooldown'
     | 'approval_timeout'
     | 'cancelled'
     | 'wallet_locked'

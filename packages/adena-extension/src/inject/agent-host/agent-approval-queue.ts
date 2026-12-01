@@ -37,6 +37,53 @@ export class AgentApprovalQueue {
   }
 }
 
+// Limits connection prompts per program: one waiting at a time, and a pause
+// after the user declines or ignores one, so a local process cannot keep
+// prompting until the user gives in.
+export class AgentConnectThrottle {
+  private readonly pending = new Set<string>();
+
+  private readonly pausedUntil = new Map<string, number>();
+
+  constructor(
+    private readonly cooldownMs: number,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  public async run<T>(program: string, task: () => Promise<T>): Promise<T> {
+    const remainingMs = (this.pausedUntil.get(program) ?? 0) - this.now();
+    if (remainingMs > 0) {
+      throw new AgentHostRequestError(
+        'connect_cooldown',
+        `the user recently declined a connection from this program; retry in ${Math.ceil(remainingMs / 1000)} seconds`,
+      );
+    }
+    if (this.pending.has(program)) {
+      throw new AgentHostRequestError(
+        'approval_pending',
+        'a connection from this program is already waiting for approval in Adena',
+      );
+    }
+
+    this.pending.add(program);
+    try {
+      return await task();
+    }
+    catch (error) {
+      if (
+        error instanceof AgentHostRequestError
+        && (error.code === 'rejected' || error.code === 'approval_timeout')
+      ) {
+        this.pausedUntil.set(program, this.now() + this.cooldownMs);
+      }
+      throw error;
+    }
+    finally {
+      this.pending.delete(program);
+    }
+  }
+}
+
 // Tracks a cancellation signal per host request id from the moment the request
 // arrives, so a cancel or a closed channel also stops a request that is still
 // preparing (checking the wallet, pricing gas) before its popup is queued.

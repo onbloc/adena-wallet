@@ -16,7 +16,12 @@ import {
 import { NetworkMetainfo, RoutePath } from '@types';
 import { Account } from 'adena-module';
 
-import { AgentApprovalQueue, AgentRequestRegistry, throwIfCancelled } from './agent-approval-queue';
+import {
+  AgentApprovalQueue,
+  AgentConnectThrottle,
+  AgentRequestRegistry,
+  throwIfCancelled,
+} from './agent-approval-queue';
 import {
   AGENT_REQUEST_PROTOCOL,
   AGENT_SESSION_SPEND_DENOM,
@@ -458,6 +463,8 @@ const describeAgent = (agentName: string, peer: AgentPeer | undefined): string =
 // Connections are handled one at a time from check to token, so two processes
 // connecting under one name cannot ride on each other's approval.
 const connectQueue = new AgentApprovalQueue(MAX_QUEUED_APPROVALS);
+const CONNECT_COOLDOWN_MS = 60 * 1000;
+const connectThrottle = new AgentConnectThrottle(CONNECT_COOLDOWN_MS);
 
 // Asks the user to connect this agent process, the way a dApp asks to
 // connect, and issues it a token. The approval popup also unlocks the wallet
@@ -481,7 +488,8 @@ const handleConnect = async (
     );
   }
 
-  const grant = await connectQueue.run(async () => {
+  const program = request.peer?.exe ?? 'unidentified program';
+  const grant = await connectThrottle.run(program, () => connectQueue.run(async () => {
     const accountId = await requireWallet(core);
     if (request.token) {
       const state = await connectionStateOf(core, accountId, agentName, request);
@@ -530,7 +538,7 @@ const handleConnect = async (
       await requirePolicyKey(core),
     );
     return { token: issued, accountId: approvedAccountId };
-  }, signal);
+  }, signal));
 
   // The result describes the account the token was granted for. If another
   // window selected a different one meanwhile, report that instead of

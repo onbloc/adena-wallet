@@ -1,4 +1,7 @@
-import { isPopupResponseSender } from './common';
+import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
+import type { InjectionMessage } from '@inject/message/message';
+
+import { createPopup, isPopupResponseSender, removePopups } from './common';
 
 const ORIGIN = 'chrome-extension://adena/';
 const POPUP_WINDOW = 7;
@@ -27,5 +30,43 @@ describe('isPopupResponseSender', () => {
     expect(isPopupResponseSender(sender(url, 8), ORIGIN, POPUP_WINDOW, true)).toBe(false);
     expect(isPopupResponseSender(sender(url), ORIGIN, POPUP_WINDOW, true)).toBe(false);
     expect(isPopupResponseSender(sender(url, POPUP_WINDOW), ORIGIN, undefined, true)).toBe(false);
+  });
+});
+
+describe('removePopups', () => {
+  const install = (): { remove: ReturnType<typeof vi.fn> } => {
+    let nextId = 10;
+    const created: chrome.windows.Window[] = [];
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const listeners = { addListener: vi.fn(), removeListener: vi.fn() };
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: listeners },
+      tabs: { onUpdated: listeners },
+      windows: {
+        create: (_: unknown, callback: (w: chrome.windows.Window) => void): void => {
+          const window = { id: nextId++, type: 'popup' } as chrome.windows.Window;
+          created.push(window);
+          callback(window);
+        },
+        getAll: vi.fn(async () => created),
+        remove,
+        onRemoved: listeners,
+      },
+    };
+    return { remove };
+  };
+
+  const request = (protocol: string): InjectionMessage =>
+    ({ key: 'k', type: 'DO_CONTRACT', protocol, hostname: 'h', data: {} }) as unknown as InjectionMessage;
+
+  it('keeps agent approval popups open', async () => {
+    const { remove } = install();
+    await createPopup('/approve', request(AGENT_REQUEST_PROTOCOL), request(AGENT_REQUEST_PROTOCOL), vi.fn());
+    await createPopup('/approve', request('https:'), request('https:'), vi.fn());
+
+    await removePopups();
+
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith(11);
   });
 });

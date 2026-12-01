@@ -11,6 +11,10 @@ import { InjectCore } from './core';
 // and respond with UNEXPECTED_ERROR instead of a user-rejection message.
 const programmaticallyClosedPopups = new Set<number>();
 
+// A web page's request must not close an agent's approval, which may already
+// be approved and waiting for its block.
+const agentPopups = new Set<number>();
+
 // Only Adena's own pages may answer an approval; a content script (or the
 // page behind it) must not be able to resolve one. An agent approval must
 // also come from the popup window it opened, since it can issue a token.
@@ -64,6 +68,9 @@ export const createPopup = async (
       return;
     }
     if (windowResponse.id !== undefined) {
+      if (message.protocol === AGENT_REQUEST_PROTOCOL) {
+        agentPopups.add(windowResponse.id);
+      }
       onWindowCreated?.(windowResponse.id);
     }
 
@@ -86,6 +93,7 @@ export const createPopup = async (
 
     const onRemovedListener = (removeWindowId: number): void => {
       if (windowResponse.id !== removeWindowId) return;
+      agentPopups.delete(removeWindowId);
       const wasProgrammatic = programmaticallyClosedPopups.has(removeWindowId);
       if (wasProgrammatic) {
         programmaticallyClosedPopups.delete(removeWindowId);
@@ -148,7 +156,7 @@ export const existsPopups = async (): Promise<boolean> => {
 export const removePopups = async (): Promise<void> => {
   const windows = await chrome.windows.getAll();
   windows.forEach((window) => {
-    if (window.type === 'popup' && window.id) {
+    if (window.type === 'popup' && window.id && !agentPopups.has(window.id)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }
