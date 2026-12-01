@@ -26,7 +26,7 @@ const local = (y: number, m: number, d: number, h = 12, min = 0): string => new 
 const activity = (overrides: Partial<Activity> = {}): Activity => ({
   hash: 'h1',
   type: ActivityType.TRANSFER,
-  title: 'Send',
+  title: 'Sent',
   status: ActivityStatus.SUCCESS,
   direction: ActivityDirection.OUT,
   amount: { value: '1500000', denom: 'ugnot' },
@@ -140,7 +140,7 @@ describe('toActivityView', () => {
 
     expect(toActivityView(item, TOKENS, new Date(2024, 2, 10))).toEqual({
       key: 'h1',
-      title: 'Send',
+      title: 'Sent',
       description: 'To: g1to00...00000z',
       amountLabel: '-1.5 GNOT',
       tone: AmountTone.DEFAULT,
@@ -232,7 +232,7 @@ describe('toActivitySectionViews', () => {
     expect(section.items.map(item => item.icon)).toEqual(['send', 'send', 'plus', 'link', 'link']);
     expect(section.items[0]).toEqual({
       key: '0',
-      title: 'Send',
+      title: 'Sent',
       description: 'To: g1to00...00000z',
       amountLabel: '-1.5 GNOT',
       tone: AmountTone.MUTED,

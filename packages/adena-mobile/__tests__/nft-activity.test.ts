@@ -28,9 +28,9 @@ const historyItem = (overrides: Partial<TransactionHistoryItem>): TransactionHis
 describe('API history mapping (extension rules)', () => {
   it('maps receives and sends with the right amount side', () => {
     expect(mapApiHistoryItem(historyItem({ amountIn: { denom: 'ugnot', value: '5' } }), ME))
-      .toMatchObject({ type: 'TRANSFER', title: 'Receive', direction: 'in', amount: { value: '5', denom: 'ugnot' }, hash: 'ab'.repeat(32) });
+      .toMatchObject({ type: 'TRANSFER', title: 'Received', direction: 'in', amount: { value: '5', denom: 'ugnot' }, hash: 'ab'.repeat(32) });
     expect(mapApiHistoryItem(historyItem({ fromAddress: ME, toAddress: 'g1x', amountOut: { denom: 'ugnot', value: '9' } }), ME))
-      .toMatchObject({ title: 'Send', direction: 'out', amount: { value: '9' } });
+      .toMatchObject({ title: 'Sent', direction: 'out', amount: { value: '9' } });
   });
 
   it('normalizes GRC20 denoms carrying an on-chain sequence', () => {
@@ -60,7 +60,7 @@ describe('API history mapping (extension rules)', () => {
 
 describe('activity presenter', () => {
   const tokens = [{ id: 'ugnot', denom: 'ugnot', symbol: 'GNOT', decimals: 6 }] as never[];
-  const base: Activity = { hash: 'h1', type: 'TRANSFER', title: 'Receive', status: 'SUCCESS', direction: 'in', from: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: { value: '1500000', denom: 'ugnot' }, timestamp: '2026-11-23T09:00:00' };
+  const base: Activity = { hash: 'h1', type: 'TRANSFER', title: 'Received', status: 'SUCCESS', direction: 'in', from: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: { value: '1500000', denom: 'ugnot' }, timestamp: '2026-11-23T09:00:00' };
 
   it('formats amounts with token metadata and keeps NFT counts plain', () => {
     expect(toActivityView(base, tokens)).toMatchObject({ amountLabel: '+1.5 GNOT', tone: 'positive', description: 'From: g1jg8m...fvsqf5' });

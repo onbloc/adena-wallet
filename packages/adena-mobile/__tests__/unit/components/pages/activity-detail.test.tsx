@@ -11,7 +11,7 @@ const onCopyAddress = jest.fn();
 const onOpenHash = jest.fn();
 
 const props = (overrides: Partial<ActivityDetailPageProps> = {}): ActivityDetailPageProps => ({
-  title: 'Send',
+  title: 'Sent',
   amountLabel: '1,000,000,000.123456 GNOT',
   amountColor: 'primary',
   status: 'Confirmed',
@@ -42,7 +42,7 @@ describe('ActivityDetailPage', () => {
     await renderPage(<ActivityDetailPage {...page} />);
 
     expect(screen.getByRole('header', { name: '1,000,000,000.123456 GNOT' })).toBeTruthy();
-    expect(screen.getByText('Send')).toBeTruthy();
+    expect(screen.getByText('Sent')).toBeTruthy();
     expect(screen.getByText('November 8, 2024 1:42 PM')).toBeTruthy();
     expect(screen.getByText('A1B2C3...DDEEFF')).toBeTruthy();
     expect(screen.queryByText(hash)).toBeNull();

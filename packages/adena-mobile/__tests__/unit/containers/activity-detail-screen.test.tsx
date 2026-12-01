@@ -15,7 +15,7 @@ const full: Activity = {
   height: 42,
   type: 'TRANSFER',
   typeName: 'Transfer',
-  title: 'Receive',
+  title: 'Received',
   status: 'SUCCESS',
   direction: 'in',
   amount: { value: '1500000', denom: 'ugnot' },
@@ -44,7 +44,7 @@ describe('ActivityDetailScreen', () => {
     jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
     const { navigation } = await renderScreen(ActivityDetailScreen, { env, params: { activity: full } });
 
-    expect(screen.getByText('Receive +2')).toBeTruthy();
+    expect(screen.getByText('Received +2')).toBeTruthy();
     expect(screen.getByRole('header', { name: '1500000 ugnot (raw)' })).toBeTruthy();
     expect(screen.getByText('From')).toBeTruthy();
     expect(screen.getByText('g1from')).toBeTruthy();
@@ -91,7 +91,7 @@ describe('ActivityDetailScreen', () => {
     env.container.networkService.selectNetwork('atomone-testnet-1');
     await renderScreen(ActivityDetailScreen, { env, params: { activity: { ...full, direction: 'out', extraInfo: undefined } } });
 
-    expect(screen.getByText('Receive')).toBeTruthy();
+    expect(screen.getByText('Received')).toBeTruthy();
     expect(screen.getByText('To')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Copy transaction hash' })).toBeTruthy();

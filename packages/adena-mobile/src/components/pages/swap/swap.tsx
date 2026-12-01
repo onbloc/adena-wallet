@@ -173,7 +173,7 @@ const MaxButton = ({ loading, disabled, onPress }: { loading: boolean; disabled:
 const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; onPress: () => void; label: string; testID?: string }): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenPill, pressed && styles.tokenPillPressed];
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenPill, !token && styles.tokenPillEmpty, pressed && styles.tokenPillPressed];
 
   return (
     <Pressable
@@ -183,7 +183,7 @@ const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; o
       style={stylePressable}
       testID={testID}
     >
-      <Text variant='row' numberOfLines={1} style={styles.tokenPillLabel}>{token?.symbol ?? 'Select token'}</Text>
+      <Text variant='row' numberOfLines={1} adjustsFontSizeToFit={!token} style={[styles.tokenPillLabel, !token && styles.tokenPillPlaceholder]}>{token?.symbol ?? 'Select token'}</Text>
       <Icon name='chevronDown' size={16} color={colors.icon.primary} />
     </Pressable>
   );
@@ -405,7 +405,7 @@ const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReview
       <Text variant='largeTitle' accessibilityRole='header' style={styles.reviewTitle}>{review.title ?? 'You’re swapping'}</Text>
       <View style={styles.reviewAmounts}>
         <ReviewSide side={review.pay} />
-        <Icon name='arrowDown' size={22} color={colors.icon.primary} />
+        <Icon name='receive' size={22} color={colors.icon.primary} />
         <ReviewSide side={review.receive} />
       </View>
       <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={styles.showMore} testID='swap-review-more'>

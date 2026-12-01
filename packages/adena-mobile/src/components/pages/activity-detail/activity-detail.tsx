@@ -10,7 +10,7 @@ import { styles } from './activity-detail.styles';
 export type ActivityDetailRow = Omit<KeyValueRowProps, 'emphasis'>;
 
 export interface ActivityDetailPageProps {
-  // Type line, e.g. "Send" or "Receive +2".
+  // Type line, e.g. "Sent" or "Received +2".
   title: string;
   // Headline amount; without one the page is titled "Transaction details".
   amountLabel?: string;
@@ -34,7 +34,7 @@ const RowList = ({ rows }: { rows: ActivityDetailRow[] }): ReactElement => (
     {rows.map((row, index) => (
       <View key={row.label}>
         {index > 0 && <Divider />}
-        <KeyValueRow {...row} emphasis />
+        <KeyValueRow {...row} labelEmphasis />
       </View>
     ))}
   </View>
@@ -73,9 +73,13 @@ export const ActivityDetailPage = ({
         <Icon name={failed ? 'error' : icon} size={24} color={failed ? colors.status.error : colors.icon.primary} />
         <View style={styles.typeTexts}>
           <Text variant='row' numberOfLines={1}>{title}</Text>
-          {dateLabel && <Text variant='meta' color='secondary' numberOfLines={1}>{dateLabel}</Text>}
+          {(dateLabel || failed) && (
+            <View style={styles.dateRow}>
+              {dateLabel && <Text variant='meta' color='secondary' numberOfLines={1} style={styles.date}>{dateLabel}</Text>}
+              {failed && <Badge label={status} tone='error' />}
+            </View>
+          )}
         </View>
-        {failed && <Badge label={status} tone='error' />}
         {menuItems.length > 0 && <PopoverMenu items={menuItems} testID='activity-menu' />}
       </View>
       <RowList rows={rows} />

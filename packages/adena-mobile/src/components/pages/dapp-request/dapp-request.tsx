@@ -55,6 +55,8 @@ export const DappRequestPage = (props: DappRequestPageProps): ReactElement => (
   >
     <DappRequestTitle title={props.title} />
     <DappRequester dappName={props.dappName} origin={props.origin} callerPackage={props.callerPackage} />
+    {/* Blocks approval, so it leads the details. */}
+    {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.permissions && <DappPermissions permissions={props.permissions} />}
     {props.loading && <Skeleton height={120} />}
     <DappMessageList
@@ -71,7 +73,6 @@ export const DappRequestPage = (props: DappRequestPageProps): ReactElement => (
       <KeyValueRow label='Address' value={formatAddress(props.address)} />
     </View>
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
-    {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.networkSwitch && (
       <Dialog
         visible={props.networkSwitch.visible}
