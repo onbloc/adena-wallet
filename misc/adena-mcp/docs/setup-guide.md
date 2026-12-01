@@ -84,6 +84,23 @@ The agent then works through these steps:
   npx -y @adena-wallet/mcp@<channel> extensions remove <extension id>
   ```
 
+## Safety
+
+- **Allowing builds:** allow only an Adena build you loaded yourself, and
+  check its id in `chrome://extensions`. Any extension can call itself
+  Adena, and an extension loaded from a directory can even take the store
+  build's id. The host refuses the store id while such a build is loaded,
+  and setup names it.
+- **Approving connections:** approve a connection only for the AI client you
+  started. The popup shows the program's path, and any program on this
+  computer can ask.
+- **Steering by other content:** other MCP servers, web pages and files can
+  steer an agent. Inside an approved session it signs without a popup, so:
+  - do not auto-approve `send_transaction` or `sign_transaction` in the
+    client;
+  - keep sessions narrow, short and low;
+  - revoke sessions when the task is done.
+
 ## Browser manifest paths
 
 The manifest is `xyz.onbloc.adena_agent.json`. Setup writes it for each

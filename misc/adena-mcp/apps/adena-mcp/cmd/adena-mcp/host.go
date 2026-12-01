@@ -154,6 +154,12 @@ func (h hostInstaller) Hints() []string {
 
 	hints := make([]string, 0, 2)
 
+	for _, l := range hostinstall.StoreImpostors(browsers) {
+		hints = append(hints, fmt.Sprintf("An extension loaded from a directory uses the store build's id (%s). "+
+			"The store build is never loaded that way, so it may be posing as Adena, and the host refuses that "+
+			"id until the user removes it in chrome://extensions. Ask the user to check it.", l.Describe()))
+	}
+
 	for _, u := range list.Unregistered(hostinstall.DetectUnpacked(browsers)) {
 		hints = append(hints, fmt.Sprintf("An unpacked Adena build %s (%s) is not allowed to use the agent "+
 			"host. If the user uses that build, have them run: %s",

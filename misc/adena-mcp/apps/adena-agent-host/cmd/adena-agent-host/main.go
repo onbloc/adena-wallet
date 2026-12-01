@@ -165,6 +165,12 @@ func serve(args []string) error {
 		return err
 	}
 
+	if refuseErr := refuseStoreImpostor(callerExtensionID(args)); refuseErr != nil {
+		log.Error("refusing to serve", "error", refuseErr)
+
+		return refuseErr
+	}
+
 	socket := agentpath.SocketPath(home)
 
 	listener, err := relay.ListenWait(socket, hostTakeoverWait)

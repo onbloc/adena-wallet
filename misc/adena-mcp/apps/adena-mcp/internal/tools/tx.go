@@ -92,7 +92,8 @@ func registerSendTransaction(r *server.Registry, d *Deps) {
 				"description": "Only simulate with the session key; nothing is broadcast (signer=session).",
 			},
 		}),
-		Annotations: server.Annotations{OpenWorld: true},
+		// Destructive, so MCP clients ask the user before a session signs.
+		Annotations: server.Annotations{Destructive: true, OpenWorld: true},
 		Handler: func(ctx context.Context, args map[string]any) (server.Result, error) {
 			return transact(ctx, d, args, false)
 		},
@@ -106,7 +107,8 @@ func registerSignTransaction(r *server.Registry, d *Deps) {
 			"returns the signed transaction (base64 amino). By default it signs with a session key; with " +
 			`signer="wallet" the user approves and signs it in Adena.`,
 		InputSchema: txSchema(nil),
-		Annotations: server.Annotations{OpenWorld: true},
+		// Destructive, so MCP clients ask the user before a session signs.
+		Annotations: server.Annotations{Destructive: true, OpenWorld: true},
 		Handler: func(ctx context.Context, args map[string]any) (server.Result, error) {
 			return transact(ctx, d, args, true)
 		},

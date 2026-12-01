@@ -5,14 +5,20 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-// Chromium marks extensions loaded with "Load unpacked" as location 4.
-const unpackedLocation = 4
+// Chromium install locations: "Load unpacked" is 4 and --load-extension is 8.
+// Either lets a manifest "key" give an extension any id, the store id
+// included, so neither proves an extension is the store build.
+const (
+	unpackedLocation    = 4
+	commandLineLocation = 8
+)
 
 // adenaManifestName identifies an Adena build by its manifest.
 const adenaManifestName = "Adena"
@@ -62,9 +68,13 @@ func DetectUnpacked(browsers []Browser) []Unpacked {
 		for _, prefs := range profilePreferences(browser.Root) {
 			profile := filepath.Base(filepath.Dir(prefs))
 
-			for id, path := range unpackedExtensions(prefs) {
-				if isAdenaBuild(path) && !slices.ContainsFunc(found, func(u Unpacked) bool { return u.ID == id }) {
-					found = append(found, Unpacked{ID: id, Browser: browser.Name, Profile: profile, Path: path})
+			for id, ext := range profileExtensions(prefs) {
+				if ext.Location != unpackedLocation || !isAdenaBuild(ext.Path) {
+					continue
+				}
+
+				if !slices.ContainsFunc(found, func(u Unpacked) bool { return u.ID == id }) {
+					found = append(found, Unpacked{ID: id, Browser: browser.Name, Profile: profile, Path: ext.Path})
 				}
 			}
 		}
@@ -90,7 +100,14 @@ func profilePreferences(root string) []string {
 	return files
 }
 
-func unpackedExtensions(prefsFile string) map[string]string {
+type profileExtension struct {
+	Path     string `json:"path"`
+	Location int    `json:"location"`
+}
+
+// profileExtensions reads the extensions a preference file records, with
+// the absolute path of those loaded from a directory.
+func profileExtensions(prefsFile string) map[string]profileExtension {
 	data, err := os.ReadFile(prefsFile)
 	if err != nil {
 		return nil
@@ -98,10 +115,7 @@ func unpackedExtensions(prefsFile string) map[string]string {
 
 	var prefs struct {
 		Extensions struct {
-			Settings map[string]struct {
-				Path     string `json:"path"`
-				Location int    `json:"location"`
-			} `json:"settings"`
+			Settings map[string]profileExtension `json:"settings"`
 		} `json:"extensions"`
 	}
 
@@ -109,15 +123,98 @@ func unpackedExtensions(prefsFile string) map[string]string {
 		return nil
 	}
 
-	out := make(map[string]string)
+	return prefs.Extensions.Settings
+}
 
-	for id, ext := range prefs.Extensions.Settings {
-		if ext.Location == unpackedLocation && filepath.IsAbs(ext.Path) {
-			out[id] = ext.Path
+// Loaded is an extension found in a browser profile.
+type Loaded struct {
+	Unpacked
+	// Name and Version come from the manifest of a build loaded from a
+	// directory; empty for store installs.
+	Name    string
+	Version string
+	// FromDirectory is true for builds loaded unpacked or on the command line.
+	FromDirectory bool
+}
+
+// Describe names where the extension is loaded and what it says it is.
+func (l Loaded) Describe() string {
+	where := strings.TrimSpace(l.Browser + "/" + l.Profile)
+	if !l.FromDirectory {
+		return where + ": installed from a store"
+	}
+
+	what := strings.TrimSpace(l.Name + " " + l.Version)
+	if what == "" {
+		what = "no readable manifest"
+	}
+
+	return fmt.Sprintf("%s: %s, loaded from %s", where, what, l.Path)
+}
+
+// FindExtension lists where id is loaded in the Chromium profiles of browsers.
+func FindExtension(browsers []Browser, id string) []Loaded {
+	var found []Loaded
+
+	for _, browser := range browsers {
+		if browser.Firefox {
+			continue
+		}
+
+		for _, prefs := range profilePreferences(browser.Root) {
+			ext, ok := profileExtensions(prefs)[id]
+			if !ok {
+				continue
+			}
+
+			profile := filepath.Base(filepath.Dir(prefs))
+			seen := slices.ContainsFunc(found, func(l Loaded) bool {
+				return l.Browser == browser.Name && l.Profile == profile
+			})
+
+			if seen {
+				continue
+			}
+
+			loaded := Loaded{Unpacked: Unpacked{ID: id, Browser: browser.Name, Profile: profile}}
+			if (ext.Location == unpackedLocation || ext.Location == commandLineLocation) && filepath.IsAbs(ext.Path) {
+				loaded.FromDirectory = true
+				loaded.Path = ext.Path
+				loaded.Name, loaded.Version = manifestNameVersion(ext.Path)
+			}
+
+			found = append(found, loaded)
 		}
 	}
 
-	return out
+	return found
+}
+
+// StoreImpostors lists builds loaded from a directory under the store build's
+// id. The store build is never loaded that way, so each one claims the id
+// with a copied manifest key.
+func StoreImpostors(browsers []Browser) []Loaded {
+	return slices.DeleteFunc(FindExtension(browsers, AdenaChromeExtensionID), func(l Loaded) bool {
+		return !l.FromDirectory
+	})
+}
+
+func manifestNameVersion(dir string) (string, string) {
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		return "", ""
+	}
+
+	var manifest struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	}
+
+	if json.Unmarshal(data, &manifest) != nil {
+		return "", ""
+	}
+
+	return manifest.Name, manifest.Version
 }
 
 func isAdenaBuild(dir string) bool {

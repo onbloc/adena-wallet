@@ -1,10 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
+	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
 	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
 )
 
@@ -58,4 +61,37 @@ func isShell(name string) bool {
 	}
 
 	return false
+}
+
+// refuseStoreImpostor refuses a caller using the store build's id while a
+// build loaded from a directory holds that id in some profile: either could
+// be the caller, and that build may be any extension with a copied key.
+func refuseStoreImpostor(caller string) error {
+	if caller != hostinstall.AdenaChromeExtensionID {
+		return nil
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil //nolint:nilerr // without a home there are no profiles to check
+	}
+
+	browsers, err := hostinstall.Browsers(runtime.GOOS, home)
+	if err != nil {
+		return nil //nolint:nilerr // unsupported OS: nothing to check
+	}
+
+	impostors := hostinstall.StoreImpostors(browsers)
+	if len(impostors) == 0 {
+		return nil
+	}
+
+	where := make([]string, 0, len(impostors))
+	for _, l := range impostors {
+		where = append(where, l.Describe())
+	}
+
+	return fmt.Errorf("the store build's id %s is also used by an extension loaded from a directory (%s); "+
+		"the store build is never loaded that way, so it may be another extension posing as Adena. "+
+		"Remove it in chrome://extensions", caller, strings.Join(where, "; "))
 }
