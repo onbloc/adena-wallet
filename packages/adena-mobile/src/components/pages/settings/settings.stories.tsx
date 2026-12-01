@@ -11,6 +11,11 @@ const meta = {
   args: {
     account: { name: 'Account 1', address: SAMPLE_ADDRESS },
     onOpenAccount: fn(),
+    wallets: [
+      { id: '1', name: 'Account 1', address: SAMPLE_ADDRESS },
+      { id: '2', name: 'Savings', address: SAMPLE_ADDRESS },
+    ],
+    onOpenWallet: fn(),
     networkName: 'Mainnet',
     connectedAppCount: 2,
     themeOptions: [
@@ -52,4 +57,11 @@ export const Default: Story = {};
 
 export const DarkThemeFiltersOff: Story = { args: { theme: 'dark', hideSmallBalances: false, hideUnknownTokens: false, hapticsEnabled: false } };
 
-export const WithoutAccount: Story = { args: { account: undefined } };
+export const WithoutAccount: Story = { args: { account: undefined, wallets: undefined } };
+
+export const WithNotifications: Story = {
+  args: { onOpenNotifications: fn(), cloudBackupLabel: 'iCloud backup', onOpenCloudBackup: fn() },
+};
+
+// Watch-only accounts pass no handler for actions they cannot take.
+export const LimitedActions: Story = { args: { onOpenRecoveryPhrase: undefined, onOpenChangePassword: undefined, onOpenReset: undefined } };
