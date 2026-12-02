@@ -254,8 +254,9 @@ export function getArbitraryMessageSignBytes(doc: TxSignPayload): Uint8Array {
   return stringToUTF8(encodeCharacterSet(sortedJsonStringify(doc)));
 }
 
-// The Ledger Cosmos app buffers at most 16 KiB of sign bytes and refuses a
-// JSON escape decoding below 0x20, which a line feed in `data` becomes.
+// The Ledger Cosmos app buffers at most 16 KiB of sign bytes (8 KiB on Nano S,
+// which answers 0x6988) and refuses a JSON escape decoding below 0x20, which a
+// line feed in `data` becomes.
 export const LEDGER_MAX_ARBITRARY_SIGN_BYTES = 16384;
 
 export function validateLedgerArbitraryMessage(content: ArbitraryMessageContent): string | null {

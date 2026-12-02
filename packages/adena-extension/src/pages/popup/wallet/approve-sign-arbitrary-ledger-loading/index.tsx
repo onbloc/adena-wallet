@@ -13,10 +13,11 @@ import { RoutePath } from '@types';
 import {
   AdenaLedgerConnector,
   isLedgerAccount,
-  LedgerError,
   validateLedgerArbitraryMessage,
 } from 'adena-module';
 import React, { useEffect, useRef, useState } from 'react';
+
+import { toTerminalLedgerFailure } from './ledger-sign-failure';
 
 // Only the success response needs this, for the same reason as
 // approve-sign-arbitrary/index.tsx: the SDK's `WalletMessageInfo` has no
@@ -73,11 +74,20 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   };
 
   const signWithLedger = async (): Promise<boolean> => {
-    if (!currentAccount || !chainId || !signer || !data || !origin || !purpose) {
+    if (!currentAccount) {
       return false;
     }
-    if (!isLedgerAccount(currentAccount)) {
-      return false;
+    // Retrying cannot supply missing request state or turn the account into a Ledger one.
+    if (!chainId || !signer || !data || !origin || !purpose || !isLedgerAccount(currentAccount)) {
+      chrome.runtime.sendMessage(
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.UNEXPECTED_ERROR,
+          { error: 'Sign state not ready' },
+          responseKey,
+        ),
+      );
+      window.close();
+      return true;
     }
     // Content the device always refuses would otherwise retry forever.
     const unsupported = validateLedgerArbitraryMessage({ chainId, signer, data, origin, purpose });
@@ -105,32 +115,13 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       return true;
     }
     catch (error) {
-      const message = (error as Error)?.message ?? String(error);
-      if (error instanceof LedgerError && error.kind === 'UserRejected') {
-        chrome.runtime.sendMessage(
-          InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
-        );
-        window.close();
-        return true;
+      const failure = toTerminalLedgerFailure(error, responseKey);
+      if (!failure) {
+        return false;
       }
-      // A device holding a different seed never succeeds on retry, so answer
-      // the request rather than re-prompting it every second.
-      if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
-        chrome.runtime.sendMessage(
-          InjectionMessageInstance.failure(
-            WalletResponseFailureType.ACCOUNT_MISMATCH,
-            { error: message },
-            responseKey,
-          ),
-        );
-        window.close();
-        return true;
-      }
-      if (error instanceof LedgerError && error.kind === 'DataRejected') {
-        answerUnsupported(message);
-        return true;
-      }
-      return false;
+      chrome.runtime.sendMessage(failure);
+      window.close();
+      return true;
     }
   };
 

@@ -35,6 +35,7 @@ describe('classifyLedgerError', () => {
     ['user rejected (0x6985)', 0x6985, 'UserRejected'],
     ['user rejected (0x6986)', 0x6986, 'UserRejected'],
     ['data rejected (0x6984)', 0x6984, 'DataRejected'],
+    ['data over buffer capacity (0x6988)', 0x6988, 'DataRejected'],
     ['timeout (0x6804)', 0x6804, 'Timeout']
   ])('maps %s to %s via return_code', (_label, statusCode, expectedKind) => {
     const result = classifyLedgerError({

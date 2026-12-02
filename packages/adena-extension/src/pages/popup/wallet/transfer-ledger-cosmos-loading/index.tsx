@@ -68,7 +68,7 @@ const LEDGER_ERROR_COPY: Record<LedgerErrorKind, RejectScreenCopy> = {
   },
   DataRejected: {
     title: 'Ledger Cannot Sign',
-    desc: 'Your Ledger app could not read this\ntransaction. Update the Cosmos app\nand try again.',
+    desc: 'Your Ledger app could not process this\ntransaction. It may be too large, or\nthe Cosmos app may need an update.',
   },
   Timeout: {
     title: 'Ledger Timed Out',
