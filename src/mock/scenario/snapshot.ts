@@ -86,3 +86,63 @@ export function formatComparison(comparison: Comparison, tolerance = 0): string[
   lines.push(`${comparison.regressions.length} regression(s), ${comparison.improvements.length} improvement(s), ${comparison.added.length} new failing, ${comparison.missing.length} missing`);
   return lines;
 }
+
+/** The router set kept as a file: what every case routed to, to tell a regression from a known failure. */
+export type RouterSnapshot = {
+  version: 1;
+  model: string;
+  startedAt: string;
+  results: { name: string; ok: boolean; expected: string; got?: string }[];
+};
+
+export function parseRouterSnapshot(text: string): RouterSnapshot {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { throw new Error('The router baseline is not valid JSON.'); }
+  const snapshot = value as Partial<RouterSnapshot> | null;
+  const valid = snapshot !== null && typeof snapshot === 'object' && snapshot.version === 1 && Array.isArray(snapshot.results)
+    && snapshot.results.every(item => typeof item?.name === 'string' && typeof item.ok === 'boolean');
+  if (!valid) throw new Error('The router baseline is not a router snapshot (version 1).');
+  return snapshot as RouterSnapshot;
+}
+
+export type RouterComparison = {
+  /** Passed in the baseline, fails now. */
+  regressions: { name: string; expected: string; got?: string }[];
+  /** Failed in the baseline, passes now. */
+  improvements: string[];
+  /** Not in the baseline and failing. */
+  added: { name: string; expected: string; got?: string }[];
+  /** Failed in the baseline and still fails: this model's known failures, not gated. */
+  stillFailing: number;
+  missing: string[];
+  warnings: string[];
+};
+
+/** Case by case: only a case that used to pass and does not now is a regression. */
+export function compareRouterSnapshots(baseline: RouterSnapshot, current: RouterSnapshot): RouterComparison {
+  const before = new Map(baseline.results.map(item => [item.name, item]));
+  const result: RouterComparison = { regressions: [], improvements: [], added: [], stillFailing: 0, missing: [], warnings: [] };
+  if (baseline.model !== current.model) result.warnings.push(`model differs: ${baseline.model} -> ${current.model}`);
+  for (const item of current.results) {
+    const old = before.get(item.name);
+    before.delete(item.name);
+    if (!old) {
+      if (!item.ok) result.added.push({ name: item.name, expected: item.expected, got: item.got });
+    } else if (old.ok && !item.ok) result.regressions.push({ name: item.name, expected: item.expected, got: item.got });
+    else if (!old.ok && item.ok) result.improvements.push(item.name);
+    else if (!old.ok && !item.ok) result.stillFailing++;
+  }
+  result.missing = [...before.keys()];
+  return result;
+}
+
+export function formatRouterComparison(comparison: RouterComparison): string[] {
+  const lines: string[] = [];
+  for (const warning of comparison.warnings) lines.push(`warning: ${warning}`);
+  for (const { name, expected, got } of comparison.regressions) lines.push(`REGRESSION ${name}: got ${got ?? 'an error'}, expected ${expected}`);
+  for (const name of comparison.improvements) lines.push(`improved   ${name}`);
+  for (const { name, expected, got } of comparison.added) lines.push(`new, failing ${name}: got ${got ?? 'an error'}, expected ${expected}`);
+  for (const name of comparison.missing) lines.push(`missing    ${name}`);
+  lines.push(`${comparison.regressions.length} regression(s), ${comparison.improvements.length} improvement(s), ${comparison.added.length} new failing, ${comparison.stillFailing} still failing as in the baseline`);
+  return lines;
+}

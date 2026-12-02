@@ -1,4 +1,7 @@
-import { compareSnapshots, formatComparison, parseSnapshot, snapshotOf, type BenchSnapshot } from '../snapshot';
+import {
+  compareRouterSnapshots, compareSnapshots, formatComparison, formatRouterComparison, parseRouterSnapshot, parseSnapshot, snapshotOf,
+  type BenchSnapshot, type RouterSnapshot,
+} from '../snapshot';
 import type { BenchmarkReport } from '../benchmark';
 
 const snapshot = (items: [string, number, number][], overrides: Partial<BenchSnapshot> = {}): BenchSnapshot => ({
@@ -60,5 +63,36 @@ describe('compareSnapshots', () => {
     const lines = formatComparison(compareSnapshots(baseline, snapshot([['worse', 0, 10], ['better', 9, 10]])));
     expect(lines.findIndex(line => line.startsWith('REGRESSION worse'))).toBeLessThan(lines.findIndex(line => line.startsWith('improved   better')));
     expect(lines.at(-1)).toContain('1 regression(s), 1 improvement(s)');
+  });
+});
+
+describe('router snapshots', () => {
+  const router = (results: [string, boolean][], model = 'local:x (qwen)'): RouterSnapshot => ({
+    version: 1, model, startedAt: 't', results: results.map(([name, ok]) => ({ name, ok, expected: 'chat', ...(ok ? {} : { got: 'prepare' }) })),
+  });
+
+  it('counts only a case that used to pass as a regression, and keeps this model\'s known failures apart', () => {
+    const baseline = router([['steady', true], ['broke', true], ['known', false], ['fixed', false], ['gone', true]]);
+    const current = router([['steady', true], ['broke', false], ['known', false], ['fixed', true], ['new and failing', false], ['new and fine', true]]);
+    expect(compareRouterSnapshots(baseline, current)).toEqual({
+      regressions: [{ name: 'broke', expected: 'chat', got: 'prepare' }],
+      improvements: ['fixed'],
+      added: [{ name: 'new and failing', expected: 'chat', got: 'prepare' }],
+      stillFailing: 1,
+      missing: ['gone'],
+      warnings: [],
+    });
+  });
+
+  it('warns about another model and says what failed and what is still failing', () => {
+    const comparison = compareRouterSnapshots(router([['a', true], ['b', false]]), router([['a', false], ['b', false]], 'openai:x'));
+    expect(comparison.warnings).toEqual(['model differs: local:x (qwen) -> openai:x']);
+    const lines = formatRouterComparison(comparison);
+    expect(lines).toContain('REGRESSION a: got prepare, expected chat');
+    expect(lines.at(-1)).toBe('1 regression(s), 0 improvement(s), 0 new failing, 1 still failing as in the baseline');
+  });
+
+  it.each(['not json', '{}', '{"version":1,"results":[{"name":"a"}]}', 'null'])('refuses %s as a router baseline', text => {
+    expect(() => parseRouterSnapshot(text)).toThrow('router baseline');
   });
 });

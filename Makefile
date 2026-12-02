@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help init test scenario scenario-remote bench router catalog-check chat remote
+.PHONY: help init test scenario scenario-remote bench router gate catalog-check chat remote
 
 # `read -s` below is bash.
 SHELL := bash
@@ -14,6 +14,7 @@ WITH_SERVER := PORT=$(PORT) MODEL=$(MODEL) src/mock/cli/with-server.sh
 URL         := http://127.0.0.1:$(PORT)/v1
 CHAT        := bun src/mock/cli/chat.ts $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
 ROUTER      := bun src/mock/cli/router.ts $(ARGS)
+GATE        := bun src/mock/cli/gate.ts $(if $(ONLY),--only "$$ONLY") $(if $(UPDATE),--update) $(ARGS)
 BENCH       := bun src/mock/cli/bench.ts $(if $(SET),--set "$$SET") $(if $(RUNS),--runs "$$RUNS") $(if $(OUT),--out "$$OUT") $(if $(BASELINE),--baseline "$$BASELINE") $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
 
 # The OpenAI key is typed at a hidden prompt and lives only in the environment of this command:
@@ -54,6 +55,13 @@ else
 	$(WITH_SERVER) $(ROUTER) --url $(URL)
 endif
 
+gate: ## Router + scenario sets in one run, each compared with this model's kept baseline (benchmarks/<model>/); exits 1 on a regression. `make gate remote` uses OpenAI; UPDATE=1 keeps the run as the baseline; ONLY=router,route
+ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
+	@$(ASK_KEY); $(GATE) --remote
+else
+	$(WITH_SERVER) $(GATE) --url $(URL)
+endif
+
 catalog-check: ## Check the sample realm catalog against the live index (network, read-only): exits 1 when a signature drifted
 	bun src/mock/cli/catalog-check.ts
 
@@ -64,6 +72,6 @@ else
 	$(WITH_SERVER) $(CHAT) --url $(URL)
 endif
 
-# `remote` is only an argument of `chat`, `bench` and `router`.
+# `remote` is only an argument of `chat`, `bench`, `router` and `gate`.
 remote:
-	@$(if $(filter chat bench router,$(MAKECMDGOALS)),:,echo "use: make chat remote, make bench remote, make router remote" >&2; exit 1)
+	@$(if $(filter chat bench router gate,$(MAKECMDGOALS)),:,echo "use: make chat remote, make bench remote, make router remote, make gate remote" >&2; exit 1)

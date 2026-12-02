@@ -738,9 +738,24 @@ result (per scenario: runs, passes and the failure reasons, with the model and s
 `REGRESSION` and the command exits 1; improvements, new failing scenarios and removed ones are
 listed; `--tolerance X` (via `ARGS`) lets a small drop in a sampled run pass as noise. A baseline
 from another model or other settings is flagged, since it is then another measurement.
-`benchmarks/` holds baselines of the sets for the default local model (Qwen3.5-2B, temperature 0);
-rewrite one after a change you accept: `make bench SET=all OUT=benchmarks/all.json`.
 `make router ARGS="--out file.json"` keeps every router case's route the same way.
+
+**The gate.** `make gate` runs the router set and the scenario sets `route`, `follow`, `reads`,
+`realm` and `chain` in one run (`ONLY=router,route` for a subset) and compares each with the kept
+baseline of the model it ran on, in `benchmarks/<model>/` (`local-qwen`, `openai-gpt-6-luna`, ...).
+It prints only what failed and what changed, ends with one line per target, and exits 1 when
+something that passed in the baseline no longer does. A router case is judged against its own
+model's baseline: a case that already failed there is that model's known failure and is not gated
+(the `known` marks of `routerCases.ts` apply only while a model has no baseline). A model with no
+baseline yet is reported, not gated; `UPDATE=1` keeps the run as its baseline and rewrites the
+files of the targets run, so run it only after a result you accept.
+
+```bash
+make gate                       # local model against benchmarks/local-qwen
+make gate remote                # hosted model against benchmarks/openai-<model> (billed by OpenAI)
+make gate remote UPDATE=1       # first run on the hosted model, or after a change you accept
+make gate ONLY=router,realm     # a subset
+```
 
 ## Router regression set
 
@@ -814,5 +829,6 @@ make chat remote # the same chat on the hosted OpenAI model: asks for the key at
 make bench # the benchmark: scenarios run many times, with pass rates and times (SET=, RUNS=, PROMPT=)
 make bench remote # the same benchmark on the hosted OpenAI model (costs money)
 make router # the router regression set: exits 1 when a case routes wrongly (make router remote: hosted model)
+make gate # router + scenario sets against this model's baselines (make gate remote: hosted model; UPDATE=1 keeps the run)
 make catalog-check # the sample realm catalog against the live index (network): exits 1 when a signature drifted
 ```

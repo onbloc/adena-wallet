@@ -40,7 +40,7 @@ export const BENCH_RUNS_RANGE = { min: 1, max: 1000 } as const;
 export const DEFAULT_REPEAT_RUNS = 10;
 
 /** Fixed, so results compare across runs and builds; only `--temperature` and `--max-tokens` change them. */
-const FIXED_SETTINGS = { maxOutputTokens: 512, reasoning: 'none' } as const;
+export const FIXED_SETTINGS = { maxOutputTokens: 512, reasoning: 'none' } as const;
 /** The Repeat set samples on purpose: at temperature 0 a repeat only repeats itself. */
 const REPEAT_TEMPERATURE = 0.7;
 
