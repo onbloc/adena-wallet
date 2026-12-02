@@ -35,8 +35,13 @@ vi.mock('@hooks/use-app-navigate', () => ({
 vi.mock('react-router', () => ({
   useLocation: (): unknown => ({ state: mockParams }),
 }));
+const mockTransactionService = {
+  createTransactionWithLedger: vi.fn(),
+  createHash: vi.fn(() => 'hash'),
+  sendTransactionByLedger: vi.fn(),
+};
 vi.mock('@hooks/use-context', () => ({
-  useAdenaContext: (): unknown => ({ transactionService: {} }),
+  useAdenaContext: (): unknown => ({ transactionService: mockTransactionService }),
   useWalletContext: (): unknown => ({ wallet: { accounts: [mockAccount] } }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
@@ -46,7 +51,9 @@ vi.mock('@hooks/use-network', () => ({
   useNetwork: (): unknown => ({ currentNetwork: { networkId: 'test' } }),
 }));
 vi.mock('@components/molecules', () => ({ ApproveLedgerLoading: (): null => null }));
-vi.mock('@inject/message', () => ({ InjectionMessageInstance: {} }));
+vi.mock('@inject/message', () => ({
+  InjectionMessageInstance: { success: vi.fn(), failure: vi.fn() },
+}));
 
 import { act, render } from '@testing-library/react';
 import React from 'react';
@@ -120,5 +127,52 @@ describe.each(screens)('%s Ledger loading screen', (_, Screen) => {
     await vi.advanceTimersByTimeAsync(5_000);
 
     expect(mockOpenConnected).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('transaction Ledger loading screen broadcast', () => {
+  let resolveSigning: (value: { signed: string }) => void = () => undefined;
+
+  beforeEach(() => {
+    mockOpenConnected.mockReset();
+    mockOpenConnected.mockResolvedValue({});
+    mockTransactionService.sendTransactionByLedger.mockReset();
+    mockTransactionService.sendTransactionByLedger.mockResolvedValue({ hash: 'hash' });
+    mockTransactionService.createTransactionWithLedger.mockReset();
+    mockTransactionService.createTransactionWithLedger.mockReturnValue(
+      new Promise<{ signed: string }>((resolve) => {
+        resolveSigning = resolve;
+      }),
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage: vi.fn() } };
+  });
+
+  afterEach(() => {
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('broadcasts once the device signs while the approval is shown', async () => {
+    render(<ApproveTransactionLedgerLoading />);
+    await flush();
+    expect(mockTransactionService.createTransactionWithLedger).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveSigning({ signed: 'signed-tx' });
+    });
+
+    expect(mockTransactionService.sendTransactionByLedger).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not broadcast when signing finishes after the approval was replaced', async () => {
+    const { unmount } = render(<ApproveTransactionLedgerLoading />);
+    await flush();
+    expect(mockTransactionService.createTransactionWithLedger).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      resolveSigning({ signed: 'signed-tx' });
+    });
+
+    expect(mockTransactionService.sendTransactionByLedger).not.toHaveBeenCalled();
   });
 });
