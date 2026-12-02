@@ -2,7 +2,7 @@ import type { ModelMessage } from 'ai';
 import { z } from 'zod';
 
 import type { LLM, Metrics } from '../llm/core';
-import { AgentError } from './errors';
+import { AgentError, isAgentError } from './errors';
 import { bareConfirmation, localized } from './localized';
 import { parseCrossingFunction, realmInfoSchema, type RealmChoice, type RealmParameter } from './realmCall';
 import type { RealmAction } from './realmCatalog';
@@ -51,6 +51,45 @@ export const MAX_REALM_REQUEST_LENGTH = 4096;
 
 const SELECT_PROMPT = `Pick the catalog actions that the user's request asks for. Return exactly one JSON object {"ids":[...]}: at most ${MAX_PROPOSED_ACTIONS} ids from the list, best match first, or {"ids":[]} when none fits. Match the action the user wants done, in any language, not a similar-sounding name. Asking what something is, or how it works, matches nothing. Never invent ids and do not execute anything.
 Actions (id: title - description):`;
+
+/**
+ * Whether the request holds a word the entry's keywords name, in any case (a substring, as Korean has
+ * no word breaks). An entry without keywords has nothing to check against and passes. This is what
+ * stops a model that matched on a shared token: "swap GNOT for GNS" shares GNOT with an unwrap of
+ * wGNOT but none of its keywords. It decides the same whatever the model.
+ */
+export function keywordEvidence(action: RealmAction, text: string): boolean {
+  if (!action.keywords?.length) return true;
+  const lower = text.toLowerCase();
+  return action.keywords.some(keyword => lower.includes(keyword.trim().toLowerCase()));
+}
+
+const FIT_PROMPT = `Decide whether one catalog action does exactly what the user's request asks for. Return exactly one JSON object: {"fits":true} or {"fits":false}.
+It fits only when carrying the action out would be what the user asked for. Sharing a word, a token or an amount with the request does not make it fit: a swap is not an unwrap, a question about a concept fits no action, and a different action on the same asset does not fit.
+Action:`;
+
+export type RealmFit = { metrics: Metrics; warnings: string[] } & ({ aborted: true } | { aborted: false; fits: boolean });
+
+/** A second look at one pick, with only that action in front of the model. A reply it cannot read is no fit. */
+export async function realmActionFits(
+  llm: LLM,
+  text: string,
+  action: RealmAction,
+  options: { signal?: AbortSignal; contextTokens: number },
+): Promise<RealmFit> {
+  const schema = z.strictObject({ fits: z.boolean() });
+  try {
+    // The host's own words for the action help a small model tell "unwrap" from "withdraw ... into GNOT".
+    const words = action.keywords?.length
+      ? `\nWords people use for this action, in any language: ${action.keywords.join(', ')}. A request that uses one of these words for what it wants done fits.` : '';
+    const result = await generateStrict(llm, { messages: [{ role: 'user', content: text }], system: `${FIT_PROMPT} ${action.title} - ${action.description}${words}` },
+      schema, options, () => new AgentError('AGENT_REALM_SELECTION_INVALID', 'The model did not return a valid fit check.'));
+    return result.aborted ? result : { ...result, fits: result.value.fits };
+  } catch (error) {
+    if (!isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
+    return { aborted: false, fits: false, metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] };
+  }
+}
 
 export type RealmSelection = { metrics: Metrics; warnings: string[] } & ({ aborted: true } | { aborted: false; actions: RealmAction[] });
 
@@ -144,8 +183,8 @@ export function renderRealmProposal(text: string, targets: readonly RealmTarget[
   if (targets.length === 1) {
     const [target] = targets;
     return localized(text,
-      `Did you mean this? ${target.title}: ${target.description}\nFunction: ${call(target)}.${stepDetails(text, target)}${chain(target)}\nReply "yes" to continue; I will then prepare an unsigned call for you to review. Nothing has been prepared yet.`,
-      `이 작업이 맞나요? ${target.title}: ${target.description}\n함수: ${call(target)}.${stepDetails(text, target)}${chain(target)}\n맞으면 "네"라고 답해 주세요. 이어서 서명 전에 검토할 미서명 호출을 준비합니다. 아직 아무것도 준비되지 않았습니다.`);
+      `Did you mean this? ${target.title}: ${target.description}\nFunction: ${call(target)}.${stepDetails(text, target)}${chain(target)}\nReply "yes" to continue (I will then prepare an unsigned call for you to review), or "no" if this is not what you meant. Nothing has been prepared yet.`,
+      `이 작업이 맞나요? ${target.title}: ${target.description}\n함수: ${call(target)}.${stepDetails(text, target)}${chain(target)}\n맞으면 "네"라고 답해 주세요(이어서 서명 전에 검토할 미서명 호출을 준비합니다). 원하신 것과 다르면 "아니요"라고 답해 주세요. 아직 아무것도 준비되지 않았습니다.`);
   }
   const lines = targets.map((target, index) => `${index + 1}. ${target.title}: ${target.description}\n   ${call(target)}${stepDetails(text, target)}${chain(target)}`).join('\n');
   return localized(text,

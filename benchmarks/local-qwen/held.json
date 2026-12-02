@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-02T09:19:46.177Z",
+  "startedAt": "2026-12-02T10:35:32.706Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -371,13 +371,13 @@
     },
     {
       "name": "ko: held: a swap, which is not offered #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
     {
       "name": "ko: held: a swap, which is not offered #2",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },

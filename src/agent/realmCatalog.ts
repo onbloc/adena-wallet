@@ -33,7 +33,11 @@ export type RealmAction = {
   func: string;
   /** The parameters after `cur realm`. When set, the indexed signature must match exactly. */
   params?: readonly RealmActionParam[];
-  /** Words, in any language, that make a request likely to mean this action. */
+  /**
+   * Words, in any language, that name this action. At least one must be in the request, or the
+   * action is not proposed; the model that checks the fit is also told them. Without keywords the
+   * action is checked by the model alone.
+   */
   keywords?: readonly string[];
   /**
    * The id of the action that has to come first, such as the approval this call needs. A request for

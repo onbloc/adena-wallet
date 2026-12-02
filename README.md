@@ -318,22 +318,32 @@ an on-chain registry. Nothing the model or the index says can add an entry.
 
 1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
    break follow-ups). A request it sends to `chat` or `clarification` is looked up in the catalog
-   as a fallback, with the same account and permissions as a call: one extra short model call,
-   and when nothing fits, or nothing verifies, the normal reply follows unchanged. A request on
+   as a fallback, with the same account and permissions as a call: one extra short model call to
+   pick (and one more per pick that passes the keyword check), and when nothing fits, or nothing
+   verifies, the normal reply follows unchanged. A request on
    the realm-call route that names no path is proposed the same way. A request that names a path
    keeps the flow above and ignores the catalog.
 2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
    description words with the request, so give every action keywords in the languages users write).
    A tool-free model call picks at most three ids; ids outside the candidates are dropped.
-3. Each pick is checked against the index (`get_realm_info`): exactly one function of that name,
-   crossing, supported parameter types and, when the entry declares them, exactly those
+3. Each pick must then be what the user asked for, by two checks. **Evidence** (code): when the
+   entry has `keywords`, at least one must appear in the request, in any case and as a substring
+   (Korean has no word breaks). A model that matched on a shared token is stopped here:
+   "swap 1 GNOT for GNS" shares GNOT with an unwrap of wGNOT but none of its keywords. **Fit**
+   (model): one short call per pick, with only that action, its description and its keywords in
+   front of the model, asks whether doing it is what the request asks for; an answer it cannot read
+   is a no. The keywords are therefore the contract of an entry: a request in words they do not
+   cover is dropped, so list the words users write in every language. A pick that fails either
+   check is dropped, with the diagnostic `rejected` when that leaves nothing.
+4. Each remaining pick is checked against the index (`get_realm_info`): exactly one function of
+   that name, crossing, supported parameter types and, when the entry declares them, exactly those
    parameters. Others are dropped; with none left nothing is proposed.
-4. The agent asks, in text written by code: the entry's title and description, the verified
+5. The agent asks, in text written by code: the entry's title and description, the verified
    signature, the values it will need and "Nothing has been prepared yet". The proposal (the
    user's words, the targets, account and chain) is host-held state for the next turn only: it
    needs the same account, chain, history and `allowRealmCalls`, and is never restored from a
    snapshot or from model text.
-5. `yes` (one proposal) or its number (several) selects the target; `no` drops it; anything else
+6. `yes` (one proposal) or its number (several) selects the target; `no` drops it; anything else
    is a new request. The reply is not classified. The usual path then runs: the function is read
    again and must have the signature that was proposed, values are extracted (the model sees the
    catalog's hints) and each must still be written by the user as a standalone token, and
@@ -814,7 +824,7 @@ wallet messages, only codes from fixed vocabularies:
 - `simulation`: `ok`, `failed` or `unavailable`, from the wallet's dry run.
 - `realm`: where a catalog realm action stands after the turn: `proposed`, `asked_which`,
   `confirmed`, `asked_values`, `declined`, `changed`, `prepared`, and for a request that got no
-  proposal `not_found`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
+  proposal `not_found`, `rejected`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
   prepared call and the share of proposals the user turns down. A chat the catalog did not match
   records nothing.
 - `selection` / `outcome`: for a lookup, why no tool was chosen (`catalog_empty`, `selection_empty`,

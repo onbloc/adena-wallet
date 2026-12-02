@@ -31,9 +31,11 @@ const permission = { account: ACCOUNT, allowTransactionPreparation: true };
 async function collect(events: AsyncIterable<GenerateEvent>) { const out: GenerateEvent[] = []; for await (const event of events) out.push(event); return out; }
 const textOf = (events: GenerateEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 const doneOf = (events: GenerateEvent[]) => events.find(event => event.type === 'done');
-function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog }: {
+function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true }: {
   intent?: RequestIntent; selection?: string[]; fit?: boolean; fallbackFit?: boolean; walletOptions?: FakeWalletOptions; remote?: boolean; withWallet?: boolean; failAudit?: boolean;
   classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number; realmCatalog?: RealmCatalog;
+  /** Answers the agent's check that a picked catalog action is what the user asked for; it never uses a scripted step. */
+  realmFit?: (system: string, userText: string) => boolean | 'not JSON';
 } = {}) {
   const mcp = fakeOnblocMcp(tools ?? [
     { name: 'get_native_balance', output: { address: ACCOUNT, denom: 'ugnot', balance: '42000000' } },
@@ -54,12 +56,26 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
     ...(selection === undefined ? [] : [answer(JSON.stringify({ toolNames: selection })),
       ...(selection.length ? [answer(JSON.stringify({ supported: fit }))] : [])]),
     ...(fallbackFit === undefined ? [] : [answer(JSON.stringify({ supported: fallbackFit }))]), ...steps] });
-  const llm = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }), { contextTokens });
+  const scripted = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }), { contextTokens });
+  const fitChecks: { system: string; userText: string }[] = [];
+  const llm: LLM = !realmCatalog ? scripted : {
+    kind: scripted.kind,
+    contextTokens: scripted.contextTokens,
+    async *generate(settings, generateOptions) {
+      if (!settings.system?.startsWith('Decide whether one catalog action')) { yield* scripted.generate(settings, generateOptions); return; }
+      const last = settings.messages?.at(-1);
+      const userText = typeof last?.content === 'string' ? last.content : '';
+      fitChecks.push({ system: settings.system, userText });
+      const verdict = realmFit(settings.system, userText);
+      yield { type: 'text', delta: verdict === 'not JSON' ? verdict : JSON.stringify({ fits: verdict }) };
+      yield { type: 'done', aborted: false, finishReason: 'stop', warnings: [], messages: [], metrics: { totalMs: 1, ttftMs: null, outputTokens: 1 } };
+    },
+  };
   const harness = new Harness({ audit: () => { if (failAudit) throw new Error('Audit storage failed'); },
     toolSources: remote ? [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher })] : [] });
   const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, onTransaction: transaction => { prepared.push(transaction); } })
     : new AIAgent({ llm, harness, budget });
-  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness };
+  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks };
 }
 
 describe('integrated request execution', () => {
@@ -1860,6 +1876,67 @@ describe('realm actions proposed from a catalog', () => {
     });
   });
 
+  describe('a pick that is not what the user asked for', () => {
+    const WUG = 'gno.land/r/gnoland/wugnot';
+    const unwrap: RealmAction = { id: 'unwrap', title: 'Unwrap wGNOT into GNOT', description: 'Turns wrapped GNOT back into GNOT.', path: WUG, func: 'Withdraw',
+      params: [{ name: 'amount', type: 'int64' }], keywords: ['unwrap', 'wgnot', 'wrapped', '언랩'] };
+    const plain: RealmAction = { ...unwrap, id: 'plain', keywords: undefined };
+    const index: FakeOnblocTool = { name: 'get_realm_info', respond: ({ path }) => ({ path, functions: [{ name: 'Withdraw', signature: 'func Withdraw(cur realm, amount int64)' }] }) };
+    const withUnwrap = (steps: Step[], { intent = { kind: 'chat' } as RequestIntent, catalog = [unwrap], realmFit }: { intent?: RequestIntent; catalog?: RealmAction[]; realmFit?: (system: string, userText: string) => boolean | 'not JSON' } = {}) =>
+      setup(steps, { intent, tools: [index], walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog(catalog), realmFit });
+
+    it('is dropped, without a fit check or a read, when no keyword of it is in the request (a swap is not an unwrap)', async () => {
+      const { agent, fitChecks, mcp, wallet } = withUnwrap([pick('unwrap'), answer('I cannot swap tokens.')]);
+      expect(textOf(await collect(agent.run({ prompt: 'exchange my GNOT into GNS' }, allowed)))).toBe('I cannot swap tokens.');
+      expect(fitChecks).toEqual([]);
+      expect(mcp.calls).toEqual([]);
+      expect(wallet.realmCalls).toEqual([]);
+    });
+
+    it('is dropped when the check of the action alone says it does not fit, even with a keyword in the request', async () => {
+      const { agent, fitChecks, mcp } = withUnwrap([pick('unwrap'), answer('That is a different thing.')], { realmFit: () => false });
+      expect(textOf(await collect(agent.run({ prompt: 'wrapped tokens confuse me, what is wGNOT?' }, allowed)))).toBe('That is a different thing.');
+      expect(fitChecks).toHaveLength(1);
+      expect(mcp.calls).toEqual([]);
+    });
+
+    it.each([false, 'not JSON'] as const)('is dropped when the check answers %j, and the call route says nothing matched', async verdict => {
+      const diagnostics: TurnDiagnostic[] = [];
+      const { agent, mcp } = withUnwrap([pick('unwrap')], { intent: { kind: 'call' }, realmFit: () => verdict });
+      const events = await collect(agent.run({ prompt: 'unwrap it' }, { ...allowed, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+      expect(textOf(events)).toContain("couldn't find a matching action");
+      expect(mcp.calls).toEqual([]);
+      expect(diagnostics[0]).toMatchObject({ realm: 'rejected' });
+    });
+
+    it('is proposed when a keyword is there and the check agrees, and the check sees that action only', async () => {
+      const { agent, fitChecks } = withUnwrap([pick('unwrap')], { intent: { kind: 'call' }, catalog: [unwrap, actions[0]] });
+      const proposal = textOf(await collect(agent.run({ prompt: 'Unwrap 5000000 wGNOT' }, allowed)));
+      expect(proposal).toContain('Unwrap wGNOT into GNOT');
+      expect(fitChecks).toHaveLength(1);
+      expect(fitChecks[0].system).toContain('Unwrap wGNOT into GNOT - Turns wrapped GNOT back into GNOT.');
+      expect(fitChecks[0].system).not.toContain('GovDAO');
+      // The host's words for the action reach the check, the other action's do not.
+      expect(fitChecks[0].system).toContain('unwrap, wgnot, wrapped, 언랩');
+      expect(fitChecks[0].system).not.toContain('proposal');
+      expect(fitChecks[0].userText).toBe('Unwrap 5000000 wGNOT');
+    });
+
+    it('matches a Korean keyword inside a longer word, and an English one in any case', async () => {
+      for (const prompt of ['wGNOT 5000000 언랩해줘', 'UNWRAP 5000000']) {
+        const { agent, fitChecks } = withUnwrap([pick('unwrap')], { intent: { kind: 'call' } });
+        expect(textOf(await collect(agent.run({ prompt }, allowed)))).toContain('Unwrap wGNOT into GNOT');
+        expect(fitChecks).toHaveLength(1);
+      }
+    });
+
+    it('is still checked by the model when the entry names no keywords', async () => {
+      const { agent, fitChecks } = withUnwrap([pick('plain')], { intent: { kind: 'call' }, catalog: [plain], realmFit: () => false });
+      expect(textOf(await collect(agent.run({ prompt: 'anything at all' }, allowed)))).toContain("couldn't find a matching action");
+      expect(fitChecks).toHaveLength(1);
+    });
+  });
+
   describe('for a request the router sent to chat', () => {
     // Routing is the fixed classifier's: the catalog is only consulted afterwards, so no other route changes.
     it.each(['chat', 'clarification'] as const)('proposes a catalog function instead of answering (%s)', async kind => {
@@ -2015,6 +2092,13 @@ describe('a chain of two catalog actions, prepared one at a time', () => {
     const done = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
     expect(wallet.realmCalls).toEqual([approveCall]);
     expect(done).not.toContain('Next step');
+  });
+
+  it('checks the fit of the action that was asked for, not of the step it needs first', async () => {
+    const { agent, fitChecks } = chainSetup([pick('allow', 'deposit')]);
+    await collect(agent.run({ prompt: 'Deposit 5 into the vault' }, allowed));
+    expect(fitChecks).toHaveLength(1);
+    expect(fitChecks[0].system).toContain('Deposit GNS into the vault');
   });
 
   it('prepares nothing more when the user declines the second step, and a later yes confirms nothing', async () => {

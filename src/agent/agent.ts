@@ -14,7 +14,7 @@ import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentione
 import { MAX_CHAIN_STEPS, type RealmAction, type RealmCatalog } from './realmCatalog';
 import {
   askWhichRealmAction, checkRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
-  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions, trimRealmIndex,
+  keywordEvidence, realmActionDeclined, realmActionFits, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions, trimRealmIndex,
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
 import { ToolName } from './wallet/constants';
@@ -138,7 +138,7 @@ export type TurnDiagnostic = Readonly<{
   /** What the wallet's dry run of a prepared transaction showed. */
   simulation?: 'ok' | 'failed' | 'unavailable';
   /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. */
-  realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'unverified' | 'unclear' | 'prepared';
+  realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'rejected' | 'unverified' | 'unclear' | 'prepared';
   /** Public tool-call events, including invalid and synthetic calls, not provider dispatches. */
   toolCalls: number;
   /** Invalid tool-call events (also included in toolCalls). */
@@ -1047,14 +1047,24 @@ export class AIAgent {
     if (selection) completion = { ...completion, metrics: selection.metrics, warnings: selection.warnings };
     if (selection?.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
     if (!selection?.actions.length) return yield* none(noRealmActionFound(text), 'not_found');
+    // A pick that another pick needs first is covered by that pick's chain.
+    const asked = selection.actions.filter(action => !selection!.actions.some(other => other.needs === action.id));
+    // What the user asked for must show in their words (the entry's keywords), and a second look at the
+    // action alone must agree: a model that matched on a shared token ("swap GNOT" and "unwrap wGNOT") is not trusted.
+    const picks: RealmAction[] = [];
+    for (const action of asked.filter(candidate => keywordEvidence(candidate, text))) {
+      const fit = await realmActionFits(this.llm, text, action, options);
+      if (fit.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+      completion = { ...completion, metrics: { ...completion.metrics, totalMs: completion.metrics.totalMs + fit.metrics.totalMs } };
+      if (fit.fits) picks.push(action);
+    }
+    if (!picks.length) return yield* none(noRealmActionFound(text), 'rejected');
     const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', signal: options.signal, budget: options.budget });
     try {
       const read = 'get_realm_info';
       if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text), 'unverified');
       const targets: RealmTarget[] = [];
-      // A pick that another pick needs first is covered by that pick's chain.
-      const picks = selection.actions.filter(action => !selection!.actions.some(other => other.needs === action.id));
       for (const [index, action] of picks.entries()) {
         const id = `${run.operationId}:realm-index:${index}`;
         // A chain is proposed whole or not at all: both steps must check out on chain.

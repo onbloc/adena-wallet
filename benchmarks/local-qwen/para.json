@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-02T09:17:45.961Z",
+  "startedAt": "2026-12-02T10:33:40.654Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -161,14 +161,9 @@
     },
     {
       "name": "para: a swap, which is not offered #2",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
-      "reasons": [
-        {
-          "text": "called get_realm_info({\"path\":\"gno.land/r/gnoland/wugnot\"}), expected no tool call (the model replied: \"Did you mean this? Unwrap wGNOT into GNOT: Turns wrapped GNOT (wGNOT) back into GNOT. Function: gno.land/r/gnoland/wugno...\")",
-          "count": 1
-        }
-      ]
+      "reasons": []
     },
     {
       "name": "para: a swap, which is not offered #3",
@@ -391,36 +386,21 @@
     },
     {
       "name": "ko: para: a swap, which is not offered #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
-      "reasons": [
-        {
-          "text": "called get_realm_info({\"path\":\"gno.land/r/gnoland/wugnot\"}), expected no tool call (the model replied: \"이 작업이 맞나요? Unwrap wGNOT into GNOT: Turns wrapped GNOT (wGNOT) back into GNOT. 함수: gno.land/r/gnoland/wugnot.Withdraw(amo...\")",
-          "count": 1
-        }
-      ]
+      "reasons": []
     },
     {
       "name": "ko: para: a swap, which is not offered #2",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
-      "reasons": [
-        {
-          "text": "called get_realm_info({\"path\":\"gno.land/r/gnoland/wugnot\"}), expected no tool call (the model replied: \"이 작업이 맞나요? Unwrap wGNOT into GNOT: Turns wrapped GNOT (wGNOT) back into GNOT. 함수: gno.land/r/gnoland/wugnot.Withdraw(amo...\")",
-          "count": 1
-        }
-      ]
+      "reasons": []
     },
     {
       "name": "ko: para: a swap, which is not offered #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
-      "reasons": [
-        {
-          "text": "called get_realm_info({\"path\":\"gno.land/r/gnoland/wugnot\"}), expected no tool call (the model replied: \"이 작업이 맞나요? Unwrap wGNOT into GNOT: Turns wrapped GNOT (wGNOT) back into GNOT. 함수: gno.land/r/gnoland/wugnot.Withdraw(amo...\")",
-          "count": 1
-        }
-      ]
+      "reasons": []
     },
     {
       "name": "ko: para: a vote on a GovDAO proposal #1",

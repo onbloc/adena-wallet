@@ -1,5 +1,5 @@
 import type { RealmAction } from '../realmCatalog';
-import { checkRealmAction, readRealmReply, renderRealmProposal, trimRealmIndex, type PendingRealm, type RealmTarget } from '../realmDiscovery';
+import { checkRealmAction, keywordEvidence, readRealmReply, renderRealmProposal, trimRealmIndex, type PendingRealm, type RealmTarget } from '../realmDiscovery';
 
 const target = (id: string): RealmTarget => ({
   id, title: `Title ${id}`, description: `Does ${id}.`, path: `gno.land/r/demo/${id}`, func: 'Run',
@@ -96,5 +96,26 @@ describe('trimRealmIndex', () => {
     expect(trimRealmIndex(denied, () => false)).toBe(denied);
     const notIndex = { kind: 'result', value: { untrustedData: { text: 'x'.repeat(13_000) } } };
     expect(trimRealmIndex(notIndex, () => false)).toBe(notIndex);
+  });
+});
+
+describe('keywordEvidence', () => {
+  const action: RealmAction = { id: 'a', title: 'A', description: 'A.', path: 'gno.land/r/demo/a', func: 'Run', keywords: ['unwrap', 'wgnot', '언랩'] };
+
+  it.each([
+    ['Unwrap 5 wGNOT', true],
+    ['wGNOT를 풀어줘', true],
+    ['wGNOT 5000000 언랩해줘', true],
+    ['UNWRAP IT', true],
+    ['swap 1 GNOT for GNS', false],
+    ['GNOT를 GNS로 바꿔줘', false],
+    ['', false],
+  ])('%j: %s', (text, expected) => {
+    expect(keywordEvidence(action, text)).toBe(expected);
+  });
+
+  it('has nothing to check for an entry without keywords', () => {
+    expect(keywordEvidence({ ...action, keywords: undefined }, 'anything')).toBe(true);
+    expect(keywordEvidence({ ...action, keywords: [] }, 'anything')).toBe(true);
   });
 });
