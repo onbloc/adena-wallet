@@ -28,6 +28,7 @@ import {
   isLedgerAccount,
   isMultisigAccount,
   isSessionAccount,
+  validateLedgerArbitraryMessage,
 } from 'adena-module';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -191,6 +192,22 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     window.close();
   }, [key]);
 
+  const ledgerUnsupported = useMemo(() => {
+    if (!currentAccount || !isLedgerAccount(currentAccount) || !currentNetwork || !signer) {
+      return null;
+    }
+    if (!message || !origin || !purpose) {
+      return null;
+    }
+    return validateLedgerArbitraryMessage({
+      chainId: currentNetwork.networkId,
+      signer,
+      data: message,
+      origin,
+      purpose,
+    });
+  }, [currentAccount, currentNetwork, signer, message, origin, purpose]);
+
   const onClickApprove = useCallback(async () => {
     if (!currentAccount || !currentNetwork || !signer || !message || !origin || !purpose) {
       chrome.runtime.sendMessage(
@@ -205,6 +222,17 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     }
 
     if (isLedgerAccount(currentAccount)) {
+      if (ledgerUnsupported) {
+        chrome.runtime.sendMessage(
+          InjectionMessageInstance.failure(
+            WalletResponseFailureType.UNSUPPORTED_TYPE,
+            { error: ledgerUnsupported },
+            key,
+          ),
+        );
+        window.close();
+        return;
+      }
       navigate(RoutePath.ApproveSignArbitraryLedgerLoading, {
         state: {
           chainId: currentNetwork.networkId,
@@ -252,6 +280,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     transactionService,
     key,
     navigate,
+    ledgerUnsupported,
   ]);
 
   const approveDisabled
@@ -270,12 +299,12 @@ const ApproveSignArbitraryContainer: React.FC = () => {
 
       <div className='row'>
         <span className='key'>Origin</span>
-        <span className='value'>{origin || '—'}</span>
+        <span className='value full'>{origin || '—'}</span>
       </div>
 
       <div className='row'>
         <span className='key'>Purpose</span>
-        <span className='value'>{purpose || '—'}</span>
+        <span className='value full'>{purpose || '—'}</span>
       </div>
 
       <div className='row'>
@@ -300,6 +329,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
         </div>
       </div>
 
+      {ledgerUnsupported && <span className='notice warning'>{ledgerUnsupported}</span>}
       <span className='notice'>{NOTICE_MESSAGE}</span>
 
       <BottomFixedLoadingButtonGroup
@@ -378,6 +408,13 @@ const Wrapper = styled.div`
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+
+    /* Signed values: show them whole rather than cut a host suffix or port. */
+    .value.full {
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   .message-wrapper {
@@ -420,5 +457,9 @@ const Wrapper = styled.div`
     ${fonts.body2Reg};
     color: ${getTheme('neutral', 'a')};
     white-space: pre-wrap;
+
+    &.warning {
+      color: ${getTheme('red', '_5')};
+    }
   }
 `;

@@ -254,6 +254,21 @@ export function getArbitraryMessageSignBytes(doc: TxSignPayload): Uint8Array {
   return stringToUTF8(encodeCharacterSet(sortedJsonStringify(doc)));
 }
 
+// The Ledger Cosmos app buffers at most 16 KiB of sign bytes and refuses a
+// JSON escape decoding below 0x20, which a line feed in `data` becomes.
+export const LEDGER_MAX_ARBITRARY_SIGN_BYTES = 16384;
+
+export function validateLedgerArbitraryMessage(content: ArbitraryMessageContent): string | null {
+  if (content.data.includes('\n')) {
+    return 'Ledger cannot sign a message with line breaks';
+  }
+  const bytes = getArbitraryMessageSignBytes(makeArbitraryMessageDoc(content));
+  if (bytes.length > LEDGER_MAX_ARBITRARY_SIGN_BYTES) {
+    return 'Message is too large for Ledger to sign';
+  }
+  return null;
+}
+
 /**
  * Sign arbitrary data as proof that the holder of `signer` controls it.
  * Nothing produced here is broadcastable; see ARBITRARY_MSG_TYPE.

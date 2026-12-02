@@ -10,7 +10,12 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { SignArbitraryExecuteType } from '@inject/types';
 import { RoutePath } from '@types';
-import { AdenaLedgerConnector, isLedgerAccount, LedgerError } from 'adena-module';
+import {
+  AdenaLedgerConnector,
+  isLedgerAccount,
+  LedgerError,
+  validateLedgerArbitraryMessage,
+} from 'adena-module';
 import React, { useEffect, useRef, useState } from 'react';
 
 // Only the success response needs this, for the same reason as
@@ -74,6 +79,12 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     if (!isLedgerAccount(currentAccount)) {
       return false;
     }
+    // Content the device always refuses would otherwise retry forever.
+    const unsupported = validateLedgerArbitraryMessage({ chainId, signer, data, origin, purpose });
+    if (unsupported) {
+      answerUnsupported(unsupported);
+      return true;
+    }
 
     const connected = await AdenaLedgerConnector.openConnected();
     if (!connected) {
@@ -115,8 +126,23 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         window.close();
         return true;
       }
+      if (error instanceof LedgerError && error.kind === 'DataRejected') {
+        answerUnsupported(message);
+        return true;
+      }
       return false;
     }
+  };
+
+  const answerUnsupported = (error: string): void => {
+    chrome.runtime.sendMessage(
+      InjectionMessageInstance.failure(
+        WalletResponseFailureType.UNSUPPORTED_TYPE,
+        { error },
+        responseKey,
+      ),
+    );
+    window.close();
   };
 
   const onClickCancel = (): void => {

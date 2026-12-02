@@ -13,7 +13,8 @@ import {
   signArbitraryMessage,
   validateArbitraryData,
   validateArbitraryOrigin,
-  validateArbitraryPurpose
+  validateArbitraryPurpose,
+  validateLedgerArbitraryMessage
 } from './sign-arbitrary';
 
 const MNEMONIC
@@ -226,5 +227,21 @@ describe('signArbitraryMessage', () => {
     await expect(
       signArbitraryMessage({ keyring, publicKey, ...content('hello'), ...change })
     ).rejects.toThrow(error);
+  });
+});
+
+describe('validateLedgerArbitraryMessage', () => {
+  it('accepts a single-line message that fits the device buffer', () => {
+    expect(validateLedgerArbitraryMessage(content('hello'))).toBeNull();
+  });
+
+  it('refuses a line feed, which the Cosmos app rejects as an escape', () => {
+    expect(validateLedgerArbitraryMessage(content('a\nb'))).not.toBeNull();
+  });
+
+  it('measures the escaped sign bytes against the 16 KiB buffer', () => {
+    // 2,800 `<` escape to 16,800 bytes as \u003c.
+    expect(validateLedgerArbitraryMessage(content('<'.repeat(2800)))).not.toBeNull();
+    expect(validateLedgerArbitraryMessage(content('a'.repeat(2800)))).toBeNull();
   });
 });
