@@ -9,11 +9,12 @@ import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { useNetwork } from '@hooks/use-network';
 import { InjectionMessageInstance } from '@inject/message';
 import { RoutePath } from '@types';
 import { Account, AdenaLedgerConnector, isLedgerAccount, LedgerError } from 'adena-module';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 
 const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   const { params } = useAppNavigate<RoutePath.ApproveTransactionLoading>();
@@ -22,6 +23,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   const { document, requestData } = params;
   const { currentAccount } = useCurrentAccount();
   const [completed, setCompleted] = useState(false);
+  const { isActive, scheduleRetry } = useLedgerRetryLifecycle();
   const { currentNetwork } = useNetwork();
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
@@ -41,26 +43,18 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     }
   }, [signingAccount]);
 
-  // In the side panel a newer request can replace this screen; stop retrying
-  // the device for the request it left behind.
-  const unmountedRef = useRef(false);
-  useEffect(() => {
-    unmountedRef.current = false;
-    return (): void => {
-      unmountedRef.current = true;
-    };
-  }, []);
-
   const requestTransaction = async (): Promise<void> => {
-    if (completed || unmountedRef.current) {
+    if (completed || !isActive()) {
       return;
     }
     const result = await createLedgerTransaction();
-    if (unmountedRef.current) {
+    if (!isActive()) {
       return;
     }
     setCompleted(result);
-    setTimeout(() => !result && requestTransaction(), 1000);
+    if (!result) {
+      scheduleRetry(() => requestTransaction());
+    }
   };
 
   const createLedgerTransaction = async (): Promise<boolean> => {
@@ -74,6 +68,10 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     const connected = await AdenaLedgerConnector.openConnected();
     if (!connected) {
       console.log('Ledger not found');
+      return false;
+    }
+    // The approval may have been left or replaced while looking for the device.
+    if (!isActive()) {
       return false;
     }
     const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
