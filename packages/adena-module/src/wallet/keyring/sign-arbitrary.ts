@@ -87,6 +87,9 @@ export function validateArbitraryPurpose(purpose: string): string | null {
   return null;
 }
 
+// Ports a browser leaves out of an origin.
+const ORIGIN_DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443', ws: '80', wss: '443' };
+
 const isOriginScheme = (scheme: string): boolean => /^[a-z][a-z0-9+.-]*$/.test(scheme);
 
 const isIpv4 = (host: string): boolean => {
@@ -95,6 +98,17 @@ const isIpv4 = (host: string): boolean => {
     parts.length === 4
     && parts.every(part => /^(0|[1-9][0-9]{0,2})$/.test(part) && Number(part) <= 255)
   );
+};
+
+// ::ffff:0:0/96, which tm2 refuses. Expects the shortest form.
+const isIpv4MappedIpv6 = (address: string): boolean => {
+  const [head, tail] = address.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined
+    ? left
+    : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  return groups.slice(0, 5).every(group => group === '0') && groups[5] === 'ffff';
 };
 
 // A bracketed IPv6 address in its shortest form, as `URL` serializes it.
@@ -107,7 +121,7 @@ const isIpv6 = (bracketed: string): boolean => {
     return false;
   }
   try {
-    return new URL(`http://${bracketed}`).hostname === bracketed;
+    return new URL(`http://${bracketed}`).hostname === bracketed && !isIpv4MappedIpv6(address);
   }
   catch {
     return false;
@@ -132,8 +146,9 @@ const isOriginHost = (host: string): boolean => {
     return false;
   }
 
-  // A browser reads a name whose last label is numeric as an IPv4 address.
-  return /^[0-9]+$/.test(labels[labels.length - 1]) ? isIpv4(host) : true;
+  // A browser reads a name whose last label is a number, in decimal or 0x hex,
+  // as an IPv4 address; only its dotted-decimal form is accepted.
+  return /^([0-9]+|0x[0-9a-f]*)$/.test(labels[labels.length - 1]) ? isIpv4(host) : true;
 };
 
 // Mirrors tm2's checkSignDataOrigin: scheme://host[:port] as a browser
@@ -173,7 +188,7 @@ export function validateArbitraryOrigin(origin: string): string | null {
     if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) {
       return invalid;
     }
-    if ((scheme === 'http' && port === '80') || (scheme === 'https' && port === '443')) {
+    if (port === ORIGIN_DEFAULT_PORTS[scheme]) {
       return invalid;
     }
   }

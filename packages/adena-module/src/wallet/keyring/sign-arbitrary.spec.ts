@@ -127,7 +127,13 @@ describe('validateArbitraryOrigin', () => {
     'http://[::1]:26657',
     'http://127.0.0.1',
     'https://xn--bcher-kva.example',
-    'chrome-extension://abcdefghijklmnop'
+    'chrome-extension://abcdefghijklmnop',
+    'https://127.0.0.1:8443',
+    'https://[2001:db8::1]',
+    'com.example.game://callback',
+    'wss://gno.land',
+    'ws://localhost:8080',
+    'https://a.0xg'
   ])('accepts %s', (origin) => {
     expect(validateArbitraryOrigin(origin)).toBeNull();
   });
@@ -148,7 +154,20 @@ describe('validateArbitraryOrigin', () => {
     'http://[0:0:0:0:0:0:0:1]',
     'http://1.2.3',
     'http://-gno.land',
-    `https://${'a'.repeat(250)}.land`
+    `https://${'a'.repeat(250)}.land`,
+    // tm2 signdata_test.go rejection vectors
+    'wss://gno.land:443',
+    'ws://gno.land:80',
+    'https://127.1',
+    'https://0x7f000001',
+    'https://a.0x10',
+    'https://a.0x',
+    'https://[::ffff:127.0.0.1]',
+    'https://[::ffff:7f00:1]',
+    'https://[::ffff:0:0]',
+    'https://[2001:DB8::1]',
+    'https://[2001:db8:0:0:0:0:0:1]',
+    'https://[fe80::1%25en0]'
   ])('rejects %j', (origin) => {
     expect(validateArbitraryOrigin(origin)).not.toBeNull();
   });
