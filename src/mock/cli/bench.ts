@@ -5,11 +5,13 @@
 //   make bench                                  all scenarios once, temperature 0
 //   make bench SET=repeat                       the six hard cases x10 at temperature 0.7
 //   make bench SET=follow RUNS=5 ARGS="--temperature 0.7"
+//   make bench SET=realm                       realm actions proposed from the sample catalog, confirmed, prepared
 //   make bench PROMPT="Send half to carol"      one prompt x10, counting the distinct outcomes
 //   make bench remote SET=repeat                the hosted model (OPENAI_API_KEY)
 import { LLMFromModel, type LLM } from '../../llm/core';
 import { createLLMRemote, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
 import { runBenchmark } from '../scenario/benchmark';
+import { MOCK_REALM_CATALOG } from '../realm/catalog';
 import { ACCOUNT, FAKE_ENDPOINT, fakeReads } from '../scenario/fixture';
 import { scenarioWallet } from '../scenario/harness';
 import { createScenarioRunner } from '../scenario/runner';
@@ -38,7 +40,10 @@ async function main() {
 
   const { settings } = args;
   await runBenchmark({
-    runner: createScenarioRunner({ llm, createWallet: scenarioWallet, settings }),
+    runner: createScenarioRunner({
+      llm, createWallet: scenarioWallet, settings,
+      ...(args.realms && { realmCatalog: MOCK_REALM_CATALOG, readsFactory: () => fakeReads(undefined, { realms: true }) }),
+    }),
     target: args.target,
     runs: args.runs,
     signal: abort.signal,

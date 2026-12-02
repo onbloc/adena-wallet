@@ -16,6 +16,10 @@ const integerTypes: Readonly<Record<string, { bits: bigint; signed: boolean }>> 
 };
 const addressTypes: Readonly<Record<string, true>> = { address: true, 'std.Address': true };
 
+/** Whether a parameter of this type can be filled from the user's words and sent as a MsgCall argument. */
+export const isSupportedParameterType = (type: string) =>
+  type === 'string' || type === 'bool' || Object.hasOwn(addressTypes, type) || Object.hasOwn(integerTypes, type);
+
 export type RealmParameter = { name: string; type: string };
 export type RealmFunction = { name: string; params: RealmParameter[] };
 
@@ -72,8 +76,7 @@ export function parseCrossingFunction(name: string, signature: string): RealmFun
   const [cur, ...rest] = params;
   const names = new Set(rest.map(param => param.name));
   if (cur?.type !== 'realm' || names.size !== rest.length) return undefined;
-  if (rest.some(param => param.name === '_' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(param.name) || !(param.type === 'string'
-    || param.type === 'bool' || Object.hasOwn(addressTypes, param.type) || Object.hasOwn(integerTypes, param.type)))) {
+  if (rest.some(param => param.name === '_' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(param.name) || !isSupportedParameterType(param.type))) {
     return undefined;
   }
   return { name, params: rest };

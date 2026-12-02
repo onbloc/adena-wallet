@@ -5,6 +5,7 @@ import { createOnblocToolSource } from '../../harness/mcp';
 import { fakeOnblocMcp, type FakeOnblocTool } from '../../harness/mcp/testing/fakeOnblocMcp';
 import { canRememberTurn, createChatSession, LLMFromModel, type GenerateEvent, type LLM } from '../../llm/core';
 import { AIAgent, type TurnDiagnostic } from '../agent';
+import { createRealmCatalog, type RealmAction, type RealmCatalog } from '../realmCatalog';
 import type { BalanceRequest } from '../balanceOperation';
 import type { PreparationProposal, RequestIntent } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../testing/fakeWallet';
@@ -30,9 +31,9 @@ const permission = { account: ACCOUNT, allowTransactionPreparation: true };
 async function collect(events: AsyncIterable<GenerateEvent>) { const out: GenerateEvent[] = []; for await (const event of events) out.push(event); return out; }
 const textOf = (events: GenerateEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 const doneOf = (events: GenerateEvent[]) => events.find(event => event.type === 'done');
-function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens }: {
+function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog }: {
   intent?: RequestIntent; selection?: string[]; fit?: boolean; fallbackFit?: boolean; walletOptions?: FakeWalletOptions; remote?: boolean; withWallet?: boolean; failAudit?: boolean;
-  classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number;
+  classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number; realmCatalog?: RealmCatalog;
 } = {}) {
   const mcp = fakeOnblocMcp(tools ?? [
     { name: 'get_native_balance', output: { address: ACCOUNT, denom: 'ugnot', balance: '42000000' } },
@@ -56,7 +57,7 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
   const llm = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }), { contextTokens });
   const harness = new Harness({ audit: () => { if (failAudit) throw new Error('Audit storage failed'); },
     toolSources: remote ? [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher })] : [] });
-  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, onTransaction: transaction => { prepared.push(transaction); } })
+  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, onTransaction: transaction => { prepared.push(transaction); } })
     : new AIAgent({ llm, harness, budget });
   return { agent, model, wallet, prepared, mcp, fetcher, llm, harness };
 }
@@ -1633,6 +1634,155 @@ describe('realm function calls', () => {
     expect(wallet.realmCalls).toHaveLength(1);
     expect(prepared).toEqual([]);
     expect(textOf(events)).toContain('Transaction preparation failed: Unsupported realm');
+  });
+});
+
+describe('realm actions proposed from a catalog', () => {
+  const DAO = 'gno.land/r/gov/dao';
+  const STAKER = 'gno.land/r/gnoswap/staker';
+  const POLL = 'gno.land/r/demo/poll';
+  const voteSignature = 'func MustVoteOnProposalSimple(cur realm, pid int64, option string)';
+  const rewardSignature = 'func CollectReward(cur realm, positionId uint64) (string, string)';
+  const actions: RealmAction[] = [
+    { id: 'vote', title: 'Vote on a GovDAO proposal', description: 'Casts your vote on a proposal.', path: DAO, func: 'MustVoteOnProposalSimple',
+      params: [{ name: 'pid', type: 'int64', hint: 'the proposal number' }, { name: 'option', type: 'string', hint: 'your vote, e.g. YES or NO' }] },
+    { id: 'reward', title: 'Collect staking rewards', description: 'Collects the rewards of a position.', path: STAKER, func: 'CollectReward',
+      params: [{ name: 'positionId', type: 'uint64' }] },
+  ];
+  const allowed = { ...permission, allowRealmCalls: true };
+  const pick = (...ids: string[]) => answer(JSON.stringify({ ids }));
+  const args = (values: Record<string, string>) => answer(JSON.stringify({ kind: 'args', args: values }));
+  const chat = answer(intentReplyText({ kind: 'chat' }));
+  const defaultSignatures = (): Record<string, string> => ({ [DAO]: voteSignature, [STAKER]: rewardSignature, [POLL]: 'func Ping(cur realm)' });
+
+  /** The index answers from `signatures`, which a test may change between turns. */
+  function realmSetup(steps: Step[], { signatures = defaultSignatures(), catalog = actions }: { signatures?: Record<string, string>; catalog?: RealmAction[] } = {}) {
+    const info: FakeOnblocTool = { name: 'get_realm_info', respond: ({ path }) => ({
+      path, functions: signatures[String(path)] ? [{ name: /^func (\w+)/.exec(signatures[String(path)])![1], signature: signatures[String(path)] }] : [],
+    }) };
+    return { signatures, ...setup(steps, { intent: { kind: 'call' }, tools: [info], walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog(catalog) }) };
+  }
+  const voteCall = { from: ACCOUNT, pkgPath: DAO, func: 'MustVoteOnProposalSimple', args: [
+    { name: 'pid', type: 'int64', value: '5' }, { name: 'option', type: 'string', value: 'YES' },
+  ] };
+
+  it.each([
+    ['English', 'Vote YES on GovDAO proposal 5', 'yes', 'Nothing has been prepared yet'],
+    ['Korean', 'GovDAO 5번 제안에 YES로 투표해줘', '네', '아직 아무것도 준비되지 않았습니다'],
+  ])('proposes the verified function, then prepares it once the user confirms (%s)', async (_language, request, confirmation, notPrepared) => {
+    const { agent, wallet, prepared, mcp, model } = realmSetup([pick('vote'), args({ pid: '5', option: 'YES' })]);
+    const first = await collect(agent.run({ prompt: request }, allowed));
+    expect(textOf(first)).toContain('Vote on a GovDAO proposal');
+    expect(textOf(first)).toContain(`${DAO}.MustVoteOnProposalSimple(pid int64, option string)`);
+    expect(textOf(first)).toContain(notPrepared);
+    expect(wallet.realmCalls).toEqual([]);
+    expect(prepared).toEqual([]);
+    expect(mcp.calls).toEqual([{ name: 'get_realm_info', arguments: { path: DAO } }]);
+
+    const second = await collect(agent.run({ prompt: confirmation }, allowed));
+    expect(wallet.realmCalls).toEqual([voteCall]);
+    expect(prepared).toHaveLength(1);
+    expect(doneOf(second)).toMatchObject({ verifiedAnswer: true });
+    // Classification, selection and argument extraction: the confirmation itself is not classified.
+    expect(model.doGenerateCalls).toHaveLength(3);
+    // The function is read again before the call is prepared.
+    expect(mcp.calls.map(call => call.name)).toEqual(['get_realm_info', 'get_realm_info']);
+  });
+
+  it('lets a confirmation prepare one call only', async () => {
+    const { agent, wallet } = realmSetup([pick('vote'), args({ pid: '5', option: 'YES' }), chat, answer('Okay.')]);
+    await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    expect(wallet.realmCalls).toHaveLength(1);
+  });
+
+  it('prepares nothing when the user declines, and a later yes confirms nothing', async () => {
+    const { agent, wallet, model } = realmSetup([pick('vote'), chat, answer('Okay.')]);
+    await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+    expect(textOf(await collect(agent.run({ prompt: 'no' }, allowed)))).toContain('Nothing was prepared');
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    expect(wallet.realmCalls).toEqual([]);
+    // The later yes was classified like any new message.
+    expect(model.doGenerateCalls).toHaveLength(4);
+  });
+
+  it.each([['no match', pick()], ['an id outside the catalog', pick('swap_everything')]])('proposes nothing for %s', async (_case, selected) => {
+    const { agent, wallet, mcp } = realmSetup([selected]);
+    const events = await collect(agent.run({ prompt: 'Swap everything for GNS' }, allowed));
+    expect(textOf(events)).toContain("couldn't find a matching action");
+    expect(mcp.calls).toEqual([]);
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it.each([
+    ['other parameter types', 'func MustVoteOnProposalSimple(cur realm, pid string, option string)'],
+    ['another parameter list', 'func MustVoteOnProposalSimple(cur realm, pid int64)'],
+    ['a function that does not cross', 'func MustVoteOnProposalSimple(pid int64, option string)'],
+  ])('proposes nothing when the index shows %s', async (_case, signature) => {
+    const { agent, wallet } = realmSetup([pick('vote')], { signatures: { ...defaultSignatures(), [DAO]: signature } });
+    const events = await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+    expect(textOf(events)).toContain('could not verify a matching function');
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it('refuses to prepare a function that changed after it was proposed', async () => {
+    const { agent, wallet, signatures, model } = realmSetup([pick('vote')]);
+    await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+    signatures[DAO] = 'func MustVoteOnProposalSimple(cur realm, pid int64, option string, memo string)';
+    expect(textOf(await collect(agent.run({ prompt: 'yes' }, allowed)))).toContain('changed since I proposed it');
+    expect(wallet.realmCalls).toEqual([]);
+    expect(model.doGenerateCalls).toHaveLength(2);
+  });
+
+  it('keeps the confirmed function while a missing value is asked for, and grounds values in the user words', async () => {
+    const { agent, wallet, model } = realmSetup([pick('vote'), args({ pid: '5', option: 'YES' }), args({ pid: '5', option: 'YES' })]);
+    await collect(agent.run({ prompt: 'Vote on GovDAO proposal 5' }, allowed));
+    const asked = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
+    // The model's YES is not the user's: the hint names what is needed.
+    expect(asked).toContain('pid (int64: the proposal number), option (string: your vote, e.g. YES or NO)');
+    expect(wallet.realmCalls).toEqual([]);
+    await collect(agent.run({ prompt: 'option YES' }, allowed));
+    expect(wallet.realmCalls).toEqual([voteCall]);
+    expect(model.doGenerateCalls).toHaveLength(4);
+  });
+
+  it('asks which of several proposals is meant, then prepares the numbered one', async () => {
+    const { agent, wallet, mcp } = realmSetup([pick('vote', 'reward'), args({ positionId: '12' })]);
+    const first = textOf(await collect(agent.run({ prompt: 'Vote on proposal 5 or collect the reward of staking position 12' }, allowed)));
+    expect(first).toMatch(/1\. Vote on a GovDAO proposal[\s\S]*2\. Collect staking rewards/);
+    expect(textOf(await collect(agent.run({ prompt: 'yes' }, allowed)))).toContain('Which one?');
+    expect(wallet.realmCalls).toEqual([]);
+    await collect(agent.run({ prompt: '2' }, allowed));
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, pkgPath: STAKER, func: 'CollectReward', args: [{ name: 'positionId', type: 'uint64', value: '12' }] }]);
+    expect(mcp.calls.map(call => call.arguments)).toEqual([{ path: DAO }, { path: STAKER }, { path: STAKER }]);
+  });
+
+  it.each([
+    ['another account', { ...allowed, account: FRIEND.address }],
+    ['a run without realm calls', permission],
+  ])('does not carry the proposal over to %s', async (_case, options) => {
+    const { agent, wallet } = realmSetup([pick('vote'), chat, answer('Okay.')]);
+    await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, options));
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it('treats a message that names a realm as a call to that realm, without the catalog', async () => {
+    const { agent, wallet, model } = realmSetup([]);
+    await collect(agent.run({ prompt: `Call Ping on ${POLL}.` }, allowed));
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, pkgPath: POLL, func: 'Ping', args: [] }]);
+    expect(model.doGenerateCalls).toHaveLength(1);
+  });
+
+  it('tells the router what the catalog offers only when realm calls are allowed', async () => {
+    const prompts = async (options: Parameters<AIAgent['run']>[1]) => {
+      const { agent, model } = realmSetup([pick()]);
+      await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, options));
+      return JSON.stringify(model.doGenerateCalls[0].prompt);
+    };
+    expect(await prompts(allowed)).toContain('Vote on a GovDAO proposal');
+    expect(await prompts(permission)).not.toContain('Vote on a GovDAO proposal');
   });
 });
 

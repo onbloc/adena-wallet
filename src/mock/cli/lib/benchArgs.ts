@@ -7,6 +7,7 @@ import {
   FOLLOW_UP_SCENARIOS,
   KOREAN_SCENARIOS,
   READ_SCENARIOS,
+  REALM_SCENARIOS,
   REPEAT_SCENARIOS,
   ROUTING_SCENARIOS,
   SCENARIOS,
@@ -26,6 +27,7 @@ export const BENCH_SETS = {
   route: ROUTING_SCENARIOS,
   reads: READ_SCENARIOS,
   follow: FOLLOW_UP_SCENARIOS,
+  realm: REALM_SCENARIOS,
   repeat: REPEAT_SCENARIOS,
 } as const satisfies Record<string, readonly Scenario[]>;
 
@@ -47,6 +49,7 @@ export const BENCH_USAGE = `Usage: bun src/mock/cli/bench.ts [options]
                      (default ${DEFAULT_REPEAT_RUNS} for --set repeat and --prompt, else 1)
   --temperature T    default ${REPEAT_TEMPERATURE} for --set repeat, else 0
   --max-tokens N     per model call (default ${FIXED_SETTINGS.maxOutputTokens})
+  --catalog          offer the sample realm catalog to every scenario (always on for --set realm), to see whether it disturbs the others
   --remote           hosted OpenAI model (${DEFAULT_REMOTE_MODEL}); needs OPENAI_API_KEY, billed by OpenAI
   --url URL          local server base URL (default ${DEFAULT_SERVER_URL})
   --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model`;
@@ -58,6 +61,8 @@ export type BenchArgs = {
   runs: number;
   settings: Required<Pick<ScenarioSettings, 'temperature' | 'maxOutputTokens' | 'reasoning'>>;
   remote: boolean;
+  /** The set needs the sample realm catalog and the fake realm index. */
+  realms: boolean;
   url: string;
   model?: string;
 };
@@ -65,7 +70,7 @@ export type BenchArgs = {
 export function parseBenchArgs(argv: string[]): BenchArgs {
   const { values, flags } = parseArgs(argv, {
     values: ['set', 'prompt', 'runs', 'temperature', 'max-tokens', 'url', 'model'],
-    flags: ['remote'],
+    flags: ['remote', 'catalog'],
   });
   const remote = flags.has('remote');
   if (remote && values.has('url')) throw new Error('--url applies to the local server, not --remote.');
@@ -89,6 +94,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       maxOutputTokens: boundedNumber(values, 'max-tokens', FIXED_SETTINGS.maxOutputTokens, 1, 4095),
     },
     remote,
+    realms: flags.has('catalog') || (prompt === undefined && set === 'realm'),
     url: values.get('url') ?? DEFAULT_SERVER_URL,
     model: values.get('model'),
   };

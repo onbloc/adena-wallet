@@ -1,6 +1,8 @@
 // Public API of agent: an LLM, a harness and a wallet wired into one assistant.
 export { AIAgent } from './agent';
 export type { AIAgentOptions, AgentRunOptions, AgentSettings, TurnDiagnostic } from './agent';
+export { createRealmCatalog } from './realmCatalog';
+export type { RealmAction, RealmActionParam, RealmCatalog } from './realmCatalog';
 export { AgentError } from './errors';
 export type { AgentErrorCode } from './errors';
 export { formatBalance } from './balanceOperation';

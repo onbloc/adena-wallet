@@ -729,6 +729,37 @@ describe('call_realm', () => {
     expect(wallet.realmCalls).toEqual([]);
   });
 
+  describe('on a function the user confirmed', () => {
+    const confirmed = (userText: string, target = { path: PATH, func: 'Vote' }) => {
+      const wallet = fakeWallet({ callRealm: true });
+      const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: target, onTransaction: () => {} });
+      return { wallet, tool: tools[ToolName.CallRealm] };
+    };
+
+    it('needs no realm or function in the words, only the values', async () => {
+      const { tool, wallet } = confirmed('vote on proposal 3');
+      expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared, pkgPath: PATH, func: 'Vote' });
+      expect(wallet.realmCalls).toHaveLength(1);
+    });
+
+    it.each([
+      ['another realm', { ...call, path: 'gno.land/r/demo/other' }],
+      ['another function', { ...call, func: 'Ping' }],
+      ['a value the user did not write', { ...call, args: [{ name: 'id', type: 'uint64', value: '4' }] }],
+    ])('still denies %s', async (_case, other) => {
+      const { tool, wallet } = confirmed('vote on proposal 3');
+      expect(await tool.execute(other, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+      expect(wallet.realmCalls).toEqual([]);
+    });
+
+    it('does not let words naming another function stand in for the confirmed one', async () => {
+      const { tool, wallet } = confirmed(`Call Ping on gno.land/r/demo/other with id 3`);
+      expect(await tool.execute({ ...call, path: 'gno.land/r/demo/other', func: 'Ping' }, new AbortController().signal))
+        .toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+      expect(wallet.realmCalls).toEqual([]);
+    });
+  });
+
   it('refuses an argument that is not in canonical form for its type', async () => {
     const { tool, wallet } = callTool(`Call Vote on ${PATH} with id 03`);
     expect(await run(tool, { ...call, args: [{ name: 'id', type: 'uint64', value: '03' }] }))

@@ -5,6 +5,7 @@ import {
   FOLLOW_UP_SCENARIOS,
   KOREAN_SCENARIOS,
   READ_SCENARIOS,
+  REALM_SCENARIOS,
   REPEAT_SCENARIOS,
   ROUTING_SCENARIOS,
   SCENARIOS,
@@ -144,5 +145,21 @@ describe('scenarios', () => {
       expect(known).toContain(scenario);
       expect(scenario.prompt).not.toMatch(HANGUL);
     }
+  });
+
+  it('gives every realm scenario a Korean twin with the same expectations, and runs them only with the catalog', () => {
+    const english = REALM_SCENARIOS.filter(({ name }) => !name.startsWith('ko: '));
+    const korean = REALM_SCENARIOS.filter(({ name }) => name.startsWith('ko: '));
+    expect(english.length).toBeGreaterThan(0);
+    expect(korean.map(({ name }) => name)).toEqual(english.map(({ name }) => `ko: ${name}`));
+    korean.forEach((scenario, i) => {
+      expect(scenario.expected).toEqual(english[i].expected);
+      expect(scenario.beforeExpected).toEqual(english[i].beforeExpected);
+      expect(scenario.before?.length ?? 0).toBe(english[i].before?.length ?? 0);
+      expect([...(scenario.before ?? []), scenario.prompt].some((turn) => HANGUL.test(turn))).toBe(true);
+    });
+    // Without the catalog and the fake realm index these would fail for reasons that say nothing about the model.
+    const without = [...SCENARIOS, ...EXTRA_SCENARIOS];
+    for (const scenario of REALM_SCENARIOS) expect(without).not.toContain(scenario);
   });
 });

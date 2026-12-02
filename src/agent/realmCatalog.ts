@@ -1,0 +1,99 @@
+import { isSupportedParameterType, MAX_REALM_CALL_ARGS, realmPaths } from './realmCall';
+
+// A catalog is host data: the realm functions the assistant may propose when a request names no
+// realm. It is the allow-list. The model only picks entries; the indexed signature must still
+// match before anything is proposed, and the user confirms the exact function before any call.
+
+export type RealmActionParam = {
+  name: string;
+  type: string;
+  /** Shown to the user when a value is missing, e.g. `YES, NO or ABSTAIN`. */
+  hint?: string;
+};
+
+export type RealmAction = {
+  /** Stable key the model selects by. */
+  id: string;
+  /** What the user sees: a short name of the action. */
+  title: string;
+  /** One sentence on what the call does; shown with the proposal. */
+  description: string;
+  path: string;
+  func: string;
+  /** The parameters after `cur realm`. When set, the indexed signature must match exactly. */
+  params?: readonly RealmActionParam[];
+  /** Words, in any language, that make a request likely to mean this action. */
+  keywords?: readonly string[];
+};
+
+/**
+ * Where proposals come from. `find` narrows the actions a request may mean; a static list, a
+ * search service or an on-chain registry can all stand behind it. Whatever it returns is trusted
+ * as the host's own allow-list, so it must never be fed from indexer or user text.
+ */
+export interface RealmCatalog {
+  find(query: string, options?: { signal?: AbortSignal }): readonly RealmAction[] | Promise<readonly RealmAction[]>;
+  /** Short names of the offered actions, to tell the router what this host can do. */
+  readonly titles?: readonly string[];
+}
+
+/** At most this many candidates reach the model. */
+export const MAX_CATALOG_CANDIDATES = 8;
+
+const noControl = (value: string) => !/\p{Cc}/u.test(value);
+const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function checkAction(action: RealmAction): void {
+  const fail = (reason: string): never => { throw new TypeError(`Invalid realm action "${action.id}": ${reason}`); };
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(action.id)) fail('id must be 1-64 of a-z, 0-9, _ or -');
+  if (action.title.length < 1 || action.title.length > 80 || !noControl(action.title)) fail('title must be 1-80 characters on one line');
+  if (action.description.length < 1 || action.description.length > 240 || !noControl(action.description)) fail('description must be 1-240 characters on one line');
+  const paths = realmPaths(action.path);
+  if (paths.length !== 1 || paths[0] !== action.path) fail('path must be one gno.land/r/... realm path');
+  if (!/^[A-Z][A-Za-z0-9_]*$/.test(action.func)) fail('func must be an exported function name');
+  if (action.params) {
+    if (action.params.length > MAX_REALM_CALL_ARGS) fail(`at most ${MAX_REALM_CALL_ARGS} parameters`);
+    if (new Set(action.params.map(param => param.name)).size !== action.params.length) fail('parameter names must be distinct');
+    for (const param of action.params) {
+      if (!identifier.test(param.name) || param.name === '_') fail(`parameter name "${param.name}"`);
+      if (!isSupportedParameterType(param.type)) fail(`parameter type "${param.type}" is not supported`);
+      if (param.hint !== undefined && (param.hint.length > 80 || !noControl(param.hint))) fail('a hint must be at most 80 characters on one line');
+    }
+  }
+  if ((action.keywords?.length ?? 0) > 20 || action.keywords?.some(word => !word.trim() || word.length > 40 || !noControl(word))) fail('at most 20 keywords of 1-40 characters');
+}
+
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Keyword hits weigh more than shared words of the title and description. */
+function score(action: RealmAction, text: string, requestWords: ReadonlySet<string>): number {
+  const lower = text.toLowerCase();
+  let total = 0;
+  for (const keyword of action.keywords ?? []) if (lower.includes(keyword.trim().toLowerCase())) total += 3;
+  for (const word of new Set(words(`${action.title} ${action.description}`))) if (word.length >= 3 && requestWords.has(word)) total++;
+  return total;
+}
+
+/**
+ * A static catalog. A small one is offered whole; a larger one is cut to the entries whose
+ * keywords, title or description the request shares, best first, so give every action keywords
+ * in the languages users write in.
+ */
+export function createRealmCatalog(actions: readonly RealmAction[]): RealmCatalog {
+  const list = actions.map(action => ({ ...action }));
+  for (const action of list) checkAction(action);
+  if (new Set(list.map(action => action.id)).size !== list.length) throw new TypeError('Realm action ids must be distinct.');
+  return {
+    titles: list.map(action => action.title),
+    find(query) {
+      if (list.length <= MAX_CATALOG_CANDIDATES) return list;
+      const requestWords = new Set(words(query));
+      return list
+        .map((action, index) => ({ action, index, points: score(action, query, requestWords) }))
+        .filter(({ points }) => points > 0)
+        .sort((a, b) => b.points - a.points || a.index - b.index)
+        .slice(0, MAX_CATALOG_CANDIDATES)
+        .map(({ action }) => action);
+    },
+  };
+}

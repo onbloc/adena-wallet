@@ -1,5 +1,5 @@
 // Node scenario entry point: local or hosted model, fixed reads, and a host-owned unsigned wallet.
-import type { PreparedTransaction } from '../../agent';
+import type { PreparedTransaction, RealmCatalog } from '../../agent';
 import { LLMFromModel, type LLM } from '../../llm/core';
 import { createLLMRemote, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
 import { connectModel, DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL, SERVER_CONTEXT_TOKENS } from '../cli/lib/server';
@@ -30,6 +30,10 @@ export const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
       wallet ??= createOnblocMockWallet({ onbloc: { ...onbloc, account: ACCOUNT } });
       return (await wallet).approve(params);
     },
+    callRealm: async (params) => {
+      wallet ??= createOnblocMockWallet({ onbloc: { ...onbloc, account: ACCOUNT } });
+      return (await wallet).callRealm(params);
+    },
   };
 };
 
@@ -43,6 +47,6 @@ async function createScenarioLLM(): Promise<LLM> {
   return new LLMFromModel(await connectModel(serverUrl(), DEFAULT_MODEL_NAME), { kind: 'local', contextTokens: SERVER_CONTEXT_TOKENS });
 }
 
-export async function createEnvScenarioRunner(allowTransactionPreparation = true, readsFactory?: ScenarioReadsFactory) {
-  return createScenarioRunner({ llm: await createScenarioLLM(), createWallet: scenarioWallet, allowTransactionPreparation, readsFactory });
+export async function createEnvScenarioRunner(allowTransactionPreparation = true, readsFactory?: ScenarioReadsFactory, realmCatalog?: RealmCatalog) {
+  return createScenarioRunner({ llm: await createScenarioLLM(), createWallet: scenarioWallet, allowTransactionPreparation, readsFactory, realmCatalog });
 }

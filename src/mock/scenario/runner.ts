@@ -1,6 +1,6 @@
 // Runs requests through a stateful agent over fixed Onbloc reads. The caller supplies the model
 // and wallet, so local and hosted runs share the same runner.
-import { AIAgent, type PreparedTransaction, type TurnDiagnostic, type WalletSdk } from '../../agent';
+import { AIAgent, type PreparedTransaction, type RealmCatalog, type TurnDiagnostic, type WalletSdk } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
 import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';
 import { GenerateEventType, type LLM } from '../../llm/core';
@@ -44,12 +44,13 @@ async function collectTurn(
   prompt: string,
   settings: ScenarioSettings,
   allowTransactionPreparation: boolean,
+  allowRealmCalls: boolean,
   { signal, account = true, onDiagnostic }: ScenarioOptions
 ) {
   const start = transactions.length;
   const run: ScenarioRun = { prepared: [], calls: [], results: [], text: '', stages: [] };
   timing.take();
-  const runOptions = { account: account ? ACCOUNT : undefined, allowTransactionPreparation, signal, onDiagnostic };
+  const runOptions = { account: account ? ACCOUNT : undefined, allowTransactionPreparation, allowRealmCalls, signal, onDiagnostic };
   for await (const event of agent.run({ prompt, ...settings }, runOptions)) {
     if (event.type === GenerateEventType.ToolCall) {
       run.calls.push({ name: event.name, input: event.input, invalid: Boolean(event.invalid) });
@@ -70,12 +71,15 @@ export function createScenarioRunner({
   allowTransactionPreparation = true,
   settings = { temperature: 0 },
   readsFactory = fakeReads,
+  realmCatalog,
 }: {
   llm: LLM;
   createWallet: ScenarioWalletFactory;
   allowTransactionPreparation?: boolean;
   settings?: ScenarioSettings;
   readsFactory?: ScenarioReadsFactory;
+  /** Offers the catalog to every conversation and allows realm calls. */
+  realmCatalog?: RealmCatalog;
 }): ScenarioRunner {
   const timing = new TimingLLM(llm);
 
@@ -93,6 +97,7 @@ export function createScenarioRunner({
       wallet: createWallet(onbloc),
       onTransaction: (transaction) => { prepared.push(transaction); },
       tokenSymbols: TOKEN_SYMBOLS,
+      realmCatalog,
     });
     return { agent, prepared };
   }
@@ -100,12 +105,12 @@ export function createScenarioRunner({
   return {
     async ask(prompt, options = {}) {
       const { agent, prepared } = startConversation();
-      return collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, options);
+      return collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options);
     },
     async chat(prompts, options = {}) {
       const { agent, prepared } = startConversation();
       const turns: ScenarioRun[] = [];
-      for (const prompt of prompts) turns.push(await collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, options));
+      for (const prompt of prompts) turns.push(await collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options));
       return turns;
     },
   };

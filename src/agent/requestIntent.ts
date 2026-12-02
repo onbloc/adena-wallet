@@ -201,6 +201,10 @@ const REALM_ARGUMENTS_PROMPT = `Extract the arguments of one realm function call
 For every listed parameter copy the value the user wrote for it, exactly: integers as plain digits (a minus sign only if written), addresses verbatim, bool as true or false, strings verbatim without surrounding quotes.
 Never invent, default, convert, scale or compute a value; do not convert token amounts or units. If any parameter has no explicit value, return {"kind":"clarification","question":"..."} naming the missing parameters in the user's language.`;
 
+// For a function the host's catalog named: the user speaks of the action, not of parameter names.
+const REALM_CATALOG_ARGUMENTS_PROMPT = `The user asked for this action in their own words and does not know the parameter names. Match each parameter to the words of the message by its meaning, shown in parentheses. Ask only for a parameter whose value is truly missing from the message.
+Example: action "Rename a pet", parameters: id int64 (the pet number), name string (the new name); message "call pet 7 Rex" => {"kind":"args","args":{"id":"7","name":"Rex"}}`;
+
 const preparationAmountSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exact'), value: z.string().max(40).regex(/^\d+(\.\d+)?(?![\s\S])/) }),
   z.strictObject({
@@ -271,7 +275,7 @@ type StrictGeneration<T> = {
   warnings: string[];
 } & ({ aborted: true } | { aborted: false; value: T });
 
-async function generateStrict<T>(
+export async function generateStrict<T>(
   llm: LLM,
   settings: GenerateSettings,
   schema: z.ZodType<T>,
@@ -343,13 +347,15 @@ export async function classifyRequest(
     signal?: AbortSignal;
     contextTokens: number;
     onContextCompacted?: (droppedTurns: number) => void;
+    /** Host-supplied routing facts appended to the fixed instructions (see `catalogRoutingHint`). */
+    hint?: string;
   },
 ): Promise<RequestClassification> {
   // Caller system instructions belong to answering, not to classification.
   let messages: ModelMessage[] = settings.messages
     ? settings.messages.filter(message => message.role !== 'system')
     : [{ role: 'user', content: settings.prompt }];
-  const result = await generateStrict(llm, { messages, system: CLASSIFIER_PROMPT }, requestIntentSchema, {
+  const result = await generateStrict(llm, { messages, system: options.hint ? `${CLASSIFIER_PROMPT}\n${options.hint}` : CLASSIFIER_PROMPT }, requestIntentSchema, {
     signal: options.signal,
     contextTokens: options.contextTokens,
     onContextCompacted: droppedTurns => {
@@ -521,9 +527,11 @@ export async function proposeRealmArguments(
   text: string,
   target: { path: string; func: string; params: readonly { name: string; type: string }[] },
   options: { signal?: AbortSignal; contextTokens: number },
+  /** What the host's catalog says the call is and what each parameter means; trusted host text, never indexer text. */
+  catalog?: { title: string; hints: Readonly<Record<string, string>> },
 ): Promise<RealmArgumentsPlanning> {
   // Names and types are parsed identifiers from a fixed set, not free indexer text.
-  const parameters = target.params.map(param => `${param.name} ${param.type}`).join(', ');
+  const parameters = target.params.map(param => `${param.name} ${param.type}${catalog?.hints[param.name] ? ` (${catalog.hints[param.name]})` : ''}`).join(', ');
   const schema = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('args'),
       args: z.strictObject(Object.fromEntries(target.params.map(param => [param.name, z.string().max(256)]))) }),
@@ -531,7 +539,7 @@ export async function proposeRealmArguments(
   ]);
   return generateStrict(llm, {
     messages: [{ role: 'user', content: text }],
-    system: `${REALM_ARGUMENTS_PROMPT}\nFunction: ${target.path}.${target.func}\nParameters in order: ${parameters}`,
+    system: `${REALM_ARGUMENTS_PROMPT}${catalog ? `\n${REALM_CATALOG_ARGUMENTS_PROMPT}` : ''}\nFunction: ${target.path}.${target.func}${catalog ? ` (${catalog.title})` : ''}\nParameters in order: ${parameters}`,
   }, schema, options, invalidRealmArguments);
 }
 

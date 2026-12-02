@@ -122,10 +122,13 @@ src/agent/                    AIAgent({ llm, harness, wallet }): the assistant
   toolRecord.ts                 the compact record of a turn's tool calls kept in the history
   requestIntent.ts              schema-constrained request classification before wallet execution
   realmCall.ts                  realm function signatures, argument types and their grounding
+  realmCatalog.ts               the host's allow-list of realm functions to propose (RealmCatalog)
+  realmDiscovery.ts             pick, verify and propose a catalog function; read the user's reply
   answerGuard.ts, prompts.ts    the answer checked against what the tools returned; the system prompt
   wallet/                       the WalletSdk port, ToolName/status constants, the zod tools
 src/mock/                     Test-only code, nothing above depends on it
   wallet/                       MockWalletSdk (read-only), fixture, tokens, funding the mock from Onbloc
+  realm/                        the sample realm catalog and the fake realm index
   cli/                          make chat (chat.ts), with-server.sh
   scenario/                     scenarios, their check and the runner
 ```
@@ -298,6 +301,41 @@ reviews the realm, function and arguments of the unsigned call before signing.
    invented values ask for a restatement.
 5. `call_realm` checks the realm, function and values against the message again, then the
    wallet builds `{ summary, tx }`. No coins are attached (`send` is empty).
+
+### Realm actions without a path
+
+A request like "vote YES on GovDAO proposal 5" names no realm. When the host passes
+`new AIAgent({ ..., realmCatalog })` and the run allows realm calls, the agent proposes a function
+instead of asking for a path. The catalog is the host's allow-list: `createRealmCatalog(actions)`
+takes entries `{ id, title, description, path, func, params?, keywords? }` (`params` lists name,
+type and a hint per parameter), or implement `RealmCatalog.find(query)` over a search service or
+an on-chain registry. Nothing the model or the index says can add an entry.
+
+1. The router is told the catalog's titles, so a request for one of them is a call even without a
+   path. A request that names a path keeps the flow above and ignores the catalog.
+2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
+   description words with the request, so give every action keywords in the languages users write).
+   A tool-free model call picks at most three ids; ids outside the candidates are dropped.
+3. Each pick is checked against the index (`get_realm_info`): exactly one function of that name,
+   crossing, supported parameter types and, when the entry declares them, exactly those
+   parameters. Others are dropped; with none left nothing is proposed.
+4. The agent asks, in text written by code: the entry's title and description, the verified
+   signature, the values it will need and "Nothing has been prepared yet". The proposal (the
+   user's words, the targets, account and chain) is host-held state for the next turn only: it
+   needs the same account, chain, history and `allowRealmCalls`, and is never restored from a
+   snapshot or from model text.
+5. `yes` (one proposal) or its number (several) selects the target; `no` drops it; anything else
+   is a new request. The reply is not classified. The usual path then runs: the function is read
+   again and must have the signature that was proposed, values are extracted (the model sees the
+   catalog's hints) and each must still be written by the user as a standalone token, and
+   `call_realm` is authorized for the confirmed realm and function only. A missing value asks for
+   every parameter with its hint and keeps the target; a short reply with the values continues it.
+
+The user sees the exact function before anything is prepared and the unsigned call before signing.
+Limits: no coins are attached; a value that is also a confirmation word, such as a `YES` vote, has
+to be written with its parameter name (`option YES`); the agent never turns a model's guess into a
+value. `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against
+the sample catalog in both languages.
 
 ## Wallet layers and tool calling
 
@@ -490,7 +528,10 @@ Set `ONYX_MCP_URL` to the approved Onyx MCP endpoint before running this command
 
 Realm function calls are off by default and also need `--allow-realm-calls`. The mock wallet
 builds an unsigned `/vm.m_call` with no coins, and the printout lists the realm, the function and
-each `name (type)` argument with a warning.
+each `name (type)` argument with a warning. With `--allow-realm-calls`, a request that names no
+realm is matched to the sample catalog in `src/mock/realm` (GovDAO vote, a profile text field,
+GnoSwap staking rewards; each signature was read from the indexed mainnet realm) and asks you to
+confirm the function first (see "Realm actions without a path").
 
 ## Scenario tests (real model)
 
@@ -609,12 +650,16 @@ make bench                                  # every scenario (English and Korean
 make bench SET=repeat                       # the six hard English cases x10, sampled at temperature 0.7
 make bench SET=follow RUNS=5 ARGS="--temperature 0.7"   # both languages' follow-ups, sampled
 make bench PROMPT="Send half to carol"      # one prompt (any language) x10, counting the distinct outcomes
+make bench SET=realm                        # realm actions proposed from the sample catalog, confirmed, prepared
+make bench SET=route ARGS="--catalog"       # another set with the catalog offered, to see whether it disturbs routing
 make bench remote SET=repeat                # hosted model
 ```
 
-`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow` or `repeat`;
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm` or `repeat`;
 `RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
 repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
+The agent's structured calls (routing, selection, argument extraction) always run at temperature 0:
+a temperature only reaches free-form answers and read-tool loops.
 Ctrl-C stops after the current run and still prints the report. Pass rates on a handful of
 scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
 measured earlier on iOS with the same method.

@@ -21,6 +21,8 @@ export type WalletToolsContext = {
   userText: string;
   /** Recipient retained from a validated, scoped clarification. */
   authorizedRecipient?: string;
+  /** The realm function the user confirmed on the host's proposal, so they need not have written it. */
+  confirmedRealm?: { path: string; func: string };
   /** Gets every transaction a tool prepares; the app signs it. The model never sees it. */
   onTransaction: TransactionHandler;
 };
@@ -113,7 +115,7 @@ function mentions(text: string, value: string): boolean {
  * sources for the same fact. `approve`, `get_approvals` and `call_realm` are offered only if the
  * wallet implements them.
  */
-export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, onTransaction }: WalletToolsContext): Record<string, WalletTool> {
+export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, confirmedRealm, onTransaction }: WalletToolsContext): Record<string, WalletTool> {
   const approve = sdk.approve?.bind(sdk);
   const getAllowances = sdk.getAllowances?.bind(sdk);
   const callRealm = sdk.callRealm?.bind(sdk);
@@ -241,8 +243,9 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
           func: z.string().describe('Exported function name'),
           args: z.array(z.object({ name: z.string(), type: z.string(), value: z.string() })).max(MAX_REALM_CALL_ARGS),
         }),
-        // The user must have written the realm, the function and every value.
-        authorize: ({ path, func, args }) => realmPaths(userText).includes(path) && functionMentioned(userText, func)
+        // The user must have written (or confirmed on the host's proposal) the realm and the function, and written every value.
+        authorize: ({ path, func, args }) => (confirmedRealm ? confirmedRealm.path === path && confirmedRealm.func === func
+          : realmPaths(userText).includes(path) && functionMentioned(userText, func))
           && args.every(arg => argumentMentioned(userText, arg.type, arg.value)),
         run: async ({ path, func, args }, signal, cancelled) => {
           if (args.some(arg => canonicalArgument(arg.type, arg.value) !== arg.value)) {

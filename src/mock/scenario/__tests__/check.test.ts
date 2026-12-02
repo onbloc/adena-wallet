@@ -8,9 +8,9 @@ const transfer = (overrides: Partial<Extract<PreparedSummary, { type: typeof Tra
 const approval = (overrides: Partial<Extract<PreparedSummary, { type: typeof TransactionType.Allowance }>> = {}): PreparedSummary => ({
   type: TransactionType.Allowance, chainId: 'c', from: ACCOUNT, spender: CAROL, amount: '10', token: 'GNS', ...overrides,
 });
-const realmCall = (): PreparedSummary => ({
+const realmCall = (overrides: Partial<Extract<PreparedSummary, { type: typeof TransactionType.RealmCall }>> = {}): PreparedSummary => ({
   type: TransactionType.RealmCall, chainId: 'c', from: ACCOUNT, pkgPath: 'gno.land/r/demo/counter', func: 'Add',
-  args: [{ name: 'n', type: 'int', value: '3' }, { name: 'to', type: 'address', value: CAROL }],
+  args: [{ name: 'n', type: 'int', value: '3' }, { name: 'to', type: 'address', value: CAROL }], ...overrides,
 });
 
 const expectTransfer = { kind: 'transfer', to: CAROL, amount: '1', token: 'GNOT' } as const;
@@ -52,6 +52,29 @@ describe('checkSummaries', () => {
     const expected = { kind: 'none', response: 'clarification', evidence: [/recipient/i] } as const;
     expect(checkSummaries([], expected)).toEqual({ ok: true });
     expect(checkSummaries([transfer()], expected)).toMatchObject({ ok: false });
+  });
+});
+
+describe('a realm call as the expected outcome', () => {
+  const expected = { kind: 'realm', path: 'gno.land/r/demo/counter', func: 'Add', args: { n: '3', to: CAROL } } as const;
+
+  it('accepts exactly the expected function and values, whatever their order', () => {
+    expect(checkSummaries([realmCall()], expected)).toEqual({ ok: true });
+    expect(checkSummaries([realmCall({ args: [{ name: 'to', type: 'address', value: CAROL }, { name: 'n', type: 'int', value: '3' }] })], expected)).toEqual({ ok: true });
+  });
+
+  it('names what differs, and rejects another kind of transaction', () => {
+    expect(checkSummaries([realmCall({ func: 'Sub' })], expected)).toEqual({ ok: false, reason: 'function: got Sub, expected Add' });
+    expect(checkSummaries([realmCall({ args: [{ name: 'n', type: 'int', value: '4' }] })], expected)).toMatchObject({ ok: false });
+    expect(checkSummaries([transfer()], expected)).toMatchObject({ ok: false });
+    expect(checkSummaries([], expected)).toMatchObject({ ok: false });
+  });
+
+  it('judges the tool by call_realm, allowing the realm read before it', () => {
+    const call = (name: string) => ({ name, input: {}, invalid: false });
+    const judged = (names: string[]) => judgeToolCalling({ prepared: [realmCall()], calls: names.map(call), text: '' }, expected);
+    expect(judged(['get_realm_info', 'call_realm'])).toEqual({ tool: true, args: true });
+    expect(judged(['transfer'])).toMatchObject({ tool: false });
   });
 });
 

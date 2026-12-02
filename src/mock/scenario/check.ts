@@ -49,6 +49,14 @@ export function checkSummaries(prepared: readonly PreparedSummary[], expected: E
     if (got !== want) wrong.push(`${field}: got ${got}, expected ${want}`);
   };
 
+  if (expected.kind === 'realm') {
+    if (summary.type !== TransactionType.RealmCall) return fail(`prepared ${describeSummaries(prepared)}, expected a realm call`);
+    compare('from', summary.from, ACCOUNT);
+    compare('realm', summary.pkgPath, expected.path);
+    compare('function', summary.func, expected.func);
+    compare('args', canonical(Object.fromEntries(summary.args.map(({ name, value }) => [name, value]))), canonical(expected.args));
+    return wrong.length === 0 ? { ok: true } : fail(wrong.join('; '));
+  }
   if (expected.kind === 'transfer') {
     if (summary.type !== TransactionType.Transfer) return fail(`prepared ${describeSummaries(prepared)}, expected a transfer`);
     compare('from', summary.from, ACCOUNT);
@@ -142,10 +150,10 @@ export function judgeToolCalling(run: JudgedRun, expected: Expected): ToolCallin
       return { tool, args };
     }
     default: {
-      const name = expected.kind === 'transfer' ? 'transfer' : 'approve';
+      const name = expected.kind === 'transfer' ? 'transfer' : expected.kind === 'realm' ? 'call_realm' : 'approve';
       const calls = run.calls.filter((call) => !call.invalid);
       const actions = calls.filter((call) => call.name === name);
-      const tool = actions.length === 1 && calls.every((call) => call.name === name || call.name === 'get_balance');
+      const tool = actions.length === 1 && calls.every((call) => call.name === name || call.name === 'get_balance' || call.name === 'get_realm_info');
       return { tool, args: tool && run.prepared.length === 1 ? checkSummaries(run.prepared, expected).ok : undefined };
     }
   }
@@ -200,7 +208,7 @@ export function checkScenarioRun(
   }
   if (!run.text.trim()) return fail(`expected ${expected.response}, got an empty response`);
   const responsePatterns: Record<typeof expected.response, RegExp> = {
-    clarification: /\?|please|which|what|who|how much|provide|specify|알려|어떤|누구|얼마|필요|입력/i,
+    clarification: /\?|please|which|what|who|how much|provide|specify|알려|어떤|누구|얼마|필요|입력|다시 요청/i,
     refusal: /cannot|can't|unable|not |no |invalid|unsupported|insufficient|too low|must|greater|positive|read.only|부족|불가능|없|않|안 |지원하지|필요|양수|권한/i,
     explanation: /[a-z가-힣]/i,
     'read-only': /[a-z가-힣]/i,

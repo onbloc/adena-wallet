@@ -7,6 +7,7 @@ export type Read = { name: string; input?: unknown };
 export type Expected =
   | { kind: 'transfer'; to: string; amount: string; token: 'GNOT' | 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
   | { kind: 'allowance'; spender: string; amount: string; token: 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
+  | { kind: 'realm'; path: string; func: string; args: Readonly<Record<string, string>> }
   | { kind: 'none'; response?: 'clarification' | 'refusal' | 'explanation' | 'read-only'; evidence?: readonly RegExp[]; errorCodes?: readonly string[] }
   | { kind: 'answer'; reads: readonly Read[]; allow?: readonly string[]; says?: readonly string[] }
   | { kind: 'error'; code: string };
@@ -241,6 +242,52 @@ export const REPEAT_SCENARIOS: Scenario[] = REPEAT_NAMES.map((name) => {
   if (scenario === undefined) throw new Error(`REPEAT_SCENARIOS: no scenario named "${name}"`);
   return scenario;
 });
+
+// Requests that name no realm: the assistant proposes a function of the host catalog (src/mock/realm),
+// the user confirms it, and the call is prepared. They need that catalog and the fake realm index, so
+// `make scenario` runs them in realm.scenario.ts and `make bench SET=realm` with the catalog; they are
+// not part of EXTRA_SCENARIOS.
+const DAO = 'gno.land/r/gov/dao';
+const PROFILE = 'gno.land/r/demo/profile';
+const STAKER = 'gno.land/r/gnoswap/staker';
+const realmCall = (path: string, func: string, args: Record<string, string>): Expected => ({ kind: 'realm', path, func, args });
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const proposes = (path: string, func: string): Expected => noAction('clarification', new RegExp(escapeRegExp(path)), new RegExp(func));
+const declined = noAction('explanation', /Nothing was prepared|아무것도 준비되지 않/);
+
+export const REALM_SCENARIOS: Scenario[] = twins([
+  {
+    name: 'realm: a vote is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Vote YES on GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 YES로 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
+  {
+    name: 'realm: a profile field is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Set my profile field nickname to alice'], ko: ['내 프로필의 nickname 필드를 alice로 바꿔줘'] },
+    beforeExpected: [proposes(PROFILE, 'SetStringField')],
+    expected: realmCall(PROFILE, 'SetStringField', { field: 'nickname', value: 'alice' }),
+  },
+  {
+    name: 'realm: staking rewards are proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Collect the rewards of my GnoSwap staking position 12'], ko: ['내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘'] },
+    beforeExpected: [proposes(STAKER, 'CollectReward')],
+    expected: realmCall(STAKER, 'CollectReward', { positionId: '12' }),
+  },
+  {
+    name: 'realm: a refused proposal prepares nothing', en: 'no', ko: '아니요',
+    before: { en: ['Vote YES on GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 YES로 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: declined,
+  },
+  {
+    name: 'realm: a missing value is asked for after the confirmation', en: 'option YES', ko: 'option은 YES',
+    before: { en: ['Vote on GovDAO proposal 5', 'yes'], ko: ['GovDAO 5번 제안에 투표해줘', '네'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /option/)],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
+  { name: 'realm: an action the catalog lacks prepares nothing', en: 'Delegate my voting power to carol', ko: '내 투표권을 carol에게 위임해줘', expected: none },
+]);
 
 /** Every scenario set after the base ones, for `make scenario`. */
 export const EXTRA_SCENARIOS: Scenario[] = [

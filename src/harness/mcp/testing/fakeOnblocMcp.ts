@@ -10,6 +10,8 @@ export type FakeOnblocTool = {
   annotations?: Tool['annotations'];
   execution?: Tool['execution'];
   output?: unknown;
+  /** Answers from the call's arguments instead of a fixed `output`. */
+  respond?: (args: Record<string, unknown>) => unknown;
   content?: CallToolResult['content'];
   isError?: boolean;
 };
@@ -64,9 +66,10 @@ export function fakeOnblocMcp(tools: readonly FakeOnblocTool[]) {
       case 'tools/call': {
         calls.push(request.params);
         const tool = tools.find(({ name }) => name === request.params.name);
+        const structured = tool?.respond ? tool.respond(request.params.arguments ?? {}) : tool?.output;
         result = {
           content: tool?.content ?? [],
-          ...(tool?.output !== undefined ? { structuredContent: tool.output } : {}),
+          ...(structured !== undefined ? { structuredContent: structured } : {}),
           ...(tool?.isError ? { isError: true } : {}),
         };
         break;

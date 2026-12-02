@@ -21,6 +21,7 @@ import {
   type LLM,
 } from '../../llm/core';
 import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
+import { MOCK_REALM_CATALOG } from '../realm/catalog';
 import { FIXTURE } from '../wallet/fixture';
 import type { MockWalletSdk } from '../wallet/mockWalletSdk';
 import { TOKEN_SYMBOLS, type Balances } from '../wallet/tokens';
@@ -39,7 +40,8 @@ const USAGE = `Usage: bun src/mock/cli/chat.ts [options]
   --allow-transaction-preparation
                      allow mock transfer/approve preparation with --onbloc; never signs or sends
   --allow-realm-calls
-                     also allow unsigned realm function calls (needs --allow-transaction-preparation)
+                     also allow unsigned realm function calls (needs --allow-transaction-preparation);
+                     a request that names no realm is matched to the sample catalog (src/mock/realm), confirmed by you first
   --url URL          local server: OpenAI-compatible base URL (default ${DEFAULT_SERVER_URL})
   --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model of openaiModels.json
   --temperature T    (default ${DEFAULT_GENERATE_SETTINGS.temperature})
@@ -171,7 +173,8 @@ async function main() {
       budget: { ...DEFAULT_BUDGET, maxTokens: 2 * llm.contextTokens, timeoutMs: 5 * 60_000 },
     });
     const agent = sdk
-      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS })
+      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS,
+        realmCatalog: options.allowRealmCalls ? MOCK_REALM_CATALOG : undefined })
       : new AIAgent({ llm, harness, chainId: options.onbloc.chainId });
     return { agent, sdk };
   };

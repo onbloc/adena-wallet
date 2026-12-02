@@ -16,6 +16,13 @@ describe('parseBenchArgs', () => {
     expect(parseBenchArgs(['--set', 'follow', '--temperature', '0.7']).settings.temperature).toBe(0.7);
   });
 
+  it('gives only the realm set the sample catalog', () => {
+    expect(parseBenchArgs(['--set', 'realm']).realms).toBe(true);
+    expect(parseBenchArgs(['--set', 'all']).realms).toBe(false);
+    expect(parseBenchArgs(['--prompt', 'vote on proposal 5']).realms).toBe(false);
+    expect(parseBenchArgs(['--set', 'route', '--catalog']).realms).toBe(true);
+  });
+
   it('runs one prompt many times at temperature 0', () => {
     expect(parseBenchArgs(['--prompt', 'Send half to carol'])).toMatchObject({
       target: { kind: 'prompt', prompt: 'Send half to carol' },
