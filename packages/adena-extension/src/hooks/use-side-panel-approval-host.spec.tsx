@@ -1,7 +1,8 @@
+import { getApprovalRoutesKey } from '@common/utils/side-panel';
 import { closeApprovalSurface } from '@common/utils/side-panel-approval';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 
 import { useSidePanelApprovalHost } from './use-side-panel-approval-host';
 
@@ -160,5 +161,42 @@ describe('useSidePanelApprovalHost', () => {
 
     expect(result.current.location.pathname).toBe('/history');
     expect(posted.filter(m => (m as { type?: string }).type === 'SIDE_PANEL_APPROVAL_CLOSED')).toHaveLength(1);
+  });
+  it('remounts the approval screen when a newer request opens on the same route', async () => {
+    const { posted, fromHost } = setupChrome();
+    const mounts: string[] = [];
+    const unmounts: string[] = [];
+    const Probe = (): null => {
+      const { search } = useLocation();
+      React.useEffect(() => {
+        mounts.push(search);
+        return (): void => {
+          unmounts.push(search);
+        };
+      }, []);
+      return null;
+    };
+    const Host = (): React.ReactElement => {
+      useSidePanelApprovalHost(true);
+      const { pathname, search } = useLocation();
+      return (
+        <Routes key={getApprovalRoutesKey(pathname, search)}>
+          <Route path='/wallet' element={null} />
+          <Route path='/approve/wallet/transaction' element={<Probe />} />
+        </Routes>
+      );
+    };
+    render(
+      <MemoryRouter initialEntries={['/wallet']}>
+        <Host />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k2', path: '/approve/wallet/transaction?key=k2' });
+
+    expect(mounts).toEqual(['?key=k1', '?key=k2']);
+    expect(unmounts).toEqual(['?key=k1']);
   });
 });

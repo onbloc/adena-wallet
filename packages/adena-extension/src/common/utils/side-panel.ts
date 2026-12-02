@@ -20,6 +20,20 @@ export type SidePanelHostMessage
 /** Every dApp approval screen, including its login and loading steps, lives under /approve. */
 export const isApprovalPathname = (pathname: string): boolean => pathname.startsWith('/approve/');
 
+/**
+ * Key for the side panel's routes: the request key of the approval on screen.
+ * A newer request can open on the same route as the one it replaces; a new key
+ * remounts the screen so it does not keep the older request's state or
+ * in-flight work. It changes together with the location, so the new screen
+ * never mounts with the old request's URL.
+ */
+export const getApprovalRoutesKey = (pathname: string, search: string): string | undefined => {
+  if (!isApprovalPathname(pathname)) {
+    return undefined;
+  }
+  return new URLSearchParams(search).get('key') ?? undefined;
+};
+
 interface SidebarAction {
   open: () => Promise<void>;
   toggle?: () => Promise<void>;

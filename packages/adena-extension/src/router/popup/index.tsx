@@ -78,11 +78,16 @@ import { Header } from './header';
 import { Navigation } from './navigation';
 import ToastContainer from './toast-container';
 
-export const PopupRouter = (): JSX.Element => {
+interface PopupRouterProps {
+  /** Remounts the routes when it changes; see getApprovalRoutesKey. */
+  routesKey?: string;
+}
+
+export const PopupRouter = ({ routesKey }: PopupRouterProps): JSX.Element => {
   return (
     <React.Fragment>
       <Header />
-      <Routes>
+      <Routes key={routesKey}>
         <Route path={RoutePath.Home} element={<Navigate replace to={RoutePath.Wallet} />} />
         <Route path={RoutePath.Wallet} element={<WalletMain />} />
         <Route path={RoutePath.EnterSeedPhrase} element={<EnterSeedPhrase />} />

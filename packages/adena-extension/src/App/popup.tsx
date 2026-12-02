@@ -1,5 +1,9 @@
 import { isFirefox, isToolbarPanel } from '@common/utils/browser-utils';
-import { closeUnlessSidePanel, isSidePanelSurface } from '@common/utils/side-panel';
+import {
+  closeUnlessSidePanel,
+  getApprovalRoutesKey,
+  isSidePanelSurface,
+} from '@common/utils/side-panel';
 import { Button, Spinner, Text } from '@components/atoms';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
@@ -9,7 +13,7 @@ import { useWallet } from '@hooks/use-wallet';
 import { PopupRouter } from '@router/popup/index';
 import { GlobalPopupStyle } from '@styles/global-style';
 import { ReactElement, useEffect, useRef } from 'react';
-import { HashRouter } from 'react-router';
+import { HashRouter, useLocation } from 'react-router';
 import styled from 'styled-components';
 
 import AppProvider from './app-provider';
@@ -43,6 +47,7 @@ const RunApp = (): ReactElement => {
   useInitWallet();
   useSidePanelSync(isSidePanelSurface());
   useSidePanelApprovalHost(isSidePanelSurface());
+  const { pathname, search } = useLocation();
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
   const { openRegister } = useLink();
 
@@ -81,7 +86,9 @@ const RunApp = (): ReactElement => {
     );
   }
 
-  return <PopupRouter />;
+  // Popup windows show one request each; only the long-lived side panel needs this.
+  const routesKey = isSidePanelSurface() ? getApprovalRoutesKey(pathname, search) : undefined;
+  return <PopupRouter routesKey={routesKey} />;
 };
 
 const App = (): ReactElement => {

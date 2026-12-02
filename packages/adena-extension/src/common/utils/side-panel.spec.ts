@@ -1,6 +1,7 @@
 import {
   applySidePanelMode,
   closeUnlessSidePanel,
+  getApprovalRoutesKey,
   isSidePanelSupported,
   isSidePanelSurface,
   openSidePanel,
@@ -143,5 +144,16 @@ describe('closeUnlessSidePanel', () => {
     setPathname('/sidepanel.html');
     closeUnlessSidePanel();
     expect(window.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('getApprovalRoutesKey', () => {
+  it('is the request key on approval screens', () => {
+    expect(getApprovalRoutesKey('/approve/wallet/transaction', '?key=k1&hostname=a.com&data=YQ==')).toBe('k1');
+  });
+
+  it('is undefined off the approval screens or without a key', () => {
+    expect(getApprovalRoutesKey('/wallet', '?key=k1')).toBeUndefined();
+    expect(getApprovalRoutesKey('/approve/wallet/transaction/loading', '')).toBeUndefined();
   });
 });
