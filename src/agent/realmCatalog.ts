@@ -14,6 +14,12 @@ export type RealmActionParam = {
    * exactly one of them, by value or by alias, in any language: "against" or "반대" for `NO`.
    */
   choices?: readonly RealmChoice[];
+  /**
+   * A value the catalog sets: the user is not asked for it, the model is not shown it, and the call
+   * carries exactly this value (for example the spender of an approval that belongs to one realm).
+   * The proposal tells the user what it is.
+   */
+  preset?: string;
 };
 
 export type RealmAction = {
@@ -29,6 +35,12 @@ export type RealmAction = {
   params?: readonly RealmActionParam[];
   /** Words, in any language, that make a request likely to mean this action. */
   keywords?: readonly string[];
+  /**
+   * The id of the action that has to come first, such as the approval this call needs. A request for
+   * this action is proposed as the two steps, prepared one at a time: the second is offered once the
+   * first is prepared, and needs its own confirmation. A chain has at most `MAX_CHAIN_STEPS` steps.
+   */
+  needs?: string;
 };
 
 /**
@@ -38,7 +50,12 @@ export type RealmAction = {
  */
 export interface RealmCatalog {
   find(query: string, options?: { signal?: AbortSignal }): readonly RealmAction[] | Promise<readonly RealmAction[]>;
+  /** The action with this id, for the first step of a chain; undefined when there is none. */
+  resolve(id: string): RealmAction | undefined | Promise<RealmAction | undefined>;
 }
+
+/** A chain is an action and the one it needs first. */
+export const MAX_CHAIN_STEPS = 2;
 
 /** At most this many candidates reach the model. */
 export const MAX_CATALOG_CANDIDATES = 8;
@@ -78,6 +95,10 @@ function checkAction(action: RealmAction): void {
       if (!isSupportedParameterType(param.type)) fail(`parameter type "${param.type}" is not supported`);
       if (param.hint !== undefined && (param.hint.length > 80 || !noControl(param.hint))) fail('a hint must be at most 80 characters on one line');
       if (param.choices) checkChoices(param, fail);
+      if (param.preset !== undefined) {
+        if (canonicalArgument(param.type, param.preset) !== param.preset) fail(`preset of "${param.name}" does not fit ${param.type}`);
+        if (param.choices && !param.choices.some(choice => choice.value === param.preset)) fail(`preset of "${param.name}" is not one of its choices`);
+      }
     }
   }
   if ((action.keywords?.length ?? 0) > 20 || action.keywords?.some(word => !word.trim() || word.length > 40 || !noControl(word))) fail('at most 20 keywords of 1-40 characters');
@@ -103,7 +124,16 @@ export function createRealmCatalog(actions: readonly RealmAction[]): RealmCatalo
   const list = actions.map(action => ({ ...action }));
   for (const action of list) checkAction(action);
   if (new Set(list.map(action => action.id)).size !== list.length) throw new TypeError('Realm action ids must be distinct.');
+  const byId = new Map(list.map(action => [action.id, action]));
+  for (const action of list) {
+    if (action.needs === undefined) continue;
+    const first = byId.get(action.needs);
+    if (!first) throw new TypeError(`Invalid realm action "${action.id}": needs "${action.needs}", which is not in the catalog`);
+    // Two steps at most: the first one ends the chain, and no chain loops back.
+    if (first.needs !== undefined) throw new TypeError(`Invalid realm action "${action.id}": a chain has at most ${MAX_CHAIN_STEPS} steps`);
+  }
   return {
+    resolve: id => byId.get(id),
     find(query) {
       if (list.length <= MAX_CATALOG_CANDIDATES) return list;
       const requestWords = new Set(words(query));

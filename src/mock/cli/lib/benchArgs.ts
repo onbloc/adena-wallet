@@ -6,6 +6,7 @@ import {
   ENGLISH_SCENARIOS,
   FOLLOW_UP_SCENARIOS,
   KOREAN_SCENARIOS,
+  CHAIN_SCENARIOS,
   READ_SCENARIOS,
   REALM_SCENARIOS,
   REPEAT_SCENARIOS,
@@ -28,6 +29,7 @@ export const BENCH_SETS = {
   reads: READ_SCENARIOS,
   follow: FOLLOW_UP_SCENARIOS,
   realm: REALM_SCENARIOS,
+  chain: CHAIN_SCENARIOS,
   repeat: REPEAT_SCENARIOS,
 } as const satisfies Record<string, readonly Scenario[]>;
 
@@ -61,8 +63,8 @@ export type BenchArgs = {
   runs: number;
   settings: Required<Pick<ScenarioSettings, 'temperature' | 'maxOutputTokens' | 'reasoning'>>;
   remote: boolean;
-  /** The set needs the sample realm catalog and the fake realm index. */
-  realms: boolean;
+  /** Which sample catalog the set needs, with the fake realm index. */
+  realms?: 'sample' | 'chain';
   url: string;
   model?: string;
 };
@@ -94,7 +96,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       maxOutputTokens: boundedNumber(values, 'max-tokens', FIXED_SETTINGS.maxOutputTokens, 1, 4095),
     },
     remote,
-    realms: flags.has('catalog') || (prompt === undefined && set === 'realm'),
+    realms: prompt === undefined && set === 'chain' ? 'chain' : flags.has('catalog') || (prompt === undefined && set === 'realm') ? 'sample' : undefined,
     url: values.get('url') ?? DEFAULT_SERVER_URL,
     model: values.get('model'),
   };

@@ -11,10 +11,10 @@ import { realmEvidence } from './realmEvidence';
 import type { RealmEvidence } from './realmEvidence';
 import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
 import { argumentMentioned, canonicalArgument, choiceMentioned, mentionedChoices, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths, resolveChoice } from './realmCall';
-import type { RealmCatalog } from './realmCatalog';
+import { MAX_CHAIN_STEPS, type RealmAction, type RealmCatalog } from './realmCatalog';
 import {
   askWhichRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
-  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderRealmProposal, selectRealmActions,
+  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions,
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
 import { ToolName } from './wallet/constants';
@@ -260,6 +260,12 @@ function isClarificationReply(text: string): boolean {
   return text.length > 0 && text.length <= 100
     && !bareConfirmation.test(text.trim())
     && !/[?!;]|(?:\b(?:send|transfer|pay|approve|allow|if|not|never|instead|actually|cancel|stop|forget)\b)|(?:보내|송금|전송|승인|허용|하지|아니|만약|취소|그만|됐)/iu.test(text);
+}
+
+/** Whether a tool result is a prepared transaction. */
+function isPreparedResult(output: unknown): boolean {
+  return typeof output === 'object' && output !== null && 'value' in output && typeof output.value === 'object'
+    && output.value !== null && 'status' in output.value && output.value.status === 'prepared';
 }
 
 /** A wallet action acts for an account: without one the host has to link a wallet first. */
@@ -982,6 +988,39 @@ export class AIAgent {
   }
 
   /**
+   * Reads the realm of a catalog action and returns it as a target when the index shows exactly the
+   * function the catalog declares; undefined when it does not, `stopped` when the run ended first.
+   */
+  private async *verifyRealmAction(run: HarnessRun, action: RealmAction, id: string, completion: DoneEvent): AsyncGenerator<GenerateEvent, RealmTarget | 'stopped' | undefined> {
+    const read = 'get_realm_info';
+    const input = { path: action.path };
+    yield { type: 'tool-call', id, name: read, input, invalid: false };
+    const output = await run.dispatch({ name: read, input });
+    yield { type: 'tool-result', id, name: read, output };
+    if (run.signal.aborted || run.auditFailed) {
+      yield { ...completion, aborted: run.signal.aborted,
+        warnings: run.auditFailed ? [...completion.warnings, 'Audit logging failed; transaction preparation was stopped.'] : completion.warnings };
+      return 'stopped';
+    }
+    const info = realmInfoSchema.safeParse(output);
+    if (!info.success || info.data.value.untrustedData.path !== action.path) return undefined;
+    // Exactly one indexed function of that name, crossing, and with the declared parameters.
+    const indexed = (info.data.value.untrustedData.functions ?? []).filter(fn => fn.name === action.func);
+    const parsed = indexed.length === 1 ? parseCrossingFunction(indexed[0].name, indexed[0].signature) : undefined;
+    if (!parsed || (action.params && (action.params.length !== parsed.params.length
+      || action.params.some((param, position) => param.name !== parsed.params[position].name || param.type !== parsed.params[position].type)))) return undefined;
+    const declared = action.params ?? [];
+    return { id: action.id, title: action.title, description: action.description, path: action.path, func: action.func,
+      signature: indexed[0].signature, params: parsed.params,
+      hints: Object.fromEntries(declared.flatMap(param => {
+        const hint = [param.hint, param.choices && `one of ${param.choices.map(choice => choice.value).join(', ')}`].filter(Boolean).join('; ');
+        return hint ? [[param.name, hint]] : [];
+      })),
+      choices: Object.fromEntries(declared.flatMap(param => param.choices ? [[param.name, param.choices.map(choice => ({ ...choice }))]] : [])),
+      presets: Object.fromEntries(declared.flatMap(param => param.preset !== undefined ? [[param.name, param.preset]] : [])) };
+  }
+
+  /**
    * A request that names no realm: proposes the catalog action it asks for, checked against the
    * indexed signature. Nothing is prepared; the user's confirmation starts the usual call path.
    * `fallback`: when nothing fits, say nothing and return false so the caller answers instead.
@@ -1018,31 +1057,25 @@ export class AIAgent {
       const read = 'get_realm_info';
       if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text), 'unverified');
       const targets: RealmTarget[] = [];
-      for (const [index, action] of selection.actions.entries()) {
+      // A pick that another pick needs first is covered by that pick's chain.
+      const picks = selection.actions.filter(action => !selection!.actions.some(other => other.needs === action.id));
+      for (const [index, action] of picks.entries()) {
         const id = `${run.operationId}:realm-index:${index}`;
-        const input = { path: action.path };
-        yield { type: 'tool-call', id, name: read, input, invalid: false };
-        const output = await run.dispatch({ name: read, input });
-        yield { type: 'tool-result', id, name: read, output };
-        if (run.signal.aborted || run.auditFailed) {
-          yield { ...completion, aborted: run.signal.aborted,
-            warnings: run.auditFailed ? [...completion.warnings, 'Audit logging failed; transaction preparation was stopped.'] : completion.warnings };
-          return true;
+        // A chain is proposed whole or not at all: both steps must check out on chain.
+        const first = action.needs === undefined ? undefined : await this.realmCatalog!.resolve(action.needs);
+        if (action.needs !== undefined && !first) continue;
+        const head = yield* this.verifyRealmAction(run, first ?? action, id, completion);
+        if (head === 'stopped') return true;
+        if (!head) continue;
+        if (first) {
+          const last = yield* this.verifyRealmAction(run, action, `${id}:next`, completion);
+          if (last === 'stopped') return true;
+          if (!last) continue;
+          head.next = last;
+          head.chain = { index: 1, steps: MAX_CHAIN_STEPS };
+          last.chain = { index: 2, steps: MAX_CHAIN_STEPS };
         }
-        const info = realmInfoSchema.safeParse(output);
-        if (!info.success || info.data.value.untrustedData.path !== action.path) continue;
-        // Exactly one indexed function of that name, crossing, and with the declared parameters.
-        const indexed = (info.data.value.untrustedData.functions ?? []).filter(fn => fn.name === action.func);
-        const parsed = indexed.length === 1 ? parseCrossingFunction(indexed[0].name, indexed[0].signature) : undefined;
-        if (!parsed || (action.params && (action.params.length !== parsed.params.length
-          || action.params.some((param, position) => param.name !== parsed.params[position].name || param.type !== parsed.params[position].type)))) continue;
-        targets.push({ id: action.id, title: action.title, description: action.description, path: action.path, func: action.func,
-          signature: indexed[0].signature, params: parsed.params,
-          hints: Object.fromEntries((action.params ?? []).flatMap(param => {
-            const hint = [param.hint, param.choices && `one of ${param.choices.map(choice => choice.value).join(', ')}`].filter(Boolean).join('; ');
-            return hint ? [[param.name, hint]] : [];
-          })),
-          choices: Object.fromEntries((action.params ?? []).flatMap(param => param.choices ? [[param.name, param.choices.map(choice => ({ ...choice }))]] : [])) });
+        targets.push(head);
       }
       if (!targets.length) return yield* none(realmActionUnverified(text), 'unverified');
       options.onRealmProposal?.({ request: text, targets, confirmed: false, account: options.account, chainId: this.chainId });
@@ -1074,7 +1107,7 @@ export class AIAgent {
     };
     const tools: Record<string, WalletTool> = this.wallet && this.onTransaction ? createWalletTools({ sdk: this.wallet,
       account: options.account, contacts: [], userText: text, onTransaction: this.onTransaction,
-      confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices } }) : {};
+      confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices, presets: fixed.target.presets } }) : {};
     if (!options.allowTransactionPreparation || !options.allowRealmCalls || !Object.hasOwn(tools, ToolName.CallRealm)) {
       yield { type: 'text', delta: korean ? '이 실행에서는 Realm 함수 호출이 허용되지 않았습니다. 거래는 준비되지 않았습니다.'
         : 'Realm function calls are not enabled for this run. No transaction was prepared.' };
@@ -1141,8 +1174,12 @@ export class AIAgent {
         return;
       }
       const args: RealmCallArgument[] = [];
-      if (target.params.length) {
-        const expected = parameterList(target.params, fixed?.target.hints);
+      const presets = fixed?.target.presets ?? {};
+      // The user gives the parameters the catalog does not set.
+      const free = target.params.filter(param => !Object.hasOwn(presets, param.name));
+      const given = new Map<string, string>();
+      if (free.length) {
+        const expected = parameterList(free, fixed?.target.hints);
         const restate = () => {
           keepConfirmed();
           return say(`Please restate the call with a value for each parameter: ${expected}. Write integers as plain base-unit digits. No transaction was prepared.`,
@@ -1150,7 +1187,7 @@ export class AIAgent {
         };
         let planned: RealmArgumentsPlanning;
         try {
-          planned = await proposeRealmArguments(this.llm, text, { path, func: target.name, params: target.params }, options,
+          planned = await proposeRealmArguments(this.llm, text, { path, func: target.name, params: free }, options,
             fixed && { title: fixed.target.title, hints: fixed.target.hints, choices: fixed.target.choices });
         } catch (error) {
           if (!isAgentError(error, 'AGENT_REALM_ARGUMENTS_INVALID')) throw error;
@@ -1165,7 +1202,7 @@ export class AIAgent {
           yield* say(planned.value.question, planned.value.question);
           return;
         }
-        for (const param of target.params) {
+        for (const param of free) {
           const raw = planned.value.args[param.name];
           const choices = fixed?.target.choices[param.name];
           // A closed set takes only its own values, whichever of their aliases the model wrote.
@@ -1173,9 +1210,10 @@ export class AIAgent {
           // A value counts only as the user wrote it; the model may not fill or reformat one.
           const written = value !== undefined && (choices ? choiceMentioned(text, choices, value) : argumentMentioned(text, param.type, value));
           if (value === undefined || !written) { yield* restate(); return; }
-          args.push({ ...param, value });
+          given.set(param.name, value);
         }
       }
+      for (const param of target.params) args.push({ ...param, value: Object.hasOwn(presets, param.name) ? presets[param.name] : given.get(param.name)! });
       const name = ToolName.CallRealm;
       const id = `${run.operationId}:${name}`;
       const input = { path, func: target.name, args };
@@ -1185,7 +1223,17 @@ export class AIAgent {
         yield { type: 'tool-result', id, name, output };
         yield { ...completion, aborted: run.signal.aborted };
       })();
-      yield* guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: text });
+      // The next step of a chain is offered only once this one is prepared, and only with its own confirmation.
+      const next = fixed?.target.next;
+      let prepared = false;
+      for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: text })) {
+        if (event.type === 'tool-result' && event.name === name && isPreparedResult(event.output)) prepared = true;
+        if (event.type === 'done' && prepared && next && !event.aborted && !run.auditFailed) {
+          options.onRealmProposal?.({ request: text, targets: [next], confirmed: false, account: options.account, chainId: this.chainId });
+          yield { type: 'text', delta: `\n\n${renderNextStep(text, next)}` };
+        }
+        yield event;
+      }
     } catch (error) {
       if (!run.signal.aborted) throw error;
       yield { ...completion, aborted: true };

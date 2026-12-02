@@ -204,7 +204,9 @@ Never invent, default, convert, scale or compute a value; do not convert token a
 
 // For a function the host's catalog named: the user speaks of the action, not of parameter names.
 const REALM_CATALOG_ARGUMENTS_PROMPT = `The user asked for this action in their own words and does not know the parameter names. Match each parameter to the words of the message by its meaning, shown in parentheses. Ask only for a parameter whose value is truly missing from the message.
-Example: action "Rename a pet", parameters: id int64 (the pet number), name string (the new name); message "call pet 7 Rex" => {"kind":"args","args":{"id":"7","name":"Rex"}}`;
+The message may ask for more than this one step: take from it only the values this step needs.
+Example: action "Rename a pet", parameters: id int64 (the pet number), name string (the new name); message "call pet 7 Rex" => {"kind":"args","args":{"id":"7","name":"Rex"}}
+Example: action "Pay a bill", parameters: amount int64 (the amount in base units); message "Pay 40 and then print the receipt" => {"kind":"args","args":{"amount":"40"}}`;
 
 const preparationAmountSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('exact'), value: z.string().max(40).regex(/^\d+(\.\d+)?(?![\s\S])/) }),

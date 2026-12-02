@@ -1,4 +1,5 @@
 import { createRealmCatalog, MAX_CATALOG_CANDIDATES, type RealmAction } from '../realmCatalog';
+import { RECIPIENT } from '../testing/fakeWallet';
 
 const action = (id: string, extra: Partial<RealmAction> = {}): RealmAction => ({
   id, title: `Title ${id}`, description: `Does ${id}.`, path: `gno.land/r/demo/${id}`, func: 'Run', ...extra,
@@ -17,9 +18,28 @@ describe('createRealmCatalog', () => {
     ['no choices', action('a', { params: [{ name: 'x', type: 'string', choices: [] }] })],
     ['a choice that does not fit the type', action('a', { params: [{ name: 'x', type: 'int64', choices: [{ value: 'yes' }] }] })],
     ['a word shared by two choices', action('a', { params: [{ name: 'x', type: 'string', choices: [{ value: 'YES', aliases: ['ok'] }, { value: 'NO', aliases: ['OK'] }] }] })],
+    ['a preset that does not fit the type', action('a', { params: [{ name: 'to', type: 'address', preset: 'carol' }] })],
+    ['a preset outside the choices', action('a', { params: [{ name: 'x', type: 'string', preset: 'MAYBE', choices: [{ value: 'YES' }] }] })],
+    ['a first step that is missing', action('a', { needs: 'nowhere' })],
     ['an alias that repeats a value in another case', action('a', { params: [{ name: 'x', type: 'string', choices: [{ value: 'YES', aliases: ['yes'] }] }] })],
   ])('rejects %s', (_case, bad) => {
     expect(() => createRealmCatalog([bad])).toThrow('Invalid realm action');
+  });
+
+  it('accepts a preset that fits and a chain of two, and resolves a step by id', async () => {
+    const catalog = createRealmCatalog([
+      action('first', { params: [{ name: 'to', type: 'address', preset: RECIPIENT }] }), action('second', { needs: 'first' }),
+    ]);
+    expect((await catalog.resolve('second'))?.id).toBe('second');
+    expect(await catalog.resolve('missing')).toBeUndefined();
+  });
+
+  it.each([
+    ['a chain of three', [action('a'), action('b', { needs: 'a' }), action('c', { needs: 'b' })]],
+    ['a loop', [action('a', { needs: 'b' }), action('b', { needs: 'a' })]],
+    ['an action that needs itself', [action('a', { needs: 'a' })]],
+  ])('rejects %s', (_case, list) => {
+    expect(() => createRealmCatalog(list)).toThrow('at most 2 steps');
   });
 
   it('rejects repeated ids', () => {

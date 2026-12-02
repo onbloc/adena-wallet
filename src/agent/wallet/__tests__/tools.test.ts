@@ -783,6 +783,29 @@ describe('call_realm', () => {
       });
     });
 
+    describe('with a value the catalog set', () => {
+      const presets = { spender: RECIPIENT };
+      const approveCall = { path: PATH, func: 'Vote', args: [{ name: 'spender', type: 'address', value: RECIPIENT }, { name: 'id', type: 'uint64', value: '3' }] };
+      const withPreset = (userText: string) => {
+        const wallet = fakeWallet({ callRealm: true });
+        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', presets }, onTransaction: () => {} });
+        return { wallet, tool: tools[ToolName.CallRealm] };
+      };
+
+      it('accepts exactly the preset without the user writing it', async () => {
+        const { tool, wallet } = withPreset('vote 3');
+        expect(await run(tool, approveCall)).toMatchObject({ status: WalletStatus.Prepared });
+        expect(wallet.realmCalls).toHaveLength(1);
+      });
+
+      it('denies another value for it, even one the user wrote', async () => {
+        const { tool, wallet } = withPreset(`vote 3 for ${FRIEND.address}`);
+        const other = { ...approveCall, args: [{ name: 'spender', type: 'address', value: FRIEND.address }, approveCall.args[1]] };
+        expect(await tool.execute(other, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+    });
+
     it('does not let words naming another function stand in for the confirmed one', async () => {
       const { tool, wallet } = confirmed(`Call Ping on gno.land/r/demo/other with id 3`);
       expect(await tool.execute({ ...call, path: 'gno.land/r/demo/other', func: 'Ping' }, new AbortController().signal))

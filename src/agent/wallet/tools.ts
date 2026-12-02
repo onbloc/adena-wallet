@@ -22,7 +22,7 @@ export type WalletToolsContext = {
   /** Recipient retained from a validated, scoped clarification. */
   authorizedRecipient?: string;
   /** The realm function the user confirmed on the host's proposal, so they need not have written it. */
-  confirmedRealm?: { path: string; func: string; /** Parameters limited to a set of values, by name. */ choices?: Readonly<Record<string, readonly RealmChoice[]>> };
+  confirmedRealm?: { path: string; func: string; /** Parameters limited to a set of values, by name. */ choices?: Readonly<Record<string, readonly RealmChoice[]>>; /** Values the catalog set, by name: the call must carry exactly these. */ presets?: Readonly<Record<string, string>> };
   /** Gets every transaction a tool prepares; the app signs it. The model never sees it. */
   onTransaction: TransactionHandler;
 };
@@ -284,6 +284,8 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
         authorize: ({ path, func, args }) => (confirmedRealm ? confirmedRealm.path === path && confirmedRealm.func === func
           : realmPaths(userText).includes(path) && functionMentioned(userText, func))
           && args.every(arg => {
+            const preset = confirmedRealm?.presets && Object.hasOwn(confirmedRealm.presets, arg.name) ? confirmedRealm.presets[arg.name] : undefined;
+            if (preset !== undefined) return arg.value === preset;
             const choices = confirmedRealm?.choices?.[arg.name];
             return choices ? choices.some(choice => choice.value === arg.value) && choiceMentioned(userText, choices, arg.value)
               : argumentMentioned(userText, arg.type, arg.value);

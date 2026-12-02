@@ -1913,6 +1913,126 @@ describe('dry run of a prepared transaction', () => {
   });
 });
 
+describe('a chain of two catalog actions, prepared one at a time', () => {
+  const GNS = 'gno.land/r/gnoswap/gns';
+  const VAULT = 'gno.land/r/demo/gnsvault';
+  const SPENDER = FRIEND.address;
+  const allow = 'func Approve(cur realm, spender address, amount int64)';
+  const deposit = 'func Deposit(cur realm, amount int64)';
+  const actions: RealmAction[] = [
+    { id: 'allow', title: 'Allow the vault to use your GNS', description: 'The first step of a deposit.', path: GNS, func: 'Approve',
+      params: [{ name: 'spender', type: 'address', preset: SPENDER }, { name: 'amount', type: 'int64', hint: 'the amount in base units' }] },
+    { id: 'deposit', title: 'Deposit GNS into the vault', description: 'Moves the allowed GNS.', path: VAULT, func: 'Deposit', needs: 'allow',
+      params: [{ name: 'amount', type: 'int64', hint: 'the amount in base units' }] },
+  ];
+  const allowed = { ...permission, allowRealmCalls: true };
+  const pick = (...ids: string[]) => answer(JSON.stringify({ ids }));
+  const args = (values: Record<string, string>) => answer(JSON.stringify({ kind: 'args', args: values }));
+  const chat = answer(intentReplyText({ kind: 'chat' }));
+  const signatures = (): Record<string, string> => ({ [GNS]: allow, [VAULT]: deposit });
+  function chainSetup(steps: Step[], { sigs = signatures(), intent = { kind: 'call' } as RequestIntent }: { sigs?: Record<string, string>; intent?: RequestIntent } = {}) {
+    const info: FakeOnblocTool = { name: 'get_realm_info', respond: ({ path }) => ({
+      path, functions: sigs[String(path)] ? [{ name: /^func (\w+)/.exec(sigs[String(path)])![1], signature: sigs[String(path)] }] : [] }) };
+    return setup(steps, { intent, tools: [info], walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog(actions) });
+  }
+  const approveCall = { from: ACCOUNT, pkgPath: GNS, func: 'Approve', args: [
+    { name: 'spender', type: 'address', value: SPENDER }, { name: 'amount', type: 'int64', value: '5' },
+  ] };
+  const depositCall = { from: ACCOUNT, pkgPath: VAULT, func: 'Deposit', args: [{ name: 'amount', type: 'int64', value: '5' }] };
+
+  it.each([
+    ['English', 'Deposit 5 into the vault', 'yes', ['This takes 2 steps, one at a time: 1) Allow the vault to use your GNS, 2) Deposit GNS into the vault', 'Set by this action: spender', 'Next step (2/2): Deposit GNS into the vault']],
+    ['Korean', '금고에 5 예치해줘', '네', ['2단계로 진행합니다: 1) Allow the vault to use your GNS, 2) Deposit GNS into the vault', '이 작업이 정하는 값: spender', '다음 단계 (2/2): Deposit GNS into the vault']],
+  ])('proposes the whole chain, prepares the first step, offers the second, and prepares it only on a new yes (%s)', async (_language, request, yes, [chain, preset, next]) => {
+    const { agent, wallet, mcp, model } = chainSetup([pick('deposit'), args({ amount: '5' }), args({ amount: '5' })]);
+    const proposal = textOf(await collect(agent.run({ prompt: request }, allowed)));
+    expect(proposal).toContain(chain);
+    expect(proposal).toContain(`${preset} = ${SPENDER}`);
+    // Both steps are verified before anything is proposed.
+    expect(mcp.calls.map(call => call.arguments)).toEqual([{ path: GNS }, { path: VAULT }]);
+    expect(wallet.realmCalls).toEqual([]);
+
+    const first = textOf(await collect(agent.run({ prompt: yes }, allowed)));
+    expect(wallet.realmCalls).toEqual([approveCall]);
+    expect(first).toContain(next);
+    expect(first).toContain(`${VAULT}.Deposit(amount int64)`);
+
+    const second = textOf(await collect(agent.run({ prompt: yes }, allowed)));
+    expect(wallet.realmCalls).toEqual([approveCall, depositCall]);
+    expect(second).not.toContain('Next step');
+    // Classification, selection and one extraction per step: a yes is never classified.
+    expect(model.doGenerateCalls).toHaveLength(4);
+  });
+
+  it('proposes one chain, not the step it already contains, when the model picks both', async () => {
+    const { agent } = chainSetup([pick('allow', 'deposit')]);
+    const proposal = textOf(await collect(agent.run({ prompt: 'Deposit 5 into the vault' }, allowed)));
+    expect(proposal).toContain('Did you mean this? Allow the vault to use your GNS');
+    expect(proposal).toContain('This takes 2 steps');
+    expect(proposal).not.toContain('Which of these');
+  });
+
+  it('proposes the first step alone when only that is picked', async () => {
+    const { agent, wallet } = chainSetup([pick('allow'), args({ amount: '5' })]);
+    const proposal = textOf(await collect(agent.run({ prompt: 'Allow the vault to use 5 of my GNS' }, allowed)));
+    expect(proposal).not.toContain('This takes 2 steps');
+    const done = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
+    expect(wallet.realmCalls).toEqual([approveCall]);
+    expect(done).not.toContain('Next step');
+  });
+
+  it('prepares nothing more when the user declines the second step, and a later yes confirms nothing', async () => {
+    const { agent, wallet } = chainSetup([pick('deposit'), args({ amount: '5' }), chat, pick(), answer('Okay.')]);
+    await collect(agent.run({ prompt: 'Deposit 5 into the vault' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    expect(textOf(await collect(agent.run({ prompt: 'no' }, allowed)))).toContain('Nothing was prepared');
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    expect(wallet.realmCalls).toEqual([approveCall]);
+  });
+
+  it('drops the second step when the user moves on to something else', async () => {
+    const { agent, wallet } = chainSetup([pick('deposit'), args({ amount: '5' }), chat, pick(), answer('You are welcome.'), chat, pick(), answer('Okay.')]);
+    await collect(agent.run({ prompt: 'Deposit 5 into the vault' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    await collect(agent.run({ prompt: 'thanks!' }, allowed));
+    await collect(agent.run({ prompt: 'yes' }, allowed));
+    expect(wallet.realmCalls).toEqual([approveCall]);
+  });
+
+  it('does not offer the second step when the first is refused', async () => {
+    const refusing = setup([pick('deposit'), args({ amount: '5' })], { intent: { kind: 'call' }, walletOptions: { callRealm: true, failWith: new WalletError('invalid_argument', 'Not allowed') },
+      tools: [{ name: 'get_realm_info', respond: ({ path }) => ({ path, functions: [{ name: path === GNS ? 'Approve' : 'Deposit', signature: path === GNS ? allow : deposit }] }) }],
+      realmCatalog: createRealmCatalog(actions) });
+    await collect(refusing.agent.run({ prompt: 'Deposit 5 into the vault' }, allowed));
+    const refused = textOf(await collect(refusing.agent.run({ prompt: 'yes' }, allowed)));
+    expect(refused).toContain('Transaction preparation failed');
+    expect(refused).not.toContain('Next step');
+    expect(refusing.prepared).toEqual([]);
+  });
+
+  it('proposes nothing when the second step does not verify on chain', async () => {
+    const { agent, wallet } = chainSetup([pick('deposit')], { sigs: { ...signatures(), [VAULT]: 'func Deposit(cur realm, amount string)' } });
+    expect(textOf(await collect(agent.run({ prompt: 'Deposit 5 into the vault' }, allowed)))).toContain('could not verify a matching function');
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it('never takes a value the catalog set from the model or the user', async () => {
+    const { agent, wallet } = chainSetup([pick('deposit'), args({ amount: '5', spender: RECIPIENT })]);
+    await collect(agent.run({ prompt: `Deposit 5 into the vault, allow ${RECIPIENT}` }, allowed));
+    const asked = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
+    expect(asked).toContain('amount (int64: the amount in base units)');
+    expect(asked).not.toContain('spender');
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  it('records each step as prepared in the diagnostics', async () => {
+    const { agent } = chainSetup([pick('deposit'), args({ amount: '5' }), args({ amount: '5' })]);
+    const seen: TurnDiagnostic[] = [];
+    for (const prompt of ['Deposit 5 into the vault', 'yes', 'yes']) await collect(agent.run({ prompt }, { ...allowed, onDiagnostic: diagnostic => { seen.push(diagnostic); } }));
+    expect(seen.map(({ realm }) => realm)).toEqual(['proposed', 'prepared', 'prepared']);
+  });
+});
+
 describe('turn diagnostics of the realm flow, refusals and failures', () => {
   const DAO = 'gno.land/r/gov/dao';
   const signature = 'func MustVoteOnProposalSimple(cur realm, pid int64, option string)';

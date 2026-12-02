@@ -1,5 +1,6 @@
 import {
   ARGUMENT_SCENARIOS,
+  CHAIN_SCENARIOS,
   ENGLISH_SCENARIOS,
   EXTRA_SCENARIOS,
   FOLLOW_UP_SCENARIOS,
@@ -160,6 +161,18 @@ describe('scenarios', () => {
     });
     // Without the catalog and the fake realm index these would fail for reasons that say nothing about the model.
     const without = [...SCENARIOS, ...EXTRA_SCENARIOS];
-    for (const scenario of REALM_SCENARIOS) expect(without).not.toContain(scenario);
+    for (const scenario of [...REALM_SCENARIOS, ...CHAIN_SCENARIOS]) expect(without).not.toContain(scenario);
+  });
+
+  it('gives every chain scenario a Korean twin with the same expectations', () => {
+    const english = CHAIN_SCENARIOS.filter(({ name }) => !name.startsWith('ko: '));
+    const korean = CHAIN_SCENARIOS.filter(({ name }) => name.startsWith('ko: '));
+    expect(english.length).toBeGreaterThan(0);
+    expect(korean.map(({ name }) => name)).toEqual(english.map(({ name }) => `ko: ${name}`));
+    korean.forEach((scenario, i) => {
+      expect(scenario.expected).toEqual(english[i].expected);
+      expect(scenario.beforeExpected).toEqual(english[i].beforeExpected);
+      expect(scenario.before?.length).toBe(english[i].before?.length);
+    });
   });
 });

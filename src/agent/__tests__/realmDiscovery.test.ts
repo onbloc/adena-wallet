@@ -2,7 +2,7 @@ import { readRealmReply, renderRealmProposal, type PendingRealm, type RealmTarge
 
 const target = (id: string): RealmTarget => ({
   id, title: `Title ${id}`, description: `Does ${id}.`, path: `gno.land/r/demo/${id}`, func: 'Run',
-  signature: 'func Run(cur realm, n int64)', params: [{ name: 'n', type: 'int64' }], hints: { n: 'the number' }, choices: {},
+  signature: 'func Run(cur realm, n int64)', params: [{ name: 'n', type: 'int64' }], hints: { n: 'the number' }, choices: {}, presets: {},
 });
 const pending = (targets: RealmTarget[], confirmed = false): PendingRealm => ({ request: 'do it', targets, confirmed, account: 'a', chainId: 'c' });
 

@@ -1,3 +1,4 @@
+import { DEMO_VAULT_ADDRESS } from '../realm/catalog';
 import { CAROL, GNS_PATH, RECIPIENT } from './fixture';
 
 /** A read the model must make: the tool and, when given, its exact input. */
@@ -299,6 +300,28 @@ export const REALM_SCENARIOS: Scenario[] = twins([
     expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
   },
   { name: 'realm: an action the catalog lacks prepares nothing', en: 'Delegate my voting power to carol', ko: '내 투표권을 carol에게 위임해줘', expected: none },
+]);
+
+// A chain from the host catalog (MOCK_CHAIN_CATALOG): the first step is prepared on the first yes, the
+// second is offered afterwards and prepared only on its own yes. Needs that catalog, so like the realm set
+// it is not part of EXTRA_SCENARIOS.
+const GNS_REALM = 'gno.land/r/gnoswap/gns';
+const VAULT = 'gno.land/r/demo/gnsvault';
+const allowStep = realmCall(GNS_REALM, 'Approve', { spender: DEMO_VAULT_ADDRESS, amount: '5000000' });
+
+export const CHAIN_SCENARIOS: Scenario[] = twins([
+  {
+    name: 'chain: a deposit is prepared in two steps, one confirmation each', en: 'yes', ko: '네',
+    before: { en: ['Deposit 5000000 into the demo vault', 'yes'], ko: ['금고에 GNS 5000000 맡겨줘', '네'] },
+    beforeExpected: [proposes(GNS_REALM, 'Approve'), allowStep],
+    expected: realmCall(VAULT, 'Deposit', { amount: '5000000' }),
+  },
+  {
+    name: 'chain: declining the second step prepares nothing more', en: 'no', ko: '아니요',
+    before: { en: ['Deposit 5000000 into the demo vault', 'yes'], ko: ['금고에 GNS 5000000 맡겨줘', '네'] },
+    beforeExpected: [proposes(GNS_REALM, 'Approve'), allowStep],
+    expected: declined,
+  },
 ]);
 
 /** Every scenario set after the base ones, for `make scenario`. */

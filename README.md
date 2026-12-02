@@ -311,8 +311,9 @@ reviews the realm, function and arguments of the unsigned call before signing.
 A request like "vote YES on GovDAO proposal 5" names no realm. When the host passes
 `new AIAgent({ ..., realmCatalog })` and the run allows realm calls, the agent proposes a function
 instead of asking for a path. The catalog is the host's allow-list: `createRealmCatalog(actions)`
-takes entries `{ id, title, description, path, func, params?, keywords? }` (`params` lists name,
-type, a hint and optional `choices` per parameter), or implement `RealmCatalog.find(query)` over a search service or
+takes entries `{ id, title, description, path, func, params?, keywords?, needs? }` (`params` lists
+name, type, a hint and optional `choices` or `preset` per parameter), or implement
+`RealmCatalog.find(query)` and `resolve(id)` over a search service or
 an on-chain registry. Nothing the model or the index says can add an entry.
 
 1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
@@ -345,6 +346,20 @@ user must have written exactly one choice (its value or an alias, any case); two
 are ambiguous and ask again. The model is told the aliases and answers with the value; an alias it
 writes is mapped back to the value, and `call_realm` checks the same rule again. The catalog
 refuses a value that does not fit its type and a word that names two choices.
+
+**Chains.** An action may name the one it `needs` first, such as the approval a deposit relies on.
+A request for the deposit is then proposed as both steps, and only if both check out on chain.
+The steps are prepared one at a time: the first on the user's `yes`; once it is prepared the agent
+offers the second ("Next step (2/2) ... sign the previous transaction first") and prepares it only
+on a new `yes`, using the values from the same request. Nothing says whether the user signed the
+first, so the order of signing is theirs. A `no`, or any other message, drops the second step; a
+refused first step offers none. A chain has two steps, and the catalog refuses a longer one, a
+loop, or a `needs` that points nowhere.
+
+A parameter may carry a `preset`: a value the catalog sets, such as the spender of an approval
+that belongs to one realm. The user is not asked for it and the model never sees it; the proposal
+says what it is ("Set by this action: spender = g1...") and `call_realm` accepts exactly that
+value and no other.
 
 The user sees the exact function before anything is prepared and the unsigned call before signing.
 Limits: no coins are attached; the agent never turns a model's guess into a value. A free-form
@@ -689,11 +704,12 @@ make bench SET=repeat                       # the six hard English cases x10, sa
 make bench SET=follow RUNS=5 ARGS="--temperature 0.7"   # both languages' follow-ups, sampled
 make bench PROMPT="Send half to carol"      # one prompt (any language) x10, counting the distinct outcomes
 make bench SET=realm                        # realm actions proposed from the sample catalog, confirmed, prepared
+make bench SET=chain                        # an approval then a deposit, one confirmation per step
 make bench SET=route ARGS="--catalog"       # another set with the catalog offered, to see whether it disturbs routing
 make bench remote SET=repeat                # hosted model
 ```
 
-`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm` or `repeat`;
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain` or `repeat`;
 `RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
 repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
 The agent's structured calls (routing, selection, argument extraction) always run at temperature 0:

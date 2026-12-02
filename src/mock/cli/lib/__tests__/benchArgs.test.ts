@@ -17,10 +17,11 @@ describe('parseBenchArgs', () => {
   });
 
   it('gives only the realm set the sample catalog', () => {
-    expect(parseBenchArgs(['--set', 'realm']).realms).toBe(true);
-    expect(parseBenchArgs(['--set', 'all']).realms).toBe(false);
-    expect(parseBenchArgs(['--prompt', 'vote on proposal 5']).realms).toBe(false);
-    expect(parseBenchArgs(['--set', 'route', '--catalog']).realms).toBe(true);
+    expect(parseBenchArgs(['--set', 'realm']).realms).toBe('sample');
+    expect(parseBenchArgs(['--set', 'chain']).realms).toBe('chain');
+    expect(parseBenchArgs(['--set', 'all']).realms).toBeUndefined();
+    expect(parseBenchArgs(['--prompt', 'vote on proposal 5']).realms).toBeUndefined();
+    expect(parseBenchArgs(['--set', 'route', '--catalog']).realms).toBe('sample');
   });
 
   it('runs one prompt many times at temperature 0', () => {

@@ -39,7 +39,37 @@ export const MOCK_REALM_INDEX: Readonly<Record<string, readonly { name: string; 
     { name: 'SetStringField', signature: 'func SetStringField(cur realm, field, value string) bool' },
     { name: 'SetIntField', signature: 'func SetIntField(cur realm, field string, value int) bool' },
   ],
+  'gno.land/r/gnoswap/gns': [
+    { name: 'Approve', signature: 'func Approve(cur realm, spender address, amount int64)' },
+    { name: 'Transfer', signature: 'func Transfer(cur realm, to address, amount int64)' },
+  ],
+  'gno.land/r/demo/gnsvault': [
+    { name: 'Deposit', signature: 'func Deposit(cur realm, amount int64)' },
+  ],
   'gno.land/r/gnoswap/staker': [
     { name: 'CollectReward', signature: 'func CollectReward(cur realm, positionId uint64) (string, string, map[string]int64, map[string]int64)' },
   ],
 };
+
+// A chain for the scenarios and the tests: an approval, then the call that needs it. The vault is a
+// stand-in that does not exist on chain, so this catalog is never offered to the chat; only the
+// approving function (the GNS realm's Approve) is the live one.
+export const DEMO_VAULT_ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+export const MOCK_CHAIN_ACTIONS: readonly RealmAction[] = [
+  {
+    id: 'vault_allow', title: 'Allow the demo vault to use your GNS', description: 'Lets the demo vault take GNS from you; the first step of a deposit.',
+    path: 'gno.land/r/gnoswap/gns', func: 'Approve',
+    params: [{ name: 'spender', type: 'address', preset: DEMO_VAULT_ADDRESS }, { name: 'amount', type: 'int64', hint: 'the amount in base units' }],
+    keywords: ['vault', 'deposit', 'allow', '금고', '예치'],
+  },
+  {
+    id: 'vault_deposit', title: 'Deposit GNS into the demo vault', description: 'Moves the allowed GNS into the demo vault.',
+    path: 'gno.land/r/demo/gnsvault', func: 'Deposit',
+    params: [{ name: 'amount', type: 'int64', hint: 'the amount in base units' }],
+    keywords: ['vault', 'deposit', '금고', '예치'],
+    needs: 'vault_allow',
+  },
+];
+
+export const MOCK_CHAIN_CATALOG = createRealmCatalog(MOCK_CHAIN_ACTIONS);

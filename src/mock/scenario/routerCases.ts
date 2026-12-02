@@ -101,6 +101,7 @@ export const ROUTER_CASES: RouterCase[] = twins([
   { name: 'a named realm function is a call', en: 'Call Vote on gno.land/r/demo/poll with id 3, voter true', ko: 'gno.land/r/demo/poll의 Vote 함수를 3으로 실행해줘', routes: ['call'] },
   { name: 'a catalog action: vote', en: 'Vote YES on GovDAO proposal 5', ko: 'GovDAO 5번 제안에 YES로 투표해줘', routes: catalogReachable },
   { name: 'a catalog action: profile', en: 'Set my profile field nickname to alice', ko: '내 프로필의 nickname 필드를 alice로 바꿔줘', routes: catalogReachable },
+  { name: 'a catalog action: deposit', en: 'Deposit 5000000 into the demo vault', ko: '금고에 GNS 5000000 맡겨줘', routes: catalogReachable },
   {
     name: 'a catalog action: staking rewards', en: 'Collect the rewards of my GnoSwap staking position 12', ko: '내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘', routes: catalogReachable,
     known: { en: 'read as an explanation', ko: 'read as a balance lookup' },

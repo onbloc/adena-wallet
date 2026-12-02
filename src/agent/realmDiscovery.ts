@@ -26,6 +26,12 @@ export type RealmTarget = {
   hints: Record<string, string>;
   /** Parameters with a closed set of values. */
   choices: Record<string, RealmChoice[]>;
+  /** Values the catalog sets, by parameter name: the user is not asked for them. */
+  presets: Record<string, string>;
+  /** The step that follows, verified like this one; proposed once this one is prepared. */
+  next?: RealmTarget;
+  /** Where this step stands in its chain. */
+  chain?: { index: number; steps: number };
 };
 
 /** Host-held state between turns: never restored from history or model text. */
@@ -73,21 +79,37 @@ export const parameterList = (params: readonly RealmParameter[], hints: Readonly
 
 const call = (target: RealmTarget) => `${target.path}.${target.func}(${target.params.map(param => `${param.name} ${param.type}`).join(', ')})`;
 
+/** What the user is asked for, and what the catalog sets instead, for one step. */
+function stepDetails(text: string, target: RealmTarget): string {
+  const free = target.params.filter(param => !(param.name in target.presets));
+  const set = Object.entries(target.presets).map(([name, value]) => `${name} = ${value}`).join(', ');
+  return [
+    set && localized(text, ` Set by this action: ${set}.`, ` 이 작업이 정하는 값: ${set}.`),
+    free.length && localized(text, ` You will need to give: ${parameterList(free, target.hints)}.`, ` 필요한 값: ${parameterList(free, target.hints)}.`),
+  ].filter(Boolean).join('');
+}
+
 /** The question that proposes the verified targets, in the language of the request. */
 export function renderRealmProposal(text: string, targets: readonly RealmTarget[]): string {
-  const needs = (target: RealmTarget) => target.params.length
-    ? localized(text, ` You will need to give: ${parameterList(target.params, target.hints)}.`, ` 필요한 값: ${parameterList(target.params, target.hints)}.`) : '';
+  const chain = (target: RealmTarget) => target.next
+    ? localized(text, `\nThis takes ${target.next.chain?.steps ?? 2} steps, one at a time: 1) ${target.title}, 2) ${target.next.title}. I prepare the first now and the next only after you confirm it.`,
+      `\n${target.next.chain?.steps ?? 2}단계로 진행합니다: 1) ${target.title}, 2) ${target.next.title}. 첫 단계를 먼저 준비하고, 다음 단계는 확인을 받은 뒤에 준비합니다.`) : '';
   if (targets.length === 1) {
     const [target] = targets;
     return localized(text,
-      `Did you mean this? ${target.title}: ${target.description}\nFunction: ${call(target)}.${needs(target)}\nReply "yes" to continue; I will then prepare an unsigned call for you to review. Nothing has been prepared yet.`,
-      `이 작업이 맞나요? ${target.title}: ${target.description}\n함수: ${call(target)}.${needs(target)}\n맞으면 "네"라고 답해 주세요. 이어서 서명 전에 검토할 미서명 호출을 준비합니다. 아직 아무것도 준비되지 않았습니다.`);
+      `Did you mean this? ${target.title}: ${target.description}\nFunction: ${call(target)}.${stepDetails(text, target)}${chain(target)}\nReply "yes" to continue; I will then prepare an unsigned call for you to review. Nothing has been prepared yet.`,
+      `이 작업이 맞나요? ${target.title}: ${target.description}\n함수: ${call(target)}.${stepDetails(text, target)}${chain(target)}\n맞으면 "네"라고 답해 주세요. 이어서 서명 전에 검토할 미서명 호출을 준비합니다. 아직 아무것도 준비되지 않았습니다.`);
   }
-  const lines = targets.map((target, index) => `${index + 1}. ${target.title}: ${target.description}\n   ${call(target)}${needs(target)}`).join('\n');
+  const lines = targets.map((target, index) => `${index + 1}. ${target.title}: ${target.description}\n   ${call(target)}${stepDetails(text, target)}${chain(target)}`).join('\n');
   return localized(text,
     `Which of these did you mean?\n${lines}\nReply with its number, or "no". Nothing has been prepared yet.`,
     `이 중 어떤 작업인가요?\n${lines}\n번호로 답해 주세요. 아니면 "아니요"라고 답해 주세요. 아직 아무것도 준비되지 않았습니다.`);
 }
+
+/** The offer of the next step of a chain, once the step before it is prepared. */
+export const renderNextStep = (text: string, target: RealmTarget) => localized(text,
+  `Next step (${target.chain?.index}/${target.chain?.steps}): ${target.title}: ${target.description}\nFunction: ${call(target)}.${stepDetails(text, target)}\nSign the previous transaction first, then reply "yes" to prepare this one. Nothing more has been prepared.`,
+  `다음 단계 (${target.chain?.index}/${target.chain?.steps}): ${target.title}: ${target.description}\n함수: ${call(target)}.${stepDetails(text, target)}\n앞선 거래에 먼저 서명한 뒤 "네"라고 답하면 이 단계를 준비합니다. 더 준비된 것은 없습니다.`);
 
 export const askWhichRealmAction = (text: string) =>
   localized(text, 'Which one? Reply with its number, or "no". Nothing has been prepared yet.', '어떤 작업인가요? 번호로 답해 주세요. 아니면 "아니요"라고 답해 주세요. 아직 아무것도 준비되지 않았습니다.');
