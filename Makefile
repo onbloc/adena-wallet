@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help init test scenario scenario-remote bench chat remote
+.PHONY: help init test scenario scenario-remote bench router chat remote
 
 # `read -s` below is bash.
 SHELL := bash
@@ -13,6 +13,7 @@ PROMPT ?=
 WITH_SERVER := PORT=$(PORT) MODEL=$(MODEL) src/mock/cli/with-server.sh
 URL         := http://127.0.0.1:$(PORT)/v1
 CHAT        := bun src/mock/cli/chat.ts $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
+ROUTER      := bun src/mock/cli/router.ts $(ARGS)
 BENCH       := bun src/mock/cli/bench.ts $(if $(SET),--set "$$SET") $(if $(RUNS),--runs "$$RUNS") $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
 
 # The OpenAI key is typed at a hidden prompt and lives only in the environment of this command:
@@ -46,6 +47,13 @@ else
 	$(WITH_SERVER) $(BENCH) --url $(URL)
 endif
 
+router: ## Router regression set: one classification per case, exits 1 on a regression; `make router remote` uses OpenAI
+ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
+	@$(ASK_KEY); $(ROUTER) --remote
+else
+	$(WITH_SERVER) $(ROUTER) --url $(URL)
+endif
+
 chat: ## Chat with the local model; `make chat remote` uses OpenAI (key asked at a hidden prompt). Vars: PROMPT="..." asks once; ARGS="--onbloc" adds the wallet
 ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
 	@$(ASK_KEY); $(CHAT) --remote
@@ -53,6 +61,6 @@ else
 	$(WITH_SERVER) $(CHAT) --url $(URL)
 endif
 
-# `remote` is only an argument of `chat` and `bench`.
+# `remote` is only an argument of `chat`, `bench` and `router`.
 remote:
-	@$(if $(filter chat bench,$(MAKECMDGOALS)),:,echo "use: make chat remote, make bench remote" >&2; exit 1)
+	@$(if $(filter chat bench router,$(MAKECMDGOALS)),:,echo "use: make chat remote, make bench remote, make router remote" >&2; exit 1)

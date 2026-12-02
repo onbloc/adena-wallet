@@ -3,6 +3,9 @@ export { AIAgent } from './agent';
 export type { AIAgentOptions, AgentRunOptions, AgentSettings, TurnDiagnostic } from './agent';
 export { createRealmCatalog } from './realmCatalog';
 export type { RealmAction, RealmActionParam, RealmCatalog } from './realmCatalog';
+// The router on its own, for harnesses that pin its behavior (`make router`).
+export { classifyRequest } from './requestIntent';
+export type { RequestIntent } from './requestIntent';
 export { AgentError } from './errors';
 export type { AgentErrorCode } from './errors';
 export { formatBalance } from './balanceOperation';

@@ -671,6 +671,20 @@ Ctrl-C stops after the current run and still prints the report. Pass rates on a 
 scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
 measured earlier on iOS with the same method.
 
+## Router regression set
+
+The router (the classification call that opens every turn) is what the rest of the agent stands
+on, and a change to its prompt moves unrelated cases: telling it the realm catalog's titles
+dropped the follow-up scenarios from 16/16 to 10/16. `make router` pins it. Each case in
+`src/mock/scenario/routerCases.ts` (English with a Korean twin, 43 pairs: concepts, small talk,
+unsupported actions, balance and other reads, transfers and approvals, follow-ups with history,
+realm calls and catalog actions) is one classification call with no tools and no wallet, so the
+whole set takes about 30 seconds on the local model. A case names the routes that are acceptable
+(for a read, also what it asks for: `lookup:balance` or `lookup:other`). Any other route is a
+regression and the command exits 1. A case the default local model gets wrong today carries a
+`known` reason: it is reported but not gated, and when it starts to pass the report says to remove
+the mark. Run it before and after any change to `CLASSIFIER_PROMPT` or to what reaches it.
+
 ## Metrics
 
 - **TTFT**: start of classification -> first visible answer or tool event for wallet requests.
@@ -710,4 +724,5 @@ make chat   # talk to the local model; PROMPT="..." asks once, ARGS="--onbloc" a
 make chat remote # the same chat on the hosted OpenAI model: asks for the key at a hidden prompt
 make bench # the benchmark: scenarios run many times, with pass rates and times (SET=, RUNS=, PROMPT=)
 make bench remote # the same benchmark on the hosted OpenAI model (costs money)
+make router # the router regression set: exits 1 when a case routes wrongly (make router remote: hosted model)
 ```
