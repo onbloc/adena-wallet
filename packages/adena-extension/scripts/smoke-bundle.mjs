@@ -3,7 +3,7 @@
 // the bundle, so they cannot see this class of error.
 //
 // Usage: node scripts/smoke-bundle.mjs [dist|dist-firefox|<path>]
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
@@ -54,14 +54,27 @@ globalThis.browser = globalThis.chrome;
 const scriptsOf = html =>
   [...readFileSync(resolve(outDir, html), 'utf8').matchAll(/<script[^>]*src="?([^"\s>]+)"?/g)].map(m => m[1]);
 
-const entries = [
-  ['background', manifest.background.service_worker ?? manifest.background.scripts[0]],
-  ...manifest.content_scripts.flatMap(({ js }) => js.map(file => ['content script', file])),
-  ...['popup.html', 'register.html', 'security.html'].flatMap(html => scriptsOf(html).map(file => [html, file])),
-];
+const PAGES = ['popup.html', 'register.html', 'security.html', 'agent-setup.html'];
 
 const failures = [];
 const record = label => error => failures.push(`${label}: ${error?.stack ?? error}`);
+
+// A page that is missing or loads no script would otherwise check nothing.
+const pageScripts = PAGES.flatMap((html) => {
+  if (!existsSync(resolve(outDir, html))) {
+    record(html)('missing');
+    return [];
+  }
+  const scripts = scriptsOf(html);
+  if (scripts.length === 0) record(html)('no script entry');
+  return scripts.map(file => [html, file]);
+});
+
+const entries = [
+  ['background', manifest.background.service_worker ?? manifest.background.scripts[0]],
+  ...manifest.content_scripts.flatMap(({ js }) => js.map(file => ['content script', file])),
+  ...pageScripts,
+];
 const asyncErrors = [];
 process.on('uncaughtException', error => asyncErrors.push(error));
 process.on('unhandledRejection', error => asyncErrors.push(error));
