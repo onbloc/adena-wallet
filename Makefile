@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help init test scenario scenario-remote bench router chat remote
+.PHONY: help init test scenario scenario-remote bench router catalog-check chat remote
 
 # `read -s` below is bash.
 SHELL := bash
@@ -14,7 +14,7 @@ WITH_SERVER := PORT=$(PORT) MODEL=$(MODEL) src/mock/cli/with-server.sh
 URL         := http://127.0.0.1:$(PORT)/v1
 CHAT        := bun src/mock/cli/chat.ts $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
 ROUTER      := bun src/mock/cli/router.ts $(ARGS)
-BENCH       := bun src/mock/cli/bench.ts $(if $(SET),--set "$$SET") $(if $(RUNS),--runs "$$RUNS") $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
+BENCH       := bun src/mock/cli/bench.ts $(if $(SET),--set "$$SET") $(if $(RUNS),--runs "$$RUNS") $(if $(OUT),--out "$$OUT") $(if $(BASELINE),--baseline "$$BASELINE") $(if $(PROMPT),--prompt "$$PROMPT") $(ARGS)
 
 # The OpenAI key is typed at a hidden prompt and lives only in the environment of this command:
 # never in a file or an argument. An already exported OPENAI_API_KEY is used as is.
@@ -40,7 +40,7 @@ scenario-remote: ## Same scenarios on the hosted OpenAI model (costs money). Env
 	@test -n "$$OPENAI_API_KEY" || { echo "set OPENAI_API_KEY" >&2; exit 1; }
 	SCENARIO_REMOTE=1 npm run scenario
 
-bench: ## Benchmark: scenarios or one prompt run many times; `make bench remote` uses OpenAI. Vars: SET=all|en|ko|typo|args|route|reads|follow|realm|chain|repeat RUNS=N PROMPT="..." ARGS="--temperature 0.7"
+bench: ## Benchmark: scenarios or one prompt run many times; `make bench remote` uses OpenAI. Vars: SET=all|en|ko|typo|args|route|reads|follow|realm|chain|repeat RUNS=N OUT=file.json BASELINE=file.json PROMPT="..." ARGS="--temperature 0.7"
 ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
 	@$(ASK_KEY); $(BENCH) --remote
 else
@@ -53,6 +53,9 @@ ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
 else
 	$(WITH_SERVER) $(ROUTER) --url $(URL)
 endif
+
+catalog-check: ## Check the sample realm catalog against the live index (network, read-only): exits 1 when a signature drifted
+	bun src/mock/cli/catalog-check.ts
 
 chat: ## Chat with the local model; `make chat remote` uses OpenAI (key asked at a hidden prompt). Vars: PROMPT="..." asks once; ARGS="--onbloc" adds the wallet
 ifeq ($(filter remote,$(MAKECMDGOALS)),remote)

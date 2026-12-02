@@ -29,7 +29,7 @@ export const realmInfoSchema = z.object({
   value: z.object({
     untrustedData: z.object({
       path: z.string(),
-      functions: z.array(z.object({ name: z.string(), signature: z.string() })).max(500).nullable(),
+      functions: z.array(z.object({ name: z.string(), signature: z.string() })).max(2000).nullable(),
     }),
   }),
 });

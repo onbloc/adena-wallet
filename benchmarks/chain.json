@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "model": "local:http://127.0.0.1:8089/v1 (qwen)",
+  "set": "chain",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-02T08:07:22.489Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "chain: a deposit is prepared in two steps, one confirmation each",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "chain: declining the second step prepares nothing more",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: chain: a deposit is prepared in two steps, one confirmation each",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: chain: declining the second step prepares nothing more",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

@@ -1824,6 +1824,42 @@ describe('realm actions proposed from a catalog', () => {
     });
   });
 
+  describe('a realm with hundreds of functions', () => {
+    // GnoSwap's staker lists 370 functions: well past what a model is handed, and read whole by code.
+    const crowd = Array.from({ length: 370 }, (_, i) => ({ name: `Other${i}`, signature: `func Other${i}(cur realm, value int64)` }));
+    const staker: RealmAction = { id: 'vote', title: 'Vote on a GovDAO proposal', description: 'Casts your vote.', path: DAO, func: 'MustVoteOnProposalSimple',
+      params: [{ name: 'pid', type: 'int64' }, { name: 'option', type: 'string' }] };
+    const bigSetup = (steps: Step[]) => setup(steps, { intent: { kind: 'call' }, walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog([staker]),
+      tools: [{ name: 'get_realm_info', respond: ({ path }) => ({ path, functions: [...crowd, { name: 'MustVoteOnProposalSimple', signature: voteSignature }] }) }] });
+
+    it('proposes and prepares a function of a realm whose index is far over the read limit', async () => {
+      const { agent, wallet, model } = bigSetup([pick('vote'), args({ pid: '5', option: 'YES' })]);
+      const events = await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+      expect(textOf(events)).toContain('Vote on a GovDAO proposal');
+      await collect(agent.run({ prompt: 'yes' }, allowed));
+      expect(wallet.realmCalls).toEqual([voteCall]);
+      // No model call carries the index.
+      expect(JSON.stringify(model.doGenerateCalls.map(call => call.prompt))).not.toContain('Other200');
+    });
+
+    it('lists only the function in question when it shows the read, not the whole index', async () => {
+      const { agent } = bigSetup([pick('vote')]);
+      const events = await collect(agent.run({ prompt: 'Vote YES on GovDAO proposal 5' }, allowed));
+      const read = events.find(event => event.type === 'tool-result' && event.name === 'get_realm_info');
+      expect(read).toMatchObject({ output: { value: { untrustedData: { omittedFunctions: 370, functions: [{ name: 'MustVoteOnProposalSimple' }] } } } });
+    });
+
+    it('still refuses the same index when a model asks for it', async () => {
+      const { agent, mcp } = setup([call('get_realm_info', { path: DAO })], {
+        intent: { kind: 'lookup', requests: [{ target: 'other', query: 'Show the functions of the realm.' }] }, selection: ['get_realm_info'],
+        tools: [{ name: 'get_realm_info', respond: ({ path }) => ({ path, functions: [...crowd, { name: 'MustVoteOnProposalSimple', signature: voteSignature }] }) }],
+      });
+      const events = await collect(agent.run({ prompt: `Show the functions of ${DAO}.` }, allowed));
+      expect(events).toContainEqual(expect.objectContaining({ type: 'tool-result', name: 'get_realm_info', output: { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' } }));
+      expect(mcp.calls.length).toBeGreaterThan(0);
+    });
+  });
+
   describe('for a request the router sent to chat', () => {
     // Routing is the fixed classifier's: the catalog is only consulted afterwards, so no other route changes.
     it.each(['chat', 'clarification'] as const)('proposes a catalog function instead of answering (%s)', async kind => {

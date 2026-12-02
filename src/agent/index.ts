@@ -1,6 +1,8 @@
 // Public API of agent: an LLM, a harness and a wallet wired into one assistant.
 export { AIAgent } from './agent';
 export type { AIAgentOptions, AgentRunOptions, AgentSettings, TurnDiagnostic } from './agent';
+export { checkRealmAction } from './realmDiscovery';
+export type { RealmActionCheck } from './realmDiscovery';
 export { createRealmCatalog } from './realmCatalog';
 export type { RealmAction, RealmActionParam, RealmCatalog } from './realmCatalog';
 // The router on its own, for harnesses that pin its behavior (`make router`).

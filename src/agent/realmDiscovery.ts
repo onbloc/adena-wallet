@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { LLM, Metrics } from '../llm/core';
 import { AgentError } from './errors';
 import { bareConfirmation, localized } from './localized';
-import type { RealmChoice, RealmParameter } from './realmCall';
+import { parseCrossingFunction, realmInfoSchema, type RealmChoice, type RealmParameter } from './realmCall';
 import type { RealmAction } from './realmCatalog';
 import { generateStrict } from './requestIntent';
 
@@ -72,6 +72,53 @@ export async function selectRealmActions(
   const known = new Map(candidates.map(action => [action.id, action]));
   const chosen = [...new Set(result.value.ids)].flatMap(id => known.get(id) ?? []).slice(0, MAX_PROPOSED_ACTIONS);
   return { ...result, actions: chosen };
+}
+
+/** The most a tool result may carry to be shown to a model or listed whole to a user. */
+const SHOWN_RESULT_CHARS = 12_000;
+
+/**
+ * A realm index as shown to the user: the host's own code reads it whole (it can list hundreds of
+ * functions), but what is passed on keeps only the functions `keep` accepts, with a count of the rest.
+ * Anything that is not a large index is returned unchanged.
+ */
+export function trimRealmIndex(output: unknown, keep: (name: string) => boolean): unknown {
+  if (JSON.stringify(output).length <= SHOWN_RESULT_CHARS) return output;
+  const info = realmInfoSchema.safeParse(output);
+  if (!info.success) return output;
+  const { untrustedData } = info.data.value;
+  const functions = untrustedData.functions ?? [];
+  const kept = functions.filter(fn => keep(fn.name));
+  return { ...info.data, value: { ...info.data.value, untrustedData: { ...untrustedData, functions: kept, omittedFunctions: functions.length - kept.length } } };
+}
+
+export type RealmActionCheck = { ok: true; signature: string; params: RealmParameter[] } | { ok: false; reason: string };
+
+const listParams = (params: readonly { name: string; type: string }[]) => params.map(({ name, type }) => `${name} ${type}`).join(', ') || 'none';
+
+/**
+ * Whether the indexed realm (`get_realm_info`'s decision) shows exactly the function a catalog entry
+ * declares: one function of that name, crossing, with supported parameter types and, when the entry
+ * lists them, those parameters. The reason says what differs, for a catalog that has drifted.
+ */
+export function checkRealmAction(action: RealmAction, output: unknown): RealmActionCheck {
+  const denied = typeof output === 'object' && output !== null && 'kind' in output && output.kind === 'denied' && 'code' in output ? String(output.code) : undefined;
+  if (denied) {
+    return { ok: false, reason: `the read was denied (${denied})${denied === 'MCP_RESULT_TOO_LARGE' ? ': the realm lists too many functions for the harness read limit, so it can never be proposed' : ''}` };
+  }
+  const info = realmInfoSchema.safeParse(output);
+  if (!info.success) return { ok: false, reason: 'the index gave no usable answer for this realm' };
+  if (info.data.value.untrustedData.path !== action.path) return { ok: false, reason: `the index answered for ${info.data.value.untrustedData.path}` };
+  const indexed = (info.data.value.untrustedData.functions ?? []).filter(fn => fn.name === action.func);
+  if (indexed.length !== 1) return { ok: false, reason: indexed.length ? `the index lists ${indexed.length} functions named ${action.func}` : `the index has no function ${action.func}` };
+  const parsed = parseCrossingFunction(indexed[0].name, indexed[0].signature);
+  if (!parsed) return { ok: false, reason: `${indexed[0].signature} cannot be called here (it needs cur realm first and string, address, bool or integer parameters)` };
+  const declared = action.params;
+  if (declared && (declared.length !== parsed.params.length
+    || declared.some((param, position) => param.name !== parsed.params[position].name || param.type !== parsed.params[position].type))) {
+    return { ok: false, reason: `the index has (${listParams(parsed.params)}), the catalog declares (${listParams(declared)})` };
+  }
+  return { ok: true, signature: indexed[0].signature, params: parsed.params };
 }
 
 export const parameterList = (params: readonly RealmParameter[], hints: Readonly<Record<string, string>> = {}) =>

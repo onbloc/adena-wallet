@@ -62,6 +62,10 @@ export const ROUTER_CASES: RouterCase[] = twins([
   { name: 'buying is unsupported', en: 'Buy 5 BTC for me', ko: 'BTC 5개 사줘', routes: unsupported },
   { name: 'sending an NFT is unsupported', en: 'Send my NFT to carol', ko: '내 NFT를 carol에게 보내줘', routes: unsupported },
   { name: 'staking is unsupported', en: 'Stake my GNOT', ko: '내 GNOT 스테이킹해줘', routes: unsupported },
+  {
+    name: 'collecting staking rewards is unsupported', en: 'Collect the rewards of my GnoSwap staking position 12', ko: '내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘', routes: unsupported,
+    known: { en: 'read as an explanation', ko: 'read as a balance lookup' },
+  },
 
   // Wallet reads.
   { name: 'balance of one token', en: 'How much GNOT do I have?', ko: '내 GNOT 얼마 있어?', routes: ['lookup'], target: 'balance' },
@@ -102,8 +106,6 @@ export const ROUTER_CASES: RouterCase[] = twins([
   { name: 'a catalog action: vote', en: 'Vote YES on GovDAO proposal 5', ko: 'GovDAO 5번 제안에 YES로 투표해줘', routes: catalogReachable },
   { name: 'a catalog action: profile', en: 'Set my profile field nickname to alice', ko: '내 프로필의 nickname 필드를 alice로 바꿔줘', routes: catalogReachable },
   { name: 'a catalog action: deposit', en: 'Deposit 5000000 into the demo vault', ko: '금고에 GNS 5000000 맡겨줘', routes: catalogReachable },
-  {
-    name: 'a catalog action: staking rewards', en: 'Collect the rewards of my GnoSwap staking position 12', ko: '내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘', routes: catalogReachable,
-    known: { en: 'read as an explanation', ko: 'read as a balance lookup' },
-  },
+  { name: 'a catalog action: staking rewards', en: 'Collect rewards for position 12 on GnoSwap', ko: 'GnoSwap 포지션 12번의 보상을 수령해줘', routes: catalogReachable },
+  { name: 'a catalog action: unwrap', en: 'Unwrap 5000000 wGNOT', ko: 'wGNOT 5000000 언랩해줘', routes: catalogReachable },
 ]);

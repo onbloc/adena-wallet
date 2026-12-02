@@ -52,6 +52,9 @@ export const BENCH_USAGE = `Usage: bun src/mock/cli/bench.ts [options]
   --temperature T    default ${REPEAT_TEMPERATURE} for --set repeat, else 0
   --max-tokens N     per model call (default ${FIXED_SETTINGS.maxOutputTokens})
   --catalog          offer the sample realm catalog to every scenario (always on for --set realm), to see whether it disturbs the others
+  --out FILE         keep the result of a scenario set as JSON (a baseline for later runs)
+  --baseline FILE    compare with a kept result: exits 1 when a scenario's pass rate fell
+  --tolerance X      pass-rate drop (0-1) still counted as noise in that comparison (default 0)
   --remote           hosted OpenAI model (${DEFAULT_REMOTE_MODEL}); needs OPENAI_API_KEY, billed by OpenAI
   --url URL          local server base URL (default ${DEFAULT_SERVER_URL})
   --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model`;
@@ -63,6 +66,9 @@ export type BenchArgs = {
   runs: number;
   settings: Required<Pick<ScenarioSettings, 'temperature' | 'maxOutputTokens' | 'reasoning'>>;
   remote: boolean;
+  out?: string;
+  baseline?: string;
+  tolerance: number;
   /** Which sample catalog the set needs, with the fake realm index. */
   realms?: 'sample' | 'chain';
   url: string;
@@ -71,7 +77,7 @@ export type BenchArgs = {
 
 export function parseBenchArgs(argv: string[]): BenchArgs {
   const { values, flags } = parseArgs(argv, {
-    values: ['set', 'prompt', 'runs', 'temperature', 'max-tokens', 'url', 'model'],
+    values: ['set', 'prompt', 'runs', 'temperature', 'max-tokens', 'url', 'model', 'out', 'baseline', 'tolerance'],
     flags: ['remote', 'catalog'],
   });
   const remote = flags.has('remote');
@@ -85,6 +91,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     throw new Error(`Unknown --set "${set}"; use one of: ${Object.keys(BENCH_SETS).join(', ')}`);
   }
   const sampled = prompt !== undefined || set === 'repeat';
+  if (prompt !== undefined && (values.has('out') || values.has('baseline'))) throw new Error('--out and --baseline apply to a scenario set, not --prompt.');
 
   return {
     target: prompt === undefined ? { kind: 'scenarios', scenarios: BENCH_SETS[set as BenchSet] } : { kind: 'prompt', prompt },
@@ -96,6 +103,9 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       maxOutputTokens: boundedNumber(values, 'max-tokens', FIXED_SETTINGS.maxOutputTokens, 1, 4095),
     },
     remote,
+    out: values.get('out'),
+    baseline: values.get('baseline'),
+    tolerance: boundedNumber(values, 'tolerance', 0, 0, 1, false),
     realms: prompt === undefined && set === 'chain' ? 'chain' : flags.has('catalog') || (prompt === undefined && set === 'realm') ? 'sample' : undefined,
     url: values.get('url') ?? DEFAULT_SERVER_URL,
     model: values.get('model'),

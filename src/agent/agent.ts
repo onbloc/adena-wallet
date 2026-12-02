@@ -10,11 +10,11 @@ import { buildWalletPrompt } from './prompts';
 import { realmEvidence } from './realmEvidence';
 import type { RealmEvidence } from './realmEvidence';
 import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
-import { argumentMentioned, canonicalArgument, choiceMentioned, mentionedChoices, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths, resolveChoice } from './realmCall';
+import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentioned, mentionedChoices, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths, resolveChoice } from './realmCall';
 import { MAX_CHAIN_STEPS, type RealmAction, type RealmCatalog } from './realmCatalog';
 import {
-  askWhichRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
-  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions,
+  askWhichRealmAction, checkRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
+  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions, trimRealmIndex,
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
 import { ToolName } from './wallet/constants';
@@ -995,23 +995,19 @@ export class AIAgent {
     const read = 'get_realm_info';
     const input = { path: action.path };
     yield { type: 'tool-call', id, name: read, input, invalid: false };
-    const output = await run.dispatch({ name: read, input });
-    yield { type: 'tool-result', id, name: read, output };
+    // Only this code reads the index, whole: a big realm lists hundreds of functions.
+    const output = await run.dispatch({ name: read, input }, { forCode: true });
+    yield { type: 'tool-result', id, name: read, output: trimRealmIndex(output, name => name === action.func) };
     if (run.signal.aborted || run.auditFailed) {
       yield { ...completion, aborted: run.signal.aborted,
         warnings: run.auditFailed ? [...completion.warnings, 'Audit logging failed; transaction preparation was stopped.'] : completion.warnings };
       return 'stopped';
     }
-    const info = realmInfoSchema.safeParse(output);
-    if (!info.success || info.data.value.untrustedData.path !== action.path) return undefined;
-    // Exactly one indexed function of that name, crossing, and with the declared parameters.
-    const indexed = (info.data.value.untrustedData.functions ?? []).filter(fn => fn.name === action.func);
-    const parsed = indexed.length === 1 ? parseCrossingFunction(indexed[0].name, indexed[0].signature) : undefined;
-    if (!parsed || (action.params && (action.params.length !== parsed.params.length
-      || action.params.some((param, position) => param.name !== parsed.params[position].name || param.type !== parsed.params[position].type)))) return undefined;
+    const checked = checkRealmAction(action, output);
+    if (!checked.ok) return undefined;
     const declared = action.params ?? [];
     return { id: action.id, title: action.title, description: action.description, path: action.path, func: action.func,
-      signature: indexed[0].signature, params: parsed.params,
+      signature: checked.signature, params: checked.params,
       hints: Object.fromEntries(declared.flatMap(param => {
         const hint = [param.hint, param.choices && `one of ${param.choices.map(choice => choice.value).join(', ')}`].filter(Boolean).join('; ');
         return hint ? [[param.name, hint]] : [];
@@ -1137,8 +1133,9 @@ export class AIAgent {
       }
       const readId = `${run.operationId}:realm-index`;
       yield { type: 'tool-call', id: readId, name: read, input: { path }, invalid: false };
-      const output = await run.dispatch({ name: read, input: { path } });
-      yield { type: 'tool-result', id: readId, name: read, output };
+      // Only this code reads the index, whole; the model later sees the text and the function's parameters, not the index.
+      const output = await run.dispatch({ name: read, input: { path } }, { forCode: true });
+      yield { type: 'tool-result', id: readId, name: read, output: trimRealmIndex(output, name => fixed ? name === fixed.target.func : functionMentioned(text, name)) };
       if (run.signal.aborted || run.auditFailed) {
         yield { ...completion, aborted: run.signal.aborted,
           warnings: run.auditFailed ? ['Audit logging failed; transaction preparation was stopped.'] : [] };

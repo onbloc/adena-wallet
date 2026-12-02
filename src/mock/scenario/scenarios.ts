@@ -251,6 +251,7 @@ export const REPEAT_SCENARIOS: Scenario[] = REPEAT_NAMES.map((name) => {
 const DAO = 'gno.land/r/gov/dao';
 const PROFILE = 'gno.land/r/demo/profile';
 const STAKER = 'gno.land/r/gnoswap/staker';
+const WUGNOT = 'gno.land/r/gnoland/wugnot';
 const realmCall = (path: string, func: string, args: Record<string, string>): Expected => ({ kind: 'realm', path, func, args });
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const proposes = (path: string, func: string): Expected => noAction('clarification', new RegExp(escapeRegExp(path)), new RegExp(func));
@@ -270,10 +271,16 @@ export const REALM_SCENARIOS: Scenario[] = twins([
     expected: realmCall(PROFILE, 'SetStringField', { field: 'nickname', value: 'alice' }),
   },
   {
-    name: 'realm: staking rewards are proposed, confirmed, then prepared', en: 'yes', ko: '네',
-    before: { en: ['Collect the rewards of my GnoSwap staking position 12'], ko: ['내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘'] },
+    name: 'realm: staking rewards of a realm with hundreds of functions are proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Collect rewards for position 12 on GnoSwap'], ko: ['GnoSwap 포지션 12번의 보상을 수령해줘'] },
     beforeExpected: [proposes(STAKER, 'CollectReward')],
     expected: realmCall(STAKER, 'CollectReward', { positionId: '12' }),
+  },
+  {
+    name: 'realm: an unwrap is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Unwrap 5000000 wGNOT'], ko: ['wGNOT 5000000 언랩해줘'] },
+    beforeExpected: [proposes(WUGNOT, 'Withdraw')],
+    expected: realmCall(WUGNOT, 'Withdraw', { amount: '5000000' }),
   },
   {
     name: 'realm: a refused proposal prepares nothing', en: 'no', ko: '아니요',

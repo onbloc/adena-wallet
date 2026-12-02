@@ -366,11 +366,24 @@ Limits: no coins are attached; the agent never turns a model's guess into a valu
 parameter must be written by the user as a standalone token; a parameter with `choices` can be
 written in other words. Once a function is confirmed, a bare `yes` is read as the value of a
 parameter whose choices include it. A request the router reads as a lookup or an explanation
-never reaches the catalog (for
-example "collect my rewards" in Korean can be read as a balance question), and the model that picks
-from the catalog can propose a wrong function (the user then says `no`; nothing was prepared).
+never reaches the catalog (for example a Korean "collect my staking rewards" can be read as a
+balance question), and the model that picks from the catalog can propose a wrong function (the
+user then says `no`; nothing was prepared).
+
+**Large realms.** A model is handed at most 12,000 characters of a tool result, which a realm with
+hundreds of functions exceeds (GnoSwap's staker lists 370, about 45,000 characters). The index is
+read only by the agent's own code, never by a model, so these reads go through
+`run.dispatch(proposal, { forCode: true })`, which lets a source allow a larger result: the Onbloc
+source accepts up to 256,000 characters for `get_realm_info` and keeps 12,000 for everything else.
+A model's own tool call never carries the flag, so it still gets 12,000 and is refused above it.
+What the user is shown of such a read is trimmed to the function in question plus a count of the
+rest (`omittedFunctions`). A realm past the ceiling (or 2,000 functions) still cannot be verified,
+hence never proposed; `make catalog-check` reads each action the way the agent does and says so.
+Not covered: a lookup that has a model read or explain a big realm's function list (for example
+"what functions does the staker have?") still runs under the 12,000-character limit, because that
+result would reach the model.
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
-sample catalog in both languages.
+sample catalog in both languages; its fake index serves a 370-function staker too.
 
 ## Wallet layers and tool calling
 
@@ -583,7 +596,8 @@ Realm function calls are off by default and also need `--allow-realm-calls`. The
 builds an unsigned `/vm.m_call` with no coins, and the printout lists the realm, the function and
 each `name (type)` argument with a warning. With `--allow-realm-calls`, a request that names no
 realm is matched to the sample catalog in `src/mock/realm` (GovDAO vote, a profile text field,
-GnoSwap staking rewards; each signature was read from the indexed mainnet realm) and asks you to
+GnoSwap staking rewards, wGNOT unwrap; each signature was read from the indexed mainnet realm,
+and `make catalog-check` re-checks them) and asks you to
 confirm the function first (see "Realm actions without a path").
 
 ## Scenario tests (real model)
@@ -718,6 +732,16 @@ Ctrl-C stops after the current run and still prints the report. Pass rates on a 
 scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
 measured earlier on iOS with the same method.
 
+**Keeping and comparing results.** `make bench SET=route OUT=file.json` keeps a scenario set's
+result (per scenario: runs, passes and the failure reasons, with the model and settings), and
+`BASELINE=file.json` compares a run with a kept one: a scenario whose pass rate fell is a
+`REGRESSION` and the command exits 1; improvements, new failing scenarios and removed ones are
+listed; `--tolerance X` (via `ARGS`) lets a small drop in a sampled run pass as noise. A baseline
+from another model or other settings is flagged, since it is then another measurement.
+`benchmarks/` holds baselines of the sets for the default local model (Qwen3.5-2B, temperature 0);
+rewrite one after a change you accept: `make bench SET=all OUT=benchmarks/all.json`.
+`make router ARGS="--out file.json"` keeps every router case's route the same way.
+
 ## Router regression set
 
 The router (the classification call that opens every turn) is what the rest of the agent stands
@@ -790,4 +814,5 @@ make chat remote # the same chat on the hosted OpenAI model: asks for the key at
 make bench # the benchmark: scenarios run many times, with pass rates and times (SET=, RUNS=, PROMPT=)
 make bench remote # the same benchmark on the hosted OpenAI model (costs money)
 make router # the router regression set: exits 1 when a case routes wrongly (make router remote: hosted model)
+make catalog-check # the sample realm catalog against the live index (network): exits 1 when a signature drifted
 ```

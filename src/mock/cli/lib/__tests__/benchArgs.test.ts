@@ -24,6 +24,13 @@ describe('parseBenchArgs', () => {
     expect(parseBenchArgs(['--set', 'route', '--catalog']).realms).toBe('sample');
   });
 
+  it('takes a file to keep the result in and one to compare with, with a bounded tolerance', () => {
+    expect(parseBenchArgs(['--out', 'a.json', '--baseline', 'b.json', '--tolerance', '0.1'])).toMatchObject({ out: 'a.json', baseline: 'b.json', tolerance: 0.1 });
+    expect(parseBenchArgs([]).tolerance).toBe(0);
+    expect(() => parseBenchArgs(['--tolerance', '2'])).toThrow('--tolerance');
+    expect(() => parseBenchArgs(['--prompt', 'hi', '--out', 'a.json'])).toThrow('scenario set');
+  });
+
   it('runs one prompt many times at temperature 0', () => {
     expect(parseBenchArgs(['--prompt', 'Send half to carol'])).toMatchObject({
       target: { kind: 'prompt', prompt: 'Send half to carol' },

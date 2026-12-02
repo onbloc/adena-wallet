@@ -25,6 +25,12 @@ export const MOCK_REALM_ACTIONS: readonly RealmAction[] = [
     params: [{ name: 'positionId', type: 'uint64', hint: 'the position number' }],
     keywords: ['reward', 'staking', 'stake', 'position', 'gnoswap', '보상', '스테이킹', '포지션'],
   },
+  {
+    id: 'wugnot_withdraw', title: 'Unwrap wGNOT into GNOT', description: 'Turns wrapped GNOT (wGNOT) back into GNOT.',
+    path: 'gno.land/r/gnoland/wugnot', func: 'Withdraw',
+    params: [{ name: 'amount', type: 'int64', hint: 'the amount in ugnot (6 decimals)' }],
+    keywords: ['unwrap', 'wgnot', 'wrapped', 'withdraw', '언랩', '래핑'],
+  },
 ];
 
 export const MOCK_REALM_CATALOG = createRealmCatalog(MOCK_REALM_ACTIONS);
@@ -46,8 +52,14 @@ export const MOCK_REALM_INDEX: Readonly<Record<string, readonly { name: string; 
   'gno.land/r/demo/gnsvault': [
     { name: 'Deposit', signature: 'func Deposit(cur realm, amount int64)' },
   ],
+  // The live staker lists 370 functions (about 45,000 characters): the fake serves a crowd of that size too.
   'gno.land/r/gnoswap/staker': [
+    ...Array.from({ length: 369 }, (_, i) => ({ name: `Func${i}`, signature: `func Func${i}(cur realm, value int64)` })),
     { name: 'CollectReward', signature: 'func CollectReward(cur realm, positionId uint64) (string, string, map[string]int64, map[string]int64)' },
+  ],
+  'gno.land/r/gnoland/wugnot': [
+    { name: 'Withdraw', signature: 'func Withdraw(cur realm, amount int64)' },
+    { name: 'Deposit', signature: 'func Deposit(cur realm)' },
   ],
 };
 
