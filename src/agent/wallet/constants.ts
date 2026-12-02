@@ -34,6 +34,8 @@ export const WalletErrorCode = {
   InsufficientBalance: 'insufficient_balance',
   /** A realm call argument does not fit its parameter type. */
   InvalidArgument: 'invalid_argument',
+  /** A dry run showed that the transaction would fail, so it was not handed over. */
+  SimulationFailed: 'simulation_failed',
 } as const;
 export type WalletErrorCode = (typeof WalletErrorCode)[keyof typeof WalletErrorCode];
 

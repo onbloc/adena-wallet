@@ -798,3 +798,71 @@ describe('call_realm', () => {
     expect(wallet.realmCalls).toEqual([]);
   });
 });
+
+describe('simulation before the handoff', () => {
+  const userText = `${RECIPIENT} ${FRIEND.alias} bob 3 gno.land/r/demo/poll Vote`;
+  const calls = {
+    [ToolName.Transfer]: { to: RECIPIENT, amount: '0.5', token: 'gnot' },
+    [ToolName.Approve]: { spender: RECIPIENT, amount: '5', token: 'GNS' },
+    [ToolName.CallRealm]: { path: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'uint64', value: '3' }] },
+  } as const;
+  function simulated(options: FakeWalletOptions, wrap?: (wallet: WalletSdk) => WalletSdk) {
+    const wallet = fakeWallet({ callRealm: true, ...options });
+    const handed: { prepared: PreparedTransaction; options: WalletOperationOptions & { simulation?: unknown } }[] = [];
+    const tools = createWalletTools({
+      sdk: wrap ? wrap(wallet) : wallet, account: ACCOUNT, contacts: [FRIEND], userText,
+      onTransaction: (prepared, handoff) => { handed.push({ prepared, options: handoff }); },
+    });
+    return { tools, handed, wallet };
+  }
+  const ok = { ok: true, gasUsed: '396457', storageDeposit: '174800', totalCost: '178800', note: 'mock' } as const;
+
+  it.each([ToolName.Transfer, ToolName.Approve, ToolName.CallRealm])('hands %s over with what the dry run showed', async name => {
+    const { tools, handed, wallet } = simulated({ simulate: ok });
+    const result = await run(tools[name]!, calls[name]);
+    expect(result).toMatchObject({ status: WalletStatus.Prepared, simulation: ok });
+    expect(handed).toHaveLength(1);
+    expect(handed[0].options.simulation).toEqual(ok);
+    expect(wallet.simulated.count).toBe(1);
+  });
+
+  it.each([ToolName.Transfer, ToolName.Approve, ToolName.CallRealm])('does not hand %s over when the dry run fails', async name => {
+    const { tools, handed } = simulated({ simulate: { ok: false, reason: 'out of gas' } });
+    expect(await run(tools[name]!, calls[name])).toMatchObject({
+      status: WalletStatus.Error, code: WalletErrorCode.SimulationFailed, message: expect.stringContaining('out of gas'),
+    });
+    expect(handed).toEqual([]);
+  });
+
+  it.each([
+    ['throws', new Error('rpc down')],
+    ['answers a number where digits are due', { ok: true, gasUsed: 396457 } as never],
+    ['answers digits that are not digits', { ok: true, gasUsed: '12abc' } as never],
+    ['answers nothing it can use', { verdict: 'fine' } as never],
+  ])('goes on without a verdict when the wallet %s', async (_case, simulate) => {
+    const { tools, handed } = simulated({ simulate });
+    expect(await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer])).toMatchObject({ status: WalletStatus.Prepared, simulation: { ok: 'unavailable' } });
+    expect(handed[0].options.simulation).toEqual({ ok: 'unavailable' });
+  });
+
+  it('keeps one line, bounded, of what the wallet says', async () => {
+    const { tools } = simulated({ simulate: { ok: false, reason: `line one\nline two ${'x'.repeat(400)}` } });
+    const result = await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer]);
+    expect(String(result.message)).not.toContain('\n');
+    expect(String(result.message).length).toBeLessThan(300);
+  });
+
+  it('adds nothing when the wallet cannot simulate', async () => {
+    const { tools, handed } = simulated({});
+    const result = await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer]);
+    expect(result).not.toHaveProperty('simulation');
+    expect(handed[0].options).not.toHaveProperty('simulation');
+  });
+
+  it('hands nothing over when the run is cancelled during the dry run', async () => {
+    const controller = new AbortController();
+    const { tools, handed } = simulated({ simulate: ok }, wallet => ({ ...wallet, transfer: wallet.transfer.bind(wallet), simulate: () => { controller.abort(); return new Promise<never>(() => {}); } }));
+    expect(await tools[ToolName.Transfer]!.execute(calls[ToolName.Transfer], controller.signal)).toEqual({ kind: 'denied', code: 'CANCELLED' });
+    expect(handed).toEqual([]);
+  });
+});

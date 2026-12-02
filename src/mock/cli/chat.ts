@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 
-import { AIAgent, formatBalance, type AgentSettings, type PreparedTransaction } from '../../agent';
+import { AIAgent, formatBalance, type AgentSettings, type PreparedTransaction, type TransactionSimulation } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
 import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';
 import {
@@ -153,11 +153,16 @@ async function main() {
   const you = options.onbloc?.account;
 
   /** Prepared, never signed: the user signs in their own wallet. */
-  const printTransaction = ({ summary }: PreparedTransaction) => {
+  const printTransaction = ({ summary }: PreparedTransaction, { simulation }: { simulation?: TransactionSimulation }) => {
     const { title, rows, warning } = describeTransaction(summary);
     console.log(`  [transaction prepared, not signed] ${title}`);
     if (warning !== undefined) console.log(`    warning: ${warning}`);
     for (const [label, value] of rows) console.log(`    ${label}: ${value}`);
+    if (simulation?.ok === true) {
+      const detail = [['gas used', simulation.gasUsed], ['storage deposit', simulation.storageDeposit], ['total cost', simulation.totalCost], ['', simulation.note]]
+        .flatMap(([label, value]) => (value ? [`${label} ${value}`.trim()] : []));
+      console.log(`    Dry run: would succeed${detail.length ? ` (${detail.join(', ')}; amounts in base units)` : ''}`);
+    } else if (simulation) console.log('    Dry run: unavailable');
   };
 
   // Read-only runs need no mock wallet or upfront balance fetch.

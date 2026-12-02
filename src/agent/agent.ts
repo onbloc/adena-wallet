@@ -923,7 +923,7 @@ export class AIAgent {
       yield { ...completion, aborted: run.signal.aborted };
     })();
     let clarification: string | undefined;
-    for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed })) {
+    for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: userText })) {
       if (event.type === 'tool-result' && typeof event.output === 'object' && event.output !== null
         && 'kind' in event.output && event.output.kind === 'result' && 'value' in event.output
         && typeof event.output.value === 'object' && event.output.value !== null && 'code' in event.output.value) {
@@ -1148,7 +1148,7 @@ export class AIAgent {
         yield { type: 'tool-result', id, name, output };
         yield { ...completion, aborted: run.signal.aborted };
       })();
-      yield* guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed });
+      yield* guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: text });
     } catch (error) {
       if (!run.signal.aborted) throw error;
       yield { ...completion, aborted: true };

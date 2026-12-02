@@ -3,7 +3,7 @@ import { fromBaseUnits } from './amount';
 import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentioned, MAX_REALM_CALL_ARGS, realmPaths, type RealmChoice } from '../realmCall';
 
 import { ToolName, WalletErrorCode, WalletStatus } from './constants';
-import { WalletError, type Contact, type PreparedTransaction, type TransactionHandler, type WalletSdk } from './port';
+import { WalletError, type Contact, type PreparedTransaction, type SimulationResult, type TransactionHandler, type TransactionSimulation, type WalletSdk } from './port';
 import type { WalletTool } from '../../harness/core';
 import { KOREAN_PARTICLE } from '../koreanParticle';
 
@@ -28,6 +28,14 @@ export type WalletToolsContext = {
 };
 
 export type ToolResult = { status: WalletStatus; [key: string]: unknown };
+
+const digits = z.string().regex(/^\d{1,30}$/);
+// The wallet's words reach the user: one line, bounded.
+const line = z.string().transform(text => text.replace(/\p{Cc}+/gu, ' ').trim().slice(0, 200));
+const simulationSchema = z.union([
+  z.object({ ok: z.literal(true), gasUsed: digits.optional(), storageDeposit: digits.optional(), totalCost: digits.optional(), note: line.optional() }).strip(),
+  z.object({ ok: z.literal(false), reason: line }).strip(),
+]);
 
 const PREPARED_MESSAGE = 'The transaction is ready. The user signs it in their wallet; nothing was sent.';
 
@@ -119,6 +127,7 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
   const approve = sdk.approve?.bind(sdk);
   const getAllowances = sdk.getAllowances?.bind(sdk);
   const callRealm = sdk.callRealm?.bind(sdk);
+  const simulate = sdk.simulate?.bind(sdk);
   const text = userText.toLowerCase();
   const authorized = (target: string) => {
     const alias = target.trim().toLowerCase();
@@ -132,27 +141,53 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
       contacts.every(other => other.alias.trim().toLowerCase() !== contact.alias.trim().toLowerCase() ||
         other.address.trim().toLowerCase() === resolved) && mentions(text, contact.alias));
   };
-  async function handoff<T extends PreparedTransaction>(prepare: () => Promise<T>, signal: AbortSignal, cancelled: () => boolean) {
-    if (cancelled()) return undefined;
+  /** Runs `work` unless the signal aborts first; undefined when it did. */
+  async function untilAborted<V>(work: () => Promise<V>, signal: AbortSignal): Promise<V | undefined> {
     // React Native can supply a Promise implementation without withResolvers.
     let onAbort: (() => void) | undefined;
     const aborted = new Promise<undefined>(resolve => {
       onAbort = () => resolve(undefined);
       signal.addEventListener('abort', onAbort, { once: true });
     });
-    let prepared: T | undefined;
     try {
-      prepared = await Promise.race([prepare(), aborted]);
-    } catch (error) {
-      if (cancelled()) return undefined;
-      throw error;
+      return await Promise.race([work(), aborted]);
     } finally {
       if (onAbort) signal.removeEventListener('abort', onAbort);
     }
+  }
+  /** The wallet's dry run, checked: a malformed answer or a failure to run is no simulation, not a verdict. */
+  async function simulateDraft(prepared: PreparedTransaction, signal: AbortSignal): Promise<SimulationResult | TransactionSimulation | undefined> {
+    if (!simulate) return undefined;
+    let raw: unknown;
+    try {
+      raw = await untilAborted(() => simulate(prepared, { signal }), signal);
+    } catch {
+      if (signal.aborted) return undefined;
+      return { ok: 'unavailable' };
+    }
+    if (raw === undefined) return undefined;
+    const parsed = simulationSchema.safeParse(raw);
+    return parsed.success ? parsed.data : { ok: 'unavailable' };
+  }
+  async function handoff<T extends PreparedTransaction>(prepare: () => Promise<T>, signal: AbortSignal, cancelled: () => boolean) {
+    if (cancelled()) return undefined;
+    let prepared: T | undefined;
+    try {
+      prepared = await untilAborted(prepare, signal);
+    } catch (error) {
+      if (cancelled()) return undefined;
+      throw error;
+    }
     if (!prepared || cancelled()) return undefined;
-    await onTransaction(prepared, { signal });
+    const simulation = await simulateDraft(prepared, signal);
+    if (cancelled()) return undefined;
+    // A run that shows the transaction would fail is not worth the user's signature.
+    if (simulation?.ok === false) {
+      throw new WalletError(WalletErrorCode.SimulationFailed, `A dry run shows the transaction would fail: ${simulation.reason}`);
+    }
+    await onTransaction(prepared, { signal, ...(simulation && { simulation }) });
     // Cancellation cannot retract a draft the host already accepted.
-    return prepared;
+    return { prepared, ...(simulation && { simulation }) };
   }
   return {
     [ToolName.Transfer]: walletTool({
@@ -168,13 +203,13 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
       authorize: ({ to }) => authorized(to),
       run: async ({ to, amount, token }, signal, cancelled) => {
         const requested = resolveAmountUnit(amount, token);
-        const prepared = await handoff(() => sdk.transfer({
+        const handed = await handoff(() => sdk.transfer({
           from: account,
           to: resolveTarget(contacts, to),
           ...requested,
         }, { signal }), signal, cancelled);
-        if (!prepared) return undefined;
-        const { summary } = prepared;
+        if (!handed) return undefined;
+        const { summary } = handed.prepared;
         return {
           status: WalletStatus.Prepared,
           from: summary.from,
@@ -182,6 +217,7 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
           amount: summary.amount,
           token: summary.token,
           ...(summary.packagePath === undefined ? {} : { packagePath: summary.packagePath }),
+          ...(handed.simulation && { simulation: handed.simulation }),
           message: PREPARED_MESSAGE,
         };
       },
@@ -200,13 +236,13 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
         authorize: ({ spender }) => authorized(spender),
         run: async ({ spender, amount, token }, signal, cancelled) => {
           const requested = resolveAmountUnit(amount, token);
-          const prepared = await handoff(() => approve({
+          const handed = await handoff(() => approve({
             from: account,
             spender: resolveTarget(contacts, spender),
             ...requested,
           }, { signal }), signal, cancelled);
-          if (!prepared) return undefined;
-          const { summary } = prepared;
+          if (!handed) return undefined;
+          const { summary } = handed.prepared;
           return {
             status: WalletStatus.Prepared,
             from: summary.from,
@@ -214,7 +250,8 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
             amount: summary.amount,
             token: summary.token,
             ...(summary.packagePath === undefined ? {} : { packagePath: summary.packagePath }),
-            message: PREPARED_MESSAGE,
+            ...(handed.simulation && { simulation: handed.simulation }),
+          message: PREPARED_MESSAGE,
           };
         },
       }),
@@ -255,16 +292,17 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
           if (args.some(arg => canonicalArgument(arg.type, arg.value) !== arg.value)) {
             throw new WalletError(WalletErrorCode.InvalidArgument, 'An argument does not fit its parameter type.');
           }
-          const prepared = await handoff(() => callRealm({ from: account, pkgPath: path, func, args }, { signal }), signal, cancelled);
-          if (!prepared) return undefined;
-          const { summary } = prepared;
+          const handed = await handoff(() => callRealm({ from: account, pkgPath: path, func, args }, { signal }), signal, cancelled);
+          if (!handed) return undefined;
+          const { summary } = handed.prepared;
           return {
             status: WalletStatus.Prepared,
             from: summary.from,
             pkgPath: summary.pkgPath,
             func: summary.func,
             args: summary.args,
-            message: PREPARED_MESSAGE,
+            ...(handed.simulation && { simulation: handed.simulation }),
+          message: PREPARED_MESSAGE,
           };
         },
       }),

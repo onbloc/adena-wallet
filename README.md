@@ -366,6 +366,7 @@ structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)
                        approve?({from,spender,amount,token}, options?) -> { summary, tx }
                        getAllowances?(owner, options?) -> [{ spender, token, amount }]
                        callRealm?({from,pkgPath,func,args}, options?) -> { summary, tx }
+                       simulate?(prepared, options?) -> { ok, gasUsed?, storageDeposit?, totalCost? } | { ok: false, reason }
 ```
 
 There is no account in the wallet or in the agent: each wallet method builds a transaction from
@@ -459,6 +460,23 @@ The consuming wallet implements `WalletSdk` over its existing token metadata, me
 address book, and allowance support. Methods validate addresses, amounts, decimals, supported
 tokens and applicable balances, then return an unsigned draft. Keep exact amounts as strings or
 base-unit integers; enforce the target chain's numeric limits in that adapter.
+
+A wallet that can dry-run a draft implements the optional `simulate(prepared, options?)`, which
+returns `{ ok: true, gasUsed?, storageDeposit?, totalCost?, note? }` (digit strings in base units)
+or `{ ok: false, reason }`. On Gno that is the node's `.app/simulate` query, the dry run behind
+`gnokey ... -simulate only`, which reports gas used, storage delta and fee, and total cost; the
+wallet owns the transaction encoding, so the agent never builds one. The agent calls it after
+the draft is built and before `onTransaction`:
+
+- `ok: false` stops the handoff: nothing reaches the user to sign, and the answer says the dry run
+  shows it would fail, with the reason (one line, at most 200 characters).
+- a throw or an answer that is not in this shape means no simulation: the draft is still
+  handed over, and the answer and the callback's `simulation: { ok: 'unavailable' }` say so.
+- `ok: true` goes to `onTransaction(prepared, { signal, simulation })` and into the answer, so the
+  host can show it in its review screen.
+
+A dry run is advisory: state can change before the broadcast, so the signing wallet still checks.
+The reference mock wallet does not simulate; the unit tests use a fake that does.
 
 `onTransaction` hands that draft to the host's existing approval/fee/document flow. Preserve
 software, hardware-wallet and session-account signing checks; calling a signing service directly

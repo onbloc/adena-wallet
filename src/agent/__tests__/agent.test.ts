@@ -1875,6 +1875,42 @@ describe('realm actions proposed from a catalog', () => {
   });
 });
 
+describe('dry run of a prepared transaction', () => {
+  const ask = (text: string, walletOptions: FakeWalletOptions) => {
+    const result = setup([send], { intent: prepare, walletOptions });
+    return { ...result, run: async () => collect(result.agent.run({ prompt: text }, permission)) };
+  };
+
+  it.each([
+    ['English', `Send 1 GNOT to ${RECIPIENT}`, 'Dry run: it would succeed (gas used 396457, total cost 178800; amounts in base units).'],
+    ['Korean', `${RECIPIENT} 주소로 1 GNOT 보내줘`, '사전 시뮬레이션: 성공 예상 (가스 사용량 396457, 총 비용 178800; 금액은 기본 단위).'],
+  ])('tells the user what the dry run showed (%s)', async (_language, text, line) => {
+    const { run, prepared } = ask(text, { simulate: { ok: true, gasUsed: '396457', totalCost: '178800' } });
+    const events = await run();
+    expect(textOf(events)).toContain(line);
+    expect(prepared).toHaveLength(1);
+  });
+
+  it('prepares nothing and says why when the dry run fails', async () => {
+    const { run, prepared, wallet } = ask(`Send 1 GNOT to ${RECIPIENT}`, { simulate: { ok: false, reason: 'insufficient fee' } });
+    const events = await run();
+    expect(textOf(events)).toContain('Transaction preparation failed: A dry run shows the transaction would fail: insufficient fee');
+    expect(prepared).toEqual([]);
+    expect(wallet.simulated.count).toBe(1);
+  });
+
+  it('still prepares, and says the dry run was unavailable, when the wallet cannot run it', async () => {
+    const { run, prepared } = ask(`Send 1 GNOT to ${RECIPIENT}`, { simulate: new Error('rpc down') });
+    expect(textOf(await run())).toContain('Dry run unavailable');
+    expect(prepared).toHaveLength(1);
+  });
+
+  it('says nothing about a dry run when the wallet has none', async () => {
+    const { run } = ask(`Send 1 GNOT to ${RECIPIENT}`, {});
+    expect(textOf(await run())).not.toContain('Dry run');
+  });
+});
+
 describe('conversation continuity and library contract', () => {
   it('reads a new lookup instead of re-asking after a clarification', async () => {
     const { agent, prepared } = setup([

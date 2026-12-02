@@ -27,6 +27,8 @@ export type {
   RealmCallArgument,
   RealmCallParams,
   RealmCallSummary,
+  SimulationResult,
+  TransactionSimulation,
   TransferParams,
   TransferSummary,
   WalletOperationOptions,

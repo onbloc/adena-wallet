@@ -1,7 +1,7 @@
 // A stand-in wallet for the agent's own tests. It owns no data model (no token list, no balances):
 // it records what the tools ask of it and answers like a wallet that resolved the arguments.
 import { TransactionType } from '../wallet/constants';
-import type { Allowance, Contact, RealmCallParams, WalletSdk } from '../wallet/port';
+import type { Allowance, Contact, RealmCallParams, SimulationResult, WalletSdk } from '../wallet/port';
 
 export const ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 export const RECIPIENT = 'g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29';
@@ -18,14 +18,17 @@ export type FakeWalletOptions = {
   contacts?: Contact[];
   /** Offer `callRealm`. Defaults to false. */
   callRealm?: boolean;
+  /** Offer `simulate`, answering with this (or throwing it, when it is an Error). */
+  simulate?: SimulationResult | Error;
 };
 
 /** The calls the wallet got, oldest first. */
 export type FakeWalletCall = { method: 'transfer' | 'approve'; params: Record<string, string> };
 
-export function fakeWallet({ failWith, approve = true, allowances, contacts, callRealm = false }: FakeWalletOptions = {}) {
+export function fakeWallet({ failWith, approve = true, allowances, contacts, callRealm = false, simulate }: FakeWalletOptions = {}) {
   const calls: FakeWalletCall[] = [];
   const realmCalls: RealmCallParams[] = [];
+  const simulated = { count: 0 };
   // As a wallet would: lowercase addresses, upper-case symbol.
   const resolved = (params: Record<string, string>) => ({
     chainId: 'test-chain',
@@ -33,9 +36,10 @@ export function fakeWallet({ failWith, approve = true, allowances, contacts, cal
     amount: params.amount,
     token: params.token.trim().toUpperCase(),
   });
-  const wallet: WalletSdk & { calls: FakeWalletCall[]; realmCalls: RealmCallParams[] } = {
+  const wallet: WalletSdk & { calls: FakeWalletCall[]; realmCalls: RealmCallParams[]; simulated: { count: number } } = {
     calls,
     realmCalls,
+    simulated,
     async transfer(params) {
       calls.push({ method: 'transfer', params });
       if (failWith) throw failWith;
@@ -66,6 +70,13 @@ export function fakeWallet({ failWith, approve = true, allowances, contacts, cal
       },
     }),
     ...(contacts && { getContacts: async () => contacts }),
+    ...(simulate && {
+      async simulate() {
+        simulated.count++;
+        if (simulate instanceof Error) throw simulate;
+        return simulate;
+      },
+    }),
   };
   return wallet;
 }

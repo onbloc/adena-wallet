@@ -77,8 +77,19 @@ export type WalletOperationOptions = Readonly<{
  */
 export type TransactionHandler = (
   prepared: PreparedTransaction,
-  options: WalletOperationOptions
+  options: WalletOperationOptions & Readonly<{ simulation?: TransactionSimulation }>
 ) => void | Promise<void>;
+
+/**
+ * What a dry run of a prepared transaction showed, as the wallet reports it. Gas and amounts are
+ * digit strings in base units (never numbers: they can exceed 2^53). A failed run is `ok: false`.
+ */
+export type SimulationResult =
+  | { ok: true; gasUsed?: string; storageDeposit?: string; totalCost?: string; note?: string }
+  | { ok: false; reason: string };
+
+/** The simulation as the agent hands it on: the wallet's result, or `unavailable` when it gave none. */
+export type TransactionSimulation = Extract<SimulationResult, { ok: true }> | { ok: 'unavailable' };
 
 /** One allowance an account has given. */
 export type Allowance = { spender: string; token: string; amount: string };
@@ -115,6 +126,12 @@ export interface WalletSdk {
   approve?(params: AllowanceParams, options?: WalletOperationOptions): Promise<PreparedTransaction<AllowanceSummary>>;
   /** The allowances an account has given, oldest first. */
   getAllowances?(owner: string, options?: WalletOperationOptions): Promise<Allowance[]>;
+  /**
+   * Dry-runs a transaction this wallet prepared (on Gno: the node's `.app/simulate`, as `gnokey
+   * -simulate only`). A run that says `ok: false` stops the handoff: nothing reaches the user to
+   * sign. A throw or a malformed answer only means no simulation, and the handoff goes on.
+   */
+  simulate?(prepared: PreparedTransaction, options?: WalletOperationOptions): Promise<SimulationResult>;
   /** Builds a call to a realm function. Signs and sends nothing. */
   callRealm?(params: RealmCallParams, options?: WalletOperationOptions): Promise<PreparedTransaction<RealmCallSummary>>;
 }
