@@ -93,7 +93,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         createSignArbitraryResponse('success', responseKey, { ...response }),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(responseKey);
       return true;
     }
     catch (error) {
@@ -102,7 +102,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         chrome.runtime.sendMessage(
           InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
         );
-        closeApprovalSurface();
+        closeApprovalSurface(responseKey);
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -115,7 +115,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
             responseKey,
           ),
         );
-        closeApprovalSurface();
+        closeApprovalSurface(responseKey);
         return true;
       }
       return false;
@@ -126,7 +126,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
     );
-    closeApprovalSurface();
+    closeApprovalSurface(responseKey);
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

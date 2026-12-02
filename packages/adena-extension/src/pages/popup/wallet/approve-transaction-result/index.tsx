@@ -40,7 +40,7 @@ const ApproveTransactionResult: React.FC = () => {
       return;
     }
 
-    closeApprovalSurface();
+    closeApprovalSurface(response?.key);
   }, [response, navigate, isSuccess]);
 
   const onClickViewGnoscan = useCallback(() => {

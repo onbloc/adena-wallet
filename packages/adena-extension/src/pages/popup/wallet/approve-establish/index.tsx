@@ -250,7 +250,7 @@ const ApproveEstablishContainer: React.FC = () => {
   };
 
   const onClickCancel = (): void => {
-    closeApprovalSurface();
+    closeApprovalSurface(key);
   };
 
   const onClickConnect = (): void => {

@@ -86,7 +86,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
         // the background handler for the unlocked path.
         if (isSessionAccount(currentAccount)) {
           chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-          closeApprovalSurface();
+          closeApprovalSurface(key);
           return;
         }
 
@@ -96,7 +96,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
         const chainId = (message?.data as { chainId?: string } | undefined)?.chainId;
         if (!chainId) {
           sendFailure(WalletResponseFailureType.INVALID_FORMAT);
-          closeApprovalSurface();
+          closeApprovalSurface(key);
           return;
         }
 
@@ -137,7 +137,7 @@ const ApproveGetCosmosKeyContainer: React.FC = () => {
       }
       finally {
         sentRef.current = true;
-        closeApprovalSurface();
+        closeApprovalSurface(key);
       }
     };
     void run();

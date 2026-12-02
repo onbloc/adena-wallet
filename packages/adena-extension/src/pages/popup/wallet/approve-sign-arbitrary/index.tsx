@@ -90,7 +90,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, key]);
 
@@ -113,7 +113,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         InjectionMessageInstance.failure(WalletResponseFailureType.UNSUPPORTED_TYPE, {}, key),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, key]);
 
@@ -130,7 +130,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         InjectionMessageInstance.failure(WalletResponseFailureType.ACCOUNT_MISMATCH, {}, key),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     });
 
     return () => {
@@ -170,7 +170,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, key),
     );
-    closeApprovalSurface();
+    closeApprovalSurface(key);
   }, [key]);
 
   const onClickApprove = useCallback(async () => {
@@ -182,7 +182,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           key,
         ),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(key);
       return;
     }
 
@@ -207,7 +207,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
         message,
       );
       chrome.runtime.sendMessage(createSignArbitraryResponse('success', key, { ...response }));
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
     catch (error) {
       const detail = (error as Error)?.message ?? String(error);

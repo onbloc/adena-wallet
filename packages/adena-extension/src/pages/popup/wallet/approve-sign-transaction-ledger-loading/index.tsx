@@ -9,7 +9,7 @@ import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { AdenaLedgerConnector, Document, isLedgerAccount, LedgerError } from 'adena-module';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
 interface ApproveSignTransactionLedgerLoadingState {
@@ -31,11 +31,24 @@ const ApproveSignTransactionLedgerLoadingContainer: React.FC = () => {
     }
   }, [currentAccount]);
 
+  // In the side panel a newer request can replace this screen; stop retrying
+  // the device for the request it left behind.
+  const unmountedRef = useRef(false);
+  useEffect(() => {
+    unmountedRef.current = false;
+    return (): void => {
+      unmountedRef.current = true;
+    };
+  }, []);
+
   const requestTransaction = async (): Promise<void> => {
-    if (completed) {
+    if (completed || unmountedRef.current) {
       return;
     }
     const result = await createLedgerTransaction();
+    if (unmountedRef.current) {
+      return;
+    }
     setCompleted(result);
     setTimeout(() => !result && requestTransaction(), 1000);
   };

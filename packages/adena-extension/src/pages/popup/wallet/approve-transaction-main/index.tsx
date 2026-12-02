@@ -859,8 +859,8 @@ const ApproveTransactionContainer: React.FC = () => {
       onTimeoutSendTransaction();
     }
 
-    closeApprovalSurface();
-  }, [response, onTimeoutSendTransaction]);
+    closeApprovalSurface(requestData?.key);
+  }, [response, onTimeoutSendTransaction, requestData?.key]);
 
   const resultStatus = useMemo<'SUCCESS' | 'FAILED'>(() => {
     if (response?.status === 'success') {

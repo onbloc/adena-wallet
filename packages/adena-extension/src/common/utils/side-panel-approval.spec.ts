@@ -21,9 +21,9 @@ describe('closeApprovalSurface', () => {
     setSidePanelApprovalCloser(closer);
     window.history.replaceState(null, '', '/sidepanel.html');
 
-    closeApprovalSurface();
+    closeApprovalSurface('k1');
 
-    expect(closer).toHaveBeenCalled();
+    expect(closer).toHaveBeenCalledWith('k1');
     expect(window.close).not.toHaveBeenCalled();
   });
 });

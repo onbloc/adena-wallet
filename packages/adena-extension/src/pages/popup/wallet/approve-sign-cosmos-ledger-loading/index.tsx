@@ -95,7 +95,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           signature: response.signature,
         }),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(responseKey);
       return true;
     }
     catch (error) {
@@ -110,7 +110,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseRejectType.SIGN_REJECTED,
           ),
         );
-        closeApprovalSurface();
+        closeApprovalSurface(responseKey);
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -125,7 +125,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseFailureType.ACCOUNT_MISMATCH,
           ),
         );
-        closeApprovalSurface();
+        closeApprovalSurface(responseKey);
         return true;
       }
       if (message.includes('Ledger')) {
@@ -140,7 +140,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           WalletResponseFailureType.UNEXPECTED_ERROR,
         ),
       );
-      closeApprovalSurface();
+      closeApprovalSurface(responseKey);
       return true;
     }
   };
@@ -155,7 +155,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
         WalletResponseRejectType.SIGN_REJECTED,
       ),
     );
-    closeApprovalSurface();
+    closeApprovalSurface(responseKey);
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

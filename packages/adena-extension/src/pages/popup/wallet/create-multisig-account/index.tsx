@@ -63,7 +63,7 @@ const CreateMultisigAccountContainer: React.FC = () => {
     if (currentAccount && requestData) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        closeApprovalSurface();
+        closeApprovalSurface(requestData.key);
         return;
       }
       initFavicon();

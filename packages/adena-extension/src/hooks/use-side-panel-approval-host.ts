@@ -105,7 +105,17 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
       send({ type: 'SIDE_PANEL_READY', windowId });
     };
 
-    setSidePanelApprovalCloser(() => {
+    setSidePanelApprovalCloser((requestKey) => {
+      const activeKey = activeKeyRef.current;
+      if (requestKey !== undefined && requestKey !== activeKey) {
+        // A late close from an approval that was already replaced or settled.
+        // It must not end the request now on screen. With nothing active, the
+        // panel may still be on that old screen (e.g. after a reconnect).
+        if (activeKey === null && isApprovalPathname(pathnameRef.current)) {
+          goHome();
+        }
+        return;
+      }
       releaseActiveApproval();
       goHome();
     });

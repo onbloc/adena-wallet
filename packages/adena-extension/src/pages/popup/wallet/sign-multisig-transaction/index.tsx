@@ -194,7 +194,7 @@ const SignMultisigTransactionContainer: React.FC = () => {
     if (currentAccount && requestData && gnoProvider) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        closeApprovalSurface();
+        closeApprovalSurface(requestData.key);
         return;
       }
       if (isAirgapAccount(currentAccount)) {

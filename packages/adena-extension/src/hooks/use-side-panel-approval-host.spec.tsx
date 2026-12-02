@@ -115,4 +115,50 @@ describe('useSidePanelApprovalHost', () => {
     expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
     expect(result.current.location.pathname).toBe('/wallet');
   });
+  it('closeApprovalSurface with the active key leaves the screen and tells the background', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/sign' });
+
+    act(() => closeApprovalSurface('k1'));
+
+    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+    expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('ignores a deferred completion of an approval that a newer request replaced', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    // k1 is still waiting on e.g. a Ledger when k2 replaces it.
+    let finishLedger: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => {
+      finishLedger = resolve;
+    }).then(() => closeApprovalSurface('k1'));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k2', path: '/approve/wallet/sign?key=k2' });
+
+    await act(async () => {
+      finishLedger();
+      await pending;
+    });
+
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k2' });
+    expect(result.current.location.pathname).toBe('/approve/wallet/sign');
+  });
+
+  it('ignores a late close for an approval that was already left', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction' });
+    act(() => result.current.navigate('/history'));
+
+    act(() => closeApprovalSurface('k1'));
+
+    expect(result.current.location.pathname).toBe('/history');
+    expect(posted.filter(m => (m as { type?: string }).type === 'SIDE_PANEL_APPROVAL_CLOSED')).toHaveLength(1);
+  });
 });

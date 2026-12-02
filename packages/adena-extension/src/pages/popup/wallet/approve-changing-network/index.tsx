@@ -47,7 +47,7 @@ const ApproveChangingNetworkContainer: React.FC = () => {
     }
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-      closeApprovalSurface();
+      closeApprovalSurface(requestData.key);
     }
   }, [currentAccount, requestData]);
 

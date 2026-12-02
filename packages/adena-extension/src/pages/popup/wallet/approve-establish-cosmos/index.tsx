@@ -84,7 +84,7 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, key]);
 
@@ -190,7 +190,7 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
         WalletResponseRejectType.CONNECTION_REJECTED,
       ),
     );
-    closeApprovalSurface();
+    closeApprovalSurface(key);
   };
 
   const onClickConnect = (): void => {

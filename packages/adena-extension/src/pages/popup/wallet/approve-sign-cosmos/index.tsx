@@ -88,7 +88,7 @@ const ApproveSignCosmosContainer: React.FC = () => {
     if (!currentAccount || !mode || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, mode, key]);
 
@@ -171,13 +171,13 @@ const ApproveSignCosmosContainer: React.FC = () => {
         key,
       ),
     );
-    closeApprovalSurface();
+    closeApprovalSurface(key);
   }, [key]);
 
   const onClickApprove = useCallback(async () => {
     if (!currentAccount || !mode || !rawSignDoc) {
       sendFailure(WalletResponseFailureType.UNEXPECTED_ERROR, 'Sign state not ready');
-      closeApprovalSurface();
+      closeApprovalSurface(key);
       return;
     }
 
@@ -194,7 +194,7 @@ const ApproveSignCosmosContainer: React.FC = () => {
           WalletResponseFailureType.UNSUPPORTED_TYPE,
           'LEDGER_SIGN_DIRECT_NOT_SUPPORTED',
         );
-        closeApprovalSurface();
+        closeApprovalSurface(key);
         return;
       }
       navigate(RoutePath.ApproveSignCosmosLedgerLoading, {
@@ -233,7 +233,7 @@ const ApproveSignCosmosContainer: React.FC = () => {
           }),
         );
       }
-      closeApprovalSurface();
+      closeApprovalSurface(key);
     }
     catch (error) {
       const detail = (error as Error)?.message ?? String(error);
