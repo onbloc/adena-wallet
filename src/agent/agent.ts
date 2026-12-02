@@ -14,14 +14,14 @@ import { argumentMentioned, canonicalArgument, choiceMentioned, mentionedChoices
 import type { RealmCatalog } from './realmCatalog';
 import {
   askWhichRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
-  realmActionDeclined, realmActionUnverified, renderRealmProposal, selectRealmActions,
+  realmActionDeclined, realmActionUnclear, realmActionUnverified, renderRealmProposal, selectRealmActions,
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
 import { ToolName } from './wallet/constants';
 import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from './wallet/port';
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
-import { AgentError, isAgentError } from './errors';
+import { AgentError, isAgentError, type AgentErrorCode } from './errors';
 import { bareConfirmation, localized } from './localized';
 import { createWalletTools } from './wallet/tools';
 import type { Budget, Decision, Harness, HarnessRun, WalletTool } from '../harness/core';
@@ -123,14 +123,22 @@ function sameHistory(left: ChatSession['turns'], right: ChatSession['turns']): b
 export type TurnDiagnostic = Readonly<{
   route: RequestIntent['kind'] | 'unknown';
   /** A completed lookup is verified; other routes report terminal completion, not task success. */
-  outcome: 'complete' | 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'tool_error'
+  outcome: 'complete' | 'catalog_empty' | 'selection_empty' | 'selection_invalid' | 'fit_rejected' | 'tool_error'
     | 'evidence_incomplete' | 'cancelled' | 'timeout' | 'budget_exhausted' | 'step_unavailable' | 'error' | 'interrupted';
   /** Applies only to an "other" lookup; an empty selection can coexist with structured balance calls. */
-  selection?: 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'selected';
+  selection?: 'catalog_empty' | 'selection_empty' | 'selection_invalid' | 'fit_rejected' | 'selected';
   catalogTools?: number;
   selectedTools?: number;
   /** The existing model-reported selection and fit time, when available. */
   selectionMs?: number;
+  /** The code of the `AgentError` the turn failed with. */
+  errorCode?: AgentErrorCode;
+  /** The wallet's refusal code of a preparation, such as `insufficient_balance` or `simulation_failed`. */
+  refusal?: string;
+  /** What the wallet's dry run of a prepared transaction showed. */
+  simulation?: 'ok' | 'failed' | 'unavailable';
+  /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. */
+  realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'unverified' | 'unclear' | 'prepared';
   /** Public tool-call events, including invalid and synthetic calls, not provider dispatches. */
   toolCalls: number;
   /** Invalid tool-call events (also included in toolCalls). */
@@ -147,6 +155,10 @@ type TurnDiagnosticState = {
   catalogTools?: number;
   selectedTools?: number;
   selectionMs?: number;
+  errorCode?: AgentErrorCode;
+  refusal?: string;
+  simulation?: TurnDiagnostic['simulation'];
+  realm?: TurnDiagnostic['realm'];
   toolCalls: number;
   invalidToolCalls: number;
   toolErrors: number;
@@ -485,8 +497,21 @@ export class AIAgent {
               diagnostics.toolErrors++;
               if ('code' in output && output.code === 'BUDGET_EXHAUSTED') diagnostics.budgetDenied = true;
             } else if ('kind' in output && output.kind === 'result' && 'value' in output
-              && typeof output.value === 'object' && output.value !== null
-              && 'status' in output.value && output.value.status === 'error') diagnostics.toolErrors++;
+              && typeof output.value === 'object' && output.value !== null) {
+              const value = output.value;
+              if ('status' in value && value.status === 'error') {
+                diagnostics.toolErrors++;
+                // Only a short code from a fixed vocabulary: never the wallet's message.
+                if ('code' in value && typeof value.code === 'string' && /^[a-z_]{1,40}$/.test(value.code)) {
+                  diagnostics.refusal = value.code;
+                  if (value.code === 'simulation_failed') diagnostics.simulation = 'failed';
+                }
+              } else if ('status' in value && value.status === 'prepared') {
+                const simulation = 'simulation' in value && typeof value.simulation === 'object' && value.simulation !== null && 'ok' in value.simulation ? value.simulation.ok : undefined;
+                if (simulation !== undefined) diagnostics.simulation = simulation === true ? 'ok' : 'unavailable';
+                if (event.name === ToolName.CallRealm) diagnostics.realm = 'prepared';
+              }
+            }
           } else if (event.type === GenerateEventType.Done) {
             if (event.aborted) diagnostics.aborted = true;
             diagnostics.verified = event.verifiedAnswer === true;
@@ -518,6 +543,7 @@ export class AIAgent {
         yield event;
       }
     } catch (error) {
+      if (diagnostics && error instanceof AgentError) diagnostics.errorCode = error.code;
       if (diagnostics) diagnostics.failure = isAgentError(error, 'AGENT_RUN_CANCELLED') ? 'cancelled'
         : isAgentError(error, 'AGENT_CLOUD_BUDGET_EXHAUSTED') ? 'budget_exhausted'
           : isAgentError(error, 'AGENT_RUN_CANNOT_START_STEP') ? 'step_unavailable' : 'error';
@@ -529,7 +555,7 @@ export class AIAgent {
       signal?.removeEventListener('abort', abort);
       if (this.active?.controller === controller) this.active = undefined;
       if (diagnostics && options.onDiagnostic) {
-        const { route, selection, catalogTools, selectedTools, selectionMs, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
+        const { route, selection, catalogTools, selectedTools, selectionMs, errorCode, refusal, simulation, realm, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
         const outcome: TurnDiagnostic['outcome'] = diagnostics.timedOut && !signal?.aborted ? 'timeout'
           : wasAborted || diagnostics.aborted || diagnostics.failure === 'cancelled' ? 'cancelled'
             : diagnostics.failure ?? (!completed ? 'interrupted'
@@ -544,7 +570,9 @@ export class AIAgent {
           ...(selection === undefined ? {} : { selection }),
           ...(catalogTools === undefined ? {} : { catalogTools }),
           ...(selectedTools === undefined ? {} : { selectedTools }),
-          ...(selectionMs === undefined ? {} : { selectionMs }) };
+          ...(selectionMs === undefined ? {} : { selectionMs }),
+          ...(errorCode === undefined ? {} : { errorCode }), ...(refusal === undefined ? {} : { refusal }),
+          ...(simulation === undefined ? {} : { simulation }), ...(realm === undefined ? {} : { realm }) };
         try {
           const result = options.onDiagnostic(diagnostic);
           if (result) void Promise.resolve(result).catch(() => {});
@@ -605,6 +633,7 @@ export class AIAgent {
       if (realmPending) {
         const reply = readRealmReply(choice, realmPending);
         if (reply && reply.kind !== 'confirm') {
+          if (diagnostics) diagnostics.realm = reply.kind === 'decline' ? 'declined' : 'asked_which';
           const message = reply.kind === 'decline' ? realmActionDeclined(realmPending.request) : askWhichRealmAction(realmPending.request);
           if (reply.kind === 'which') onRealmProposal?.(realmPending);
           yield { type: 'text', delta: message };
@@ -630,6 +659,7 @@ export class AIAgent {
         yield { ...this.done(controller.signal), warnings: [...classified.warnings, ...timeoutWarnings()], metrics: { ...classified.metrics, totalMs: Date.now() - started, ttftMs: null } };
         return;
       }
+      if (realmRun && diagnostics) diagnostics.realm = 'confirmed';
       const options: RunOptions = activeOptions = { account, signal: controller.signal, contextTokens, budget, onContextCompacted: compact, allowTransactionPreparation, allowRealmCalls,
         onAmbiguousPreparation, pendingPreparation: selected ? pendingPreparation : undefined, onRealmProposal, confirmedRealm: realmRun,
         pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent, diagnostics };
@@ -963,8 +993,9 @@ export class AIAgent {
       yield { ...completion, aborted: options.signal.aborted, messages: [{ role: 'assistant', content: message }] };
     };
     // Nothing fits: say so, or as a fallback leave the answer to the caller.
-    const none = function* (message: string): Generator<GenerateEvent, boolean> {
+    const none = function* (message: string, stage: NonNullable<TurnDiagnostic['realm']>): Generator<GenerateEvent, boolean> {
       if (fallback) return false;
+      if (options.diagnostics) options.diagnostics.realm = stage;
       yield* finish(message);
       return true;
     };
@@ -974,18 +1005,18 @@ export class AIAgent {
     try {
       selection = candidates.length ? await selectRealmActions(this.llm, text, candidates, options) : undefined;
     } catch (error) {
-      // A fallback look must not break an ordinary reply.
-      if (!fallback || !isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
-      return false;
+      // A selection the model could not give is no match: a fallback look leaves the reply to the caller.
+      if (!isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
+      return yield* none(realmActionUnclear(text), 'unclear');
     }
     if (selection) completion = { ...completion, metrics: selection.metrics, warnings: selection.warnings };
     if (selection?.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
-    if (!selection?.actions.length) return yield* none(noRealmActionFound(text));
+    if (!selection?.actions.length) return yield* none(noRealmActionFound(text), 'not_found');
     const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', signal: options.signal, budget: options.budget });
     try {
       const read = 'get_realm_info';
-      if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text));
+      if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text), 'unverified');
       const targets: RealmTarget[] = [];
       for (const [index, action] of selection.actions.entries()) {
         const id = `${run.operationId}:realm-index:${index}`;
@@ -1013,8 +1044,9 @@ export class AIAgent {
           })),
           choices: Object.fromEntries((action.params ?? []).flatMap(param => param.choices ? [[param.name, param.choices.map(choice => ({ ...choice }))]] : [])) });
       }
-      if (!targets.length) return yield* none(realmActionUnverified(text));
+      if (!targets.length) return yield* none(realmActionUnverified(text), 'unverified');
       options.onRealmProposal?.({ request: text, targets, confirmed: false, account: options.account, chainId: this.chainId });
+      if (options.diagnostics) options.diagnostics.realm = 'proposed';
       yield* finish(renderRealmProposal(text, targets));
       return true;
     } catch (error) {
@@ -1037,6 +1069,7 @@ export class AIAgent {
     };
     // A confirmed target stays pending while its values are missing.
     const keepConfirmed = () => {
+      if (fixed && options.diagnostics) options.diagnostics.realm = 'asked_values';
       if (fixed) options.onRealmProposal?.({ request: text, targets: [fixed.target], confirmed: true, account: options.account, chainId: this.chainId });
     };
     const tools: Record<string, WalletTool> = this.wallet && this.onTransaction ? createWalletTools({ sdk: this.wallet,
@@ -1086,7 +1119,11 @@ export class AIAgent {
       }
       const functions = info.data.value.untrustedData.functions ?? [];
       const named = fixed ? functions.filter(fn => fn.name === fixed.target.func && fn.signature === fixed.target.signature) : namedFunctions(text, functions);
-      if (fixed && named.length !== 1) { yield* say(realmActionChanged(text), realmActionChanged(text)); return; }
+      if (fixed && named.length !== 1) {
+        if (options.diagnostics) options.diagnostics.realm = 'changed';
+        yield* say(realmActionChanged(text), realmActionChanged(text));
+        return;
+      }
       if (named.length !== 1) {
         const names = named.length ? named.map(fn => fn.name)
           : functions.filter(fn => parseCrossingFunction(fn.name, fn.signature)).map(fn => fn.name).slice(0, 10);
@@ -1169,8 +1206,16 @@ export class AIAgent {
         options.diagnostics.catalogTools = catalog.length;
         if (!catalog.length) options.diagnostics.selection = 'catalog_empty';
       }
-      let selection = query ? await selectLookupTools(this.llm, query, catalog,
-        { signal: run.signal, contextTokens: options.contextTokens, diagnostics: options.diagnostics }) : undefined;
+      let selection: LookupToolSelection | undefined;
+      try {
+        selection = query ? await selectLookupTools(this.llm, query, catalog,
+          { signal: run.signal, contextTokens: options.contextTokens, diagnostics: options.diagnostics }) : undefined;
+      } catch (error) {
+        // A selection the model could not give is no selection: the lookup says it could not be completed.
+        if (!isAgentError(error, 'AGENT_LOOKUP_TOOLS_INVALID')) throw error;
+        if (options.diagnostics) options.diagnostics.selection = 'selection_invalid';
+        selection = { aborted: false, toolNames: [], metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] };
+      }
       if (selection?.aborted || run.signal.aborted) {
         if (options.diagnostics) options.diagnostics.aborted = true;
         yield { ...this.done(run.signal), warnings: selection?.warnings ?? [] };

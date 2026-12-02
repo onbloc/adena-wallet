@@ -622,7 +622,7 @@ export async function selectLookupTools(
   query: string,
   tools: readonly { name: string; description: string }[],
   options: { signal?: AbortSignal; contextTokens: number;
-    diagnostics?: { selection?: 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'selected' } },
+    diagnostics?: { selection?: 'catalog_empty' | 'selection_empty' | 'selection_invalid' | 'fit_rejected' | 'selected' } },
 ): Promise<LookupToolSelection> {
   const names = new Set(tools.map(tool => tool.name));
   const schema = z.strictObject({

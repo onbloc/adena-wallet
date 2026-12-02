@@ -232,9 +232,13 @@ or asset ID, and an exact decimal amount or explicit balance fraction. Missing d
 a clarification question without wallet discovery. No address book is supplied to the parser;
 only the wallet adapter resolves the requested alias after parsing.
 
-Malformed, truncated or unrecognized routing/proposal JSON fails with `AGENT_INTENT_INVALID`
-or `AGENT_PREPARATION_INVALID` before discovery/execution; there is no repair or native-call
-fallback. Caller-supplied answer instructions, tools and output schemas cannot expand this scope.
+Malformed, truncated or unrecognized routing JSON fails with `AGENT_INTENT_INVALID` before
+discovery or execution; there is no repair or native-call fallback. A call that only helps a turn
+along does not fail it: an unreadable preparation proposal or realm argument list asks the user to
+restate, an unreadable lookup tool selection ends the lookup as not completed (diagnostic
+`selection_invalid`), and an unreadable realm action selection says it could not tell which action
+was meant (as the chat fallback it leaves the normal reply alone). Caller-supplied answer
+instructions, tools and output schemas cannot expand this scope.
 The agent dispatches only the selected wallet action through the harness. A plain-text "done"
 does not prove preparation, and approval never exposes transfer as an alternative action.
 
@@ -720,6 +724,24 @@ the mark. Run it before and after any change to `CLASSIFIER_PROMPT` or to what r
   time and output-token count include classification.
 - Provider warnings (e.g. unsupported options) are shown under the output.
 - Memory / thermal are not measured; use Xcode Instruments.
+
+### Turn diagnostics
+
+`agent.run(settings, { onDiagnostic })` gets one `TurnDiagnostic` per accepted turn: the route, the
+outcome, tool-call counts and the time. It carries no prompt, account, arguments, tool names or
+wallet messages, only codes from fixed vocabularies:
+
+- `errorCode`: the `AgentError` code of a turn that failed (`outcome: 'error'`).
+- `refusal`: the wallet's refusal code of a preparation (`insufficient_balance`, `unknown_token`,
+  `simulation_failed`, ...).
+- `simulation`: `ok`, `failed` or `unavailable`, from the wallet's dry run.
+- `realm`: where a catalog realm action stands after the turn: `proposed`, `asked_which`,
+  `confirmed`, `asked_values`, `declined`, `changed`, `prepared`, and for a request that got no
+  proposal `not_found`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
+  prepared call and the share of proposals the user turns down. A chat the catalog did not match
+  records nothing.
+- `selection` / `outcome`: for a lookup, why no tool was chosen (`catalog_empty`, `selection_empty`,
+  `selection_invalid`, `fit_rejected`).
 
 ## Notes
 

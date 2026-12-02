@@ -97,6 +97,11 @@ export const noRealmActionFound = (text: string) =>
     "I couldn't find a matching action for that in this wallet's list. If you know the realm and function, include its gno.land/r/... path and the function name. Nothing was prepared.",
     '이 지갑의 작업 목록에서 맞는 작업을 찾지 못했습니다. realm과 함수를 알고 있다면 gno.land/r/... 경로와 함수 이름을 함께 알려 주세요. 아무것도 준비되지 않았습니다.');
 
+export const realmActionUnclear = (text: string) =>
+  localized(text,
+    "I couldn't work out which action you mean. Say it another way, or include the realm's gno.land/r/... path and the function name. Nothing was prepared.",
+    '어떤 작업을 말씀하시는지 파악하지 못했습니다. 다르게 말씀해 주시거나 realm의 gno.land/r/... 경로와 함수 이름을 알려 주세요. 아무것도 준비되지 않았습니다.');
+
 export const realmActionUnverified = (text: string) =>
   localized(text,
     'I could not verify a matching function on chain, so I proposed nothing. Nothing was prepared.',
