@@ -347,15 +347,13 @@ export async function classifyRequest(
     signal?: AbortSignal;
     contextTokens: number;
     onContextCompacted?: (droppedTurns: number) => void;
-    /** Host-supplied routing facts appended to the fixed instructions (see `catalogRoutingHint`). */
-    hint?: string;
   },
 ): Promise<RequestClassification> {
   // Caller system instructions belong to answering, not to classification.
   let messages: ModelMessage[] = settings.messages
     ? settings.messages.filter(message => message.role !== 'system')
     : [{ role: 'user', content: settings.prompt }];
-  const result = await generateStrict(llm, { messages, system: options.hint ? `${CLASSIFIER_PROMPT}\n${options.hint}` : CLASSIFIER_PROMPT }, requestIntentSchema, {
+  const result = await generateStrict(llm, { messages, system: CLASSIFIER_PROMPT }, requestIntentSchema, {
     signal: options.signal,
     contextTokens: options.contextTokens,
     onContextCompacted: droppedTurns => {

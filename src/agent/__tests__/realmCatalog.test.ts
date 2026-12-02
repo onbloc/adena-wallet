@@ -22,10 +22,9 @@ describe('createRealmCatalog', () => {
     expect(() => createRealmCatalog([action('a'), action('a')])).toThrow('distinct');
   });
 
-  it('offers a small catalog whole and keeps its titles for the router', async () => {
+  it('offers a small catalog whole', async () => {
     const catalog = createRealmCatalog([action('a'), action('b')]);
     expect((await catalog.find('anything')).map(({ id }) => id)).toEqual(['a', 'b']);
-    expect(catalog.titles).toEqual(['Title a', 'Title b']);
   });
 
   it('cuts a large catalog to the entries the request shares keywords or words with, best first', async () => {

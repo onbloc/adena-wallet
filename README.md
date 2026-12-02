@@ -311,8 +311,12 @@ takes entries `{ id, title, description, path, func, params?, keywords? }` (`par
 type and a hint per parameter), or implement `RealmCatalog.find(query)` over a search service or
 an on-chain registry. Nothing the model or the index says can add an entry.
 
-1. The router is told the catalog's titles, so a request for one of them is a call even without a
-   path. A request that names a path keeps the flow above and ignores the catalog.
+1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
+   break follow-ups). A request it sends to `chat` or `clarification` is looked up in the catalog
+   as a fallback, with the same account and permissions as a call: one extra short model call,
+   and when nothing fits, or nothing verifies, the normal reply follows unchanged. A request on
+   the realm-call route that names no path is proposed the same way. A request that names a path
+   keeps the flow above and ignores the catalog.
 2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
    description words with the request, so give every action keywords in the languages users write).
    A tool-free model call picks at most three ids; ids outside the candidates are dropped.
@@ -334,8 +338,11 @@ an on-chain registry. Nothing the model or the index says can add an entry.
 The user sees the exact function before anything is prepared and the unsigned call before signing.
 Limits: no coins are attached; a value that is also a confirmation word, such as a `YES` vote, has
 to be written with its parameter name (`option YES`); the agent never turns a model's guess into a
-value. `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against
-the sample catalog in both languages.
+value. A request the router reads as a lookup or an explanation never reaches the catalog (for
+example "collect my rewards" in Korean can be read as a balance question), and the model that picks
+from the catalog can propose a wrong function (the user then says `no`; nothing was prepared).
+`make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
+sample catalog in both languages.
 
 ## Wallet layers and tool calling
 

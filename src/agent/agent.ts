@@ -13,7 +13,7 @@ import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparati
 import { argumentMentioned, canonicalArgument, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths } from './realmCall';
 import type { RealmCatalog } from './realmCatalog';
 import {
-  askWhichRealmAction, catalogRoutingHint, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
+  askWhichRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
   realmActionDeclined, realmActionUnverified, renderRealmProposal, selectRealmActions,
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
@@ -619,12 +619,10 @@ export class AIAgent {
       }
       const selected = pendingPreparation && pendingPreparation.account === account && pendingPreparation.chainId === this.chainId
         && pendingPreparation.candidateIds.includes(choice) ? choice : undefined;
-      const routingHint = allowTransactionPreparation && allowRealmCalls && this.realmCatalog && this.wallet?.callRealm
-        ? catalogRoutingHint(this.realmCatalog.titles) : undefined;
       const classified = selected || realmRun
         ? { aborted: false as const, intent: { kind: realmRun ? 'call' as const : 'prepare' as const }, messages,
           metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] as string[] }
-        : await classifyRequest(this.llm, settings, { signal: controller.signal, contextTokens, onContextCompacted: compact, hint: routingHint });
+        : await classifyRequest(this.llm, settings, { signal: controller.signal, contextTokens, onContextCompacted: compact });
       if (classified.aborted || controller.signal.aborted) {
         if (diagnostics) diagnostics.aborted = true;
         yield { ...this.done(controller.signal), warnings: [...classified.warnings, ...timeoutWarnings()], metrics: { ...classified.metrics, totalMs: Date.now() - started, ttftMs: null } };
@@ -670,6 +668,11 @@ export class AIAgent {
       yield { type: 'text', delta: question };
       yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: question }] };
       return;
+    }
+    // The router sends an action it does not know to chat: the host's catalog may still hold it.
+    if ((intent.kind === 'chat' || intent.kind === 'clarification') && this.realmCatalog && options.account
+      && options.allowTransactionPreparation && options.allowRealmCalls && this.wallet?.callRealm && this.onTransaction) {
+      if (yield* this.proposeRealmAction(text, { ...options, account: options.account }, true)) return;
     }
     if (intent.kind === 'explanation' || intent.kind === 'clarification' || intent.kind === 'chat') {
       yield* guardAnswer(this.llm.generate({
@@ -949,24 +952,38 @@ export class AIAgent {
   /**
    * A request that names no realm: proposes the catalog action it asks for, checked against the
    * indexed signature. Nothing is prepared; the user's confirmation starts the usual call path.
+   * `fallback`: when nothing fits, say nothing and return false so the caller answers instead.
    */
-  private async *proposeRealmAction(text: string, options: AccountRunOptions): AsyncGenerator<GenerateEvent> {
+  private async *proposeRealmAction(text: string, options: AccountRunOptions, fallback = false): AsyncGenerator<GenerateEvent, boolean> {
     let completion = this.done(options.signal);
     const finish = function* (message: string): Generator<GenerateEvent> {
       yield { type: 'text', delta: message };
       yield { ...completion, aborted: options.signal.aborted, messages: [{ role: 'assistant', content: message }] };
     };
+    // Nothing fits: say so, or as a fallback leave the answer to the caller.
+    const none = function* (message: string): Generator<GenerateEvent, boolean> {
+      if (fallback) return false;
+      yield* finish(message);
+      return true;
+    };
     const candidates = await this.realmCatalog!.find(text, { signal: options.signal });
-    if (options.signal.aborted) { yield { ...completion, aborted: true }; return; }
-    const selection = candidates.length ? await selectRealmActions(this.llm, text, candidates, options) : undefined;
+    if (options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+    let selection: Awaited<ReturnType<typeof selectRealmActions>> | undefined;
+    try {
+      selection = candidates.length ? await selectRealmActions(this.llm, text, candidates, options) : undefined;
+    } catch (error) {
+      // A fallback look must not break an ordinary reply.
+      if (!fallback || !isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
+      return false;
+    }
     if (selection) completion = { ...completion, metrics: selection.metrics, warnings: selection.warnings };
-    if (selection?.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return; }
-    if (!selection?.actions.length) { yield* finish(noRealmActionFound(text)); return; }
+    if (selection?.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+    if (!selection?.actions.length) return yield* none(noRealmActionFound(text));
     const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', signal: options.signal, budget: options.budget });
     try {
       const read = 'get_realm_info';
-      if (!run.tools.some(definition => definition.name === read)) { yield* finish(realmActionUnverified(text)); return; }
+      if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text));
       const targets: RealmTarget[] = [];
       for (const [index, action] of selection.actions.entries()) {
         const id = `${run.operationId}:realm-index:${index}`;
@@ -977,7 +994,7 @@ export class AIAgent {
         if (run.signal.aborted || run.auditFailed) {
           yield { ...completion, aborted: run.signal.aborted,
             warnings: run.auditFailed ? [...completion.warnings, 'Audit logging failed; transaction preparation was stopped.'] : completion.warnings };
-          return;
+          return true;
         }
         const info = realmInfoSchema.safeParse(output);
         if (!info.success || info.data.value.untrustedData.path !== action.path) continue;
@@ -990,12 +1007,14 @@ export class AIAgent {
           signature: indexed[0].signature, params: parsed.params,
           hints: Object.fromEntries((action.params ?? []).flatMap(param => param.hint ? [[param.name, param.hint]] : [])) });
       }
-      if (!targets.length) { yield* finish(realmActionUnverified(text)); return; }
+      if (!targets.length) return yield* none(realmActionUnverified(text));
       options.onRealmProposal?.({ request: text, targets, confirmed: false, account: options.account, chainId: this.chainId });
       yield* finish(renderRealmProposal(text, targets));
+      return true;
     } catch (error) {
       if (!run.signal.aborted) throw error;
       yield { ...completion, aborted: true };
+      return true;
     } finally { run.close(); }
   }
 

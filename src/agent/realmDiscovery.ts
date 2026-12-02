@@ -65,13 +65,6 @@ export async function selectRealmActions(
   return { ...result, actions: chosen };
 }
 
-/** Tells the router that requests for catalog actions are calls even when they name no realm. */
-export function catalogRoutingHint(titles: readonly string[] | undefined): string {
-  const shown = (titles ?? []).slice(0, 12).map(title => `"${title.replace(/["\n]/g, ' ')}"`);
-  const offered = shown.length ? `This wallet also offers these realm actions: ${shown.join('; ')}. ` : 'This wallet also has a catalog of realm actions. ';
-  return `${offered}A request to do one of them, or something close, is {"route":"call"} even when it names no realm path; this overrides the rule that sends unsupported actions to chat. Asking what an action is or how it works is not a call.`;
-}
-
 export const parameterList = (params: readonly RealmParameter[], hints: Readonly<Record<string, string>> = {}) =>
   params.map(param => `${param.name} (${param.type}${hints[param.name] ? `: ${hints[param.name]}` : ''})`).join(', ');
 

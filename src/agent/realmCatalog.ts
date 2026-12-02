@@ -33,8 +33,6 @@ export type RealmAction = {
  */
 export interface RealmCatalog {
   find(query: string, options?: { signal?: AbortSignal }): readonly RealmAction[] | Promise<readonly RealmAction[]>;
-  /** Short names of the offered actions, to tell the router what this host can do. */
-  readonly titles?: readonly string[];
 }
 
 /** At most this many candidates reach the model. */
@@ -84,7 +82,6 @@ export function createRealmCatalog(actions: readonly RealmAction[]): RealmCatalo
   for (const action of list) checkAction(action);
   if (new Set(list.map(action => action.id)).size !== list.length) throw new TypeError('Realm action ids must be distinct.');
   return {
-    titles: list.map(action => action.title),
     find(query) {
       if (list.length <= MAX_CATALOG_CANDIDATES) return list;
       const requestWords = new Set(words(query));
