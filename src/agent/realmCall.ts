@@ -114,3 +114,29 @@ export function argumentMentioned(text: string, type: string, value: string): bo
   }
   return pattern.test(text);
 }
+
+/** One allowed value of a parameter, and the other words the user may write for it. */
+export type RealmChoice = { value: string; aliases?: readonly string[] };
+
+const choiceWords = (choice: RealmChoice) => [choice.value, ...(choice.aliases ?? [])];
+
+/** Whether the text writes `word` as its own word (case-insensitive); a Korean particle may follow. */
+function wordMentioned(text: string, word: string): boolean {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escape(word)}(?![A-Za-z0-9_])`, 'iu').test(text);
+}
+
+/** The choices the text writes, by value or alias. */
+export const mentionedChoices = (text: string, choices: readonly RealmChoice[]) =>
+  choices.filter(choice => choiceWords(choice).some(word => wordMentioned(text, word)));
+
+/** Whether the user wrote exactly one of the choices, and it is `value`: two different ones are ambiguous. */
+export function choiceMentioned(text: string, choices: readonly RealmChoice[], value: string): boolean {
+  const written = mentionedChoices(text, choices);
+  return written.length === 1 && written[0].value === value;
+}
+
+/** The choice a model-written value stands for: the value itself or one of its aliases, in any case. */
+export function resolveChoice(raw: string, choices: readonly RealmChoice[]): string | undefined {
+  const lower = raw.trim().toLowerCase();
+  return choices.find(choice => choiceWords(choice).some(word => word.toLowerCase() === lower))?.value;
+}

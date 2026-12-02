@@ -1,4 +1,4 @@
-import { argumentMentioned, canonicalArgument, namedFunctions, parseCrossingFunction, realmPaths } from '../realmCall';
+import { argumentMentioned, canonicalArgument, choiceMentioned, namedFunctions, parseCrossingFunction, realmPaths, resolveChoice, type RealmChoice } from '../realmCall';
 import { RECIPIENT } from '../testing/fakeWallet';
 
 describe('parseCrossingFunction', () => {
@@ -78,5 +78,32 @@ describe('realm references', () => {
     expect(namedFunctions('register on gno.land/r/demo/users', functions)).toEqual([{ name: 'Register' }]);
     expect(namedFunctions('Call Register', functions)).toEqual([{ name: 'Register' }, { name: 'Call' }]);
     expect(namedFunctions('gno.land/r/demo/vote 실행해줘', functions)).toEqual([]);
+  });
+});
+
+describe('choices of a parameter', () => {
+  const vote: RealmChoice[] = [{ value: 'YES', aliases: ['agree', '찬성'] }, { value: 'NO', aliases: ['against', '반대'] }];
+
+  it.each([
+    ['Vote YES on 5', 'YES', true],
+    ['vote yes on 5', 'YES', true],
+    ['I agree with it', 'YES', true],
+    ['5번 제안에 찬성으로 투표해줘', 'YES', true],
+    ['Vote against 5', 'NO', true],
+    ['5번 제안에 반대 투표', 'NO', true],
+    ['Vote against 5', 'YES', false],
+    ['Vote on 5', 'YES', false],
+    ['Vote yes or against 5', 'YES', false],
+    ['Vote yes or against 5', 'NO', false],
+    ['Vote yesterday', 'YES', false],
+    ['Vote nope', 'NO', false],
+  ])('%s: %s is written %s', (text, value, expected) => {
+    expect(choiceMentioned(text, vote, value)).toBe(expected);
+  });
+
+  it('resolves a model-written value or alias to the value, in any case, and nothing else', () => {
+    expect(resolveChoice('yes', vote)).toBe('YES');
+    expect(resolveChoice(' 반대 ', vote)).toBe('NO');
+    expect(resolveChoice('maybe', vote)).toBeUndefined();
   });
 });

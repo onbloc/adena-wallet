@@ -1,4 +1,4 @@
-import { isSupportedParameterType, MAX_REALM_CALL_ARGS, realmPaths } from './realmCall';
+import { canonicalArgument, isSupportedParameterType, MAX_REALM_CALL_ARGS, realmPaths, type RealmChoice } from './realmCall';
 
 // A catalog is host data: the realm functions the assistant may propose when a request names no
 // realm. It is the allow-list. The model only picks entries; the indexed signature must still
@@ -7,8 +7,13 @@ import { isSupportedParameterType, MAX_REALM_CALL_ARGS, realmPaths } from './rea
 export type RealmActionParam = {
   name: string;
   type: string;
-  /** Shown to the user when a value is missing, e.g. `YES, NO or ABSTAIN`. */
+  /** Shown to the user when a value is missing, e.g. `your vote`. */
   hint?: string;
+  /**
+   * A closed set of values. The call may carry only one of them, and the user must have written
+   * exactly one of them, by value or by alias, in any language: "against" or "반대" for `NO`.
+   */
+  choices?: readonly RealmChoice[];
 };
 
 export type RealmAction = {
@@ -38,8 +43,24 @@ export interface RealmCatalog {
 /** At most this many candidates reach the model. */
 export const MAX_CATALOG_CANDIDATES = 8;
 
+const MAX_CHOICES = 12;
 const noControl = (value: string) => !/\p{Cc}/u.test(value);
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Values canonical for the type, and no word shared by two choices (a shared word could not tell them apart). */
+function checkChoices(param: RealmActionParam, fail: (reason: string) => never): void {
+  const choices = param.choices ?? [];
+  if (choices.length < 1 || choices.length > MAX_CHOICES) fail(`"${param.name}" needs 1-${MAX_CHOICES} choices`);
+  const seen = new Set<string>();
+  for (const choice of choices) {
+    if (canonicalArgument(param.type, choice.value) !== choice.value) fail(`choice "${choice.value}" does not fit ${param.type}`);
+    for (const word of [choice.value, ...(choice.aliases ?? [])]) {
+      if (!word.trim() || word.length > 40 || !noControl(word)) fail(`choice word "${word}" must be 1-40 characters on one line`);
+      if (seen.has(word.toLowerCase())) fail(`"${word}" names more than one choice of "${param.name}"`);
+      seen.add(word.toLowerCase());
+    }
+  }
+}
 
 function checkAction(action: RealmAction): void {
   const fail = (reason: string): never => { throw new TypeError(`Invalid realm action "${action.id}": ${reason}`); };
@@ -56,6 +77,7 @@ function checkAction(action: RealmAction): void {
       if (!identifier.test(param.name) || param.name === '_') fail(`parameter name "${param.name}"`);
       if (!isSupportedParameterType(param.type)) fail(`parameter type "${param.type}" is not supported`);
       if (param.hint !== undefined && (param.hint.length > 80 || !noControl(param.hint))) fail('a hint must be at most 80 characters on one line');
+      if (param.choices) checkChoices(param, fail);
     }
   }
   if ((action.keywords?.length ?? 0) > 20 || action.keywords?.some(word => !word.trim() || word.length > 40 || !noControl(word))) fail('at most 20 keywords of 1-40 characters');

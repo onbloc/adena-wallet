@@ -10,7 +10,7 @@ import { buildWalletPrompt } from './prompts';
 import { realmEvidence } from './realmEvidence';
 import type { RealmEvidence } from './realmEvidence';
 import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
-import { argumentMentioned, canonicalArgument, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths } from './realmCall';
+import { argumentMentioned, canonicalArgument, choiceMentioned, mentionedChoices, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths, resolveChoice } from './realmCall';
 import type { RealmCatalog } from './realmCatalog';
 import {
   askWhichRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
@@ -613,7 +613,9 @@ export class AIAgent {
         }
         if (reply) realmRun = { target: reply.target, text: realmPending.request };
         else if (realmPending.confirmed && (bareConfirmation.test(choice) || isClarificationReply(choice))) {
-          const text = bareConfirmation.test(choice) ? realmPending.request : `${realmPending.request}\n${choice}`;
+          // Once confirmed, a yes can only be a value: the answer to a parameter whose choices include it.
+          const answersChoice = Object.values(realmPending.targets[0].choices).some(choices => mentionedChoices(choice, choices).length > 0);
+          const text = bareConfirmation.test(choice) && !answersChoice ? realmPending.request : `${realmPending.request}\n${choice}`;
           if (text.length <= MAX_REALM_REQUEST_LENGTH) realmRun = { target: realmPending.targets[0], text };
         }
       }
@@ -1005,7 +1007,11 @@ export class AIAgent {
           || action.params.some((param, position) => param.name !== parsed.params[position].name || param.type !== parsed.params[position].type)))) continue;
         targets.push({ id: action.id, title: action.title, description: action.description, path: action.path, func: action.func,
           signature: indexed[0].signature, params: parsed.params,
-          hints: Object.fromEntries((action.params ?? []).flatMap(param => param.hint ? [[param.name, param.hint]] : [])) });
+          hints: Object.fromEntries((action.params ?? []).flatMap(param => {
+            const hint = [param.hint, param.choices && `one of ${param.choices.map(choice => choice.value).join(', ')}`].filter(Boolean).join('; ');
+            return hint ? [[param.name, hint]] : [];
+          })),
+          choices: Object.fromEntries((action.params ?? []).flatMap(param => param.choices ? [[param.name, param.choices.map(choice => ({ ...choice }))]] : [])) });
       }
       if (!targets.length) return yield* none(realmActionUnverified(text));
       options.onRealmProposal?.({ request: text, targets, confirmed: false, account: options.account, chainId: this.chainId });
@@ -1035,7 +1041,7 @@ export class AIAgent {
     };
     const tools: Record<string, WalletTool> = this.wallet && this.onTransaction ? createWalletTools({ sdk: this.wallet,
       account: options.account, contacts: [], userText: text, onTransaction: this.onTransaction,
-      confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func } }) : {};
+      confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices } }) : {};
     if (!options.allowTransactionPreparation || !options.allowRealmCalls || !Object.hasOwn(tools, ToolName.CallRealm)) {
       yield { type: 'text', delta: korean ? '이 실행에서는 Realm 함수 호출이 허용되지 않았습니다. 거래는 준비되지 않았습니다.'
         : 'Realm function calls are not enabled for this run. No transaction was prepared.' };
@@ -1108,7 +1114,7 @@ export class AIAgent {
         let planned: RealmArgumentsPlanning;
         try {
           planned = await proposeRealmArguments(this.llm, text, { path, func: target.name, params: target.params }, options,
-            fixed && { title: fixed.target.title, hints: fixed.target.hints });
+            fixed && { title: fixed.target.title, hints: fixed.target.hints, choices: fixed.target.choices });
         } catch (error) {
           if (!isAgentError(error, 'AGENT_REALM_ARGUMENTS_INVALID')) throw error;
           yield* restate();
@@ -1124,9 +1130,12 @@ export class AIAgent {
         }
         for (const param of target.params) {
           const raw = planned.value.args[param.name];
-          const value = raw === undefined ? undefined : canonicalArgument(param.type, raw);
+          const choices = fixed?.target.choices[param.name];
+          // A closed set takes only its own values, whichever of their aliases the model wrote.
+          const value = raw === undefined ? undefined : choices ? resolveChoice(raw, choices) : canonicalArgument(param.type, raw);
           // A value counts only as the user wrote it; the model may not fill or reformat one.
-          if (value === undefined || !argumentMentioned(text, param.type, value)) { yield* restate(); return; }
+          const written = value !== undefined && (choices ? choiceMentioned(text, choices, value) : argumentMentioned(text, param.type, value));
+          if (value === undefined || !written) { yield* restate(); return; }
           args.push({ ...param, value });
         }
       }

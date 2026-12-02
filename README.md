@@ -308,7 +308,7 @@ A request like "vote YES on GovDAO proposal 5" names no realm. When the host pas
 `new AIAgent({ ..., realmCatalog })` and the run allows realm calls, the agent proposes a function
 instead of asking for a path. The catalog is the host's allow-list: `createRealmCatalog(actions)`
 takes entries `{ id, title, description, path, func, params?, keywords? }` (`params` lists name,
-type and a hint per parameter), or implement `RealmCatalog.find(query)` over a search service or
+type, a hint and optional `choices` per parameter), or implement `RealmCatalog.find(query)` over a search service or
 an on-chain registry. Nothing the model or the index says can add an entry.
 
 1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
@@ -335,10 +335,19 @@ an on-chain registry. Nothing the model or the index says can add an entry.
    `call_realm` is authorized for the confirmed realm and function only. A missing value asks for
    every parameter with its hint and keeps the target; a short reply with the values continues it.
 
+A parameter may declare `choices`: `{ value, aliases? }` entries, such as `YES` with `agree` and
+`찬성`, and `NO` with `against` and `반대`. The call can then carry only one of those values, and the
+user must have written exactly one choice (its value or an alias, any case); two different ones
+are ambiguous and ask again. The model is told the aliases and answers with the value; an alias it
+writes is mapped back to the value, and `call_realm` checks the same rule again. The catalog
+refuses a value that does not fit its type and a word that names two choices.
+
 The user sees the exact function before anything is prepared and the unsigned call before signing.
-Limits: no coins are attached; a value that is also a confirmation word, such as a `YES` vote, has
-to be written with its parameter name (`option YES`); the agent never turns a model's guess into a
-value. A request the router reads as a lookup or an explanation never reaches the catalog (for
+Limits: no coins are attached; the agent never turns a model's guess into a value. A free-form
+parameter must be written by the user as a standalone token; a parameter with `choices` can be
+written in other words. Once a function is confirmed, a bare `yes` is read as the value of a
+parameter whose choices include it. A request the router reads as a lookup or an explanation
+never reaches the catalog (for
 example "collect my rewards" in Korean can be read as a balance question), and the model that picks
 from the catalog can propose a wrong function (the user then says `no`; nothing was prepared).
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the

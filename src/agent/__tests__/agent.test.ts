@@ -1775,6 +1775,55 @@ describe('realm actions proposed from a catalog', () => {
     expect(model.doGenerateCalls).toHaveLength(1);
   });
 
+  describe('a parameter with a closed set of values', () => {
+    const optionChoices = [{ value: 'YES', aliases: ['agree', '찬성'] }, { value: 'NO', aliases: ['against', '반대'] }];
+    const catalog: RealmAction[] = [{ ...actions[0], params: [actions[0].params![0], { name: 'option', type: 'string', hint: 'your vote', choices: optionChoices }] }, actions[1]];
+    const voted = (option: string) => ({ ...voteCall, args: [voteCall.args[0], { ...voteCall.args[1], value: option }] });
+    const confirm = async (request: string, steps: Step[]) => {
+      const setupResult = realmSetup([pick('vote'), ...steps], { catalog });
+      const proposal = textOf(await collect(setupResult.agent.run({ prompt: request }, allowed)));
+      return { ...setupResult, proposal };
+    };
+
+    it('tells the user the choices and the model what the user may write for each', async () => {
+      const { proposal, agent, model } = await confirm('Vote against GovDAO proposal 5', [args({ pid: '5', option: 'NO' })]);
+      expect(proposal).toContain('option (string: your vote; one of YES, NO)');
+      await collect(agent.run({ prompt: 'yes' }, allowed));
+      expect(JSON.stringify(model.doGenerateCalls[2].prompt)).toContain('YES = agree, 찬성 | NO = against, 반대');
+    });
+
+    it.each([
+      ['an alias', 'Vote against GovDAO proposal 5', 'against', 'NO'],
+      ['the value in another case', 'Vote against GovDAO proposal 5', 'no', 'NO'],
+      ['a Korean alias', 'GovDAO 5번 제안에 찬성 투표해줘', '찬성', 'YES'],
+    ])('prepares the value the user wrote in other words, from %s', async (_case, request, written, option) => {
+      const { agent, wallet } = await confirm(request, [args({ pid: '5', option: written })]);
+      await collect(agent.run({ prompt: 'yes' }, allowed));
+      expect(wallet.realmCalls).toEqual([voted(option)]);
+    });
+
+    it.each([
+      ['a value outside the set', 'Vote against GovDAO proposal 5', 'MAYBE'],
+      ['a choice the user did not write', 'Vote against GovDAO proposal 5', 'YES'],
+      ['a choice when the user wrote two', 'Vote yes or against GovDAO proposal 5', 'YES'],
+      ['a choice when the user wrote none', 'Vote on GovDAO proposal 5', 'YES'],
+    ])('asks again instead of using %s', async (_case, request, option) => {
+      const { agent, wallet } = await confirm(request, [args({ pid: '5', option })]);
+      const asked = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
+      expect(asked).toContain('option (string: your vote; one of YES, NO)');
+      expect(wallet.realmCalls).toEqual([]);
+    });
+
+    it('takes a yes as the value once the function is confirmed', async () => {
+      const { agent, wallet, model } = await confirm('Vote on GovDAO proposal 5', [args({ pid: '5', option: 'YES' }), args({ pid: '5', option: 'YES' })]);
+      await collect(agent.run({ prompt: 'yes' }, allowed));
+      expect(wallet.realmCalls).toEqual([]);
+      await collect(agent.run({ prompt: 'yes' }, allowed));
+      expect(wallet.realmCalls).toEqual([voted('YES')]);
+      expect(model.doGenerateCalls).toHaveLength(4);
+    });
+  });
+
   describe('for a request the router sent to chat', () => {
     // Routing is the fixed classifier's: the catalog is only consulted afterwards, so no other route changes.
     it.each(['chat', 'clarification'] as const)('proposes a catalog function instead of answering (%s)', async kind => {

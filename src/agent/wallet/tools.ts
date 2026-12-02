@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { fromBaseUnits } from './amount';
-import { argumentMentioned, canonicalArgument, functionMentioned, MAX_REALM_CALL_ARGS, realmPaths } from '../realmCall';
+import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentioned, MAX_REALM_CALL_ARGS, realmPaths, type RealmChoice } from '../realmCall';
 
 import { ToolName, WalletErrorCode, WalletStatus } from './constants';
 import { WalletError, type Contact, type PreparedTransaction, type TransactionHandler, type WalletSdk } from './port';
@@ -22,7 +22,7 @@ export type WalletToolsContext = {
   /** Recipient retained from a validated, scoped clarification. */
   authorizedRecipient?: string;
   /** The realm function the user confirmed on the host's proposal, so they need not have written it. */
-  confirmedRealm?: { path: string; func: string };
+  confirmedRealm?: { path: string; func: string; /** Parameters limited to a set of values, by name. */ choices?: Readonly<Record<string, readonly RealmChoice[]>> };
   /** Gets every transaction a tool prepares; the app signs it. The model never sees it. */
   onTransaction: TransactionHandler;
 };
@@ -246,7 +246,11 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
         // The user must have written (or confirmed on the host's proposal) the realm and the function, and written every value.
         authorize: ({ path, func, args }) => (confirmedRealm ? confirmedRealm.path === path && confirmedRealm.func === func
           : realmPaths(userText).includes(path) && functionMentioned(userText, func))
-          && args.every(arg => argumentMentioned(userText, arg.type, arg.value)),
+          && args.every(arg => {
+            const choices = confirmedRealm?.choices?.[arg.name];
+            return choices ? choices.some(choice => choice.value === arg.value) && choiceMentioned(userText, choices, arg.value)
+              : argumentMentioned(userText, arg.type, arg.value);
+          }),
         run: async ({ path, func, args }, signal, cancelled) => {
           if (args.some(arg => canonicalArgument(arg.type, arg.value) !== arg.value)) {
             throw new WalletError(WalletErrorCode.InvalidArgument, 'An argument does not fit its parameter type.');

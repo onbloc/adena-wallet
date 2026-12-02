@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { LLM, Metrics } from '../llm/core';
 import { AgentError } from './errors';
 import { bareConfirmation, localized } from './localized';
-import type { RealmParameter } from './realmCall';
+import type { RealmChoice, RealmParameter } from './realmCall';
 import type { RealmAction } from './realmCatalog';
 import { generateStrict } from './requestIntent';
 
@@ -22,7 +22,10 @@ export type RealmTarget = {
   /** The indexed signature at proposal time; a call is refused if it changes before it runs. */
   signature: string;
   params: RealmParameter[];
+  /** What the user is told per parameter, including its choices. */
   hints: Record<string, string>;
+  /** Parameters with a closed set of values. */
+  choices: Record<string, RealmChoice[]>;
 };
 
 /** Host-held state between turns: never restored from history or model text. */

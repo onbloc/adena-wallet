@@ -14,6 +14,10 @@ describe('createRealmCatalog', () => {
     ['an unsupported parameter type', action('a', { params: [{ name: 'xs', type: '[]string' }] })],
     ['a repeated parameter name', action('a', { params: [{ name: 'x', type: 'int' }, { name: 'x', type: 'int' }] })],
     ['a hint on two lines', action('a', { params: [{ name: 'x', type: 'int', hint: 'a\nb' }] })],
+    ['no choices', action('a', { params: [{ name: 'x', type: 'string', choices: [] }] })],
+    ['a choice that does not fit the type', action('a', { params: [{ name: 'x', type: 'int64', choices: [{ value: 'yes' }] }] })],
+    ['a word shared by two choices', action('a', { params: [{ name: 'x', type: 'string', choices: [{ value: 'YES', aliases: ['ok'] }, { value: 'NO', aliases: ['OK'] }] }] })],
+    ['an alias that repeats a value in another case', action('a', { params: [{ name: 'x', type: 'string', choices: [{ value: 'YES', aliases: ['yes'] }] }] })],
   ])('rejects %s', (_case, bad) => {
     expect(() => createRealmCatalog([bad])).toThrow('Invalid realm action');
   });

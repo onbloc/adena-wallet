@@ -7,7 +7,10 @@ export const MOCK_REALM_ACTIONS: readonly RealmAction[] = [
   {
     id: 'govdao_vote', title: 'Vote on a GovDAO proposal', description: 'Casts your vote on a GovDAO proposal by its number.',
     path: 'gno.land/r/gov/dao', func: 'MustVoteOnProposalSimple',
-    params: [{ name: 'pid', type: 'int64', hint: 'the proposal number' }, { name: 'option', type: 'string', hint: 'your vote, e.g. YES or NO' }],
+    params: [{ name: 'pid', type: 'int64', hint: 'the proposal number' }, {
+      name: 'option', type: 'string', hint: 'your vote',
+      choices: [{ value: 'YES', aliases: ['agree', '찬성', '동의', '네'] }, { value: 'NO', aliases: ['disagree', 'against', '반대'] }],
+    }],
     keywords: ['vote', 'govdao', 'proposal', 'governance', '투표', '거버넌스', '제안'],
   },
   {

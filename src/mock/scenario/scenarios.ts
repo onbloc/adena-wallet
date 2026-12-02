@@ -286,6 +286,18 @@ export const REALM_SCENARIOS: Scenario[] = twins([
     beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /option/)],
     expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
   },
+  {
+    name: 'realm: a vote is given in other words', en: 'yes', ko: '네',
+    before: { en: ['Vote against GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 반대 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'NO' }),
+  },
+  {
+    name: 'realm: a yes answers the vote option once confirmed', en: 'yes', ko: '네',
+    before: { en: ['Vote on GovDAO proposal 5', 'yes'], ko: ['GovDAO 5번 제안에 투표해줘', '네'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /option/)],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
   { name: 'realm: an action the catalog lacks prepares nothing', en: 'Delegate my voting power to carol', ko: '내 투표권을 carol에게 위임해줘', expected: none },
 ]);
 

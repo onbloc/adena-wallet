@@ -6,6 +6,7 @@ import { balanceShareEvidence, exactAmountEvidence, fractionEvidence, pairedDeci
 import { assetReferenceSchema, balanceRequestSchema, type BalanceRequest } from './balanceOperation';
 import { AgentError, isAgentError } from './errors';
 import { localized } from './localized';
+import type { RealmChoice } from './realmCall';
 
 export type LookupRequest =
   | { target: 'balance'; request: BalanceRequest }
@@ -526,10 +527,15 @@ export async function proposeRealmArguments(
   target: { path: string; func: string; params: readonly { name: string; type: string }[] },
   options: { signal?: AbortSignal; contextTokens: number },
   /** What the host's catalog says the call is and what each parameter means; trusted host text, never indexer text. */
-  catalog?: { title: string; hints: Readonly<Record<string, string>> },
+  catalog?: { title: string; hints: Readonly<Record<string, string>>; choices: Readonly<Record<string, readonly RealmChoice[]>> },
 ): Promise<RealmArgumentsPlanning> {
   // Names and types are parsed identifiers from a fixed set, not free indexer text.
-  const parameters = target.params.map(param => `${param.name} ${param.type}${catalog?.hints[param.name] ? ` (${catalog.hints[param.name]})` : ''}`).join(', ');
+  const note = (name: string) => {
+    const aliases = (catalog?.choices[name] ?? []).filter(choice => choice.aliases?.length)
+      .map(choice => `${choice.value} = ${choice.aliases!.join(', ')}`).join(' | ');
+    return [catalog?.hints[name], aliases && `the user may write: ${aliases}; answer with the value`].filter(Boolean).join('; ');
+  };
+  const parameters = target.params.map(param => `${param.name} ${param.type}${note(param.name) ? ` (${note(param.name)})` : ''}`).join(', ');
   const schema = z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('args'),
       args: z.strictObject(Object.fromEntries(target.params.map(param => [param.name, z.string().max(256)]))) }),

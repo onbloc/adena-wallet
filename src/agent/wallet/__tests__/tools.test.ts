@@ -752,6 +752,37 @@ describe('call_realm', () => {
       expect(wallet.realmCalls).toEqual([]);
     });
 
+    describe('with a closed set of values', () => {
+      const choices = { id: [{ value: '3', aliases: ['three'] }, { value: '4', aliases: ['four'] }] };
+      const withChoices = (userText: string) => {
+        const wallet = fakeWallet({ callRealm: true });
+        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', choices }, onTransaction: () => {} });
+        return { wallet, tool: tools[ToolName.CallRealm] };
+      };
+
+      it('accepts a value the user wrote in other words', async () => {
+        const { tool, wallet } = withChoices('vote for option three');
+        expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared });
+        expect(wallet.realmCalls).toHaveLength(1);
+      });
+
+      it.each([
+        ['another of the choices', 'vote for option four'],
+        ['two of the choices', 'vote for three or four'],
+        ['none of them', 'vote for option five'],
+      ])('denies %s', async (_case, userText) => {
+        const { tool, wallet } = withChoices(userText);
+        expect(await tool.execute(call, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+
+      it('denies a value outside the set even when the user wrote it', async () => {
+        const { tool, wallet } = withChoices('vote for option 9, three');
+        expect(await tool.execute({ ...call, args: [{ name: 'id', type: 'uint64', value: '9' }] }, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+    });
+
     it('does not let words naming another function stand in for the confirmed one', async () => {
       const { tool, wallet } = confirmed(`Call Ping on gno.land/r/demo/other with id 3`);
       expect(await tool.execute({ ...call, path: 'gno.land/r/demo/other', func: 'Ping' }, new AbortController().signal))
