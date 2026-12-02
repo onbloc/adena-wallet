@@ -723,7 +723,7 @@ make bench SET=route ARGS="--catalog"       # another set with the catalog offer
 make bench remote SET=repeat                # hosted model
 ```
 
-`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain` or `repeat`;
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain`, `para`, `held` or `repeat`;
 `RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
 repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
 The agent's structured calls (routing, selection, argument extraction) always run at temperature 0:
@@ -756,6 +756,28 @@ make gate remote                # hosted model against benchmarks/openai-<model>
 make gate remote UPDATE=1       # first run on the hosted model, or after a change you accept
 make gate ONLY=router,realm     # a subset
 ```
+
+**Paraphrase sets.** The other sets were written once and fixed from, which tunes the model's
+prompts to those exact sentences. `para` and `held` say the same twelve intents (balances, a
+transfer and an approval, history, a concept, small talk, a swap that is not offered, and three
+catalog actions) in other words: three phrasings per intent and language in each set. `para` is the
+set to look at and fix from. `held` is held out: its scenarios are **blind**, so a failure is shown
+as `FAIL held: <intent> #n  (blind: details withheld)` with no prompt, answer or reason, and its
+phrasings must not be read while tuning (a test keeps them out of every other set). Run it to
+learn whether a fix generalized, not to find what to fix; a held failure is followed up by writing
+new phrasings of that intent into `para`, never by moving a held one. Both run with the sample
+catalog, as in production. They are variants of one author's phrasing, not of real users', so they
+check over-fitting and say nothing certain about accuracy.
+
+The first run on the default local model shows why: `para` passed 62 of 72 and `held` 48 of 72.
+
+**Workflow for a change.** Iterate on the local model (free): `make bench SET=para` and the sets the
+change touches, then `make gate` before handing over. A change to code that decides the same way
+whatever the model (validation, authorization, state) carries over as it is. A change to a prompt
+does not: the hosted model has other weaknesses (the iOS benchmark in `BENCHMARK.md` found
+scenarios at 100% locally and 0% hosted, and the reverse). After such a change run
+`make gate remote` against the hosted model's own baseline; `UPDATE=1` on the first run, and again
+after a result you accept.
 
 ## Router regression set
 

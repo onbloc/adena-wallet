@@ -1,6 +1,7 @@
 import { DEFAULT_REMOTE_MODEL } from '../../../llm/remote';
 import type { BenchmarkTarget } from '../../scenario/benchmark';
 import type { ScenarioSettings } from '../../scenario/runner';
+import { PARAPHRASE_DEV_SCENARIOS, PARAPHRASE_HELD_SCENARIOS } from '../../scenario/paraphrases';
 import {
   ARGUMENT_SCENARIOS,
   ENGLISH_SCENARIOS,
@@ -30,6 +31,8 @@ export const BENCH_SETS = {
   follow: FOLLOW_UP_SCENARIOS,
   realm: REALM_SCENARIOS,
   chain: CHAIN_SCENARIOS,
+  para: PARAPHRASE_DEV_SCENARIOS,
+  held: PARAPHRASE_HELD_SCENARIOS,
   repeat: REPEAT_SCENARIOS,
 } as const satisfies Record<string, readonly Scenario[]>;
 
@@ -106,7 +109,8 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     out: values.get('out'),
     baseline: values.get('baseline'),
     tolerance: boundedNumber(values, 'tolerance', 0, 0, 1, false),
-    realms: prompt === undefined && set === 'chain' ? 'chain' : flags.has('catalog') || (prompt === undefined && set === 'realm') ? 'sample' : undefined,
+    realms: prompt === undefined && set === 'chain' ? 'chain'
+      : flags.has('catalog') || (prompt === undefined && (set === 'realm' || set === 'para' || set === 'held')) ? 'sample' : undefined,
     url: values.get('url') ?? DEFAULT_SERVER_URL,
     model: values.get('model'),
   };

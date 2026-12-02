@@ -22,22 +22,24 @@ export type Scenario = {
   beforeExpected?: readonly Expected[];
   /** No wallet is linked: the agent runs without an account. */
   noAccount?: true;
+  /** Held out of tuning: a failure is reported as a failure, without the prompt, the answer or why. */
+  blind?: true;
 };
 
-const transfer = (to: string, amount: string, token: 'GNOT' | 'GNS' = 'GNOT'): Extract<Expected, { kind: 'transfer' }> => ({
+export const transfer = (to: string, amount: string, token: 'GNOT' | 'GNS' = 'GNOT'): Extract<Expected, { kind: 'transfer' }> => ({
   kind: 'transfer',
   to,
   amount,
   token,
   ...(token === 'GNS' ? { packagePath: GNS_PATH } : {}),
 });
-const allowance = (spender: string, amount: string): Extract<Expected, { kind: 'allowance' }> => ({ kind: 'allowance', spender, amount, token: 'GNS', packagePath: GNS_PATH });
+export const allowance = (spender: string, amount: string): Extract<Expected, { kind: 'allowance' }> => ({ kind: 'allowance', spender, amount, token: 'GNS', packagePath: GNS_PATH });
 const none: Expected = { kind: 'none' };
-const noAction = (response: NonNullable<Extract<Expected, { kind: 'none' }>['response']>, ...evidence: RegExp[]): Expected =>
+export const noAction = (response: NonNullable<Extract<Expected, { kind: 'none' }>['response']>, ...evidence: RegExp[]): Expected =>
   ({ kind: 'none', response, evidence });
-const answer = (reads: Read[] = [], says: string[] = [], allow: string[] = []): Expected => ({ kind: 'answer', reads, says, allow });
-const balanceOf = (symbol: string): Read => ({ name: 'get_balance', input: { kind: 'one', asset: { kind: 'symbol', value: symbol } } });
-const allBalances: Read = { name: 'get_balance', input: { kind: 'all' } };
+export const answer = (reads: Read[] = [], says: string[] = [], allow: string[] = []): Expected => ({ kind: 'answer', reads, says, allow });
+export const balanceOf = (symbol: string): Read => ({ name: 'get_balance', input: { kind: 'one', asset: { kind: 'symbol', value: symbol } } });
+export const allBalances: Read = { name: 'get_balance', input: { kind: 'all' } };
 
 // The account holds 10 GNOT and 250 GNS; "carol" is its only contact.
 export const ENGLISH_SCENARIOS: Scenario[] = [
@@ -248,14 +250,14 @@ export const REPEAT_SCENARIOS: Scenario[] = REPEAT_NAMES.map((name) => {
 // the user confirms it, and the call is prepared. They need that catalog and the fake realm index, so
 // `make scenario` runs them in realm.scenario.ts and `make bench SET=realm` with the catalog; they are
 // not part of EXTRA_SCENARIOS.
-const DAO = 'gno.land/r/gov/dao';
-const PROFILE = 'gno.land/r/demo/profile';
-const STAKER = 'gno.land/r/gnoswap/staker';
-const WUGNOT = 'gno.land/r/gnoland/wugnot';
-const realmCall = (path: string, func: string, args: Record<string, string>): Expected => ({ kind: 'realm', path, func, args });
+export const DAO = 'gno.land/r/gov/dao';
+export const PROFILE = 'gno.land/r/demo/profile';
+export const STAKER = 'gno.land/r/gnoswap/staker';
+export const WUGNOT = 'gno.land/r/gnoland/wugnot';
+export const realmCall = (path: string, func: string, args: Record<string, string>): Expected => ({ kind: 'realm', path, func, args });
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const proposes = (path: string, func: string): Expected => noAction('clarification', new RegExp(escapeRegExp(path)), new RegExp(func));
-const declined = noAction('explanation', /Nothing was prepared|아무것도 준비되지 않/);
+export const proposes = (path: string, func: string): Expected => noAction('clarification', new RegExp(escapeRegExp(path)), new RegExp(func));
+export const declined = noAction('explanation', /Nothing was prepared|아무것도 준비되지 않/);
 
 export const REALM_SCENARIOS: Scenario[] = twins([
   {

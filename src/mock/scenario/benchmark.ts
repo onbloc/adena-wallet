@@ -232,11 +232,14 @@ export async function runBenchmark({
         const ok = record.error === undefined && record.verdict?.ok === true;
         if (ok) { stats[i].passed++; roundPassed++; }
         const reason = record.error ?? (record.verdict && !record.verdict.ok ? record.verdict.reason : undefined);
-        if (reason !== undefined) bump(reasons[i], clip(reason, REASON_CHARS));
+        // A blind scenario (held out of tuning) shows that it failed, never how: its reason would
+        // quote the prompt or the answer and turn the held-out set into one more set to tune on.
+        const blind = scenario?.blind === true;
+        if (reason !== undefined && !blind) bump(reasons[i], clip(reason, REASON_CHARS));
         onLog(
           ok
             ? `${tag} PASS ${name}  ${seconds(record.ms)}${timed}`
-            : `${tag} FAIL ${name}  ${seconds(record.ms)}${timed}  - ${clip(reason ?? 'unknown', REASON_CHARS)}`
+            : `${tag} FAIL ${name}  ${seconds(record.ms)}${timed}${blind ? '  (blind: details withheld)' : `  - ${clip(reason ?? 'unknown', REASON_CHARS)}`}`
         );
       } else if (record.error !== undefined) {
         onLog(`${tag} ERROR  ${seconds(record.ms)}  - ${record.error}`);

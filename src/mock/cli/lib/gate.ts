@@ -5,12 +5,12 @@ import type { RealmCatalog } from '../../../agent';
 import { BENCH_SETS, type BenchSet } from './benchArgs';
 
 /** The router set and the scenario sets `make gate` runs, in this order. */
-export const GATE_TARGETS = ['router', 'route', 'follow', 'reads', 'realm', 'chain'] as const satisfies readonly ('router' | BenchSet)[];
+export const GATE_TARGETS = ['router', 'route', 'follow', 'reads', 'realm', 'chain', 'para', 'held'] as const satisfies readonly ('router' | BenchSet)[];
 export type GateTarget = (typeof GATE_TARGETS)[number];
 
 /** The sample catalog a set needs, with the fake realm index; none for the others. */
 export function catalogOf(target: GateTarget): RealmCatalog | undefined {
-  return target === 'realm' ? MOCK_REALM_CATALOG : target === 'chain' ? MOCK_CHAIN_CATALOG : undefined;
+  return target === 'chain' ? MOCK_CHAIN_CATALOG : target === 'realm' || target === 'para' || target === 'held' ? MOCK_REALM_CATALOG : undefined;
 }
 
 export const scenariosOf = (target: Exclude<GateTarget, 'router'>) => BENCH_SETS[target];

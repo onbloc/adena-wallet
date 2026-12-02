@@ -399,3 +399,35 @@ describe('runBenchmark tool calling and hit-rate intervals', () => {
     expect(prompt.toolCalling).toBeUndefined();
   });
 });
+
+describe('a blind scenario', () => {
+  const wrong = run(transfer(RECIPIENT, '9'));
+  const secret = 'a prompt nobody should read while tuning';
+  const blindSend: Scenario = { ...send, name: 'held: send #1', prompt: secret, blind: true };
+
+  it('shows that it failed, but not the prompt, the answer or why, in the log, the report or the totals', async () => {
+    const lines: string[] = [];
+    const report = await bench({ runner: fakeRunner([wrong]).runner, target: { kind: 'scenarios', scenarios: [blindSend] }, runs: 1, onLog: line => lines.push(line) });
+    const text = lines.join('\n');
+    expect(text).toContain('FAIL held: send #1');
+    expect(text).toContain('blind: details withheld');
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(RECIPIENT);
+    expect(report.items[0].reasons).toEqual([]);
+    expect(report.passed).toBe(0);
+  });
+
+  it('still counts a pass, and an ordinary scenario still explains its failure', async () => {
+    const lines: string[] = [];
+    const report = await bench({
+      runner: fakeRunner([run(transfer(CAROL, '1')), wrong]).runner,
+      target: { kind: 'scenarios', scenarios: [blindSend, send] },
+      runs: 1,
+      onLog: line => lines.push(line),
+    });
+    expect(report.passed).toBe(1);
+    expect(lines.some(line => line.includes('PASS held: send #1'))).toBe(true);
+    expect(report.items[1].reasons[0].text).toContain('to:');
+  });
+});
+
