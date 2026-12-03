@@ -91,6 +91,14 @@ export interface ChatSwapView {
   inputTokenId?: string;
   outputTokenId?: string;
   amount?: string;
+  // The estimate for the amount, when the swap named one.
+  quote?: ChatSwapQuoteView;
+}
+
+export interface ChatSwapQuoteView {
+  status: 'loading' | 'ready' | 'unavailable';
+  rows: { label: string; value: string }[];
+  warning?: string;
 }
 
 export interface ChatMessageView {

@@ -15,6 +15,7 @@ import { Token } from '../../../domain/token';
 import { useAiTransferReview } from '../../../hooks/use-ai-transfer-review';
 import { ChatBalanceSet, useChatBalances } from '../../../hooks/use-chat-balances';
 import { ChatNftSet, useChatNfts } from '../../../hooks/use-chat-nfts';
+import { useChatSwapQuotes } from '../../../hooks/use-chat-swap-quotes';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { groupActivities, toActivitySectionViews } from '../../../presenters/activity.presenter';
@@ -419,6 +420,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
 
   const nfts = useChatNfts(network, wallet.address, nftSets);
   const balances = useChatBalances(account, network, wallet.address, balanceSets);
+  const swapQuotes = useChatSwapQuotes(network, messages);
   const prices = useTokenPricesQuery(network, draftTokens);
   const tokens = useTokenListQuery(account, network).data;
   const viewMessages = useMemo(() => messages.map((message) => {
@@ -426,7 +428,9 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
     const balanceViews = balances.views[message.id];
     const activities = activitySets[message.id];
 
-    if (!message.drafts && !nftViews && !balanceViews && !activities) {
+    const swapQuote = message.swap && swapQuotes[message.id];
+
+    if (!message.drafts && !nftViews && !balanceViews && !activities && !swapQuote) {
       return message;
     }
 
@@ -442,9 +446,10 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       assets: balanceViews?.items,
       assetsOpenable: balanceViews?.openable,
       assetsOwner: balanceViews?.owner,
+      swap: message.swap && { ...message.swap, quote: swapQuote || undefined },
       activities: activities && toActivitySectionViews(groupActivities(activities, tokens ?? [])),
     };
-  }), [messages, prices.data, nfts.views, balances.views, activitySets, tokens]);
+  }), [messages, prices.data, nfts.views, balances.views, activitySets, tokens, swapQuotes]);
 
   return (
     <Chat

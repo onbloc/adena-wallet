@@ -12,4 +12,6 @@ export const useStyles = makeStyles(colors => ({
     borderColor: colors.border.input,
   },
   header: { gap: spacing.space4 },
+  rows: { gap: spacing.space8 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
 }));
