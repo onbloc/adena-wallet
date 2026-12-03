@@ -18,7 +18,7 @@ import {
   TokenImage,
   TopBar,
 } from '../../molecules';
-import { AssetItemView } from '../../view-models';
+import { AssetItemView, Trend } from '../../view-models';
 import { useStyles } from './token-details.styles';
 
 export interface TokenMarketView {
@@ -117,6 +117,7 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
           loading={market.loading}
           updating={market.updating}
           emptyLabel={market.emptyLabel}
+          trend={market.changeColor === 'success' ? Trend.POSITIVE : market.changeColor === 'error' ? Trend.NEGATIVE : Trend.NEUTRAL}
           accessibilityLabel={`${asset.symbol} price chart`}
         />
         <RangeSelector variant='text' options={props.ranges} selected={props.range} onSelect={props.onRangeChange} />
