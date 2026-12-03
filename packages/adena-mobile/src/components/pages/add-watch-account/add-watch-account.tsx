@@ -13,7 +13,7 @@ export interface AddWatchAccountPageProps {
   onPaste: () => void;
   // Inline validation or lookup error, e.g. "This wallet is already added".
   error?: string;
-  // Input is a well-formed address or a resolved username: full-width field with a success border, no Paste.
+  // Input is a well-formed address: full-width field with a success border, no Paste. Usernames resolve on submit.
   valid?: boolean;
   submitting?: boolean;
   onSubmit: () => void;
