@@ -37,6 +37,8 @@ export interface DappRequestFlow {
   approveLabel: string;
   messages: DappMessageView[];
   feeLabel: string | undefined;
+  // Raw gas fee of the prepared draft, e.g. "1000ugnot".
+  draftFee: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
   feeWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
@@ -47,7 +49,8 @@ export interface DappRequestFlow {
   error: string | undefined;
   canApprove: boolean;
   approving: boolean;
-  approve: () => Promise<string>;
+  // Resolves to the callback URL, or null for a request without a callback.
+  approve: () => Promise<string | null>;
   resetApproval: () => void;
   // Callback URL answering the dApp with a rejection, or with the resolution/approval error.
   rejectionUrl: () => string | null;
@@ -87,7 +90,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   // The last error from the wallet's own approval step (after authorization); the dApp hears it instead of a rejection.
   const [attempt, setAttempt] = useState<{ key: string; error: unknown } | null>(null);
   const attemptError = attempt && attempt.key === digest ? attempt.error : undefined;
-  const attempted = async (run: () => Promise<string> | string): Promise<string> => {
+  const attempted = async (run: () => Promise<string | null> | string | null): Promise<string | null> => {
     try {
       return await run();
     }
@@ -120,7 +123,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       }
 
       // A failure after authorize opened the session (e.g. while restoring accounts) must still release it.
-      const authorized = async (run: () => Promise<string> | string): Promise<string> => {
+      const authorized = async (run: () => Promise<string | null> | string | null): Promise<string | null> => {
         try {
           await options.authorize?.();
           return await run();
@@ -165,6 +168,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     approveLabel: request ? TITLES[request.method].approve : '',
     messages,
     feeLabel: fee ? formatFee(fee.amount) : undefined,
+    draftFee: prepared.data?.draft.fee.gasFee,
     feeWarning: estimated
       ? `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.`
       : undefined,
@@ -181,7 +185,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       ?? (approve.error ? toErrorMessage(approve.error) : undefined),
     canApprove: Boolean(context) && !needsSwitch && (!isTransaction || Boolean(prepared.data)) && !codeReviewPending && !approve.isPending && !approvalLocked,
     approving: approve.isPending,
-    approve: (): Promise<string> => approve.mutateAsync(),
+    approve: (): Promise<string | null> => approve.mutateAsync(),
     resetApproval: (): void => approve.reset(),
     // Callback URL answering the dApp with a rejection, or with the resolution/approval error.
     rejectionUrl: (): string | null => {

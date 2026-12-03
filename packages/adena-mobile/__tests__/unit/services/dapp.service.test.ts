@@ -21,8 +21,8 @@ const payload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPayloa
   ...overrides,
 });
 
-const readResponse = (callbackUrl: string) =>
-  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
+const readResponse = (callbackUrl: string | null) =>
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
 
 const codeOf = async (run: () => unknown) => {
   const error = await catchError(run);
@@ -251,6 +251,20 @@ describe('DappService', () => {
       expect(response).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '42' } });
       expect(gno.state.broadcasts).toHaveLength(1);
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id)?.lastUsedAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it('answers nobody without a callback and keeps the broadcast for the app', async () => {
+      const { service, txRequest, gno } = await setup();
+      const request = txRequest({ callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+      const context = service.resolveContext(request);
+      const { draft } = await service.prepareTransaction(request, context);
+
+      expect(service.broadcastOf(request)).toBeUndefined();
+      expect(await service.approveTransaction(request, context, draft)).toBeNull();
+      expect(service.broadcastOf(request)).toMatchObject({ hash: 'HASH', height: '42' });
+      expect(service.answerDuplicate(request)).toBeNull();
+      expect(service.reject(request)).toBeNull();
+      expect(gno.state.broadcasts).toHaveLength(1);
     });
 
     it('only signs for sign-transaction requests', async () => {

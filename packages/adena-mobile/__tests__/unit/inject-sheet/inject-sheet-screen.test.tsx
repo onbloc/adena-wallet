@@ -188,6 +188,18 @@ describe('InjectSheetScreen', () => {
     expect(session.inFlight).toBe(false);
   });
 
+  it('closes the sheet after approving a request without a callback', async () => {
+    const approved = flow({ approve: jest.fn().mockResolvedValue(null) });
+
+    (useDappRequestFlow as jest.Mock).mockReturnValue(approved);
+    await renderScreen('adena://request?payload=x');
+    await act(async () => page().auth?.onChangePassword('pw'));
+    await act(async () => page().onApprove());
+    expect(mockNative.current?.complete).not.toHaveBeenCalled();
+    expect(mockNative.current?.dismiss).toHaveBeenCalledWith('sheet-1');
+    expect(page().auth?.password).toBe('');
+  });
+
   it('stays open when approval fails', async () => {
     const failing = flow({ approve: jest.fn().mockRejectedValue(new Error('wrong password')) });
 

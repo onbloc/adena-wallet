@@ -9,6 +9,9 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  * Request:  adena://request?payload=<base64url(JSON RequestPayload)>
  * Response: <callback>?response=<base64url(JSON DappResponse)>
  *
+ * callback may be left out of sign-and-broadcast only. dapp.url (https) is then required and stands in as
+ * the origin; the wallet answers nobody and opens the transaction in the app instead.
+ *
  * expiresAt (ms since epoch) is optional for connect. Transaction requests must set it, at most
  * APP_CONFIG.dappRequestTtlMs (24 h) after the wallet receives them; otherwise INVALID_REQUEST.
  * This keeps every transaction request expired before its processed mark is forgotten.
@@ -31,7 +34,7 @@ interface RequestPayload {
   version: number;
   id: string;
   method: DappMethod;
-  callback: string;
+  callback?: string;
   dapp: { name: string; url?: string; icon?: string };
   chainId?: string;
   expiresAt?: number;
@@ -130,7 +133,16 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
     invalid(`Unsupported method ${String(payload.method)}`);
   }
 
-  const callbackUrl = requiredString(payload.callback, 'callback', 2048);
+  const callbackUrl = optionalString(payload.callback, 'callback', 2048) || undefined;
+  const dappUrl = optionalString(payload.dapp?.url, 'dapp.url', 512);
+
+  if (!callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {
+    invalid('callback is required');
+  }
+
+  const origin = callbackUrl
+    ? getCallbackOrigin(callbackUrl)
+    : dappUrl?.toLowerCase().startsWith('https:') ? getCallbackOrigin(dappUrl) : invalid('dapp.url must be an https URL when callback is omitted');
   const expiresAt = typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined;
 
   if (expiresAt !== undefined && expiresAt < now) {
@@ -148,11 +160,11 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
 
   const base = {
     requestId: requiredString(payload.id, 'id', 128),
-    callbackUrl,
-    callbackOrigin: getCallbackOrigin(callbackUrl),
+    ...(callbackUrl ? { callbackUrl } : {}),
+    callbackOrigin: origin,
     dapp: {
       name: requiredString(payload.dapp?.name, 'dapp.name', 64),
-      url: optionalString(payload.dapp?.url, 'dapp.url', 512),
+      url: dappUrl,
       icon: optionalString(payload.dapp?.icon, 'dapp.icon', 512),
     },
     chainId: optionalString(payload.chainId, 'chainId', 64),

@@ -189,7 +189,8 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     flow.resetApproval();
     session.inFlight = true;
     setSheetBusy(session.token, true);
-    const callbackUrl = await flow.approve().catch((error: unknown) => {
+    // Wrapped so a request without a callback (null URL) still counts as approved.
+    const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), (error: unknown) => {
       // Like every wallet password prompt: a cancel, lockout, changed enrollment or stale escrowed
       // password falls back to the focused password field, with biometrics still offered.
       if (biometricMode && isBiometricFallback(error)) {
@@ -207,10 +208,10 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
     session.inFlight = false;
 
-    if (callbackUrl) {
+    if (approved) {
       setPassword('');
       setDone(true);
-      answer(callbackUrl);
+      answer(approved.callbackUrl);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

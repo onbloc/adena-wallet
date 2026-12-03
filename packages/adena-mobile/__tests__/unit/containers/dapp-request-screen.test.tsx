@@ -143,6 +143,38 @@ describe('DappRequestScreen', () => {
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
+  it('opens the transaction in the app when the request has no callback', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(navigation.replace).toHaveBeenCalledWith('ActivityDetail', {
+      activity: expect.objectContaining({ hash: 'HASH', status: 'SUCCESS', from: address, networkFee: expect.objectContaining({ denom: 'ugnot' }) }),
+    });
+    expect(openURL).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState().active).toBeNull();
+  });
+
+  it('closes a rejected request without a callback and answers nobody', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: ORIGIN } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().active).toBeNull());
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
   it('signs once and ignores reject when approve is tapped twice before re-rendering', async () => {
     const { env, address } = await setupWallet();
     let settle: (url: string) => void = () => undefined;
