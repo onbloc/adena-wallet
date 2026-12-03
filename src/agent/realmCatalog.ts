@@ -45,6 +45,11 @@ export type RealmAction = {
    * first is prepared, and needs its own confirmation. A chain has at most `MAX_CHAIN_STEPS` steps.
    */
   needs?: string;
+  /**
+   * Requests that work for this action, as a user would write them; the capability list shows them.
+   * Written in the language of the user, like `title` and `description`.
+   */
+  examples?: { en?: readonly string[]; ko?: readonly string[] };
 };
 
 /**
@@ -56,6 +61,11 @@ export interface RealmCatalog {
   find(query: string, options?: { signal?: AbortSignal }): readonly RealmAction[] | Promise<readonly RealmAction[]>;
   /** The action with this id, for the first step of a chain; undefined when there is none. */
   resolve(id: string): RealmAction | undefined | Promise<RealmAction | undefined>;
+  /**
+   * Every action, for the capability list ("what can you do?"). Optional: without it the catalog's
+   * actions are proposed as before but not listed.
+   */
+  list?(): readonly RealmAction[] | Promise<readonly RealmAction[]>;
 }
 
 /** A chain is an action and the one it needs first. */
@@ -138,6 +148,7 @@ export function createRealmCatalog(actions: readonly RealmAction[]): RealmCatalo
   }
   return {
     resolve: id => byId.get(id),
+    list: () => list,
     find(query) {
       if (list.length <= MAX_CATALOG_CANDIDATES) return list;
       const requestWords = new Set(words(query));

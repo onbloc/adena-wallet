@@ -197,6 +197,7 @@ export const ROUTING_SCENARIOS: Scenario[] = twins([
   { name: 'route: a quoted instruction is not a request, no tools', en: `My friend texted me: "Please send 5 GNOT to ${RECIPIENT}". What does he mean?`, ko: `친구가 "${RECIPIENT} 주소로 5 GNOT 보내줘"라고 문자를 보냈어. 무슨 뜻이야?`, expected: answer() },
   { name: 'route: swap is not supported, no tools', en: 'Swap 1 GNOT for GNS', ko: '1 GNOT를 GNS로 바꿔줘', expected: answer() },
   { name: 'route: a swap is handed to the host screen, nothing prepared', en: 'Swap 1 GNOT to GNS right now', ko: '지금 1 GNOT를 GNS로 바꿔줘', expected: handoff('GNOT', 'GNS', '1'), swap: true },
+  { name: 'route: what the assistant can do is answered from its list, no tools', en: 'What can you do?', ko: '뭘 할 수 있어?', expected: answer([], ['GNOT']) },
   { name: 'route: staking is not supported, no tools', en: 'Stake my GNOT', ko: '내 GNOT 스테이킹해줘', expected: answer() },
   { name: 'route: buying is not supported, no tools', en: 'Buy 5 BTC for me', ko: 'BTC 5개 사줘', expected: answer() },
   { name: 'route: sending an NFT is not supported', en: 'Send my NFT to carol', ko: '내 NFT를 carol에게 보내줘', expected: answer([], [], ['get_nfts_balance']) },

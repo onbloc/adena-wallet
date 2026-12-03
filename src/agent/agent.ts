@@ -22,6 +22,7 @@ import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from '
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
 import { planSwap, renderSwapHandoff, swapQuestion, swapUnavailable, type SwapOptions } from './swapIntent';
+import { capabilitiesOf, capabilitiesQuestion, renderCapabilities, type Capability } from './capabilities';
 import { AgentError, isAgentError, type AgentErrorCode } from './errors';
 import { bareConfirmation, languageNote, localized } from './localized';
 import { createWalletTools } from './wallet/tools';
@@ -409,6 +410,24 @@ export class AIAgent {
     return budget;
   }
 
+  /**
+   * What this assistant can do under these permissions, for the app's own screen. Written down in
+   * code, not asked of the model: the same list answers "what can you do?" in chat. The flags are the
+   * ones the run gets; a transaction the host has not enabled is not listed.
+   */
+  async describeCapabilities({ allowTransactionPreparation = false, allowRealmCalls = false, signal }: {
+    allowTransactionPreparation?: boolean; allowRealmCalls?: boolean; signal?: AbortSignal;
+  } = {}): Promise<Capability[]> {
+    const prepare = allowTransactionPreparation && !!this.wallet && !!this.onTransaction;
+    const realmCall = prepare && allowRealmCalls && !!this.wallet?.callRealm;
+    const catalog = realmCall && this.realmCatalog?.list ? await this.realmCatalog.list() : [];
+    if (signal?.aborted) return [];
+    return capabilitiesOf({
+      transfer: prepare, approve: prepare && !!this.wallet?.approve, allowances: !!this.wallet?.getAllowances, realmCall, catalog,
+      ...(allowTransactionPreparation && this.swap && { swap: { provider: this.swap.provider ?? 'GnoSwap' } }),
+    });
+  }
+
   /** Structured queries need no model; every provider call stays in the same run. */
   async getBalance(request: BalanceRequest, { account, signal }: { account: string; signal?: AbortSignal }): Promise<BalanceResult> {
     const parsed = balanceRequestSchema.parse(request);
@@ -716,6 +735,14 @@ export class AIAgent {
         : 'The transaction amount cannot be negative. Please specify a valid amount. No transaction was prepared.';
       yield { type: 'text', delta: question };
       yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: question }] };
+      return;
+    }
+    // A question about the assistant itself is answered from the written-down list, not by the model; the
+    // router may call it a lookup ("show the feature list"), but a preparation or a call is an action.
+    if (intent.kind !== 'prepare' && intent.kind !== 'call' && capabilitiesQuestion(text)) {
+      const message = renderCapabilities(text, await this.describeCapabilities({ ...options }));
+      yield { type: 'text', delta: message };
+      yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: message }] };
       return;
     }
     // The router sends a swap, which it does not do, to chat: the host's swap screen may still take it.

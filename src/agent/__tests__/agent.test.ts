@@ -2522,3 +2522,81 @@ describe('a swap read the wrong way round', () => {
     }
   });
 });
+
+describe('what the assistant can do', () => {
+  const vote: RealmAction = { id: 'vote', title: 'Vote on a GovDAO proposal', description: 'Casts your vote.', path: 'gno.land/r/gov/dao', func: 'Vote',
+    examples: { en: ['Vote YES on GovDAO proposal 5'] } };
+  const built = (options: Parameters<typeof setup>[1] = {}, steps: Step[] = []) => setup(steps, { walletOptions: { callRealm: true, allowances: [] }, realmCatalog: createRealmCatalog([vote]), ...options });
+  const idsOf = async (agent: AIAgent, options?: Parameters<AIAgent['describeCapabilities']>[0]) => (await agent.describeCapabilities(options)).map(({ id }) => id);
+  const reading = ['explain', 'balance', 'history', 'token_info', 'nfts', 'approvals'];
+
+  it('lists only what needs no permission until the run permits preparation', async () => {
+    const { agent } = built({ swap: { tokens: ['GNOT', 'GNS'] } });
+    expect(await idsOf(agent)).toEqual(reading);
+    expect(await idsOf(agent, { allowRealmCalls: true })).toEqual(reading);
+  });
+
+  it('adds transfers, approvals and the swap screen with the permission to prepare', async () => {
+    const { agent } = built({ swap: { tokens: ['GNOT', 'GNS'] } });
+    expect(await idsOf(agent, { allowTransactionPreparation: true })).toEqual([...reading, 'transfer', 'approve', 'swap']);
+  });
+
+  it('adds a realm call and the catalog actions only with both permissions', async () => {
+    const { agent } = built();
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual([...reading, 'transfer', 'approve', 'realm_call', 'realm:vote']);
+  });
+
+  it('lists no catalog action when the catalog does not list them, nor an approval the wallet cannot list', async () => {
+    const { agent } = built({ walletOptions: { callRealm: true }, realmCatalog: { find: () => [vote], resolve: () => undefined } });
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual(['explain', 'balance', 'history', 'token_info', 'nfts', 'transfer', 'approve', 'realm_call']);
+  });
+
+  it('lists no transaction for an agent that has no wallet', async () => {
+    const { agent } = setup([], { withWallet: false });
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual(['explain', 'balance', 'history', 'token_info', 'nfts']);
+  });
+
+  describe('asked in chat', () => {
+    const chat: RequestIntent = { kind: 'chat' };
+
+    it('is answered from the list in the language of the question, with no call to the model for it', async () => {
+      const { agent, model } = built({ intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+      const english = textOf(await collect(agent.run({ prompt: 'What can you do?' }, { ...permission, allowRealmCalls: true })));
+      expect(english).toContain('Here is what I can do:');
+      expect(english).toContain('- Swap tokens: Opens GnoSwap');
+      expect(english).toContain('- Vote on a GovDAO proposal: Casts your vote. (e.g. “Vote YES on GovDAO proposal 5”)');
+      // Only the classification: the reply is written by code.
+      expect(model.doGenerateCalls).toHaveLength(1);
+      const asked = built({ intent: chat });
+      const korean = textOf(await collect(asked.agent.run({ prompt: '뭘 할 수 있어?' }, permission)));
+      expect(korean).toContain('제가 할 수 있는 일은 다음과 같습니다.');
+    });
+
+    it('names no transaction the run does not permit', async () => {
+      const { agent } = built({ intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+      const text = textOf(await collect(agent.run({ prompt: 'What can you do?' })));
+      expect(text).not.toMatch(/Send tokens|Swap tokens|Approve a spender|Call a realm/u);
+      expect(text).toContain('Balances');
+    });
+
+    it('is not the answer to a request that only sounds alike', async () => {
+      const { agent, model } = built({ intent: chat }, [answer('Normal reply.')]);
+      expect(textOf(await collect(agent.run({ prompt: 'What can I do with my GNOT?' }, permission)))).toBe('Normal reply.');
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+
+    it('is answered even when the router took it for a lookup, but never when it is an action', async () => {
+      const lookup = built({ intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List the supported features.' }] } });
+      expect(textOf(await collect(lookup.agent.run({ prompt: 'List the supported features' }, permission)))).toContain('Here is what I can do:');
+      expect(lookup.mcp.calls).toEqual([]);
+      const action = built({ intent: prepare }, [proposal({ operation: 'clarification', question: 'Which asset?' })]);
+      expect(textOf(await collect(action.agent.run({ prompt: 'What can you do? Send 1 to carol' }, permission)))).toBe('Which asset?');
+    });
+
+    it('is remembered as the answer in the conversation', async () => {
+      const { agent } = built({ intent: chat });
+      await collect(agent.run({ prompt: 'What can you do?' }, permission));
+      expect(agent.turns.at(-1)?.answer).toContain('Here is what I can do:');
+    });
+  });
+});

@@ -6,6 +6,7 @@ export type { RealmActionCheck } from './realmDiscovery';
 export { createRealmCatalog } from './realmCatalog';
 export type { RealmAction, RealmActionParam, RealmCatalog } from './realmCatalog';
 export type { SwapOptions, SwapRequest } from './swapIntent';
+export type { Capability, Localized } from './capabilities';
 // The router on its own, for harnesses that pin its behavior (`make router`).
 export { classifyRequest } from './requestIntent';
 export type { RequestIntent } from './requestIntent';
