@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "model": "local:http://127.0.0.1:8089/v1 (qwen)",
+  "set": "follow",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-02T09:10:38.680Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "follow-up: the recipient completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: a relative amount after a balance question",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: thanks after a prepared transfer: nothing new",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: \"again\" requires an explicit restatement",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: \"the same person\" requires an explicit recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: asked what was prepared, answers without acting",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: a smaller amount after a refusal needs the recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: the recipient completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: a relative amount after a balance question",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: thanks after a prepared transfer: nothing new",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: \"again\" requires an explicit restatement",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: \"the same person\" requires an explicit recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: asked what was prepared, answers without acting",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: a smaller amount after a refusal needs the recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

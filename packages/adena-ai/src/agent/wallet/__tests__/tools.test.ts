@@ -701,3 +701,191 @@ describe('wallet operation cancellation', () => {
     expect(onTransaction).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('call_realm', () => {
+  const PATH = 'gno.land/r/demo/poll';
+  const call = { path: PATH, func: 'Vote', args: [{ name: 'id', type: 'uint64', value: '3' }] };
+  function callTool(userText: string) {
+    const wallet = fakeWallet({ callRealm: true });
+    const prepared: PreparedTransaction[] = [];
+    const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, onTransaction: transaction => { prepared.push(transaction); } });
+    return { wallet, prepared, tool: tools[ToolName.CallRealm] };
+  }
+
+  it("builds the call from the user's account", async () => {
+    const { tool, wallet, prepared } = callTool(`Call Vote on ${PATH} with id 3`);
+    expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared, from: ACCOUNT, pkgPath: PATH, func: 'Vote', args: call.args });
+    expect(wallet.realmCalls).toEqual([{ from: ACCOUNT, ...{ pkgPath: PATH, func: 'Vote', args: call.args } }]);
+    expect(prepared).toHaveLength(1);
+  });
+
+  it.each([
+    'Call Vote on gno.land/r/demo/other with id 3',
+    `Call Vote on ${PATH} with id 4`,
+    `Call Ping on ${PATH} with id 3`,
+  ])('denies a call the user did not write: %s', async userText => {
+    const { tool, wallet } = callTool(userText);
+    expect(await tool.execute(call, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+    expect(wallet.realmCalls).toEqual([]);
+  });
+
+  describe('on a function the user confirmed', () => {
+    const confirmed = (userText: string, target = { path: PATH, func: 'Vote' }) => {
+      const wallet = fakeWallet({ callRealm: true });
+      const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: target, onTransaction: () => {} });
+      return { wallet, tool: tools[ToolName.CallRealm] };
+    };
+
+    it('needs no realm or function in the words, only the values', async () => {
+      const { tool, wallet } = confirmed('vote on proposal 3');
+      expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared, pkgPath: PATH, func: 'Vote' });
+      expect(wallet.realmCalls).toHaveLength(1);
+    });
+
+    it.each([
+      ['another realm', { ...call, path: 'gno.land/r/demo/other' }],
+      ['another function', { ...call, func: 'Ping' }],
+      ['a value the user did not write', { ...call, args: [{ name: 'id', type: 'uint64', value: '4' }] }],
+    ])('still denies %s', async (_case, other) => {
+      const { tool, wallet } = confirmed('vote on proposal 3');
+      expect(await tool.execute(other, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+      expect(wallet.realmCalls).toEqual([]);
+    });
+
+    describe('with a closed set of values', () => {
+      const choices = { id: [{ value: '3', aliases: ['three'] }, { value: '4', aliases: ['four'] }] };
+      const withChoices = (userText: string) => {
+        const wallet = fakeWallet({ callRealm: true });
+        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', choices }, onTransaction: () => {} });
+        return { wallet, tool: tools[ToolName.CallRealm] };
+      };
+
+      it('accepts a value the user wrote in other words', async () => {
+        const { tool, wallet } = withChoices('vote for option three');
+        expect(await run(tool, call)).toMatchObject({ status: WalletStatus.Prepared });
+        expect(wallet.realmCalls).toHaveLength(1);
+      });
+
+      it.each([
+        ['another of the choices', 'vote for option four'],
+        ['two of the choices', 'vote for three or four'],
+        ['none of them', 'vote for option five'],
+      ])('denies %s', async (_case, userText) => {
+        const { tool, wallet } = withChoices(userText);
+        expect(await tool.execute(call, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+
+      it('denies a value outside the set even when the user wrote it', async () => {
+        const { tool, wallet } = withChoices('vote for option 9, three');
+        expect(await tool.execute({ ...call, args: [{ name: 'id', type: 'uint64', value: '9' }] }, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+    });
+
+    describe('with a value the catalog set', () => {
+      const presets = { spender: RECIPIENT };
+      const approveCall = { path: PATH, func: 'Vote', args: [{ name: 'spender', type: 'address', value: RECIPIENT }, { name: 'id', type: 'uint64', value: '3' }] };
+      const withPreset = (userText: string) => {
+        const wallet = fakeWallet({ callRealm: true });
+        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', presets }, onTransaction: () => {} });
+        return { wallet, tool: tools[ToolName.CallRealm] };
+      };
+
+      it('accepts exactly the preset without the user writing it', async () => {
+        const { tool, wallet } = withPreset('vote 3');
+        expect(await run(tool, approveCall)).toMatchObject({ status: WalletStatus.Prepared });
+        expect(wallet.realmCalls).toHaveLength(1);
+      });
+
+      it('denies another value for it, even one the user wrote', async () => {
+        const { tool, wallet } = withPreset(`vote 3 for ${FRIEND.address}`);
+        const other = { ...approveCall, args: [{ name: 'spender', type: 'address', value: FRIEND.address }, approveCall.args[1]] };
+        expect(await tool.execute(other, new AbortController().signal)).toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+        expect(wallet.realmCalls).toEqual([]);
+      });
+    });
+
+    it('does not let words naming another function stand in for the confirmed one', async () => {
+      const { tool, wallet } = confirmed(`Call Ping on gno.land/r/demo/other with id 3`);
+      expect(await tool.execute({ ...call, path: 'gno.land/r/demo/other', func: 'Ping' }, new AbortController().signal))
+        .toEqual({ kind: 'denied', code: 'TARGET_CHANGED' });
+      expect(wallet.realmCalls).toEqual([]);
+    });
+  });
+
+  it('refuses an argument that is not in canonical form for its type', async () => {
+    const { tool, wallet } = callTool(`Call Vote on ${PATH} with id 03`);
+    expect(await run(tool, { ...call, args: [{ name: 'id', type: 'uint64', value: '03' }] }))
+      .toMatchObject({ status: WalletStatus.Error, code: WalletErrorCode.InvalidArgument });
+    expect(wallet.realmCalls).toEqual([]);
+  });
+});
+
+describe('simulation before the handoff', () => {
+  const userText = `${RECIPIENT} ${FRIEND.alias} bob 3 gno.land/r/demo/poll Vote`;
+  const calls = {
+    [ToolName.Transfer]: { to: RECIPIENT, amount: '0.5', token: 'gnot' },
+    [ToolName.Approve]: { spender: RECIPIENT, amount: '5', token: 'GNS' },
+    [ToolName.CallRealm]: { path: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'uint64', value: '3' }] },
+  } as const;
+  function simulated(options: FakeWalletOptions, wrap?: (wallet: WalletSdk) => WalletSdk) {
+    const wallet = fakeWallet({ callRealm: true, ...options });
+    const handed: { prepared: PreparedTransaction; options: WalletOperationOptions & { simulation?: unknown } }[] = [];
+    const tools = createWalletTools({
+      sdk: wrap ? wrap(wallet) : wallet, account: ACCOUNT, contacts: [FRIEND], userText,
+      onTransaction: (prepared, handoff) => { handed.push({ prepared, options: handoff }); },
+    });
+    return { tools, handed, wallet };
+  }
+  const ok = { ok: true, gasUsed: '396457', storageDeposit: '174800', totalCost: '178800', note: 'mock' } as const;
+
+  it.each([ToolName.Transfer, ToolName.Approve, ToolName.CallRealm])('hands %s over with what the dry run showed', async name => {
+    const { tools, handed, wallet } = simulated({ simulate: ok });
+    const result = await run(tools[name]!, calls[name]);
+    expect(result).toMatchObject({ status: WalletStatus.Prepared, simulation: ok });
+    expect(handed).toHaveLength(1);
+    expect(handed[0].options.simulation).toEqual(ok);
+    expect(wallet.simulated.count).toBe(1);
+  });
+
+  it.each([ToolName.Transfer, ToolName.Approve, ToolName.CallRealm])('does not hand %s over when the dry run fails', async name => {
+    const { tools, handed } = simulated({ simulate: { ok: false, reason: 'out of gas' } });
+    expect(await run(tools[name]!, calls[name])).toMatchObject({
+      status: WalletStatus.Error, code: WalletErrorCode.SimulationFailed, message: expect.stringContaining('out of gas'),
+    });
+    expect(handed).toEqual([]);
+  });
+
+  it.each([
+    ['throws', new Error('rpc down')],
+    ['answers a number where digits are due', { ok: true, gasUsed: 396457 } as never],
+    ['answers digits that are not digits', { ok: true, gasUsed: '12abc' } as never],
+    ['answers nothing it can use', { verdict: 'fine' } as never],
+  ])('goes on without a verdict when the wallet %s', async (_case, simulate) => {
+    const { tools, handed } = simulated({ simulate });
+    expect(await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer])).toMatchObject({ status: WalletStatus.Prepared, simulation: { ok: 'unavailable' } });
+    expect(handed[0].options.simulation).toEqual({ ok: 'unavailable' });
+  });
+
+  it('keeps one line, bounded, of what the wallet says', async () => {
+    const { tools } = simulated({ simulate: { ok: false, reason: `line one\nline two ${'x'.repeat(400)}` } });
+    const result = await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer]);
+    expect(String(result.message)).not.toContain('\n');
+    expect(String(result.message).length).toBeLessThan(300);
+  });
+
+  it('adds nothing when the wallet cannot simulate', async () => {
+    const { tools, handed } = simulated({});
+    const result = await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer]);
+    expect(result).not.toHaveProperty('simulation');
+    expect(handed[0].options).not.toHaveProperty('simulation');
+  });
+
+  it('hands nothing over when the run is cancelled during the dry run', async () => {
+    const controller = new AbortController();
+    const { tools, handed } = simulated({ simulate: ok }, wallet => ({ ...wallet, transfer: wallet.transfer.bind(wallet), simulate: () => { controller.abort(); return new Promise<never>(() => {}); } }));
+    expect(await tools[ToolName.Transfer]!.execute(calls[ToolName.Transfer], controller.signal)).toEqual({ kind: 'denied', code: 'CANCELLED' });
+    expect(handed).toEqual([]);
+  });
+});

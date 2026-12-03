@@ -10,21 +10,21 @@ describe('Onbloc environment', () => {
 
   it('accepts an explicit endpoint-chain pair', () => {
     expect(resolveOnblocEnv({
-      EXPO_PUBLIC_ONBLOC_MCP_URL: 'https://test.example/mcp',
-      EXPO_PUBLIC_ONBLOC_CHAIN_ID: 'onyx-1',
+      ONBLOC_MCP_URL: 'https://test.example/mcp',
+      ONBLOC_CHAIN_ID: 'onyx-1',
     })).toMatchObject({ endpoint: 'https://test.example/mcp', chainId: 'onyx-1' });
   });
 
   it.each([undefined, '', ' '])('requires an endpoint for a custom chain (%p)', (endpoint) => {
     expect(() => resolveOnblocEnv({
-      EXPO_PUBLIC_ONBLOC_MCP_URL: endpoint, EXPO_PUBLIC_ONBLOC_CHAIN_ID: 'onyx-1',
-    })).toThrow('requires EXPO_PUBLIC_ONBLOC_MCP_URL');
+      ONBLOC_MCP_URL: endpoint, ONBLOC_CHAIN_ID: 'onyx-1',
+    })).toThrow('requires ONBLOC_MCP_URL');
   });
 
   it.each(['', ' onyx-1', 'onyx 1', 'onyx-1\n', 'a'.repeat(129)])(
     'rejects explicitly malformed chain %p', (chainId) => {
       expect(() => resolveOnblocEnv({
-        EXPO_PUBLIC_ONBLOC_MCP_URL: 'https://test.example/mcp', EXPO_PUBLIC_ONBLOC_CHAIN_ID: chainId,
+        ONBLOC_MCP_URL: 'https://test.example/mcp', ONBLOC_CHAIN_ID: chainId,
       })).toThrow('Invalid Onbloc configuration');
     }
   );
@@ -60,6 +60,36 @@ describe('chat transaction preparation', () => {
     expect(() => parseChatArgs(['--allow-transaction-preparation'])).toThrow(
       '--allow-transaction-preparation requires --onbloc.'
     );
+  });
+});
+
+describe('chat realm calls', () => {
+  it('are disabled by default, even with transaction preparation', () => {
+    expect(parseChatArgs(['--onbloc', '--allow-transaction-preparation']).allowRealmCalls).toBe(false);
+  });
+
+  it('need an explicit flag on top of transaction preparation', () => {
+    const parsed = parseChatArgs(['--onbloc', '--allow-transaction-preparation', '--allow-realm-calls']);
+    expect(parsed.allowTransactionPreparation).toBe(true);
+    expect(parsed.allowRealmCalls).toBe(true);
+    expect(() => parseChatArgs(['--onbloc', '--allow-realm-calls'])).toThrow(
+      '--allow-realm-calls requires --allow-transaction-preparation.'
+    );
+    expect(() => parseChatArgs(['--allow-realm-calls'])).toThrow(
+      '--allow-realm-calls requires --allow-transaction-preparation.'
+    );
+  });
+});
+
+describe('chat remote model', () => {
+  it('is opt-in and keeps the wallet flags', () => {
+    expect(parseChatArgs([]).remote).toBe(false);
+    expect(parseChatArgs(['--remote', '--onbloc', '--allow-transaction-preparation'])).toMatchObject({ remote: true, allowTransactionPreparation: true });
+  });
+
+  it('rejects --url, a local-server option, but takes --model as the OpenAI model', () => {
+    expect(() => parseChatArgs(['--remote', '--url', 'http://127.0.0.1:1/v1'])).toThrow('--url applies to the local server, not --remote.');
+    expect(parseChatArgs(['--remote', '--model', 'gpt-5.6']).values.get('model')).toBe('gpt-5.6');
   });
 });
 

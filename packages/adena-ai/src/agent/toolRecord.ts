@@ -26,6 +26,8 @@ const outcomeSchema = z.discriminatedUnion('kind', [
       spender: z.string().optional(),
       amount: z.string().optional(),
       token: z.string().optional(),
+      pkgPath: z.string().optional(),
+      func: z.string().optional(),
     }),
   }),
 ]);
@@ -37,9 +39,10 @@ function outcome({ output }: CallRecord): string {
   const parsed = outcomeSchema.safeParse(output);
   if (!parsed.success) return output === undefined ? 'failed' : 'no result';
   if (parsed.data.kind === 'denied') return `denied (${parsed.data.code})`;
-  const { status, code, to, spender, amount, token } = parsed.data.value;
+  const { status, code, to, spender, amount, token, pkgPath, func } = parsed.data.value;
   if (status === 'prepared') {
     const audit = parsed.data.auditFailed ? ' (audit logging failed)' : '';
+    if (func !== undefined) return `prepared, unsigned and completed: call ${pkgPath}.${func}${audit}`;
     return `prepared, unsigned and completed: ${amount} ${token} to ${to ?? spender}${audit}`;
   }
   if (status === 'error') return `refused (${code})`;

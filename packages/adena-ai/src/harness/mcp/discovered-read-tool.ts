@@ -38,7 +38,7 @@ function containsAccount(value: unknown, account: string): boolean {
 }
 
 /** Builds a discovered tool only when its data requirements fit the host's permission. */
-export function discoveredReadTool({ tool, permission, trustedServerEnforcesReadOnly, context, validator, call, accepts }: {
+export function discoveredReadTool({ tool, permission, trustedServerEnforcesReadOnly, context, validator, call, accepts, codeResultChars }: {
   tool: Tool;
   permission?: DiscoveredReadPermission;
   /** Set only by a host that trusts the server to enforce read-only behavior. */
@@ -47,6 +47,8 @@ export function discoveredReadTool({ tool, permission, trustedServerEnforcesRead
   validator: jsonSchemaValidator;
   call: (args: Record<string, unknown>) => Promise<CallToolResult>;
   accepts?: (data: Record<string, unknown>, input: Record<string, unknown>, accountBound: boolean) => boolean;
+  /** A larger result cap for a read only host code consumes (`dispatch(..., { forCode: true })`); never above this. */
+  codeResultChars?: number;
 }): RemoteTool | undefined {
   const { name, description, inputSchema, outputSchema, annotations, execution } = tool;
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || execution?.taskSupport === 'required' ||
@@ -77,7 +79,8 @@ export function discoveredReadTool({ tool, permission, trustedServerEnforcesRead
 
   return {
     definition: { name, description: description ?? '', jsonSchema },
-    async execute(raw) {
+    async execute(raw, forCode) {
+      const limit = forCode && codeResultChars !== undefined ? Math.max(codeResultChars, maxResultChars) : maxResultChars;
       const parsed = record.safeParse(raw);
       if (!parsed.success || containsAccount(parsed.data, context.account)) return invalidInput;
       const input = parsed.data;
@@ -91,7 +94,7 @@ export function discoveredReadTool({ tool, permission, trustedServerEnforcesRead
       const result = await call(args);
       if (result.isError) return { kind: 'denied', code: 'MCP_TOOL_ERROR' };
       if (result.structuredContent !== undefined) {
-        if (JSON.stringify(result.structuredContent).length > maxResultChars) {
+        if (JSON.stringify(result.structuredContent).length > limit) {
           return { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' };
         }
         if (validateOutput && !validateOutput(result.structuredContent).valid) return invalidOutput;
@@ -103,11 +106,11 @@ export function discoveredReadTool({ tool, permission, trustedServerEnforcesRead
       // Account-scoped results, including balances, must always be structured.
       if (outputSchema || accountBound || !result.content.length || result.content.some(item => item.type !== 'text')) return invalidOutput;
       const texts = result.content.map(item => item.type === 'text' ? item.text : '');
-      if (texts.reduce((size, text) => size + text.length, texts.length - 1) > maxResultChars) {
+      if (texts.reduce((size, text) => size + text.length, texts.length - 1) > limit) {
         return { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' };
       }
       const data = { text: texts.join('\n') };
-      if (JSON.stringify(data).length > maxResultChars) return { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' };
+      if (JSON.stringify(data).length > limit) return { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' };
       return { kind: 'result', value: { chainId: context.chainId, untrustedData: data } };
     },
   };

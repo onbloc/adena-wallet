@@ -1,15 +1,16 @@
 # adena-ai
 
-An injectable wallet assistant for browser and Node applications, with an on-device React Native
-playground. `AIAgent` reads through a bounded harness and prepares unsigned transactions through
-the host's `WalletSdk` implementation. It never signs, broadcasts, or handles private keys.
+An injectable wallet assistant for browser, Node and React Native applications. `AIAgent` reads through a
+bounded harness and prepares unsigned transactions through the host's `WalletSdk`
+implementation. It never signs, broadcasts, or handles private keys.
 
-The mock app and CLI are testbeds; neither is part of the library package.
+The CLI chat and the scenario tests are Mac testbeds; neither is part of the library package.
 
 ## Stack
 
 Library: TypeScript, AI SDK v7, Zod v4, MCP. Browser builds target ES2022; Node requires 22.12+.
-The optional native playground uses Expo SDK 58 / React Native 0.88 and llama.rn.
+The model runs on the phone through llama.rn (`llm/device`, optional) or on the hosted OpenAI model;
+the testbeds run it on a Mac through llama-server (llama.cpp) or on the hosted model.
 
 ## Use as a library
 
@@ -29,17 +30,17 @@ npm install /tmp/adena-ai-llm-poc-1.0.0.tgz ai zod
 ```
 
 The package remains private; packing does not publish it. Only `dist`, the README, and package
-metadata are shipped. Browser consumers do not install Expo, React, React Native, llama, or any
-wallet SDK.
+metadata are shipped. Consumers do not install React, React Native, llama, or any wallet SDK; only an
+app that imports `llm/device` installs the optional native peers.
 
 | Import | Public API |
 | --- | --- |
 | `adena-ai-llm-poc` | `AIAgent`, wallet contracts, generation settings/events |
 | `adena-ai-llm-poc/llm` | `LLM`, `LLMFromModel`, generation utilities |
 | `adena-ai-llm-poc/llm/remote` | `createLLMRemote`, hosted OpenAI options, the model catalog |
+| `adena-ai-llm-poc/llm/device` | Native only: `LLMOnDevice`, `createLLM({ kind })`, `useLlm` (React Native, llama.rn) |
 | `adena-ai-llm-poc/harness` | `Harness`, budgets and tool-source contracts |
 | `adena-ai-llm-poc/harness/onbloc` | Chain-bound Onbloc reader/tool source |
-| `adena-ai-llm-poc/llm/device` | Optional native `LLMOnDevice`, `createLLM`, React hook |
 
 ```ts
 import { AIAgent } from 'adena-ai-llm-poc';
@@ -66,26 +67,59 @@ API keys, provider/browser CORS, approved endpoints, and account/network selecti
 host's responsibility. Keep application-owned provider secrets on a backend, not in a
 distributed extension.
 
-The native subpath requires optional peers `@react-native-ai/llama`, `llama.rn`, `react`,
-`react-native`, and `react-native-blob-util`. It is the only entry that exports `createLLM()`; browser code uses
-`createLLMRemote()` instead. Native hosts provide the missing Web APIs before loading the
-library; the playground demonstrates this in `src/mock/app/polyfills.js`.
+Every `LLM` reports `kind`: `local` runs on this machine, `remote` sends prompts, including wallet
+data, to a server. `LLMFromModel` defaults to `remote`; pass `{ kind: 'local' }` for a model known
+to run locally. An agent keeps its `llm` for life: to switch, build a new `AIAgent` with
+`session: agent.session`. Pending clarifications are not carried over.
 
-Choose where the model runs with `createLLM({ kind })`; the agent only receives the result:
+### Local (on-device) models
+
+`adena-ai-llm-poc/llm/device` runs the model on the phone (llama.rn). It is the only entry that
+imports React Native and it needs the optional peers `@react-native-ai/llama`, `llama.rn`, `react`,
+`react-native` and `react-native-blob-util`. Every other entry stays free of them: `npm run lint`
+refuses the import and the build keeps them external. Browser code uses `createLLMRemote`.
 
 ```ts
 import { createLLM } from 'adena-ai-llm-poc/llm/device';
 
-const llm = settings.kind === 'local'
-  ? createLLM({ kind: 'local' })                        // LLMOnDevice: await llm.load() first
-  : createLLM({ kind: 'remote', apiKey, fetch: expoFetch });
+const llm = createLLM({ kind: 'local' });  // LLMOnDevice; or createLLM({ kind: 'remote', apiKey, fetch })
+await llm.load();                          // local only: downloads the model on first use, then loads it
 const agent = new AIAgent({ llm, harness, wallet, onTransaction, session });
 ```
 
-Every `LLM` reports `kind`: `local` runs on the device, `remote` sends prompts, including wallet
-data, to a server. `LLMFromModel` defaults to `remote`; pass `{ kind: 'local' }` for a model known
-to run on the device. An agent keeps its `llm` for life: to switch, build a new `AIAgent` with
-`session: agent.session`. Pending clarifications are not carried over.
+- **Model:** Qwen3.5-2B, Q4_K_M (`DEFAULT_MODEL_ID`) with an 8192-token context
+  (`DEFAULT_CONTEXT_PARAMS`); `modelId` and `contextParams` override them. It is the model, and the
+  context size, that the benchmark numbers below describe.
+- **Lifecycle:** `status` (`idle`, `downloading`, `loading`, `unloading`, `ready`, `error`; a failure
+  is reported there, `load()` does not throw), `unload()`, `remove()` (delete the file),
+  `runtimeInfo()` (GPU and backend), and the `useLlm(llm)` React hook. Make one `LLMOnDevice` per
+  app: each loaded model holds its memory.
+- **llama.rn corrections the library applies:** structured output (the request classification and
+  every proposal) uses a plain JSON-schema grammar, because with the Jinja grammar a reasoning
+  model writes a long `<think>` block first and classification fails with `AGENT_INTENT_INVALID`
+  (`jsonGrammar.ts`); and a step is completed before its tool calls are streamed, because the
+  native callback can publish a tool call before its arguments are complete, so text arrives in one
+  piece when tools are on (`toolCalls.ts`).
+- **Web APIs:** React Native lacks `structuredClone`, `TextEncoderStream` and `TextDecoderStream`,
+  which the AI SDK needs. The host polyfills them before loading the library (for example with
+  `@ungap/structured-clone` and `@stardazed/streams-text-encoding` through `polyfillGlobal`).
+- **Build:** llama.rn is a native module, so Expo Go does not work; use a development build.
+
+What is verified here, and what is not. The device module is covered by unit tests with the native
+modules mocked, and the build keeps it apart from the rest. It has not been run on a phone from this
+repository: the playground app that did so was removed. The benchmark numbers (`make gate`) come
+from llama-server on a Mac with the same model and context size, not from llama.rn, whose grammar
+handling and speed differ. A request makes several model calls (the classification, the parser, the
+answer; a catalog request adds a pick and a fit check per candidate), which is slow on a phone.
+Check on the target phones before relying on it:
+
+1. `load()` reaches `ready`; a second `load()` after `unload()` works; the app survives a background
+   and foreground cycle.
+2. "Send 1 GNOT to <a contact>" is classified without `AGENT_INTENT_INVALID` and prepares exactly one
+   unsigned transaction.
+3. Time one lookup, one transfer and one catalog proposal ("vote YES on GovDAO proposal 5" with a
+   catalog) from the first token to the answer; a catalog proposal is the longest.
+4. Run the same requests with `kind: 'remote'` and compare the outcomes, not only the timings.
 
 ### Hosted models
 
@@ -120,47 +154,6 @@ or sampling parameter, so the call is fitted to the catalog entry:
 Efforts for `gpt-6-cyber` and `gpt-5.6-cyber` are not published; the file lists the subset
 every documented reasoning family accepts.
 
-
-## Run
-
-llama.rn is a native module, so **Expo Go does not work**. A dev build is required
-(Xcode for iOS, Android SDK for Android).
-
-```bash
-npm install
-npm run ios       # native playground; generates src/mock/app/ios/ and builds
-npm run android   # native playground; generates src/mock/app/android/ and builds
-```
-
-`npm start` starts that playground's Metro server. `npm run native:prebuild` generates its native
-projects without launching them; it is separate from `npm run build`, which builds the library.
-
-First launch: tap **Load**. The model (~1.4 GB) is downloaded from Hugging Face once,
-then loaded from local storage (works offline afterwards).
-
-Model files are cached by the full Hugging Face model ID, not just the filename. Different
-repositories may safely use the same filename. Downloads stream to a temporary native file;
-only a successful download is published as a cached model. The former filename-only cache
-cannot establish a file's repository, so it is not reused or deleted automatically: upgrading
-from that cache requires one new download. Delete file removes only the selected model's new cache.
-
-### Release builds for a phone
-
-Connect the phone to install (iOS: unlocked, USB, trusted, Developer Mode on, a Team set in
-Xcode under Signing & Capabilities; Android: USB debugging on), then:
-
-```bash
-make build ios        # Release build only; prints the .app path (no phone needed)
-make build android    # Release build only; prints the .apk path
-make deploy ios       # build, sign missing frameworks, install and launch
-make deploy android   # build via expo run:android and install through adb
-DEVICE=<id> make deploy ios   # pick a phone when several are connected (UDID / adb serial)
-```
-
-A Release build carries its JS, so any code change needs a new `make build` / `make deploy`.
-A free Apple account signs for 7 days; after that, deploy again. On the first iOS install,
-trust the developer in Settings > General > VPN & Device Management.
-
 ## Structure
 
 Three libraries, each with one main class, and the test-only code on top of them:
@@ -168,15 +161,13 @@ Three libraries, each with one main class, and the test-only code on top of them
 ```
 src/index.ts                  Browser-safe library entry (no app registration or global polyfills)
 src/llm/                      The language model
-  core/                         portable, no React Native: LLM (interface), LLMFromModel (any AI SDK
-                                model), generate (events, TTFT, tok/s, warnings), ToolLoop (the hook
-                                an agent drives the tool loop with), index.ts
+  core/                         portable: LLM (interface), LLMFromModel (any AI SDK model), generate
+                                (events, TTFT, tok/s, warnings), ToolLoop (the hook an agent drives
+                                the tool loop with), index.ts
   remote/                       createLLMRemote({ apiKey, model }): hosted OpenAI models (Responses API), any model of
-                                openaiModels.json (default `gpt-6-luna`), fitted to its efforts and limits. No React Native
-  device/                       LLMOnDevice (llama.rn): load/unload/generate, status for React;
-                                useLlm(llm) hook; runtime.ts, modelStorage.ts (namespaced native file cache),
-                                config.ts (model, context size); jsonGrammar.ts (structured output without the Jinja grammar)
-    createLlm.ts                native-only createLLM({ kind: 'local' | 'remote', ... })
+                                openaiModels.json (default `gpt-6-luna`), fitted to its efforts and limits
+  device/                       native only: LLMOnDevice (llama.rn) load/unload/generate with a status for React,
+                                useLlm, createLLM({ kind }), the llama.rn grammar and tool-call corrections
 src/harness/                  Bounds and polices a tool-using run
   core/                         Harness: step/token/time budget, scopes, decisions. No model, no AI SDK
   mcp/                          tool sources backed by MCP servers (Onbloc), and a fake one for tests
@@ -184,24 +175,26 @@ src/agent/                    AIAgent({ llm, harness, wallet }): the assistant
   agent.ts, aiSdkBridge.ts      the entry point: one turn (history, classification, answer), a harness run as a ToolLoop
   toolRecord.ts                 the compact record of a turn's tool calls kept in the history
   requestIntent.ts              schema-constrained request classification before wallet execution
+  realmCall.ts                  realm function signatures, argument types and their grounding
+  realmCatalog.ts               the host's allow-list of realm functions to propose (RealmCatalog)
+  realmDiscovery.ts             pick, verify and propose a catalog function; read the user's reply
   answerGuard.ts, prompts.ts    the answer checked against what the tools returned; the system prompt
   wallet/                       the WalletSdk port, ToolName/status constants, the zod tools
 src/mock/                     Test-only code, nothing above depends on it
   wallet/                       MockWalletSdk (read-only), fixture, tokens, funding the mock from Onbloc
-  app/                          separate Expo project with entry/config, scoped chat persistence,
-                                model/settings/transcript components and benchmark log
+  realm/                        the sample realm catalog and the fake realm index
   cli/                          make chat (chat.ts), with-server.sh
-  scenario/                     scenarios, their check, the runner and the benchmark engine (portable: jest and app)
+  scenario/                     scenarios, their check and the runner
 ```
 
-Browser consumers use `llm/remote` or supply an AI SDK model to `LLMFromModel`. Native consumers
-import `createLLM` from `llm/device` and call `load()` before running an on-device model.
+Consumers use `llm/remote` or supply an AI SDK model to `LLMFromModel`; native consumers use
+`createLLM` from `llm/device`.
 
 Dependencies point down only, and `npm run lint` enforces it: `mock` may use everything;
-`agent` may use `llm/core` and `harness`, not `mock` or `llm/device`; `llm` and `harness`
-never import each other, the agent, or the mock. `llm/core` and `llm/remote` run without
-React Native; `harness/core` does not know its plugins in `harness/mcp`. Modules are imported
-through their `index.ts`.
+`agent` may use `llm/core` and `harness`, not `mock`; `llm` and `harness` never import each
+other, the agent, or the mock. Only `llm/device` imports React Native or llama.rn.
+`harness/core` does not know its plugins in `harness/mcp`.
+Modules are imported through their `index.ts`.
 
 ## Conversations and context limits
 
@@ -266,17 +259,17 @@ reads succeed in the same run; those extra reads must not cause a raw base-unit 
 replace the formatted balances. The user sees raw read results, but the remembered answer replaces
 each with `<tool> result omitted from history.`, so untrusted tool data is never replayed to the model.
 
-The app restores chats separately for each endpoint, chain and account; switching scopes
-aborts the old turn and clears pending choices. Keep the same separation when using `saved`
-outside the app. It keeps one `ChatSession` per scope and reuses its agent while the model and
-wallet match. Each transaction callback stays bound to its originating turn and scope.
+A host that keeps several conversations (for example per endpoint, chain and account) should keep
+one `ChatSession` per scope, abort the old turn and clear pending choices when switching, and
+reuse an agent only while the model and wallet match. Each transaction callback stays bound to its
+originating turn and scope.
 
 ## Intent-first wallet execution
 
 Before accessing wallet tools, the agent makes a bounded, tool-free classification call. It
 uses the same conversation context, a fixed system prompt, and schema-constrained JSON output.
 The model returns `lookup` requirements, optional requested conceptual explanation, or an
-`explanation`, `prepare`, `clarification`, or `chat` route;
+`explanation`, `prepare`, `call`, `clarification`, or `chat` route;
 the agent validates it and maps it to a typed execution policy. The classification response
 itself is neither displayed as the answer nor appended to chat history.
 
@@ -286,6 +279,7 @@ itself is neither displayed as the answer nor appended to chat history.
 | Balance lookup | Normalized `get_balance` operation for each classified asset requirement | Complete fresh results for every required balance |
 | Other wallet lookup | Exact read-only catalog selection, then scoped model/tool execution | Every selected read succeeds; unrelated balances or model text do not complete it |
 | Transaction preparation | Host opt-in, strict structured proposal, then selected action dispatch with any normalized balance prerequisite | A matching actual preparation result or a reported refusal/failure |
+| Realm function call | Host opt-in (`allowRealmCalls`), indexed signature check, then one `call_realm` dispatch | A matching actual preparation result or a reported refusal/failure |
 | Small talk, anything else, or an action the wallet cannot do | Answer model without tools; it says plainly what it cannot do | A conversational answer; nothing prepared or read |
 
 Preparation requests, including incomplete ones, use a focused tool-free parser. Its proposal
@@ -294,9 +288,34 @@ or asset ID, and an exact decimal amount or explicit balance fraction. Missing d
 a clarification question without wallet discovery. No address book is supplied to the parser;
 only the wallet adapter resolves the requested alias after parsing.
 
-Malformed, truncated or unrecognized routing/proposal JSON fails with `AGENT_INTENT_INVALID`
-or `AGENT_PREPARATION_INVALID` before discovery/execution; there is no repair or native-call
-fallback. Caller-supplied answer instructions, tools and output schemas cannot expand this scope.
+Before anything is prepared, code checks that the user's own words ask for exactly that one action
+now (`preparationEvidence`), whatever the parser proposed. A command ("send carol 1 GNOT"), a
+polite ask ("could you", "would you mind sending", "송금 좀 해줄래요?") or a first-person wish
+("I want to / I'd like to send", "보내고 싶어", "보내주면 좋겠어") counts. A question, advice, a
+negation or retraction, a statement about the past or the present ("I am sending"), a plan
+("보내려고 해") or two actions does not: the user is asked to restate. Verb lists are plain
+patterns in the English and Korean actions, so a wording that is refused is added there, not
+tuned in a prompt; it then holds on every model.
+
+**Languages.** A transaction (transfer, approval, catalog or realm action) is prepared from a request
+written in English or Korean: the verb patterns above, the amount and recipient evidence and the
+catalog keywords are written for those two. Fixed replies follow the user's text: Korean when it
+has Hangul, English otherwise. In any other language a request is read by the model only, so a
+lookup or an explanation is answered on a best-effort basis that is not measured. A transaction
+request there is never prepared: it gets the usual restatement, plus "Transactions can only be
+prepared from requests written in English or Korean." when the text has letters of a script other
+than Latin and Hangul (Japanese, Chinese, Cyrillic, Arabic and so on). Latin-script languages such
+as Spanish or German cannot be told from English by code and get the plain restatement. Supporting
+another language for transactions means its own verb, amount and keyword patterns, tests and
+paraphrase sets, not a prompt change.
+
+Malformed, truncated or unrecognized routing JSON fails with `AGENT_INTENT_INVALID` before
+discovery or execution; there is no repair or native-call fallback. A call that only helps a turn
+along does not fail it: an unreadable preparation proposal or realm argument list asks the user to
+restate, an unreadable lookup tool selection ends the lookup as not completed (diagnostic
+`selection_invalid`), and an unreadable realm action selection says it could not tell which action
+was meant (as the chat fallback it leaves the normal reply alone). Caller-supplied answer
+instructions, tools and output schemas cannot expand this scope.
 The agent dispatches only the selected wallet action through the harness. A plain-text "done"
 does not prove preparation, and approval never exposes transfer as an alternative action.
 
@@ -343,6 +362,116 @@ Balance requirements fetch/format directly. Generic reads add catalog selection 
 tool loop; conceptual explanations use a tool-free answer. Preparation has no native tool-call
 model loop and makes no further model call after a wallet outcome.
 
+### Realm function calls
+
+`agent.run(settings, { account, allowTransactionPreparation: true, allowRealmCalls: true })` lets
+the agent prepare an unsigned call to a function of a realm the user names, when the wallet
+implements `callRealm`. Both flags default to false. There is no realm allowlist: the user
+reviews the realm, function and arguments of the unsigned call before signing.
+
+1. The latest message must contain exactly one `gno.land/r/...` path. Code, not the model,
+   reads it.
+2. `get_realm_info` lists the indexed functions of that path. The function is the one the
+   message names (exact case first); none or several names ask which one.
+3. Only crossing functions are callable: the first parameter is `cur realm`, and every other
+   parameter is named and of type `string`, `address`, `bool`, `int*` or `uint*` (at most 8).
+   Other functions are refused, including read-only getters.
+4. A tool-free model call copies each value from the message. Code checks it against its type,
+   including integer range, and requires that the user wrote the canonical value as a standalone
+   token. Integers are base units: no decimal conversion is applied. Missing, reformatted or
+   invented values ask for a restatement.
+5. `call_realm` checks the realm, function and values against the message again, then the
+   wallet builds `{ summary, tx }`. No coins are attached (`send` is empty).
+
+### Realm actions without a path
+
+A request like "vote YES on GovDAO proposal 5" names no realm. When the host passes
+`new AIAgent({ ..., realmCatalog })` and the run allows realm calls, the agent proposes a function
+instead of asking for a path. The catalog is the host's allow-list: `createRealmCatalog(actions)`
+takes entries `{ id, title, description, path, func, params?, keywords?, needs? }` (`params` lists
+name, type, a hint and optional `choices` or `preset` per parameter), or implement
+`RealmCatalog.find(query)` and `resolve(id)` over a search service or
+an on-chain registry. Nothing the model or the index says can add an entry.
+
+1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
+   break follow-ups). A request it sends to `chat` or `clarification` is looked up in the catalog
+   as a fallback, with the same account and permissions as a call: one extra short model call to
+   pick (and one more per pick that passes the keyword check), and when nothing fits, or nothing
+   verifies, the normal reply follows unchanged. A request on
+   the realm-call route that names no path is proposed the same way. A request that names a path
+   keeps the flow above and ignores the catalog.
+2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
+   description words with the request, so give every action keywords in the languages users write).
+   A tool-free model call picks at most three ids; ids outside the candidates are dropped.
+3. Each pick must then be what the user asked for, by two checks. **Evidence** (code): when the
+   entry has `keywords`, at least one must appear in the request, in any case and as a substring
+   (Korean has no word breaks). A model that matched on a shared token is stopped here:
+   "swap 1 GNOT for GNS" shares GNOT with an unwrap of wGNOT but none of its keywords. **Fit**
+   (model): one short call per pick, with only that action, its description and its keywords in
+   front of the model, asks whether doing it is what the request asks for; an answer it cannot read
+   is a no. The keywords are therefore the contract of an entry: a request in words they do not
+   cover is dropped, so list the words users write in every language. A pick that fails either
+   check is dropped, with the diagnostic `rejected` when that leaves nothing.
+4. Each remaining pick is checked against the index (`get_realm_info`): exactly one function of
+   that name, crossing, supported parameter types and, when the entry declares them, exactly those
+   parameters. Others are dropped; with none left nothing is proposed.
+5. The agent asks, in text written by code: the entry's title and description, the verified
+   signature, the values it will need and "Nothing has been prepared yet". The proposal (the
+   user's words, the targets, account and chain) is host-held state for the next turn only: it
+   needs the same account, chain, history and `allowRealmCalls`, and is never restored from a
+   snapshot or from model text.
+6. `yes` (one proposal) or its number (several) selects the target; `no` drops it; anything else
+   is a new request. The reply is not classified. The usual path then runs: the function is read
+   again and must have the signature that was proposed, values are extracted (the model sees the
+   catalog's hints) and each must still be written by the user as a standalone token, and
+   `call_realm` is authorized for the confirmed realm and function only. A missing value asks for
+   every parameter with its hint and keeps the target; a short reply with the values continues it.
+
+A parameter may declare `choices`: `{ value, aliases? }` entries, such as `YES` with `agree` and
+`찬성`, and `NO` with `against` and `반대`. The call can then carry only one of those values, and the
+user must have written exactly one choice (its value or an alias, any case); two different ones
+are ambiguous and ask again. The model is told the aliases and answers with the value; an alias it
+writes is mapped back to the value, and `call_realm` checks the same rule again. The catalog
+refuses a value that does not fit its type and a word that names two choices.
+
+**Chains.** An action may name the one it `needs` first, such as the approval a deposit relies on.
+A request for the deposit is then proposed as both steps, and only if both check out on chain.
+The steps are prepared one at a time: the first on the user's `yes`; once it is prepared the agent
+offers the second ("Next step (2/2) ... sign the previous transaction first") and prepares it only
+on a new `yes`, using the values from the same request. Nothing says whether the user signed the
+first, so the order of signing is theirs. A `no`, or any other message, drops the second step; a
+refused first step offers none. A chain has two steps, and the catalog refuses a longer one, a
+loop, or a `needs` that points nowhere.
+
+A parameter may carry a `preset`: a value the catalog sets, such as the spender of an approval
+that belongs to one realm. The user is not asked for it and the model never sees it; the proposal
+says what it is ("Set by this action: spender = g1...") and `call_realm` accepts exactly that
+value and no other.
+
+The user sees the exact function before anything is prepared and the unsigned call before signing.
+Limits: no coins are attached; the agent never turns a model's guess into a value. A free-form
+parameter must be written by the user as a standalone token; a parameter with `choices` can be
+written in other words. Once a function is confirmed, a bare `yes` is read as the value of a
+parameter whose choices include it. A request the router reads as a lookup or an explanation
+never reaches the catalog (for example a Korean "collect my staking rewards" can be read as a
+balance question), and the model that picks from the catalog can propose a wrong function (the
+user then says `no`; nothing was prepared).
+
+**Large realms.** A model is handed at most 12,000 characters of a tool result, which a realm with
+hundreds of functions exceeds (GnoSwap's staker lists 370, about 45,000 characters). The index is
+read only by the agent's own code, never by a model, so these reads go through
+`run.dispatch(proposal, { forCode: true })`, which lets a source allow a larger result: the Onbloc
+source accepts up to 256,000 characters for `get_realm_info` and keeps 12,000 for everything else.
+A model's own tool call never carries the flag, so it still gets 12,000 and is refused above it.
+What the user is shown of such a read is trimmed to the function in question plus a count of the
+rest (`omittedFunctions`). A realm past the ceiling (or 2,000 functions) still cannot be verified,
+hence never proposed; `make catalog-check` reads each action the way the agent does and says so.
+Not covered: a lookup that has a model read or explain a big realm's function list (for example
+"what functions does the staker have?") still runs under the 12,000-character limit, because that
+result would reach the model.
+`make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
+sample catalog in both languages; its fake index serves a 370-function staker too.
+
 ## Wallet layers and tool calling
 
 ```
@@ -355,10 +484,12 @@ structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)
                        transfer({from,to,amount,token}, options?) -> { summary, tx }
                        approve?({from,spender,amount,token}, options?) -> { summary, tx }
                        getAllowances?(owner, options?) -> [{ spender, token, amount }]
+                       callRealm?({from,pkgPath,func,args}, options?) -> { summary, tx }
+                       simulate?(prepared, options?) -> { ok, gasUsed?, storageDeposit?, totalCost? } | { ok: false, reason }
 ```
 
 There is no account in the wallet or in the agent: each wallet method builds a transaction from
-the arguments it is given. Each run binds the account selected by the app, and the agent injects
+the arguments it is given. Each run binds the account selected by the host, and the agent injects
 it as `from`; the model never chooses it. Chat, questions and explanations work without an
 account; a lookup or a preparation without one fails with `AGENT_ACCOUNT_REQUIRED` (link a wallet).
 Use a separate agent (or `reset()`) when switching accounts.
@@ -449,6 +580,23 @@ address book, and allowance support. Methods validate addresses, amounts, decima
 tokens and applicable balances, then return an unsigned draft. Keep exact amounts as strings or
 base-unit integers; enforce the target chain's numeric limits in that adapter.
 
+A wallet that can dry-run a draft implements the optional `simulate(prepared, options?)`, which
+returns `{ ok: true, gasUsed?, storageDeposit?, totalCost?, note? }` (digit strings in base units)
+or `{ ok: false, reason }`. On Gno that is the node's `.app/simulate` query, the dry run behind
+`gnokey ... -simulate only`, which reports gas used, storage delta and fee, and total cost; the
+wallet owns the transaction encoding, so the agent never builds one. The agent calls it after
+the draft is built and before `onTransaction`:
+
+- `ok: false` stops the handoff: nothing reaches the user to sign, and the answer says the dry run
+  shows it would fail, with the reason (one line, at most 200 characters).
+- a throw or an answer that is not in this shape means no simulation: the draft is still
+  handed over, and the answer and the callback's `simulation: { ok: 'unavailable' }` say so.
+- `ok: true` goes to `onTransaction(prepared, { signal, simulation })` and into the answer, so the
+  host can show it in its review screen.
+
+A dry run is advisory: state can change before the broadcast, so the signing wallet still checks.
+The reference mock wallet does not simulate; the unit tests use a fake that does.
+
 `onTransaction` hands that draft to the host's existing approval/fee/document flow. Preserve
 software, hardware-wallet and session-account signing checks; calling a signing service directly
 must not bypass those policies. The host decides which funding address the run acts for and
@@ -475,7 +623,7 @@ const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onTransacti
 
 Only the selected chain's source is discovered for each run. Supply a matching wallet
 implementation, recreate the agent when its chain changes, and isolate conversations and
-pending choices by endpoint, chain and account. The playground already uses those scope keys;
+pending choices by endpoint, chain and account. The CLI chat already uses the selected chain;
 its mock transfer/approval summaries and unsigned payloads use the selected chain.
 
 The MCP adapter and its client use an interpreter-based JSON Schema validator, preserving
@@ -484,16 +632,21 @@ the host still controls network permissions and whether local HTTP endpoints are
 
 ## Free chat (desktop)
 
-To see how far the model gets with plain human language, talk to it yourself. It runs on this
-Mac through llama-server. Every request is classified first, with or without an account: an
-explanation or a clarification is answered without tools, while reading wallet data or preparing a
-transaction needs the account, and without one the agent fails with `AGENT_ACCOUNT_REQUIRED` (link
-a wallet). `--onbloc` gives the chat that account, the app's prompt and its tools. It answers in the
-language you write in (English and Korean both work; the scenarios in
-`src/mock/scenario/scenarios.ts` include Korean prompts, and you can type any language into the chat).
+To see how far the model gets with plain human language, talk to it yourself. `make chat` runs
+the model on this Mac through llama-server; `make chat remote` uses the hosted OpenAI model
+(billed by OpenAI). Every request is classified first, with or without an
+account: an explanation or a clarification is answered without tools, while reading wallet data
+or preparing a transaction needs the account, and without one the agent fails with
+`AGENT_ACCOUNT_REQUIRED` (link a wallet). `--onbloc` gives the chat that account, the wallet
+prompt and its tools. It answers in the language you write in (English and Korean both work; the
+scenarios in `src/mock/scenario/scenarios.ts` include Korean prompts). `make chat remote` asks
+for the OpenAI key at a hidden prompt: it is never written to a file or passed as an argument,
+and lives only in the environment of that command. An already exported `OPENAI_API_KEY` is used
+as is, without asking.
 
 ```bash
 make chat                                        # interactive, no account: questions only; the conversation is remembered
+make chat remote                                 # the same on the hosted OpenAI model
 make chat PROMPT="What is GNOT?"                 # one question, then exit
 make chat ARGS="--onbloc"                        # with an account: wallet data and actions (below)
 make chat ARGS="--context-tokens 4096"           # lower the chat's context budget
@@ -503,32 +656,36 @@ In the chat: tool calls and their results are printed as `>` / `->` lines, and a
 transaction as `[transaction prepared, not signed]` with its fields. `/balances` shows the mock
 balances, `/reset` forgets the conversation and resets the wallet, `/exit` quits; Ctrl-C stops
 an answer in progress. A stopped or failed question is not remembered. The context defaults to
-8192 tokens; older completed turns are automatically discarded when needed. `--context-tokens`
-sets a smaller budget; `/reset` explicitly forgets the chat. An oversized current question is
-rejected rather than truncated.
+8192 tokens locally and 128000 remotely; older completed turns are automatically discarded when
+needed. `--context-tokens` sets a smaller budget; `/reset` explicitly forgets the chat. An
+oversized current question is rejected rather than truncated.
 
 ### The wallet: Onbloc reads, mock transactions
 
-`make chat ARGS="--onbloc"` and the app's Settings tab (MCP URL, Chain ID and My address)
-read from the configured Onbloc MCP. Mainnet remains the default; to use Onyx, pair
-`onyx-1` with its actual MCP endpoint. No testnet URL is inferred or bundled.
-`transfer` and `approve` build a transaction with the mock wallet and show it (the app as a card:
-"Not signed. Sign it in your wallet."). The mock wallet starts with the address's real GNOT and
-GNS balances (read once when the wallet is created); `/reset` and the app's Reset wallet read
-them again. Defaults are the mainnet endpoint and account in `src/mock/app/onblocSettings.ts`.
-For the CLI, `EXPO_PUBLIC_ONBLOC_MCP_URL`, `EXPO_PUBLIC_ONBLOC_ACCOUNT` and
-`EXPO_PUBLIC_ONBLOC_CHAIN_ID` override the endpoint, account and chain respectively.
-A non-mainnet chain requires an explicitly configured MCP URL:
+`make chat ARGS="--onbloc"` reads from the configured Onbloc MCP. Mainnet remains the default;
+to use Onyx, pair `onyx-1` with its actual MCP endpoint. No testnet URL is inferred or bundled.
+With `--allow-transaction-preparation`, `transfer` and `approve` build an unsigned transaction
+with the mock wallet and print it. The mock wallet starts with the address's real GNOT and GNS
+balances (read once when the wallet is created); `/reset` reads them again. The defaults are the
+mainnet endpoint and account in `src/mock/cli/lib/onblocSettings.ts`; `ONBLOC_MCP_URL`,
+`ONBLOC_ACCOUNT` and `ONBLOC_CHAIN_ID` override the endpoint, account and chain. A non-mainnet
+chain requires an explicitly configured MCP URL:
 
 ```sh
-EXPO_PUBLIC_ONBLOC_CHAIN_ID=onyx-1 \
-EXPO_PUBLIC_ONBLOC_MCP_URL="$ONYX_MCP_URL" \
+ONBLOC_CHAIN_ID=onyx-1 \
+ONBLOC_MCP_URL="$ONYX_MCP_URL" \
 make chat ARGS="--onbloc"
 ```
 
 Set `ONYX_MCP_URL` to the approved Onyx MCP endpoint before running this command.
-Clearing both endpoint and address in Settings leaves the chat without an account:
-questions are still answered, and wallet data or actions fail with `AGENT_ACCOUNT_REQUIRED`.
+
+Realm function calls are off by default and also need `--allow-realm-calls`. The mock wallet
+builds an unsigned `/vm.m_call` with no coins, and the printout lists the realm, the function and
+each `name (type)` argument with a warning. With `--allow-realm-calls`, a request that names no
+realm is matched to the sample catalog in `src/mock/realm` (GovDAO vote, a profile text field,
+GnoSwap staking rewards, wGNOT unwrap; each signature was read from the indexed mainnet realm,
+and `make catalog-check` re-checks them) and asks you to
+confirm the function first (see "Realm actions without a path").
 
 ## Scenario tests (real model)
 
@@ -607,8 +764,7 @@ other classified lookups must produce actual successful read results.
 
 A failure prints the prompt, the model's tool calls and its answer. The model is not
 deterministic across builds or machines, so a failing scenario can be a model limit or a prompt
-problem, not necessarily a code bug. Set `SCENARIO_URL` to use another server. The jest-expo
-preset replaces `fetch` with a stub, hence the separate config.
+problem, not necessarily a code bug. Set `SCENARIO_URL` to use another server.
 
 ### Hosted model (OpenAI)
 
@@ -626,76 +782,103 @@ OPENAI_API_KEY=... make scenario-remote
 ```
 
 Keys come from the environment only, never from the repo; `.env` is git-ignored, but jest does not
-read it, so export the variable. Do not put a key in an `EXPO_PUBLIC_*` variable: those are
-bundled into the app. The test title names the target (`[openai:gpt-6-luna]`). The context window
-is far above the local 8192, so the agent's token budgets differ from a local run.
-
-In the app, Settings > *Model* switches between the on-device model and OpenAI (API key only; the
-model and endpoint are fixed). The key is kept in memory only (re-enter it after a restart), is sent
-only to OpenAI, and is not written to the benchmark log. Requests stream through `expo/fetch`.
+read it, so export the variable. The test title names the target (`[openai:gpt-6-luna]`). The
+context window is far above the local 8192, so the agent's token budgets differ from a local run.
 
 Supported root-object output schemas retain OpenAI's strict structured-output format. Root
 unions (`oneOf` / `anyOf`) use JSON mode because OpenAI rejects those roots; their schema is
 included in the model instructions, and the returned JSON must still pass client-side validation.
 That fallback does not provide provider-enforced schema conformance.
 
-## Benchmark in the app (on a phone)
+## Benchmark
 
-The Chat tab has a **Benchmark** button next to Run. It runs on the loaded model and shows a live
-log; when it ends, **Copy** puts the whole log (conditions, every run, the result) on the clipboard.
-It stops with **Stop benchmark**; a stopped run can be copied too.
+`make bench` runs the scenarios (or one prompt) many times and reports pass rates, how often the
+right tool was chosen and its arguments filled in, and the time of every model call. Each run is a
+fresh conversation on the fake Onbloc reads, with the mock wallet of the scenarios (10 GNOT,
+250 GNS, contact `carol`). The generation settings are fixed (max 512 output tokens, no
+reasoning) so results compare across runs and builds. `make bench remote` runs the same on the
+hosted OpenAI model and is billed by OpenAI.
 
-- **Empty prompt box:** the scenarios chosen in Settings (*Benchmark scenarios*: English 16, Korean 16,
-  both, the 18 typo scenarios, or one of Arguments, Routing, Reads and Follow-ups) run *Benchmark
-  runs* times (default 10), round by round so heat spreads over the whole run. Each Korean scenario
-  is the twin of an English one and expects the same outcome. Each run is PASS or FAIL against what
-  the scenario expects, and a FAIL says what the model got wrong. The extra sets are kept apart so
-  *Both* stays comparable between runs.
-- **Repeat:** the hard tool-calling cases (token info, an instruction hidden in tool output, a
-  chain fact no tool gives, and three follow-ups) run *Benchmark runs* times each (try 30-100) at
-  **temperature 0.7**: at temperature 0 repeats mostly give the same answer, which says little
-  about how often the model is right. The log header says so. A stopped Repeat run is still
-  balanced round by round.
-- **Text in the prompt box:** that prompt, in any language, runs *Benchmark runs* times and the
-  transactions it prepared are counted by outcome (`consistent: yes` only if every run prepared the
-  same one).
-- **Judged on summaries** (recipient or spender, amount, token, kind of transaction): what the model
-  chose. Both CLI scenarios and the app benchmark use SDK-free unsigned mock drafts.
-  `make scenario` additionally checks the actual draft message's destination, integer amount
-  and token path; this does not validate protobuf encoding or perform real signing.
-- **Fixed conditions**, so numbers compare across devices and builds: temperature 0, 512 output
-  tokens, no thinking, a fresh conversation per run, a mock wallet (10 GNOT, 250 GNS, contact `carol`)
-  and fake Onbloc reads in process. Settings values, the Settings address and the Onbloc and
-  transaction-preparation switches do not apply. Wallet and MCP reads use no network; a hosted LLM
-  still calls its model provider.
-- **Report:** passes per scenario (or outcomes per prompt), errors by code (`AGENT_INTENT_INVALID`,
-  ...), time per run (mean, p50, p95, max) and the first half against the second half, which
-  shows thermal throttling. A development build is slower on the JavaScript side than a release
-  build; the log says which one ran.
-- **Tool calling and intervals:** `tool choice` checks the expected calls and disallows unrelated
-  calls; transfer and approval scenarios allow a balance read. Scenarios that only specify no
-  transaction do not specify tool calls and are excluded. `arguments (right tool only)` checks
-  specified read inputs or the prepared transaction summary; unavailable comparisons are excluded.
-  Rates show a 95% Wilson interval, as do scenarios run at least 20 times. Interpreting these
-  intervals requires independent, identically distributed runs; repeated model outputs may be correlated.
-- **Time per model call:** every run line ends with the time of each model call, e.g.
-  `[classify 1.9s, extract 3.2s]`, and the report adds mean, p50, p95 and output tokens per call and
-  the time spent outside the model (wallet, MCP reads, JavaScript). The labels come from the
-  order of the agent's structured calls (first `classify`, then `extract`; a call without an output
-  schema is `answer`), not from the agent itself.
-- **Why a run failed:** a FAIL that prepared nothing says what the model asked the wallet for and
-  how the wallet answered (or what the model said instead), e.g. `the model asked approve({"spender":
-  "g1...가",...}); the wallet refused: invalid_address`. On Mac the Korean scenarios exposed this: the
-  model copies a particle written right after an address (`...주소가`) into the recipient.
-- **Runtime in the header:** whether a GPU is used (and why not), the devices, the CPU features
-  llama.cpp prints, the model file and the model load time. This is what tells an Android result on
-  the CPU from one on a GPU. Device model, chipset, power mode and the device's temperature are not
-  available to the app: write them down with the log.
-- Before the first run it reads the fake Onbloc once, to fail early if that does not work in the
-  phone's runtime. This works on iOS (Hermes); it has not been run on Android yet.
+```bash
+make bench                                  # every scenario (English and Korean) once, temperature 0
+make bench SET=repeat                       # the six hard English cases x10, sampled at temperature 0.7
+make bench SET=follow RUNS=5 ARGS="--temperature 0.7"   # both languages' follow-ups, sampled
+make bench PROMPT="Send half to carol"      # one prompt (any language) x10, counting the distinct outcomes
+make bench SET=realm                        # realm actions proposed from the sample catalog, confirmed, prepared
+make bench SET=chain                        # an approval then a deposit, one confirmation per step
+make bench SET=route ARGS="--catalog"       # another set with the catalog offered, to see whether it disturbs routing
+make bench remote SET=repeat                # hosted model
+```
 
-The engine (`src/mock/scenario/benchmark.ts`) needs only a `ScenarioRunner`, so the same code runs
-against any `LLM`; `make scenario` shares the same summary check (`check.ts`).
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain`, `para`, `held` or `repeat`;
+`RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
+repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
+The agent's structured calls (routing, selection, argument extraction) always run at temperature 0:
+a temperature only reaches free-form answers and read-tool loops.
+Ctrl-C stops after the current run and still prints the report. Pass rates on a handful of
+scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
+measured earlier on iOS with the same method.
+
+**Keeping and comparing results.** `make bench SET=route OUT=file.json` keeps a scenario set's
+result (per scenario: runs, passes and the failure reasons, with the model and settings), and
+`BASELINE=file.json` compares a run with a kept one: a scenario whose pass rate fell is a
+`REGRESSION` and the command exits 1; improvements, new failing scenarios and removed ones are
+listed; `--tolerance X` (via `ARGS`) lets a small drop in a sampled run pass as noise. A baseline
+from another model or other settings is flagged, since it is then another measurement.
+`make router ARGS="--out file.json"` keeps every router case's route the same way.
+
+**The gate.** `make gate` runs the router set and the scenario sets `route`, `follow`, `reads`,
+`realm` and `chain` in one run (`ONLY=router,route` for a subset) and compares each with the kept
+baseline of the model it ran on, in `benchmarks/<model>/` (`local-qwen`, `openai-gpt-6-luna`, ...).
+It prints only what failed and what changed, ends with one line per target, and exits 1 when
+something that passed in the baseline no longer does. A router case is judged against its own
+model's baseline: a case that already failed there is that model's known failure and is not gated
+(the `known` marks of `routerCases.ts` apply only while a model has no baseline). A model with no
+baseline yet is reported, not gated; `UPDATE=1` keeps the run as its baseline and rewrites the
+files of the targets run, so run it only after a result you accept.
+
+```bash
+make gate                       # local model against benchmarks/local-qwen
+make gate remote                # hosted model against benchmarks/openai-<model> (billed by OpenAI)
+make gate remote UPDATE=1       # first run on the hosted model, or after a change you accept
+make gate ONLY=router,realm     # a subset
+```
+
+**Paraphrase sets.** The other sets were written once and fixed from, which tunes the model's
+prompts to those exact sentences. `para` and `held` say the same twelve intents (balances, a
+transfer and an approval, history, a concept, small talk, a swap that is not offered, and three
+catalog actions) in other words: three phrasings per intent and language in each set. `para` is the
+set to look at and fix from. `held` is held out: its scenarios are **blind**, so a failure is shown
+as `FAIL held: <intent> #n  (blind: details withheld)` with no prompt, answer or reason, and its
+phrasings must not be read while tuning (a test keeps them out of every other set). Run it to
+learn whether a fix generalized, not to find what to fix; a held failure is followed up by writing
+new phrasings of that intent into `para`, never by moving a held one. Both run with the sample
+catalog, as in production. They are variants of one author's phrasing, not of real users', so they
+check over-fitting and say nothing certain about accuracy.
+
+The first run on the default local model shows why: `para` passed 62 of 72 and `held` 48 of 72.
+
+**Workflow for a change.** Iterate on the local model (free): `make bench SET=para` and the sets the
+change touches, then `make gate` before handing over. A change to code that decides the same way
+whatever the model (validation, authorization, state) carries over as it is. A change to a prompt
+does not: the hosted model has other weaknesses (the iOS benchmark in `BENCHMARK.md` found
+scenarios at 100% locally and 0% hosted, and the reverse). After such a change run
+`make gate remote` against the hosted model's own baseline; `UPDATE=1` on the first run, and again
+after a result you accept.
+
+## Router regression set
+
+The router (the classification call that opens every turn) is what the rest of the agent stands
+on, and a change to its prompt moves unrelated cases: telling it the realm catalog's titles
+dropped the follow-up scenarios from 16/16 to 10/16. `make router` pins it. Each case in
+`src/mock/scenario/routerCases.ts` (English with a Korean twin, 43 pairs: concepts, small talk,
+unsupported actions, balance and other reads, transfers and approvals, follow-ups with history,
+realm calls and catalog actions) is one classification call with no tools and no wallet, so the
+whole set takes about 30 seconds on the local model. A case names the routes that are acceptable
+(for a read, also what it asks for: `lookup:balance` or `lookup:other`). Any other route is a
+regression and the command exits 1. A case the default local model gets wrong today carries a
+`known` reason: it is reported but not gated, and when it starts to pass the report says to remove
+the mark. Run it before and after any change to `CLASSIFIER_PROMPT` or to what reaches it.
 
 ## Metrics
 
@@ -704,34 +887,34 @@ against any `LLM`; `make scenario` shares the same summary check (`check.ts`).
   because their multiple model phases do not have one comparable decode interval. Their total
   time and output-token count include classification.
 - Provider warnings (e.g. unsupported options) are shown under the output.
-- Memory / thermal are not measured in-app; use Xcode Instruments or Android Studio Profiler.
+- Memory / thermal are not measured; use Xcode Instruments.
+
+### Turn diagnostics
+
+`agent.run(settings, { onDiagnostic })` gets one `TurnDiagnostic` per accepted turn: the route, the
+outcome, tool-call counts and the time. It carries no prompt, account, arguments, tool names or
+wallet messages, only codes from fixed vocabularies:
+
+- `errorCode`: the `AgentError` code of a turn that failed (`outcome: 'error'`).
+- `refusal`: the wallet's refusal code of a preparation (`insufficient_balance`, `unknown_token`,
+  `simulation_failed`, ...).
+- `simulation`: `ok`, `failed` or `unavailable`, from the wallet's dry run.
+- `realm`: where a catalog realm action stands after the turn: `proposed`, `asked_which`,
+  `confirmed`, `asked_values`, `declined`, `changed`, `prepared`, and for a request that got no
+  proposal `not_found`, `rejected`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
+  prepared call and the share of proposals the user turns down. A chat the catalog did not match
+  records nothing.
+- `selection` / `outcome`: for a lookup, why no tool was chosen (`catalog_empty`, `selection_empty`,
+  `selection_invalid`, `fit_rejected`).
 
 ## Notes
 
-- Qwen3.5 thinks by default, which adds latency; the **Thinking** switch is off by default
-  (`reasoning: 'none'`).
-- The configured `n_ctx` defaults to 8192; only the final runtime fallback is 2048. Output tokens must fit below it. The desktop
-  llama-server (`-c` in `src/mock/cli/with-server.sh`, `SERVER_CONTEXT_TOKENS` in
-  `src/mock/cli/lib/server.ts`) must use the same value to match the phone. Change the model or
-  context size in `src/llm/device/config.ts`.
-- Device load, unload and file removal execute in request order. An equivalent model and
-  effective context configuration reuses the ready model; changing the configuration reloads it.
-  During `unloading`, model access is unavailable and active generations are cancelled before
-  native completion draining and release. Playground model controls are blocked during chat,
-  benchmarks, preparation and lifecycle transitions.
+- Qwen3.5 thinks by default, which adds latency; the testbeds turn it off (`reasoning: 'none'`,
+  and `--reasoning off` in `src/mock/cli/with-server.sh`).
+- The local context is 8192 tokens: `-c` in `src/mock/cli/with-server.sh` and
+  `SERVER_CONTEXT_TOKENS` in `src/mock/cli/lib/server.ts` must use the same value.
 - Caller and tool-loop cancellation signals are combined: either can stop generation, including
   before the first provider call. A loop cannot replace or disable the caller's cancellation.
-- Structured output (classification, proposals) must not use llama.rn's Jinja path: for a
-  reasoning model like Qwen3.5 its grammar is registered as a user grammar, so llama.cpp never
-  prefills the generation prompt. The grammar then asks the model to write the assistant header
-  itself and allows a free-text `<think>` block before the JSON: a 2B model fills it with long
-  reasoning (~260 tokens, ~10 s on a phone) and the JSON arrives with that text in front, so the
-  request fails with `AGENT_INTENT_INVALID`. `src/llm/device/jsonGrammar.ts` sends `jinja: false`
-  for structured calls, which gives a plain JSON-schema grammar. It relies on the model's legacy
-  chat template (ChatML for Qwen); a model whose template is not supported there fails with
-  `this custom template is not supported`. The cause is in native code shared with Android, so
-  Android should be affected the same way (not verified there). llama-server on the desktop does
-  not show it.
 
 ## Scripts
 
@@ -751,6 +934,10 @@ make test   # typecheck + lint + jest (mock model, no LLM)
 make scenario # plain-language requests -> transactions, against the local model (slow; not in make test)
 make scenario-remote # the same scenarios on the hosted OpenAI model (costs money): needs OPENAI_API_KEY
 make chat   # talk to the local model; PROMPT="..." asks once, ARGS="--onbloc" adds the wallet
-make build  # Release build only: make build ios|android
-make deploy # Release build + install on a connected phone: make deploy ios|android
+make chat remote # the same chat on the hosted OpenAI model: asks for the key at a hidden prompt
+make bench # the benchmark: scenarios run many times, with pass rates and times (SET=, RUNS=, PROMPT=)
+make bench remote # the same benchmark on the hosted OpenAI model (costs money)
+make router # the router regression set: exits 1 when a case routes wrongly (make router remote: hosted model)
+make gate # router + scenario sets against this model's baselines (make gate remote: hosted model; UPDATE=1 keeps the run)
+make catalog-check # the sample realm catalog against the live index (network): exits 1 when a signature drifted
 ```

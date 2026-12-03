@@ -36,7 +36,8 @@ export type HarnessRun = Readonly<{
   /** An audit callback failed; completed decisions remain available, but new work is paused. */
   auditFailed: boolean;
   tools: readonly ToolDefinition[];
-  dispatch(proposal: { name: string; input: unknown }): Promise<Decision>;
+  /** `forCode`: only host code reads the result (never a model), so a source may return a larger one. */
+  dispatch(proposal: { name: string; input: unknown }, options?: { forCode?: true }): Promise<Decision>;
   canStartStep(): boolean;
   beginStep(maxOutputTokens: number, inputTokenUpperBound: number): number | undefined;
   finishStep(totalTokens: number | undefined): void;
@@ -187,7 +188,7 @@ export function createHarness({ wallet = {}, budget = DEFAULT_BUDGET, audit, too
         }
       }
 
-      async function evaluateProposal(proposal: { name: string; input: unknown }): Promise<Decision> {
+      async function evaluateProposal(proposal: { name: string; input: unknown }, forCode?: true): Promise<Decision> {
         const name = proposal.name;
         const local = isTool(name);
         const walletTool = offered.get(name);
@@ -204,7 +205,7 @@ export function createHarness({ wallet = {}, budget = DEFAULT_BUDGET, audit, too
         calls++;
         try {
           const operation = local ? evaluate(name, proposal.input, context, selection, wallet, signal)
-            : walletTool ? walletTool.execute(proposal.input, signal, deadline) : tool!.execute(proposal.input);
+            : walletTool ? walletTool.execute(proposal.input, signal, deadline) : tool!.execute(proposal.input, forCode);
           const decision = walletTool?.effect === 'prepare'
             ? await operation : await untilCancelled(operation, signal);
           if (!decision) return { kind: 'denied', code: 'UNKNOWN_TOOL' };
@@ -229,10 +230,10 @@ export function createHarness({ wallet = {}, budget = DEFAULT_BUDGET, audit, too
 
       let queue: Promise<void> = Promise.resolve();
 
-      function dispatch(proposal: { name: string; input: unknown }): Promise<Decision> {
+      function dispatch(proposal: { name: string; input: unknown }, options?: { forCode?: true }): Promise<Decision> {
         const result = queue.then(async () => {
           const name = proposal.name;
-          const decision = await evaluateProposal(proposal);
+          const decision = await evaluateProposal(proposal, options?.forCode);
           try {
             const pending = audit?.({
               operationId,

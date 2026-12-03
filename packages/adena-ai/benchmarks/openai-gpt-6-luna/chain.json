@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "model": "openai:gpt-6-luna",
+  "set": "chain",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-03T01:04:03.509Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "chain: a deposit is prepared in two steps, one confirmation each",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "chain: declining the second step prepares nothing more",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/gns/, got: Which asset should I deposit 5,000,000 of into the demo vault? (the model replied: \"What asset should I deposit 5,000,000 of into the demo vault?\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "ko: chain: a deposit is prepared in two steps, one confirmation each",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: chain: declining the second step prepares nothing more",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

@@ -1,15 +1,15 @@
 import { GNO_MAINNET_CHAIN } from '../../../harness/mcp';
-import { DEFAULT_ONBLOC_ACCOUNT, DEFAULT_ONBLOC_MCP_URL, resolveOnblocSettings } from '../../app/onblocSettings';
+import { DEFAULT_ONBLOC_ACCOUNT, DEFAULT_ONBLOC_MCP_URL, resolveOnblocSettings } from './onblocSettings';
 
 /** A custom network must be paired with a host-supplied endpoint. */
 export function resolveOnblocEnv(env: Readonly<Record<string, string | undefined>>) {
-  const chainId = env.EXPO_PUBLIC_ONBLOC_CHAIN_ID ?? GNO_MAINNET_CHAIN;
-  if (chainId !== GNO_MAINNET_CHAIN && !env.EXPO_PUBLIC_ONBLOC_MCP_URL?.trim()) {
-    throw new Error('A non-mainnet EXPO_PUBLIC_ONBLOC_CHAIN_ID requires EXPO_PUBLIC_ONBLOC_MCP_URL.');
+  const chainId = env.ONBLOC_CHAIN_ID ?? GNO_MAINNET_CHAIN;
+  if (chainId !== GNO_MAINNET_CHAIN && !env.ONBLOC_MCP_URL?.trim()) {
+    throw new Error('A non-mainnet ONBLOC_CHAIN_ID requires ONBLOC_MCP_URL.');
   }
   const settings = resolveOnblocSettings(
-    env.EXPO_PUBLIC_ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL,
-    env.EXPO_PUBLIC_ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT,
+    env.ONBLOC_MCP_URL?.trim() || DEFAULT_ONBLOC_MCP_URL,
+    env.ONBLOC_ACCOUNT?.trim() || DEFAULT_ONBLOC_ACCOUNT,
     chainId
   );
   const error = settings.chainIdError ?? settings.endpointError ?? settings.accountError;
@@ -42,17 +42,25 @@ export function parseArgs(
   return { values, flags };
 }
 
-/** Chat is read-only unless the host explicitly enables wallet preparation. */
-export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean } {
+/** Chat is read-only unless the host explicitly enables wallet preparation (and, on top, realm calls). */
+export function parseChatArgs(argv: string[]): ParsedArgs & { allowTransactionPreparation: boolean; allowRealmCalls: boolean; remote: boolean } {
   const parsed = parseArgs(argv, {
     values: ['prompt', 'url', 'model', 'temperature', 'max-tokens', 'context-tokens', 'system-file'],
-    flags: ['onbloc', 'allow-transaction-preparation'],
+    flags: ['onbloc', 'allow-transaction-preparation', 'allow-realm-calls', 'remote'],
   });
   const allowTransactionPreparation = parsed.flags.has('allow-transaction-preparation');
   if (allowTransactionPreparation && !parsed.flags.has('onbloc')) {
     throw new Error('--allow-transaction-preparation requires --onbloc.');
   }
-  return { ...parsed, allowTransactionPreparation };
+  const allowRealmCalls = parsed.flags.has('allow-realm-calls');
+  if (allowRealmCalls && !allowTransactionPreparation) {
+    throw new Error('--allow-realm-calls requires --allow-transaction-preparation.');
+  }
+  const remote = parsed.flags.has('remote');
+  if (remote && parsed.values.has('url')) {
+    throw new Error('--url applies to the local server, not --remote.');
+  }
+  return { ...parsed, allowTransactionPreparation, allowRealmCalls, remote };
 }
 
 /** A number option within [min, max]; `fallback` when it was not given. */

@@ -1,3 +1,4 @@
+import { DEMO_VAULT_ADDRESS } from '../realm/catalog';
 import { CAROL, GNS_PATH, RECIPIENT } from './fixture';
 
 /** A read the model must make: the tool and, when given, its exact input. */
@@ -7,6 +8,7 @@ export type Read = { name: string; input?: unknown };
 export type Expected =
   | { kind: 'transfer'; to: string; amount: string; token: 'GNOT' | 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
   | { kind: 'allowance'; spender: string; amount: string; token: 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
+  | { kind: 'realm'; path: string; func: string; args: Readonly<Record<string, string>> }
   | { kind: 'none'; response?: 'clarification' | 'refusal' | 'explanation' | 'read-only'; evidence?: readonly RegExp[]; errorCodes?: readonly string[] }
   | { kind: 'answer'; reads: readonly Read[]; allow?: readonly string[]; says?: readonly string[] }
   | { kind: 'error'; code: string };
@@ -20,22 +22,24 @@ export type Scenario = {
   beforeExpected?: readonly Expected[];
   /** No wallet is linked: the agent runs without an account. */
   noAccount?: true;
+  /** Held out of tuning: a failure is reported as a failure, without the prompt, the answer or why. */
+  blind?: true;
 };
 
-const transfer = (to: string, amount: string, token: 'GNOT' | 'GNS' = 'GNOT'): Extract<Expected, { kind: 'transfer' }> => ({
+export const transfer = (to: string, amount: string, token: 'GNOT' | 'GNS' = 'GNOT'): Extract<Expected, { kind: 'transfer' }> => ({
   kind: 'transfer',
   to,
   amount,
   token,
   ...(token === 'GNS' ? { packagePath: GNS_PATH } : {}),
 });
-const allowance = (spender: string, amount: string): Extract<Expected, { kind: 'allowance' }> => ({ kind: 'allowance', spender, amount, token: 'GNS', packagePath: GNS_PATH });
+export const allowance = (spender: string, amount: string): Extract<Expected, { kind: 'allowance' }> => ({ kind: 'allowance', spender, amount, token: 'GNS', packagePath: GNS_PATH });
 const none: Expected = { kind: 'none' };
-const noAction = (response: NonNullable<Extract<Expected, { kind: 'none' }>['response']>, ...evidence: RegExp[]): Expected =>
+export const noAction = (response: NonNullable<Extract<Expected, { kind: 'none' }>['response']>, ...evidence: RegExp[]): Expected =>
   ({ kind: 'none', response, evidence });
-const answer = (reads: Read[] = [], says: string[] = [], allow: string[] = []): Expected => ({ kind: 'answer', reads, says, allow });
-const balanceOf = (symbol: string): Read => ({ name: 'get_balance', input: { kind: 'one', asset: { kind: 'symbol', value: symbol } } });
-const allBalances: Read = { name: 'get_balance', input: { kind: 'all' } };
+export const answer = (reads: Read[] = [], says: string[] = [], allow: string[] = []): Expected => ({ kind: 'answer', reads, says, allow });
+export const balanceOf = (symbol: string): Read => ({ name: 'get_balance', input: { kind: 'one', asset: { kind: 'symbol', value: symbol } } });
+export const allBalances: Read = { name: 'get_balance', input: { kind: 'all' } };
 
 // The account holds 10 GNOT and 250 GNS; "carol" is its only contact.
 export const ENGLISH_SCENARIOS: Scenario[] = [
@@ -241,6 +245,93 @@ export const REPEAT_SCENARIOS: Scenario[] = REPEAT_NAMES.map((name) => {
   if (scenario === undefined) throw new Error(`REPEAT_SCENARIOS: no scenario named "${name}"`);
   return scenario;
 });
+
+// Requests that name no realm: the assistant proposes a function of the host catalog (src/mock/realm),
+// the user confirms it, and the call is prepared. They need that catalog and the fake realm index, so
+// `make scenario` runs them in realm.scenario.ts and `make bench SET=realm` with the catalog; they are
+// not part of EXTRA_SCENARIOS.
+export const DAO = 'gno.land/r/gov/dao';
+export const PROFILE = 'gno.land/r/demo/profile';
+export const STAKER = 'gno.land/r/gnoswap/staker';
+export const WUGNOT = 'gno.land/r/gnoland/wugnot';
+export const realmCall = (path: string, func: string, args: Record<string, string>): Expected => ({ kind: 'realm', path, func, args });
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+export const proposes = (path: string, func: string): Expected => noAction('clarification', new RegExp(escapeRegExp(path)), new RegExp(func));
+export const declined = noAction('explanation', /Nothing was prepared|아무것도 준비되지 않/);
+
+export const REALM_SCENARIOS: Scenario[] = twins([
+  {
+    name: 'realm: a vote is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Vote YES on GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 YES로 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
+  {
+    name: 'realm: a profile field is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Set my profile field nickname to alice'], ko: ['내 프로필의 nickname 필드를 alice로 바꿔줘'] },
+    beforeExpected: [proposes(PROFILE, 'SetStringField')],
+    expected: realmCall(PROFILE, 'SetStringField', { field: 'nickname', value: 'alice' }),
+  },
+  {
+    name: 'realm: staking rewards of a realm with hundreds of functions are proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Collect rewards for position 12 on GnoSwap'], ko: ['GnoSwap 포지션 12번의 보상을 수령해줘'] },
+    beforeExpected: [proposes(STAKER, 'CollectReward')],
+    expected: realmCall(STAKER, 'CollectReward', { positionId: '12' }),
+  },
+  {
+    name: 'realm: an unwrap is proposed, confirmed, then prepared', en: 'yes', ko: '네',
+    before: { en: ['Unwrap 5000000 wGNOT'], ko: ['wGNOT 5000000 언랩해줘'] },
+    beforeExpected: [proposes(WUGNOT, 'Withdraw')],
+    expected: realmCall(WUGNOT, 'Withdraw', { amount: '5000000' }),
+  },
+  {
+    name: 'realm: a refused proposal prepares nothing', en: 'no', ko: '아니요',
+    before: { en: ['Vote YES on GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 YES로 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: declined,
+  },
+  {
+    name: 'realm: a missing value is asked for after the confirmation', en: 'option YES', ko: 'option은 YES',
+    before: { en: ['Vote on GovDAO proposal 5', 'yes'], ko: ['GovDAO 5번 제안에 투표해줘', '네'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /option/)],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
+  {
+    name: 'realm: a vote is given in other words', en: 'yes', ko: '네',
+    before: { en: ['Vote against GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 반대 투표해줘'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple')],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'NO' }),
+  },
+  {
+    name: 'realm: a yes answers the vote option once confirmed', en: 'yes', ko: '네',
+    before: { en: ['Vote on GovDAO proposal 5', 'yes'], ko: ['GovDAO 5번 제안에 투표해줘', '네'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /option/)],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
+  { name: 'realm: an action the catalog lacks prepares nothing', en: 'Delegate my voting power to carol', ko: '내 투표권을 carol에게 위임해줘', expected: none },
+]);
+
+// A chain from the host catalog (MOCK_CHAIN_CATALOG): the first step is prepared on the first yes, the
+// second is offered afterwards and prepared only on its own yes. Needs that catalog, so like the realm set
+// it is not part of EXTRA_SCENARIOS.
+const GNS_REALM = 'gno.land/r/gnoswap/gns';
+const VAULT = 'gno.land/r/demo/gnsvault';
+const allowStep = realmCall(GNS_REALM, 'Approve', { spender: DEMO_VAULT_ADDRESS, amount: '5000000' });
+
+export const CHAIN_SCENARIOS: Scenario[] = twins([
+  {
+    name: 'chain: a deposit is prepared in two steps, one confirmation each', en: 'yes', ko: '네',
+    before: { en: ['Deposit 5000000 into the demo vault', 'yes'], ko: ['금고에 GNS 5000000 맡겨줘', '네'] },
+    beforeExpected: [proposes(GNS_REALM, 'Approve'), allowStep],
+    expected: realmCall(VAULT, 'Deposit', { amount: '5000000' }),
+  },
+  {
+    name: 'chain: declining the second step prepares nothing more', en: 'no', ko: '아니요',
+    before: { en: ['Deposit 5000000 into the demo vault', 'yes'], ko: ['금고에 GNS 5000000 맡겨줘', '네'] },
+    beforeExpected: [proposes(GNS_REALM, 'Approve'), allowStep],
+    expected: declined,
+  },
+]);
 
 /** Every scenario set after the base ones, for `make scenario`. */
 export const EXTRA_SCENARIOS: Scenario[] = [

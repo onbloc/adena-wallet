@@ -16,7 +16,8 @@ const tool = (name: string): RemoteTool => ({
 });
 
 const walletTool = (name: string, effect: WalletTool['effect']): WalletTool => ({
-  ...tool(name),
+  definition: tool(name).definition,
+  execute: async () => ({ kind: 'result', value: `${name} ran` }),
   effect,
 });
 

@@ -351,6 +351,35 @@ describe('Onbloc discovered read policy', () => {
       expect(await run.dispatch({ name: 'get_transaction', input: { txHash: 'hash' } })).toEqual({ kind: 'denied', code: 'MCP_TOOL_ERROR' });
     } finally { run.close(); }
   });
+  describe('a result only host code reads', () => {
+    const big = (functions: number) => ({ path: realm, functions: Array.from({ length: functions }, (_, i) => ({ name: `Func${i}`, signature: `func Func${i}(cur realm, n int64)` })) });
+    const tooLarge = { kind: 'denied', code: 'MCP_RESULT_TOO_LARGE' };
+
+    it('allows a realm index well past the limit a model is handed, but only when the dispatch says so', async () => {
+      const output = big(370);
+      expect(JSON.stringify(output).length).toBeGreaterThan(12_000);
+      const { run } = await open([{ name: 'get_realm_info', output }]);
+      try {
+        // As a model's proposal is dispatched, and as code dispatches without the flag: the old limit.
+        expect(await run.dispatch({ name: 'get_realm_info', input: { path: realm } })).toEqual(tooLarge);
+        expect(await run.dispatch({ name: 'get_realm_info', input: { path: realm } }, { forCode: false as unknown as true })).toEqual(tooLarge);
+        const read = await run.dispatch({ name: 'get_realm_info', input: { path: realm } }, { forCode: true });
+        expect(read).toMatchObject({ kind: 'result', value: { untrustedData: { path: realm } } });
+      } finally { run.close(); }
+    });
+
+    it('still has a ceiling, and the raised limit belongs to the realm index alone', async () => {
+      const { run } = await open([
+        { name: 'get_realm_info', output: big(4000) },
+        { name: 'get_token_info', output: { content: 'x'.repeat(12_001) } },
+      ]);
+      try {
+        expect(await run.dispatch({ name: 'get_realm_info', input: { path: realm } }, { forCode: true })).toEqual(tooLarge);
+        expect(await run.dispatch({ name: 'get_token_info', input: { tokenKey: realm } }, { forCode: true })).toEqual(tooLarge);
+      } finally { run.close(); }
+    });
+  });
+
   it('allows dynamically discovered reads only with host trust and never injects identity into new tools', async () => {
     const catalog: FakeOnblocTool[] = [
       { name: 'find_realm', inputSchema: { type: 'object', properties: { query: { type: 'string' } },

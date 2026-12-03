@@ -56,7 +56,12 @@ export type Decision = { auditFailed?: true } & (
 /** A tool offered by an external source (an MCP server): how it looks to the model, and how to run it. */
 export type RemoteTool = Readonly<{
   definition: { name: string; description: string; jsonSchema: Tool['inputSchema'] };
-  execute(raw: unknown): Promise<Decision>;
+  /**
+   * `forCode`: the host's own code reads the result and no model ever sees it, so a source may
+   * allow a larger one than it would hand to a model. Only code that dispatches sets it; a model's
+   * proposal never can.
+   */
+  execute(raw: unknown, forCode?: true): Promise<Decision>;
 }>;
 
 /** A trusted, run-bound wallet operation. Preparing a transaction does not sign or send it. */

@@ -6,6 +6,7 @@ export const ToolName = {
   Transfer: 'transfer',
   Approve: 'approve',
   GetApprovals: 'get_approvals',
+  CallRealm: 'call_realm',
 } as const;
 export type ToolName = (typeof ToolName)[keyof typeof ToolName];
 
@@ -31,6 +32,10 @@ export const WalletErrorCode = {
   /** The wallet app failed or refused for a reason of its own; the message says why. */
   WalletFailed: 'wallet_failed',
   InsufficientBalance: 'insufficient_balance',
+  /** A realm call argument does not fit its parameter type. */
+  InvalidArgument: 'invalid_argument',
+  /** A dry run showed that the transaction would fail, so it was not handed over. */
+  SimulationFailed: 'simulation_failed',
 } as const;
 export type WalletErrorCode = (typeof WalletErrorCode)[keyof typeof WalletErrorCode];
 
@@ -39,5 +44,7 @@ export const TransactionType = {
   Transfer: 'transfer',
   /** A token allowance: the owner lets a spender use an amount of one token. */
   Allowance: 'allowance',
+  /** A call to an exported crossing function of a realm, with no coins attached. */
+  RealmCall: 'realm_call',
 } as const;
 export type TransactionType = (typeof TransactionType)[keyof typeof TransactionType];

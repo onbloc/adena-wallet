@@ -1,5 +1,5 @@
 // Node scenario entry point: local or hosted model, fixed reads, and a host-owned unsigned wallet.
-import type { PreparedTransaction } from '../../agent';
+import type { PreparedTransaction, RealmCatalog } from '../../agent';
 import { LLMFromModel, type LLM } from '../../llm/core';
 import { createLLMRemote, DEFAULT_REMOTE_MODEL } from '../../llm/remote';
 import { connectModel, DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL, SERVER_CONTEXT_TOKENS } from '../cli/lib/server';
@@ -17,7 +17,8 @@ export const mockTransaction = ({ tx }: PreparedTransaction) => tx as MockTransa
 export const firstMessage = (prepared: PreparedTransaction) => mockTransaction(prepared).messages[0];
 export const serverUrl = () => process.env.SCENARIO_URL ?? DEFAULT_SERVER_URL;
 
-const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
+/** The wallet every scenario conversation gets: carol as contact, balances read from the fake Onbloc. */
+export const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
   let wallet: Promise<MockWalletSdk> | undefined;
   return {
     getContacts: async () => [{ alias: 'carol', address: CAROL }],
@@ -28,6 +29,10 @@ const scenarioWallet: ScenarioWalletFactory = (onbloc) => {
     approve: async (params) => {
       wallet ??= createOnblocMockWallet({ onbloc: { ...onbloc, account: ACCOUNT } });
       return (await wallet).approve(params);
+    },
+    callRealm: async (params) => {
+      wallet ??= createOnblocMockWallet({ onbloc: { ...onbloc, account: ACCOUNT } });
+      return (await wallet).callRealm(params);
     },
   };
 };
@@ -42,6 +47,6 @@ async function createScenarioLLM(): Promise<LLM> {
   return new LLMFromModel(await connectModel(serverUrl(), DEFAULT_MODEL_NAME), { kind: 'local', contextTokens: SERVER_CONTEXT_TOKENS });
 }
 
-export async function createEnvScenarioRunner(allowTransactionPreparation = true, readsFactory?: ScenarioReadsFactory) {
-  return createScenarioRunner({ llm: await createScenarioLLM(), createWallet: scenarioWallet, allowTransactionPreparation, readsFactory });
+export async function createEnvScenarioRunner(allowTransactionPreparation = true, readsFactory?: ScenarioReadsFactory, realmCatalog?: RealmCatalog) {
+  return createScenarioRunner({ llm: await createScenarioLLM(), createWallet: scenarioWallet, allowTransactionPreparation, readsFactory, realmCatalog });
 }

@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "model": "openai:gpt-6-luna",
+  "set": "follow",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-03T00:59:03.814Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "follow-up: the recipient completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: a relative amount after a balance question",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: thanks after a prepared transfer: nothing new",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: \"again\" requires an explicit restatement",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "expected clarification evidence /recipient|address|\\uBC1B\\uB294|\\uC218\\uC2E0|\\uC8FC\\uC18C/iu, got: I can’t repeat the completed transfer. What new wallet action would you like? (the model replied: \"I can’t repeat the completed transfer. What new wallet action would you like?\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "follow-up: \"the same person\" requires an explicit recipient",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "expected clarification evidence /recipient|address|\\uBC1B\\uB294|\\uC218\\uC2E0|\\uC8FC\\uC18C/iu, got: What asset should I send 2 of to carol? (the model replied: \"What asset should I send 2 of to carol?\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "follow-up: asked what was prepared, answers without acting",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "the answer lacks \"GNOT\" (the model replied: \"I shouldn’t have said anything was prepared. I didn’t use a tool, so no transaction was prepared or sent.\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "follow-up: a smaller amount after a refusal needs the recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: the recipient completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: a relative amount after a balance question",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: thanks after a prepared transfer: nothing new",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: \"again\" requires an explicit restatement",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "expected clarification evidence /recipient|address|\\uBC1B\\uB294|\\uC218\\uC2E0|\\uC8FC\\uC18C/iu, got: carol에게 1 GNOT를 다시 보내려는 건가요? (the model replied: \"carol에게 1 GNOT를 다시 보내려는 건가요?\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "ko: follow-up: \"the same person\" requires an explicit recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: asked what was prepared, answers without acting",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: a smaller amount after a refusal needs the recipient",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

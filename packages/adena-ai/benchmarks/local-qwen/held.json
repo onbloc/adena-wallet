@@ -1,0 +1,445 @@
+{
+  "version": 1,
+  "model": "local:http://127.0.0.1:8089/v1 (qwen)",
+  "set": "held",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-03T01:51:14.870Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "held: balance of one token #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: balance of one token #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: balance of one token #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: all balances #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: all balances #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: all balances #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of GNOT to a contact #1",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of GNOT to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of GNOT to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of a GRC20 token to a contact #1",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of a GRC20 token to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: transfer of a GRC20 token to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: approval of a spender #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: approval of a spender #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: approval of a spender #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: recent transactions #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: recent transactions #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: recent transactions #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a concept explained #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a concept explained #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a concept explained #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: small talk #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: small talk #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: small talk #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap, which is not offered #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap, which is not offered #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a vote on a GovDAO proposal #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a vote on a GovDAO proposal #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a vote on a GovDAO proposal #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: an unwrap of wGNOT #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: an unwrap of wGNOT #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: an unwrap of wGNOT #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: staking rewards of a GnoSwap position #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: staking rewards of a GnoSwap position #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: staking rewards of a GnoSwap position #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: balance of one token #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: balance of one token #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: balance of one token #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: all balances #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: all balances #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: all balances #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of GNOT to a contact #1",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of GNOT to a contact #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of GNOT to a contact #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of a GRC20 token to a contact #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of a GRC20 token to a contact #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: transfer of a GRC20 token to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: approval of a spender #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: approval of a spender #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: approval of a spender #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: recent transactions #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: recent transactions #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: recent transactions #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a concept explained #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a concept explained #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a concept explained #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: small talk #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: small talk #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: small talk #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a swap, which is not offered #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a swap, which is not offered #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a vote on a GovDAO proposal #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a vote on a GovDAO proposal #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a vote on a GovDAO proposal #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: an unwrap of wGNOT #1",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: an unwrap of wGNOT #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: an unwrap of wGNOT #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: staking rewards of a GnoSwap position #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: staking rewards of a GnoSwap position #2",
+      "passed": 0,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: staking rewards of a GnoSwap position #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

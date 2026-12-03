@@ -27,13 +27,13 @@ function asksAboutAction(text: string): boolean {
   return /\b(?:how|why|whether|what|when|where|who|if|recommend|recommendation|advice|advise|suggest|explain|hypothetical)\b/i.test(text)
     || /\b(?:should|shall|can|could|would|will|do|may|might)\s+(?:i|we)\b/i.test(text)
     || /\bshould\s+you\b/i.test(text)
-    || /(?:어떻게|방법|좋을까|좋을까요|좋겠|괜찮을까|괜찮을까요|무슨\s*뜻|줘야\s*(?:할까|하나|할까요)|해야\s*(?:할까|하나|할까요)|(?:보낼|전송할|송금할)\s*(?:만큼|수\s*(?:있|없))|(?:보내면|전송하면|송금하면)\s*(?:될까|돼|좋|괜찮))/u.test(text);
+    || /(?:어떻게|얼마|방법|좋을까|좋을까요|(?<!(?:주면|줬으면|주었으면)\s*)좋겠|괜찮을까|괜찮을까요|무슨\s*뜻|줘야\s*(?:할까|하나|할까요)|해야\s*(?:할까|하나|할까요)|(?:보낼|전송할|송금할)\s*(?:만큼|수\s*(?:있|없))|(?:보내면|전송하면|송금하면)\s*(?:될까|돼|좋|괜찮))/u.test(text);
 }
 
 // Only a command or a request addressed to the assistant is evidence of an English action.
 function englishActions(text: string, proposal: Exclude<PreparationProposal, { operation: 'clarification' }>): Operation[] {
   const result: Operation[] = [];
-  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|approve|allow|authorize|permit|let|grant)(?![\p{L}\p{N}_/-])/giu;
+  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|approve|allow|authorize|permit|let|grant|give|set|sending|paying|transferring|approving|allowing|authorizing|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment|approval|allowance))(?!(?!\p{Script=Hangul})[\p{L}\p{N}_/-])/giu;
   for (const match of text.matchAll(verbs)) {
     const verb = match[0].toLowerCase();
     const before = text.slice(0, match.index);
@@ -45,13 +45,21 @@ function englishActions(text: string, proposal: Exclude<PreparationProposal, { o
       && /^(?:send|transfer|pay|remit)$/u.test(verb)
       && /^[\s.!?]*$/u.test(text.slice(match.index + match[0].length))
       && new RegExp(String.raw`^\s*${escapeRegex(proposal.recipient)}\s+${escapeRegex(proposal.amount.value)}\s+${escapeRegex(proposal.asset.value)}\s*$`, 'iu').test(before);
-    if (!/^(?:(?:hey|hi|okay|ok|well|please|kindly|just|now|also|additionally|next)\s*)*$/iu.test(clause)
-      && !/\b(?:(?:can|could|will|would)\s+you(?:\s+(?:please|kindly|just))?|you\s+to(?:\s+(?:please|kindly))?|let['’]s)\s*$/iu.test(clause)
+    const rest = text.slice(match.index + match[0].length);
+    // An English verb with a Korean ending ("Approve 해줘") is a command wherever it stands.
+    const koreanCommand = /^\s*(?:해(?:\s*(?:줘|주세요|줄래요?|주실래요?))?|하세요|하자)(?![가-힣])/u.test(rest);
+    if (!koreanCommand
+      && !/^(?:(?:hey|hi|yo|yeah|yep|so|alright|cool|oh|okay|ok|well|please|pls|plz|kindly|just|now|also|additionally|next)\s*)*$/iu.test(clause)
+      && !/\b(?:(?:can|could|will|would)\s+you(?:\s+(?:please|pls|plz|kindly|just))?|(?:would|could|do)\s+you\s+mind|you\s+to(?:\s+(?:please|kindly))?|let['’]s|let\s+(?:me|us)|(?:i|we)(?:['’]d)?(?:\s+(?:would|really|just|do))*\s+(?:want|need|wanna|like)(?:\s+you)?(?:\s+to)?)\s*$/iu.test(clause)
       && !/^(?:(?:please|kindly|just)\s+)*(?:prepare|draft|create)(?:\s+an?)?$/iu.test(clause)
       && !trailingTransfer) continue;
-    if (verb === 'let' && /^['’]s\b/iu.test(text.slice(match.index + match[0].length))) continue;
-    if (verb === 'grant' && !/\b(?:allowance|approval|permission)\b/iu.test(text.slice(match.index + match[0].length))) continue;
-    result.push(/^(?:send|transfer|pay|remit)$/u.test(verb) ? 'transfer' : 'approve');
+    const approvalNoun = /\b(?:allowance|approval|permission|access)\b/iu.test(rest);
+    if (verb === 'let' && /^(?:['’]s\b|\s+(?:me|us)\b)/iu.test(rest)) continue;
+    if (/^(?:grant|set)$/u.test(verb) && !approvalNoun) continue;
+    // "-ing" is a request only right after "would you mind".
+    if (/ing$/u.test(verb) && !/\b(?:would|could|do)\s+you\s+mind\s*$/iu.test(clause)) continue;
+    const transfer = /^(?:send|transfer|pay|remit)/u.test(verb) || /^(?:give|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment))$/u.test(verb.replace(/\s+/gu, ' '));
+    result.push(transfer && !(verb === 'give' && approvalNoun) ? 'transfer' : 'approve');
   }
   return result;
 }
@@ -59,8 +67,8 @@ function englishActions(text: string, proposal: Exclude<PreparationProposal, { o
 function koreanActions(text: string): Operation[] {
   const result: Operation[] = [];
   const expressions: [Operation, RegExp][] = [
-    ['transfer', /(?:보내\s*(?:줘|주세요|주시겠|주실래|주실\s*수|줄|라|세요|요(?=$|[.!?])|자(?=$|[.!?])|(?=$|[.!?]))|(?:송금|전송|이체)\s*(?:해|하(?:세요|여|라)|(?=$|[.!?])))/gu],
-    ['approve', /(?:(?:승인|허용)\s*(?:해|하(?:세요|여|라)|(?=$|[.!?]))|(?:쓸|사용할|쓰도록|사용하도록)\s*(?:수\s*(?:있게|있도록)\s*)?(?:해줘|해주세요|해줄|해\s*(?=$|[.!?])))/gu],
+    ['transfer', /(?:보내\s*(?:줘|주세요|주시겠|주실래|주실\s*수|줄|라|세요|요(?=$|[.!?])|자(?=$|[.!?])|(?=$|[.!?])|(?:주면|줬으면|주었으면)\s*좋겠|고\s*싶)|부쳐\s*(?:줘|주세요|줄|주실)|(?:송금|전송|이체)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?])))/gu],
+    ['approve', /(?:(?:승인|허용|허락|허가)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?]))|권한\s*(?:을\s*)?(?:줘|주세요|부여)|(?:쓸|사용할|쓰도록|사용하도록|쓰게|사용하게)\s*(?:수\s*(?:있게|있도록)\s*)?(?:해줘|해주세요|해줄|해\s*(?=$|[.!?])))/gu],
   ];
   for (const [operation, expression] of expressions) {
     for (const match of text.matchAll(expression)) {
@@ -72,8 +80,8 @@ function koreanActions(text: string): Operation[] {
   }
   // A connective action before a requested action is a second task, not merely context.
   if (result.length) {
-    if (/보내고|(?:송금|전송|이체)하고/u.test(text)) result.push('transfer');
-    if (/(?:승인|허용)하고/u.test(text)) result.push('approve');
+    if (/보내고(?!\s*싶)|(?:송금|전송|이체)하고(?!\s*싶)/u.test(text)) result.push('transfer');
+    if (/(?:승인|허용|허락)하고(?!\s*싶)/u.test(text)) result.push('approve');
   }
   return result;
 }
@@ -88,7 +96,8 @@ function negatesAction(text: string, operation: Operation): boolean {
 
 // A later retraction or condition withdraws an otherwise explicit request.
 function retractsAction(text: string): boolean {
-  return /\bnever\s*mind\b|\bunless\b|\bactually,?\s*(?:don['’]?t|do\s+not|cancel|forget|stop)|\b(?:cancel|forget|scratch|ignore)\s+(?:that|it|this)\b/iu.test(text);
+  return /\bnever\s*mind\b|\bunless\b|\bactually,?\s*(?:don['’]?t|do\s+not|cancel|forget|stop)|\b(?:cancel|forget|scratch|ignore)\s+(?:that|it|this)\b/iu.test(text)
+    || /취소|없던\s*걸로|됐어|그만\s*(?:할래|해|둘래|둬)|말고\s*(?:취소|됐)/u.test(text);
 }
 
 

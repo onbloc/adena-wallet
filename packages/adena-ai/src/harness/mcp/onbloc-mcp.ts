@@ -43,6 +43,9 @@ const permissions: Readonly<Record<string, DiscoveredReadPermission>> = {
   get_token_info: { requiredFields: ['tokenKey'] },
   get_transaction: { requiredFields: ['txHash'] },
 };
+// Reads whose result only host code consumes may be larger than what a model is handed: a realm's
+// function list is read to verify one function, and GnoSwap's staker lists 370 (about 45,000 chars).
+const codeResultChars: Readonly<Record<string, number>> = { get_realm_info: 256_000 };
 const maxDiscoveryPages = 4;
 const maxDiscoveredTools = 32;
 const maxCatalogChars = 32_000;
@@ -68,9 +71,9 @@ function withPageSize(input: unknown, size: number): unknown {
 function limitItems(remote: RemoteTool, pageSize?: number): RemoteTool {
   return {
     ...remote,
-    async execute(given) {
+    async execute(given, forCode) {
       const input = pageSize === undefined ? given : withPageSize(given, pageSize);
-      const result = await remote.execute(input);
+      const result = await remote.execute(input, forCode);
       if (result.kind !== 'result' || !input || typeof input !== 'object' || !('limit' in input) ||
         !Number.isSafeInteger(input.limit) || typeof input.limit !== 'number' || input.limit <= 0 ||
         !result.value || typeof result.value !== 'object' || !('untrustedData' in result.value)) return result;
@@ -131,6 +134,7 @@ export function createOnblocReader({
             trustedServerEnforcesReadOnly,
             context: { account: address, chainId },
             validator,
+            codeResultChars: Object.hasOwn(codeResultChars, name) ? codeResultChars[name] : undefined,
             call: args => client.request({ method: 'tools/call', params: { name, arguments: args } }, CallToolResultSchema, options),
             accepts(data, input, accountBound) {
               const requestedHash = input.txHash;

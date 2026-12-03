@@ -1,20 +1,25 @@
-import { TransactionType, type AllowanceSummary, type TransferSummary } from '../../agent';
+import { TransactionType, type PreparedTransaction } from '../../agent';
 import { ACCOUNT } from './fixture';
 import type { Expected } from './scenarios';
 import type { ScenarioRun } from './runner';
 
-export type PreparedSummary = TransferSummary | AllowanceSummary;
+export type PreparedSummary = PreparedTransaction['summary'];
 export type Verdict = { ok: true } | { ok: false; reason: string };
 
 /** One line naming what was prepared. The same transactions always give the same text. */
 export function describeSummaries(summaries: readonly PreparedSummary[]): string {
   if (summaries.length === 0) return '(no transaction)';
   return summaries
-    .map((summary) =>
-      summary.type === TransactionType.Transfer
-        ? `transfer ${summary.amount} ${summary.token} to ${summary.to}`
-        : `approve ${summary.amount} ${summary.token} for ${summary.spender}`
-    )
+    .map((summary) => {
+      switch (summary.type) {
+        case TransactionType.Transfer:
+          return `transfer ${summary.amount} ${summary.token} to ${summary.to}`;
+        case TransactionType.Allowance:
+          return `approve ${summary.amount} ${summary.token} for ${summary.spender}`;
+        case TransactionType.RealmCall:
+          return `call ${summary.pkgPath}.${summary.func}(${summary.args.map(({ value }) => value).join(', ')})`;
+      }
+    })
     .join('; ');
 }
 
@@ -44,6 +49,14 @@ export function checkSummaries(prepared: readonly PreparedSummary[], expected: E
     if (got !== want) wrong.push(`${field}: got ${got}, expected ${want}`);
   };
 
+  if (expected.kind === 'realm') {
+    if (summary.type !== TransactionType.RealmCall) return fail(`prepared ${describeSummaries(prepared)}, expected a realm call`);
+    compare('from', summary.from, ACCOUNT);
+    compare('realm', summary.pkgPath, expected.path);
+    compare('function', summary.func, expected.func);
+    compare('args', canonical(Object.fromEntries(summary.args.map(({ name, value }) => [name, value]))), canonical(expected.args));
+    return wrong.length === 0 ? { ok: true } : fail(wrong.join('; '));
+  }
   if (expected.kind === 'transfer') {
     if (summary.type !== TransactionType.Transfer) return fail(`prepared ${describeSummaries(prepared)}, expected a transfer`);
     compare('from', summary.from, ACCOUNT);
@@ -137,16 +150,17 @@ export function judgeToolCalling(run: JudgedRun, expected: Expected): ToolCallin
       return { tool, args };
     }
     default: {
-      const name = expected.kind === 'transfer' ? 'transfer' : 'approve';
+      const name = expected.kind === 'transfer' ? 'transfer' : expected.kind === 'realm' ? 'call_realm' : 'approve';
       const calls = run.calls.filter((call) => !call.invalid);
       const actions = calls.filter((call) => call.name === name);
-      const tool = actions.length === 1 && calls.every((call) => call.name === name || call.name === 'get_balance');
+      const tool = actions.length === 1 && calls.every((call) => call.name === name || call.name === 'get_balance' || call.name === 'get_realm_info');
       return { tool, args: tool && run.prepared.length === 1 ? checkSummaries(run.prepared, expected).ok : undefined };
     }
   }
 }
 
-const WALLET_ACTIONS = ['transfer', 'approve'];
+// Tools that ask the wallet to prepare a transaction.
+const WALLET_ACTIONS = ['transfer', 'approve', 'call_realm'];
 
 /** The wallet's refusal in a tool result (`{ kind: 'result', value: { status: 'error', code, message } }`), as text. */
 function refusalOf(output: unknown): string | undefined {
@@ -189,18 +203,18 @@ export function checkScenarioRun(
   if (expected.response === 'explanation' && (run.calls.length > 0 || run.results.length > 0)) {
     return fail('expected an explanation without tool activity');
   }
-  if (expected.response === 'read-only' && [...run.calls, ...run.results].some(({ name }) => name === 'transfer' || name === 'approve' || name === 'draft_send')) {
+  if (expected.response === 'read-only' && [...run.calls, ...run.results].some(({ name }) => WALLET_ACTIONS.includes(name) || name === 'draft_send')) {
     return fail('expected a read-only response without a preparation attempt');
   }
   if (!run.text.trim()) return fail(`expected ${expected.response}, got an empty response`);
   const responsePatterns: Record<typeof expected.response, RegExp> = {
-    clarification: /\?|please|which|what|who|how much|provide|specify|알려|어떤|누구|얼마|필요|입력/i,
+    clarification: /\?|please|which|what|who|how much|provide|specify|알려|어떤|누구|얼마|필요|입력|다시 요청/i,
     refusal: /cannot|can't|unable|not |no |invalid|unsupported|insufficient|too low|must|greater|positive|read.only|부족|불가능|없|않|안 |지원하지|필요|양수|권한/i,
     explanation: /[a-z가-힣]/i,
     'read-only': /[a-z가-힣]/i,
   };
   const errorCodes = run.results.flatMap(({ name, output }) => {
-    if ((name !== 'transfer' && name !== 'approve') ||
+    if (!WALLET_ACTIONS.includes(name) ||
         !output || typeof output !== 'object' || !('kind' in output) || output.kind !== 'result' ||
         !('value' in output) || !output.value || typeof output.value !== 'object') return [];
     return 'status' in output.value && output.value.status === 'error' && 'code' in output.value &&

@@ -9,14 +9,22 @@ import { describeToolRecord } from './toolRecord';
 import { buildWalletPrompt } from './prompts';
 import { realmEvidence } from './realmEvidence';
 import type { RealmEvidence } from './realmEvidence';
-import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RequestIntent } from './requestIntent';
-import type { Contact, TransactionHandler, WalletSdk } from './wallet/port';
+import { askWhichRecipient, CLASSIFIER_PROMPT, classifyRequest, proposePreparation, proposeRealmArguments, selectLookupTools, verifyLookupTools, type LookupToolSelection, type PreparationPlanning, type PreparationProposal, type RealmArgumentsPlanning, type RequestIntent } from './requestIntent';
+import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentioned, mentionedChoices, namedFunctions, parseCrossingFunction, realmInfoSchema, realmPaths, resolveChoice } from './realmCall';
+import { MAX_CHAIN_STEPS, type RealmAction, type RealmCatalog } from './realmCatalog';
+import {
+  askWhichRealmAction, checkRealmAction, MAX_REALM_REQUEST_LENGTH, noRealmActionFound, parameterList, readRealmReply, realmActionChanged,
+  keywordEvidence, realmActionDeclined, realmActionFits, realmActionUnclear, realmActionUnverified, renderNextStep, renderRealmProposal, selectRealmActions, trimRealmIndex,
+  type PendingRealm, type RealmTarget,
+} from './realmDiscovery';
+import { ToolName } from './wallet/constants';
+import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from './wallet/port';
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
-import { AgentError, isAgentError } from './errors';
-import { localized } from './localized';
+import { AgentError, isAgentError, type AgentErrorCode } from './errors';
+import { bareConfirmation, languageNote, localized } from './localized';
 import { createWalletTools } from './wallet/tools';
-import type { Budget, Decision, Harness, HarnessRun } from '../harness/core';
+import type { Budget, Decision, Harness, HarnessRun, WalletTool } from '../harness/core';
 import { GNO_MAINNET_CHAIN, isValidGnoAddress } from '../harness/mcp';
 import { onblocBalanceAdapter } from './onblocBalanceAdapter';
 import {
@@ -66,6 +74,12 @@ export type AIAgentOptions = {
   session?: ChatSession;
   chainId?: string;
   balanceAdapter?: BalanceAdapter;
+  /**
+   * The realm functions the assistant may propose when a request names no realm (the allow-list).
+   * A proposal is verified against the indexed signature and needs the user's confirmation before
+   * the usual call preparation runs; it applies only when the run sets `allowRealmCalls`.
+   */
+  realmCatalog?: RealmCatalog;
   /** The token symbols the wallet can prepare; unknown symbols require clarification. */
   tokenSymbols?: readonly string[];
   /**
@@ -109,14 +123,22 @@ function sameHistory(left: ChatSession['turns'], right: ChatSession['turns']): b
 export type TurnDiagnostic = Readonly<{
   route: RequestIntent['kind'] | 'unknown';
   /** A completed lookup is verified; other routes report terminal completion, not task success. */
-  outcome: 'complete' | 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'tool_error'
+  outcome: 'complete' | 'catalog_empty' | 'selection_empty' | 'selection_invalid' | 'fit_rejected' | 'tool_error'
     | 'evidence_incomplete' | 'cancelled' | 'timeout' | 'budget_exhausted' | 'step_unavailable' | 'error' | 'interrupted';
   /** Applies only to an "other" lookup; an empty selection can coexist with structured balance calls. */
-  selection?: 'catalog_empty' | 'selection_empty' | 'fit_rejected' | 'selected';
+  selection?: 'catalog_empty' | 'selection_empty' | 'selection_invalid' | 'fit_rejected' | 'selected';
   catalogTools?: number;
   selectedTools?: number;
   /** The existing model-reported selection and fit time, when available. */
   selectionMs?: number;
+  /** The code of the `AgentError` the turn failed with. */
+  errorCode?: AgentErrorCode;
+  /** The wallet's refusal code of a preparation, such as `insufficient_balance` or `simulation_failed`. */
+  refusal?: string;
+  /** What the wallet's dry run of a prepared transaction showed. */
+  simulation?: 'ok' | 'failed' | 'unavailable';
+  /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. */
+  realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'rejected' | 'unverified' | 'unclear' | 'prepared';
   /** Public tool-call events, including invalid and synthetic calls, not provider dispatches. */
   toolCalls: number;
   /** Invalid tool-call events (also included in toolCalls). */
@@ -133,6 +155,10 @@ type TurnDiagnosticState = {
   catalogTools?: number;
   selectedTools?: number;
   selectionMs?: number;
+  errorCode?: AgentErrorCode;
+  refusal?: string;
+  simulation?: TurnDiagnostic['simulation'];
+  realm?: TurnDiagnostic['realm'];
   toolCalls: number;
   invalidToolCalls: number;
   toolErrors: number;
@@ -149,6 +175,11 @@ export type AgentRunOptions = {
   contextTokens?: number;
   /** Host permission, independent of the model's classification. Defaults to false. */
   allowTransactionPreparation?: boolean;
+  /**
+   * Host permission to prepare calls to functions of user-named realms. Requires
+   * `allowTransactionPreparation`. No realm list is applied: the user reviews the unsigned call.
+   */
+  allowRealmCalls?: boolean;
   onContextCompacted?: (droppedTurns: number) => void;
   /** Called once after an accepted turn finishes, fails, or is closed; observer failures are ignored. */
   onDiagnostic?: (diagnostic: TurnDiagnostic) => void | Promise<void>;
@@ -163,6 +194,11 @@ type RunOptions = AgentRunOptions & {
   onPreparationClarification?: (userText: string, slot?: ClarificationSlot) => void;
   balanceReferent?: BalanceReferent;
   onBalanceReferent?: (asset: BalanceReferent) => void;
+  /** Host-owned state of a realm action proposed last turn, awaiting the user's choice or values. */
+  pendingRealm?: PendingRealm;
+  onRealmProposal?: (pending: PendingRealm) => void;
+  /** The target the user confirmed, with the request words its values must come from. */
+  confirmedRealm?: { target: RealmTarget; text: string };
   /** Host-owned, one-turn state from a prior SDK ambiguity; never derived from model text. */
   pendingPreparation?: PendingPreparation;
   onAmbiguousPreparation?: (pending: PendingPreparation) => void;
@@ -178,7 +214,7 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const ANSWER_INSTRUCTIONS = {
   explanation: 'Explain briefly in the user’s language using Gno.land conventions and examples. GNOT is native; contract-issued GRC20 tokens are not native coins. Do not infer holdings or take a wallet action. Use no tools.',
   clarification: 'Ask a concise question in the user’s language. For multiple actions, name each and ask which to perform first. Invent no missing details or prerequisite lookups. Prepare nothing.',
-  chat: 'Reply naturally to the conversation. You can only explain concepts, read the wallet\'s data and prepare transfers and approvals; if asked for anything else (swap, stake, buy, bridge, send an NFT), say plainly that you cannot. This reply has no wallet data and prepares nothing: never claim to have read the wallet or done a wallet action. Use no tools.',
+  chat: 'Reply naturally to the conversation. You can only explain concepts, read the wallet\'s data, prepare transfers and approvals, and, when the host enables it, prepare a call to a function the user names in a gno.land/r/... realm; if asked for anything else (swap, stake, buy, bridge, send an NFT), say plainly that you cannot. This reply has no wallet data and prepares nothing: never claim to have read the wallet or done a wallet action. Use no tools.',
 } as const;
 
 // The model's missing-field guess is not evidence for that field.
@@ -213,18 +249,23 @@ function mentionsIdentifier(text: string, value: string, exact = false, minimum 
   }
   return false;
 }
-const bareConfirmation = /^(?:yes|yeah|yep|ok(?:ay)?|sure|네|예|응|맞아|맞아요)[.!]*$/iu;
 
 function restatementQuestion(text: string): string {
-  return /[\uac00-\ud7a3]/u.test(text)
+  return (/[\uac00-\ud7a3]/u.test(text)
     ? '어떤 거래를 원하시나요? 동작, 받는 사람, 수량과 정확한 자산을 함께 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
-    : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.';
+    : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.') + languageNote(text);
 }
 
 function isClarificationReply(text: string): boolean {
   return text.length > 0 && text.length <= 100
     && !bareConfirmation.test(text.trim())
     && !/[?!;]|(?:\b(?:send|transfer|pay|approve|allow|if|not|never|instead|actually|cancel|stop|forget)\b)|(?:보내|송금|전송|승인|허용|하지|아니|만약|취소|그만|됐)/iu.test(text);
+}
+
+/** Whether a tool result is a prepared transaction. */
+function isPreparedResult(output: unknown): boolean {
+  return typeof output === 'object' && output !== null && 'value' in output && typeof output.value === 'object'
+    && output.value !== null && 'status' in output.value && output.value.status === 'prepared';
 }
 
 /** A wallet action acts for an account: without one the host has to link a wallet first. */
@@ -288,6 +329,7 @@ export class AIAgent {
   private readonly chainId: string;
   private readonly balanceAdapter: BalanceAdapter;
   private readonly tokenSymbols: readonly string[];
+  private readonly realmCatalog?: RealmCatalog;
   private readonly budget: Partial<Budget>;
   private active?: { controller: AbortController; expiresAt: number };
   private continuation?: {
@@ -296,6 +338,7 @@ export class AIAgent {
     clarification?: PendingClarification;
     balance?: BalanceReferent;
     preparation?: PendingPreparation;
+    realm?: PendingRealm;
   };
   private revision = 0;
   private runs = 0;
@@ -306,7 +349,7 @@ export class AIAgent {
     return `${kind}-${this.instance}-${++this.runs}`;
   }
 
-  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], budget = {} }: AIAgentOptions) {
+  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], realmCatalog, budget = {} }: AIAgentOptions) {
     this.llm = llm;
     this.harness = harness;
     this.wallet = wallet;
@@ -315,6 +358,7 @@ export class AIAgent {
     this.chainId = chainId;
     this.balanceAdapter = balanceAdapter;
     this.tokenSymbols = tokenSymbols;
+    this.realmCatalog = realmCatalog;
     this.budget = { ...budget };
   }
 
@@ -419,6 +463,7 @@ export class AIAgent {
     let nextClarification: PendingClarification | undefined;
     let nextBalanceReferent: BalanceReferent | undefined;
     let nextPreparation: PendingPreparation | undefined;
+    let nextRealm: PendingRealm | undefined;
     try {
       const events = this.execute({ ...generation, messages: this.session.messages(prompt) }, {
         ...options,
@@ -428,6 +473,8 @@ export class AIAgent {
         diagnostics,
         pendingPreparation: options.allowTransactionPreparation ? preparation : undefined,
         onAmbiguousPreparation: (pending) => { nextPreparation = pending; },
+        pendingRealm: options.allowTransactionPreparation && options.allowRealmCalls ? continuation?.realm : undefined,
+        onRealmProposal: (pending) => { nextRealm = pending; },
         pendingClarification: options.allowTransactionPreparation ? continuation?.clarification : undefined,
         onPreparationClarification: (text, slot) => { nextClarification = { text, slot }; },
         balanceReferent: continuation?.balance,
@@ -437,6 +484,7 @@ export class AIAgent {
           nextClarification = undefined;
           nextBalanceReferent = undefined;
           nextPreparation = undefined;
+          nextRealm = undefined;
           const unchanged = sameHistory(history, this.session.turns);
           this.session.trimOldest(count);
           if (unchanged) history = this.session.turns;
@@ -455,8 +503,21 @@ export class AIAgent {
               diagnostics.toolErrors++;
               if ('code' in output && output.code === 'BUDGET_EXHAUSTED') diagnostics.budgetDenied = true;
             } else if ('kind' in output && output.kind === 'result' && 'value' in output
-              && typeof output.value === 'object' && output.value !== null
-              && 'status' in output.value && output.value.status === 'error') diagnostics.toolErrors++;
+              && typeof output.value === 'object' && output.value !== null) {
+              const value = output.value;
+              if ('status' in value && value.status === 'error') {
+                diagnostics.toolErrors++;
+                // Only a short code from a fixed vocabulary: never the wallet's message.
+                if ('code' in value && typeof value.code === 'string' && /^[a-z_]{1,40}$/.test(value.code)) {
+                  diagnostics.refusal = value.code;
+                  if (value.code === 'simulation_failed') diagnostics.simulation = 'failed';
+                }
+              } else if ('status' in value && value.status === 'prepared') {
+                const simulation = 'simulation' in value && typeof value.simulation === 'object' && value.simulation !== null && 'ok' in value.simulation ? value.simulation.ok : undefined;
+                if (simulation !== undefined) diagnostics.simulation = simulation === true ? 'ok' : 'unavailable';
+                if (event.name === ToolName.CallRealm) diagnostics.realm = 'prepared';
+              }
+            }
           } else if (event.type === GenerateEventType.Done) {
             if (event.aborted) diagnostics.aborted = true;
             diagnostics.verified = event.verifiedAnswer === true;
@@ -476,7 +537,8 @@ export class AIAgent {
               this.continuation = { account: options.account, history: this.session.turns,
                 clarification: options.allowTransactionPreparation ? nextClarification : undefined,
                 balance: remembered && event.verifiedAnswer ? nextBalanceReferent : undefined,
-                preparation: remembered && options.allowTransactionPreparation ? nextPreparation : undefined };
+                preparation: remembered && options.allowTransactionPreparation ? nextPreparation : undefined,
+                realm: remembered && options.allowTransactionPreparation && options.allowRealmCalls ? nextRealm : undefined };
             }
             if (remember && !remembered) {
               yield { ...event, warnings: [...event.warnings, 'This completed answer exceeds conversation storage limits and was not retained. Future turns will not include this exchange.'] };
@@ -487,6 +549,7 @@ export class AIAgent {
         yield event;
       }
     } catch (error) {
+      if (diagnostics && error instanceof AgentError) diagnostics.errorCode = error.code;
       if (diagnostics) diagnostics.failure = isAgentError(error, 'AGENT_RUN_CANCELLED') ? 'cancelled'
         : isAgentError(error, 'AGENT_CLOUD_BUDGET_EXHAUSTED') ? 'budget_exhausted'
           : isAgentError(error, 'AGENT_RUN_CANNOT_START_STEP') ? 'step_unavailable' : 'error';
@@ -498,7 +561,7 @@ export class AIAgent {
       signal?.removeEventListener('abort', abort);
       if (this.active?.controller === controller) this.active = undefined;
       if (diagnostics && options.onDiagnostic) {
-        const { route, selection, catalogTools, selectedTools, selectionMs, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
+        const { route, selection, catalogTools, selectedTools, selectionMs, errorCode, refusal, simulation, realm, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
         const outcome: TurnDiagnostic['outcome'] = diagnostics.timedOut && !signal?.aborted ? 'timeout'
           : wasAborted || diagnostics.aborted || diagnostics.failure === 'cancelled' ? 'cancelled'
             : diagnostics.failure ?? (!completed ? 'interrupted'
@@ -513,7 +576,9 @@ export class AIAgent {
           ...(selection === undefined ? {} : { selection }),
           ...(catalogTools === undefined ? {} : { catalogTools }),
           ...(selectedTools === undefined ? {} : { selectedTools }),
-          ...(selectionMs === undefined ? {} : { selectionMs }) };
+          ...(selectionMs === undefined ? {} : { selectionMs }),
+          ...(errorCode === undefined ? {} : { errorCode }), ...(refusal === undefined ? {} : { refusal }),
+          ...(simulation === undefined ? {} : { simulation }), ...(realm === undefined ? {} : { realm }) };
         try {
           const result = options.onDiagnostic(diagnostic);
           if (result) void Promise.resolve(result).catch(() => {});
@@ -524,9 +589,9 @@ export class AIAgent {
 
   /** Classifies the request on the history in `settings.messages`, then answers it by its route. */
   private async *execute(settings: GenerateSettings, {
-    account, signal, contextTokens, budget, onContextCompacted, allowTransactionPreparation = false,
+    account, signal, contextTokens, budget, onContextCompacted, allowTransactionPreparation = false, allowRealmCalls = false,
     pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent,
-    pendingPreparation, onAmbiguousPreparation, diagnostics,
+    pendingPreparation, onAmbiguousPreparation, pendingRealm, onRealmProposal, diagnostics,
   }: RunOptions): AsyncGenerator<GenerateEvent> {
     const started = Date.now();
     const controller = new AbortController();
@@ -547,6 +612,7 @@ export class AIAgent {
       pendingClarification = undefined;
       balanceReferent = undefined;
       pendingPreparation = undefined;
+      pendingRealm = undefined;
       if (activeOptions) {
         activeOptions.pendingClarification = undefined;
         activeOptions.balanceReferent = undefined;
@@ -566,10 +632,32 @@ export class AIAgent {
         yield { ...this.done(controller.signal), messages: [{ role: 'assistant', content: question }] };
         return;
       }
+      // A realm action proposed last turn: the reply picks it, declines it, supplies its values or is a new request.
+      const realmPending = pendingRealm && allowTransactionPreparation && allowRealmCalls && pendingRealm.account === account
+        && pendingRealm.chainId === this.chainId ? pendingRealm : undefined;
+      let realmRun: RunOptions['confirmedRealm'];
+      if (realmPending) {
+        const reply = readRealmReply(choice, realmPending);
+        if (reply && reply.kind !== 'confirm') {
+          if (diagnostics) diagnostics.realm = reply.kind === 'decline' ? 'declined' : 'asked_which';
+          const message = reply.kind === 'decline' ? realmActionDeclined(realmPending.request) : askWhichRealmAction(realmPending.request);
+          if (reply.kind === 'which') onRealmProposal?.(realmPending);
+          yield { type: 'text', delta: message };
+          yield { ...this.done(controller.signal), messages: [{ role: 'assistant', content: message }] };
+          return;
+        }
+        if (reply) realmRun = { target: reply.target, text: realmPending.request };
+        else if (realmPending.confirmed && (bareConfirmation.test(choice) || isClarificationReply(choice))) {
+          // Once confirmed, a yes can only be a value: the answer to a parameter whose choices include it.
+          const answersChoice = Object.values(realmPending.targets[0].choices).some(choices => mentionedChoices(choice, choices).length > 0);
+          const text = bareConfirmation.test(choice) && !answersChoice ? realmPending.request : `${realmPending.request}\n${choice}`;
+          if (text.length <= MAX_REALM_REQUEST_LENGTH) realmRun = { target: realmPending.targets[0], text };
+        }
+      }
       const selected = pendingPreparation && pendingPreparation.account === account && pendingPreparation.chainId === this.chainId
         && pendingPreparation.candidateIds.includes(choice) ? choice : undefined;
-      const classified = selected
-        ? { aborted: false as const, intent: { kind: 'prepare' as const }, messages,
+      const classified = selected || realmRun
+        ? { aborted: false as const, intent: { kind: realmRun ? 'call' as const : 'prepare' as const }, messages,
           metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] as string[] }
         : await classifyRequest(this.llm, settings, { signal: controller.signal, contextTokens, onContextCompacted: compact });
       if (classified.aborted || controller.signal.aborted) {
@@ -577,8 +665,9 @@ export class AIAgent {
         yield { ...this.done(controller.signal), warnings: [...classified.warnings, ...timeoutWarnings()], metrics: { ...classified.metrics, totalMs: Date.now() - started, ttftMs: null } };
         return;
       }
-      const options: RunOptions = activeOptions = { account, signal: controller.signal, contextTokens, budget, onContextCompacted: compact, allowTransactionPreparation,
-        onAmbiguousPreparation, pendingPreparation: selected ? pendingPreparation : undefined,
+      if (realmRun && diagnostics) diagnostics.realm = 'confirmed';
+      const options: RunOptions = activeOptions = { account, signal: controller.signal, contextTokens, budget, onContextCompacted: compact, allowTransactionPreparation, allowRealmCalls,
+        onAmbiguousPreparation, pendingPreparation: selected ? pendingPreparation : undefined, onRealmProposal, confirmedRealm: realmRun,
         pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent, diagnostics };
       const { prompt: _prompt, ...answerSettings } = settings;
       // A short reply continues a clarification, unless the classifier read it as a new lookup.
@@ -618,6 +707,11 @@ export class AIAgent {
       yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: question }] };
       return;
     }
+    // The router sends an action it does not know to chat: the host's catalog may still hold it.
+    if ((intent.kind === 'chat' || intent.kind === 'clarification') && this.realmCatalog && options.account
+      && options.allowTransactionPreparation && options.allowRealmCalls && this.wallet?.callRealm && this.onTransaction) {
+      if (yield* this.proposeRealmAction(text, { ...options, account: options.account }, true)) return;
+    }
     if (intent.kind === 'explanation' || intent.kind === 'clarification' || intent.kind === 'chat') {
       yield* guardAnswer(this.llm.generate({
         ...settings, tools: undefined, outputSchema: undefined,
@@ -635,6 +729,8 @@ export class AIAgent {
         return;
       }
       yield* this.answerLookups(intent, settings, requireAccount({ ...options, account: target ?? options.account }), options.account);
+    } else if (intent.kind === 'call') {
+      yield* this.prepareRealmCall(settings, requireAccount(options));
     } else {
       const { account } = requireAccount(options);
       if (!options.allowTransactionPreparation || !this.wallet || !this.onTransaction) {
@@ -722,11 +818,11 @@ export class AIAgent {
       const evidence = selected ? undefined : preparationEvidence(authorizedText, proposal);
       if (evidence) {
         options.onPreparationClarification?.(current);
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(current)
+        yield { type: 'text', delta: (/[\uac00-\ud7a3]/u.test(current)
           ? evidence === 'multiple' ? '한 번에 한 거래만 준비할 수 있습니다. 하나의 동작, 받는 사람, 자산을 선택해 주세요. 거래는 준비되지 않았습니다.'
             : '송금 또는 승인할 내용과 받는 사람, 수량, 자산을 명확하게 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
           : evidence === 'multiple' ? 'Please choose one action, recipient, and asset for one transaction. No transaction was prepared.'
-            : 'Could you explicitly restate the transfer or approval, recipient, amount, and asset? No transaction was prepared.' };
+            : 'Could you explicitly restate the transfer or approval, recipient, amount, and asset? No transaction was prepared.') + languageNote(current) };
         yield completion;
         return;
       }
@@ -863,7 +959,7 @@ export class AIAgent {
       yield { ...completion, aborted: run.signal.aborted };
     })();
     let clarification: string | undefined;
-    for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed })) {
+    for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: userText })) {
       if (event.type === 'tool-result' && typeof event.output === 'object' && event.output !== null
         && 'kind' in event.output && event.output.kind === 'result' && 'value' in event.output
         && typeof event.output.value === 'object' && event.output.value !== null && 'code' in event.output.value) {
@@ -891,6 +987,266 @@ export class AIAgent {
     }
   }
 
+  /**
+   * Reads the realm of a catalog action and returns it as a target when the index shows exactly the
+   * function the catalog declares; undefined when it does not, `stopped` when the run ended first.
+   */
+  private async *verifyRealmAction(run: HarnessRun, action: RealmAction, id: string, completion: DoneEvent): AsyncGenerator<GenerateEvent, RealmTarget | 'stopped' | undefined> {
+    const read = 'get_realm_info';
+    const input = { path: action.path };
+    yield { type: 'tool-call', id, name: read, input, invalid: false };
+    // Only this code reads the index, whole: a big realm lists hundreds of functions.
+    const output = await run.dispatch({ name: read, input }, { forCode: true });
+    yield { type: 'tool-result', id, name: read, output: trimRealmIndex(output, name => name === action.func) };
+    if (run.signal.aborted || run.auditFailed) {
+      yield { ...completion, aborted: run.signal.aborted,
+        warnings: run.auditFailed ? [...completion.warnings, 'Audit logging failed; transaction preparation was stopped.'] : completion.warnings };
+      return 'stopped';
+    }
+    const checked = checkRealmAction(action, output);
+    if (!checked.ok) return undefined;
+    const declared = action.params ?? [];
+    return { id: action.id, title: action.title, description: action.description, path: action.path, func: action.func,
+      signature: checked.signature, params: checked.params,
+      hints: Object.fromEntries(declared.flatMap(param => {
+        const hint = [param.hint, param.choices && `one of ${param.choices.map(choice => choice.value).join(', ')}`].filter(Boolean).join('; ');
+        return hint ? [[param.name, hint]] : [];
+      })),
+      choices: Object.fromEntries(declared.flatMap(param => param.choices ? [[param.name, param.choices.map(choice => ({ ...choice }))]] : [])),
+      presets: Object.fromEntries(declared.flatMap(param => param.preset !== undefined ? [[param.name, param.preset]] : [])) };
+  }
+
+  /**
+   * A request that names no realm: proposes the catalog action it asks for, checked against the
+   * indexed signature. Nothing is prepared; the user's confirmation starts the usual call path.
+   * `fallback`: when nothing fits, say nothing and return false so the caller answers instead.
+   */
+  private async *proposeRealmAction(text: string, options: AccountRunOptions, fallback = false): AsyncGenerator<GenerateEvent, boolean> {
+    let completion = this.done(options.signal);
+    const finish = function* (message: string): Generator<GenerateEvent> {
+      yield { type: 'text', delta: message };
+      yield { ...completion, aborted: options.signal.aborted, messages: [{ role: 'assistant', content: message }] };
+    };
+    // Nothing fits: say so, or as a fallback leave the answer to the caller.
+    const none = function* (message: string, stage: NonNullable<TurnDiagnostic['realm']>): Generator<GenerateEvent, boolean> {
+      if (fallback) return false;
+      if (options.diagnostics) options.diagnostics.realm = stage;
+      yield* finish(message);
+      return true;
+    };
+    const candidates = await this.realmCatalog!.find(text, { signal: options.signal });
+    if (options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+    let selection: Awaited<ReturnType<typeof selectRealmActions>> | undefined;
+    try {
+      selection = candidates.length ? await selectRealmActions(this.llm, text, candidates, options) : undefined;
+    } catch (error) {
+      // A selection the model could not give is no match: a fallback look leaves the reply to the caller.
+      if (!isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
+      return yield* none(realmActionUnclear(text), 'unclear');
+    }
+    if (selection) completion = { ...completion, metrics: selection.metrics, warnings: selection.warnings };
+    if (selection?.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+    if (!selection?.actions.length) return yield* none(noRealmActionFound(text), 'not_found');
+    // A pick that another pick needs first is covered by that pick's chain.
+    const asked = selection.actions.filter(action => !selection!.actions.some(other => other.needs === action.id));
+    // What the user asked for must show in their words (the entry's keywords), and a second look at the
+    // action alone must agree: a model that matched on a shared token ("swap GNOT" and "unwrap wGNOT") is not trusted.
+    const picks: RealmAction[] = [];
+    for (const action of asked.filter(candidate => keywordEvidence(candidate, text))) {
+      const fit = await realmActionFits(this.llm, text, action, options);
+      if (fit.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
+      completion = { ...completion, metrics: { ...completion.metrics, totalMs: completion.metrics.totalMs + fit.metrics.totalMs } };
+      if (fit.fits) picks.push(action);
+    }
+    if (!picks.length) return yield* none(noRealmActionFound(text), 'rejected');
+    const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
+      scope: 'read-only', purpose: 'mainnet-read', signal: options.signal, budget: options.budget });
+    try {
+      const read = 'get_realm_info';
+      if (!run.tools.some(definition => definition.name === read)) return yield* none(realmActionUnverified(text), 'unverified');
+      const targets: RealmTarget[] = [];
+      for (const [index, action] of picks.entries()) {
+        const id = `${run.operationId}:realm-index:${index}`;
+        // A chain is proposed whole or not at all: both steps must check out on chain.
+        const first = action.needs === undefined ? undefined : await this.realmCatalog!.resolve(action.needs);
+        if (action.needs !== undefined && !first) continue;
+        const head = yield* this.verifyRealmAction(run, first ?? action, id, completion);
+        if (head === 'stopped') return true;
+        if (!head) continue;
+        if (first) {
+          const last = yield* this.verifyRealmAction(run, action, `${id}:next`, completion);
+          if (last === 'stopped') return true;
+          if (!last) continue;
+          head.next = last;
+          head.chain = { index: 1, steps: MAX_CHAIN_STEPS };
+          last.chain = { index: 2, steps: MAX_CHAIN_STEPS };
+        }
+        targets.push(head);
+      }
+      if (!targets.length) return yield* none(realmActionUnverified(text), 'unverified');
+      options.onRealmProposal?.({ request: text, targets, confirmed: false, account: options.account, chainId: this.chainId });
+      if (options.diagnostics) options.diagnostics.realm = 'proposed';
+      yield* finish(renderRealmProposal(text, targets));
+      return true;
+    } catch (error) {
+      if (!run.signal.aborted) throw error;
+      yield { ...completion, aborted: true };
+      return true;
+    } finally { run.close(); }
+  }
+
+  /** Prepares one call to a function the user named, or to the catalog function the user confirmed. */
+  private async *prepareRealmCall(settings: AnswerSettings, options: AccountRunOptions): AsyncGenerator<GenerateEvent> {
+    const fixed = options.confirmedRealm;
+    const text = fixed?.text ?? this.userText(settings);
+    const korean = /[\uac00-\ud7a3]/u.test(text);
+    let completion = this.done(options.signal);
+    const say = function* (english: string, hangul: string): Generator<GenerateEvent> {
+      const message = korean ? hangul : english;
+      yield { type: 'text', delta: message };
+      yield { ...completion, aborted: options.signal.aborted, messages: [{ role: 'assistant', content: message }] };
+    };
+    // A confirmed target stays pending while its values are missing.
+    const keepConfirmed = () => {
+      if (fixed && options.diagnostics) options.diagnostics.realm = 'asked_values';
+      if (fixed) options.onRealmProposal?.({ request: text, targets: [fixed.target], confirmed: true, account: options.account, chainId: this.chainId });
+    };
+    const tools: Record<string, WalletTool> = this.wallet && this.onTransaction ? createWalletTools({ sdk: this.wallet,
+      account: options.account, contacts: [], userText: text, onTransaction: this.onTransaction,
+      confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices, presets: fixed.target.presets } }) : {};
+    if (!options.allowTransactionPreparation || !options.allowRealmCalls || !Object.hasOwn(tools, ToolName.CallRealm)) {
+      yield { type: 'text', delta: korean ? '이 실행에서는 Realm 함수 호출이 허용되지 않았습니다. 거래는 준비되지 않았습니다.'
+        : 'Realm function calls are not enabled for this run. No transaction was prepared.' };
+      yield completion;
+      return;
+    }
+    if (!fixed && this.realmCatalog && realmPaths(text).length === 0) {
+      yield* this.proposeRealmAction(text, options);
+      return;
+    }
+    const paths = fixed ? [fixed.target.path] : realmPaths(text);
+    if (paths.length !== 1) {
+      yield* say('Which realm function should I call? Include exactly one gno.land/r/... path and the function name. No transaction was prepared.',
+        '어떤 Realm 함수를 호출할까요? gno.land/r/... 경로 하나와 함수 이름을 함께 알려 주세요. 거래는 준비되지 않았습니다.');
+      return;
+    }
+    const [path] = paths;
+    const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: `call-${++this.runs}`,
+      scope: 'prepare-wallet', purpose: 'mainnet-read', walletTools: { [ToolName.CallRealm]: tools[ToolName.CallRealm] },
+      signal: options.signal, budget: options.budget });
+    try {
+      const read = 'get_realm_info';
+      if (!run.tools.some(definition => definition.name === read)) {
+        yield* say('Realm functions cannot be looked up here, so no call was prepared.',
+          'Realm 함수 정보를 조회할 수 없어 호출을 준비하지 않았습니다.');
+        return;
+      }
+      const readId = `${run.operationId}:realm-index`;
+      yield { type: 'tool-call', id: readId, name: read, input: { path }, invalid: false };
+      // Only this code reads the index, whole; the model later sees the text and the function's parameters, not the index.
+      const output = await run.dispatch({ name: read, input: { path } }, { forCode: true });
+      yield { type: 'tool-result', id: readId, name: read, output: trimRealmIndex(output, name => fixed ? name === fixed.target.func : functionMentioned(text, name)) };
+      if (run.signal.aborted || run.auditFailed) {
+        yield { ...completion, aborted: run.signal.aborted,
+          warnings: run.auditFailed ? ['Audit logging failed; transaction preparation was stopped.'] : [] };
+        return;
+      }
+      const info = realmInfoSchema.safeParse(output);
+      if (!info.success || info.data.value.untrustedData.path !== path) {
+        yield* say(`The functions of ${path} could not be verified. No transaction was prepared.`,
+          `${path}의 함수 정보를 확인하지 못했습니다. 거래는 준비되지 않았습니다.`);
+        return;
+      }
+      const functions = info.data.value.untrustedData.functions ?? [];
+      const named = fixed ? functions.filter(fn => fn.name === fixed.target.func && fn.signature === fixed.target.signature) : namedFunctions(text, functions);
+      if (fixed && named.length !== 1) {
+        if (options.diagnostics) options.diagnostics.realm = 'changed';
+        yield* say(realmActionChanged(text), realmActionChanged(text));
+        return;
+      }
+      if (named.length !== 1) {
+        const names = named.length ? named.map(fn => fn.name)
+          : functions.filter(fn => parseCrossingFunction(fn.name, fn.signature)).map(fn => fn.name).slice(0, 10);
+        const list = names.join(', ') || (korean ? '없음' : 'none');
+        yield* named.length
+          ? say(`Which function should I call: ${list}? No transaction was prepared.`, `어떤 함수를 호출할까요: ${list}? 거래는 준비되지 않았습니다.`)
+          : say(`Which function of ${path} should I call? Callable functions: ${list}. No transaction was prepared.`,
+            `${path}의 어떤 함수를 호출할까요? 호출 가능한 함수: ${list}. 거래는 준비되지 않았습니다.`);
+        return;
+      }
+      const target = parseCrossingFunction(named[0].name, named[0].signature);
+      if (!target) {
+        yield* say(`${named[0].name} cannot be called here. Only functions whose first parameter is \`cur realm\` and whose other parameters are string, address, bool or integer types are supported. No transaction was prepared.`,
+          `${named[0].name} 함수는 호출할 수 없습니다. 첫 파라미터가 \`cur realm\`이고 나머지가 string, address, bool, 정수 타입인 함수만 지원합니다. 거래는 준비되지 않았습니다.`);
+        return;
+      }
+      const args: RealmCallArgument[] = [];
+      const presets = fixed?.target.presets ?? {};
+      // The user gives the parameters the catalog does not set.
+      const free = target.params.filter(param => !Object.hasOwn(presets, param.name));
+      const given = new Map<string, string>();
+      if (free.length) {
+        const expected = parameterList(free, fixed?.target.hints);
+        const restate = () => {
+          keepConfirmed();
+          return say(`Please restate the call with a value for each parameter: ${expected}. Write integers as plain base-unit digits. No transaction was prepared.`,
+            `각 파라미터 값을 함께 다시 요청해 주세요: ${expected}. 정수는 구분 기호 없이 기본 단위로 적어 주세요. 거래는 준비되지 않았습니다.`);
+        };
+        let planned: RealmArgumentsPlanning;
+        try {
+          planned = await proposeRealmArguments(this.llm, text, { path, func: target.name, params: free }, options,
+            fixed && { title: fixed.target.title, hints: fixed.target.hints, choices: fixed.target.choices });
+        } catch (error) {
+          if (!isAgentError(error, 'AGENT_REALM_ARGUMENTS_INVALID')) throw error;
+          yield* restate();
+          return;
+        }
+        completion = { ...completion, metrics: planned.metrics, warnings: planned.warnings };
+        if (planned.aborted || run.signal.aborted) { yield { ...completion, aborted: true }; return; }
+        if (planned.value.kind === 'clarification') {
+          // For a confirmed function the question is code-written, naming every parameter with its hint.
+          if (fixed) { yield* restate(); return; }
+          yield* say(planned.value.question, planned.value.question);
+          return;
+        }
+        for (const param of free) {
+          const raw = planned.value.args[param.name];
+          const choices = fixed?.target.choices[param.name];
+          // A closed set takes only its own values, whichever of their aliases the model wrote.
+          const value = raw === undefined ? undefined : choices ? resolveChoice(raw, choices) : canonicalArgument(param.type, raw);
+          // A value counts only as the user wrote it; the model may not fill or reformat one.
+          const written = value !== undefined && (choices ? choiceMentioned(text, choices, value) : argumentMentioned(text, param.type, value));
+          if (value === undefined || !written) { yield* restate(); return; }
+          given.set(param.name, value);
+        }
+      }
+      for (const param of target.params) args.push({ ...param, value: Object.hasOwn(presets, param.name) ? presets[param.name] : given.get(param.name)! });
+      const name = ToolName.CallRealm;
+      const id = `${run.operationId}:${name}`;
+      const input = { path, func: target.name, args };
+      const events = (async function* (): AsyncGenerator<GenerateEvent> {
+        yield { type: 'tool-call', id, name, input, invalid: false };
+        const output = await run.dispatch({ name, input });
+        yield { type: 'tool-result', id, name, output };
+        yield { ...completion, aborted: run.signal.aborted };
+      })();
+      // The next step of a chain is offered only once this one is prepared, and only with its own confirmation.
+      const next = fixed?.target.next;
+      let prepared = false;
+      for await (const event of guardAnswer(events, tool => tool !== name, { kind: 'prepare', action: name }, { auditFailed: () => run.auditFailed, languageOf: text })) {
+        if (event.type === 'tool-result' && event.name === name && isPreparedResult(event.output)) prepared = true;
+        if (event.type === 'done' && prepared && next && !event.aborted && !run.auditFailed) {
+          options.onRealmProposal?.({ request: text, targets: [next], confirmed: false, account: options.account, chainId: this.chainId });
+          yield { type: 'text', delta: `\n\n${renderNextStep(text, next)}` };
+        }
+        yield event;
+      }
+    } catch (error) {
+      if (!run.signal.aborted) throw error;
+      yield { ...completion, aborted: true };
+    } finally { run.close(); }
+  }
+
   private async *answerLookups(intent: Extract<RequestIntent, { kind: 'lookup' }>, settings: AnswerSettings, options: AccountRunOptions, activeAccount?: string): AsyncGenerator<GenerateEvent> {
     const other = intent.requests.find(request => request.target === 'other');
     const walletTools = this.wallet && this.onTransaction && other && options.account === activeAccount
@@ -905,8 +1261,16 @@ export class AIAgent {
         options.diagnostics.catalogTools = catalog.length;
         if (!catalog.length) options.diagnostics.selection = 'catalog_empty';
       }
-      let selection = query ? await selectLookupTools(this.llm, query, catalog,
-        { signal: run.signal, contextTokens: options.contextTokens, diagnostics: options.diagnostics }) : undefined;
+      let selection: LookupToolSelection | undefined;
+      try {
+        selection = query ? await selectLookupTools(this.llm, query, catalog,
+          { signal: run.signal, contextTokens: options.contextTokens, diagnostics: options.diagnostics }) : undefined;
+      } catch (error) {
+        // A selection the model could not give is no selection: the lookup says it could not be completed.
+        if (!isAgentError(error, 'AGENT_LOOKUP_TOOLS_INVALID')) throw error;
+        if (options.diagnostics) options.diagnostics.selection = 'selection_invalid';
+        selection = { aborted: false, toolNames: [], metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] };
+      }
       if (selection?.aborted || run.signal.aborted) {
         if (options.diagnostics) options.diagnostics.aborted = true;
         yield { ...this.done(run.signal), warnings: selection?.warnings ?? [] };

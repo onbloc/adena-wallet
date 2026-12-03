@@ -1,4 +1,4 @@
-import { TransactionType, WalletErrorCode } from '../../../agent';
+import { TransactionType, WalletErrorCode, type RealmCallParams } from '../../../agent';
 import { INVALID_ADDRESS_LENGTH_MESSAGE, isValidAddress } from '../address';
 import { FIXTURE } from '../fixture';
 import { MockWalletSdk } from '../mockWalletSdk';
@@ -251,6 +251,64 @@ describe('approve', () => {
     await expect(makeSdk().approve(give('5', gns, to.slice(0, -1)))).rejects.toMatchObject({
       message: INVALID_ADDRESS_LENGTH_MESSAGE,
     });
+  });
+});
+
+describe('callRealm', () => {
+  // Overrides may break the type on purpose; the wallet must still guard the shape.
+  const call = (overrides: object = {}): RealmCallParams => ({
+    from: acc1.address,
+    pkgPath: 'gno.land/r/demo/counter',
+    func: 'Increment',
+    args: [
+      { name: 'n', type: 'int', value: '-3' },
+      { name: 'to', type: 'address', value: to },
+    ],
+    ...overrides,
+  });
+
+  it('prepares an m_call with no coins and moves no funds', async () => {
+    const sdk = makeSdk();
+
+    const { summary, tx } = await sdk.callRealm({ ...call(), from: acc1.address.toUpperCase() });
+
+    expect(summary).toEqual({
+      type: TransactionType.RealmCall,
+      chainId: 'gnoland-1',
+      from: acc1.address,
+      pkgPath: 'gno.land/r/demo/counter',
+      func: 'Increment',
+      args: [
+        { name: 'n', type: 'int', value: '-3' },
+        { name: 'to', type: 'address', value: to },
+      ],
+    });
+    expect(tx).toEqual({
+      chainId: 'gnoland-1',
+      messages: [{ type: '/vm.m_call', value: { caller: acc1.address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: ['-3', to], send: '' } }],
+      signatures: [],
+    });
+    expect(await sdk.getBalance(acc1.address)).toEqual({ GNOT: '10', GNS: '250' });
+  });
+
+  it('accepts a call without arguments', async () => {
+    const { tx } = await makeSdk().callRealm(call({ args: [] }));
+
+    expect(tx).toMatchObject({ messages: [{ value: { args: [], send: '' } }] });
+  });
+
+  it.each([
+    ['the caller is malformed', call({ from: 'alice' }), WalletErrorCode.InvalidAddress],
+    ['the path is a package, not a realm', call({ pkgPath: 'gno.land/p/demo/avl' }), WalletErrorCode.InvalidArgument],
+    ['the path is on another domain', call({ pkgPath: 'example.com/r/demo/counter' }), WalletErrorCode.InvalidArgument],
+    ['the path has a trailing slash', call({ pkgPath: 'gno.land/r/demo/' }), WalletErrorCode.InvalidArgument],
+    ['the path has uppercase letters', call({ pkgPath: 'gno.land/r/Demo/counter' }), WalletErrorCode.InvalidArgument],
+    ['the function is not exported', call({ func: 'increment' }), WalletErrorCode.InvalidArgument],
+    ['the function is a selector', call({ func: 'Counter.Inc' }), WalletErrorCode.InvalidArgument],
+    ['an argument value is not a string', call({ args: [{ name: 'n', type: 'int', value: 3 }] }), WalletErrorCode.InvalidArgument],
+    ['there are too many arguments', call({ args: Array.from({ length: 9 }, (_, i) => ({ name: `a${i}`, type: 'int', value: '1' })) }), WalletErrorCode.InvalidArgument],
+  ])('refuses when %s', async (_label, params, code) => {
+    await expect(makeSdk().callRealm(params)).rejects.toMatchObject({ code });
   });
 });
 

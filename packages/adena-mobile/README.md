@@ -132,9 +132,9 @@ No provider API key is included. Remote inference requires a valid user-supplied
 
 The AI package is a full-history subtree at `packages/adena-ai`, imported from
 `onbloc/adena-ai`. Its source is synchronized with main
-(`d229f6e385e4e8fbb2e129dff54ec7ab5e25411d`) and is excluded from the root pnpm workspace.
+(`f10bf13efeeb854bf266cb19efb263eb7600c506`) and is excluded from the root pnpm workspace.
 Build it before mobile typechecking/bundling and rebuild after editing its source.
-Its mock app is a reference testbed, not a second shipped application.
+Its CLI chat and mock wallet are reference testbeds, not shipped code.
 Upstream sync uses `git subtree pull --prefix=packages/adena-ai https://github.com/onbloc/adena-ai.git main`;
 this creates a merge commit and requires the usual commit approval.
 
