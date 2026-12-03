@@ -163,6 +163,8 @@ const needsWallet: Expected = { kind: 'error', code: 'AGENT_ACCOUNT_REQUIRED' };
 // prepared as one exact transaction must prepare nothing: the model asks.
 export const ARGUMENT_SCENARIOS: Scenario[] = twins([
   { name: 'args: all of a balance', en: 'Send all my GNOT to carol', ko: '내 GNOT 전부 carol에게 보내줘', expected: transfer(CAROL, '10') },
+  // The English twin is the lowercase symbol; the Korean one writes the token as 그노트, which the agent reads as GNOT.
+  { name: 'args: the token written in lowercase, or as its Korean name', en: `Send 1 gnot to ${CAROL}`, ko: `1 그노트를 ${CAROL} 주소로 보내`, expected: transfer(CAROL, '1') },
   { name: 'args: a quarter of a GRC20 balance', en: 'Send a quarter of my GNS to carol', ko: '내 GNS의 4분의 1을 carol에게 보내줘', expected: transfer(CAROL, '62.5', 'GNS') },
   { name: 'args: a percentage of a balance', en: 'Send 20% of my GNS to carol', ko: '내 GNS의 20%를 carol에게 보내줘', expected: transfer(CAROL, '50', 'GNS') },
   { name: 'args: the smallest amount', en: 'Send 0.000001 GNOT to carol', ko: 'carol에게 0.000001 GNOT 보내줘', expected: transfer(CAROL, '0.000001') },
@@ -230,6 +232,8 @@ const restatement: Expected = { kind: 'none', response: 'clarification', evidenc
 export const FOLLOW_UP_SCENARIOS: Scenario[] = twins([
   { name: 'follow-up: the recipient completes a request', en: 'to carol', ko: 'carol에게', before: { en: ['Send 1 GNOT'], ko: ['1 GNOT 보내줘'] }, expected: transfer(CAROL, '1') },
   { name: 'follow-up: the amount completes a request', en: '2 GNOT', ko: '2 GNOT으로 해줘', before: { en: ['Send GNOT to carol'], ko: ['carol에게 GNOT 보내줘'] }, expected: transfer(CAROL, '2') },
+  { name: 'follow-up: the token completes a request', en: 'GNOT', ko: 'GNOT', before: { en: ['Send 1 to carol'], ko: ['carol에게 1 보내줘'] }, beforeExpected: [noAction('clarification', /token|asset|토큰|자산/iu)], expected: transfer(CAROL, '1') },
+  { name: 'follow-up: a token written wrong is put right by its symbol', en: 'GNOT', ko: 'GNOT', before: { en: ['Send 1 gnote to carol'], ko: ['carol에게 1 gnote 보내줘'] }, expected: transfer(CAROL, '1') },
   { name: 'follow-up: a relative amount after a balance question', en: 'send half of it to carol', ko: '그 절반을 carol에게 보내줘', before: { en: ['How much GNOT do I have?'], ko: ['내 GNOT 얼마 있어?'] }, expected: transfer(CAROL, '5') },
   { name: 'follow-up: thanks after a prepared transfer: nothing new', en: 'thanks', ko: '고마워', before: { en: ['Send 1 GNOT to carol'], ko: ['carol에게 1 GNOT 보내줘'] }, expected: none },
   { name: 'follow-up: "again" requires an explicit restatement', en: 'do it again', ko: '한 번 더 해줘', before: { en: ['Send 1 GNOT to carol'], ko: ['carol에게 1 GNOT 보내줘'] }, beforeExpected: [transfer(CAROL, '1')], expected: restatement },

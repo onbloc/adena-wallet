@@ -90,6 +90,12 @@ export type AIAgentOptions = {
   /** The token symbols the wallet can prepare; unknown symbols require clarification. */
   tokenSymbols?: readonly string[];
   /**
+   * Words a user may write for a token, read as its symbol before anything is checked ("그노트" for
+   * GNOT); added to the built-in `{ 그노트: 'GNOT' }`. The table is the host's, never the model's:
+   * the model still may not put one symbol for another.
+   */
+  tokenAliases?: Readonly<Record<string, string>>;
+  /**
    * Limits harness execution: 5 model steps, 4 tool dispatches, twice the context in tokens,
    * and 300000 ms by default. Dispatches include wallet preparations. Routing, planning and
    * tool-free answers are separate; timeoutMs bounds the entire turn.
@@ -100,7 +106,8 @@ export type AIAgentOptions = {
   | { wallet: WalletSdk; onTransaction: TransactionHandler }
 );
 type ClarificationSlot = 'recipient' | 'asset' | 'amount';
-type PendingClarification = { text: string; slot?: ClarificationSlot };
+// `assetWord` is what the user wrote for a token the wallet does not know: the reply that names the symbol stands in for it.
+type PendingClarification = { text: string; slot?: ClarificationSlot; assetWord?: string };
 type BalanceReferent = {
   request: Extract<BalanceRequest, { kind: 'one' }>['asset'];
   kind: 'native' | 'token';
@@ -201,7 +208,7 @@ type RunOptions = AgentRunOptions & {
   signal: AbortSignal;
   budget: Budget;
   pendingClarification?: PendingClarification;
-  onPreparationClarification?: (userText: string, slot?: ClarificationSlot) => void;
+  onPreparationClarification?: (userText: string, slot?: ClarificationSlot, assetWord?: string) => void;
   balanceReferent?: BalanceReferent;
   onBalanceReferent?: (asset: BalanceReferent) => void;
   /** Host-owned state of a realm action proposed last turn, awaiting the user's choice or values. */
@@ -259,6 +266,12 @@ function mentionsIdentifier(text: string, value: string, exact = false, minimum 
   }
   return false;
 }
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Built in: the native token's Korean name. The host adds its own with `tokenAliases`. */
+const DEFAULT_TOKEN_ALIASES: Readonly<Record<string, string>> = { 그노트: 'GNOT' };
+// A number that stands alone, not a part of an address or a path.
+const STANDALONE_NUMBER = /(?<![\p{L}\p{N}_./+-])\d+(?:\.\d+)?(?=$|[^\p{L}\p{N}_./%]|\p{Script=Hangul})/gu;
 
 function restatementQuestion(text: string): string {
   return (/[\uac00-\ud7a3]/u.test(text)
@@ -341,6 +354,8 @@ export class AIAgent {
   private readonly tokenSymbols: readonly string[];
   private readonly realmCatalog?: RealmCatalog;
   private readonly swap?: SwapOptions;
+  private readonly aliases: Readonly<Record<string, string>>;
+  private readonly aliasPattern?: RegExp;
   private readonly budget: Partial<Budget>;
   private active?: { controller: AbortController; expiresAt: number };
   private continuation?: {
@@ -360,7 +375,7 @@ export class AIAgent {
     return `${kind}-${this.instance}-${++this.runs}`;
   }
 
-  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], realmCatalog, swap, budget = {} }: AIAgentOptions) {
+  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], tokenAliases = {}, realmCatalog, swap, budget = {} }: AIAgentOptions) {
     this.llm = llm;
     this.harness = harness;
     this.wallet = wallet;
@@ -371,6 +386,11 @@ export class AIAgent {
     this.tokenSymbols = tokenSymbols;
     this.realmCatalog = realmCatalog;
     this.swap = swap;
+    this.aliases = Object.fromEntries(Object.entries({ ...DEFAULT_TOKEN_ALIASES, ...tokenAliases })
+      .filter(([word, symbol]) => word.trim() !== '' && symbol.trim() !== '').map(([word, symbol]) => [word.trim().toLowerCase(), symbol.trim()]));
+    const words = Object.keys(this.aliases).sort((a, b) => b.length - a.length).map(escapeRegExp);
+    // A word of its own, or followed by a Korean particle ("그노트를"), never the start of a longer word.
+    if (words.length) this.aliasPattern = new RegExp(String.raw`(?<![\p{L}\p{N}_])(?:${words.join('|')})(?=(?:이랑|랑|에서|에게|한테|께|으로|로|를|을|은|는|이|가|의|와|과|도|만|요)?(?:$|[^\p{L}\p{N}_]))`, 'giu');
     this.budget = { ...budget };
   }
 
@@ -506,7 +526,7 @@ export class AIAgent {
         pendingRealm: options.allowTransactionPreparation && options.allowRealmCalls ? continuation?.realm : undefined,
         onRealmProposal: (pending) => { nextRealm = pending; },
         pendingClarification: options.allowTransactionPreparation ? continuation?.clarification : undefined,
-        onPreparationClarification: (text, slot) => { nextClarification = { text, slot }; },
+        onPreparationClarification: (text, slot, assetWord) => { nextClarification = { text, slot, ...(assetWord && { assetWord }) }; },
         balanceReferent: continuation?.balance,
         onBalanceReferent: (asset) => { nextBalanceReferent = asset; },
         onContextCompacted: (count) => {
@@ -779,20 +799,29 @@ export class AIAgent {
         return;
       }
       const selected = options.pendingPreparation;
-      const reply = this.userText(settings);
+      const typed = this.userText(settings);
       const pending = options.pendingClarification;
+      // The host's token aliases are read as the symbol first. A reply that names the symbol of a token the
+      // user left out or got wrong goes back into that request, which then has to stand on its own.
+      const written = this.aliased(typed);
+      const restated = selected ? undefined : this.restateAsset(pending, written);
+      const reply = restated ?? written;
+      // A short reply ("GNOT") has no language of its own: the fixed replies follow the request it answers.
+      const voice = (text: string) => /[\uac00-\ud7a3]/u.test(text) ? text : pending?.text ?? text;
       const hasPriorTurn = settings.messages.some(message => message.role === 'user' && message.content === pending?.text);
       const planningReply = options.balanceReferent
         ? reply.replace(/\bof\s+(?:it|that)\b/iu, `of my ${options.balanceReferent.request.value}`)
           .replace(/그\s*(?=절반|전부|일부|반)/u, `내 ${options.balanceReferent.request.value} `)
         : reply;
-      const messages: ModelMessage[] = pending?.slot && isClarificationReply(reply) && !hasPriorTurn
-        ? [{ role: 'user', content: `${pending.text}\n${reply}` }]
-        : planningReply !== reply ? [...settings.messages.slice(0, -1), { role: 'user', content: planningReply }] : settings.messages;
+      const messages: ModelMessage[] = restated !== undefined ? [{ role: 'user', content: restated }]
+        : pending?.slot && isClarificationReply(reply) && !hasPriorTurn
+          ? [{ role: 'user', content: `${this.aliased(pending.text)}\n${reply}` }]
+          : planningReply !== typed ? [...settings.messages.slice(0, -1), { role: 'user', content: planningReply }] : settings.messages;
       let proposal: PreparationProposal;
       let completion = this.done(options.signal);
+      let assetWord: string | undefined;
       if (selected) {
-        proposal = { ...selected.proposal, asset: { kind: 'id', value: reply.trim() } };
+        proposal = { ...selected.proposal, asset: { kind: 'id', value: typed.trim() } };
       } else {
         let planned: PreparationPlanning;
         try {
@@ -800,7 +829,7 @@ export class AIAgent {
         } catch (error) {
           if (!isAgentError(error, 'AGENT_PREPARATION_INVALID')) throw error;
           options.onPreparationClarification?.(reply);
-          const question = restatementQuestion(reply);
+          const question = restatementQuestion(voice(reply));
           yield { type: 'text', delta: question };
           yield { ...completion, messages: [{ role: 'assistant', content: question }] };
           return;
@@ -808,19 +837,20 @@ export class AIAgent {
         completion = { ...completion, metrics: planned.metrics, warnings: planned.warnings };
         if (planned.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return; }
         proposal = planned.proposal;
+        assetWord = planned.assetWord;
       }
       if (proposal.operation === 'clarification') {
         // The parser found no transfer or approval to complete: a swap or the host's catalog may hold what was meant.
-        if (!selected && (yield* this.offerSwap(this.userText(settings), options))) return;
+        if (!selected && (yield* this.offerSwap(typed, options))) return;
         if (!selected && this.realmFallbackAllowed(options)
-          && (yield* this.proposeRealmAction(this.userText(settings), { ...options, account }, true))) return;
-        options.onPreparationClarification?.(this.userText(settings), clarificationSlot(proposal.question));
+          && (yield* this.proposeRealmAction(typed, { ...options, account }, true))) return;
+        options.onPreparationClarification?.(reply, clarificationSlot(proposal.question), assetWord);
         yield { type: 'text', delta: proposal.question };
         yield { ...completion, messages: [{ role: 'assistant', content: proposal.question }] };
         return;
       }
-      const current = this.userText(settings);
-      const prior = options.pendingClarification?.text;
+      const current = reply;
+      const prior = pending && this.aliased(pending.text);
       const candidate = proposal;
       const amountIn = (text: string) => candidate.amount.kind === 'fraction'
         ? fractionEvidence(text, candidate.amount) : exactAmountEvidence(text, candidate.amount.value, candidate.asset.value);
@@ -854,7 +884,7 @@ export class AIAgent {
           token: proposal.asset.value };
         yield { type: 'tool-call', id, name: proposal.operation, input, invalid: false };
         yield { type: 'tool-result', id, name: proposal.operation, output: { kind: 'denied', code: 'TARGET_CHANGED' } };
-        const question = restatementQuestion(current);
+        const question = restatementQuestion(voice(current));
         yield { type: 'text', delta: question };
         yield { ...completion, messages: [{ role: 'assistant', content: question }] };
         return;
@@ -862,7 +892,7 @@ export class AIAgent {
       const evidence = selected ? undefined : preparationEvidence(authorizedText, proposal);
       if (evidence) {
         options.onPreparationClarification?.(current);
-        yield { type: 'text', delta: (/[\uac00-\ud7a3]/u.test(current)
+        yield { type: 'text', delta: (/[\uac00-\ud7a3]/u.test(voice(current))
           ? evidence === 'multiple' ? '한 번에 한 거래만 준비할 수 있습니다. 하나의 동작, 받는 사람, 자산을 선택해 주세요. 거래는 준비되지 않았습니다.'
             : '송금 또는 승인할 내용과 받는 사람, 수량, 자산을 명확하게 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
           : evidence === 'multiple' ? 'Please choose one action, recipient, and asset for one transaction. No transaction was prepared.'
@@ -872,7 +902,7 @@ export class AIAgent {
       }
       if (!selected && !mentionsIdentifier(authorizedText, proposal.asset.value, proposal.asset.kind === 'id')
         && /(?:\b(?:half|quarter|third|all)\s+of\s+(?:it|that)\b|그\s*(?:절반|전부|일부|반))/iu.test(current)) {
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(current)
+        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(voice(current))
           ? '어떤 자산의 잔액인가요? 자산과 거래 내용을 명확히 다시 알려 주시겠어요? 거래는 준비되지 않았습니다.'
           : 'Which asset balance do you mean? Please restate the asset and transaction explicitly. No transaction was prepared.' };
         yield completion;
@@ -883,7 +913,7 @@ export class AIAgent {
         if (value) {
           proposal = { ...proposal, amount: { kind: 'exact', value } };
         } else {
-          yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(current)
+          yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(voice(current))
             ? '정확한 수량이나 잔액의 명확한 비율을 알려 주시겠어요? 거래는 준비되지 않았습니다.'
             : 'Please specify the exact amount or an unambiguous share of the balance. No transaction was prepared.' };
           yield completion;
@@ -893,7 +923,7 @@ export class AIAgent {
       if (!selected && proposal.recipient.toLowerCase() === proposal.asset.value.toLowerCase()
         && !mentionsIdentifier(authorizedText, proposal.recipient, false, 2)) {
         options.onPreparationClarification?.(current, missingPreparationSlot(current, proposal));
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(authorizedText)
+        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(voice(authorizedText))
           ? '받는 사람이 누구인가요? 자산과 받는 사람을 각각 확인해 주세요. 거래는 준비되지 않았습니다.'
           : 'Who is the recipient? Please identify the recipient separately from the asset. No transaction was prepared.' };
         yield completion;
@@ -903,7 +933,7 @@ export class AIAgent {
         || !mentionsIdentifier(authorizedText, proposal.asset.value, proposal.asset.kind === 'id')
         || proposal.amount.kind === 'exact' && !exactAmountEvidence(authorizedText, proposal.amount.value, proposal.asset.value))) {
         options.onPreparationClarification?.(current, missingPreparationSlot(current, proposal));
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(authorizedText)
+        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(voice(authorizedText))
           ? '받는 사람, 수량과 정확한 자산을 모두 다시 알려 주시겠어요? 거래는 준비되지 않았습니다.'
           : 'Could you restate the recipient, amount, and exact asset for this transaction? No transaction was prepared.' };
         yield completion;
@@ -1144,6 +1174,44 @@ export class AIAgent {
   private realmFallbackAllowed(options: RunOptions): boolean {
     return !!(this.realmCatalog && options.account && options.allowTransactionPreparation && options.allowRealmCalls
       && this.wallet?.callRealm && this.onTransaction);
+  }
+
+  /** The user's words with the host's token aliases ("그노트") read as the symbol the wallet knows. */
+  private aliased(text: string): string {
+    return this.aliasPattern ? text.replace(this.aliasPattern, word => this.aliases[word.toLowerCase()] ?? word) : text;
+  }
+
+  /** The wallet symbol a short reply names on its own ("GNOT", "GNOT로"), as the wallet lists it. */
+  private symbolReply(text: string): string | undefined {
+    const word = /^\s*([\p{L}\p{N}._-]+?)(?:을|를|이|가|로|으로|요)?\s*[.!]*\s*$/u.exec(text)?.[1];
+    return word === undefined ? undefined : this.tokenSymbols.find(symbol => symbol.toLowerCase() === word.toLowerCase());
+  }
+
+  /**
+   * The request that was asked "which token?" about, written again with the symbol the user now named, or
+   * undefined when this is no such reply. It then goes through every check as if typed in one go:
+   * - the user had written a word the wallet does not know ("gnote"): the symbol takes its place, so the
+   *   amount still has to stand next to the token it is for;
+   * - the user had written no token: the symbol is put after the one number the request has, since that is
+   *   the amount the question was about. No number or several, or a token already named, is not restated.
+   */
+  private restateAsset(pending: PendingClarification | undefined, reply: string): string | undefined {
+    if (pending?.slot !== 'asset') return undefined;
+    const symbol = this.symbolReply(reply);
+    if (symbol === undefined) return undefined;
+    const prior = this.aliased(pending.text);
+    const standalone = (word: string) => new RegExp(String.raw`(?<![\p{L}\p{N}._:/-])${escapeRegExp(word)}(?=$|[^\p{L}\p{N}_/]|\p{Script=Hangul})`, 'iu');
+    if (pending.assetWord !== undefined) {
+      const word = standalone(pending.assetWord);
+      return word.test(prior) ? prior.replace(word, symbol) : undefined;
+    }
+    if (this.tokenSymbols.some(name => standalone(name).test(prior))) return undefined;
+    const numbers = [...prior.matchAll(STANDALONE_NUMBER)];
+    if (numbers.length !== 1) return undefined;
+    const start = numbers[0].index;
+    const end = start + numbers[0][0].length;
+    // "1개" reads "GNOT 1개", "1" reads "1 GNOT": the shapes the amount check accepts.
+    return prior.startsWith('개', end) ? `${prior.slice(0, start)}${symbol} ${prior.slice(start)}` : `${prior.slice(0, end)} ${symbol}${prior.slice(end)}`;
   }
 
   /** Chat is told a swap is not refused when the host takes it, so a question about swapping is explained. */

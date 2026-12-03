@@ -32,11 +32,13 @@ const permission = { account: ACCOUNT, allowTransactionPreparation: true };
 async function collect(events: AsyncIterable<GenerateEvent>) { const out: GenerateEvent[] = []; for await (const event of events) out.push(event); return out; }
 const textOf = (events: GenerateEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 const doneOf = (events: GenerateEvent[]) => events.find(event => event.type === 'done');
-function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true, swap }: {
+function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true, swap, tokenSymbols, tokenAliases }: {
   intent?: RequestIntent; selection?: string[]; fit?: boolean; fallbackFit?: boolean; walletOptions?: FakeWalletOptions; remote?: boolean; withWallet?: boolean; failAudit?: boolean;
   classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number; realmCatalog?: RealmCatalog;
   /** The host's swap screen: what it was asked to open lands in `swaps`; `fails` makes it refuse. */
   swap?: { provider?: string; tokens?: readonly string[]; fails?: boolean };
+  /** The symbols the wallet can prepare, and the host's words for them. */
+  tokenSymbols?: readonly string[]; tokenAliases?: Record<string, string>;
   /** Answers the agent's check that a picked catalog action is what the user asked for; it never uses a scripted step. */
   realmFit?: (system: string, userText: string) => boolean | 'not JSON';
 } = {}) {
@@ -79,7 +81,7 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
   const swaps: SwapRequest[] = [];
   const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens,
     onRequest: (request: SwapRequest) => { if (swap.fails) throw new Error('screen unavailable'); swaps.push(request); } };
-  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, onTransaction: transaction => { prepared.push(transaction); } })
+  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, tokenSymbols, tokenAliases, onTransaction: transaction => { prepared.push(transaction); } })
     : new AIAgent({ llm, harness, budget, swap: swapOptions });
   return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps };
 }
@@ -2597,6 +2599,83 @@ describe('what the assistant can do', () => {
       const { agent } = built({ intent: chat });
       await collect(agent.run({ prompt: 'What can you do?' }, permission));
       expect(agent.turns.at(-1)?.answer).toContain('Here is what I can do:');
+    });
+  });
+});
+
+describe('a token named after the question "which token?"', () => {
+  const korean = (text: string) => /[가-힣]/u.test(text);
+  const ask = (question: string) => proposal({ operation: 'clarification', question });
+  const transferOf = (asset: string, amount = '1') => proposal({ operation: 'transfer', recipient: RECIPIENT, asset: { kind: 'symbol', value: asset }, amount: { kind: 'exact', value: amount } });
+  // The model calls of the parser: the router's classification comes first in each turn.
+  const turns = async (prompts: string[], parsed: Step[], options: Parameters<typeof setup>[1] = {}) => {
+    // setup() scripts the first turn's classification; every later turn needs its own.
+    const built = setup([parsed[0], ...parsed.slice(1).flatMap(step => [answer(intentReplyText(prepare)), step])], { intent: prepare, tokenSymbols: ['GNOT', 'GNS'], ...options });
+    const outs: string[] = [];
+    for (const prompt of prompts) outs.push(textOf(await collect(built.agent.run({ prompt }, permission))));
+    return { ...built, outs };
+  };
+  const parserSaw = (model: { doGenerateCalls: readonly { prompt: unknown }[] }) => model.doGenerateCalls.map(call => {
+    const last = (call.prompt as { content: unknown }[]).at(-1)!.content;
+    return typeof last === 'string' ? last : (last as { text?: string }[]).map(part => part.text ?? '').join('');
+  });
+
+  describe('is read as the request it answers', () => {
+    it.each([
+      ['an unknown word, replaced by the symbol', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', 'gnote', `Send 1 GNOT to ${RECIPIENT}`],
+      ['no token, the symbol put after the one number', `Send 1 to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
+      ['no token in Korean, with a particle on the symbol', `${RECIPIENT} 주소로 1 보내줘`, 'GNOT로', undefined, `${RECIPIENT} 주소로 1 GNOT 보내줘`],
+      ['no token before a counter word', `${RECIPIENT} 주소로 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
+    ])('%s', async (_name, first, reply, word, restated) => {
+      const amount = /3개/u.test(first) ? '3' : '1';
+      const { prepared, outs, model } = await turns([first, reply],
+        [word === undefined ? ask('Which token?') : transferOf(word), transferOf('GNOT', amount)]);
+      expect(prepared).toHaveLength(1);
+      expect(prepared[0].summary).toMatchObject({ amount, token: 'GNOT' });
+      // The parser got the whole request, not "GNOT" alone, and every check ran on it.
+      expect(parserSaw(model)).toContain(restated);
+      expect(outs[1]).toMatch(korean(first) ? /서명되지 않은 거래/u : /Unsigned transaction prepared/u);
+    });
+  });
+
+  describe('is not read that way', () => {
+    it.each([
+      ['two numbers, so which is the amount is unknown', `${RECIPIENT} 주소로 1이나 2 보내줘`, 'GNOT'],
+      ['a token that is already named', `${RECIPIENT} 주소로 1 GNS 보내줘`, 'GNOT'],
+      ['a reply that is a sentence', `Send 1 to ${RECIPIENT}`, 'use GNOT please'],
+      ['a symbol the wallet does not list', `Send 1 to ${RECIPIENT}`, 'XYZ'],
+    ])('%s', async (_name, first, reply) => {
+      const { prepared, model } = await turns([first, reply], [ask('Which token?'), transferOf(reply === 'XYZ' ? 'XYZ' : 'GNOT')]);
+      expect(prepared).toEqual([]);
+      // The parser was never given the request put together with the symbol, only what the user wrote.
+      expect(parserSaw(model).some(text => text.includes(RECIPIENT) && /\bGNOT\b/u.test(text) && !text.includes('\n'))).toBe(false);
+    });
+  });
+
+  it('asks again in the language of the request, not of the one-word reply', async () => {
+    const { outs } = await turns([`${RECIPIENT} 주소로 1이나 2 보내줘`, 'GNOT'], [ask('어떤 토큰인가요?'), transferOf('GNOT')]);
+    expect(korean(outs[1])).toBe(true);
+    const english = await turns([`Send 1 or 2 to ${RECIPIENT}`, 'GNOT'], [ask('Which token?'), transferOf('GNOT')]);
+    expect(korean(english.outs[1])).toBe(false);
+  });
+
+  describe('a Korean name for a token', () => {
+    it.each([
+      ['by the built-in 그노트', `1 그노트를 ${RECIPIENT} 주소로 보내`, undefined, `1 GNOT를 ${RECIPIENT} 주소로 보내`],
+      ['with a counter word', `${RECIPIENT} 주소로 그노트 1개 보내줘`, undefined, `${RECIPIENT} 주소로 GNOT 1개 보내줘`],
+      ['by a name the host added', `1 그노스를 ${RECIPIENT} 주소로 보내`, { 그노스: 'GNS' }, `1 GNS를 ${RECIPIENT} 주소로 보내`],
+    ])('is read as the symbol before the parser and every check, %s', async (_name, prompt, aliases, said) => {
+      const symbol = /GNS/u.test(said) ? 'GNS' : 'GNOT';
+      const { prepared, model } = await turns([prompt], [transferOf(symbol)], aliases ? { tokenAliases: aliases } : {});
+      expect(prepared).toHaveLength(1);
+      expect(prepared[0].summary).toMatchObject({ token: symbol });
+      expect(parserSaw(model)).toContain(said);
+    });
+
+    it('leaves a longer word that merely starts with it', async () => {
+      const { prepared, model } = await turns([`1 그노트윈을 ${RECIPIENT} 주소로 보내`], [transferOf('그노트윈')]);
+      expect(prepared).toEqual([]);
+      expect(parserSaw(model)).toContain(`1 그노트윈을 ${RECIPIENT} 주소로 보내`);
     });
   });
 });
