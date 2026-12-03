@@ -618,6 +618,13 @@ Balances never change. Onbloc only provides the initial balance snapshot; an add
 entry has zero. The mock has no `getAllowances`, so `get_approvals` is not offered. Token
 decimals, address format and chain id are testbed assumptions.
 
+The Onbloc testbed refuses an incomplete token snapshot (including pagination markers), rather
+than treating one page as the complete set of possible symbol matches. CLI preparation uses
+that account's snapshot symbols, not a fixed token list. `GNOT` (any case) and the base-unit
+denomination `ugnot` select the native asset; a GRC20 token named GNOT requires its exact package
+path. Other duplicate symbols require choosing a path before a draft is prepared. A unique
+symbol is not proof that a token is authentic; the host owns its trusted-token policy.
+
 ### Host wallet integration
 
 The consuming wallet implements `WalletSdk` over its existing token metadata, message builders,

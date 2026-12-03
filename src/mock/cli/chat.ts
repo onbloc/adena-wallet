@@ -24,7 +24,7 @@ import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, DEFAULT_REMOTE_MODEL } 
 import { MOCK_REALM_CATALOG } from '../realm/catalog';
 import { FIXTURE } from '../wallet/fixture';
 import type { MockWalletSdk } from '../wallet/mockWalletSdk';
-import { TOKEN_SYMBOLS, type Balances } from '../wallet/tokens';
+import type { Balances } from '../wallet/tokens';
 import { createOnblocMockWallet } from '../wallet/onblocWallet';
 import { boundedNumber, parseChatArgs, resolveOnblocEnv } from './lib/cli';
 import { describeTransaction } from './lib/describeTransaction';
@@ -178,7 +178,7 @@ async function main() {
       budget: { ...DEFAULT_BUDGET, maxTokens: 2 * llm.contextTokens, timeoutMs: 5 * 60_000 },
     });
     const agent = sdk
-      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS,
+      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: sdk.getTokenSymbols(options.onbloc.account),
         realmCatalog: options.allowRealmCalls ? MOCK_REALM_CATALOG : undefined })
       : new AIAgent({ llm, harness, chainId: options.onbloc.chainId });
     return { agent, sdk };

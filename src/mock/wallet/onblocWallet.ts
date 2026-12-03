@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { createOnblocReader, type OnblocMcpConfig } from '../../harness/mcp';
+import { createOnblocReader, isCompletePage, type OnblocMcpConfig } from '../../harness/mcp';
 import { fromBaseUnits, normalizeDecimal, WalletError, WalletErrorCode } from '../../agent';
 import { MockWalletSdk } from './mockWalletSdk';
 import type { MockHolding } from './fixture';
@@ -38,6 +38,9 @@ export function balancesFromOnbloc(native: unknown, tokens: unknown): Balances {
   if (!nativeBalance.success || !tokenBalances.success) {
     throw new Error('Unexpected Onbloc balance response.');
   }
+  if (!isCompletePage(tokens, tokenBalances.data.items?.length ?? 0)) {
+    throw new WalletError(WalletErrorCode.WalletFailed, 'Incomplete or invalid token pagination; provide a complete token holdings snapshot.');
+  }
   // Match the GNS package path, not the symbol: any token can call itself GNS.
   const gns = (tokenBalances.data.items ?? [])
     .map((item) => tokenSchema.safeParse(item))
@@ -52,6 +55,9 @@ export function balancesFromOnbloc(native: unknown, tokens: unknown): Balances {
 export function holdingsFromOnbloc(tokens: unknown): MockHolding[] {
   const result = tokensSchema.safeParse(tokens);
   if (!result.success) throw new Error('Unexpected Onbloc balance response.');
+  if (!isCompletePage(tokens, result.data.items?.length ?? 0)) {
+    throw new WalletError(WalletErrorCode.WalletFailed, 'Incomplete or invalid token pagination; provide a complete token holdings snapshot.');
+  }
   return (result.data.items ?? []).flatMap((item) => {
     const parsed = holdingSchema.safeParse(item);
     if (!parsed.success) {

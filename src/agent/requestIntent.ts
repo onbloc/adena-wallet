@@ -507,7 +507,8 @@ export async function proposePreparation(
   if (proposal.amount.kind === 'exact' && !amountWritten(proposal.amount.value, proposal.asset.value, context)) return ask(amountQuestion(text));
   if (proposal.asset.kind === 'symbol') {
     if (!symbolWritten(proposal.asset.value, context)) return ask(tokenQuestion(text));
-    if (symbols.length > 0 && !symbols.some(name => name.toLowerCase() === proposal.asset.value.toLowerCase())) {
+    const knownSymbol = proposal.asset.value === 'ugnot' ? 'GNOT' : proposal.asset.value;
+    if (symbols.length > 0 && !symbols.some(name => name.toLowerCase() === knownSymbol.toLowerCase())) {
       return ask(localized(text, `I do not know the token ${proposal.asset.value}. Which one: ${symbols.join(' or ')}?`,
         `${proposal.asset.value} 토큰은 알 수 없습니다. 어떤 토큰인가요: ${symbols.join(' 또는 ')}?`));
     }
