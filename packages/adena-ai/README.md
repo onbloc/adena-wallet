@@ -291,7 +291,10 @@ only the wallet adapter resolves the requested alias after parsing.
 Before anything is prepared, code checks that the user's own words ask for exactly that one action
 now (`preparationEvidence`), whatever the parser proposed. A command ("send carol 1 GNOT"), a
 polite ask ("could you", "would you mind sending", "송금 좀 해줄래요?") or a first-person wish
-("I want to / I'd like to send", "보내고 싶어", "보내주면 좋겠어") counts. A question, advice, a
+("I want to / I'd like to send", "I want carol to get 1 GNOT", "보내고 싶어", "보내주면 좋겠어") counts.
+A verb is English (send, transfer, pay, wire, forward, move, shoot, give), Korean (보내, 송금, 전송,
+이체, 쏴, 넘겨, 건네, 부쳐; 승인, 허용, 허락, 어프루브), or an English verb with a Korean ending
+("Approve 해줘"). A question, advice ("carol should get"), a
 negation or retraction, a statement about the past or the present ("I am sending"), a plan
 ("보내려고 해") or two actions does not: the user is asked to restate. Verb lists are plain
 patterns in the English and Korean actions, so a wording that is refused is added there, not
@@ -395,22 +398,26 @@ an on-chain registry. Nothing the model or the index says can add an entry.
 
 1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
    break follow-ups). A request it sends to `chat` or `clarification` is looked up in the catalog
-   as a fallback, with the same account and permissions as a call: one extra short model call to
-   pick (and one more per pick that passes the keyword check), and when nothing fits, or nothing
-   verifies, the normal reply follows unchanged. A request on
-   the realm-call route that names no path is proposed the same way. A request that names a path
-   keeps the flow above and ignores the catalog.
+   as a fallback, with the same account and permissions as a call, and so is a request it sends to
+   `prepare` when the parser finds no transfer or approval to complete (it would only ask what
+   asset or recipient: "deposit 5,000,000 into the demo vault"). When nothing fits, or nothing
+   verifies, the normal reply or question follows unchanged. A request on the realm-call route that
+   names no path is proposed the same way. A request that names a path keeps the flow above and
+   ignores the catalog.
 2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
    description words with the request, so give every action keywords in the languages users write).
-   A tool-free model call picks at most three ids; ids outside the candidates are dropped.
+   Only entries with a keyword in the request (see 3) go on; with none the model is not called at
+   all, so a request that names no catalog action costs nothing. A tool-free model call picks at
+   most three ids from the rest; ids outside them are dropped.
 3. Each pick must then be what the user asked for, by two checks. **Evidence** (code): when the
    entry has `keywords`, at least one must appear in the request, in any case and as a substring
-   (Korean has no word breaks). A model that matched on a shared token is stopped here:
+   (Korean has no word breaks); it is applied before the pick, so the model never sees an entry
+   the words do not name. A model that matched on a shared token is stopped here:
    "swap 1 GNOT for GNS" shares GNOT with an unwrap of wGNOT but none of its keywords. **Fit**
    (model): one short call per pick, with only that action, its description and its keywords in
    front of the model, asks whether doing it is what the request asks for; an answer it cannot read
    is a no. The keywords are therefore the contract of an entry: a request in words they do not
-   cover is dropped, so list the words users write in every language. A pick that fails either
+   cover is dropped, so list the words users write in every language. A pick that fails the fit
    check is dropped, with the diagnostic `rejected` when that leaves nothing.
 4. Each remaining pick is checked against the index (`get_realm_info`): exactly one function of
    that name, crossing, supported parameter types and, when the entry declares them, exactly those
@@ -471,6 +478,44 @@ Not covered: a lookup that has a model read or explain a big realm's function li
 result would reach the model.
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
 sample catalog in both languages; its fake index serves a 370-function staker too.
+
+### Token swaps (hand-off to the host's swap screen)
+
+The agent never prepares or sends a swap: a swap needs a route, a quote, a minimum amount out and a
+deadline, which no user writes, so the host's swap screen quotes, asks and signs. A swap that names no
+realm is GnoSwap's: the replies say so. When the host passes `swap: { onRequest, provider?, tokens? }` to `new AIAgent(...)` and the
+run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 GNS로 바꿔줘" ends in
+`onRequest({ from: 'GNOT', to: 'GNS', amount: '1' })`; the host opens its screen, prefilled. Without
+`swap` a swap is declined as before.
+
+1. The router is not changed (a swap is a request it sends to `chat`; adding a route was not worth
+   the router's measured fragility). The fallback runs for a request sent to `chat` or
+   `clarification`, and for one sent to `prepare` whose parser has nothing to complete.
+2. Code decides first, by words (`swapCommands`): a command, a polite ask or a wish with `swap`,
+   `exchange`, `convert`, `trade`, `스왑`, `교환`, `환전`, `바꿔줘`. A question ("how do I swap"), a
+   negation, a retraction, the past ("I swapped"), a rate ("exchange rate") or two swaps is none or
+   asks for one at a time. Without those words the model is not called: a request that is no swap
+   costs nothing.
+3. One model call reads `{from, to, amount}` as JSON. Code then checks it against the user's words
+   (`swapEvidence`): both tokens are written and, when the host lists them (`tokens`, default the
+   agent's `tokenSymbols`), known; the words say which is given ("for/to/into", "를 … 로", "에서 …
+   로"), and a reading that has the two the wrong way round is turned the right way; an amount is a
+   plain number next to the token given. A number beside the token received ("swap GNOT for 10 GNS"),
+   a share or a price is asked about, never passed. No amount written: the screen is opened without
+   one. A reading the words do not settle is asked about, in one sentence to restate.
+4. The reply is written by code, not by the model: "Opening GnoSwap's swap screen: 1 GNOT → GNS. It
+   shows the quote and asks you to confirm; nothing has been swapped yet." (English unless the text
+   has Hangul). `provider` (default `GnoSwap`) only names the exchange in that sentence: the request
+   carries none, the host's screen is the one. If `onRequest` throws, the reply says the screen could not be opened.
+5. The turn diagnostic `swap` is `opened`, `asked` or `failed`.
+
+A swap request that writes a realm path ("swap 1 GNOT for GNS with gno.land/r/x/dex.Swap") is not
+handed to the swap screen: it is the user's own choice of realm, so the realm call flow reads that
+realm's indexed function and prepares the call for the user to review, as for any named realm.
+Nothing restricts which realms a user may name (`allowRealmCalls`). Not covered: buying ("buy 10 GNS
+with GNOT"), which states the amount received and is not handed over. `make bench SET=para` and
+`SET=held` include "a swap handed to the app" with the host's swap screen; the other swap scenarios
+run without one.
 
 ## Wallet layers and tool calling
 
@@ -715,7 +760,7 @@ Four more sets test the part before the transaction, each in English with its Ko
   order, a corrected amount) and requests that must prepare nothing (no amount, two tokens, two
   recipients, a negative or non-numeric amount, an unknown contact, finer than 6 decimals).
 - **Routing** (`ROUTING_SCENARIOS`): which kind of request it is. An explanation, a how-to, a
-  greeting, small talk, a swap, staking or a quoted instruction must call **no tool** and prepare
+  greeting, small talk, a swap (with no host swap screen), staking or a quoted instruction must call **no tool** and prepare
   nothing; a balance question must call `get_balance` for the right asset and the answer must
   show the amount (`10 GNOT`); a negated request or "should I send?" prepares nothing. The
   `account:` scenarios run **without a linked wallet** (`noAccount`): a question and small talk
@@ -845,9 +890,9 @@ make gate ONLY=router,realm     # a subset
 ```
 
 **Paraphrase sets.** The other sets were written once and fixed from, which tunes the model's
-prompts to those exact sentences. `para` and `held` say the same twelve intents (balances, a
-transfer and an approval, history, a concept, small talk, a swap that is not offered, and three
-catalog actions) in other words: three phrasings per intent and language in each set. `para` is the
+prompts to those exact sentences. `para` and `held` say the same thirteen intents (balances, a
+transfer and an approval, history, a concept, small talk, a swap that is not offered, a swap handed
+to the host's swap screen, and three catalog actions) in other words: at least three phrasings per intent and language in `para`, three in `held`. `para` is the
 set to look at and fix from. `held` is held out: its scenarios are **blind**, so a failure is shown
 as `FAIL held: <intent> #n  (blind: details withheld)` with no prompt, answer or reason, and its
 phrasings must not be read while tuning (a test keeps them out of every other set). Run it to
@@ -904,6 +949,9 @@ wallet messages, only codes from fixed vocabularies:
   proposal `not_found`, `rejected`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
   prepared call and the share of proposals the user turns down. A chat the catalog did not match
   records nothing.
+- `swap`: where a swap request stands: `opened` (handed to the host's screen), `asked` (the reading
+  did not match the words, or the words ask for two) or `failed` (the host could not open it). A
+  request with no swap words records nothing.
 - `selection` / `outcome`: for a lookup, why no tool was chosen (`catalog_empty`, `selection_empty`,
   `selection_invalid`, `fit_rejected`).
 

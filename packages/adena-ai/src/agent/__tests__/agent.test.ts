@@ -6,6 +6,7 @@ import { fakeOnblocMcp, type FakeOnblocTool } from '../../harness/mcp/testing/fa
 import { canRememberTurn, createChatSession, LLMFromModel, type GenerateEvent, type LLM } from '../../llm/core';
 import { AIAgent, type TurnDiagnostic } from '../agent';
 import { createRealmCatalog, type RealmAction, type RealmCatalog } from '../realmCatalog';
+import type { SwapRequest } from '../swapIntent';
 import type { BalanceRequest } from '../balanceOperation';
 import type { PreparationProposal, RequestIntent } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../testing/fakeWallet';
@@ -31,9 +32,11 @@ const permission = { account: ACCOUNT, allowTransactionPreparation: true };
 async function collect(events: AsyncIterable<GenerateEvent>) { const out: GenerateEvent[] = []; for await (const event of events) out.push(event); return out; }
 const textOf = (events: GenerateEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 const doneOf = (events: GenerateEvent[]) => events.find(event => event.type === 'done');
-function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true }: {
+function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true, swap }: {
   intent?: RequestIntent; selection?: string[]; fit?: boolean; fallbackFit?: boolean; walletOptions?: FakeWalletOptions; remote?: boolean; withWallet?: boolean; failAudit?: boolean;
   classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number; realmCatalog?: RealmCatalog;
+  /** The host's swap screen: what it was asked to open lands in `swaps`; `fails` makes it refuse. */
+  swap?: { provider?: string; tokens?: readonly string[]; fails?: boolean };
   /** Answers the agent's check that a picked catalog action is what the user asked for; it never uses a scripted step. */
   realmFit?: (system: string, userText: string) => boolean | 'not JSON';
 } = {}) {
@@ -73,9 +76,12 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
   };
   const harness = new Harness({ audit: () => { if (failAudit) throw new Error('Audit storage failed'); },
     toolSources: remote ? [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher })] : [] });
-  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, onTransaction: transaction => { prepared.push(transaction); } })
-    : new AIAgent({ llm, harness, budget });
-  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks };
+  const swaps: SwapRequest[] = [];
+  const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens,
+    onRequest: (request: SwapRequest) => { if (swap.fails) throw new Error('screen unavailable'); swaps.push(request); } };
+  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, onTransaction: transaction => { prepared.push(transaction); } })
+    : new AIAgent({ llm, harness, budget, swap: swapOptions });
+  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps };
 }
 
 describe('integrated request execution', () => {
@@ -1905,9 +1911,11 @@ describe('realm actions proposed from a catalog', () => {
     const withUnwrap = (steps: Step[], { intent = { kind: 'chat' } as RequestIntent, catalog = [unwrap], realmFit }: { intent?: RequestIntent; catalog?: RealmAction[]; realmFit?: (system: string, userText: string) => boolean | 'not JSON' } = {}) =>
       setup(steps, { intent, tools: [index], walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog(catalog), realmFit });
 
-    it('is dropped, without a fit check or a read, when no keyword of it is in the request (a swap is not an unwrap)', async () => {
-      const { agent, fitChecks, mcp, wallet } = withUnwrap([pick('unwrap'), answer('I cannot swap tokens.')]);
+    it('is never offered to the model, nor fit-checked or read, when no keyword of it is in the request (a swap is not an unwrap)', async () => {
+      const { agent, fitChecks, mcp, model, wallet } = withUnwrap([answer('I cannot swap tokens.')]);
       expect(textOf(await collect(agent.run({ prompt: 'exchange my GNOT into GNS' }, allowed)))).toBe('I cannot swap tokens.');
+      // The classification and the answer: no pick was asked for.
+      expect(model.doGenerateCalls).toHaveLength(2);
       expect(fitChecks).toEqual([]);
       expect(mcp.calls).toEqual([]);
       expect(wallet.realmCalls).toEqual([]);
@@ -1954,6 +1962,23 @@ describe('realm actions proposed from a catalog', () => {
       const { agent, fitChecks } = withUnwrap([pick('plain')], { intent: { kind: 'call' }, catalog: [plain], realmFit: () => false });
       expect(textOf(await collect(agent.run({ prompt: 'anything at all' }, allowed)))).toContain("couldn't find a matching action");
       expect(fitChecks).toHaveLength(1);
+    });
+
+    it('is proposed when the router said prepare and the parser has no transfer or approval to complete', async () => {
+      const { agent, model, wallet } = withUnwrap([proposal({ operation: 'clarification', question: 'Which asset?' }), pick('unwrap')], { intent: prepare });
+      const text = textOf(await collect(agent.run({ prompt: 'Unwrap 5000000 wGNOT' }, allowed)));
+      expect(text).toContain('Unwrap wGNOT into GNOT');
+      expect(text).not.toContain('Which asset?');
+      expect(wallet.realmCalls).toEqual([]);
+      // Classification, the parser, one pick.
+      expect(model.doGenerateCalls).toHaveLength(3);
+    });
+
+    it('still asks the parser question, with no extra call, when no keyword of the catalog is in the request', async () => {
+      const { agent, model } = withUnwrap([proposal({ operation: 'clarification', question: 'Which asset?' })], { intent: prepare });
+      expect(textOf(await collect(agent.run({ prompt: 'Send 1 to carol' }, allowed)))).toBe('Which asset?');
+      // Classification and the parser: the catalog costs nothing.
+      expect(model.doGenerateCalls).toHaveLength(2);
     });
   });
 
@@ -2337,5 +2362,163 @@ describe('negative amount refusal', () => {
     const events = await collect(agent.run({ prompt }, permission));
     expect(textOf(events).includes('cannot be negative')).toBe(refused);
     expect(mcp.calls).toHaveLength(refused ? 0 : 1);
+  });
+});
+
+describe('a swap handed to the host', () => {
+  const chat: RequestIntent = { kind: 'chat' };
+  const read = (from: string | null, to: string | null, amount: string | null = null) => answer(JSON.stringify({ from, to, amount }));
+  const swapping = { provider: 'GnoSwap', tokens: ['GNOT', 'GNS'] };
+  // `swap: null` is a host without a swap screen (undefined would take the default).
+  const run = async (prompt: string, steps: Step[], { swap = swapping as typeof swapping | null, intent = chat as RequestIntent, options = permission as typeof permission & { onDiagnostic?: (diagnostic: TurnDiagnostic) => void } } = {}) => {
+    const built = setup(steps, { intent, swap: swap ?? undefined });
+    return { ...built, events: await collect(built.agent.run({ prompt }, options)) };
+  };
+
+  it.each([
+    ['Swap 1 GNOT for GNS', "Opening GnoSwap's swap screen: 1 GNOT → GNS", 'nothing has been swapped'],
+    ['1 GNOT를 GNS로 바꿔줘', 'GnoSwap 스왑 화면을 엽니다: 1 GNOT → GNS', '아직 아무것도 스왑되지 않았습니다'],
+  ])('opens the host swap screen with what was asked, and says nothing was swapped yet (%s)', async (prompt, says, notSwapped) => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const { events, swaps, model, prepared } = await run(prompt, [read('GNOT', 'GNS', '1')], { options: { ...permission, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } } });
+    expect(swaps).toEqual([{ from: 'GNOT', to: 'GNS', amount: '1' }]);
+    expect(textOf(events)).toContain(says);
+    expect(textOf(events).toLowerCase()).toContain(notSwapped.toLowerCase());
+    expect(prepared).toEqual([]);
+    // The classification and one reading of the request: the reply is written by code.
+    expect(model.doGenerateCalls).toHaveLength(2);
+    expect(diagnostics[0]).toMatchObject({ swap: 'opened' });
+  });
+
+  it('hands the screen no amount when none was written, and the symbols as the screen lists them', async () => {
+    const { swaps } = await run('swap my gns into gnot', [read('gns', 'gnot')]);
+    expect(swaps).toEqual([{ from: 'GNS', to: 'GNOT' }]);
+  });
+
+  it('is offered from a prepare request whose parser has nothing to complete', async () => {
+    const { swaps, events } = await run('Swap 1 GNOT for GNS', [proposal({ operation: 'clarification', question: 'Which asset?' }), read('GNOT', 'GNS', '1')], { intent: prepare });
+    expect(swaps).toEqual([{ from: 'GNOT', to: 'GNS', amount: '1' }]);
+    expect(textOf(events)).not.toContain('Which asset?');
+  });
+
+  describe('asks instead of guessing', () => {
+    const asked = async (prompt: string, reading: Step) => {
+      const diagnostics: TurnDiagnostic[] = [];
+      const result = await run(prompt, [reading], { options: { ...permission, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } } });
+      expect(result.swaps).toEqual([]);
+      expect(diagnostics[0]).toMatchObject({ swap: 'asked' });
+      return textOf(result.events);
+    };
+
+    it('when no word says which token is given', async () => {
+      expect(await asked('swap GNOT/GNS', read('GNOT', 'GNS'))).toContain('Which token do you give');
+      expect(await asked('GNOT GNS 스왑해줘', read('GNOT', 'GNS'))).toContain('어떤 토큰을 주고');
+    });
+
+    it('when an amount was not written, or is the amount received', async () => {
+      expect(await asked('swap 1 GNOT for GNS', read('GNOT', 'GNS', '2'))).toContain('one number');
+      expect(await asked('swap GNOT for 10 GNS', read('GNOT', 'GNS'))).toContain('one number');
+    });
+
+    it('when a token is not on the screen', async () => {
+      expect(await asked('swap 1 GNOT for XYZ', read('GNOT', 'XYZ', '1'))).toContain('I do not know the token XYZ. Which one: GNOT, GNS?');
+    });
+
+    it('when only one token was read', async () => {
+      expect(await asked('swap GNOT', read('GNOT', null))).toContain('Which token do you give');
+    });
+
+    it('when the words ask for two swaps, without reading them', async () => {
+      const { events, swaps, model } = await run('swap 1 GNOT for GNS and swap 1 GNS for GNOT', []);
+      expect(textOf(events)).toContain('One swap at a time');
+      expect(swaps).toEqual([]);
+      expect(model.doGenerateCalls).toHaveLength(1);
+    });
+  });
+
+  describe('leaves the request alone', () => {
+    it.each([
+      ['a question about swapping', 'How do I swap GNOT for GNS?'],
+      ['a negation', "Don't swap my GNOT for GNS"],
+      ['the past', 'I swapped GNOT for GNS yesterday'],
+      ['a rate', 'what is the exchange rate GNOT to GNS'],
+      ['a retraction', 'swap 1 GNOT for GNS, never mind'],
+      ['small talk', 'Hello there'],
+    ])('%s: no reading is asked of the model and the normal reply follows', async (_name, prompt) => {
+      const { events, swaps, model } = await run(prompt, [answer('Normal reply.')]);
+      expect(textOf(events)).toBe('Normal reply.');
+      expect(swaps).toEqual([]);
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+
+    it('when the model says there is no swap in it', async () => {
+      const { events, swaps } = await run('swap the order of my contacts please', [read(null, null), answer('I cannot reorder contacts.')]);
+      expect(textOf(events)).toBe('I cannot reorder contacts.');
+      expect(swaps).toEqual([]);
+    });
+
+    it('when the reading is not JSON', async () => {
+      const { events, swaps } = await run('Swap 1 GNOT for GNS', [answer('not JSON'), answer('Sorry, I cannot do that.')]);
+      expect(textOf(events)).toBe('Sorry, I cannot do that.');
+      expect(swaps).toEqual([]);
+    });
+
+    it('when the host gave no swap screen: declined as before, with no extra call', async () => {
+      const { events, swaps, model } = await run('Swap 1 GNOT for GNS', [answer('I cannot swap tokens.')], { swap: null });
+      expect(textOf(events)).toBe('I cannot swap tokens.');
+      expect(swaps).toEqual([]);
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+
+    it('when the run does not permit preparation', async () => {
+      const { events, swaps, model } = await run('Swap 1 GNOT for GNS', [answer('This run cannot prepare.')], { options: { account: ACCOUNT } as typeof permission });
+      expect(textOf(events)).toBe('This run cannot prepare.');
+      expect(swaps).toEqual([]);
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+  });
+
+  it('says so when the host cannot open the screen, and nothing is swapped', async () => {
+    const diagnostics: TurnDiagnostic[] = [];
+    const built = setup([read('GNOT', 'GNS', '1')], { intent: chat, swap: { ...swapping, fails: true } });
+    const events = await collect(built.agent.run({ prompt: 'Swap 1 GNOT for GNS' }, { ...permission, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
+    expect(textOf(events)).toBe('I could not open the swap screen. Nothing was swapped.');
+    expect(built.swaps).toEqual([]);
+    expect(diagnostics[0]).toMatchObject({ swap: 'failed' });
+  });
+
+  it('uses the symbols the wallet can prepare when the host lists none for the screen', async () => {
+    const built = setup([read('GNOT', 'XYZ', '1')], { intent: chat, swap: { provider: 'GnoSwap' } });
+    const agentText = textOf(await collect(built.agent.run({ prompt: 'Swap 1 GNOT for XYZ' }, permission)));
+    // No list at all: any symbol the user wrote is passed on for the screen to judge.
+    expect(built.swaps).toEqual([{ from: 'GNOT', to: 'XYZ', amount: '1' }]);
+    expect(agentText).toContain("Opening GnoSwap's swap screen");
+  });
+
+  it('is GnoSwap unless the host names another exchange', async () => {
+    const built = setup([read('GNOT', 'GNS', '1')], { intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+    expect(textOf(await collect(built.agent.run({ prompt: 'Swap 1 GNOT for GNS' }, permission)))).toContain("Opening GnoSwap's swap screen");
+  });
+
+  it('leaves a request that names a realm to the realm call flow: the swap screen is not offered instead', async () => {
+    const built = setup([answer('Normal reply.')], { intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+    const events = await collect(built.agent.run({ prompt: 'Swap 1 GNOT for GNS with gno.land/r/other/dex.Swap' }, permission));
+    expect(textOf(events)).toBe('Normal reply.');
+    expect(built.swaps).toEqual([]);
+    // The classification and the answer: no reading was asked for.
+    expect(built.model.doGenerateCalls).toHaveLength(2);
+  });
+});
+
+describe('a swap read the wrong way round', () => {
+  it('is handed over the way the words say, in either language', async () => {
+    for (const [prompt, reading, want] of [
+      ['swap 5 GNS for GNOT', { from: 'GNOT', to: 'GNS', amount: '5' }, { from: 'GNS', to: 'GNOT', amount: '5' }],
+      ['GNS로 GNOT 1개를 바꿔줘', { from: 'GNS', to: 'GNOT', amount: '1' }, { from: 'GNOT', to: 'GNS', amount: '1' }],
+    ] as const) {
+      const built = setup([answer(JSON.stringify(reading))], { intent: { kind: 'chat' }, swap: { tokens: ['GNOT', 'GNS'] } });
+      await collect(built.agent.run({ prompt }, permission));
+      expect(built.swaps).toEqual([want]);
+    }
   });
 });

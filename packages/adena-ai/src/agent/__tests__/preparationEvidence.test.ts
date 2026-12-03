@@ -15,6 +15,9 @@ describe('preparationEvidence', () => {
       'carol에게 1 GNOT 송금 부탁해', 'Pls send carol 1 GNOT', 'would you mind sending carol 1 GNOT?',
       'carol한테 1 GNOT 송금 좀 해줄래요?', 'carol에게 1 GNOT 좀 부쳐줘',
       'carol 주소로 1 GNOT Send 해주세요', 'carol에게 1 GNOT send해줘',
+      'wire carol 1 GNOT', 'forward 1 GNOT to carol', 'move 1 GNOT to carol', 'shoot carol 1 GNOT',
+      'I want carol to get 1 GNOT', "I'd like carol to receive 1 GNOT", 'Send carol, 1 GNOT',
+      'carol에게 1 GNOT 쏴줘', 'carol에게 1 GNOT 넘겨줘', 'carol에게 1 GNOT 건네줘', 'carol에게 1 GNOT 보내주라',
     ])('transfer: %s', text => expect(preparationEvidence(text, transfer)).toBeUndefined());
 
     it.each([
@@ -22,6 +25,7 @@ describe('preparationEvidence', () => {
       'Please set carol up with a 10 GNS allowance', 'carol이 GNS 10개 쓰도록 허락해줘',
       'carol에게 GNS 10개 사용 권한 줘', 'carol에게 GNS 10개 승인하고 싶어', 'GNS 10개 carol 승인 부탁', 'carol에게 GNS 10개 쓰게 해줘',
       'carol 주소로 10 GNS Approve 해줘', 'Approve 해줘 carol 10 GNS', 'carol에게 10 GNS approve해줘',
+      'I want carol to be able to spend 10 GNS', 'Approve carol, 10 GNS', 'carol에게 10 GNS 어프루브 해줘',
     ])('approval: %s', text => expect(preparationEvidence(text, approve)).toBeUndefined());
   });
 
@@ -35,11 +39,14 @@ describe('preparationEvidence', () => {
       'carol 주소로 1 GNOT Send 하지 마', 'carol 주소로 1 GNOT Send 안 해줘', 'carol 주소로 1 GNOT Send 해야 할까?',
       'carol 주소로 1 GNOT Send 했어', 'Sendnow carol 1 GNOT',
       'carol에게 1 GNOT 보내줘, 아니 취소', 'carol에게 1 GNOT 보내줘 없던 걸로 해줘', 'carol에게 1 GNOT 보내줘. 아 됐어 그만할래',
+      'carol should get 1 GNOT', "I don't want carol to get 1 GNOT", "Don't move 1 GNOT to carol", 'how do I wire carol 1 GNOT',
+      'I want carol to get 1 GNOT, never mind', 'Does carol get 1 GNOT?',
+      'carol에게 1 GNOT 안 쏴줘', 'carol에게 1 GNOT 넘겨주지 마', 'carol에게 1 GNOT 건네줘야 할까?',
     ])('transfer: %s', text => expect(preparationEvidence(text, transfer)).toBe('action'));
 
     it.each([
       'What does it mean to give carol permission to spend 10 GNS?', 'I want to approve carol, never mind',
-      'carol에게 GNS 10개 승인하고 싶지 않아',
+      'carol에게 GNS 10개 승인하고 싶지 않아', 'I do not want carol to be able to spend 10 GNS', 'carol에게 10 GNS 어프루브 하지 마',
     ])('approval: %s', text => expect(preparationEvidence(text, approve)).toBe('action'));
 
     it('a wish naming two actions is more than one', () => {
@@ -47,6 +54,8 @@ describe('preparationEvidence', () => {
       expect(preparationEvidence('I want to send 1 GNOT to carol and dave', transfer)).toBe('multiple');
       expect(preparationEvidence('carol에게 1 GNOT 보내고 dave에게 보내고 싶어', transfer)).toBe('multiple');
       expect(preparationEvidence('carol 주소로 1 GNOT Send 해줘 그리고 dave에게 Send 해줘', transfer)).toBe('multiple');
+      expect(preparationEvidence('Send carol 1 GNOT and 2 GNS', transfer)).toBe('multiple');
+      expect(preparationEvidence('Send carol 1 GNOT, dave 2 GNOT', transfer)).toBe('multiple');
     });
 
     it('a transfer wish is no evidence for an approval', () => {
