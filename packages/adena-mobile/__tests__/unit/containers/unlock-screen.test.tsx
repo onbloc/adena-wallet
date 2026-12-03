@@ -3,6 +3,8 @@ import React from 'react';
 
 import { UnlockScreen } from '../../../src/containers/unlock-screen';
 import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE } from '../../../src/core/errors';
+import { HapticKind } from '../../../src/domain/haptics';
+import { HapticsContext } from '../../../src/hooks/use-haptics';
 import { BiometryKind } from '../../../src/security/secure-store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { focusedTestIds, focusMock } from '../../helpers/focus';
@@ -28,11 +30,12 @@ describe('UnlockScreen', () => {
     isBiometricUnlockEnabled: jest.fn(),
     disableBiometricUnlock: jest.fn(),
   };
+  const playHaptic = jest.fn();
   const setup = (params?: { error?: string }) => {
     const { Wrapper } = createWrapper({ walletService });
     const props = { navigation: { navigate: jest.fn() }, route: { key: 'Unlock', name: 'Unlock', params } } as unknown as UnlockProps;
 
-    return render(wrapPage(<Wrapper><UnlockScreen {...props} /></Wrapper>));
+    return render(wrapPage(<HapticsContext value={playHaptic}><Wrapper><UnlockScreen {...props} /></Wrapper></HapticsContext>));
   };
 
   beforeEach(() => {
@@ -108,6 +111,7 @@ describe('UnlockScreen', () => {
     await fireEvent.changeText(screen.getByTestId('unlock-password'), 'wrong password');
     await fireEvent.press(screen.getByTestId('unlock-submit'));
     expect(await screen.findByText('Incorrect password.')).toBeTruthy();
+    expect(playHaptic).toHaveBeenCalledWith(HapticKind.ERROR);
 
     await fireEvent.changeText(screen.getByTestId('unlock-password'), 'correct horse battery');
     await fireEvent.press(screen.getByTestId('unlock-submit'));

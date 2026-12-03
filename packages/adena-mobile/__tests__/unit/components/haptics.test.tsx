@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React, { ReactElement } from 'react';
 
-import { Switch } from '../../../src/components/atoms';
-import { BottomNavigation, NumericKeypad, Tabs } from '../../../src/components/molecules';
+import { Checkbox, Chip, Radio, Switch } from '../../../src/components/atoms';
+import { ActionGrid, BottomNavigation, NftCard, NumericKeypad, RangeSelector, Tabs } from '../../../src/components/molecules';
 import { HapticKind } from '../../../src/domain/haptics';
 import { HapticsContext } from '../../../src/hooks/use-haptics';
 
@@ -56,6 +56,63 @@ describe('interactive controls play haptics', () => {
     expect(play.mock.calls).toEqual([[HapticKind.SELECTION], [HapticKind.IMPACT]]);
     expect(onSelect).toHaveBeenCalledWith('a');
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+
+  it('ticks when a chip, radio or range option changes, not when re-pressing the selected one', async () => {
+    const { play, rendered } = renderWithHaptics(
+      <>
+        <Chip label='Fast' onPress={jest.fn()} />
+        <Chip label='Average' selected onPress={jest.fn()} />
+        <Radio label='Light' selected={false} onSelect={jest.fn()} />
+        <Radio label='Dark' selected onSelect={jest.fn()} />
+        <RangeSelector options={['1D', '1W']} selected='1D' onSelect={jest.fn()} />
+      </>,
+    );
+
+    await rendered;
+    await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Dark' }));
+    await fireEvent.press(screen.getByRole('tab', { name: '1D' }));
+    expect(play).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Light' }));
+    await fireEvent.press(screen.getByRole('tab', { name: '1W' }));
+    expect(play.mock.calls).toEqual([[HapticKind.SELECTION], [HapticKind.SELECTION], [HapticKind.SELECTION]]);
+  });
+
+  it('ticks on checkbox toggles', async () => {
+    const onChange = jest.fn();
+    const { play, rendered } = renderWithHaptics(<Checkbox label='Agree' value='off' onChange={onChange} />);
+
+    await rendered;
+    await fireEvent.press(screen.getByRole('checkbox'));
+    expect(play).toHaveBeenCalledWith(HapticKind.SELECTION);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+
+  it('taps on enabled action tiles only', async () => {
+    const onSend = jest.fn();
+    const { play, rendered } = renderWithHaptics(<ActionGrid items={[{ key: 'buy', label: 'Buy', icon: 'plus' }, { key: 'send', label: 'Send', icon: 'send', onPress: onSend }]} />);
+
+    await rendered;
+    await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));
+    expect(play).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+    expect(play).toHaveBeenCalledWith(HapticKind.IMPACT);
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('taps when a long press opens the NFT menu', async () => {
+    const onLongPress = jest.fn();
+    const { play, rendered } = renderWithHaptics(<NftCard title='Gnome #1' onPress={jest.fn()} onLongPress={onLongPress} />);
+
+    await rendered;
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome #1' }));
+    expect(play).not.toHaveBeenCalled();
+    await fireEvent(screen.getByRole('button', { name: 'Gnome #1' }), 'longPress');
+    expect(play).toHaveBeenCalledWith(HapticKind.IMPACT);
+    expect(onLongPress).toHaveBeenCalledTimes(1);
   });
 
   it('stays silent without a provider', async () => {

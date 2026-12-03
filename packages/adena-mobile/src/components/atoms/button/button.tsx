@@ -25,7 +25,7 @@ export interface ButtonProps {
   fullWidth?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  // Light tap on press; on by default for the primary and destructive (key) actions.
+  // Light tap on press; on by default for primary and every destructive tone (the key actions).
   haptic?: boolean;
 }
 
@@ -55,7 +55,7 @@ export const Button = ({
   fullWidth = true,
   style,
   testID,
-  haptic = tone === 'primary' || tone === 'destructive',
+  haptic = tone === 'primary' || tone.startsWith('destructive'),
 }: ButtonProps): ReactElement => {
   const colors = useThemeColors();
   const palette = tones(colors)[tone];

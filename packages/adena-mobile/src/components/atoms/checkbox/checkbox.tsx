@@ -1,6 +1,8 @@
 import React, { ReactElement } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { HapticKind } from '../../../domain/haptics';
+import { useHaptics } from '../../../hooks/use-haptics';
 import { useThemeColors } from '../../../theme';
 import { Icon } from '../icon';
 import { Text } from '../text';
@@ -20,7 +22,12 @@ export const Checkbox = ({ label, value, onChange, disabled = false }: CheckboxP
   const filled = value !== 'off';
   const fill = disabled ? colors.action.disabled : colors.action.primary;
 
-  const handlePress = (): void | undefined => onChange?.(value !== 'on');
+  const playHaptic = useHaptics();
+
+  const handlePress = (): void => {
+    playHaptic(HapticKind.SELECTION);
+    onChange?.(value !== 'on');
+  };
 
   return (
     <Pressable
