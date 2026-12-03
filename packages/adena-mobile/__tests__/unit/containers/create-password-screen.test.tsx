@@ -38,6 +38,25 @@ describe('CreatePasswordScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
   });
 
+  it('shows the rule a password breaks while typing, before any submit', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
+    await renderScreen(CreatePasswordScreen);
+
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'short');
+    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password must be 8~256 characters');
+    await fireEvent.changeText(screen.getByLabelText('Password'), '12345678');
+    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password is too simple.');
+    await fireEvent.changeText(screen.getByLabelText('Password'), TEST_PASSWORD);
+    expect(screen.queryByTestId('password-hint')).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), TEST_PASSWORD.slice(0, 3));
+    expect(screen.queryByTestId('password-confirm-hint')).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), `${TEST_PASSWORD}x`);
+    expect(screen.getByTestId('password-confirm-hint')).toHaveTextContent('Passwords do not match');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), TEST_PASSWORD);
+    expect(screen.queryByTestId('password-confirm-hint')).toBeNull();
+  });
+
   it('returns to the start when the mnemonic is gone', async () => {
     const { navigation } = await renderScreen(CreatePasswordScreen);
 
