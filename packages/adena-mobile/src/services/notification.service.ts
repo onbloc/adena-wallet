@@ -1,14 +1,23 @@
+import { sha256 } from '@cosmjs/crypto';
+import { toHex } from '@cosmjs/encoding';
+import { bytesToHex } from '@noble/hashes/utils.js';
+
+import { isKeyAccount } from '../domain/account';
 import {
+  buildSubscriptionProofMessage,
   enabledTopics,
+  MAX_PUSH_SUBSCRIPTIONS,
   NotificationPermission,
   NotificationSettings,
   NotificationTopic,
 } from '../domain/notification';
-import { DeviceRegistration, NotificationRegistrationApi, PushPlatform } from '../infrastructure/http/notification-api.client';
-import { NotificationSettingRepository } from '../repositories/notification-setting.repository';
-import { createId } from '../utils/id';
+import { HttpStatusError } from '../infrastructure/http/http-client';
+import { DeviceRegistration, DeviceSubscription, NotificationRegistrationApi, PushPlatform } from '../infrastructure/http/notification-api.client';
+import { DeviceIdentity, NotificationSettingRepository } from '../repositories/notification-setting.repository';
+import { createId, randomBytes } from '../utils/id';
 import { AccountService } from './account.service';
 import { NetworkService } from './network.service';
+import { NO_SUBSCRIPTION_SIGNER, SubscriptionSigner } from './subscription-signer';
 
 export interface PushMessage {
   title?: string;
@@ -43,6 +52,13 @@ export const UNAVAILABLE_PUSH_MESSAGING: PushMessaging = {
 
 export type NotificationListener = () => void;
 
+// The server answers 409 when the installation id is bound to another secret.
+const HTTP_CONFLICT = 409;
+
+const createIdentity = (): DeviceIdentity => ({ installationId: createId(), deviceSecret: bytesToHex(randomBytes(32)) });
+
+const secretHash = (secret: string): string => toHex(sha256(new TextEncoder().encode(secret)));
+
 // Keeps the local notification settings and the server registration in step.
 export class NotificationService {
   private readonly listeners = new Set<NotificationListener>();
@@ -55,6 +71,7 @@ export class NotificationService {
     private readonly accountService: AccountService,
     private readonly networkService: NetworkService,
     private readonly locale: () => string = () => 'en',
+    private readonly signer: SubscriptionSigner = NO_SUBSCRIPTION_SIGNER,
   ) {}
 
   getSettings(): NotificationSettings {
@@ -98,13 +115,13 @@ export class NotificationService {
   // Factory reset wipes local storage, so the registration is captured before and released after it.
   // The returned step queues behind any in-flight sync and always drops the FCM token, even offline.
   prepareReset(): () => Promise<void> {
-    const installationId = this.repository.getInstallationId();
+    const identity = this.repository.getIdentity();
     const registered = this.repository.getSyncedFingerprint() !== null;
 
     return () => this.enqueue(async () => {
       try {
-        if (installationId && registered) {
-          await this.api.unregister(installationId);
+        if (identity && registered) {
+          await this.api.unregister(identity);
         }
       }
       finally {
@@ -136,16 +153,16 @@ export class NotificationService {
     this.listeners.forEach(listener => listener());
   }
 
-  private installationId(): string {
-    const existing = this.repository.getInstallationId();
+  private identity(): DeviceIdentity {
+    const existing = this.repository.getIdentity();
 
     if (existing) {
       return existing;
     }
 
-    const created = createId();
+    const created = createIdentity();
 
-    this.repository.setInstallationId(created);
+    this.repository.setIdentity(created);
     return created;
   }
 
@@ -161,32 +178,84 @@ export class NotificationService {
         return;
       }
 
-      await this.api.unregister(this.installationId());
+      await this.api.unregister(this.identity());
       this.repository.setSyncedFingerprint(null);
       return;
     }
 
-    const registration = await this.buildRegistration(settings);
-    const fingerprint = JSON.stringify(registration);
+    try {
+      await this.register(settings, synced);
+    }
+    catch (error) {
+      if (!(error instanceof HttpStatusError && error.status === HTTP_CONFLICT)) {
+        throw error;
+      }
+
+      // Another secret owns the id (e.g. the server lost ours): start over under a new identity.
+      this.repository.setIdentity(createIdentity());
+      await this.register(settings, null);
+    }
+  }
+
+  private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
+    const identity = this.identity();
+    const registration = await this.buildRegistration(identity, settings);
+    const fingerprint = JSON.stringify({ installationId: identity.installationId, registration });
 
     if (fingerprint === synced) {
       return;
     }
 
-    await this.api.register(this.installationId(), registration);
+    await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }
 
-  private async buildRegistration(settings: NotificationSettings): Promise<DeviceRegistration> {
-    const network = this.networkService.getCurrentNetwork();
-    const addresses = new Set(this.accountService.getAccounts().map(account => this.accountService.getAddress(account, network)));
-
+  private async buildRegistration(identity: DeviceIdentity, settings: NotificationSettings): Promise<DeviceRegistration> {
     return {
       token: await this.messaging.getToken(),
       platform: this.messaging.platform,
-      subscriptions: [...addresses].sort().map(address => ({ chainId: network.chainId, address })),
+      subscriptions: await this.buildSubscriptions(identity),
       topics: enabledTopics(settings.topics),
       locale: this.locale(),
     };
+  }
+
+  // Watch-only accounts cannot prove ownership, so only key accounts subscribe. While locked, only
+  // addresses with a stored proof are sent; the sync on unlock adds the rest.
+  private async buildSubscriptions(identity: DeviceIdentity): Promise<DeviceSubscription[]> {
+    const network = this.networkService.getCurrentNetwork();
+    const hash = secretHash(identity.deviceSecret);
+    const subscriptions = new Map<string, DeviceSubscription>();
+
+    for (const account of this.accountService.getAccounts().filter(isKeyAccount)) {
+      const address = this.accountService.getAddress(account, network);
+      const key = `${network.chainId}:${address}`;
+
+      if (subscriptions.size >= MAX_PUSH_SUBSCRIPTIONS) {
+        break;
+      }
+
+      if (subscriptions.has(key)) {
+        continue;
+      }
+
+      let proof = this.repository.getProof(key);
+
+      if (!proof) {
+        const message = buildSubscriptionProofMessage({ installationId: identity.installationId, secretHash: hash, chainId: network.chainId, address });
+
+        proof = (await this.signer.sign(account, message)) ?? undefined;
+
+        if (proof) {
+          this.repository.setProof(key, proof);
+        }
+      }
+
+      if (proof) {
+        subscriptions.set(key, { chainId: network.chainId, address, ...proof });
+      }
+    }
+
+    return [...subscriptions.values()].sort((a, b) => a.address.localeCompare(b.address));
   }
 }

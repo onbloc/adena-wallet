@@ -1,7 +1,12 @@
-import { NotificationPermission } from '../../../src/domain/notification';
+import { ripemd160, Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
+import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
+
+import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
+import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
-import { StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
+import { DeviceIdentity, StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
 import { NotificationService, PushMessaging } from '../../../src/services/notification.service';
+import { KeyringSubscriptionSigner } from '../../../src/services/subscription-signer';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -30,10 +35,10 @@ const createMessaging = (initial: NotificationPermission = NotificationPermissio
 };
 
 const createApi = () => {
-  const registrations: { id: string; registration: DeviceRegistration }[] = [];
+  const registrations: { id: string; identity: DeviceIdentity; registration: DeviceRegistration }[] = [];
   const api: NotificationRegistrationApi & { unregister: jest.Mock } = {
-    register: jest.fn(async (id: string, registration: DeviceRegistration) => {
-      registrations.push({ id, registration });
+    register: jest.fn(async (identity: DeviceIdentity, registration: DeviceRegistration) => {
+      registrations.push({ id: identity.installationId, identity, registration });
     }),
     unregister: jest.fn(async () => undefined),
   };
@@ -54,6 +59,8 @@ const setup = async (permission?: NotificationPermission) => {
     api,
     container.accountService,
     container.networkService,
+    () => 'en',
+    new KeyringSubscriptionSigner(container.keyringSession),
   );
 
   return { container, store, push, api, registrations, service };
@@ -69,7 +76,7 @@ describe('NotificationService', () => {
     expect(api.unregister).not.toHaveBeenCalled();
   });
 
-  it('asks for permission and registers every account address with the enabled topics', async () => {
+  it('asks for permission and registers every account address with a proof and the enabled topics', async () => {
     const { service, registrations, container } = await setup();
     const listener = jest.fn();
 
@@ -85,11 +92,80 @@ describe('NotificationService', () => {
     expect(registrations[0].registration).toEqual({
       token: 'token-1',
       platform: 'android',
-      subscriptions: [{ chainId: network.chainId, address }],
+      subscriptions: [{ chainId: network.chainId, address, publicKey: expect.any(String), signature: expect.any(String) }],
       topics: ['received', 'sent', 'swap'],
       locale: 'en',
     });
-    expect(registrations[0].id).toMatch(/^[0-9a-f]{32}$/);
+    expect(registrations[0].identity.installationId).toMatch(/^[0-9a-f]{32}$/);
+    expect(registrations[0].identity.deviceSecret).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('signs a proof the server can verify against the address', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const { identity, registration: { subscriptions: [subscription] } } = registrations[0];
+    const publicKey = fromBase64(subscription.publicKey);
+    const message = buildSubscriptionProofMessage({
+      installationId: identity.installationId,
+      secretHash: toHex(sha256(new TextEncoder().encode(identity.deviceSecret))),
+      chainId: subscription.chainId,
+      address: subscription.address,
+    });
+    const signature = Secp256k1Signature.fromFixedLength(fromBase64(subscription.signature));
+
+    expect(toBech32('g', ripemd160(sha256(publicKey)))).toBe(subscription.address);
+    expect(Secp256k1.verifySignature(signature, sha256(new TextEncoder().encode(message)), publicKey)).toBe(true);
+  });
+
+  it('leaves watch-only accounts out', async () => {
+    const { service, registrations, container } = await setup();
+    const network = container.networkService.getCurrentNetwork();
+
+    await container.accountService.addWatchAccount('g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', network);
+    await service.setEnabled(true);
+
+    expect(registrations[0].registration.subscriptions.map(item => item.address)).not.toContain('g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5');
+    expect(registrations[0].registration.subscriptions).toHaveLength(1);
+  });
+
+  it('reuses stored proofs while locked and sends no address without one', async () => {
+    const { service, registrations, container, push } = await setup();
+
+    await service.setEnabled(true);
+    container.walletService.lock();
+    service.onTokenRefresh();
+    push.messaging.token = 'token-2';
+    push.refresh('token-2');
+    await service.sync();
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].registration.subscriptions).toEqual(registrations[0].registration.subscriptions);
+  });
+
+  it('registers no address while locked before any proof exists', async () => {
+    const { service, registrations, container } = await setup();
+
+    container.walletService.lock();
+    await service.setEnabled(true);
+
+    expect(registrations[0].registration.subscriptions).toEqual([]);
+  });
+
+  it('starts over under a new identity when the server reports the id is taken', async () => {
+    const { service, api, registrations } = await setup(NotificationPermission.GRANTED);
+    let rejected: DeviceIdentity | undefined;
+
+    (api.register as jest.Mock).mockImplementationOnce(async (identity: DeviceIdentity) => {
+      rejected = identity;
+      throw new HttpStatusError(409);
+    });
+    await service.setEnabled(true);
+
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0].identity.installationId).not.toBe(rejected?.installationId);
+    expect(registrations[0].identity.deviceSecret).not.toBe(rejected?.deviceSecret);
+    expect(registrations[0].registration.subscriptions).toHaveLength(1);
   });
 
   it('stays off when the OS refuses the permission', async () => {
@@ -163,7 +239,7 @@ describe('NotificationService', () => {
     store.clearAll();
     await release();
 
-    expect(api.unregister).toHaveBeenCalledWith(registrations[0].id);
+    expect(api.unregister).toHaveBeenCalledWith(registrations[0].identity);
     expect(push.messaging.deleteToken).toHaveBeenCalled();
   });
 

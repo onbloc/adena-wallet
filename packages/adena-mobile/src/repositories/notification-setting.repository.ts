@@ -1,11 +1,16 @@
 import { DEFAULT_NOTIFICATION_SETTINGS, NOTIFICATION_TOPIC_OPTIONS, NotificationSettings, NotificationTopics } from '../domain/notification';
 import { StorageKey } from '../migration/storage-keys';
+import { SubscriptionProof } from '../services/subscription-signer';
 import { KeyValueStore, readJson, writeJson } from '../storage/key-value-store';
 
 interface StoredNotificationState {
   settings?: Partial<NotificationSettings>;
   // Random per-install id the server keys the device on, so a refreshed token replaces the old one.
   installationId?: string;
+  // Bearer secret the server binds to the installation id on first registration.
+  deviceSecret?: string;
+  // Address ownership proofs, keyed by `${chainId}:${address}`; valid for the current id and secret only.
+  proofs?: Record<string, SubscriptionProof>;
   // Fingerprint of the last registration the server accepted; skips redundant syncs.
   syncedFingerprint?: string | null;
 }
@@ -26,11 +31,19 @@ const sanitize = (stored: Partial<NotificationSettings> | undefined): Notificati
   topics: sanitizeTopics(stored?.topics),
 });
 
+export interface DeviceIdentity {
+  installationId: string;
+  deviceSecret: string;
+}
+
 export interface NotificationSettingRepository {
   getSettings(): NotificationSettings;
   updateSettings(patch: { enabled?: boolean; topics?: Partial<NotificationTopics> }): NotificationSettings;
-  getInstallationId(): string | undefined;
-  setInstallationId(id: string): void;
+  getIdentity(): DeviceIdentity | undefined;
+  // Replaces the identity and drops the proofs signed for the old one.
+  setIdentity(identity: DeviceIdentity): void;
+  getProof(key: string): SubscriptionProof | undefined;
+  setProof(key: string, proof: SubscriptionProof): void;
   getSyncedFingerprint(): string | null;
   setSyncedFingerprint(fingerprint: string | null): void;
 }
@@ -61,14 +74,26 @@ export class StorageNotificationSettingRepository implements NotificationSetting
     return next;
   }
 
-  getInstallationId(): string | undefined {
-    const id = this.read().installationId;
+  getIdentity(): DeviceIdentity | undefined {
+    const { installationId, deviceSecret } = this.read();
 
-    return typeof id === 'string' && id ? id : undefined;
+    return typeof installationId === 'string' && installationId && typeof deviceSecret === 'string' && deviceSecret
+      ? { installationId, deviceSecret }
+      : undefined;
   }
 
-  setInstallationId(id: string): void {
-    this.write({ installationId: id });
+  setIdentity(identity: DeviceIdentity): void {
+    this.write({ ...identity, proofs: {} });
+  }
+
+  getProof(key: string): SubscriptionProof | undefined {
+    const proof = this.read().proofs?.[key];
+
+    return typeof proof?.publicKey === 'string' && typeof proof.signature === 'string' ? proof : undefined;
+  }
+
+  setProof(key: string, proof: SubscriptionProof): void {
+    this.write({ proofs: { ...this.read().proofs, [key]: proof } });
   }
 
   getSyncedFingerprint(): string | null {

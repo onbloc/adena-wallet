@@ -47,3 +47,23 @@ export const isNotificationTopic = (value: unknown): value is NotificationTopic 
 
 export const enabledTopics = (topics: NotificationTopics): NotificationTopic[] =>
   NOTIFICATION_TOPIC_OPTIONS.map(option => option.topic).filter(topic => topics[topic]);
+
+// The server rejects larger registrations; accounts past the cap get no pushes.
+export const MAX_PUSH_SUBSCRIPTIONS = 20;
+
+export interface SubscriptionProofInput {
+  installationId: string;
+  // Hex SHA-256 of the device secret, so a leaked proof cannot be replayed under another secret.
+  secretHash: string;
+  chainId: string;
+  address: string;
+}
+
+// Signed by the account key; the server rebuilds this exact text to verify address ownership.
+export const buildSubscriptionProofMessage = (input: SubscriptionProofInput): string => [
+  'Adena push subscription',
+  `installation: ${input.installationId}`,
+  `secret: ${input.secretHash}`,
+  `chain: ${input.chainId}`,
+  `address: ${input.address}`,
+].join('\n');
