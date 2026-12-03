@@ -317,24 +317,22 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                 testID='home-hidden-tokens'
                 style={({ pressed }) => [styles.hiddenToggle, props.hiddenExpanded && styles.hiddenToggleExpanded, pressed && styles.pressed]}
               >
-                <Text variant={props.hiddenExpanded ? 'title' : 'meta'} color='secondary'>{`Hidden tokens (${hiddenCount})`}</Text>
-                <Icon name={props.hiddenExpanded ? 'chevronUp' : 'chevronDown'} size={props.hiddenExpanded ? 20 : 16} color={colors.icon.secondary} />
+                <Text variant={props.hiddenExpanded ? 'section' : 'meta'} color='secondary'>{`Hidden tokens (${hiddenCount})`}</Text>
+                <Icon name={props.hiddenExpanded ? 'chevronUp' : 'chevronDown'} size={16} color={colors.icon.secondary} />
               </Pressable>
             )}
             {hiddenCount > 0 && props.hiddenExpanded && (
               <>
+                <AssetList assets={props.hiddenAssets ?? []} onOpen={props.onOpenToken} quantityOnly testID='home-hidden-token-list' />
                 <Pressable
                   accessibilityRole='button'
                   onPress={() => setHiddenHelpVisible(true)}
                   testID='home-hidden-tokens-help'
                   style={({ pressed }) => [styles.hiddenHelp, pressed && styles.pressed]}
                 >
-                  <Icon name='info' size={20} color={colors.icon.primary} />
-                  <Text variant='row'>Learn more about hidden tokens</Text>
+                  <Icon name='info' size={14} color={colors.icon.primary} />
+                  <Text variant='meta'>Learn more about hidden tokens</Text>
                 </Pressable>
-                <View style={styles.hiddenCard}>
-                  <AssetList assets={props.hiddenAssets ?? []} onOpen={props.onOpenToken} quantityOnly testID='home-hidden-token-list' />
-                </View>
               </>
             )}
             <Button label='Manage tokens' tone='tertiary' size='compact' onPress={props.onManageTokens} />
