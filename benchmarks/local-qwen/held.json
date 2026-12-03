@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T01:51:14.870Z",
+  "startedAt": "2026-12-03T05:08:09.184Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -65,7 +65,7 @@
     },
     {
       "name": "held: transfer of a GRC20 token to a contact #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -275,7 +275,7 @@
     },
     {
       "name": "ko: held: transfer of GNOT to a contact #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -419,7 +419,7 @@
     },
     {
       "name": "ko: held: an unwrap of wGNOT #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },

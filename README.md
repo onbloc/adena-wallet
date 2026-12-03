@@ -291,7 +291,10 @@ only the wallet adapter resolves the requested alias after parsing.
 Before anything is prepared, code checks that the user's own words ask for exactly that one action
 now (`preparationEvidence`), whatever the parser proposed. A command ("send carol 1 GNOT"), a
 polite ask ("could you", "would you mind sending", "송금 좀 해줄래요?") or a first-person wish
-("I want to / I'd like to send", "보내고 싶어", "보내주면 좋겠어") counts. A question, advice, a
+("I want to / I'd like to send", "I want carol to get 1 GNOT", "보내고 싶어", "보내주면 좋겠어") counts.
+A verb is English (send, transfer, pay, wire, forward, move, shoot, give), Korean (보내, 송금, 전송,
+이체, 쏴, 넘겨, 건네, 부쳐; 승인, 허용, 허락, 어프루브), or an English verb with a Korean ending
+("Approve 해줘"). A question, advice ("carol should get"), a
 negation or retraction, a statement about the past or the present ("I am sending"), a plan
 ("보내려고 해") or two actions does not: the user is asked to restate. Verb lists are plain
 patterns in the English and Korean actions, so a wording that is refused is added there, not
@@ -395,22 +398,26 @@ an on-chain registry. Nothing the model or the index says can add an entry.
 
 1. The fixed router is not changed by the catalog (telling it the catalog's titles was measured to
    break follow-ups). A request it sends to `chat` or `clarification` is looked up in the catalog
-   as a fallback, with the same account and permissions as a call: one extra short model call to
-   pick (and one more per pick that passes the keyword check), and when nothing fits, or nothing
-   verifies, the normal reply follows unchanged. A request on
-   the realm-call route that names no path is proposed the same way. A request that names a path
-   keeps the flow above and ignores the catalog.
+   as a fallback, with the same account and permissions as a call, and so is a request it sends to
+   `prepare` when the parser finds no transfer or approval to complete (it would only ask what
+   asset or recipient: "deposit 5,000,000 into the demo vault"). When nothing fits, or nothing
+   verifies, the normal reply or question follows unchanged. A request on the realm-call route that
+   names no path is proposed the same way. A request that names a path keeps the flow above and
+   ignores the catalog.
 2. `find` narrows the catalog (one above 8 entries is cut to the ones sharing keywords, title or
    description words with the request, so give every action keywords in the languages users write).
-   A tool-free model call picks at most three ids; ids outside the candidates are dropped.
+   Only entries with a keyword in the request (see 3) go on; with none the model is not called at
+   all, so a request that names no catalog action costs nothing. A tool-free model call picks at
+   most three ids from the rest; ids outside them are dropped.
 3. Each pick must then be what the user asked for, by two checks. **Evidence** (code): when the
    entry has `keywords`, at least one must appear in the request, in any case and as a substring
-   (Korean has no word breaks). A model that matched on a shared token is stopped here:
+   (Korean has no word breaks); it is applied before the pick, so the model never sees an entry
+   the words do not name. A model that matched on a shared token is stopped here:
    "swap 1 GNOT for GNS" shares GNOT with an unwrap of wGNOT but none of its keywords. **Fit**
    (model): one short call per pick, with only that action, its description and its keywords in
    front of the model, asks whether doing it is what the request asks for; an answer it cannot read
    is a no. The keywords are therefore the contract of an entry: a request in words they do not
-   cover is dropped, so list the words users write in every language. A pick that fails either
+   cover is dropped, so list the words users write in every language. A pick that fails the fit
    check is dropped, with the diagnostic `rejected` when that leaves nothing.
 4. Each remaining pick is checked against the index (`get_realm_info`): exactly one function of
    that name, crossing, supported parameter types and, when the entry declares them, exactly those

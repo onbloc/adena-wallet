@@ -214,7 +214,7 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const ANSWER_INSTRUCTIONS = {
   explanation: 'Explain briefly in the user’s language using Gno.land conventions and examples. GNOT is native; contract-issued GRC20 tokens are not native coins. Do not infer holdings or take a wallet action. Use no tools.',
   clarification: 'Ask a concise question in the user’s language. For multiple actions, name each and ask which to perform first. Invent no missing details or prerequisite lookups. Prepare nothing.',
-  chat: 'Reply naturally to the conversation. You can only explain concepts, read the wallet\'s data, prepare transfers and approvals, and, when the host enables it, prepare a call to a function the user names in a gno.land/r/... realm; if asked for anything else (swap, stake, buy, bridge, send an NFT), say plainly that you cannot. This reply has no wallet data and prepares nothing: never claim to have read the wallet or done a wallet action. Use no tools.',
+  chat: 'Reply naturally to the conversation. You can only explain concepts, read the wallet\'s data, prepare transfers and approvals, and, when the host enables it, prepare a call to a function the user names in a gno.land/r/... realm; if asked for anything else (swap, stake, buy, bridge, send an NFT), say plainly that you cannot. This reply reads no wallet data and prepares nothing: never claim that this reply did. What earlier turns did stays as the conversation shows it: answer a question about it from there and never deny it. Use no tools.',
 } as const;
 
 // The model's missing-field guess is not evidence for that field.
@@ -708,16 +708,16 @@ export class AIAgent {
       return;
     }
     // The router sends an action it does not know to chat: the host's catalog may still hold it.
-    if ((intent.kind === 'chat' || intent.kind === 'clarification') && this.realmCatalog && options.account
-      && options.allowTransactionPreparation && options.allowRealmCalls && this.wallet?.callRealm && this.onTransaction) {
-      if (yield* this.proposeRealmAction(text, { ...options, account: options.account }, true)) return;
+    const account = options.account;
+    if ((intent.kind === 'chat' || intent.kind === 'clarification') && account && this.realmFallbackAllowed(options)) {
+      if (yield* this.proposeRealmAction(text, { ...options, account }, true)) return;
     }
     if (intent.kind === 'explanation' || intent.kind === 'clarification' || intent.kind === 'chat') {
       yield* guardAnswer(this.llm.generate({
         ...settings, tools: undefined, outputSchema: undefined,
         system: [settings.system ?? this.prompt(), ANSWER_INSTRUCTIONS[intent.kind],
           options.allowTransactionPreparation
-            ? 'The host permits unsigned preparation for eligible requests, but this response uses no tools and prepares nothing. Do not claim preparation is globally disabled.'
+            ? 'The host permits unsigned preparation for eligible requests, but this reply uses no tools and prepares nothing. Do not claim preparation is globally disabled. Earlier turns may have prepared a transaction or read data; the conversation shows it, and a question about it is answered from there, never denied.'
             : 'This run cannot prepare transactions.'].join('\n\n'),
       }, llmOptions(options)), () => true, intent);
     } else if (intent.kind === 'lookup') {
@@ -770,6 +770,9 @@ export class AIAgent {
         proposal = planned.proposal;
       }
       if (proposal.operation === 'clarification') {
+        // The parser found no transfer or approval to complete: the host's catalog may hold what was meant.
+        if (!selected && this.realmFallbackAllowed(options)
+          && (yield* this.proposeRealmAction(this.userText(settings), { ...options, account }, true))) return;
         options.onPreparationClarification?.(this.userText(settings), clarificationSlot(proposal.question));
         yield { type: 'text', delta: proposal.question };
         yield { ...completion, messages: [{ role: 'assistant', content: proposal.question }] };
@@ -1038,7 +1041,8 @@ export class AIAgent {
     if (options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
     let selection: Awaited<ReturnType<typeof selectRealmActions>> | undefined;
     try {
-      selection = candidates.length ? await selectRealmActions(this.llm, text, candidates, options) : undefined;
+      const matching = candidates.filter(candidate => keywordEvidence(candidate, text));
+      selection = matching.length ? await selectRealmActions(this.llm, text, matching, options) : undefined;
     } catch (error) {
       // A selection the model could not give is no match: a fallback look leaves the reply to the caller.
       if (!isAgentError(error, 'AGENT_REALM_SELECTION_INVALID')) throw error;
@@ -1049,10 +1053,10 @@ export class AIAgent {
     if (!selection?.actions.length) return yield* none(noRealmActionFound(text), 'not_found');
     // A pick that another pick needs first is covered by that pick's chain.
     const asked = selection.actions.filter(action => !selection!.actions.some(other => other.needs === action.id));
-    // What the user asked for must show in their words (the entry's keywords), and a second look at the
+    // What the user asked for must show in their words (the entry's keywords: only such entries reach the model), and a second look at the
     // action alone must agree: a model that matched on a shared token ("swap GNOT" and "unwrap wGNOT") is not trusted.
     const picks: RealmAction[] = [];
-    for (const action of asked.filter(candidate => keywordEvidence(candidate, text))) {
+    for (const action of asked) {
       const fit = await realmActionFits(this.llm, text, action, options);
       if (fit.aborted || options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
       completion = { ...completion, metrics: { ...completion.metrics, totalMs: completion.metrics.totalMs + fit.metrics.totalMs } };
@@ -1093,6 +1097,12 @@ export class AIAgent {
       yield { ...completion, aborted: true };
       return true;
     } finally { run.close(); }
+  }
+
+  /** The host allows a catalog action to be proposed in this run. */
+  private realmFallbackAllowed(options: RunOptions): boolean {
+    return !!(this.realmCatalog && options.account && options.allowTransactionPreparation && options.allowRealmCalls
+      && this.wallet?.callRealm && this.onTransaction);
   }
 
   /** Prepares one call to a function the user named, or to the catalog function the user confirmed. */

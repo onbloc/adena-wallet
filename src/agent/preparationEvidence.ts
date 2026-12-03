@@ -33,7 +33,7 @@ function asksAboutAction(text: string): boolean {
 // Only a command or a request addressed to the assistant is evidence of an English action.
 function englishActions(text: string, proposal: Exclude<PreparationProposal, { operation: 'clarification' }>): Operation[] {
   const result: Operation[] = [];
-  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|approve|allow|authorize|permit|let|grant|give|set|sending|paying|transferring|approving|allowing|authorizing|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment|approval|allowance))(?!(?!\p{Script=Hangul})[\p{L}\p{N}_/-])/giu;
+  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|wire|forward|shoot|move|approve|allow|authorize|permit|let|grant|give|set|sending|paying|transferring|approving|allowing|authorizing|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment|approval|allowance))(?!(?!\p{Script=Hangul})[\p{L}\p{N}_/-])/giu;
   for (const match of text.matchAll(verbs)) {
     const verb = match[0].toLowerCase();
     const before = text.slice(0, match.index);
@@ -58,17 +58,20 @@ function englishActions(text: string, proposal: Exclude<PreparationProposal, { o
     if (/^(?:grant|set)$/u.test(verb) && !approvalNoun) continue;
     // "-ing" is a request only right after "would you mind".
     if (/ing$/u.test(verb) && !/\b(?:would|could|do)\s+you\s+mind\s*$/iu.test(clause)) continue;
-    const transfer = /^(?:send|transfer|pay|remit)/u.test(verb) || /^(?:give|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment))$/u.test(verb.replace(/\s+/gu, ' '));
+    const transfer = /^(?:send|transfer|pay|remit|wire|forward|shoot|move)/u.test(verb) || /^(?:give|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment))$/u.test(verb.replace(/\s+/gu, ' '));
     result.push(transfer && !(verb === 'give' && approvalNoun) ? 'transfer' : 'approve');
   }
+  // "I want carol to get 1 GNOT" / "I want carol to be able to spend 10 GNS": the wish names the recipient, not a verb.
+  const wish = /\b(?:i|we)(?:['’]d)?(?:\s+(?:would|really|just|do))*\s+(?:want|need|wanna|like)\s+[^\s,.!?;]+\s+to\s+(?:(get|receive|have)|be\s+able\s+to\s+(?:spend|use))\b/iu.exec(text);
+  if (wish && !/\b(?:do\s+not|don['’]t|never|not|without)\b/iu.test(text.slice(0, wish.index + wish[0].length))) result.push(wish[1] ? 'transfer' : 'approve');
   return result;
 }
 
 function koreanActions(text: string): Operation[] {
   const result: Operation[] = [];
   const expressions: [Operation, RegExp][] = [
-    ['transfer', /(?:보내\s*(?:줘|주세요|주시겠|주실래|주실\s*수|줄|라|세요|요(?=$|[.!?])|자(?=$|[.!?])|(?=$|[.!?])|(?:주면|줬으면|주었으면)\s*좋겠|고\s*싶)|부쳐\s*(?:줘|주세요|줄|주실)|(?:송금|전송|이체)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?])))/gu],
-    ['approve', /(?:(?:승인|허용|허락|허가)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?]))|권한\s*(?:을\s*)?(?:줘|주세요|부여)|(?:쓸|사용할|쓰도록|사용하도록|쓰게|사용하게)\s*(?:수\s*(?:있게|있도록)\s*)?(?:해줘|해주세요|해줄|해\s*(?=$|[.!?])))/gu],
+    ['transfer', /(?:보내\s*(?:줘|주세요|주시겠|주실래|주실\s*수|줄|라|주라|세요|요(?=$|[.!?])|자(?=$|[.!?])|(?=$|[.!?])|(?:주면|줬으면|주었으면)\s*좋겠|고\s*싶)|(?:부쳐|쏴|넘겨|건네)\s*(?:줘|주세요|줄|주실|주라)|(?:송금|전송|이체)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?])))/gu],
+    ['approve', /(?:(?:승인|허용|허락|허가|어프루브)\s*(?:(?:좀|한번)\s*)?(?:해|하(?:세요|여|라)|부탁|하고\s*싶|(?=$|[.!?]))|권한\s*(?:을\s*)?(?:줘|주세요|부여)|(?:쓸|사용할|쓰도록|사용하도록|쓰게|사용하게)\s*(?:수\s*(?:있게|있도록)\s*)?(?:해줘|해주세요|해줄|해\s*(?=$|[.!?])))/gu],
   ];
   for (const [operation, expression] of expressions) {
     for (const match of text.matchAll(expression)) {
@@ -87,7 +90,7 @@ function koreanActions(text: string): Operation[] {
 }
 function negatesAction(text: string, operation: Operation): boolean {
   if (operation === 'transfer') {
-    return /\b(?:do\s+not|don't|never|without|not\s+to)\s+(?:(?:ever|actually|please)\s+)*(?:send|sending|transfer|transferring|pay|paying|remit)\b/iu.test(text)
+    return /\b(?:do\s+not|don't|never|without|not\s+to)\s+(?:(?:ever|actually|please)\s+)*(?:send|sending|transfer|transferring|pay|paying|remit|wire|forward|shoot|move)\b/iu.test(text)
       || /(?:안|못)\s*(?:보내|송금|전송|이체)|(?:보내|송금|전송|이체).{0,8}(?:지\s*(?:마|말|않)|하지\s*(?:마|말|않))/u.test(text);
   }
   return /\b(?:do\s+not|don't|never|without|not\s+to)\s+(?:(?:ever|actually|please)\s+)*(?:approve|approving|allow|allowing|authorize|permit|grant)\b/iu.test(text)
@@ -101,14 +104,16 @@ function retractsAction(text: string): boolean {
 }
 
 
-function coordinatedAssets(text: string, asset: string): boolean {
+function coordinatedAssets(text: string, asset: string, recipient: string): boolean {
   if (coordinatedAmounts.test(text) || separatedAmounts.test(text)) return true;
   const named = escapeRegex(asset);
+  // The recipient beside the amount ("Approve carol, 10 GNS") is not a second asset.
+  const another = (word: string) => !Object.hasOwn(nonIdentifier, word.toLowerCase()) && word.toLowerCase() !== recipient.toLowerCase();
   const after = new RegExp(String.raw`(?<![\p{L}\p{N}_/.-])${named}\s*${separator}\s*(?:${quantity}\s*)?(${assetWord})`, 'iu').exec(text);
-  if (after && !Object.hasOwn(nonIdentifier, after[1].toLowerCase())
+  if (after && another(after[1])
     && !/^(?:can|could|will|would)\s+you\b/iu.test(text.slice(after.index + after[0].length - after[1].length))) return true;
   const before = new RegExp(String.raw`(?<![\p{L}\p{N}_/.-])(${assetWord})\s*${separator}\s*(?:${quantity}\s*)?${named}(?![a-z0-9._:/-])`, 'iu').exec(text);
-  return !!before && !Object.hasOwn(nonIdentifier, before[1].toLowerCase());
+  return !!before && another(before[1]);
 }
 
 function coordinatedRecipients(text: string, recipient: string): boolean {
@@ -123,7 +128,7 @@ function coordinatedRecipients(text: string, recipient: string): boolean {
   ];
   return expressions.some(expression => {
     const other = expression.exec(text)?.[1]?.toLowerCase();
-    return other !== undefined && other !== recipient.toLowerCase() && !Object.hasOwn(nonIdentifier, other);
+    return other !== undefined && other !== recipient.toLowerCase() && !Object.hasOwn(nonIdentifier, other) && !/^\d+(?:\.\d+)?$/u.test(other);
   });
 }
 
@@ -142,6 +147,6 @@ export function preparationEvidence(text: string, proposal: Exclude<PreparationP
     const correction = new RegExp(String.raw`(\d+(?:\.\d+)?)(\s+${asset}\s+[^,;!?]*),\s*아니\s*(?:잠깐)?\s*,?\s*(\d+(?:\.\d+)?\s+${asset})(?=$|[^\p{L}\p{N}_/]|\p{Script=Hangul})`, 'iu');
     identifiers = identifiers.replace(correction, ' $2 $3');
   }
-  if (actions.length !== 1 || coordinatedAssets(identifiers, proposal.asset.value) || coordinatedRecipients(identifiers, proposal.recipient)) return 'multiple';
+  if (actions.length !== 1 || coordinatedAssets(identifiers, proposal.asset.value, proposal.recipient) || coordinatedRecipients(identifiers, proposal.recipient)) return 'multiple';
   return undefined;
 }

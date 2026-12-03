@@ -1905,9 +1905,11 @@ describe('realm actions proposed from a catalog', () => {
     const withUnwrap = (steps: Step[], { intent = { kind: 'chat' } as RequestIntent, catalog = [unwrap], realmFit }: { intent?: RequestIntent; catalog?: RealmAction[]; realmFit?: (system: string, userText: string) => boolean | 'not JSON' } = {}) =>
       setup(steps, { intent, tools: [index], walletOptions: { callRealm: true }, realmCatalog: createRealmCatalog(catalog), realmFit });
 
-    it('is dropped, without a fit check or a read, when no keyword of it is in the request (a swap is not an unwrap)', async () => {
-      const { agent, fitChecks, mcp, wallet } = withUnwrap([pick('unwrap'), answer('I cannot swap tokens.')]);
+    it('is never offered to the model, nor fit-checked or read, when no keyword of it is in the request (a swap is not an unwrap)', async () => {
+      const { agent, fitChecks, mcp, model, wallet } = withUnwrap([answer('I cannot swap tokens.')]);
       expect(textOf(await collect(agent.run({ prompt: 'exchange my GNOT into GNS' }, allowed)))).toBe('I cannot swap tokens.');
+      // The classification and the answer: no pick was asked for.
+      expect(model.doGenerateCalls).toHaveLength(2);
       expect(fitChecks).toEqual([]);
       expect(mcp.calls).toEqual([]);
       expect(wallet.realmCalls).toEqual([]);
@@ -1954,6 +1956,23 @@ describe('realm actions proposed from a catalog', () => {
       const { agent, fitChecks } = withUnwrap([pick('plain')], { intent: { kind: 'call' }, catalog: [plain], realmFit: () => false });
       expect(textOf(await collect(agent.run({ prompt: 'anything at all' }, allowed)))).toContain("couldn't find a matching action");
       expect(fitChecks).toHaveLength(1);
+    });
+
+    it('is proposed when the router said prepare and the parser has no transfer or approval to complete', async () => {
+      const { agent, model, wallet } = withUnwrap([proposal({ operation: 'clarification', question: 'Which asset?' }), pick('unwrap')], { intent: prepare });
+      const text = textOf(await collect(agent.run({ prompt: 'Unwrap 5000000 wGNOT' }, allowed)));
+      expect(text).toContain('Unwrap wGNOT into GNOT');
+      expect(text).not.toContain('Which asset?');
+      expect(wallet.realmCalls).toEqual([]);
+      // Classification, the parser, one pick.
+      expect(model.doGenerateCalls).toHaveLength(3);
+    });
+
+    it('still asks the parser question, with no extra call, when no keyword of the catalog is in the request', async () => {
+      const { agent, model } = withUnwrap([proposal({ operation: 'clarification', question: 'Which asset?' })], { intent: prepare });
+      expect(textOf(await collect(agent.run({ prompt: 'Send 1 to carol' }, allowed)))).toBe('Which asset?');
+      // Classification and the parser: the catalog costs nothing.
+      expect(model.doGenerateCalls).toHaveLength(2);
     });
   });
 

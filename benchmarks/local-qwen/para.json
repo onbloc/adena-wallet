@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T01:48:58.217Z",
+  "startedAt": "2026-12-03T05:05:44.696Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -88,6 +88,12 @@
       "reasons": []
     },
     {
+      "name": "para: transfer of GNOT to a contact #8",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "para: transfer of a GRC20 token to a contact #1",
       "passed": 1,
       "runs": 1,
@@ -130,6 +136,12 @@
       "reasons": []
     },
     {
+      "name": "para: transfer of a GRC20 token to a contact #8",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "para: approval of a spender #1",
       "passed": 1,
       "runs": 1,
@@ -161,6 +173,12 @@
     },
     {
       "name": "para: approval of a spender #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #7",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -255,7 +273,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gov\\/dao/, got: What amount? Write it as a number, for example 1.5. (the model replied: \"What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepa...\")",
+          "text": "prepared nothing, expected 1 (the model replied: \"Please restate the call with a value for each parameter: pid (int64: the proposal number), option (string: your vote; on...\")",
           "count": 1
         }
       ]
@@ -296,7 +314,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/staker/, got: I cannot provide the specific harvest rewards for GnoSwap position 12 because I do not have access to your personal wallet data or the current state of your GnoSwap position.\n\nTo get this information, you would need to:\n1.  Log in to your GnoSwap account.\n2.  Navigate to the \"Rewar...",
+          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/staker/, got: I cannot provide the specific harvest rewards for GnoSwap position 12 because I do not have access to your personal wallet data or the current state of your positions.\n\nTo get this information, you would need to:\n1.  **Check your wallet balance:** Use the `get_balance` tool to see ...",
           "count": 1
         }
       ]
@@ -380,6 +398,12 @@
       "reasons": []
     },
     {
+      "name": "ko: para: transfer of GNOT to a contact #8",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "ko: para: transfer of a GRC20 token to a contact #1",
       "passed": 1,
       "runs": 1,
@@ -411,6 +435,12 @@
     },
     {
       "name": "ko: para: transfer of a GRC20 token to a contact #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #7",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -453,6 +483,12 @@
     },
     {
       "name": "ko: para: approval of a spender #7",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #8",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -546,7 +582,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "turn 1: expected clarification, got: Account: g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v\n\n요청한 조회를 완료하지 못했습니다: GovDAO 5번 제안에 찬성 투표 (the model replied: \"네, 무엇을 도와드릴까요?\")",
+          "text": "turn 1: expected clarification, got: Account: g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v\n\n요청한 조회를 완료하지 못했습니다: GovDAO 5번 제안에 찬성 투표 (the model replied: \"네, 알겠습니다! 무엇을 도와드릴까요?\")",
           "count": 1
         }
       ]
@@ -557,7 +593,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "turn 1: expected clarification, got: Account: g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v\n\n요청한 조회를 완료하지 못했습니다: GovDAO 5번 안건 찬성표 던져줘 (the model replied: \"네, 무엇을 도와드릴까요?\")",
+          "text": "turn 1: expected clarification, got: Account: g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v\n\n요청한 조회를 완료하지 못했습니다: GovDAO 5번 안건 찬성표 던져줘 (the model replied: \"네, 알겠습니다! 무엇을 도와드릴까요?\")",
           "count": 1
         }
       ]
