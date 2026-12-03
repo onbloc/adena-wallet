@@ -139,9 +139,10 @@ Upstream sync uses `git subtree pull --prefix=packages/adena-ai https://github.c
 this creates a merge commit and requires the usual commit approval.
 
 `llama.rn` and `react-native-blob-util` require a native rebuild. The pnpm policy permits
-llama.rn's checksum-verified native artifact download. Do not commit native simulator-only QR
-scanner autolinking overrides: ML Kit currently lacks an arm64 simulator slice. The local
-QR workaround does not remove that dependency from real-device/release requirements.
+llama.rn's checksum-verified native artifact download. ML Kit currently lacks an arm64 simulator
+slice, so for simulator builds run `ADENA_SKIP_MLKIT=1 pod install` in `ios/` (drops the QR scanner pod).
+Do not commit the resulting `ios/Podfile.lock`; a plain `pod install` restores it. Real-device and
+release builds must not set the variable.
 
 
 ### Cloud backup (iCloud / Google Drive)
