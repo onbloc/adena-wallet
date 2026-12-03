@@ -232,6 +232,15 @@ or asset ID, and an exact decimal amount or explicit balance fraction. Missing d
 a clarification question without wallet discovery. No address book is supplied to the parser;
 only the wallet adapter resolves the requested alias after parsing.
 
+Before anything is prepared, code checks that the user's own words ask for exactly that one action
+now (`preparationEvidence`), whatever the parser proposed. A command ("send carol 1 GNOT"), a
+polite ask ("could you", "would you mind sending", "송금 좀 해줄래요?") or a first-person wish
+("I want to / I'd like to send", "보내고 싶어", "보내주면 좋겠어") counts. A question, advice, a
+negation or retraction, a statement about the past or the present ("I am sending"), a plan
+("보내려고 해") or two actions does not: the user is asked to restate. Verb lists are plain
+patterns in the English and Korean actions, so a wording that is refused is added there, not
+tuned in a prompt; it then holds on every model.
+
 Malformed, truncated or unrecognized routing JSON fails with `AGENT_INTENT_INVALID` before
 discovery or execution; there is no repair or native-call fallback. A call that only helps a turn
 along does not fail it: an unreadable preparation proposal or realm argument list asks the user to

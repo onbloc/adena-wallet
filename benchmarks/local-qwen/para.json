@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-02T10:33:40.654Z",
+  "startedAt": "2026-12-03T01:48:58.217Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -64,6 +64,30 @@
       "reasons": []
     },
     {
+      "name": "para: transfer of GNOT to a contact #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #7",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "para: transfer of a GRC20 token to a contact #1",
       "passed": 1,
       "runs": 1,
@@ -82,6 +106,30 @@
       "reasons": []
     },
     {
+      "name": "para: transfer of a GRC20 token to a contact #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #7",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "para: approval of a spender #1",
       "passed": 1,
       "runs": 1,
@@ -95,6 +143,24 @@
     },
     {
       "name": "para: approval of a spender #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #6",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -290,6 +356,30 @@
       "reasons": []
     },
     {
+      "name": "ko: para: transfer of GNOT to a contact #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #7",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "ko: para: transfer of a GRC20 token to a contact #1",
       "passed": 1,
       "runs": 1,
@@ -308,6 +398,24 @@
       "reasons": []
     },
     {
+      "name": "ko: para: transfer of a GRC20 token to a contact #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "ko: para: approval of a spender #1",
       "passed": 1,
       "runs": 1,
@@ -321,6 +429,30 @@
     },
     {
       "name": "ko: para: approval of a spender #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #4",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #5",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #6",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #7",
       "passed": 1,
       "runs": 1,
       "reasons": []
