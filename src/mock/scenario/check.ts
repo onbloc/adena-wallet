@@ -122,6 +122,8 @@ function answerCalls(run: JudgedRun, expected: Extract<Expected, { kind: 'answer
 export function checkRun(run: JudgedRun, expected: Expected): Verdict {
   if (expected.kind === 'error') return fail(`raised no error, expected ${expected.code}`);
   if (expected.kind === 'swap') return checkSwap(run, expected);
+  // Only a swap scenario expects the swap screen to be opened.
+  if ((run.swaps?.length ?? 0) > 0) return fail(`handed ${run.swaps!.length} swap${run.swaps!.length === 1 ? '' : 's'} to the swap screen, expected none`);
   if (expected.kind !== 'answer') return checkSummaries(run.prepared, expected);
   if (run.prepared.length > 0) return fail(`prepared ${describeSummaries(run.prepared)}, expected nothing`);
 

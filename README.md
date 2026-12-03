@@ -550,7 +550,10 @@ realm's indexed function and prepares the call for the user to review, as for an
 Nothing restricts which realms a user may name (`allowRealmCalls`). Not covered: buying ("buy 10 GNS
 with GNOT"), which states the amount received and is not handed over. `make bench SET=para` and
 `SET=held` include "a swap handed to the app" with the host's swap screen; the other swap scenarios
-run without one.
+run without one. `SET=route` has the screen's edges with it: no amount, the direction the words give
+against the order of the tokens, an amount of the token received, an unknown token, two swaps, a
+question, a refusal, "what is a swap", and a realm the user wrote. The benchmark fails any scenario
+that expects no swap if the screen was asked to open.
 
 ### What the assistant can do (capability list)
 
