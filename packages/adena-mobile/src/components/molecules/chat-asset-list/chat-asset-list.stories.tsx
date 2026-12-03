@@ -23,3 +23,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 export const Plain: Story = { args: { onOpen: undefined } };
+
+export const OwnWallet: Story = { args: { owner: { name: 'Account 1', address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' } } };
+
+export const OtherAddress: Story = { args: { onOpen: undefined, owner: { address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' } } };

@@ -3,6 +3,7 @@ import React from 'react';
 
 import { ChatBubble } from '../../../../src/components/molecules';
 import { ChatMessageView } from '../../../../src/components/view-models';
+import { Trend } from '../../../../src/utils/price';
 
 const message = (overrides: Partial<ChatMessageView> = {}): ChatMessageView => ({ id: 'm1', role: 'assistant', text: 'Hello', ...overrides });
 
@@ -27,6 +28,18 @@ describe('ChatBubble', () => {
     expect(screen.getByLabelText('Look up activity, running')).toBeTruthy();
     expect(screen.getByText('New recipient')).toBeTruthy();
     expect(screen.getByText('Request failed')).toBeTruthy();
+  });
+
+  it('names the owner of looked-up balances, shortening an address', async () => {
+    const item = { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', quantity: '1 GNOT', trend: Trend.NEUTRAL, loading: false } as const;
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+    const { rerender } = await render(<ChatBubble message={message({ assets: [item], assetsOwner: { name: 'Account 1', address } })} />);
+
+    expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('Account 1 · g1jg8m...fvsqf5');
+    expect(screen.queryByText(address)).toBeNull();
+
+    await rerender(<ChatBubble message={message({ assets: [item], assetsOwner: { address } })} />);
+    expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('g1jg8m...fvsqf5');
   });
 
   it('shows a typing indicator before any text streams in', async () => {

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { AssetItemView } from '../components/view-models';
+import { AssetItemView, ChatAssetOwner } from '../components/view-models';
 import { Account } from '../domain/account';
 import { AiBalanceAsset } from '../domain/ai';
 import { Network } from '../domain/network';
@@ -19,6 +19,7 @@ export interface ChatBalanceViews {
   items: AssetItemView[];
   // Only the wallet's own balances open a token page.
   openable: boolean;
+  owner: ChatAssetOwner;
 }
 
 // A token the wallet does not list (another address's holding): enough to draw a row, without icon or price.
@@ -55,13 +56,15 @@ export const useChatBalances = (
   const prices = useTokenPricesQuery(network, useMemo(() => Object.values(resolved).flatMap(rows => rows.map(row => row.token)), [resolved]));
   const pricesLoading = prices.isPending && prices.fetchStatus !== 'idle';
 
-  const views = useMemo(() => Object.fromEntries(Object.entries(resolved).map(([messageId, rows]) => [
-    messageId,
-    {
+  const views = useMemo(() => Object.fromEntries(Object.entries(resolved).map(([messageId, rows]) => {
+    const own = sets[messageId].account.toLowerCase() === ownAddress.toLowerCase();
+
+    return [messageId, {
       items: sortAssets(rows.map(({ asset, token }) => toAssetView(token, asset.amount, prices.data?.[tokenPriceKey(token.id, token.networkId)], false, pricesLoading))).map(toAssetItem),
-      openable: sets[messageId].account.toLowerCase() === ownAddress.toLowerCase(),
-    },
-  ])), [resolved, prices.data, pricesLoading, sets, ownAddress]);
+      openable: own,
+      owner: { address: sets[messageId].account, name: own ? account?.name : undefined },
+    }];
+  })), [resolved, prices.data, pricesLoading, sets, ownAddress, account?.name]);
 
   // Only a token the wallet lists has a page to open.
   const tokenIdOf = (key: string): string | undefined => tokens.find(token => token.id === key)?.id;

@@ -70,7 +70,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                   onViewActivity={() => onViewActivity?.()}
                 />
               ))}
-              {message.assets?.length ? <ChatAssetList items={message.assets} onOpen={message.assetsOpenable ? key => onOpenAsset?.(key) : undefined} /> : null}
+              {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} onOpen={message.assetsOpenable ? key => onOpenAsset?.(key) : undefined} /> : null}
               {message.nfts?.length ? <ChatNftGrid items={message.nfts} more={message.nftsMore} onOpen={key => onOpenNft?.(key)} /> : null}
               {message.activities?.length
                 ? <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />

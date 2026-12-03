@@ -429,6 +429,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       nftsMore: nftViews?.more,
       assets: balanceViews?.items,
       assetsOpenable: balanceViews?.openable,
+      assetsOwner: balanceViews?.owner,
       activities: activities && toActivitySectionViews(groupActivities(activities, tokens ?? [])),
     };
   }), [messages, prices.data, nfts.views, balances.views, activitySets, tokens]);

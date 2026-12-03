@@ -268,7 +268,7 @@ export class AiAssistantService implements AccountScopedData {
           drawn.add(lookup.tool);
 
           if (lookup.hidden) {
-            hiddenTexts.push(lookup.hidden);
+            hiddenTexts.push(...lookup.hidden);
           }
 
           yield lookup.event;

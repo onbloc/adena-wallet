@@ -1,20 +1,29 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
-import { AssetItemView } from '../../view-models';
+import { formatAddress } from '../../../utils/address';
+import { Text } from '../../atoms';
+import { AssetItemView, ChatAssetOwner } from '../../view-models';
 import { AssetRow } from '../asset-row';
 import { TokenImage } from '../token-image';
 import { styles } from './chat-asset-list.styles';
 
 export interface ChatAssetListProps {
   items: AssetItemView[];
+  // Whose balances these are, shown above the rows.
+  owner?: ChatAssetOwner;
   // Without it the rows are plain; a looked-up address's tokens have no page of their own here.
   onOpen?: (key: string) => void;
 }
 
 // Balances an assistant lookup returned, drawn like the home token list.
-export const ChatAssetList = ({ items, onOpen }: ChatAssetListProps): ReactElement => (
+export const ChatAssetList = ({ items, owner, onOpen }: ChatAssetListProps): ReactElement => (
   <View style={styles.list} testID='chat-assets'>
+    {owner && (
+      <Text variant='meta' color='secondary' testID='chat-assets-owner'>
+        {owner.name ? `${owner.name} · ${formatAddress(owner.address)}` : formatAddress(owner.address)}
+      </Text>
+    )}
     {items.map(asset => (
       <AssetRow
         key={asset.key}

@@ -546,6 +546,8 @@ describe('AiAssistantService', () => {
     // The balance is drawn as the app's token list, so the answer no longer prints it.
     expect(amountsOf(balances)).toEqual(['11000000']);
     expect(text(balances)).not.toContain('11 GNOT');
+    // The card names the account, so the answer drops its raw `Account:` line too.
+    expect(text(balances)).not.toContain('Account:');
     expect(env.endpoints.every(url => url === 'https://dev-gnoscan-v2.api.onbloc.xyz/mcp')).toBe(true);
     expect(env.mainnet.calls).toEqual([{ name: 'get_native_balance', arguments: { address: OWNER } }]);
     env.endpoints.splice(0);

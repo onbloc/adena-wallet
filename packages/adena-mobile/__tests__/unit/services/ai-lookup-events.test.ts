@@ -25,7 +25,7 @@ describe('toLookupEvent balances', () => {
     expect(toLookupEvent(balance(), CHAIN, { formatBalance })).toEqual({
       tool: 'get_balance',
       event: { type: 'balances', account: ACCOUNT, assets: [native, token] },
-      hidden: 'printed {"kind":"all"}',
+      hidden: [`Account: ${ACCOUNT}`, 'printed {"kind":"all"}'],
     });
   });
 

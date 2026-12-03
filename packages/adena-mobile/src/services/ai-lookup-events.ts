@@ -93,12 +93,12 @@ export interface LookupContext {
   formatBalance?: (result: unknown) => string;
 }
 
-// What the UI draws for a lookup result, with the tool it came from. `hidden` is the exact text the answer prints
+// What the UI draws for a lookup result, with the tool it came from. `hidden` holds the exact texts the answer prints
 // for the same data, which the caller removes once the data is drawn.
 export interface LookupDrawing {
   tool: string;
   event: AiRunEvent;
-  hidden?: string;
+  hidden?: readonly string[];
 }
 
 const toBalanceDrawing = (output: unknown, chainId: string, formatBalance: LookupContext['formatBalance']): LookupDrawing | null => {
@@ -112,7 +112,8 @@ const toBalanceDrawing = (output: unknown, chainId: string, formatBalance: Looku
 
   try {
     // The loose schema keeps the whole result, which the formatter validates again itself.
-    return { tool: BALANCE_LOOKUP_TOOL, event: { type: 'balances', account, assets }, hidden: formatBalance(result.data.value) };
+    // The card names the account itself, so the answer's raw `Account:` line goes too.
+    return { tool: BALANCE_LOOKUP_TOOL, event: { type: 'balances', account, assets }, hidden: [`Account: ${account}`, formatBalance(result.data.value)] };
   }
   catch {
     return null;

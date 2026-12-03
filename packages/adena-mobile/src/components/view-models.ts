@@ -103,6 +103,13 @@ export interface ChatMessageView {
   // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
   assets?: AssetItemView[];
   assetsOpenable?: boolean;
+  // Whose balances they are: the wallet's account name for its own, the address otherwise.
+  assetsOwner?: ChatAssetOwner;
+}
+
+export interface ChatAssetOwner {
+  address: string;
+  name?: string;
 }
 
 export type ChatLocalModelState = 'idle' | 'downloading' | 'loading' | 'ready' | 'error';
