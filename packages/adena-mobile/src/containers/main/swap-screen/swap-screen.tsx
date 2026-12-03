@@ -369,7 +369,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     }
   }, [announceConfirmed]);
 
-  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit);
+  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, () => setPendingVerb(null));
 
   // Edits detach the in-flight estimate through reset(), like the send flow.
   const prepare = useMutation({

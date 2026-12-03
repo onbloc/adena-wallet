@@ -743,6 +743,30 @@ describe('SwapScreen pending settlement', () => {
     await waitFor(() => expect(balance()).toBe('Balance 50'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     expect(toastMessage()).toBe('Your previous transaction was confirmed.');
   }, 15_000);
+
+  it('closes the pending view when the tracked swap fails on chain', async () => {
+    const { env, account, network } = await setup();
+    let failed = false;
+
+    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
+      const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+      return failed && record
+        ? { status: 'none', settled: [{ id: record.id, status: 'failed', hash: 'SUBMITTED' }] }
+        : { status: 'pending', settled: [] };
+    });
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+
+    failed = true;
+    await waitFor(() => expect(toastMessage()).toBe('The transaction failed. You can try again.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    expect(screen.queryByText('Swap pending')).toBeNull();
+  }, 15_000);
 });
 
 describe('SwapScreen Max estimate', () => {

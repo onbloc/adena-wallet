@@ -45,7 +45,13 @@ let nextRound = 1;
 // Records are persisted per account and chain and each is reconciled against the chain; sending stays
 // blocked until every one commits, fails, or has its sequence consumed by another tx. While a single
 // record is left with its sequence still current, only a replacement pinned to that sequence is allowed.
-export const usePendingBroadcast = (account: Account | null, network: Network, onCommitted: () => void): PendingBroadcastGuard => {
+// `onSettled` fires once this screen's own tracked tx settles with any status, after `onCommitted` for a commit.
+export const usePendingBroadcast = (
+  account: Account | null,
+  network: Network,
+  onCommitted: () => void,
+  onSettled?: (status: SettledPending['status']) => void,
+): PendingBroadcastGuard => {
   const { transactionService, pendingBroadcastRepository: repository } = useContainer();
   const showToast = useToastStore(state => state.show);
   const queryClient = useQueryClient();
@@ -56,12 +62,14 @@ export const usePendingBroadcast = (account: Account | null, network: Network, o
   const stored = accountId ? repository.list(accountId, network.chainId).length > 0 : false;
   const [ownerId] = useState(() => nextOwnerId++);
   const onCommittedRef = useRef(onCommitted);
+  const onSettledRef = useRef(onSettled);
   const accountRef = useRef(account);
 
   useEffect(() => {
     onCommittedRef.current = onCommitted;
+    onSettledRef.current = onSettled;
     accountRef.current = account;
-  }, [account, onCommitted]);
+  }, [account, onCommitted, onSettled]);
 
   // Opening a send screen checks a given-up or persisted tx again, whoever wrote the record
   // (e.g. TransactionService right before the app was killed mid-broadcast).
@@ -117,7 +125,7 @@ export const usePendingBroadcast = (account: Account | null, network: Network, o
         return;
       }
 
-      let ownCommitted = false;
+      let ownSettled: SettledPending['status'] | null = null;
 
       // Each settled record is reported once, by the reconcile that removed it.
       for (const item of result.settled) {
@@ -126,10 +134,13 @@ export const usePendingBroadcast = (account: Account | null, network: Network, o
           repository.remove(checking.accountId, checking.network.chainId, item.hash);
         }
 
-        if (item.status === 'committed' && checking.ownerId === ownerId && checking.ownedRecordId === item.id) {
-          ownCommitted = true;
+        const own = checking.ownerId === ownerId && checking.ownedRecordId === item.id;
+
+        if (own) {
+          ownSettled = item.status;
         }
-        else {
+
+        if (!own || item.status !== 'committed') {
           showToast(...SETTLED_TOASTS[item.status]);
         }
       }
@@ -140,8 +151,12 @@ export const usePendingBroadcast = (account: Account | null, network: Network, o
         void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
       }
 
-      if (ownCommitted) {
+      if (ownSettled === 'committed') {
         onCommittedRef.current();
+      }
+
+      if (ownSettled) {
+        onSettledRef.current?.(ownSettled);
       }
 
       if (result.status === 'none') {
