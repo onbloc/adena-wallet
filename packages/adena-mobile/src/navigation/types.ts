@@ -76,6 +76,6 @@ export type MainStackParamList = {
   // Generic native sheet route used by BottomSheet.
   Sheet: SheetRouteParams;
   // `inputTokenId` preselects the token to sell (e.g. from token details).
-  Swap: { inputTokenId?: string } | undefined;
+  Swap: { inputTokenId?: string; outputTokenId?: string; amount?: string } | undefined;
   Chat: undefined;
 };

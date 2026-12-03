@@ -4,12 +4,12 @@ import { AppState } from 'react-native';
 
 import { AiSettingsSheetProps } from '../../../components/molecules';
 import { Chat } from '../../../components/pages/chat';
-import { ChatDraftView, ChatMessageView, ChatSetup } from '../../../components/view-models';
+import { ChatDraftView, ChatMessageView, ChatSetup, ChatSwapView } from '../../../components/view-models';
 import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { Activity } from '../../../domain/activity';
-import { AiConfig, AiLocalModel, AiTransferDraft, AiTransferOutcome } from '../../../domain/ai';
+import { AiConfig, AiLocalModel, AiSwapRequest, AiTransferDraft, AiTransferOutcome } from '../../../domain/ai';
 import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
 import { useAiTransferReview } from '../../../hooks/use-ai-transfer-review';
@@ -42,13 +42,22 @@ const draftView = (draft: AiTransferDraft): ChatDraftView => ({
   state: 'pending',
 });
 
-const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken }: {
+// 'Swap 1 GNOT → GNS'; the ids and amount prefill the swap screen.
+const swapView = ({ from, to, amount, inputTokenId, outputTokenId }: AiSwapRequest): ChatSwapView => ({
+  title: `Swap ${amount === undefined ? '' : `${amount} `}${from} → ${to}`,
+  inputTokenId,
+  outputTokenId,
+  amount,
+});
+
+const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken, onOpenSwap }: {
   wallet: WalletSnapshot;
   onBack: () => void;
   onOpenActivity: () => void;
   onOpenNft: (collection: NftCollection, item: NftItem) => void;
   onOpenTransaction: (activity: Activity) => void;
   onOpenToken: (tokenId: string) => void;
+  onOpenSwap: (swap: ChatSwapView) => void;
 }): ReactElement => {
   const { aiAssistantService: assistant, accountService, networkService } = useContainer();
   const toast = useToastStore(state => state.show);
@@ -269,6 +278,9 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
           case 'activities':
             setActivitySets(current => ({ ...current, [id]: event.activities }));
             break;
+          case 'swap':
+            update(message => ({ ...message, swap: swapView(event.request) }));
+            break;
           case 'balances':
             setBalanceSets(current => ({ ...current, [id]: { account: event.account, assets: event.assets } }));
             break;
@@ -461,6 +473,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
           onOpenTransaction(activity);
         }
       }}
+      onOpenSwap={onOpenSwap}
       onOpenAsset={(key): void => {
         const tokenId = balances.tokenIdOf(key);
 
@@ -516,6 +529,7 @@ export const ChatScreen = ({ navigation }: NativeStackScreenProps<MainStackParam
       onOpenNft={(collection, item): void => navigation.navigate('NftDetail', { collection, item })}
       onOpenTransaction={(activity): void => navigation.navigate('ActivityDetail', { activity })}
       onOpenToken={(tokenId): void => navigation.navigate('TokenDetails', { tokenId })}
+      onOpenSwap={({ inputTokenId, outputTokenId, amount }): void => navigation.navigate('Swap', { inputTokenId, outputTokenId, amount })}
     />
   );
 };

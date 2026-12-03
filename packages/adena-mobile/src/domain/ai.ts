@@ -46,6 +46,17 @@ export interface AiBalanceAsset {
   decimals: number;
 }
 
+// A swap the user asked for, handed to the app's swap screen, which quotes and signs. Symbols are what the user wrote;
+// the ids are the swap screen's tokens they resolved to, when the screen lists them.
+export interface AiSwapRequest {
+  from: string;
+  to: string;
+  // A plain amount of `from`, as the user wrote it.
+  amount?: string;
+  inputTokenId?: string;
+  outputTokenId?: string;
+}
+
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
@@ -57,6 +68,8 @@ export type AiRunEvent
     | { type: 'activities'; address: string; activities: Activity[] }
     // An account's verified balances, as the balance lookup returned them.
     | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
+    // A swap to open on the swap screen; nothing is swapped until the user confirms there.
+    | { type: 'swap'; request: AiSwapRequest }
     | { type: 'done'; aborted: boolean; warnings: string[] }
     | { type: 'error'; message: string };
 

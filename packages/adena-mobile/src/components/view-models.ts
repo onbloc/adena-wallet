@@ -84,6 +84,15 @@ export interface ChatDraftView {
   message?: string;
 }
 
+// A swap the assistant handed over: opens the swap screen with these prefilled.
+export interface ChatSwapView {
+  // e.g. 'Swap 1 GNOT → GNS'.
+  title: string;
+  inputTokenId?: string;
+  outputTokenId?: string;
+  amount?: string;
+}
+
 export interface ChatMessageView {
   id: string;
   role: 'user' | 'assistant';
@@ -105,6 +114,7 @@ export interface ChatMessageView {
   assetsOpenable?: boolean;
   // Whose balances they are: the wallet's account name for its own, the address otherwise.
   assetsOwner?: ChatAssetOwner;
+  swap?: ChatSwapView;
 }
 
 export interface ChatAssetOwner {

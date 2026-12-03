@@ -12,6 +12,7 @@ export * from './chat-bubble';
 export * from './chat-composer';
 export * from './chat-draft-card';
 export * from './chat-nft-grid';
+export * from './chat-swap-card';
 export * from './dialog';
 export * from './empty-state';
 export * from './fee-selector';

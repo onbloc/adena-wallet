@@ -3,7 +3,7 @@ import { FlatList, View } from 'react-native';
 
 import { Button, Chip, IconButton, Text } from '../../atoms';
 import { AiSettingsSheet, AiSettingsSheetProps, ChatBubble, ChatComposer, InlineAlert, Screen, TopBar, TransferReviewSheet, TransferReviewSheetProps } from '../../molecules';
-import { ChatMessageView, ChatSetup } from '../../view-models';
+import { ChatMessageView, ChatSetup, ChatSwapView } from '../../view-models';
 import { useStyles } from './chat.styles';
 
 export interface ChatProps {
@@ -30,6 +30,8 @@ export interface ChatProps {
   onOpenTransaction: (key: string) => void;
   // A row of the balances a lookup returned; `key` is the row's `AssetItemView.key` (the token id).
   onOpenAsset: (key: string) => void;
+  // The card of a swap the assistant handed over.
+  onOpenSwap: (swap: ChatSwapView) => void;
   // When set, the review sheet is shown.
   review?: TransferReviewSheetProps;
   // Empty-state chips.
@@ -96,6 +98,7 @@ export const Chat = ({
   onOpenNft,
   onOpenTransaction,
   onOpenAsset,
+  onOpenSwap,
   suggestions,
   onSelectSuggestion,
 }: ChatProps): ReactElement => {
@@ -119,7 +122,7 @@ export const Chat = ({
   }, [artworkKey]);
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
-    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} />
+    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} />
   );
 
   const header = (

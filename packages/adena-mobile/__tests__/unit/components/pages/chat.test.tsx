@@ -23,6 +23,7 @@ const props = (overrides: Partial<ChatProps> = {}): ChatProps => ({
   onOpenNft: jest.fn(),
   onOpenTransaction: jest.fn(),
   onOpenAsset: jest.fn(),
+  onOpenSwap: jest.fn(),
   settings: CHAT_SETTINGS,
   ...overrides,
 });

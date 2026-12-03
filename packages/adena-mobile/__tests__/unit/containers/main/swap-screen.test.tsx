@@ -27,7 +27,7 @@ const typeAmount = async (digits: string): Promise<void> => {
 
 type Wallet = Awaited<ReturnType<typeof setupWallet>>;
 
-const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, beforeRender?: (wallet: Wallet) => void) => {
+const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, beforeRender?: (wallet: Wallet) => void, params?: Record<string, unknown>) => {
   const env = createTestContainer();
   const fakes = installGnoswapFakes(env, { grc20Balances: { [GNS]: '5000000' }, ...options });
   const wallet = await setupWallet(env);
@@ -40,7 +40,7 @@ const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, befor
 
   beforeRender?.(wallet);
 
-  const rendered = await renderScreen(SwapScreen, { env });
+  const rendered = await renderScreen(SwapScreen, { env, params });
 
   return { ...wallet, ...fakes, ...rendered };
 };
@@ -72,6 +72,22 @@ describe('SwapScreen', () => {
     expect(screen.getByRole('button', { name: 'Token to sell, GNOT' })).toBeTruthy();
     expect(screen.getByTestId('swap-select-buy')).toBeTruthy();
     expect(screen.getByText('Select a token')).toBeTruthy();
+  });
+
+  it('opens with the tokens and amount the assistant handed over and quotes them', async () => {
+    const { dryExpressions } = await setup({}, undefined, undefined, { inputTokenId: 'ugnot', outputTokenId: GNS, amount: '1' });
+
+    expect(await screen.findByText('4.15136', undefined, LOOKUP)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sell amount' }).props.accessibilityValue).toEqual({ text: '1' });
+    expect(screen.getByText('Review swap')).toBeTruthy();
+    expect(dryExpressions).toHaveLength(1);
+  });
+
+  it('ignores a handed-over amount that is not a positive number', async () => {
+    await setup({}, undefined, undefined, { outputTokenId: GNS, amount: '-3' });
+
+    await screen.findByText('Balance 100', undefined, LOOKUP);
+    expect(screen.getByText('Enter an amount')).toBeTruthy();
   });
 
   it('quotes through the router dry run and enables review', async () => {

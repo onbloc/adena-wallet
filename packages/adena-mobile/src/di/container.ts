@@ -172,6 +172,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const cloudBackupStateRepository = new StorageCloudBackupStateRepository(keyValueStore);
   const addressBookService = overrides.addressBookService
     ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry);
+  const swapService = overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now);
   const aiAssistantService = overrides.aiAssistantService ?? new AiAssistantService(
     new StorageAiSettingsRepository(keyValueStore, secureStore),
     new StorageAiChatRepository(keyValueStore),
@@ -179,6 +180,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     accountService,
     infra.aiLibraryLoader,
     infra.aiFetch,
+    swapService,
   );
   const walletService = overrides.walletService
     ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
@@ -203,7 +205,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     networkService,
     balanceService,
     transactionService,
-    swapService: overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now),
+    swapService,
     connectedAppService,
     tokenService,
     priceService,

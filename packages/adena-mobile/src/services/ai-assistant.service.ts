@@ -1,4 +1,4 @@
-import type { AIAgent, BalanceResult, GenerateEvent as AgentEvent, PreparedTransaction, WalletOperationOptions } from 'adena-ai-llm-poc';
+import type { AIAgent, BalanceResult, GenerateEvent as AgentEvent, PreparedTransaction, SwapOptions, SwapRequest, WalletOperationOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 import type { LLMOnDevice } from 'adena-ai-llm-poc/llm/device';
 
@@ -13,10 +13,12 @@ import {
   AiLocalModel,
   AiLocalModelStatus,
   AiRunEvent,
+  AiSwapRequest,
   AiTransferDraft,
   AiTransferOutcome,
 } from '../domain/ai';
 import { Network } from '../domain/network';
+import { SwapToken } from '../domain/swap';
 import { AiLibrary, AiLibraryLoader, loadAiLibrary } from '../infrastructure/ai/ai-library';
 import { streamingFetch } from '../infrastructure/ai/streaming-fetch';
 import { AiChatRepository, AiChatScope } from '../repositories/ai-chat.repository';
@@ -25,6 +27,7 @@ import { formatTokenAmount } from '../utils/amount';
 import { AccountService } from './account.service';
 import { addressesIn, toLookupEvent, withoutLookupData } from './ai-lookup-events';
 import { AiWalletService } from './ai-wallet.service';
+import type { SwapService } from './swap.service';
 import { AccountScopedData } from './wallet.service';
 
 const TURN_TIMEOUT_MS = 5 * 60_000;
@@ -57,10 +60,25 @@ interface Conversation {
   llm?: LLM;
   // Drafts the running turn prepared, drained into the event stream in order.
   drafts: AiTransferDraft[];
+  // Swaps the running turn handed to the swap screen, drained the same way.
+  swaps: AiSwapRequest[];
   // Wallet outcomes waiting to join the session once no turn is running.
   notes: string[];
   active?: ActiveRun;
 }
+
+// The swap screen's token for a symbol: a verified one first, then the busiest, since symbols are not unique.
+const swapTokenId = (tokens: SwapToken[], symbol: string): string | undefined => tokens
+  .filter(token => token.symbol.toLowerCase() === symbol.toLowerCase())
+  .sort((a, b) => Number(b.verified) - Number(a.verified) || (b.volume24hUsd ?? 0) - (a.volume24hUsd ?? 0))[0]?.id;
+
+const toSwapRequest = ({ from, to, amount }: SwapRequest, tokens: SwapToken[]): AiSwapRequest => ({
+  from,
+  to,
+  ...(amount !== undefined && { amount }),
+  inputTokenId: swapTokenId(tokens, from),
+  outputTokenId: swapTokenId(tokens, to),
+});
 
 const scopeKey = ({ networkId, accountId }: AiChatScope): string => JSON.stringify([networkId, accountId]);
 
@@ -85,6 +103,7 @@ export class AiAssistantService implements AccountScopedData {
     private readonly accountService: AccountService,
     private readonly loadLibrary: AiLibraryLoader = loadAiLibrary,
     private readonly fetchImpl: typeof fetch = streamingFetch,
+    private readonly swapService?: Pick<SwapService, 'isSupported' | 'getTokens'>,
   ) {}
 
   isSupported(network: Network): boolean {
@@ -241,7 +260,7 @@ export class AiAssistantService implements AccountScopedData {
           break;
         }
 
-        yield* this.drainDrafts(conversation, isCurrent);
+        yield* this.drainHandoffs(conversation, isCurrent);
 
         if (!isCurrent()) {
           break;
@@ -279,7 +298,7 @@ export class AiAssistantService implements AccountScopedData {
         yield { type: 'done', aborted: true, warnings: [] };
       }
       else {
-        yield* this.drainDrafts(conversation, isCurrent);
+        yield* this.drainHandoffs(conversation, isCurrent);
       }
     }
     catch (error) {
@@ -424,6 +443,7 @@ export class AiAssistantService implements AccountScopedData {
     const conversation: Conversation = {
       session: library.llm.createChatSession(this.chats.load(scope)),
       drafts: [],
+      swaps: [],
       notes: [],
     };
 
@@ -494,6 +514,7 @@ export class AiAssistantService implements AccountScopedData {
     });
     const wallet = this.wallet.createSdk(library, account, network);
     const tokenSymbols = await this.wallet.getTokenSymbols(account, network);
+    const swap = await this.swapOption(conversation, network);
 
     if (!isCurrent()) {
       throw new Error('The operation was aborted');
@@ -511,6 +532,7 @@ export class AiAssistantService implements AccountScopedData {
       },
       session: conversation.session,
       tokenSymbols,
+      swap,
     });
 
     conversation.agent = agent;
@@ -518,9 +540,33 @@ export class AiAssistantService implements AccountScopedData {
     return agent;
   }
 
-  private* drainDrafts(conversation: Conversation, isCurrent: () => boolean): Generator<AiRunEvent> {
+  // A swap the user asks for opens the swap screen, which quotes and signs; the agent only hands it over.
+  // Without GnoSwap on the network the agent declines swaps.
+  private async swapOption(conversation: Conversation, network: Network): Promise<SwapOptions | undefined> {
+    if (!this.swapService?.isSupported(network)) {
+      return undefined;
+    }
+
+    // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
+    const tokens = await this.swapService.getTokens(network).catch(() => undefined);
+
+    return {
+      ...(tokens && { tokens: [...new Set(tokens.map(token => token.symbol))] }),
+      onRequest: (request: SwapRequest): void => {
+        if (conversation.active && !conversation.active.controller.signal.aborted) {
+          conversation.swaps.push(toSwapRequest(request, tokens ?? []));
+        }
+      },
+    };
+  }
+
+  private* drainHandoffs(conversation: Conversation, isCurrent: () => boolean): Generator<AiRunEvent> {
     while (isCurrent() && conversation.drafts.length > 0) {
       yield { type: 'draft', draft: conversation.drafts.shift() as AiTransferDraft };
+    }
+
+    while (isCurrent() && conversation.swaps.length > 0) {
+      yield { type: 'swap', request: conversation.swaps.shift() as AiSwapRequest };
     }
   }
 

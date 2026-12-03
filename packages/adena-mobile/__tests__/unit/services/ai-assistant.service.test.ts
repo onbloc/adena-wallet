@@ -1,4 +1,4 @@
-import type { GenerateEvent, PreparedTransaction } from 'adena-ai-llm-poc';
+import type { GenerateEvent, PreparedTransaction, SwapOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 
 import { createContainer } from '../../../src/di/container';
@@ -32,7 +32,7 @@ async function collect(events: AsyncIterable<AiRunEvent>): Promise<AiRunEvent[]>
   return result;
 }
 
-async function setup() {
+async function setup(swapService?: ConstructorParameters<typeof AiAssistantService>[6]) {
   const base = await loadRealAiLibrary();
   const store = new MemoryKeyValueStore();
   const secure = new MemorySecureStore();
@@ -41,7 +41,7 @@ async function setup() {
   await settings.saveApiKey('sk-first-same');
   const chats = new StorageAiChatRepository(store);
 
-  type Options = { session: ChatSession; onTransaction(prepared: PreparedTransaction): void };
+  type Options = { session: ChatSession; onTransaction(prepared: PreparedTransaction): void; swap?: SwapOptions };
   let execute = async function* (options: Options, prompt: string): AsyncGenerator<GenerateEvent> {
     options.session.complete(prompt, 'answer');
     yield { type: 'text', delta: 'answer' };
@@ -84,7 +84,7 @@ async function setup() {
   const loadLibrary = jest.fn(async () => library);
   const wallet = { createSdk: jest.fn(() => ({})), getTokenSymbols: jest.fn(async () => ['GNOT']) };
   const service = new AiAssistantService(settings, chats, wallet as unknown as AiWalletService,
-    { getAddress: () => 'g1owner' } as unknown as AccountService, loadLibrary);
+    { getAddress: () => 'g1owner' } as unknown as AccountService, loadLibrary, undefined, swapService);
   const run = (signal?: AbortSignal) => collect(service.run({ prompt: 'question', account, network: GNO_NETWORK, signal }));
 
   return {
@@ -369,6 +369,72 @@ describe('AiAssistantService', () => {
     });
     expect(await env.run()).toContainEqual({ type: 'draft', draft });
     expect(await env.run()).toContainEqual({ type: 'draft', draft });
+  });
+
+  describe('swap handoff', () => {
+    const token = (id: string, symbol: string, extra: Record<string, unknown> = {}) => ({ id, symbol, verified: true, ...extra });
+    const swapService = (supported: boolean, tokens: unknown[] | Error) => ({
+      isSupported: jest.fn(() => supported),
+      getTokens: jest.fn(async () => {
+        if (tokens instanceof Error) {
+          throw tokens;
+        }
+
+        return tokens;
+      }),
+    }) as unknown as ConstructorParameters<typeof AiAssistantService>[6];
+
+    it('offers the swap screen only on a network with GnoSwap, with the symbols it lists', async () => {
+      const env = await setup(swapService(true, [token('ugnot', 'GNOT'), token('gns', 'GNS'), token('gns2', 'GNS')]));
+
+      await env.run();
+      expect(env.agents[0].options.swap?.tokens).toEqual(['GNOT', 'GNS']);
+
+      const plain = await setup(swapService(false, []));
+
+      await plain.run();
+      expect(plain.agents[0].options.swap).toBeUndefined();
+    });
+
+    it('falls back to the wallet symbols when the swap token list cannot be read', async () => {
+      const env = await setup(swapService(true, new Error('offline')));
+
+      await env.run();
+      expect(env.agents[0].options.swap).toEqual({ onRequest: expect.any(Function) });
+    });
+
+    it('hands the request over as an event with the screen tokens it resolved to, preferring a verified busy token', async () => {
+      const env = await setup(swapService(true, [
+        token('ugnot', 'GNOT'),
+        token('fake-gns', 'GNS', { verified: false, volume24hUsd: 9_000_000 }),
+        token('gns-quiet', 'GNS', { volume24hUsd: 1 }),
+        token('gns', 'GNS', { volume24hUsd: 500 }),
+      ]));
+
+      env.setExecute(async function* (options) {
+        await options.swap?.onRequest({ from: 'gnot', to: 'GNS', amount: '1' });
+        yield done;
+      });
+
+      expect(await env.run()).toContainEqual({ type: 'swap', request: { from: 'gnot', to: 'GNS', amount: '1', inputTokenId: 'ugnot', outputTokenId: 'gns' } });
+    });
+
+    it('leaves an unlisted symbol unresolved and drops a request that arrives after the turn was stopped', async () => {
+      const env = await setup(swapService(true, [token('ugnot', 'GNOT')]));
+      const controller = new AbortController();
+
+      env.setExecute(async function* (options) {
+        await options.swap?.onRequest({ from: 'GNOT', to: 'XYZ' });
+        yield { type: 'text', delta: 'Opening the swap screen.' };
+        controller.abort();
+        await options.swap?.onRequest({ from: 'GNOT', to: 'GNS' });
+        yield done;
+      });
+
+      const swaps = (await env.run(controller.signal)).filter(event => event.type === 'swap');
+
+      expect(swaps).toEqual([{ type: 'swap', request: { from: 'GNOT', to: 'XYZ', inputTokenId: 'ugnot', outputTokenId: undefined } }]);
+    });
   });
 
   describe('NFT lookups', () => {

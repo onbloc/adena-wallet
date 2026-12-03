@@ -42,6 +42,16 @@ describe('ChatBubble', () => {
     expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('g1jg8m...fvsqf5');
   });
 
+  it('opens the swap screen with the handed-over swap from its card', async () => {
+    const onOpenSwap = jest.fn();
+    const swap = { title: 'Swap 1 GNOT → GNS', inputTokenId: 'ugnot', outputTokenId: 'gns', amount: '1' };
+
+    await render(<ChatBubble message={message({ swap })} onOpenSwap={onOpenSwap} />);
+    expect(screen.getByText('Swap 1 GNOT → GNS')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('chat-swap-open'));
+    expect(onOpenSwap).toHaveBeenCalledWith(swap);
+  });
+
   it('shows a typing indicator before any text streams in', async () => {
     await render(<ChatBubble message={message({ text: '', streaming: true })} />);
     expect(screen.getByTestId('chat-typing')).toBeTruthy();
