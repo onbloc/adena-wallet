@@ -18,7 +18,8 @@ import {
   type PendingRealm, type RealmTarget,
 } from './realmDiscovery';
 import { ToolName } from './wallet/constants';
-import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from './wallet/port';
+import type { ActionHandler } from './action';
+import type { Contact, RealmCallArgument, WalletSdk } from './wallet/port';
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
 import { planSwap, renderSwapHandoff, swapQuestion, swapUnavailable, type SwapOptions } from './swapIntent';
@@ -82,11 +83,6 @@ export type AIAgentOptions = {
    * the usual call preparation runs; it applies only when the run sets `allowRealmCalls`.
    */
   realmCatalog?: RealmCatalog;
-  /**
-   * Hands a token swap the user asks for to the host's swap screen, which quotes and signs; the
-   * agent never prepares or sends a swap. Without it a swap request is declined as before.
-   */
-  swap?: SwapOptions;
   /** The token symbols the wallet can prepare; unknown symbols require clarification. */
   tokenSymbols?: readonly string[];
   /**
@@ -102,8 +98,18 @@ export type AIAgentOptions = {
    */
   budget?: Partial<Budget>;
 } & (
-  | { wallet?: undefined; onTransaction?: undefined }
-  | { wallet: WalletSdk; onTransaction: TransactionHandler }
+  | { wallet?: undefined; swap?: undefined; onAction?: undefined }
+  | {
+    /** Gets every action the agent hands over: a transaction to sign, or a request for one of the host's own screens. */
+    onAction: ActionHandler;
+    /** Builds transfers, approvals and realm calls; without it none is prepared. */
+    wallet?: WalletSdk;
+    /**
+     * Hands a token swap the user asks for to the host's swap screen as a `handoff` action, which quotes
+     * and signs; the agent never prepares or sends a swap. Without it a swap request is declined as before.
+     */
+    swap?: SwapOptions;
+  }
 );
 type ClarificationSlot = 'recipient' | 'asset' | 'amount';
 // `assetWord` is what the user wrote for a token the wallet does not know: the reply that names the symbol stands in for it.
@@ -348,7 +354,7 @@ export class AIAgent {
   readonly wallet?: WalletSdk;
   /** What was said and called so far. */
   readonly session: ChatSession;
-  private readonly onTransaction?: TransactionHandler;
+  private readonly onAction?: ActionHandler;
   private readonly chainId: string;
   private readonly balanceAdapter: BalanceAdapter;
   private readonly tokenSymbols: readonly string[];
@@ -375,11 +381,11 @@ export class AIAgent {
     return `${kind}-${this.instance}-${++this.runs}`;
   }
 
-  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], tokenAliases = {}, realmCatalog, swap, budget = {} }: AIAgentOptions) {
+  constructor({ llm, harness, wallet, onAction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], tokenAliases = {}, realmCatalog, swap, budget = {} }: AIAgentOptions) {
     this.llm = llm;
     this.harness = harness;
     this.wallet = wallet;
-    this.onTransaction = onTransaction;
+    this.onAction = onAction;
     this.session = session ?? createChatSession();
     this.chainId = chainId;
     this.balanceAdapter = balanceAdapter;
@@ -438,7 +444,7 @@ export class AIAgent {
   async describeCapabilities({ allowTransactionPreparation = false, allowRealmCalls = false, signal }: {
     allowTransactionPreparation?: boolean; allowRealmCalls?: boolean; signal?: AbortSignal;
   } = {}): Promise<Capability[]> {
-    const prepare = allowTransactionPreparation && !!this.wallet && !!this.onTransaction;
+    const prepare = allowTransactionPreparation && !!this.wallet && !!this.onAction;
     const realmCall = prepare && allowRealmCalls && !!this.wallet?.callRealm;
     const catalog = realmCall && this.realmCatalog?.list ? await this.realmCatalog.list() : [];
     if (signal?.aborted) return [];
@@ -793,7 +799,7 @@ export class AIAgent {
       yield* this.prepareRealmCall(settings, requireAccount(options));
     } else {
       const { account } = requireAccount(options);
-      if (!options.allowTransactionPreparation || !this.wallet || !this.onTransaction) {
+      if (!options.allowTransactionPreparation || !this.wallet || !this.onAction) {
         yield { type: 'text', delta: 'Transaction preparation is not enabled for this run. No transaction was prepared.' };
         yield this.done(options.signal);
         return;
@@ -943,7 +949,7 @@ export class AIAgent {
       // Only now may the address book be read; the model never sees it.
       const contacts: Contact[] = [];
       const all = createWalletTools({ sdk: this.wallet, account, contacts, userText: current,
-        authorizedRecipient: selected?.proposal.recipient ?? (continuation ? proposal.recipient : undefined), onTransaction: this.onTransaction });
+        authorizedRecipient: selected?.proposal.recipient ?? (continuation ? proposal.recipient : undefined), onAction: this.onAction });
       if (!Object.hasOwn(all, action)) {
         yield { type: 'text', delta: `The wallet does not support ${action}. No transaction was prepared.` };
         yield completion;
@@ -1173,7 +1179,7 @@ export class AIAgent {
   /** The host allows a catalog action to be proposed in this run. */
   private realmFallbackAllowed(options: RunOptions): boolean {
     return !!(this.realmCatalog && options.account && options.allowTransactionPreparation && options.allowRealmCalls
-      && this.wallet?.callRealm && this.onTransaction);
+      && this.wallet?.callRealm && this.onAction);
   }
 
   /** The user's words with the host's token aliases ("그노트") read as the symbol the wallet knows. */
@@ -1226,7 +1232,8 @@ export class AIAgent {
   private async *offerSwap(text: string, options: RunOptions): AsyncGenerator<GenerateEvent, boolean> {
     const swap = this.swap;
     // A realm the user wrote is that user's choice: the realm call flow reads it, the swap screen is not offered instead.
-    if (!swap || !options.allowTransactionPreparation || realmPaths(text).length > 0) return false;
+    const onAction = this.onAction;
+    if (!swap || !onAction || !options.allowTransactionPreparation || realmPaths(text).length > 0) return false;
     const planned = await planSwap(this.llm, text, { ...options, tokens: swap.tokens ?? this.tokenSymbols });
     if (planned.aborted || options.signal.aborted) { yield { ...this.done(options.signal), aborted: true }; return true; }
     const { outcome } = planned;
@@ -1241,7 +1248,7 @@ export class AIAgent {
       return true;
     }
     try {
-      await swap.onRequest(outcome.request);
+      await onAction({ kind: 'handoff', component: 'swap', provider: swap.provider ?? 'GnoSwap', request: outcome.request }, { signal: options.signal });
     } catch {
       if (options.diagnostics) options.diagnostics.swap = 'failed';
       yield* say(swapUnavailable(text));
@@ -1268,8 +1275,8 @@ export class AIAgent {
       if (fixed && options.diagnostics) options.diagnostics.realm = 'asked_values';
       if (fixed) options.onRealmProposal?.({ request: text, targets: [fixed.target], confirmed: true, account: options.account, chainId: this.chainId });
     };
-    const tools: Record<string, WalletTool> = this.wallet && this.onTransaction ? createWalletTools({ sdk: this.wallet,
-      account: options.account, contacts: [], userText: text, onTransaction: this.onTransaction,
+    const tools: Record<string, WalletTool> = this.wallet && this.onAction ? createWalletTools({ sdk: this.wallet,
+      account: options.account, contacts: [], userText: text, onAction: this.onAction,
       confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices, presets: fixed.target.presets } }) : {};
     if (!options.allowTransactionPreparation || !options.allowRealmCalls || !Object.hasOwn(tools, ToolName.CallRealm)) {
       yield { type: 'text', delta: korean ? '이 실행에서는 Realm 함수 호출이 허용되지 않았습니다. 거래는 준비되지 않았습니다.'
@@ -1406,8 +1413,8 @@ export class AIAgent {
 
   private async *answerLookups(intent: Extract<RequestIntent, { kind: 'lookup' }>, settings: AnswerSettings, options: AccountRunOptions, activeAccount?: string): AsyncGenerator<GenerateEvent> {
     const other = intent.requests.find(request => request.target === 'other');
-    const walletTools = this.wallet && this.onTransaction && other && options.account === activeAccount
-      ? Object.fromEntries(Object.entries(createWalletTools({ sdk: this.wallet, account: options.account, contacts: [], userText: this.userText(settings), onTransaction: this.onTransaction })).filter(([, tool]) => tool.effect === 'read')) : {};
+    const walletTools = this.wallet && this.onAction && other && options.account === activeAccount
+      ? Object.fromEntries(Object.entries(createWalletTools({ sdk: this.wallet, account: options.account, contacts: [], userText: this.userText(settings), onAction: this.onAction })).filter(([, tool]) => tool.effect === 'read')) : {};
     const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', walletTools, signal: options.signal, budget: options.budget });
     try {

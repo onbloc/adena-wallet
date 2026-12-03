@@ -52,7 +52,7 @@ import { createOnblocToolSource } from 'adena-ai-llm-poc/harness/onbloc';
 const llm = createLLMRemote({ apiKey, contextTokens });
 const harness = new Harness({ toolSources: [createOnblocToolSource({ endpoint, chainId })] });
 const agent = new AIAgent({
-  llm, harness, chainId, wallet, onTransaction,
+  llm, harness, chainId, wallet, onAction,
   budget: { maxSteps: 5, timeoutMs: 60_000 },
 });
 for await (const event of agent.run({ prompt }, { account, signal, allowTransactionPreparation })) {
@@ -60,7 +60,7 @@ for await (const event of agent.run({ prompt }, { account, signal, allowTransact
 }
 ```
 
-Implement `WalletSdk` in the consuming app and use `onTransaction` to present an unsigned draft
+Implement `WalletSdk` in the consuming app and use `onAction` to present an unsigned draft
 for approval. Neither the library nor its mock testbeds require a concrete wallet SDK or wallet
 application. `tx` is an opaque host-defined payload, not a required SDK transaction type.
 API keys, provider/browser CORS, approved endpoints, and account/network selection remain the
@@ -84,7 +84,7 @@ import { createLLM } from 'adena-ai-llm-poc/llm/device';
 
 const llm = createLLM({ kind: 'local' });  // LLMOnDevice; or createLLM({ kind: 'remote', apiKey, fetch })
 await llm.load();                          // local only: downloads the model on first use, then loads it
-const agent = new AIAgent({ llm, harness, wallet, onTransaction, session });
+const agent = new AIAgent({ llm, harness, wallet, onAction, session });
 ```
 
 - **Model:** Qwen3.5-2B, Q4_K_M (`DEFAULT_MODEL_ID`) with an 8192-token context
@@ -495,14 +495,34 @@ result would reach the model.
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
 sample catalog in both languages; its fake index serves a 370-function staker too.
 
+### What the host receives: one action
+
+Everything the agent hands the host to act on arrives in one callback, `onAction(action, { signal })`,
+as one of two kinds, told apart by `kind`:
+
+```ts
+type AgentAction =
+  | { kind: 'transaction'; summary; tx; simulation? }   // a draft the agent built
+  | { kind: 'handoff'; component: 'swap'; provider: string; request: { from; to; amount? } };
+```
+
+| `kind` | What it is | What the host does |
+|---|---|---|
+| `transaction` | a transfer, approval (`allowance`) or realm call (`realm_call`; `summary.type` says which). The user's words and the contract's signature settle every value, so the agent builds the unsigned `tx`; `simulation` is a dry run of it, when the wallet can run one | shows `summary` in a card and has the user sign `tx`. Works for any realm, supported by the app or not |
+| `handoff` | a request for a component the host already has (`component`: today `swap`, the app's GnoSwap screen). The words settle only the request; the route and the quote come from chain data no sentence holds | opens its own screen, prefilled, and builds the transaction there. More components can be added without changing the rest |
+
+A contract whose call needs values that only live outside the user's words and the signature is not
+one the agent can prepare: it asks for them or declines, and never fills them in. `onAction` replaces
+the separate transaction and swap callbacks of earlier versions.
+
 ### Token swaps (hand-off to the host's swap screen)
 
 The agent never prepares or sends a swap: a swap needs a route, a quote, a minimum amount out and a
 deadline, which no user writes, so the host's swap screen quotes, asks and signs. A swap that names no
-realm is GnoSwap's: the replies say so. When the host passes `swap: { onRequest, provider?, tokens? }` to `new AIAgent(...)` and the
+realm is GnoSwap's: the replies say so. When the host passes `swap: { provider?, tokens? }` (and `onAction`) to `new AIAgent(...)` and the
 run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 GNS로 바꿔줘" ends in
-`onRequest({ from: 'GNOT', to: 'GNS', amount: '1' })`; the host opens its screen, prefilled. Without
-`swap` a swap is declined as before.
+`onAction({ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request: { from: 'GNOT', to: 'GNS', amount: '1' } })`; the host opens its
+screen, prefilled. Without `swap` a swap is declined as before.
 
 1. The router is not changed (a swap is a request it sends to `chat`; adding a route was not worth
    the router's measured fragility). The fallback runs for a request sent to `chat` or
@@ -521,8 +541,7 @@ run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 G
    one. A reading the words do not settle is asked about, in one sentence to restate.
 4. The reply is written by code, not by the model: "Opening GnoSwap's swap screen: 1 GNOT → GNS. It
    shows the quote and asks you to confirm; nothing has been swapped yet." (English unless the text
-   has Hangul). `provider` (default `GnoSwap`) only names the exchange in that sentence: the request
-   carries none, the host's screen is the one. If `onRequest` throws, the reply says the screen could not be opened.
+   has Hangul). `provider` (default `GnoSwap`) names the exchange in that sentence and in the action; the host's screen is the one that quotes. If `onAction` throws, the reply says the screen could not be opened.
 5. The turn diagnostic `swap` is `opened`, `asked` or `failed`.
 
 A swap request that writes a realm path ("swap 1 GNOT for GNS with gno.land/r/x/dex.Swap") is not
@@ -572,7 +591,7 @@ a read the source offers changes, the list must be edited to match.
 ```
 structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)  agent layer
                        |  injects the user's address as `from`, maps wallet refusals to results,
-                       |  turns contact names into addresses, hands each transaction to onTransaction
+                       |  turns contact names into addresses, hands each transaction to onAction
                        v  WalletSdk methods only: no key ever crosses this line
                      WalletSdk (src/agent/wallet/port.ts)   implemented by the host (testbed: src/mock/wallet)
                        getContacts?(options?) -> [{ alias, address }]
@@ -601,7 +620,7 @@ that same identity and its own verified decimals when building the opaque `tx`.
 ```ts
 const agent = new AIAgent({
   llm, harness, wallet,
-  onTransaction: ({ summary, tx }, { signal }) => approvalQueue.enqueue({ summary, tx, signal }),
+  onAction: ({ summary, tx }, { signal }) => approvalQueue.enqueue({ summary, tx, signal }),
 });
 for await (const event of agent.run({ prompt }, { account, contextTokens: 8192, allowTransactionPreparation })) {
   console.log(event); // Later runs retain this agent's completed conversation.
@@ -610,7 +629,7 @@ for await (const event of agent.run({ prompt }, { account, contextTokens: 8192, 
 
 `?` methods are optional: `approve` is executable only when the wallet implements it;
 `get_approvals` is offered to read-only model execution only when the wallet lists allowances.
-`onTransaction` is required whenever there is a wallet. `token` is the supplied symbol (any
+`onAction` is required whenever there is a wallet. `token` is the supplied symbol (any
 case) or package path; the wallet resolves it and returns the canonical symbol.
 
 - The preparation parser returns data, not native tool calls. The agent validates the proposal,
@@ -619,7 +638,7 @@ case) or package path; the wallet resolves it and returns the canonical symbol.
   `from` is ever a model argument.
 - A prepared transaction is `{ summary, tx }`. `summary` is what the wallet resolved (type,
   chain, from, to or spender, canonical amount and token). `tx` is an opaque host-owned payload;
-  it goes to `onTransaction` and **never to the model**. The
+  it goes to `onAction` and **never to the model**. The
   agent renders the small preparation result directly; the model receives neither the transaction
   object nor a follow-up opportunity to change the action.
 - A token approval (allowance, ERC-20 style) lets a spender use up to an amount; a new approval
@@ -629,7 +648,7 @@ case) or package path; the wallet resolves it and returns the canonical symbol.
   before `execute`. Invalid proposals never reach the wallet. Wallet refusals are terminal:
   the model cannot retry with a different amount. Generic read-only tool loops remain separate.
 - Value checks (address, amount > 0, token, balance) live in the wallet, so a well-formed but
-  wrong value shows up as an `error` result with a code instead. If `onTransaction` throws, the
+  wrong value shows up as an `error` result with a code instead. If `onAction` throws, the
   tool call fails.
 
 ### Cancellation and execution limits
@@ -687,19 +706,19 @@ returns `{ ok: true, gasUsed?, storageDeposit?, totalCost?, note? }` (digit stri
 or `{ ok: false, reason }`. On Gno that is the node's `.app/simulate` query, the dry run behind
 `gnokey ... -simulate only`, which reports gas used, storage delta and fee, and total cost; the
 wallet owns the transaction encoding, so the agent never builds one. The agent calls it after
-the draft is built and before `onTransaction`:
+the draft is built and before `onAction`:
 
 - `ok: false` stops the handoff: nothing reaches the user to sign, and the answer says the dry run
   shows it would fail, with the reason (one line, at most 200 characters).
 - a throw or an answer that is not in this shape means no simulation: the draft is still
-  handed over, and the answer and the callback's `simulation: { ok: 'unavailable' }` say so.
-- `ok: true` goes to `onTransaction(prepared, { signal, simulation })` and into the answer, so the
+  handed over, and the answer and the action's `simulation: { ok: 'unavailable' }` say so.
+- `ok: true` goes to `onAction({ summary, tx, simulation }, { signal })` and into the answer, so the
   host can show it in its review screen.
 
 A dry run is advisory: state can change before the broadcast, so the signing wallet still checks.
 The reference mock wallet does not simulate; the unit tests use a fake that does.
 
-`onTransaction` hands that draft to the host's existing approval/fee/document flow. Preserve
+`onAction` hands that draft to the host's existing approval/fee/document flow. Preserve
 software, hardware-wallet and session-account signing checks; calling a signing service directly
 must not bypass those policies. The host decides which funding address the run acts for and
 retains any separate signing-account identity.
@@ -720,7 +739,7 @@ const harness = new Harness({
     createOnblocToolSource({ endpoint: onyxEndpoint, chainId: 'onyx-1' }),
   ],
 });
-const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onTransaction });
+const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onAction });
 ```
 
 Only the selected chain's source is discovered for each run. Supply a matching wallet

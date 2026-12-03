@@ -103,10 +103,13 @@ export function createScenarioRunner({
         budget: { ...DEFAULT_BUDGET, timeoutMs: 5 * 60_000 },
       }),
       wallet: createWallet(onbloc),
-      onTransaction: (transaction) => { prepared.push(transaction); },
+      onAction: (action) => {
+        if (action.kind === 'transaction') prepared.push(action);
+        else swaps.push(action.request);
+      },
       tokenSymbols: TOKEN_SYMBOLS,
       realmCatalog,
-      ...(withSwap && { swap: { provider: 'GnoSwap', tokens: ['GNOT', 'GNS'], onRequest: (request: SwapRequest) => { swaps.push(request); } } }),
+      ...(withSwap && { swap: { provider: 'GnoSwap', tokens: ['GNOT', 'GNS'] } }),
     });
     return { agent, prepared, swaps };
   }

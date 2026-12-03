@@ -22,6 +22,7 @@ export {
 } from './wallet/constants';
 export { fromBaseUnits, normalizeDecimal, toBaseUnits } from './wallet/amount';
 export { WalletError } from './wallet/port';
+export type { ActionHandler, AgentAction, HandoffAction, TransactionAction } from './action';
 export type {
   Allowance,
   AllowanceParams,

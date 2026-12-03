@@ -3,6 +3,7 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { AIAgent, type PreparedTransaction } from '../../../../agent';
 import { ACCOUNT, FRIEND } from '../../../../agent/testing/fakeWallet';
 import { intentReplyText } from '../../../../agent/testing/intentReply';
+import { transactionOf } from '../../../../agent/testing/actions';
 import { Harness } from '../../../../harness/core';
 import { LLMFromModel } from '../../../../llm/core';
 import { MockWalletSdk } from '../../../wallet/mockWalletSdk';
@@ -156,7 +157,7 @@ describe('chat snapshot token preparation', () => {
     const prepared: PreparedTransaction[] = [];
     const agent = new AIAgent({
       llm, harness: new Harness(), wallet, tokenSymbols: wallet.getTokenSymbols(ACCOUNT),
-      onTransaction: transaction => { prepared.push(transaction); },
+      onAction: transaction => { prepared.push(transactionOf(transaction)); },
     });
 
     for await (const _event of agent.run({ prompt: `Send ${amount} ${token} to carol` }, {

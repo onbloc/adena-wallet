@@ -4,6 +4,7 @@ import { Harness, type Budget, type HarnessRun } from '../../harness/core';
 import { createOnblocToolSource } from '../../harness/mcp';
 import { fakeOnblocMcp, type FakeOnblocTool } from '../../harness/mcp/testing/fakeOnblocMcp';
 import { canRememberTurn, createChatSession, LLMFromModel, type GenerateEvent, type LLM } from '../../llm/core';
+import type { ActionHandler, AgentAction } from '../action';
 import { AIAgent, type TurnDiagnostic } from '../agent';
 import { createRealmCatalog, type RealmAction, type RealmCatalog } from '../realmCatalog';
 import type { SwapRequest } from '../swapIntent';
@@ -11,6 +12,7 @@ import type { BalanceRequest } from '../balanceOperation';
 import type { PreparationProposal, RequestIntent } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../testing/fakeWallet';
 import { intentReplyText } from '../testing/intentReply';
+import { transactionOf } from '../testing/actions';
 import { WalletError, type PreparedTransaction, type TransferSummary, type WalletOperationOptions } from '../wallet/port';
 
 const usage = { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
@@ -79,11 +81,18 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
   const harness = new Harness({ audit: () => { if (failAudit) throw new Error('Audit storage failed'); },
     toolSources: remote ? [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher })] : [] });
   const swaps: SwapRequest[] = [];
-  const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens,
-    onRequest: (request: SwapRequest) => { if (swap.fails) throw new Error('screen unavailable'); swaps.push(request); } };
-  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, tokenSymbols, tokenAliases, onTransaction: transaction => { prepared.push(transaction); } })
-    : new AIAgent({ llm, harness, budget, swap: swapOptions });
-  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps };
+  const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens };
+  // One handler gets every action: the swap screen's share lands in `swaps`, the transactions in `prepared`.
+  const actions: AgentAction[] = [];
+  const onAction: ActionHandler = action => {
+    actions.push(action);
+    if (action.kind === 'transaction') { prepared.push(action); return; }
+    if (swap?.fails) throw new Error('screen unavailable');
+    swaps.push(action.request);
+  };
+  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, tokenSymbols, tokenAliases, onAction })
+    : new AIAgent({ llm, harness, budget, swap: swapOptions, onAction });
+  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps, actions };
 }
 
 describe('integrated request execution', () => {
@@ -1484,7 +1493,7 @@ describe('stateful SDK token selection', () => {
     const next = new AIAgent({ llm, harness, wallet,
       session: replacement === 'restored session' ? createChatSession(agent.serialize()) : agent.session,
       chainId: replacement === 'chain' ? 'another-chain' : 'gnoland-1',
-      onTransaction: tx => { prepared.push(tx); } });
+      onAction: tx => { prepared.push(transactionOf(tx)); } });
     await collect(next.run({ prompt: candidates[0] }, permission));
     expect(wallet.transfer).toHaveBeenCalledTimes(1);
     expect(prepared).toEqual([]);
@@ -1503,7 +1512,7 @@ describe('stateful SDK token selection', () => {
   it('accepts a current candidate when a host returns a fresh array of unchanged turns', async () => {
     const { llm, harness, wallet, prepared } = setupCandidate();
     const history = createChatSession();
-    const agent = new AIAgent({ llm, harness, wallet, onTransaction: tx => { prepared.push(tx); },
+    const agent = new AIAgent({ llm, harness, wallet, onAction: tx => { prepared.push(transactionOf(tx)); },
       session: { ...history, get turns() { return [...history.turns]; } } });
     await collect(agent.run({ prompt: `Send 1 GNS to ${RECIPIENT}.` }, permission));
     await collect(agent.run({ prompt: candidates[0] }, permission));
@@ -2376,6 +2385,20 @@ describe('a swap handed to the host', () => {
     const built = setup(steps, { intent, swap: swap ?? undefined });
     return { ...built, events: await collect(built.agent.run({ prompt }, options)) };
   };
+
+  it('hands the swap over as a hand-off action: the pair and the amount, and the exchange; no transaction', async () => {
+    const { actions } = await run('Swap 1 GNOT for GNS', [read('GNOT', 'GNS', '1')]);
+    expect(actions).toEqual([{ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request: { from: 'GNOT', to: 'GNS', amount: '1' } }]);
+  });
+
+  it('hands a transfer over as an action with its unsigned transaction', async () => {
+    const { agent, actions, prepared } = setup([proposal({ operation: 'transfer', recipient: RECIPIENT, asset: { kind: 'symbol', value: 'GNOT' }, amount: { kind: 'exact', value: '1' } })], { intent: prepare });
+    await collect(agent.run({ prompt: `Send 1 GNOT to ${RECIPIENT}` }, permission));
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ kind: 'transaction', summary: { type: 'transfer', to: RECIPIENT, amount: '1', token: 'GNOT' } });
+    expect(actions[0]).toHaveProperty('tx');
+    expect(prepared).toHaveLength(1);
+  });
 
   it.each([
     ['Swap 1 GNOT for GNS', "Opening GnoSwap's swap screen: 1 GNOT → GNS", 'nothing has been swapped'],

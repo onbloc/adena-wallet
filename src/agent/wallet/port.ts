@@ -65,20 +65,11 @@ export type PreparedTransaction<Summary = TransferSummary | AllowanceSummary | R
   tx: unknown;
 };
 
-/** Shared by a run's wallet operations and transaction callbacks. */
+/** Shared by a run's wallet operations and the host's action callback. */
 export type WalletOperationOptions = Readonly<{
   /** Aborts on caller cancellation, the run deadline, or run close. Wallets may stop work cooperatively. */
   signal: AbortSignal;
 }>;
-
-/**
- * Receives a prepared transaction only while the run is active. A callback already invoked cannot
- * be retracted; use the signal to cancel any asynchronous host work when the run stops.
- */
-export type TransactionHandler = (
-  prepared: PreparedTransaction,
-  options: WalletOperationOptions & Readonly<{ simulation?: TransactionSimulation }>
-) => void | Promise<void>;
 
 /**
  * What a dry run of a prepared transaction showed, as the wallet reports it. Gas and amounts are

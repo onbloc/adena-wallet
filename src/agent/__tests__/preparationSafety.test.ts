@@ -7,6 +7,7 @@ import { AIAgent } from '../agent';
 import type { PreparationProposal } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet } from '../testing/fakeWallet';
 import { intentReplyText } from '../testing/intentReply';
+import { transactionOf } from '../testing/actions';
 import type { PreparedTransaction } from '../wallet/port';
 
 const usage = { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
@@ -20,7 +21,7 @@ async function run(prompt: string, proposal: PreparationProposal) {
   const llm = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }));
   const wallet = fakeWallet({ contacts: [FRIEND] });
   const prepared: PreparedTransaction[] = [];
-  const agent = new AIAgent({ llm, harness: new Harness(), wallet, onTransaction: tx => { prepared.push(tx); } });
+  const agent = new AIAgent({ llm, harness: new Harness(), wallet, onAction: tx => { prepared.push(transactionOf(tx)); } });
   const events: GenerateEvent[] = [];
   for await (const event of agent.run({ prompt }, { account: ACCOUNT, allowTransactionPreparation: true })) events.push(event);
   return { events, wallet, prepared };
