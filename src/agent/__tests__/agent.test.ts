@@ -502,6 +502,26 @@ describe('integrated request execution', () => {
     expect(textOf(await collect(agent.run({ prompt: 'My GNOT balance?' }, permission)))).toContain('42 GNOT');
     expect(prepared).toEqual([]);
   });
+  describe('a refused transaction request in another language', () => {
+    const planned = proposal({ operation: 'transfer', recipient: RECIPIENT, asset: { kind: 'symbol', value: 'GNOT' },
+      amount: { kind: 'exact', value: '1' } });
+    const refusal = async (prompt: string) => {
+      const { agent, wallet, prepared } = setup([planned], { intent: prepare });
+      const text = textOf(await collect(agent.run({ prompt }, permission)));
+      expect(wallet.calls).toEqual([]);
+      expect(prepared).toEqual([]);
+      return text;
+    };
+    // English wording is not read in these, so only the notice can tell the user why.
+    it.each(['carolに1 GNOTを送って', '给carol转1 GNOT', 'отправь carol 1 GNOT'])('says only English and Korean are read: %s', async prompt => {
+      const text = await refusal(prompt);
+      expect(text).toContain('No transaction was prepared');
+      expect(text).toContain('requests written in English or Korean');
+    });
+    it.each(['envía 1 GNOT a carol', 'How do I send 1 GNOT to carol?', '1 GNOT를 carol에게 어떻게 보내?'])('adds nothing to: %s', async prompt => {
+      expect(await refusal(prompt)).not.toContain('English or Korean');
+    });
+  });
   it.each(['transfer', 'approve'] as const)('rejects an unrequested %s target despite host permission', async operation => {
     const planned = proposal({ operation, recipient: RECIPIENT, asset: { kind: 'symbol', value: 'GNOT' },
       amount: { kind: 'exact', value: '1' } });

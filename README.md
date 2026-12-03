@@ -241,6 +241,18 @@ negation or retraction, a statement about the past or the present ("I am sending
 patterns in the English and Korean actions, so a wording that is refused is added there, not
 tuned in a prompt; it then holds on every model.
 
+**Languages.** A transaction (transfer, approval, catalog or realm action) is prepared from a request
+written in English or Korean: the verb patterns above, the amount and recipient evidence and the
+catalog keywords are written for those two. Fixed replies follow the user's text: Korean when it
+has Hangul, English otherwise. In any other language a request is read by the model only, so a
+lookup or an explanation is answered on a best-effort basis that is not measured. A transaction
+request there is never prepared: it gets the usual restatement, plus "Transactions can only be
+prepared from requests written in English or Korean." when the text has letters of a script other
+than Latin and Hangul (Japanese, Chinese, Cyrillic, Arabic and so on). Latin-script languages such
+as Spanish or German cannot be told from English by code and get the plain restatement. Supporting
+another language for transactions means its own verb, amount and keyword patterns, tests and
+paraphrase sets, not a prompt change.
+
 Malformed, truncated or unrecognized routing JSON fails with `AGENT_INTENT_INVALID` before
 discovery or execution; there is no repair or native-call fallback. A call that only helps a turn
 along does not fail it: an unreadable preparation proposal or realm argument list asks the user to

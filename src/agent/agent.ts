@@ -22,7 +22,7 @@ import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from '
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
 import { AgentError, isAgentError, type AgentErrorCode } from './errors';
-import { bareConfirmation, localized } from './localized';
+import { bareConfirmation, languageNote, localized } from './localized';
 import { createWalletTools } from './wallet/tools';
 import type { Budget, Decision, Harness, HarnessRun, WalletTool } from '../harness/core';
 import { GNO_MAINNET_CHAIN, isValidGnoAddress } from '../harness/mcp';
@@ -251,9 +251,9 @@ function mentionsIdentifier(text: string, value: string, exact = false, minimum 
 }
 
 function restatementQuestion(text: string): string {
-  return /[\uac00-\ud7a3]/u.test(text)
+  return (/[\uac00-\ud7a3]/u.test(text)
     ? '어떤 거래를 원하시나요? 동작, 받는 사람, 수량과 정확한 자산을 함께 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
-    : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.';
+    : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.') + languageNote(text);
 }
 
 function isClarificationReply(text: string): boolean {
@@ -818,11 +818,11 @@ export class AIAgent {
       const evidence = selected ? undefined : preparationEvidence(authorizedText, proposal);
       if (evidence) {
         options.onPreparationClarification?.(current);
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(current)
+        yield { type: 'text', delta: (/[\uac00-\ud7a3]/u.test(current)
           ? evidence === 'multiple' ? '한 번에 한 거래만 준비할 수 있습니다. 하나의 동작, 받는 사람, 자산을 선택해 주세요. 거래는 준비되지 않았습니다.'
             : '송금 또는 승인할 내용과 받는 사람, 수량, 자산을 명확하게 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
           : evidence === 'multiple' ? 'Please choose one action, recipient, and asset for one transaction. No transaction was prepared.'
-            : 'Could you explicitly restate the transfer or approval, recipient, amount, and asset? No transaction was prepared.' };
+            : 'Could you explicitly restate the transfer or approval, recipient, amount, and asset? No transaction was prepared.') + languageNote(current) };
         yield completion;
         return;
       }
