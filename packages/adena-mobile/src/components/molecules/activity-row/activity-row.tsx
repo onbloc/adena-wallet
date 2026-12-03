@@ -38,7 +38,7 @@ export const ActivityRow = ({ title, description, amountLabel, tone, failed, ext
       onPress={onPress}
       style={stylePressable}
     >
-      <Icon name={failed ? 'error' : icon} size={22} color={failed ? colors.status.error : colors.icon.primary} />
+      <Icon name={failed ? 'error' : icon} size={20} color={failed ? colors.status.error : colors.icon.primary} />
       <View style={styles.texts}>
         <Text variant='row' numberOfLines={1}>{extraInfo ? `${title} ${extraInfo}` : title}</Text>
         <Text variant='meta' color={failed ? 'error' : 'secondary'} tabular numberOfLines={1}>{failed ? 'Failed' : subtitle}</Text>
