@@ -40,7 +40,7 @@ describe('ReceivePage', () => {
 
     await renderPage(<ReceivePage {...page} />);
 
-    expect(screen.getByText('Wallet address')).toBeTruthy();
+    expect(screen.getByText('Only send Gno.land assets to this address.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Scan a QR code' }));
 

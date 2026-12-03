@@ -27,8 +27,8 @@ describe('ProtectWalletScreen', () => {
     env.secureStore.biometryKind = BiometryKind.FINGERPRINT;
     const { navigation } = await renderScreen(ProtectWalletScreen, { env });
 
-    expect(await screen.findByText('Touch ID')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Not now' }));
+    expect(await screen.findByText('Enable Touch ID')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
     expect(useOnboardingStore.getState().enableBiometrics).toBe(false);
     expect(navigation.navigate).toHaveBeenCalledWith('CreatePassword');
   });

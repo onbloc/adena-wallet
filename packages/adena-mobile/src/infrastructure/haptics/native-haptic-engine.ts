@@ -8,6 +8,7 @@ const FEEDBACK: Record<HapticKind, keyof typeof HapticFeedbackTypes> = {
   [HapticKind.IMPACT]: 'impactLight',
   [HapticKind.SELECTION]: 'selection',
   [HapticKind.SUCCESS]: 'notificationSuccess',
+  [HapticKind.ERROR]: 'notificationError',
 };
 
 let available = true;

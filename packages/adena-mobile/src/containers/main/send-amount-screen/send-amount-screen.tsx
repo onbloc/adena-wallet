@@ -137,9 +137,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     return {
       amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
+      amountValue: formatTokenAmount(sentAmount, sent.decimals),
       amountFiatLabel: fiatOf(sentAmount, sent),
       recipientName,
       recipientAddress: toAddress,
+      fromName: prepared.account.name,
       networkName: sentNetwork.networkName,
       memo: prepared.memo,
       totalLabel: total !== undefined ? `${formatTokenAmount(total, feeToken.decimals)} ${feeToken.symbol}` : undefined,
@@ -270,6 +272,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         symbol: item.token.symbol,
         name: item.token.name,
         balanceLabel: item.quantityLabel,
+        localIcon: item.token.localIcon,
+        imageUrl: item.token.imageUrl,
+        valueLabel: item.valueLabel,
+        changeLabel: item.changeLabel,
+        trend: item.trend,
       }))}
       tokenPickerVisible={pickerVisible}
       onOpenTokenPicker={handleOpenTokenPicker}

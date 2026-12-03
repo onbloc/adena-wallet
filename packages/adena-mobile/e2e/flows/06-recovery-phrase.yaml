@@ -5,6 +5,10 @@ tags: [security]
 - runFlow: ../subflows/import-wallet.yaml
 - runFlow: ../subflows/open-settings.yaml
 - tapOn: Recovery phrase.*
+# The words stay masked until Reveal opens the password sheet.
+- assertVisible: Write down your recovery phrase
+- tapOn:
+    id: recovery-phrase-reveal
 - assertVisible: Enter your password to show the recovery phrase.
 - assertVisible:
     text: Reveal phrase
@@ -14,8 +18,8 @@ tags: [security]
     below:
       text: Password
 - inputText: wrong-password
-- runFlow: ../subflows/dismiss-keyboard.yaml
-- tapOn: Reveal phrase
+# Submit from the keyboard: a tap above the sheet would close it.
+- pressKey: Enter
 - extendedWaitUntil:
     visible: Incorrect password.*
     timeout: 30000
@@ -25,8 +29,7 @@ tags: [security]
       text: Password
 - eraseText: 40
 - inputText: ${PASSWORD}
-- runFlow: ../subflows/dismiss-keyboard.yaml
-- tapOn: Reveal phrase
+- pressKey: Enter
 - extendedWaitUntil:
     visible: .*abandon.*
     timeout: 30000

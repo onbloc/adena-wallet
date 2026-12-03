@@ -6,6 +6,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useCameraDevice, useCameraPermission, useObjectOutput } from 'react-native-vision-camera';
 
 import { QrScannerScreen } from '../../../../src/containers/main/qr-scanner-screen';
+import { HapticKind } from '../../../../src/domain/haptics';
+import { HapticsContext } from '../../../../src/hooks/use-haptics';
 import NativeAdenaQrImageScanner from '../../../../src/native/NativeAdenaQrImageScanner';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
@@ -37,6 +39,8 @@ const scan = (...values: string[]): Promise<void> => act(async () => {
   options.onObjectsScanned(values.map(value => ({ type: 'qr', value })));
 });
 
+const playHaptic = jest.fn();
+
 const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }) => {
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1self' },
@@ -49,7 +53,7 @@ const setup = async (params: { returnKey?: string } | undefined = { returnKey: '
 
   const { unmount } = await render(
     <SafeAreaProvider initialMetrics={metrics}>
-      <Wrapper><Screen navigation={navigation} route={route} /></Wrapper>
+      <HapticsContext value={playHaptic}><Wrapper><Screen navigation={navigation} route={route} /></Wrapper></HapticsContext>
     </SafeAreaProvider>,
   );
 
@@ -61,6 +65,7 @@ describe('QrScannerScreen', () => {
     permissionMock.mockReturnValue(permission('authorized'));
     deviceMock.mockReturnValue({ id: 'back' });
     outputMock.mockClear();
+    playHaptic.mockClear();
   });
 
   it('returns the first valid address to the opening route once', async () => {
@@ -124,9 +129,11 @@ describe('QrScannerScreen', () => {
     await scan('https://example.com');
     expect(screen.getByText('Not a valid Gno.land address')).toBeTruthy();
     expect(navigation.dispatch).not.toHaveBeenCalled();
+    expect(playHaptic).not.toHaveBeenCalled();
 
     await scan(ADDRESS);
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(playHaptic).toHaveBeenCalledWith(HapticKind.SUCCESS);
   });
 
   it('requests permission on open', async () => {

@@ -140,6 +140,7 @@ node scripts/dapp-request.mjs connect --chain dev.gnoswap
 node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot
 node scripts/dapp-request.mjs call --chain dev.gnoswap --caller <g1 sender> --pkg gno.land/r/gnoswap/gns --func Transfer --args <g1 recipient>,1000000
 node scripts/dapp-request.mjs tx --chain dev.gnoswap --caller <g1 sender> --send <g1 recipient>:1ugnot --call gno.land/r/gnoswap/gns:Transfer:<g1 recipient>,1000
+node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot --no-callback
 node scripts/dapp-request.mjs decode '<callback url from the browser>'
 ```
 

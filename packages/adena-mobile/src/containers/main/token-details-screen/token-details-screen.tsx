@@ -1,9 +1,12 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useMemo, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { TokenDetailsPage, TokenDetailsUnavailablePage, TokenMarketView } from '../../../components/pages';
+import { FEATURES } from '../../../config/features';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { ActivityFilter, ActivityFilterKind } from '../../../domain/activity';
 import { CHART_RANGES, ChartRange } from '../../../domain/market';
 import { tokenPriceKey, TokenType } from '../../../domain/token';
@@ -14,6 +17,7 @@ import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { toAssetItem, toAssetView } from '../../../presenters/asset.presenter';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../queries/market.queries';
+import { queryKeys } from '../../../queries/query-keys';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../queries/token.queries';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatChangeRate, formatCompactUSD, formatTokenPriceUSD } from '../../../utils/price';
@@ -24,8 +28,10 @@ const RANGE_CAPTION: Record<ChartRange, string> = { [ChartRange.ONE_HOUR]: 'Past
 export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'TokenDetails'>): ReactElement => {
   const { tokenId } = route.params;
   const { account, network, allTokens, tokensLoading } = useWalletAssets();
+  const viewOnly = isWatchAccount(account);
   const showToast = useToastStore(state => state.show);
-  const { marketDataService, onrampService } = useContainer();
+  const { marketDataService, onrampService, tokenService } = useContainer();
+  const queryClient = useQueryClient();
   const walletToken = allTokens.find(item => item.id === tokenId);
   const unlisted = useUnlistedToken(account, network, tokenId, !walletToken && !tokensLoading);
   const token = walletToken ?? unlisted.token;
@@ -80,6 +86,17 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
 
   const handleBuy = (): void => navigation.navigate('BuyCrypto', { tokenId: token.id });
 
+  // Same flag as the Manage tokens switch; a hidden token moves under Home's "Hidden tokens".
+  const handleToggleHidden = (): void => {
+    if (!account || !walletToken) {
+      return;
+    }
+
+    tokenService.setVisibility(account, network, walletToken.id, !walletToken.visible);
+    queryClient.invalidateQueries({ queryKey: queryKeys.tokenList(network.id, account.id) });
+    showToast(walletToken.visible ? `${walletToken.symbol} hidden` : `${walletToken.symbol} shown on Home`);
+  };
+
   const handleOpenLink = (url: string): void => {
     if (url.startsWith('https://')) {
       Linking.openURL(url).catch(() => showToast('Couldn’t open the link', 'error'));
@@ -98,11 +115,13 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
       activity={activity.listProps}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}
-      onSend={walletToken ? handleSend : undefined}
+      onSend={walletToken && !viewOnly ? handleSend : undefined}
       onReceive={walletToken ? handleReceive : undefined}
-      onBuy={walletToken && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
+      onBuy={FEATURES.buy && walletToken && !viewOnly && onrampService.isSupported(network, token.id) ? handleBuy : undefined}
       onAdd={walletToken ? undefined : unlisted.onAdd}
       adding={unlisted.adding}
+      hidden={walletToken ? !walletToken.visible : undefined}
+      onToggleHidden={walletToken && !walletToken.isNative ? handleToggleHidden : undefined}
       onOpenLink={handleOpenLink}
       onBack={navigation.goBack}
     />

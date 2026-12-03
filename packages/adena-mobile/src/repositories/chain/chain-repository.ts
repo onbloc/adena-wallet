@@ -30,6 +30,8 @@ export interface ChainRepository<TMessage = unknown> {
   // True only for the canonical (lowercase) form; use normalizeAddress for user input.
   isValidAddress(address: string, network: Network): boolean;
   normalizeAddress(address: string, network: Network): string | null;
+  // Resolves a registered username to its address, or null when no active user has it. Families without a name registry leave it out.
+  resolveUsername?(username: string, network: Network): Promise<string | null>;
   getChainId(network: Network): Promise<string>;
   getNativeBalance(address: string, network: Network): Promise<TokenBalance>;
   // Validates untrusted (e.g. deep link) messages and returns typed messages.

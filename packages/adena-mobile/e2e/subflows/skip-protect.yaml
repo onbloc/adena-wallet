@@ -1,5 +1,6 @@
 appId: ${APP_ID}
 ---
+- runFlow: skip-notifications.yaml
 # The protect step only shows on devices with enrolled biometrics.
 - extendedWaitUntil:
     visible:

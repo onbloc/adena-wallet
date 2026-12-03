@@ -28,9 +28,9 @@ const historyItem = (overrides: Partial<TransactionHistoryItem>): TransactionHis
 describe('API history mapping (extension rules)', () => {
   it('maps receives and sends with the right amount side', () => {
     expect(mapApiHistoryItem(historyItem({ amountIn: { denom: 'ugnot', value: '5' } }), ME))
-      .toMatchObject({ type: 'TRANSFER', title: 'Receive', direction: 'in', amount: { value: '5', denom: 'ugnot' }, hash: 'ab'.repeat(32) });
+      .toMatchObject({ type: 'TRANSFER', title: 'Received', direction: 'in', amount: { value: '5', denom: 'ugnot' }, hash: 'ab'.repeat(32) });
     expect(mapApiHistoryItem(historyItem({ fromAddress: ME, toAddress: 'g1x', amountOut: { denom: 'ugnot', value: '9' } }), ME))
-      .toMatchObject({ title: 'Send', direction: 'out', amount: { value: '9' } });
+      .toMatchObject({ title: 'Sent', direction: 'out', amount: { value: '9' } });
   });
 
   it('normalizes GRC20 denoms carrying an on-chain sequence', () => {
@@ -60,18 +60,18 @@ describe('API history mapping (extension rules)', () => {
 
 describe('activity presenter', () => {
   const tokens = [{ id: 'ugnot', denom: 'ugnot', symbol: 'GNOT', decimals: 6 }] as never[];
-  const base: Activity = { hash: 'h1', type: 'TRANSFER', title: 'Receive', status: 'SUCCESS', direction: 'in', from: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: { value: '1500000', denom: 'ugnot' }, timestamp: '2026-11-23T09:00:00' };
+  const base: Activity = { hash: 'h1', type: 'TRANSFER', title: 'Received', status: 'SUCCESS', direction: 'in', from: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: { value: '1500000', denom: 'ugnot' }, timestamp: '2026-11-23T09:00:00' };
 
   it('formats amounts with token metadata and keeps NFT counts plain', () => {
     expect(toActivityView(base, tokens)).toMatchObject({ amountLabel: '+1.5 GNOT', tone: 'positive', description: 'From: g1jg8m...fvsqf5' });
     expect(toActivityView({ ...base, type: 'TRANSFER_GRC721', amount: { value: '3', denom: 'gno.land/r/x/nft' } }, tokens).amountLabel).toBe('+3 nft');
   });
 
-  it('groups by day with Today / Yesterday titles', () => {
+  it('groups by Today / Yesterday, then by month', () => {
     const now = new Date('2026-11-23T12:00:00');
     const sections = groupActivities([base, { ...base, hash: 'h2', timestamp: '2026-11-22T08:00:00' }, { ...base, hash: 'h3', timestamp: '2026-11-01T08:00:00' }], tokens, now);
 
-    expect(sections.map(section => section.title)).toEqual(['Today', 'Yesterday', '2026-11-01']);
+    expect(sections.map(section => section.title)).toEqual(['Today', 'Yesterday', 'November']);
   });
 });
 

@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, TextInputInstance } from 'react-native';
 
-import { InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
+import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
 import { AppError, AppErrorCode, isAppError } from '../../core/errors';
 import { useContainer } from '../../di/container-provider';
@@ -13,6 +13,7 @@ import NativeAdenaInjectSheet from '../../native/NativeAdenaInjectSheet';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery, useWalletStatusQuery } from '../../queries/wallet.queries';
 import { WalletStatus } from '../../services/wallet.service';
+import { formatAddress } from '../../utils/address';
 import { getBiometryLabel } from '../../utils/biometry';
 
 // Per-sheet state: several sheets can be mounted at once and share the JS runtime.
@@ -188,7 +189,8 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     flow.resetApproval();
     session.inFlight = true;
     setSheetBusy(session.token, true);
-    const callbackUrl = await flow.approve().catch((error: unknown) => {
+    // Wrapped so a request without a callback (null URL) still counts as approved.
+    const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), (error: unknown) => {
       // Like every wallet password prompt: a cancel, lockout, changed enrollment or stale escrowed
       // password falls back to the focused password field, with biometrics still offered.
       if (biometricMode && isBiometricFallback(error)) {
@@ -206,10 +208,10 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
     session.inFlight = false;
 
-    if (callbackUrl) {
+    if (approved) {
       setPassword('');
       setDone(true);
-      answer(callbackUrl);
+      answer(approved.callbackUrl);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.
@@ -250,11 +252,12 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       callerPackage={request?.callerPackage}
       rows={context
         ? [
-            { label: 'Account', value: context.account.name },
-            { label: 'Address', value: context.address, multiline: true },
             { label: 'Network', value: `${context.network.chainName} ${context.network.networkName}` },
+            { label: 'Wallet', value: context.account.name },
+            { label: 'Address', value: formatAddress(context.address) },
           ]
         : []}
+      permissions={request?.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
       messages={flow.messages}
       memo={request && request.method !== DappMethod.CONNECT ? request.memo : undefined}
       fee={flow.feeLabel}

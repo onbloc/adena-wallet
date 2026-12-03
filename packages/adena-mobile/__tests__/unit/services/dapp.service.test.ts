@@ -21,8 +21,8 @@ const payload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPayloa
   ...overrides,
 });
 
-const readResponse = (callbackUrl: string) =>
-  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
+const readResponse = (callbackUrl: string | null) =>
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
 
 const codeOf = async (run: () => unknown) => {
   const error = await catchError(run);
@@ -96,11 +96,28 @@ describe('DappService', () => {
 
     it('scopes connections to the account that approved them', async () => {
       const { container, service, txRequest } = await setup();
-      const second = await container.accountService.createAccount(container.accountService.getAccounts()[0].keyringId, 'HD_WALLET');
+      const second = await container.accountService.createAccount(container.accountService.getKeyAccounts()[0].keyringId, 'HD_WALLET');
 
       expect(() => service.resolveContext(txRequest())).not.toThrow();
       container.accountService.selectAccount(second.id);
       expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('NOT_CONNECTED');
+    });
+
+    it('asks to switch to a signing account while a view-only wallet is selected', async () => {
+      const { container, service, network, txRequest } = await setup();
+
+      await container.accountService.addWatchAccount('g1manfred47kzduec920z88wfr64ylksmdcedlf5', network, 'moul');
+      const connect = service.parseRequestUrl(buildDappRequestUrl(payload()));
+      const error = await catchError(() => service.resolveContext(connect));
+
+      expect(isAppError(error, 'VIEW_ONLY_ACCOUNT')).toBe(true);
+      expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('VIEW_ONLY_ACCOUNT');
+      // The dApp hears the code without the account name.
+      expect(readResponse(service.fail(connect, error))).toMatchObject({ status: 'failure', error: { code: 'VIEW_ONLY_ACCOUNT' } });
+      expect((error as Error).message).not.toContain('moul');
+
+      container.accountService.selectAccount(container.accountService.getKeyAccounts()[0].id);
+      expect(() => service.resolveContext(txRequest())).not.toThrow();
     });
 
     it('accepts transactions on another network once connected anywhere', async () => {
@@ -234,6 +251,20 @@ describe('DappService', () => {
       expect(response).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '42' } });
       expect(gno.state.broadcasts).toHaveLength(1);
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id)?.lastUsedAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it('answers nobody without a callback and keeps the broadcast for the app', async () => {
+      const { service, txRequest, gno } = await setup();
+      const request = txRequest({ callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+      const context = service.resolveContext(request);
+      const { draft } = await service.prepareTransaction(request, context);
+
+      expect(service.broadcastOf(request)).toBeUndefined();
+      expect(await service.approveTransaction(request, context, draft)).toBeNull();
+      expect(service.broadcastOf(request)).toMatchObject({ hash: 'HASH', height: '42' });
+      expect(service.answerDuplicate(request)).toBeNull();
+      expect(service.reject(request)).toBeNull();
+      expect(gno.state.broadcasts).toHaveLength(1);
     });
 
     it('only signs for sign-transaction requests', async () => {

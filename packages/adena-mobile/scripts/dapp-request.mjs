@@ -18,7 +18,8 @@ import { existsSync, readFileSync } from 'node:fs';
 //
 // Common flags: --chain <chainId> (default gnoland-1), --sign-only (sign-transaction instead of
 // sign-and-broadcast), --callback <url> (default https://example.com/adena-callback), --memo <text>,
-// --expires-in <seconds> (transactions only, default 3600, at most 86400).
+// --expires-in <seconds> (transactions only, default 3600, at most 86400), --no-callback (sign-and-broadcast
+// only: the wallet answers nobody and opens the transaction in the app; dapp.url stands in as the origin).
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -47,7 +48,7 @@ if (command === 'decode') {
 const base = {
   version: 1,
   id: flag('id', `req-${Date.now()}`),
-  callback: flag('callback', 'https://example.com/adena-callback'),
+  ...(has('no-callback') ? {} : { callback: flag('callback', 'https://example.com/adena-callback') }),
   dapp: { name: flag('name', 'Adena Test dApp'), url: 'https://example.com' },
 };
 const chainId = flag('chain', 'gnoland-1');

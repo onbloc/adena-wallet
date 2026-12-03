@@ -6,7 +6,10 @@ import { ConnectedAppsScreen } from '../../../../src/containers/main/connected-a
 import { StorageConnectedAppRepository } from '../../../../src/repositories/connected-app.repository';
 import { ConnectedAppService } from '../../../../src/services/connected-app.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
+import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+
+beforeEach(anchorPopovers);
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ORIGIN = 'https://dapp.example.com';
@@ -38,13 +41,15 @@ describe('ConnectedAppsScreen', () => {
       </SafeAreaProvider>,
     );
 
-    expect(screen.getByText('2 connected apps')).toBeTruthy();
+    expect(screen.getByText('Manage connections')).toBeTruthy();
     expect(screen.getAllByText(ORIGIN)).toHaveLength(1);
     expect(screen.getByText('Testnet · B\nTestnet · A')).toBeTruthy();
 
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Disconnect' })[1]);
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+    await fireEvent.press(screen.getByTestId('connected-apps-edit'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Disconnect Example' }));
 
-    expect(screen.getByText('1 connected app')).toBeTruthy();
+    expect(screen.getByText('Other')).toBeTruthy();
     expect(screen.queryByText(ORIGIN)).toBeNull();
     expect(connectedAppService.getConnectedApps().map(app => app.origin)).toEqual([OTHER]);
   });

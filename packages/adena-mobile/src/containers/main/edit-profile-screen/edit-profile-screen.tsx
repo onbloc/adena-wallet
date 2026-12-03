@@ -19,8 +19,10 @@ export const EditProfileScreen = ({ navigation, route }: NativeStackScreenProps<
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const showToast = useToastStore(state => state.show);
   const account = accounts.find(item => item.id === accountId);
-  const [savedPhoto] = useState(() => accountPhotoService.get(accountId));
+  const [savedPhoto, setSavedPhoto] = useState(() => accountPhotoService.get(accountId));
+  const [savedName, setSavedName] = useState(account?.name ?? '');
   const [name, setName] = useState(account?.name ?? '');
+  const [saved, setSaved] = useState(false);
   const [photo, setPhoto] = useState(savedPhoto);
   const [sheetVisible, setSheetVisible] = useState(false);
   // The picker waits for the sheet's modal to close; iOS cannot present it over a dismissing modal.
@@ -32,7 +34,7 @@ export const EditProfileScreen = ({ navigation, route }: NativeStackScreenProps<
 
   const trimmed = name.trim();
   const nameError = trimmed ? undefined : 'Account name is required';
-  const changed = trimmed !== account.name || photo !== savedPhoto;
+  const changed = trimmed !== savedName || photo !== savedPhoto;
 
   const handleSave = (): void => {
     try {
@@ -48,8 +50,10 @@ export const EditProfileScreen = ({ navigation, route }: NativeStackScreenProps<
       }
 
       bumpRevision();
-      showToast('Profile updated', 'success');
-      navigation.goBack();
+      // The page stays open with an inline confirmation, as in the design.
+      setSavedName(trimmed);
+      setSavedPhoto(photo);
+      setSaved(true);
     }
     catch (error) {
       showToast(toErrorMessage(error), 'error');
@@ -113,6 +117,7 @@ export const EditProfileScreen = ({ navigation, route }: NativeStackScreenProps<
       onChangeName={setName}
       nameError={nameError}
       canSave={changed && !nameError}
+      saved={saved && !changed}
       onSave={handleSave}
       onBack={navigation.goBack}
     />

@@ -1,14 +1,16 @@
-import React, { ReactElement, useRef } from 'react';
-import { TextInputInstance, View } from 'react-native';
+import React, { ReactElement } from 'react';
 
-import { useThemeColors } from '../../../theme';
-import { Button, Icon, Text, TextColor } from '../../atoms';
-import { InlineAlert, PageHeading, Screen, TextField, TopBar } from '../../molecules';
-import { useStyles } from './backup-password.styles';
+import { Button, Text, TextColor } from '../../atoms';
+import { PageHeading, Screen, TextField, TopBar } from '../../molecules';
+import { styles } from './backup-password.styles';
+
+export type BackupPasswordStep = 'create' | 'confirm';
 
 export interface BackupPasswordPageProps {
   // e.g. "iCloud" or "Google Drive".
   providerName: string;
+  // The password is chosen first, then typed again on its own step.
+  step?: BackupPasswordStep;
   password: string;
   confirmPassword: string;
   onChangePassword: (value: string) => void;
@@ -20,8 +22,11 @@ export interface BackupPasswordPageProps {
   onBack: () => void;
 }
 
+const DESCRIPTION = 'You\'ll need to enter this to recover your funds. If you ever forget it, we can\'t retrieve it for you.';
+
 export const BackupPasswordPage = ({
   providerName,
+  step = 'create',
   password,
   confirmPassword,
   onChangePassword,
@@ -32,56 +37,53 @@ export const BackupPasswordPage = ({
   onSubmit,
   onBack,
 }: BackupPasswordPageProps): ReactElement => {
-  const styles = useStyles();
-  const colors = useThemeColors();
-  const confirmRef = useRef<TextInputInstance>(null);
+  const creating = step === 'create';
+  const value = creating ? password : confirmPassword;
 
   return (
     <Screen
       header={<TopBar onBack={onBack} />}
-      footer={<Button label='Continue' disabled={!password || !confirmPassword} onPress={onSubmit} testID='backup-password-submit' />}
+      footer={<Button label='Continue' disabled={!value} onPress={onSubmit} testID='backup-password-submit' />}
     >
       <PageHeading
-        eyebrow={`Backup / ${providerName}`}
-        title={'Create a backup\npassword.'}
-        description={`You will need this password to restore your ${providerName} backup.`}
+        title={creating ? 'Create your recovery password' : 'Confirm your backup password'}
+        icon='cloud'
+        description={DESCRIPTION}
       />
-      <TextField
-        label='Backup password'
-        value={password}
-        onChangeText={onChangePassword}
-        placeholder='Backup password'
-        secure
-        autoFocus
-        returnKeyType='next'
-        submitBehavior='submit'
-        onSubmitEditing={() => confirmRef.current?.focus()}
-        error={passwordError}
-        helper={strength && !passwordError ? strength.label : undefined}
-        testID='backup-password-input'
-      />
-      <TextField
-        ref={confirmRef}
-        label='Confirm backup password'
-        value={confirmPassword}
-        onChangeText={onChangeConfirmPassword}
-        placeholder='Enter the password again'
-        secure
-        returnKeyType='done'
-        onSubmitEditing={() => password && confirmPassword && onSubmit()}
-        error={confirmError}
-        testID='backup-password-confirm'
-      />
-      <InlineAlert tone='warning' title='Keep your password safe' description='Adena cannot recover it for you if you forget it.' />
-      <View style={styles.provider}>
-        <View style={styles.iconBox}>
-          <Icon name='cloud' size={24} color={colors.icon.primary} />
-        </View>
-        <View style={styles.texts}>
-          <Text variant='section'>{providerName}</Text>
-          <Text variant='meta' color='secondary' style={styles.description}>Your recovery phrase is encrypted before backup.</Text>
-        </View>
-      </View>
+      {creating
+        ? (
+            <TextField
+              key='create'
+              label={`${providerName} recovery password`}
+              value={password}
+              onChangeText={onChangePassword}
+              placeholder='At least 12 characters'
+              secure
+              autoFocus
+              returnKeyType='next'
+              onSubmitEditing={() => password && onSubmit()}
+              error={passwordError}
+              testID='backup-password-input'
+            />
+          )
+        : (
+            <TextField
+              key='confirm'
+              label='Confirm recovery password'
+              value={confirmPassword}
+              onChangeText={onChangeConfirmPassword}
+              placeholder='Enter the password again'
+              secure
+              autoFocus
+              returnKeyType='done'
+              onSubmitEditing={() => confirmPassword && onSubmit()}
+              error={confirmError}
+              testID='backup-password-confirm'
+            />
+          )}
+      {creating && strength && !passwordError && (
+        <Text variant='meta' color={strength.color} align='center' style={styles.strength} testID='backup-password-strength'>{strength.label}</Text>
+      )}
     </Screen>
   );
 };

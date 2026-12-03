@@ -19,6 +19,9 @@ export interface CreatePasswordPageProps {
   onChangeConfirmPassword: (value: string) => void;
   passwordError?: string;
   confirmError?: string;
+  // Live rule hints while typing, before any submit.
+  passwordHint?: string;
+  confirmHint?: string;
   submitting: boolean;
   onSubmit: () => void;
   onBack: () => void;
@@ -37,6 +40,8 @@ export const CreatePasswordPage = ({
   onChangeConfirmPassword,
   passwordError,
   confirmError,
+  passwordHint,
+  confirmHint,
   submitting,
   onSubmit,
   onBack,
@@ -86,6 +91,9 @@ export const CreatePasswordPage = ({
           {`Password strength: ${strength.label}`}
         </Text>
       )}
+      {passwordHint && !passwordError && !strength && (
+        <Text variant='meta' color='error' style={styles.strength} testID='password-hint'>{passwordHint}</Text>
+      )}
       <TextField
         ref={confirmRef}
         label='Confirm password'
@@ -99,6 +107,9 @@ export const CreatePasswordPage = ({
         error={confirmError}
         testID='password-confirm'
       />
+      {confirmHint && !confirmError && (
+        <Text variant='meta' color='error' style={styles.strength} testID='password-confirm-hint'>{confirmHint}</Text>
+      )}
     </Screen>
   );
 };

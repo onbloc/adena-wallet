@@ -14,32 +14,41 @@ export interface ActivityRowProps {
   failed: boolean;
   extraInfo?: string;
   icon: IconName;
+  // Subtitle that already carries the amount (e.g. "1.5 GNOT to g1…"); the trailing amount is then dropped.
+  summary?: string;
+  // Trailing time, e.g. "5m" or "Jul 16".
+  timeLabel?: string;
   onPress?: () => void;
 }
 
 const AMOUNT_COLOR: Record<ActivityRowProps['tone'], TextColor> = { positive: 'success', default: 'primary', muted: 'disabled' };
 
 // Status is a word, an icon and a color: failed rows carry all three.
-export const ActivityRow = ({ title, description, amountLabel, tone, failed, extraInfo, icon, onPress }: ActivityRowProps): ReactElement => {
+export const ActivityRow = ({ title, description, amountLabel, tone, failed, extraInfo, icon, summary, timeLabel, onPress }: ActivityRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, { backgroundColor: pressed ? colors.background.pressed : colors.background.subtle }];
+  const subtitle = summary ?? description;
+  const trailingAmount = summary ? undefined : amountLabel;
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, pressed && styles.pressed];
 
   return (
     <Pressable
       accessibilityRole='button'
-      accessibilityLabel={[title, description, amountLabel, failed ? 'Failed' : undefined].filter(Boolean).join(', ')}
+      accessibilityLabel={[title, subtitle, trailingAmount, timeLabel, failed ? 'Failed' : undefined].filter(Boolean).join(', ')}
       onPress={onPress}
       style={stylePressable}
     >
-      <View style={styles.icon}>
-        <Icon name={failed ? 'error' : icon} size={20} color={failed ? colors.status.error : colors.icon.primary} />
-      </View>
+      <Icon name={failed ? 'error' : icon} size={20} color={failed ? colors.status.error : colors.icon.primary} />
       <View style={styles.texts}>
         <Text variant='row' numberOfLines={1}>{extraInfo ? `${title} ${extraInfo}` : title}</Text>
-        <Text variant='meta' color={failed ? 'error' : 'secondary'} numberOfLines={1}>{failed ? 'Failed' : description}</Text>
+        <Text variant='meta' color={failed ? 'error' : 'secondary'} tabular numberOfLines={1}>{failed ? 'Failed' : subtitle}</Text>
       </View>
-      {amountLabel && <Text variant='row' tabular color={AMOUNT_COLOR[tone]} numberOfLines={1} style={styles.amount}>{amountLabel}</Text>}
+      {(trailingAmount || timeLabel) && (
+        <View style={styles.trailing}>
+          {trailingAmount && <Text variant='row' tabular color={AMOUNT_COLOR[tone]} numberOfLines={1}>{trailingAmount}</Text>}
+          {timeLabel && <Text variant='meta' color='secondary' tabular numberOfLines={1}>{timeLabel}</Text>}
+        </View>
+      )}
     </Pressable>
   );
 };

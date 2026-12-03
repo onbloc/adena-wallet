@@ -7,17 +7,18 @@ import { Button, Skeleton, Spinner, Text, TextColor } from '../../atoms';
 import {
   ActivityList,
   ActivityListProps,
-  Card,
   EmptyState,
   KeyValueRow,
   ListRow,
+  PopoverMenu,
+  PopoverMenuItem,
   PriceChart,
   RangeSelector,
   SectionLabel,
   TokenImage,
   TopBar,
 } from '../../molecules';
-import { AssetItemView } from '../../view-models';
+import { AssetItemView, Trend } from '../../view-models';
 import { useStyles } from './token-details.styles';
 
 export interface TokenMarketView {
@@ -55,6 +56,9 @@ export interface TokenDetailsPageProps<R extends string> {
   // Offered for registry tokens the wallet does not list yet.
   onAdd?: () => void;
   adding?: boolean;
+  // "…" menu: Hide token while listed, Unhide token once hidden; omitted for tokens that cannot be hidden.
+  hidden?: boolean;
+  onToggleHidden?: () => void;
   onOpenLink: (url: string) => void;
   onBack: () => void;
 }
@@ -62,10 +66,9 @@ export interface TokenDetailsPageProps<R extends string> {
 const ABOUT_PREVIEW_LINES = 3;
 const PRICE_LINE_HEIGHT = 44;
 const CHANGE_LINE_HEIGHT = 18;
-const IDENTITY_ICON_SIZE = 42;
+const IDENTITY_ICON_SIZE = 32;
 
-// Layout follows the "Token details" design: price, chart, ranges, About, Stats, Links, then balance and activity.
-// Buy becomes the primary footer action when the token can be bought.
+// Name, price, balance, change, chart and ranges, About, then Stats, Links and activity.
 export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<R>): ReactElement => {
   const refreshColors = useRefreshControlColors();
   const styles = useStyles();
@@ -73,46 +76,55 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
   const { asset, market } = props;
 
   const handlePressablePress = (): void => setAboutExpanded(value => !value);
+  const menuItems: PopoverMenuItem[] = [
+    ...(props.onSend ? [{ key: 'send', label: 'Send', icon: 'send' as const, onPress: props.onSend, testID: 'token-menu-send' }] : []),
+    ...(props.onToggleHidden
+      ? [props.hidden
+          ? { key: 'unhide', label: 'Unhide token', icon: 'eye' as const, onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
+          : { key: 'hide', label: 'Hide token', icon: 'eyeOff' as const, destructive: true, onPress: props.onToggleHidden, testID: 'token-menu-hide' }]
+      : []),
+  ];
 
   return (
     <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
-      <TopBar title='Token details' onBack={props.onBack} />
+      <TopBar onBack={props.onBack} trailing={menuItems.length > 0 && <PopoverMenu items={menuItems} testID='token-menu' />} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps='handled' refreshControl={<RefreshControl {...refreshColors} refreshing={props.refreshing} onRefresh={props.onRefresh} />}>
-        <View style={styles.identity}>
-          <TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} size={IDENTITY_ICON_SIZE} />
-          <View style={styles.names}>
-            <Text variant='section' numberOfLines={1}>{asset.name}</Text>
-            <Text variant='body' color='secondary' numberOfLines={1}>{asset.symbol}</Text>
+        <View style={[styles.head, market.updating && styles.dimmed]} accessibilityState={{ busy: market.loading || market.updating }}>
+          <View style={styles.identity}>
+            <TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} size={IDENTITY_ICON_SIZE} />
+            <Text variant='title' numberOfLines={1} accessibilityRole='header' style={styles.name}>{asset.name}</Text>
           </View>
+          {market.loading
+            ? <Skeleton width={180} height={PRICE_LINE_HEIGHT} />
+            : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{market.priceLabel ?? '–'}</Text>}
         </View>
 
-        <View style={[styles.price, market.updating && styles.dimmed]} accessibilityState={{ busy: market.loading || market.updating }}>
+        <View style={styles.balance}>
+          <View style={styles.balanceTexts}>
+            <Text variant='row'>Your balance</Text>
+            <Text variant='meta' color='secondary' tabular numberOfLines={1}>{asset.quantity ?? '–'}</Text>
+          </View>
+          {props.balanceValueLabel && <Text variant='meta' color='secondary' tabular>{props.balanceValueLabel}</Text>}
+        </View>
+
+        <View style={[styles.change, market.updating && styles.dimmed]}>
           {market.loading
-            ? (
-                <>
-                  <Skeleton width={180} height={PRICE_LINE_HEIGHT} />
-                  <Skeleton width={140} height={CHANGE_LINE_HEIGHT} />
-                </>
-              )
-            : (
-                <>
-                  <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{market.priceLabel ?? '–'}</Text>
-                  {market.changeLabel && <Text variant='meta' color={market.changeColor} tabular>{market.changeLabel}</Text>}
-                </>
-              )}
+            ? <Skeleton width={140} height={CHANGE_LINE_HEIGHT} />
+            : market.changeLabel && <Text variant='meta' color={market.changeColor} tabular>{market.changeLabel}</Text>}
         </View>
         <PriceChart
           values={market.chart}
           loading={market.loading}
           updating={market.updating}
           emptyLabel={market.emptyLabel}
+          trend={market.changeColor === 'success' ? Trend.POSITIVE : market.changeColor === 'error' ? Trend.NEGATIVE : Trend.NEUTRAL}
           accessibilityLabel={`${asset.symbol} price chart`}
         />
-        <RangeSelector options={props.ranges} selected={props.range} onSelect={props.onRangeChange} />
+        <RangeSelector variant='text' options={props.ranges} selected={props.range} onSelect={props.onRangeChange} />
 
         {props.about && (
           <View style={styles.section}>
-            <Text variant='section'>{`About ${asset.name}`}</Text>
+            <Text variant='meta' color='secondary'>{`About ${asset.name}`}</Text>
             <Text variant='body' numberOfLines={aboutExpanded ? undefined : ABOUT_PREVIEW_LINES}>{props.about}</Text>
             <Pressable accessibilityRole='button' onPress={handlePressablePress} style={styles.readMore}>
               <Text variant='button'>{aboutExpanded ? 'Show less' : 'Read more'}</Text>
@@ -142,11 +154,6 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
           </View>
         )}
 
-        <Card title='Your balance'>
-          <KeyValueRow label={asset.symbol} value={asset.quantity ?? '–'} emphasis />
-          {props.balanceValueLabel && <KeyValueRow label='Value' value={props.balanceValueLabel} />}
-        </Card>
-
         <View style={styles.section}>
           <SectionLabel label='Activity' />
           <ActivityList {...props.activity} />
@@ -154,8 +161,8 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
       </ScrollView>
       {(props.onSend || props.onReceive || props.onBuy || props.onAdd) && (
         <View style={styles.footer}>
-          {props.onSend && <Button label='Send' tone='secondary' style={styles.action} onPress={props.onSend} />}
-          {props.onReceive && <Button label='Receive' tone={props.onBuy ? 'secondary' : 'primary'} style={styles.action} onPress={props.onReceive} />}
+          {props.onSend && <Button label='Send' style={styles.action} onPress={props.onSend} testID='token-send' />}
+          {props.onReceive && <Button label='Receive' style={styles.action} onPress={props.onReceive} testID='token-receive' />}
           {props.onBuy && <Button label='Buy' style={styles.action} onPress={props.onBuy} testID='token-buy' />}
           {props.onAdd && (
             <Button label='Add to wallet' loading={props.adding} loadingLabel='Adding…' style={styles.action} onPress={props.onAdd} testID='token-add' />

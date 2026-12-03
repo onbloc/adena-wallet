@@ -50,6 +50,10 @@ export const BackupPassword: Story = {
   },
 };
 
+export const ConfirmDelete: Story = {
+  args: { state: { kind: 'backedUp', backedUpAt: '2026-11-24 09:05', outdated: false, items: ['Recovery phrase'] }, deleteDialogVisible: true },
+};
+
 export const GoogleDriveSignedOut: Story = {
   args: { providerName: 'Google Drive', state: { kind: 'error', title: 'Not signed in to Google Drive', description: 'Allow Adena to use Google Drive to continue.' } },
 };

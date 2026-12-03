@@ -22,10 +22,11 @@ describe('BackupPhrasePage', () => {
 
     await renderPage(<BackupPhrasePage {...page} />);
 
-    expect(screen.getByText('24 words.\nOne wallet.')).toBeTruthy();
+    expect(screen.getByText('Write down your recovery phrase')).toBeTruthy();
+    expect(screen.getByText('You\'ll need to enter all 24 of these secret words to recover your wallet.')).toBeTruthy();
     expect(screen.getByText('word1')).toBeTruthy();
     expect(screen.getByText('word24')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Show phrase' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
@@ -49,7 +50,16 @@ describe('BackupPhrasePage', () => {
 
     expect(screen.queryByText('word1')).toBeNull();
     expect(screen.getByTestId('backup-phrase-masked')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Show phrase' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     expect(onReveal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+  });
+
+  it('offers Copy once the words are shown', async () => {
+    const onCopy = jest.fn();
+
+    await renderPage(<BackupPhrasePage {...props({ onCopy })} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy' }));
+    expect(onCopy).toHaveBeenCalledTimes(1);
   });
 });

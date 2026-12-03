@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { PriceChart } from '../../../../src/components/molecules';
+import { Trend } from '../../../../src/components/view-models';
+import { lightColors } from '../../../../src/theme';
 
 jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
@@ -24,10 +26,19 @@ describe('PriceChart', () => {
     expect(screen.queryByLabelText('Loading')).toBeNull();
   });
 
-  it('draws three grid lines', async () => {
-    await render(<PriceChart values={[1, 2]} accessibilityLabel='grid' />);
-    await fireEvent(screen.getByLabelText('grid'), 'layout', layout(100));
-    expect(screen.getAllByTestId('line')).toHaveLength(3);
+  it('draws no grid lines and colors the line and dot by trend', async () => {
+    const { rerender } = await render(<PriceChart values={[1, 2]} trend={Trend.POSITIVE} accessibilityLabel='trend' />);
+
+    await fireEvent(screen.getByLabelText('trend'), 'layout', layout(100));
+    expect(screen.queryAllByTestId('line')).toHaveLength(0);
+    expect(screen.getByTestId('path').props.stroke).toBe(lightColors.status.success);
+    expect(screen.getByTestId('circle').props.fill).toBe(lightColors.status.success);
+
+    await rerender(<PriceChart values={[2, 1]} trend={Trend.NEGATIVE} accessibilityLabel='trend' />);
+    expect(screen.getByTestId('path').props.stroke).toBe(lightColors.status.error);
+
+    await rerender(<PriceChart values={[1, 1]} accessibilityLabel='trend' />);
+    expect(screen.getByTestId('path').props.stroke).toBe(lightColors.chart.line);
   });
 
   it('draws only after layout and ends with a dot on the latest value', async () => {

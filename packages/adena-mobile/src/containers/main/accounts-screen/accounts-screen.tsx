@@ -1,59 +1,41 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement, useRef, useState } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import React, { ReactElement } from 'react';
 
-import { AccountsPage } from '../../../components/pages';
-import { toErrorMessage } from '../../../core/error-message';
-import { KeyringType } from '../../../crypto/keyring';
+import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
+import { AccountListItem, AccountsPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
-import { SecretImportMode } from '../../../domain/account';
+import { Account, isWatchAccount, TokenBalance } from '../../../domain/account';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { toAvatarColor } from '../../../presenters/account.presenter';
+import { queryKeys } from '../../../queries/query-keys';
 import { useSessionStore } from '../../../stores/session.store';
-import { useToastStore } from '../../../stores/toast.store';
+import { formatTokenAmount } from '../../../utils/amount';
 
-const SOURCE_LABEL = { HD_WALLET: 'Recovery phrase', PRIVATE_KEY: 'Imported key' } as const;
-
+// "Switch wallet" sheet over Home.
 export const AccountsScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Accounts'>): ReactElement => {
-  const { accountService, accountPhotoService } = useContainer();
+  const { accountService, accountPhotoService, balanceService } = useContainer();
   const { accounts, account: current, network } = useWalletSnapshot();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
-  const showToast = useToastStore(state => state.show);
-  const [adding, setAdding] = useState(false);
-  // State updates land after the next render, so a quick second tap would add a second account.
-  const addingRef = useRef(false);
+  const others = accounts.filter(item => item.id !== current?.id);
+  const balances = useQueries({
+    queries: others.map(item => ({
+      queryKey: queryKeys.nativeBalance(network.id, item.id),
+      queryFn: (): Promise<TokenBalance> => balanceService.getNativeBalance(item, network),
+      staleTime: 30_000,
+    })),
+  });
 
-  // New accounts derive from the keyring of the selected HD account (or the first HD keyring).
-  const addAccount = async (): Promise<void> => {
-    const source = current?.keyringType === KeyringType.HD_WALLET ? current : accounts.find(item => item.keyringType === KeyringType.HD_WALLET);
-
-    if (!source) {
-      navigation.navigate('ImportAccount', { mode: SecretImportMode.MNEMONIC });
-      return;
-    }
-
-    if (addingRef.current) {
-      return;
-    }
-
-    addingRef.current = true;
-    setAdding(true);
-
-    try {
-      const created = await accountService.createAccount(source.keyringId, KeyringType.HD_WALLET);
-
-      accountService.selectAccount(created.id);
-      bumpRevision();
-      showToast(`${created.name} added`, 'success');
-    }
-    catch (error) {
-      showToast(toErrorMessage(error), 'error');
-    }
-    finally {
-      addingRef.current = false;
-      setAdding(false);
-    }
-  };
+  const toItem = (item: Account, balance?: string): AccountListItem => ({
+    id: item.id,
+    name: item.name,
+    address: accountService.getAddress(item, network),
+    viewOnly: isWatchAccount(item),
+    balance,
+    avatarColor: toAvatarColor(item),
+    avatarPhoto: accountPhotoService.get(item.id),
+  });
 
   const handleSelect = (accountId: string): void => {
     accountService.selectAccount(accountId);
@@ -61,30 +43,28 @@ export const AccountsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
     navigation.goBack();
   };
 
-  const handleOpenAccountSettings = (accountId: string): void => navigation.navigate('AccountSettings', { accountId });
+  // The sheet is replaced rather than stacked under the next one.
+  const handleAddWallet = (): void => navigation.replace('AddWallet');
 
-  const handleImportMnemonic = (): void => navigation.navigate('ImportAccount', { mode: SecretImportMode.MNEMONIC });
+  const handleOpenWalletSettings = (): void => {
+    if (current) {
+      navigation.replace('AccountSettings', { accountId: current.id });
+    }
+  };
 
-  const handleImportPrivateKey = (): void => navigation.navigate('ImportAccount', { mode: SecretImportMode.PRIVATE_KEY });
-
-  return (
+  const page = (
     <AccountsPage
-      accounts={accounts.map(item => ({
-        id: item.id,
-        name: item.name,
-        address: accountService.getAddress(item, network),
-        sourceLabel: SOURCE_LABEL[item.keyringType],
-        selected: item.id === current?.id,
-        avatarColor: toAvatarColor(item),
-        avatarPhoto: accountPhotoService.get(item.id),
-      }))}
-      adding={adding}
+      current={current ? toItem(current) : null}
+      accounts={others.map((item, index) => {
+        const balance = balances[index]?.data;
+
+        return toItem(item, balance ? `${formatTokenAmount(balance.amount, balance.decimals, 4)} ${balance.symbol}` : undefined);
+      })}
       onSelect={handleSelect}
-      onOpenAccountSettings={handleOpenAccountSettings}
-      onAddAccount={addAccount}
-      onImportMnemonic={handleImportMnemonic}
-      onImportPrivateKey={handleImportPrivateKey}
-      onBack={navigation.goBack}
+      onAddWallet={handleAddWallet}
+      onOpenWalletSettings={handleOpenWalletSettings}
     />
   );
+
+  return JS_SHEET ? <SheetPresentation dismissible onDismiss={navigation.goBack}>{page}</SheetPresentation> : page;
 };

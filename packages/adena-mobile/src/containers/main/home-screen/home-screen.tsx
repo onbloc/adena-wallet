@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
-import { FEATURES } from '../../../config/features';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePreference } from '../../../hooks/use-preference';
@@ -13,10 +13,12 @@ import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainTabScreenProps } from '../../../navigation/screen-props';
 import { toAvatarColor } from '../../../presenters/account.presenter';
-import { filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
+import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
+import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
+import { compareAmount } from '../../../utils/amount';
 import { formatUSD, formatUSDChange } from '../../../utils/price';
 
 const MAX_PLACEHOLDER_ROWS = 6;
@@ -32,7 +34,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const reminderKeyringId = backupReminder.getKeyringId();
   // A keyring removed since then no longer needs the reminder.
-  const reminderActive = reminderKeyringId !== null && accountService.getAccounts().some(item => item.keyringId === reminderKeyringId);
+  const reminderActive = reminderKeyringId !== null && accountService.getKeyAccounts().some(item => item.keyringId === reminderKeyringId);
   // A cloud upload still pending at onboarding clears the reminder once the provider confirms it.
   const cloudStatus = useQuery({
     queryKey: ['backup-reminder', 'cloud-status', reminderKeyringId],
@@ -58,11 +60,20 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   };
   const copy = useCopyToClipboard();
   const [tab, setTab] = useState<HomeTab>('tokens');
+  // Tokens switched off in Manage tokens; balances load only while the section is open.
+  const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
+  const [hiddenExpanded, setHiddenExpanded] = useState(false);
+  const hiddenBalances = useTokenBalancesQuery(account, network, hiddenExpanded ? hiddenTokens : []);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const pull = usePullToRefresh(() => {
     setImageRetryKey(key => key + 1);
-    return Promise.all([wallet.refetch(), collectionsQuery.refetch(), refetchUnresolvedNftUris(queryClient, network.id)]);
+    return Promise.all([
+      wallet.refetch(),
+      collectionsQuery.refetch(),
+      refetchUnresolvedNftUris(queryClient, network.id),
+      ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
+    ]);
   });
 
   const thumbnails = useNftImages(network, (collections.data ?? []).map(collection => ({
@@ -83,6 +94,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const changeAmount = portfolio && portfolio.change24h !== null
     ? portfolio.usd - portfolio.usd / (1 + portfolio.change24h / 100)
     : null;
+
+  // Settled with every visible balance known and zero.
+  const emptyWallet = wallet.status === 'ready' && !wallet.error
+    && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
 
   const ownedTotal = (collections.data ?? []).reduce((sum, collection) => sum + collection.ownedCount, 0);
   const collectionCount = collections.data?.length ?? 0;
@@ -118,7 +133,16 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleManageNfts = (): void => navigation.navigate('ManageNfts');
 
-  const handleBuy = (): void => navigation.navigate('BuyCrypto');
+  const handleToggleHidden = (): void => setHiddenExpanded(value => !value);
+
+  const handleHideCollection = (collectionId: string): void => {
+    const collection = collections.data?.find(item => item.id === collectionId);
+
+    if (account && collection) {
+      nftService.setHidden(account, network, collection.packagePath, true);
+      bumpRevision();
+    }
+  };
 
   const handleSend = (): void => navigation.navigate('SendRecipient');
 
@@ -139,13 +163,18 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       headline={portfolio ? formatUSD(portfolio.usd) : native?.quantityLabel}
       headlineCaption={portfolio && changeAmount !== null && portfolio.change24h !== null
         ? `${formatUSDChange(changeAmount)} (${portfolio.change24h >= 0 ? '+' : ''}${portfolio.change24h.toFixed(2)}%) today`
-        : undefined}
+        : portfolio?.usd === 0 ? '0.00%' : undefined}
       headlineCaptionColor={changeAmount === null ? 'secondary' : changeAmount >= 0 ? 'success' : 'error'}
       headlineLoading={headlineLoading}
       error={wallet.error ? toErrorMessage(wallet.error) : undefined}
       assetsLoading={assetsLoading}
       assetPlaceholderCount={Math.min(wallet.tokens.length, MAX_PLACEHOLDER_ROWS)}
       assets={listedAssets.map(toAssetItem)}
+      hiddenCount={hiddenTokens.length}
+      hiddenAssets={buildAssetViews(hiddenTokens, hiddenBalances.data, undefined, hiddenBalances.isPending || hiddenBalances.isPlaceholderData).map(toAssetItem)}
+      hiddenExpanded={hiddenExpanded}
+      onToggleHidden={handleToggleHidden}
+      emptyGuide={emptyWallet}
       collections={(collections.data ?? []).map(collection => ({
         key: collection.id,
         title: collection.name,
@@ -171,10 +200,11 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onOpenCollection={handleOpenCollection}
       onManageTokens={handleManageTokens}
       onManageNfts={(collectionsQuery.data?.length ?? 0) > 0 ? handleManageNfts : undefined}
-      onBuy={FEATURES.buy ? handleBuy : undefined}
+      onHideCollection={handleHideCollection}
       onSend={handleSend}
       onReceive={handleReceive}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}
+      viewOnly={isWatchAccount(account)}
     />
   );
 };

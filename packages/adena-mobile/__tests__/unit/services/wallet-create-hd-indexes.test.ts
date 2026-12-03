@@ -5,7 +5,7 @@ describe('WalletService.createWallet with picked HD indexes', () => {
   it('adds an account at each index, named by index, and selects the first', async () => {
     const { container } = createTestContainer();
     const first = await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 4, 9] });
-    const accounts = container.accountService.getAccounts();
+    const accounts = container.accountService.getKeyAccounts();
 
     expect(first).toMatchObject({ hdIndex: 0, name: 'Account 1' });
     expect(accounts.map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [4, 'Account 5'], [9, 'Account 10']]);
@@ -49,22 +49,22 @@ describe('WalletService.createWallet with picked HD indexes', () => {
 
     await expect(container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 4] })).rejects.toThrow('locked meanwhile');
     expect(await container.walletService.getStatus()).toBe('empty');
-    expect(container.accountService.getAccounts()).toEqual([]);
+    expect(container.accountService.getKeyAccounts()).toEqual([]);
   });
 
   it('rebuilds the picked indexes from the vault when the account list is lost', async () => {
     const { container } = createTestContainer();
 
     await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [2, 7] });
-    const before = container.accountService.getAccounts().map(account => [account.hdIndex, account.publicKey]);
+    const before = container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.publicKey]);
 
     // e.g. an iOS reinstall: general storage is gone, the Keychain vault survives.
     container.walletService.lock();
     container.accountService.clear();
     await container.walletService.unlock(TEST_PASSWORD);
 
-    expect(container.accountService.getAccounts().map(account => [account.hdIndex, account.publicKey])).toEqual(before);
-    expect(container.accountService.getAccounts().map(account => account.name)).toEqual(['Account 3', 'Account 8']);
+    expect(container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.publicKey])).toEqual(before);
+    expect(container.accountService.getKeyAccounts().map(account => account.name)).toEqual(['Account 3', 'Account 8']);
   });
 
   it('keeps the rebuild retryable when it is interrupted', async () => {
@@ -80,11 +80,11 @@ describe('WalletService.createWallet with picked HD indexes', () => {
     const derive = jest.spyOn(session, 'withKeyPair').mockImplementationOnce(real).mockRejectedValueOnce(new Error('interrupted'));
 
     await expect(container.walletService.unlock(TEST_PASSWORD)).rejects.toThrow('interrupted');
-    expect(container.accountService.getAccounts()).toEqual([]);
+    expect(container.accountService.getKeyAccounts()).toEqual([]);
 
     derive.mockRestore();
     await container.walletService.unlock(TEST_PASSWORD);
-    expect(container.accountService.getAccounts().map(account => account.hdIndex)).toEqual([2, 7]);
+    expect(container.accountService.getKeyAccounts().map(account => account.hdIndex)).toEqual([2, 7]);
   });
 
   it('records the backup reminder before the vault is saved, so a restart right after cannot lose it', async () => {

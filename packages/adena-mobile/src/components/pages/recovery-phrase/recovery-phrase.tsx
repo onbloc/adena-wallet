@@ -1,9 +1,10 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
-import { Button, Text } from '../../atoms';
-import { InlineAlert, MnemonicGrid, PasswordSheet, PasswordSheetProps, Screen, TopBar } from '../../molecules';
-import { styles } from './recovery-phrase.styles';
+import { Button } from '../../atoms';
+import { MnemonicGrid, PageHeading, PasswordSheet, PasswordSheetProps, Screen, TopBar } from '../../molecules';
+import { PhraseTip } from '../backup-phrase';
+import { useStyles } from './recovery-phrase.styles';
 
 export interface RecoveryPhrasePageProps {
   words?: string[];
@@ -17,30 +18,32 @@ export interface RecoveryPhrasePageProps {
 // Placeholder cells while hidden; the real word count is only known after the password check.
 const MASKED_WORDS = Array.from({ length: 12 }, () => '');
 
-export const RecoveryPhrasePage = (props: RecoveryPhrasePageProps): ReactElement => (
-  <Screen header={<TopBar title='Recovery phrase' onBack={props.onBack} />}>
-    <InlineAlert tone='warning' title='Keep this private' description='Anyone with your recovery phrase can access your wallet.' />
-    <View style={styles.phraseHeader}>
-      <Text variant='section' style={styles.phraseTitle}>{props.words ? `${props.words.length}-word phrase` : 'Hidden phrase'}</Text>
-      <Button
-        label='Copy'
-        tone='secondary'
-        size='compact'
-        leadingIcon='copy'
-        fullWidth={false}
-        disabled={!props.words}
-        onPress={props.onCopy}
+export const RecoveryPhrasePage = (props: RecoveryPhrasePageProps): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <Screen header={<TopBar onBack={props.onBack} />}>
+      <PageHeading
+        title='Write down your recovery phrase'
+        icon='copy'
+        description={props.words
+          ? `You'll need to enter all ${props.words.length} of these secret words to recover your wallet.`
+          : 'You\'ll need to enter all of these secret words to recover your wallet. Anyone with them can access your wallet.'}
       />
-    </View>
-    {props.words ? <MnemonicGrid words={props.words} /> : <MnemonicGrid words={MASKED_WORDS} masked />}
-    <Text variant='body' color='secondary'>Write down the words in order and store them offline in a safe place.</Text>
-    {!props.words && <Button label='Show recovery phrase' onPress={props.onOpenPasswordSheet} />}
-    <PasswordSheet
-      {...props.passwordSheet}
-      visible={props.passwordSheet.visible && !props.words}
-      title='Show recovery phrase'
-      description='Enter your password to show the recovery phrase.'
-      confirmLabel='Reveal phrase'
-    />
-  </Screen>
-);
+      <View style={styles.card}>
+        <MnemonicGrid words={props.words ?? MASKED_WORDS} masked={!props.words} variant='plain' />
+        {props.words
+          ? <Button label='Copy' tone='secondary' onPress={props.onCopy} style={styles.cardButton} testID='recovery-phrase-copy' />
+          : <Button label='Reveal' tone='secondary' onPress={props.onOpenPasswordSheet} style={styles.cardButton} testID='recovery-phrase-reveal' />}
+      </View>
+      <PhraseTip />
+      <PasswordSheet
+        {...props.passwordSheet}
+        visible={props.passwordSheet.visible && !props.words}
+        title='Show recovery phrase'
+        description='Enter your password to show the recovery phrase.'
+        confirmLabel='Reveal phrase'
+      />
+    </Screen>
+  );
+};

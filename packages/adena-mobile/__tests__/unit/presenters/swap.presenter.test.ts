@@ -38,11 +38,11 @@ describe('swapActionState', () => {
     expect(label({ quoteStatus: SwapQuoteStatus.LOADING })).toBe('Fetching quote…');
     expect(label({ quoteStatus: SwapQuoteStatus.NO_ROUTE })).toBe('Insufficient liquidity');
     expect(label({ quoteStatus: SwapQuoteStatus.ERROR })).toBe('Retry quote');
-    expect(label({})).toBe('Review swap');
+    expect(label({})).toBe('Review');
   });
 
   it('only enables review and retry', () => {
-    expect(swapActionState(ready)).toEqual({ label: 'Review swap', action: SwapAction.REVIEW, disabled: false, loading: false });
+    expect(swapActionState(ready)).toEqual({ label: 'Review', action: SwapAction.REVIEW, disabled: false, loading: false });
     expect(swapActionState({ ...ready, preparing: true }).loading).toBe(true);
     expect(swapActionState({ ...ready, quoteStatus: SwapQuoteStatus.ERROR })).toMatchObject({ action: SwapAction.RETRY, disabled: false });
     expect(swapActionState({ ...ready, quoteStatus: SwapQuoteStatus.LOADING })).toMatchObject({ disabled: true, loading: true });

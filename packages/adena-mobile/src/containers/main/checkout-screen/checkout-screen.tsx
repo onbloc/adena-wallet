@@ -7,7 +7,6 @@ import { useContainer } from '../../../di/container-provider';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useToastStore } from '../../../stores/toast.store';
-import { formatUSD } from '../../../utils/price';
 
 export const CheckoutScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Checkout'>): ReactElement => {
   const { tokenId, amount } = route.params;
@@ -30,7 +29,6 @@ export const CheckoutScreen = ({ navigation, route }: NativeStackScreenProps<Mai
 
   return (
     <CheckoutPage
-      amountLabel={formatUSD(Number(amount))}
       tokenName={token?.name ?? token?.symbol ?? tokenId}
       providers={providers.map(provider => ({ id: provider.id, name: provider.name, paymentMethods: provider.paymentMethods.join(' · ') }))}
       onSelectProvider={handleSelectProvider}

@@ -73,8 +73,8 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
     return {
       ...base,
       type: ActivityType.TRANSFER,
-      typeName: received ? 'Receive' : 'Send',
-      title: received ? 'Receive' : 'Send',
+      typeName: received ? 'Received' : 'Sent',
+      title: received ? 'Received' : 'Sent',
       direction: received ? ActivityDirection.IN : ActivityDirection.OUT,
       amount: toAmount(received ? item.amountIn : item.amountOut, 'ugnot'),
     };

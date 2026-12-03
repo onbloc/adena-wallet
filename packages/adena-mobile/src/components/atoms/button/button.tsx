@@ -9,7 +9,7 @@ import { Spinner } from '../spinner';
 import { Text } from '../text';
 import { styles } from './button.styles';
 
-export type ButtonTone = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'destructiveOutline' | 'destructiveText';
+export type ButtonTone = 'primary' | 'secondary' | 'tertiary' | 'destructive' | 'destructiveOutline' | 'destructiveText' | 'destructiveSecondary' | 'destructiveTint';
 export type ButtonSize = 'default' | 'compact';
 
 export interface ButtonProps {
@@ -25,7 +25,7 @@ export interface ButtonProps {
   fullWidth?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
-  // Light tap on press; on by default for the primary and destructive (key) actions.
+  // Light tap on press; on by default for primary and every destructive tone (the key actions).
   haptic?: boolean;
 }
 
@@ -36,6 +36,10 @@ const tones = (colors: ThemeColors): Record<ButtonTone, { background: string; pr
   destructive: { background: colors.status.error, pressed: colors.status.error, text: colors.text.inverse },
   destructiveOutline: { background: 'transparent', pressed: colors.background.pressed, text: colors.status.error },
   destructiveText: { background: 'transparent', pressed: colors.background.pressed, text: colors.status.error },
+  // Filled neutral pill with a red label, e.g. "Delete backup".
+  destructiveSecondary: { background: colors.action.secondary, pressed: colors.action.secondaryPressed, text: colors.status.error },
+  // Red-tinted pill with a red label, e.g. "Remove account".
+  destructiveTint: { background: colors.status.errorSubtle, pressed: colors.status.errorSubtlePressed, text: colors.status.error },
 });
 
 export const Button = ({
@@ -51,7 +55,7 @@ export const Button = ({
   fullWidth = true,
   style,
   testID,
-  haptic = tone === 'primary' || tone === 'destructive',
+  haptic = tone === 'primary' || tone.startsWith('destructive'),
 }: ButtonProps): ReactElement => {
   const colors = useThemeColors();
   const palette = tones(colors)[tone];

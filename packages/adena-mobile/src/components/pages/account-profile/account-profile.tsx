@@ -49,7 +49,8 @@ export interface AccountProfilePageProps {
   onOpenExplorer: () => void;
   onCopyAddress: () => void;
   onShare: () => void;
-  onSend: () => void;
+  // Hidden without it, e.g. while a view-only wallet is selected.
+  onSend?: () => void;
   onOpenToken: (tokenId: string) => void;
   onOpenCollection: (collectionId: string) => void;
   onBack: () => void;
@@ -163,7 +164,7 @@ export const AccountProfilePage = (props: AccountProfilePageProps): ReactElement
           address={props.address}
           avatarName={AVATAR_LABEL}
           avatarLabel={AVATAR_LABEL}
-          action={<ProfileActionButton label='Send' icon='send' onPress={props.onSend} testID='profile-send' />}
+          action={props.onSend && <ProfileActionButton label='Send' icon='send' onPress={props.onSend} testID='profile-send' />}
           onCopyAddress={props.onCopyAddress}
           onBack={props.onBack}
           onOpenMenu={props.onOpenMenu}

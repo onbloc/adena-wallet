@@ -7,6 +7,8 @@ import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera
 import { QrScannerPage, QrScannerStatus } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { HapticKind } from '../../../domain/haptics';
+import { useHaptics } from '../../../hooks/use-haptics';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { scanQrFromPhotos } from '../../../infrastructure/media/qr-image-scanner';
 import { MainStackParamList } from '../../../navigation/types';
@@ -19,6 +21,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   const { chainRegistry } = useContainer();
   const { network } = useWalletSnapshot();
   const showToast = useToastStore(state => state.show);
+  const playHaptic = useHaptics();
   const permission = useCameraPermission();
   const device = useCameraDevice('back');
   const focused = useIsFocused();
@@ -74,6 +77,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
     doneRef.current = true;
     setDone(true);
+    playHaptic(HapticKind.SUCCESS);
 
     if (result.ignoredParams) {
       showToast('Only the address from this QR code was used.', 'info');

@@ -29,7 +29,7 @@ describe('AccountSettingsScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('EditProfile', { accountId: ACCOUNT.id });
 
     // Same destination as Settings > Manage > Connected apps.
-    await fireEvent.press(screen.getByRole('button', { name: 'Manage connections, 0' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Connections, 0' }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('ConnectedApps');
   });
 

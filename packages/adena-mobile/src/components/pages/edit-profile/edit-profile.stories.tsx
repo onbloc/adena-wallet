@@ -35,3 +35,5 @@ export const WithPhoto: Story = { args: { avatarPhoto: SAMPLE_AVATAR_PHOTO, canS
 export const InvalidName: Story = { args: { name: '', nameError: 'Account name is required' } };
 
 export const PhotoOptions: Story = { args: { avatarPhoto: SAMPLE_AVATAR_PHOTO, photoSheetVisible: true } };
+
+export const Saved: Story = { args: { avatarPhoto: SAMPLE_AVATAR_PHOTO, saved: true } };

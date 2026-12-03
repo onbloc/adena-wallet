@@ -36,7 +36,7 @@ const setup = async ({ enabled = true, readBiometricPassword = jest.fn(async () 
     </SafeAreaProvider>,
   );
   await act(async () => undefined);
-  await fireEvent.press(screen.getByRole('button', { name: 'Show recovery phrase' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
   await act(async () => undefined);
 
   return { walletService, blur: () => blurListener() };
@@ -51,7 +51,7 @@ describe('RecoveryPhraseScreen biometric reveal', () => {
     expect(walletService.readBiometricPassword).toHaveBeenCalledTimes(1);
     expect(walletService.readBiometricPassword).toHaveBeenCalledWith(expect.objectContaining({ title: 'Show recovery phrase' }));
     expect(walletService.revealMnemonic).toHaveBeenCalledWith('k', 'escrowed password');
-    expect(await screen.findByText('12-word phrase')).toBeTruthy();
+    expect(await screen.findByText('You\'ll need to enter all 12 of these secret words to recover your wallet.')).toBeTruthy();
   });
 
   it('does not prompt or offer biometrics when biometric unlock is off', async () => {
@@ -80,7 +80,7 @@ describe('RecoveryPhraseScreen biometric reveal', () => {
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), 'typed password');
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal phrase' }));
     expect(walletService.revealMnemonic).toHaveBeenCalledWith('k', 'typed password');
-    expect(await screen.findByText('12-word phrase')).toBeTruthy();
+    expect(await screen.findByText('You\'ll need to enter all 12 of these secret words to recover your wallet.')).toBeTruthy();
   });
 
   it('drops a reveal that finishes after the screen was left', async () => {
@@ -93,6 +93,6 @@ describe('RecoveryPhraseScreen biometric reveal', () => {
     await act(async () => blur());
     await act(async () => resolve('escrowed password'));
     expect(walletService.revealMnemonic).not.toHaveBeenCalled();
-    expect(screen.queryByText('12-word phrase')).toBeNull();
+    expect(screen.queryByText('You\'ll need to enter all 12 of these secret words to recover your wallet.')).toBeNull();
   });
 });

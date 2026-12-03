@@ -37,22 +37,30 @@ describe('SendRecipientScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('QrScanner', { returnKey: 'SendRecipient-1' });
   });
 
-  it('fills the field from a scanned address, resolves it and consumes the param', async () => {
+  it('goes straight to the amount step for a valid scanned address and consumes the param', async () => {
     const { navigation, rerender } = await setup();
 
     await rerender({ tokenId: 'ugnot', scannedAddress: ADDRESS });
 
-    expect(screen.getByLabelText('Address').props.value).toBe(ADDRESS);
-    expect(screen.getByText('Results')).toBeTruthy();
     expect(navigation.setParams).toHaveBeenCalledWith({ scannedAddress: undefined });
-    await fireEvent.press(screen.getByTestId('recipient-result'));
     expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: ADDRESS, tokenId: 'ugnot' });
+    // Coming back keeps the scanned address in the field.
+    expect(screen.getByLabelText('Search name or address').props.value).toBe(ADDRESS);
+  });
+
+  it('keeps an invalid scan in the field without leaving', async () => {
+    const { navigation, rerender } = await setup();
+
+    await rerender({ tokenId: 'ugnot', scannedAddress: 'not-an-address' });
+
+    expect(screen.getByLabelText('Search name or address').props.value).toBe('not-an-address');
+    expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
   });
 
   it('normalizes an all-uppercase address before matching and sending', async () => {
     const { navigation } = await setup();
 
-    await fireEvent.changeText(screen.getByLabelText('Address'), ADDRESS.toUpperCase());
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), ADDRESS.toUpperCase());
     await fireEvent.press(screen.getByTestId('recipient-result'));
 
     expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: ADDRESS, tokenId: 'ugnot' });
@@ -61,20 +69,20 @@ describe('SendRecipientScreen', () => {
   it('rejects a mixed-case address', async () => {
     await setup();
 
-    await fireEvent.changeText(screen.getByLabelText('Address'), `G${ADDRESS.slice(1)}`);
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), `G${ADDRESS.slice(1)}`);
 
     expect(screen.getByText('Enter a valid Gno.land address.')).toBeTruthy();
   });
 
   it('validates typed input and clears it', async () => {
     await setup();
-    const input = screen.getByLabelText('Address');
+    const input = screen.getByLabelText('Search name or address');
 
     await fireEvent.changeText(input, 'g1nope');
     expect(screen.getByText('Enter a valid Gno.land address.')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
-    expect(screen.getByLabelText('Address').props.value).toBe('');
+    expect(screen.getByLabelText('Search name or address').props.value).toBe('');
     expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
   });
 });

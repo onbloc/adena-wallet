@@ -38,6 +38,25 @@ describe('CreatePasswordScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
   });
 
+  it('shows the rule a password breaks while typing, before any submit', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
+    await renderScreen(CreatePasswordScreen);
+
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'short');
+    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password must be 8~256 characters');
+    await fireEvent.changeText(screen.getByLabelText('Password'), '12345678');
+    expect(screen.getByTestId('password-hint')).toHaveTextContent('Password is too simple.');
+    await fireEvent.changeText(screen.getByLabelText('Password'), TEST_PASSWORD);
+    expect(screen.queryByTestId('password-hint')).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), TEST_PASSWORD.slice(0, 3));
+    expect(screen.queryByTestId('password-confirm-hint')).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), `${TEST_PASSWORD}x`);
+    expect(screen.getByTestId('password-confirm-hint')).toHaveTextContent('Passwords do not match');
+    await fireEvent.changeText(screen.getByLabelText('Confirm password'), TEST_PASSWORD);
+    expect(screen.queryByTestId('password-confirm-hint')).toBeNull();
+  });
+
   it('returns to the start when the mnemonic is gone', async () => {
     const { navigation } = await renderScreen(CreatePasswordScreen);
 
@@ -66,7 +85,7 @@ describe('CreatePasswordScreen', () => {
     await fill(TEST_PASSWORD, TEST_PASSWORD);
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
-    expect(env.container.accountService.getAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
+    expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
     await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);
     expect(env.container.cloudBackupService.getLocalStatus().kind).toBe('backedUp');
   });

@@ -1,17 +1,19 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Linking } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { TokenDetailsScreen } from '../../../../src/containers/main/token-details-screen';
-import { Token, TokenType } from '../../../../src/domain/token';
+import { ManagedToken, Token, TokenSource, TokenType } from '../../../../src/domain/token';
 import { useActivityList } from '../../../../src/hooks/use-activity-list';
 import { UnlistedToken, useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../../src/queries/market.queries';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../../src/queries/token.queries';
 import { useToastStore } from '../../../../src/stores/toast.store';
-import { NETWORK } from '../../../helpers/query-wrapper';
+import { anchorPopovers } from '../../../helpers/popover';
+import { ACCOUNT, createTestQueryClient, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 jest.mock('../../../../src/hooks/use-activity-list', () => ({ useActivityList: jest.fn() }));
@@ -31,9 +33,11 @@ const setup = async ({
   info = query({ stats: {}, links: [{ label: 'Website', url: 'https://good.example@evil.example/path' }] }),
   unlisted = { loading: false, adding: false } as UnlistedToken,
   tokenId = 'ugnot',
+  account = null as typeof ACCOUNT | null,
+  onrampSupported = false,
 } = {}) => {
   jest.mocked(useUnlistedToken).mockReturnValue(unlisted);
-  jest.mocked(useWalletAssets).mockReturnValue({ account: null, network: NETWORK, allTokens: tokens, tokensLoading } as unknown as ReturnType<typeof useWalletAssets>);
+  jest.mocked(useWalletAssets).mockReturnValue({ account, network: NETWORK, allTokens: tokens, tokensLoading } as unknown as ReturnType<typeof useWalletAssets>);
   jest.mocked(useActivityList).mockReturnValue({
     listProps: { sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: jest.fn(), onOpen: jest.fn() },
     refreshing: false,
@@ -44,19 +48,23 @@ const setup = async ({
   jest.mocked(useMarketDataQuery).mockReturnValue(market as unknown as ReturnType<typeof useMarketDataQuery>);
   jest.mocked(useTokenInfoQuery).mockReturnValue(info as unknown as ReturnType<typeof useTokenInfoQuery>);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
+  const tokenService = { setVisibility: jest.fn() };
+  const client = createTestQueryClient();
   const Screen = TokenDetailsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
   const { ContainerProvider } = jest.requireActual('../../../../src/di/container-provider');
 
   const tree = (): React.ReactElement => (
     <SafeAreaProvider initialMetrics={metrics}>
-      <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => false } }}>
-        <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId } }} />
-      </ContainerProvider>
+      <QueryClientProvider client={client}>
+        <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => onrampSupported }, tokenService }}>
+          <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId } }} />
+        </ContainerProvider>
+      </QueryClientProvider>
     </SafeAreaProvider>
   );
   const view = await render(tree());
 
-  return { navigation, rerender: () => view.rerender(tree()) };
+  return { navigation, tokenService, client, rerender: () => view.rerender(tree()) };
 };
 
 describe('TokenDetailsScreen', () => {
@@ -82,6 +90,13 @@ describe('TokenDetailsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Receive' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Add to wallet' }));
     expect(onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides Buy while the feature is off, even for a token a provider supports', async () => {
+    await setup({ onrampSupported: true });
+
+    expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy();
+    expect(screen.queryByTestId('token-buy')).toBeNull();
   });
 
   it('keeps the spinner while an unlisted token is looked up', async () => {
@@ -144,5 +159,42 @@ describe('TokenDetailsScreen', () => {
     expect(screen.queryByLabelText('Updating chart')).toBeNull();
     expect(screen.queryByText('No price history yet')).toBeNull();
     expect(screen.getByLabelText('Loading')).toBeTruthy();
+  });
+
+  it('hides a listed token from the menu with the Manage tokens flag and never offers Buy', async () => {
+    useToastStore.setState({ toast: null });
+    const FOO: ManagedToken = { ...GNOT, id: 'gno.land/r/demo/foo.FOO', type: TokenType.GRC20, name: 'Foo', symbol: 'FOO', denom: undefined, isNative: false, visible: true, source: TokenSource.DISCOVERED };
+    const { tokenService, client } = await setup({ tokens: [FOO], tokenId: FOO.id, account: ACCOUNT });
+    const invalidate = jest.spyOn(client, 'invalidateQueries');
+
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+    const trigger = screen.getByRole('button', { name: 'More options' });
+
+    anchorPopovers();
+    await fireEvent.press(trigger);
+    expect(screen.getByRole('menuitem', { name: 'Send' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Hide token' }));
+
+    expect(tokenService.setVisibility).toHaveBeenCalledWith(ACCOUNT, NETWORK, FOO.id, false);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(['token-list', NETWORK.id, ACCOUNT.id]) });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'FOO hidden' });
+  });
+
+  it('offers Unhide for a hidden token and no hide option for the native coin', async () => {
+    const FOO: ManagedToken = { ...GNOT, id: 'gno.land/r/demo/foo.FOO', type: TokenType.GRC20, name: 'Foo', symbol: 'FOO', denom: undefined, isNative: false, visible: false, source: TokenSource.DISCOVERED };
+    const { tokenService } = await setup({ tokens: [FOO], tokenId: FOO.id, account: ACCOUNT });
+    const trigger = screen.getByRole('button', { name: 'More options' });
+
+    anchorPopovers();
+    await fireEvent.press(trigger);
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Unhide token' }));
+    expect(tokenService.setVisibility).toHaveBeenCalledWith(ACCOUNT, NETWORK, FOO.id, true);
+
+    await setup({ tokens: [{ ...GNOT, visible: true, source: TokenSource.DEFAULT } as ManagedToken], account: ACCOUNT });
+    const coinTrigger = screen.getByRole('button', { name: 'More options' });
+
+    anchorPopovers();
+    await fireEvent.press(coinTrigger);
+    expect(screen.queryByRole('menuitem', { name: 'Hide token' })).toBeNull();
   });
 });

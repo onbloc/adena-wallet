@@ -55,7 +55,7 @@ describe('GnoHistoryRepository', () => {
       .on(`${API}/v1/accounts/${ME}/transactions?cursor=c1`, { data: { items: [], page: { hasNext: false } } });
     const first = await repository.getActivities(ME, network, { kind: 'all' });
 
-    expect(first.items.map(activity => activity.title)).toEqual(['Receive', 'Send']);
+    expect(first.items.map(activity => activity.title)).toEqual(['Received', 'Sent']);
     expect(first).toMatchObject({ cursor: 'c1', hasNext: true });
     await expect(repository.getActivities(ME, network, { kind: 'all' }, 'c1')).resolves.toEqual({ items: [], cursor: null, hasNext: false });
   });

@@ -87,7 +87,9 @@ public final class AdenaCloudBackupStore: NSObject {
           entries[name] = MetadataEntry(
             url: url,
             modifiedAt: (modified?.timeIntervalSince1970 ?? 0) * 1000,
-            downloaded: status == NSMetadataUbiquitousItemDownloadingStatusCurrent
+            downloaded: status == NSMetadataUbiquitousItemDownloadingStatusCurrent,
+            uploaded: (item.value(forAttribute: NSMetadataUbiquitousItemIsUploadedKey) as? NSNumber)?.boolValue == true,
+            uploadError: item.value(forAttribute: NSMetadataUbiquitousItemUploadingErrorKey) as? NSError
           )
         }
         box.entries = entries
@@ -196,8 +198,18 @@ public final class AdenaCloudBackupStore: NSObject {
         let values = try url.resourceValues(forKeys: [
           .ubiquitousItemIsUploadedKey, .ubiquitousItemIsUploadingKey, .ubiquitousItemUploadingErrorKey,
         ])
-        if let uploadError = values.ubiquitousItemUploadingError { throw uploadError }
-        completion(values.ubiquitousItemIsUploaded == true ? "uploaded" : "uploading", nil)
+        if values.ubiquitousItemIsUploaded == true {
+          completion("uploaded", nil)
+          return
+        }
+        // URL resource values can stay stale for ubiquitous items; the metadata index reflects finished uploads.
+        let entry = self.queryMetadata(timeout: Self.metadataTimeout)?[name]
+        if entry?.uploaded == true {
+          completion("uploaded", nil)
+          return
+        }
+        if let uploadError = entry?.uploadError ?? values.ubiquitousItemUploadingError { throw uploadError }
+        completion("uploading", nil)
       } catch {
         completion(nil, Self.wrap(error))
       }
@@ -311,6 +323,8 @@ private struct MetadataEntry {
   let url: URL
   let modifiedAt: Double
   let downloaded: Bool
+  let uploaded: Bool
+  let uploadError: NSError?
 }
 
 /// State of one metadata query, touched only on the main queue (and read after its semaphore fires).

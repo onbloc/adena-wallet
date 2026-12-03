@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { spacing } from '../../../theme';
 import { Button, Skeleton, Text } from '../../atoms';
 import { InlineAlert, KeyValueRow, TextField } from '../../molecules';
-import { DappMessageList, DappMessageView, DappRequester } from '../dapp-request';
+import { DappMessageList, DappMessageView, DappPermissions, DappPermissionView, DappRequester, DappRequestTitle } from '../dapp-request';
 import { useStyles } from './inject-sheet.styles';
 
 export const SheetAuthMode = {
@@ -34,6 +34,8 @@ export interface InjectSheetPageProps {
   origin?: string;
   callerPackage?: string;
   rows: { label: string; value: string; multiline?: boolean }[];
+  // Connect requests list what approving grants.
+  permissions?: DappPermissionView[];
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
@@ -92,7 +94,7 @@ export const InjectSheetPage = (props: InjectSheetPageProps): ReactElement => {
       <View style={styles.scrim} />
       <View style={[styles.sheet, { paddingBottom: bottomPadding }]} accessibilityViewIsModal>
         <View style={styles.handle} />
-        <Text variant='title'>{props.unavailable?.title ?? props.title}</Text>
+        {props.unavailable ? <Text variant='title'>{props.unavailable.title}</Text> : <DappRequestTitle title={props.title} />}
         {props.unavailable
           ? (
               <>
@@ -104,7 +106,8 @@ export const InjectSheetPage = (props: InjectSheetPageProps): ReactElement => {
               <>
                 <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
                   <DappRequester style={styles.origin} dappName={props.dappName} origin={props.origin} callerPackage={props.callerPackage} />
-                  {props.rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} />)}
+                  {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
+                  {props.permissions && <DappPermissions permissions={props.permissions} />}
                   {props.loading && <Skeleton height={96} />}
                   <DappMessageList
                     messages={props.messages}
@@ -112,43 +115,50 @@ export const InjectSheetPage = (props: InjectSheetPageProps): ReactElement => {
                     onToggleCode={props.onToggleCode}
                     codeReviewPending={props.codeReviewPending}
                   />
-                  {props.memo ? <KeyValueRow label='Memo' value={props.memo} multiline /> : null}
-                  {props.fee && <KeyValueRow label='Network fee' value={props.fee} emphasis />}
+                  <View>
+                    {props.memo ? <KeyValueRow label='Memo' value={props.memo} multiline /> : null}
+                    {props.fee && <KeyValueRow label='Network cost' value={props.fee} />}
+                    {props.rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} />)}
+                  </View>
                   {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
-                  {props.auth?.mode === SheetAuthMode.PASSWORD && (
-                    <TextField
-                      ref={props.auth.passwordRef}
-                      label='Wallet password'
-                      value={props.auth.password}
-                      onChangeText={props.auth.onChangePassword}
-                      placeholder='Password'
-                      secure
-                      returnKeyType='go'
-                      submitBehavior='submit'
-                      onSubmitEditing={handleSubmitPassword}
-                      error={props.auth.passwordError}
-                      testID='inject-sheet-password'
-                    />
-                  )}
-                  {props.auth?.mode === SheetAuthMode.BIOMETRIC && props.auth.biometricLabel && (
-                    <Text variant='meta' color='secondary' testID='inject-sheet-auth-hint'>{`You will confirm with ${props.auth.biometricLabel}.`}</Text>
-                  )}
-                  {props.auth?.mode === SheetAuthMode.BIOMETRIC && props.auth.onUsePassword && (
-                    <Button label='Use password' tone='tertiary' size='compact' onPress={props.auth.onUsePassword} testID='inject-sheet-use-password' />
-                  )}
-                  {props.auth?.mode === SheetAuthMode.PASSWORD && props.auth.onUseBiometrics && (
-                    <Button
-                      label={`Use ${props.auth.biometricLabel ?? 'biometrics'}`}
-                      tone='tertiary'
-                      size='compact'
-                      onPress={props.auth.onUseBiometrics}
-                      testID='inject-sheet-use-biometrics'
-                    />
-                  )}
-                  {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
                 </ScrollView>
+                {/* Auth stays beside the actions, never below the fold. */}
+                {props.auth && (
+                  <View style={styles.auth}>
+                    {props.auth?.mode === SheetAuthMode.PASSWORD && (
+                      <TextField
+                        ref={props.auth.passwordRef}
+                        label='Wallet password'
+                        value={props.auth.password}
+                        onChangeText={props.auth.onChangePassword}
+                        placeholder='Password'
+                        secure
+                        returnKeyType='go'
+                        submitBehavior='submit'
+                        onSubmitEditing={handleSubmitPassword}
+                        error={props.auth.passwordError}
+                        testID='inject-sheet-password'
+                      />
+                    )}
+                    {props.auth?.mode === SheetAuthMode.BIOMETRIC && props.auth.biometricLabel && (
+                      <Text variant='meta' color='secondary' testID='inject-sheet-auth-hint'>{`You will confirm with ${props.auth.biometricLabel}.`}</Text>
+                    )}
+                    {props.auth?.mode === SheetAuthMode.BIOMETRIC && props.auth.onUsePassword && (
+                      <Button label='Use password' tone='tertiary' size='compact' onPress={props.auth.onUsePassword} testID='inject-sheet-use-password' />
+                    )}
+                    {props.auth?.mode === SheetAuthMode.PASSWORD && props.auth.onUseBiometrics && (
+                      <Button
+                        label={`Use ${props.auth.biometricLabel ?? 'biometrics'}`}
+                        tone='tertiary'
+                        size='compact'
+                        onPress={props.auth.onUseBiometrics}
+                        testID='inject-sheet-use-biometrics'
+                      />
+                    )}
+                  </View>
+                )}
                 <View style={styles.actions}>
-                  <Button label='Reject' tone='secondary' style={styles.action} disabled={props.approving} onPress={props.onReject} />
+                  <Button label='Cancel' tone='secondary' style={styles.action} disabled={props.approving} onPress={props.onReject} />
                   <Button
                     // The auth method stays out of the label so it never truncates; the hint and icon show it.
                     label={props.approveLabel}

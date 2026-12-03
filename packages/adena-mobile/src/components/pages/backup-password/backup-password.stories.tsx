@@ -24,4 +24,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Empty: Story = {};
 
-export const Strong: Story = { args: { password: 'correct horse battery staple', strength: { label: 'Strong password', color: 'success' } } };
+export const Strong: Story = { args: { password: 'correct horse battery staple', strength: { label: 'This is a strong password', color: 'success' } } };
+
+export const Confirm: Story = { args: { step: 'confirm', password: 'correct horse battery staple' } };

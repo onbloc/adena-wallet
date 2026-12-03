@@ -36,8 +36,8 @@ describe('BottomSheet without a sheet navigator', () => {
     const onClose = jest.fn();
 
     await render(renderSheet({ description: 'Details', onClose }));
-    expect(screen.getByRole('header', { name: 'Sheet title' })).toBeTruthy();
-    expect(screen.getByText('Details')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 34 });
+    expect(screen.getByText('Details')).toHaveStyle({ fontSize: 13 });
     expect(screen.getByText('Body')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));

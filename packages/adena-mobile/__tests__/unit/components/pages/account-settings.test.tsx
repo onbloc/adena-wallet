@@ -29,15 +29,15 @@ describe('AccountSettingsPage', () => {
 
     await renderPage(<AccountSettingsPage {...page} />);
 
-    expect(screen.getByText('Account 1')).toBeTruthy();
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.getAllByText('Recovery phrase')).toHaveLength(2);
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getAllByText('Account 1')).toHaveLength(2);
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Edit profile' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Manage connections, 2' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Connections, 2' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Recovery phrase' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Remove account' }));
     await fireEvent.changeText(screen.getByLabelText('Password'), 'secret');
@@ -49,8 +49,8 @@ describe('AccountSettingsPage', () => {
     expect(page.onOpenConnectedApps).toHaveBeenCalledTimes(1);
     expect(page.onOpenRecoveryPhrase).toHaveBeenCalledTimes(1);
     expect(page.onRequestRemove).toHaveBeenCalledTimes(1);
-    expect(page.removeSheet.onChangePassword).toHaveBeenCalledWith('secret');
-    expect(page.removeSheet.onConfirm).toHaveBeenCalledTimes(1);
+    expect(page.removeSheet!.onChangePassword).toHaveBeenCalledWith('secret');
+    expect(page.removeSheet!.onConfirm).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Remove account?')).toBeTruthy();
   });
 

@@ -52,6 +52,11 @@ describe('Button haptics', () => {
   it.each<[ButtonTone, boolean | undefined, number]>([
     ['primary', undefined, 1],
     ['destructive', undefined, 1],
+    ['destructiveOutline', undefined, 1],
+    ['destructiveText', undefined, 1],
+    ['destructiveSecondary', undefined, 1],
+    ['destructiveTint', undefined, 1],
+    ['tertiary', undefined, 0],
     ['secondary', undefined, 0],
     ['secondary', true, 1],
     ['primary', false, 0],

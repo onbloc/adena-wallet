@@ -5,12 +5,27 @@ tags: [onboarding, smoke]
 - runFlow: ../subflows/fresh-launch.yaml
 - tapOn:
     id: welcome-create
+- extendedWaitUntil:
+    visible:
+      id: backup-method-manual
+    timeout: 10000
+- waitForAnimationToEnd
 - tapOn:
     id: backup-method-manual
-- assertVisible: Keep your words private
+    retryTapIfNoChange: true
+- assertVisible: Some important things to know
+- tapOn:
+    id: backup-notice-continue
+- assertVisible: Write down your recovery phrase
 - assertVisible:
     id: backup-continue
     enabled: false
+# A 24-word grid pushes Reveal below the fold.
+- scrollUntilVisible:
+    element:
+      id: backup-reveal
+    visibilityPercentage: 100
+    centerElement: true
 - tapOn:
     id: backup-reveal
 - tapOn:
@@ -32,12 +47,12 @@ tags: [onboarding, smoke]
 - assertVisible: Password must be 8~256 characters
 - tapOn:
     id: password-input
-- eraseText
+- eraseText: 40
 - inputText: password1
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-confirm
-- eraseText
+- eraseText: 40
 - inputText: password1
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
@@ -45,24 +60,27 @@ tags: [onboarding, smoke]
 - assertVisible: Password is too simple\.?
 - tapOn:
     id: password-input
-- eraseText
+- eraseText: 40
 - inputText: ${PASSWORD}
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-confirm
-- eraseText
+- eraseText: 40
 - inputText: ${PASSWORD}-typo
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: password-submit
 - assertVisible: Passwords do not match\.?
+# Re-enter both fields: re-editing a secure field on iOS can drop characters.
 - tapOn:
-    id: password-confirm
-- eraseText
+    id: password-input
+- eraseText: 40
 - inputText: ${PASSWORD}
-- runFlow: ../subflows/dismiss-keyboard.yaml
-- tapOn:
-    id: password-submit
+- pressKey: Enter
+- eraseText: 40
+- inputText: ${PASSWORD}
+# Submit from the keyboard; with it open the footer can cover the button.
+- pressKey: Enter
 - extendedWaitUntil:
     visible:
       id: home-send

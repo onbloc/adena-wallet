@@ -52,9 +52,12 @@ tags: [onboarding, smoke]
     visible:
       id: select-account-0
     timeout: 20000
+# Center it: the pinned footer covers the bottom edge of the list, and a tap there hits the footer instead.
 - scrollUntilVisible:
     element:
       id: select-accounts-more
+    visibilityPercentage: 100
+    centerElement: true
 - assertVisible:
     id: select-account-4
 - tapOn:
@@ -62,7 +65,8 @@ tags: [onboarding, smoke]
 - scrollUntilVisible:
     element:
       id: select-account-5
-    timeout: 20000
+    timeout: 60000
+    centerElement: true
 - tapOn:
     id: select-accounts-submit
 - runFlow: ../subflows/set-password.yaml

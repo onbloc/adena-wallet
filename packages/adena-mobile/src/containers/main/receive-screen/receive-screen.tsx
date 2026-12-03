@@ -4,10 +4,14 @@ import { Share } from 'react-native';
 
 import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
 import { ReceivePage } from '../../../components/pages';
+import { LocalTokenIcon } from '../../../domain/token';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useToastStore } from '../../../stores/toast.store';
+
+// Bundled icons are named after the native coin's symbol.
+const LOCAL_ICONS: LocalTokenIcon[] = ['gnot', 'atone', 'photon'];
 
 export const ReceiveScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Receive'>): ReactElement => {
   const { account, address, network } = useWalletSnapshot();
@@ -33,6 +37,8 @@ export const ReceiveScreen = ({ navigation }: NativeStackScreenProps<MainStackPa
       accountName={account?.name ?? ''}
       address={address}
       networkName={networkLabel}
+      tokenSymbol={network.nativeToken.symbol}
+      tokenLocalIcon={LOCAL_ICONS.find(icon => icon === network.nativeToken.symbol.toLowerCase())}
       onCopy={handleCopy}
       onShare={handleShare}
       onClose={navigation.goBack}

@@ -54,14 +54,15 @@ describe('ToastHost', () => {
 });
 
 describe('ToastHost haptics', () => {
-  it('plays a success haptic for success toasts only', async () => {
+  it('plays success and error haptics for those toasts only', async () => {
     const play = jest.fn();
 
     await render(<SafeAreaProvider initialMetrics={metrics}><HapticsContext value={play}><ToastHost /></HapticsContext></SafeAreaProvider>);
-    await act(async () => useToastStore.getState().show('Failed', 'error'));
+    await act(async () => useToastStore.getState().show('Only the address was used', 'info'));
     expect(play).not.toHaveBeenCalled();
+    await act(async () => useToastStore.getState().show('Failed', 'error'));
     await act(async () => useToastStore.getState().show('Transaction confirmed', 'success'));
-    expect(play).toHaveBeenCalledWith(HapticKind.SUCCESS);
+    expect(play.mock.calls).toEqual([[HapticKind.ERROR], [HapticKind.SUCCESS]]);
     useToastStore.setState({ toast: null });
   });
 });

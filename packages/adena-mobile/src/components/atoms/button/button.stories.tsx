@@ -8,7 +8,7 @@ const meta = {
   component: Button,
   args: { label: 'Continue', onPress: fn() },
   argTypes: {
-    tone: { control: 'select', options: ['primary', 'secondary', 'tertiary', 'destructive', 'destructiveOutline', 'destructiveText'] },
+    tone: { control: 'select', options: ['primary', 'secondary', 'tertiary', 'destructive', 'destructiveOutline', 'destructiveText', 'destructiveSecondary', 'destructiveTint'] },
     size: { control: 'select', options: ['default', 'compact'] },
   },
 } satisfies Meta<typeof Button>;

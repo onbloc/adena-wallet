@@ -1,6 +1,7 @@
 import { NavigationContext, StackActions } from '@react-navigation/native';
 import React, { PropsWithChildren, ReactElement, use, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
+import type { IconName } from '../../atoms';
 import { SheetFrame } from './sheet-frame';
 import { SHEET_ROUTE } from './sheet-screen';
 import { sheetStore } from './sheet-store';
@@ -9,6 +10,8 @@ export interface BottomSheetProps {
   visible: boolean;
   title: string;
   description?: string;
+  // Glyph tile above the title for decision sheets; those carry their own Close action, so the X is omitted.
+  icon?: IconName;
   onClose: () => void;
   dismissible?: boolean;
   // Runs once the sheet is fully gone, e.g. before presenting a system picker.
@@ -39,7 +42,7 @@ type NativeBottomSheetProps = PropsWithChildren<BottomSheetProps> & { navigation
 
 // Describes the sheet to the store; the sheet route renders it as a native form sheet.
 const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
-  const { visible, title, description, onClose, dismissible = true, navigation, children } = props;
+  const { visible, title, description, icon, onClose, dismissible = true, navigation, children } = props;
   const id = useId();
   const latestRef = useRef(props);
   const mountedRef = useRef(true);
@@ -51,7 +54,7 @@ const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
     latestRef.current = props;
     presentRef.current = (): void => navigation.dispatch(StackActions.push(SHEET_ROUTE, { id }));
     sheetStore.setOwner(id, {
-      content: { title, description, dismissible, onClose, children },
+      content: { title, description, icon, dismissible, onClose, children },
       onWillOpen: () => latestRef.current.onWillOpen?.(),
       onOpened: () => latestRef.current.onOpened?.(),
       onRemoved: (requested) => {
@@ -98,7 +101,7 @@ const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
 };
 
 // Without a navigator that hosts sheets (Storybook, isolated renders) the content shows in place.
-const InlineBottomSheet = ({ visible, title, description, onClose, dismissible = true, onDismissed, onOpened, children }: PropsWithChildren<BottomSheetProps>): ReactElement | null => {
+const InlineBottomSheet = ({ visible, title, description, icon, onClose, dismissible = true, onDismissed, onOpened, children }: PropsWithChildren<BottomSheetProps>): ReactElement | null => {
   const callbacksRef = useRef({ onDismissed, onOpened });
   const wasVisibleRef = useRef(false);
 
@@ -130,7 +133,7 @@ const InlineBottomSheet = ({ visible, title, description, onClose, dismissible =
     return null;
   }
 
-  return <SheetFrame title={title} description={description} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>;
+  return <SheetFrame title={title} description={description} icon={icon} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>;
 };
 
 // Declarative native sheet: while `visible`, the content is presented through the stack's sheet route.

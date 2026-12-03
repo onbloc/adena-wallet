@@ -1,7 +1,10 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 
 import { ConnectedAppsScreen } from '../../../src/containers/main/connected-apps-screen';
+import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
+
+beforeEach(anchorPopovers);
 
 describe('ConnectedAppsScreen', () => {
   beforeEach(resetStores);
@@ -13,14 +16,23 @@ describe('ConnectedAppsScreen', () => {
     env.container.connectedAppService.touch('https://old.example', { name: 'Old' }, 'gone-account', 'gone-network');
     const { navigation } = await renderScreen(ConnectedAppsScreen, { env });
 
-    expect(screen.getByText('2 connected apps')).toBeTruthy();
+    expect(screen.getByText('Manage connections')).toBeTruthy();
     expect(screen.getByText(`${network.networkName} · ${account.name}`)).toBeTruthy();
     expect(screen.getByText('gone-network · Removed account')).toBeTruthy();
 
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Disconnect' })[0]);
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+    await fireEvent.press(screen.getByTestId('connected-apps-edit'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Disconnect Swap' }));
 
-    expect(screen.getByText('1 connected app')).toBeTruthy();
+    expect(screen.queryByText('https://swap.example')).toBeNull();
     expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+    await fireEvent.press(screen.getByTestId('connected-apps-disconnect-all'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Disconnect all' }));
+
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+    expect(screen.getByText('No connected apps')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();

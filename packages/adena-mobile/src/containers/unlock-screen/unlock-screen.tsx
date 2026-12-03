@@ -7,7 +7,9 @@ import { UnlockPage } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
 import { AppErrorCode, isAppError } from '../../core/errors';
 import { useContainer } from '../../di/container-provider';
+import { HapticKind } from '../../domain/haptics';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
+import { useHaptics } from '../../hooks/use-haptics';
 import { LockedStackParamList } from '../../navigation/types';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery } from '../../queries/wallet.queries';
@@ -20,6 +22,7 @@ export const UnlockScreen = ({ navigation, route }: NativeStackScreenProps<Locke
   const { walletService } = useContainer();
   const queryClient = useQueryClient();
   const { setStatus, bumpRevision } = useSessionStore();
+  const playHaptic = useHaptics();
   const [password, setPassword] = useState('');
   const [error, setError] = useState(route.params?.error);
   const [submitting, setSubmitting] = useState(false);
@@ -82,6 +85,7 @@ export const UnlockScreen = ({ navigation, route }: NativeStackScreenProps<Locke
       onUnlocked();
     }
     catch (unlockError) {
+      playHaptic(HapticKind.ERROR);
       setError(isAppError(unlockError, AppErrorCode.INVALID_PASSWORD) ? 'Incorrect password.' : toErrorMessage(unlockError));
     }
     finally {

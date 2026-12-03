@@ -26,16 +26,16 @@ describe('SendRecipientPage', () => {
 
     await renderPage(<SendRecipientPage {...page} />);
 
-    expect(screen.getByText('Results')).toBeTruthy();
+    expect(screen.getByTestId('recipient-result')).toBeTruthy();
     expect(screen.getByText('Address book')).toBeTruthy();
-    expect(screen.getByText('My accounts')).toBeTruthy();
-    await fireEvent.changeText(screen.getByLabelText('Address'), resultAddress);
+    expect(screen.getByText('Your wallets')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), resultAddress);
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     await fireEvent.press(screen.getByTestId('recipient-result'));
     await fireEvent.press(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Account 2, g1manf...cedlf5' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Scan QR code' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(1, resultAddress);
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(2, '');
@@ -50,8 +50,8 @@ describe('SendRecipientPage', () => {
     await renderPage(<SendRecipientPage {...props({ query: 'g1invalid', result: undefined, error: 'Invalid address', addressBook: [], myAccounts: [] })} />);
 
     expect(screen.getByText('Invalid address')).toBeTruthy();
-    expect(screen.queryByText('Results')).toBeNull();
+    expect(screen.queryByTestId('recipient-result')).toBeNull();
     expect(screen.queryByText('Address book')).toBeNull();
-    expect(screen.queryByText('My accounts')).toBeNull();
+    expect(screen.queryByText('Your wallets')).toBeNull();
   });
 });

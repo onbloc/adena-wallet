@@ -236,6 +236,20 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(connect({ callback: 'javascript:alert(1)' })), NOW), 'callback must use https or an app scheme');
   });
 
+  it('lets sign-and-broadcast leave the callback out, with dapp.url as the origin', () => {
+    for (const callback of [undefined, '']) {
+      const request = parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'Example', url: 'https://App.Example.com/swap' } }), callback }), NOW);
+
+      expect(request.callbackUrl).toBeUndefined();
+      expect(request.callbackOrigin).toBe('https://app.example.com');
+    }
+
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), callback: undefined }), NOW), 'dapp.url must be an https URL when callback is omitted');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'x', url: 'http://app.example.com' } }), callback: undefined }), NOW), /dapp.url must be an https URL/);
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ method: DappMethod.SIGN_TRANSACTION, dapp: { name: 'x', url: 'https://app.example.com' } }), callback: undefined }), NOW), 'callback is required');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect({ dapp: { name: 'x', url: 'https://app.example.com' } }), callback: '' }), NOW), 'callback is required');
+  });
+
   it('validates transaction params', () => {
     expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(sign({ params: undefined })), NOW), 'params are required');
     expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(sign({ chainId: undefined })), NOW), 'chainId is required');

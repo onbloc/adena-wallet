@@ -6,6 +6,7 @@ import packageJson from '../../../../package.json';
 import { SettingsOptionView, SettingsPage } from '../../../components/pages';
 import { KeyringType } from '../../../crypto/keyring';
 import { useContainer } from '../../../di/container-provider';
+import { isKeyAccount } from '../../../domain/account';
 import {
   isCurrencyCode,
   isLanguageCode,
@@ -33,7 +34,7 @@ const CURRENCY_VIEWS: SettingsOptionView[] = SUPPORTED_CURRENCIES.map(option => 
 const LANGUAGE_VIEWS: SettingsOptionView[] = SUPPORTED_LANGUAGES.map(option => ({ value: option.code, title: option.name }));
 
 export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Settings'>): ReactElement => {
-  const { walletService, preferenceService, connectedAppService, accountPhotoService, cloudBackupService } = useContainer();
+  const { walletService, accountService, preferenceService, connectedAppService, accountPhotoService, cloudBackupService } = useContainer();
   const { data: cloudBackupAvailable } = useCloudBackupAvailableQuery();
   // Re-render on focus so returning from account changes shows an outdated backup.
   const [, refreshOnFocus] = useReducer((count: number) => count + 1, 0);
@@ -51,9 +52,9 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
   const hideUnknownTokens = usePreference('hideUnknownTokens');
   const hapticsEnabled = usePreference('hapticsEnabled');
 
-  const recoveryKeyringId = account?.keyringType === KeyringType.HD_WALLET
+  const recoveryKeyringId = isKeyAccount(account) && account.keyringType === KeyringType.HD_WALLET
     ? account.keyringId
-    : accounts.find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
+    : accounts.filter(isKeyAccount).find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
 
   // Counted per origin, matching the Connected apps list.
   const connectedAppCount = new Set(connectedAppService.getConnectedApps().map(app => app.origin)).size;
@@ -88,12 +89,16 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
     }
   };
 
+  const handleOpenWallet = (accountId: string): void => navigation.navigate('AccountSettings', { accountId });
+
   const handleOpenNetworks = (): void => navigation.navigate('Networks');
+
+  const handleOpenNotifications = (): void => navigation.navigate('NotificationSettings');
 
   // Same destination as Account settings > Manage connections.
   const handleOpenConnectedApps = (): void => navigation.navigate('ConnectedApps');
 
-  const handleOpenRecoveryPhrase = (): void | '' | undefined => recoveryKeyringId && navigation.navigate('RecoveryPhrase', { keyringId: recoveryKeyringId });
+  const handleOpenRecoveryPhrase = recoveryKeyringId ? (): void => navigation.navigate('RecoveryPhrase', { keyringId: recoveryKeyringId }) : undefined;
 
   const handleOpenChangePassword = (): void => navigation.navigate('ChangePassword');
 
@@ -115,6 +120,8 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
         ? { name: account.name, address, avatarColor: toAvatarColor(account), avatarPhoto: accountPhotoService.get(account.id) }
         : undefined}
       onOpenAccount={handleOpenAccount}
+      wallets={accounts.map(item => ({ id: item.id, name: item.name, address: accountService.getAddress(item, network) }))}
+      onOpenWallet={handleOpenWallet}
       networkName={network.networkName}
       connectedAppCount={connectedAppCount}
       themeOptions={THEME_VIEWS}
@@ -134,6 +141,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
       onToggleHaptics={handleToggleHaptics}
       appVersion={packageJson.version}
       onOpenNetworks={handleOpenNetworks}
+      onOpenNotifications={handleOpenNotifications}
       onOpenConnectedApps={handleOpenConnectedApps}
       onOpenRecoveryPhrase={handleOpenRecoveryPhrase}
       onOpenChangePassword={handleOpenChangePassword}

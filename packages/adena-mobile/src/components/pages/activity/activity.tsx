@@ -18,7 +18,7 @@ export const ActivityPage = ({ refreshing, onRefresh, ...list }: ActivityPagePro
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
-      <TopBar title='Activity' />
+      <TopBar title='Activity' variant='large' />
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomClearance }]}
         keyboardShouldPersistTaps='handled'

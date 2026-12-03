@@ -6,9 +6,9 @@ import { Activity } from '../domain/activity';
 import { AddressBookEntry } from '../domain/address-book';
 import { NftCollection, NftItem } from '../domain/nft';
 
-// Create: Welcome > BackupMethod > (BackupPhrase | BackupPassword)? > ProtectWallet > CreatePassword.
-// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > ProtectWallet > CreatePassword,
-// or ImportMethod > RestoreBackup > ProtectWallet > CreatePassword.
+// Create: Welcome > BackupMethod > (BackupPhrase | BackupPassword)? > PushNotifications > ProtectWallet > CreatePassword.
+// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > PushNotifications > ProtectWallet > CreatePassword,
+// or ImportMethod > RestoreBackup > PushNotifications > ProtectWallet > CreatePassword.
 export type OnboardingStackParamList = {
   Welcome: undefined;
   BackupMethod: undefined;
@@ -17,6 +17,7 @@ export type OnboardingStackParamList = {
   ImportMethod: undefined;
   ImportWallet: undefined;
   SelectAccounts: undefined;
+  PushNotifications: undefined;
   ProtectWallet: undefined;
   CreatePassword: undefined;
   RestoreBackup: undefined;
@@ -54,7 +55,10 @@ export type MainStackParamList = {
   NftCollection: { collection: NftCollection; ownerAddress?: string; allItems?: boolean };
   // `viewOnly` (implied by `ownerAddress`) hides Send for NFTs the wallet does not own.
   NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string; viewOnly?: boolean };
+  // "Switch wallet" and "Add wallet" sheets; view-only wallets are added on AddWatchAccount.
   Accounts: undefined;
+  AddWallet: undefined;
+  AddWatchAccount: undefined;
   ImportAccount: { mode: SecretImportMode };
   AccountSettings: { accountId: string };
   EditProfile: { accountId: string };
@@ -68,6 +72,7 @@ export type MainStackParamList = {
   RecoveryPhrase: { keyringId: string };
   ChangePassword: undefined;
   CloudBackup: undefined;
+  NotificationSettings: undefined;
   ConnectedApps: undefined;
   Networks: undefined;
   AddNetwork: undefined;

@@ -1,9 +1,10 @@
 import React, { ReactElement, useState } from 'react';
 import { LayoutChangeEvent, View } from 'react-native';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 
 import { useThemeColors } from '../../../theme';
 import { Skeleton, Spinner, Text } from '../../atoms';
+import { Trend } from '../../view-models';
 import { CHART_HEIGHT, CHART_PADDING, styles } from './price-chart.styles';
 
 export interface PriceChartProps {
@@ -14,13 +15,14 @@ export interface PriceChartProps {
   // Shown instead of the line when there is nothing to draw.
   emptyLabel?: string;
   accessibilityLabel?: string;
+  // Colors the line by the period's direction; neutral when flat or unknown.
+  trend?: Trend;
 }
 
-const GRID_LINES = [CHART_PADDING, CHART_HEIGHT / 2, CHART_HEIGHT - CHART_PADDING];
-
-// Line chart over three grid lines (top, middle, bottom), ending with a dot on the latest value.
-export const PriceChart = ({ values, loading = false, updating = false, emptyLabel = 'No price history', accessibilityLabel }: PriceChartProps): ReactElement => {
+// Line chart without grid lines, ending with a dot on the latest value.
+export const PriceChart = ({ values, loading = false, updating = false, emptyLabel = 'No price history', accessibilityLabel, trend = Trend.NEUTRAL }: PriceChartProps): ReactElement => {
   const colors = useThemeColors();
+  const lineColor = trend === Trend.POSITIVE ? colors.status.success : trend === Trend.NEGATIVE ? colors.status.error : colors.chart.line;
   const [width, setWidth] = useState(0);
   const onLayout = (event: LayoutChangeEvent): void => setWidth(event.nativeEvent.layout.width);
 
@@ -54,9 +56,8 @@ export const PriceChart = ({ values, loading = false, updating = false, emptyLab
       {width > 0 && (
         <View style={updating ? styles.dimmed : undefined}>
           <Svg width={width} height={CHART_HEIGHT}>
-            {GRID_LINES.map(y => <Line key={y} x1={0} x2={width} y1={y} y2={y} stroke={colors.chart.grid} strokeWidth={1} />)}
-            <Path d={path} stroke={colors.chart.line} strokeWidth={2} fill='none' strokeLinejoin='round' strokeLinecap='round' />
-            <Circle cx={last.x} cy={last.y} r={4} fill={colors.chart.line} />
+            <Path d={path} stroke={lineColor} strokeWidth={2} fill='none' strokeLinejoin='round' strokeLinecap='round' />
+            <Circle cx={last.x} cy={last.y} r={4} fill={lineColor} />
           </Svg>
         </View>
       )}

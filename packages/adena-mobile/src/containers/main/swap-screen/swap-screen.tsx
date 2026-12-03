@@ -22,6 +22,7 @@ import {
   slippageToBps,
   SwapKind,
   swapLimits,
+  SwapQuote,
   SwapSettings,
   SwapToken,
   SwapType,
@@ -146,6 +147,8 @@ const wrapRow = (kind: SwapKind, paid: SwapToken, received: SwapToken): { label:
   value: `1 ${paid.symbol} = 1 ${received.symbol}, no fee or slippage`,
 });
 
+const capitalize = (word: string): string => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
 const wrapReview = (
   prepared: PreparedSwap,
   toView: (token: SwapToken) => SwapTokenView,
@@ -157,8 +160,8 @@ const wrapReview = (
   const verb = swapVerbOf(quote.kind);
 
   return {
-    title: `Review ${verb}`,
-    confirmLabel: `Confirm ${verb}`,
+    title: `You’re ${verb}ping`,
+    confirmLabel: capitalize(verb),
     pay: { caption: 'You pay', token: toView(paid), amountLabel: amountLabel(paid), fiatLabel: fiatOf(quote.amountIn, paid) },
     receive: { caption: 'You receive', token: toView(received), amountLabel: amountLabel(received), fiatLabel: fiatOf(quote.amountOut, received) },
     rows: [wrapRow(quote.kind, paid, received), ...storageDepositRows(prepared), { label: 'Network', value: prepared.network.networkName }],
@@ -193,6 +196,19 @@ const slippageWarningOf = (slippage: number | null): string | undefined => {
   return slippage < 0.05 ? 'Very low slippage: the swap may fail.' : undefined;
 };
 
+// The settings sheet previews the limit the draft slippage would give the current quote.
+const draftLimitLabel = (quote: SwapQuote | undefined, input: SwapToken | undefined, output: SwapToken | undefined, slippage: number | null): string | undefined => {
+  if (!quote || !input || !output || isWrapKind(quote.kind) || !isValidSlippage(slippage)) {
+    return undefined;
+  }
+
+  const limits = swapLimits(quote, slippageToBps(slippage as number));
+
+  return quote.exactType === SwapType.EXACT_OUT
+    ? `Pay at most ${formatTokenAmount(limits.maxAmountIn, input.decimals)} ${input.symbol}`
+    : `Receive at least ${formatTokenAmount(limits.minAmountOut, output.decimals)} ${output.symbol}`;
+};
+
 const parseDeadlineText = (text: string): number | null => (/^\d{1,3}$/.test(text.trim()) ? Number(text) : null);
 
 export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Swap'>): ReactElement => {
@@ -225,6 +241,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [deadlineText, setDeadlineText] = useState('');
   // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
+  // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
+  const [pendingVerb, setPendingVerb] = useState<string | null>(null);
   // Estimated native max per pair, balance and draft settings; an edit bumps the epoch so a late estimate is dropped.
   const [maxCache, setMaxCache] = useState<{ key: string; result: SwapMaxResult } | null>(null);
   const [maxPercent, setMaxPercent] = useState<SwapPercent | null>(null);
@@ -344,13 +362,14 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   // An earlier swap confirmed later: keep what is being typed; a replacement review mid-confirm stays so its error shows.
   const handlePolledCommit = useCallback((): void => {
     announceConfirmed();
+    setPendingVerb(null);
 
     if (!sendingRef.current) {
       setPrepared(current => (current?.replacesPending ? null : current));
     }
   }, [announceConfirmed]);
 
-  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit);
+  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, () => setPendingVerb(null));
 
   // Edits detach the in-flight estimate through reset(), like the send flow.
   const prepare = useMutation({
@@ -574,11 +593,13 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
         // Only accepted into the mempool: wait for it like an unknown outcome, as the send flow does.
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
+        setPendingVerb(swapVerbOf(prepared.quote.kind));
         submit.reset();
         setPrepared(null);
       }, (error) => {
         // Unknown outcome: close the review so the same swap cannot be confirmed again.
         if (pendingBroadcast.track(error, sender, sentNetwork)) {
+          setPendingVerb(swapVerbOf(prepared.quote.kind));
           submit.reset();
           setPrepared(null);
         }
@@ -699,6 +720,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     <SwapPage
       onClose={navigation.goBack}
       onOpenSettings={openSettings}
+      providerLabel={details && !details.wrap ? 'GnoSwap' : undefined}
       unavailable={supported
         ? undefined
         : { title: 'Swap isn’t available here', description: `GnoSwap isn’t available on ${network.networkName}. Switch to a Gno.land network with GnoSwap to swap tokens.` }}
@@ -738,7 +760,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       notice={pendingBroadcast.notice ?? approximateNotice}
       tokenSheet={{
         visible: sheetSide !== null,
-        title: sheetSide === 'buy' ? 'Select token to buy' : 'Select token to sell',
+        title: 'Select token',
         query,
         onChangeQuery: setQuery,
         quickTokens: popular.map(toView),
@@ -764,6 +786,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         deadlineError,
         slippageValid: draftAuto || isValidSlippage(parsedSlippage),
         deadlineValid: isValidDeadline(parsedDeadline),
+        receiveAtLeastLabel: draftLimitLabel(quote, input, output, draftAuto ? AUTO_SLIPPAGE_PERCENT : parsedSlippage),
         canSave: canSaveSettings,
         onSelectAuto: () => setDraftAuto(true),
         onSelectCustom: () => setDraftAuto(false),
@@ -777,6 +800,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       reviewError={submit.error ? toErrorMessage(submit.error) : undefined}
       onConfirm={handleConfirm}
       onCloseReview={handleCloseReview}
+      pending={pendingVerb ? { title: `${capitalize(pendingVerb)} pending`, description: `We’ll notify you when your ${pendingVerb} is complete.` } : undefined}
+      onClosePending={() => setPendingVerb(null)}
     />
   );
 };
