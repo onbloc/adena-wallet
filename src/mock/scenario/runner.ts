@@ -1,6 +1,6 @@
 // Runs requests through a stateful agent over fixed Onbloc reads. The caller supplies the model
 // and wallet, so local and hosted runs share the same runner.
-import { AIAgent, type PreparedTransaction, type RealmCatalog, type TurnDiagnostic, type WalletSdk } from '../../agent';
+import { AIAgent, type PreparedTransaction, type RealmCatalog, type SwapRequest, type TurnDiagnostic, type WalletSdk } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
 import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';
 import { GenerateEventType, type LLM } from '../../llm/core';
@@ -12,6 +12,8 @@ export type ScenarioRun = {
   calls: { name: string; input: unknown; invalid: boolean }[];
   results: { name: string; output: unknown }[];
   text: string;
+  /** What the host's swap screen was asked to open this turn. */
+  swaps: SwapRequest[];
   /** The model calls of this turn, in order, with their times. */
   stages: Stage[];
 };
@@ -22,6 +24,8 @@ export type ScenarioOptions = {
   /** False: no wallet is linked, so the agent has no account. Defaults to true. */
   account?: boolean;
   onDiagnostic?: (diagnostic: TurnDiagnostic) => void | Promise<void>;
+  /** The agent has the host's swap screen (GnoSwap, GNOT and GNS), as an app that offers swaps does. */
+  swap?: boolean;
 };
 
 export type ScenarioRunner = {
@@ -40,6 +44,7 @@ export type ScenarioWalletFactory = (onbloc: OnblocMcpConfig) => WalletSdk;
 async function collectTurn(
   agent: AIAgent,
   transactions: PreparedTransaction[],
+  swaps: SwapRequest[],
   timing: TimingLLM,
   prompt: string,
   settings: ScenarioSettings,
@@ -48,7 +53,8 @@ async function collectTurn(
   { signal, account = true, onDiagnostic }: ScenarioOptions
 ) {
   const start = transactions.length;
-  const run: ScenarioRun = { prepared: [], calls: [], results: [], text: '', stages: [] };
+  const startSwaps = swaps.length;
+  const run: ScenarioRun = { prepared: [], calls: [], results: [], text: '', swaps: [], stages: [] };
   timing.take();
   const runOptions = { account: account ? ACCOUNT : undefined, allowTransactionPreparation, allowRealmCalls, signal, onDiagnostic };
   for await (const event of agent.run({ prompt, ...settings }, runOptions)) {
@@ -61,6 +67,7 @@ async function collectTurn(
     }
   }
   run.prepared = transactions.slice(start);
+  run.swaps = swaps.slice(startSwaps);
   run.stages = timing.take();
   return run;
 }
@@ -84,10 +91,11 @@ export function createScenarioRunner({
   const timing = new TimingLLM(llm);
 
   /** A fresh agent, so a request starts a conversation of its own. */
-  function startConversation() {
+  function startConversation(withSwap = false) {
     const mcp = readsFactory();
     const onbloc = { endpoint: FAKE_ENDPOINT, fetcher: mcp.fetcher };
     const prepared: PreparedTransaction[] = [];
+    const swaps: SwapRequest[] = [];
     const agent = new AIAgent({
       llm: timing,
       harness: new Harness({
@@ -98,19 +106,20 @@ export function createScenarioRunner({
       onTransaction: (transaction) => { prepared.push(transaction); },
       tokenSymbols: TOKEN_SYMBOLS,
       realmCatalog,
+      ...(withSwap && { swap: { provider: 'GnoSwap', tokens: ['GNOT', 'GNS'], onRequest: (request: SwapRequest) => { swaps.push(request); } } }),
     });
-    return { agent, prepared };
+    return { agent, prepared, swaps };
   }
 
   return {
     async ask(prompt, options = {}) {
-      const { agent, prepared } = startConversation();
-      return collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options);
+      const { agent, prepared, swaps } = startConversation(options.swap);
+      return collectTurn(agent, prepared, swaps, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options);
     },
     async chat(prompts, options = {}) {
-      const { agent, prepared } = startConversation();
+      const { agent, prepared, swaps } = startConversation(options.swap);
       const turns: ScenarioRun[] = [];
-      for (const prompt of prompts) turns.push(await collectTurn(agent, prepared, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options));
+      for (const prompt of prompts) turns.push(await collectTurn(agent, prepared, swaps, timing, prompt, settings, allowTransactionPreparation, realmCatalog !== undefined, options));
       return turns;
     },
   };

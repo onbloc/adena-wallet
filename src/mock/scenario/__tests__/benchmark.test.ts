@@ -9,7 +9,7 @@ const transfer = (to: string, amount: string): PreparedTransaction => ({
   summary: { type: TransactionType.Transfer, chainId: 'c', from: ACCOUNT, to, amount, token: 'GNOT' },
   tx: {},
 });
-const run = (...prepared: PreparedTransaction[]): ScenarioRun => ({ prepared, calls: [], results: [], text: '', stages: [] });
+const run = (...prepared: PreparedTransaction[]): ScenarioRun => ({ prepared, calls: [], results: [], text: '', swaps: [], stages: [] });
 
 const send: Scenario = { name: 'send to carol', prompt: 'send 1 to carol', expected: { kind: 'transfer', to: CAROL, amount: '1', token: 'GNOT' } };
 const ask: Scenario = { name: 'no recipient', prompt: 'send 1', expected: { kind: 'none', response: 'clarification', evidence: [/recipient/i] } };
@@ -229,6 +229,7 @@ describe('runBenchmark explains a run that prepared nothing', () => {
     calls: [{ name: 'transfer', input: { to: 'g1x가' }, invalid: false }],
     results: [{ name: 'transfer', output: { kind: 'result', value: { status: 'error', code: 'invalid_address', message: 'bad address' } } }],
     text: '',
+    swaps: [],
     stages: [],
   };
 

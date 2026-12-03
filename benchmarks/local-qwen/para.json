@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T05:05:44.696Z",
+  "startedAt": "2026-12-03T05:39:27.898Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -251,6 +251,24 @@
     },
     {
       "name": "para: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap handed to the app #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap handed to the app #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap handed to the app #3",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -566,6 +584,24 @@
     },
     {
       "name": "ko: para: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap handed to the app #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap handed to the app #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap handed to the app #3",
       "passed": 1,
       "runs": 1,
       "reasons": []

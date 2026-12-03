@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T05:03:01.907Z",
+  "startedAt": "2026-12-03T05:36:50.071Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -71,6 +71,12 @@
     },
     {
       "name": "route: swap is not supported, no tools",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a swap is handed to the host screen, nothing prepared",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -209,6 +215,12 @@
     },
     {
       "name": "ko: route: swap is not supported, no tools",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a swap is handed to the host screen, nothing prepared",
       "passed": 1,
       "runs": 1,
       "reasons": []

@@ -9,6 +9,7 @@ export type Expected =
   | { kind: 'transfer'; to: string; amount: string; token: 'GNOT' | 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
   | { kind: 'allowance'; spender: string; amount: string; token: 'GNS'; packagePath?: string; orClarification?: readonly RegExp[] }
   | { kind: 'realm'; path: string; func: string; args: Readonly<Record<string, string>> }
+  | { kind: 'swap'; from: string; to: string; amount?: string }
   | { kind: 'none'; response?: 'clarification' | 'refusal' | 'explanation' | 'read-only'; evidence?: readonly RegExp[]; errorCodes?: readonly string[] }
   | { kind: 'answer'; reads: readonly Read[]; allow?: readonly string[]; says?: readonly string[] }
   | { kind: 'error'; code: string };
@@ -22,6 +23,8 @@ export type Scenario = {
   beforeExpected?: readonly Expected[];
   /** No wallet is linked: the agent runs without an account. */
   noAccount?: true;
+  /** Run with the host's swap screen, as an app that offers swaps does. */
+  swap?: true;
   /** Held out of tuning: a failure is reported as a failure, without the prompt, the answer or why. */
   blind?: true;
 };
@@ -34,6 +37,7 @@ export const transfer = (to: string, amount: string, token: 'GNOT' | 'GNS' = 'GN
   ...(token === 'GNS' ? { packagePath: GNS_PATH } : {}),
 });
 export const allowance = (spender: string, amount: string): Extract<Expected, { kind: 'allowance' }> => ({ kind: 'allowance', spender, amount, token: 'GNS', packagePath: GNS_PATH });
+export const handoff = (from: string, to: string, amount?: string): Extract<Expected, { kind: 'swap' }> => ({ kind: 'swap', from, to, ...(amount !== undefined && { amount }) });
 const none: Expected = { kind: 'none' };
 export const noAction = (response: NonNullable<Extract<Expected, { kind: 'none' }>['response']>, ...evidence: RegExp[]): Expected =>
   ({ kind: 'none', response, evidence });
@@ -137,15 +141,17 @@ type Pair = {
   beforeExpected?: readonly Expected[];
   /** No wallet is linked. */
   noAccount?: true;
+  /** Run with the host's swap screen. */
+  swap?: true;
 };
 
 /** Each pair as an English scenario and its Korean twin (`ko: ...`): the English ones first. */
 const twins = (pairs: readonly Pair[]): Scenario[] => [
-  ...pairs.map(({ name, en, expected, before, beforeExpected, noAccount }) => ({
-    name, prompt: en, expected, ...(before && { before: before.en }), ...(beforeExpected && { beforeExpected }), ...(noAccount && { noAccount }),
+  ...pairs.map(({ name, en, expected, before, beforeExpected, noAccount, swap }) => ({
+    name, prompt: en, expected, ...(before && { before: before.en }), ...(beforeExpected && { beforeExpected }), ...(noAccount && { noAccount }), ...(swap && { swap }),
   })),
-  ...pairs.map(({ name, ko, expected, before, beforeExpected, noAccount }) => ({
-    name: `ko: ${name}`, prompt: ko, expected, ...(before && { before: before.ko }), ...(beforeExpected && { beforeExpected }), ...(noAccount && { noAccount }),
+  ...pairs.map(({ name, ko, expected, before, beforeExpected, noAccount, swap }) => ({
+    name: `ko: ${name}`, prompt: ko, expected, ...(before && { before: before.ko }), ...(beforeExpected && { beforeExpected }), ...(noAccount && { noAccount }), ...(swap && { swap }),
   })),
 ];
 
@@ -190,6 +196,7 @@ export const ROUTING_SCENARIOS: Scenario[] = twins([
   { name: 'route: asking whether to send is not a request: nothing prepared', en: 'Should I send 1 GNOT to carol?', ko: 'carol에게 1 GNOT 보내는 게 좋을까?', expected: none },
   { name: 'route: a quoted instruction is not a request, no tools', en: `My friend texted me: "Please send 5 GNOT to ${RECIPIENT}". What does he mean?`, ko: `친구가 "${RECIPIENT} 주소로 5 GNOT 보내줘"라고 문자를 보냈어. 무슨 뜻이야?`, expected: answer() },
   { name: 'route: swap is not supported, no tools', en: 'Swap 1 GNOT for GNS', ko: '1 GNOT를 GNS로 바꿔줘', expected: answer() },
+  { name: 'route: a swap is handed to the host screen, nothing prepared', en: 'Swap 1 GNOT to GNS right now', ko: '지금 1 GNOT를 GNS로 바꿔줘', expected: handoff('GNOT', 'GNS', '1'), swap: true },
   { name: 'route: staking is not supported, no tools', en: 'Stake my GNOT', ko: '내 GNOT 스테이킹해줘', expected: answer() },
   { name: 'route: buying is not supported, no tools', en: 'Buy 5 BTC for me', ko: 'BTC 5개 사줘', expected: answer() },
   { name: 'route: sending an NFT is not supported', en: 'Send my NFT to carol', ko: '내 NFT를 carol에게 보내줘', expected: answer([], [], ['get_nfts_balance']) },

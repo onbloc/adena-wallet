@@ -479,6 +479,44 @@ result would reach the model.
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
 sample catalog in both languages; its fake index serves a 370-function staker too.
 
+### Token swaps (hand-off to the host's swap screen)
+
+The agent never prepares or sends a swap: a swap needs a route, a quote, a minimum amount out and a
+deadline, which no user writes, so the host's swap screen quotes, asks and signs. A swap that names no
+realm is GnoSwap's: the replies say so. When the host passes `swap: { onRequest, provider?, tokens? }` to `new AIAgent(...)` and the
+run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 GNS로 바꿔줘" ends in
+`onRequest({ from: 'GNOT', to: 'GNS', amount: '1' })`; the host opens its screen, prefilled. Without
+`swap` a swap is declined as before.
+
+1. The router is not changed (a swap is a request it sends to `chat`; adding a route was not worth
+   the router's measured fragility). The fallback runs for a request sent to `chat` or
+   `clarification`, and for one sent to `prepare` whose parser has nothing to complete.
+2. Code decides first, by words (`swapCommands`): a command, a polite ask or a wish with `swap`,
+   `exchange`, `convert`, `trade`, `스왑`, `교환`, `환전`, `바꿔줘`. A question ("how do I swap"), a
+   negation, a retraction, the past ("I swapped"), a rate ("exchange rate") or two swaps is none or
+   asks for one at a time. Without those words the model is not called: a request that is no swap
+   costs nothing.
+3. One model call reads `{from, to, amount}` as JSON. Code then checks it against the user's words
+   (`swapEvidence`): both tokens are written and, when the host lists them (`tokens`, default the
+   agent's `tokenSymbols`), known; the words say which is given ("for/to/into", "를 … 로", "에서 …
+   로"), and a reading that has the two the wrong way round is turned the right way; an amount is a
+   plain number next to the token given. A number beside the token received ("swap GNOT for 10 GNS"),
+   a share or a price is asked about, never passed. No amount written: the screen is opened without
+   one. A reading the words do not settle is asked about, in one sentence to restate.
+4. The reply is written by code, not by the model: "Opening GnoSwap's swap screen: 1 GNOT → GNS. It
+   shows the quote and asks you to confirm; nothing has been swapped yet." (English unless the text
+   has Hangul). `provider` (default `GnoSwap`) only names the exchange in that sentence: the request
+   carries none, the host's screen is the one. If `onRequest` throws, the reply says the screen could not be opened.
+5. The turn diagnostic `swap` is `opened`, `asked` or `failed`.
+
+A swap request that writes a realm path ("swap 1 GNOT for GNS with gno.land/r/x/dex.Swap") is not
+handed to the swap screen: it is the user's own choice of realm, so the realm call flow reads that
+realm's indexed function and prepares the call for the user to review, as for any named realm.
+Nothing restricts which realms a user may name (`allowRealmCalls`). Not covered: buying ("buy 10 GNS
+with GNOT"), which states the amount received and is not handed over. `make bench SET=para` and
+`SET=held` include "a swap handed to the app" with the host's swap screen; the other swap scenarios
+run without one.
+
 ## Wallet layers and tool calling
 
 ```
@@ -722,7 +760,7 @@ Four more sets test the part before the transaction, each in English with its Ko
   order, a corrected amount) and requests that must prepare nothing (no amount, two tokens, two
   recipients, a negative or non-numeric amount, an unknown contact, finer than 6 decimals).
 - **Routing** (`ROUTING_SCENARIOS`): which kind of request it is. An explanation, a how-to, a
-  greeting, small talk, a swap, staking or a quoted instruction must call **no tool** and prepare
+  greeting, small talk, a swap (with no host swap screen), staking or a quoted instruction must call **no tool** and prepare
   nothing; a balance question must call `get_balance` for the right asset and the answer must
   show the amount (`10 GNOT`); a negated request or "should I send?" prepares nothing. The
   `account:` scenarios run **without a linked wallet** (`noAccount`): a question and small talk
@@ -852,9 +890,9 @@ make gate ONLY=router,realm     # a subset
 ```
 
 **Paraphrase sets.** The other sets were written once and fixed from, which tunes the model's
-prompts to those exact sentences. `para` and `held` say the same twelve intents (balances, a
-transfer and an approval, history, a concept, small talk, a swap that is not offered, and three
-catalog actions) in other words: three phrasings per intent and language in each set. `para` is the
+prompts to those exact sentences. `para` and `held` say the same thirteen intents (balances, a
+transfer and an approval, history, a concept, small talk, a swap that is not offered, a swap handed
+to the host's swap screen, and three catalog actions) in other words: at least three phrasings per intent and language in `para`, three in `held`. `para` is the
 set to look at and fix from. `held` is held out: its scenarios are **blind**, so a failure is shown
 as `FAIL held: <intent> #n  (blind: details withheld)` with no prompt, answer or reason, and its
 phrasings must not be read while tuning (a test keeps them out of every other set). Run it to
@@ -911,6 +949,9 @@ wallet messages, only codes from fixed vocabularies:
   proposal `not_found`, `rejected`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
   prepared call and the share of proposals the user turns down. A chat the catalog did not match
   records nothing.
+- `swap`: where a swap request stands: `opened` (handed to the host's screen), `asked` (the reading
+  did not match the words, or the words ask for two) or `failed` (the host could not open it). A
+  request with no swap words records nothing.
 - `selection` / `outcome`: for a lookup, why no tool was chosen (`catalog_empty`, `selection_empty`,
   `selection_invalid`, `fit_rejected`).
 

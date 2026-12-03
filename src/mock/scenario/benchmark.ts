@@ -188,7 +188,7 @@ export async function runBenchmark({
       const record: RunRecord = { ms: 0 };
       try {
         // A follow-up replays its earlier turns first; the verdict is on the last turn, the time on all.
-        const runOptions = { signal, account: !scenario?.noAccount };
+        const runOptions = { signal, account: !scenario?.noAccount, swap: scenario?.swap };
         const turns = scenario?.before?.length ? await runner.chat([...scenario.before, prompt], runOptions) : [await runner.ask(prompt, runOptions)];
         if (signal?.aborted) { aborted = true; break rounds; }
         const result = turns[turns.length - 1];

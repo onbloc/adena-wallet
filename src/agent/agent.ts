@@ -21,6 +21,7 @@ import { ToolName } from './wallet/constants';
 import type { Contact, RealmCallArgument, TransactionHandler, WalletSdk } from './wallet/port';
 import { fromBaseUnits } from './wallet/amount';
 import { KOREAN_PARTICLE } from './koreanParticle';
+import { planSwap, renderSwapHandoff, swapQuestion, swapUnavailable, type SwapOptions } from './swapIntent';
 import { AgentError, isAgentError, type AgentErrorCode } from './errors';
 import { bareConfirmation, languageNote, localized } from './localized';
 import { createWalletTools } from './wallet/tools';
@@ -80,6 +81,11 @@ export type AIAgentOptions = {
    * the usual call preparation runs; it applies only when the run sets `allowRealmCalls`.
    */
   realmCatalog?: RealmCatalog;
+  /**
+   * Hands a token swap the user asks for to the host's swap screen, which quotes and signs; the
+   * agent never prepares or sends a swap. Without it a swap request is declined as before.
+   */
+  swap?: SwapOptions;
   /** The token symbols the wallet can prepare; unknown symbols require clarification. */
   tokenSymbols?: readonly string[];
   /**
@@ -139,6 +145,8 @@ export type TurnDiagnostic = Readonly<{
   simulation?: 'ok' | 'failed' | 'unavailable';
   /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. */
   realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'rejected' | 'unverified' | 'unclear' | 'prepared';
+  /** Where a swap request stands: handed to the host's screen, asked about, or the host could not open it. */
+  swap?: 'opened' | 'asked' | 'failed';
   /** Public tool-call events, including invalid and synthetic calls, not provider dispatches. */
   toolCalls: number;
   /** Invalid tool-call events (also included in toolCalls). */
@@ -159,6 +167,7 @@ type TurnDiagnosticState = {
   refusal?: string;
   simulation?: TurnDiagnostic['simulation'];
   realm?: TurnDiagnostic['realm'];
+  swap?: TurnDiagnostic['swap'];
   toolCalls: number;
   invalidToolCalls: number;
   toolErrors: number;
@@ -330,6 +339,7 @@ export class AIAgent {
   private readonly balanceAdapter: BalanceAdapter;
   private readonly tokenSymbols: readonly string[];
   private readonly realmCatalog?: RealmCatalog;
+  private readonly swap?: SwapOptions;
   private readonly budget: Partial<Budget>;
   private active?: { controller: AbortController; expiresAt: number };
   private continuation?: {
@@ -349,7 +359,7 @@ export class AIAgent {
     return `${kind}-${this.instance}-${++this.runs}`;
   }
 
-  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], realmCatalog, budget = {} }: AIAgentOptions) {
+  constructor({ llm, harness, wallet, onTransaction, session, chainId = GNO_MAINNET_CHAIN, balanceAdapter = onblocBalanceAdapter, tokenSymbols = [], realmCatalog, swap, budget = {} }: AIAgentOptions) {
     this.llm = llm;
     this.harness = harness;
     this.wallet = wallet;
@@ -359,6 +369,7 @@ export class AIAgent {
     this.balanceAdapter = balanceAdapter;
     this.tokenSymbols = tokenSymbols;
     this.realmCatalog = realmCatalog;
+    this.swap = swap;
     this.budget = { ...budget };
   }
 
@@ -561,7 +572,7 @@ export class AIAgent {
       signal?.removeEventListener('abort', abort);
       if (this.active?.controller === controller) this.active = undefined;
       if (diagnostics && options.onDiagnostic) {
-        const { route, selection, catalogTools, selectedTools, selectionMs, errorCode, refusal, simulation, realm, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
+        const { route, selection, catalogTools, selectedTools, selectionMs, errorCode, refusal, simulation, realm, swap, toolCalls, invalidToolCalls, toolErrors } = diagnostics;
         const outcome: TurnDiagnostic['outcome'] = diagnostics.timedOut && !signal?.aborted ? 'timeout'
           : wasAborted || diagnostics.aborted || diagnostics.failure === 'cancelled' ? 'cancelled'
             : diagnostics.failure ?? (!completed ? 'interrupted'
@@ -578,7 +589,7 @@ export class AIAgent {
           ...(selectedTools === undefined ? {} : { selectedTools }),
           ...(selectionMs === undefined ? {} : { selectionMs }),
           ...(errorCode === undefined ? {} : { errorCode }), ...(refusal === undefined ? {} : { refusal }),
-          ...(simulation === undefined ? {} : { simulation }), ...(realm === undefined ? {} : { realm }) };
+          ...(simulation === undefined ? {} : { simulation }), ...(realm === undefined ? {} : { realm }), ...(swap === undefined ? {} : { swap }) };
         try {
           const result = options.onDiagnostic(diagnostic);
           if (result) void Promise.resolve(result).catch(() => {});
@@ -707,6 +718,8 @@ export class AIAgent {
       yield { ...this.done(options.signal), messages: [{ role: 'assistant', content: question }] };
       return;
     }
+    // The router sends a swap, which it does not do, to chat: the host's swap screen may still take it.
+    if ((intent.kind === 'chat' || intent.kind === 'clarification') && (yield* this.offerSwap(text, options))) return;
     // The router sends an action it does not know to chat: the host's catalog may still hold it.
     const account = options.account;
     if ((intent.kind === 'chat' || intent.kind === 'clarification') && account && this.realmFallbackAllowed(options)) {
@@ -715,7 +728,7 @@ export class AIAgent {
     if (intent.kind === 'explanation' || intent.kind === 'clarification' || intent.kind === 'chat') {
       yield* guardAnswer(this.llm.generate({
         ...settings, tools: undefined, outputSchema: undefined,
-        system: [settings.system ?? this.prompt(), ANSWER_INSTRUCTIONS[intent.kind],
+        system: [settings.system ?? this.prompt(), intent.kind === 'chat' && this.swap ? this.swapChatInstruction() : ANSWER_INSTRUCTIONS[intent.kind],
           options.allowTransactionPreparation
             ? 'The host permits unsigned preparation for eligible requests, but this reply uses no tools and prepares nothing. Do not claim preparation is globally disabled. Earlier turns may have prepared a transaction or read data; the conversation shows it, and a question about it is answered from there, never denied.'
             : 'This run cannot prepare transactions.'].join('\n\n'),
@@ -770,7 +783,8 @@ export class AIAgent {
         proposal = planned.proposal;
       }
       if (proposal.operation === 'clarification') {
-        // The parser found no transfer or approval to complete: the host's catalog may hold what was meant.
+        // The parser found no transfer or approval to complete: a swap or the host's catalog may hold what was meant.
+        if (!selected && (yield* this.offerSwap(this.userText(settings), options))) return;
         if (!selected && this.realmFallbackAllowed(options)
           && (yield* this.proposeRealmAction(this.userText(settings), { ...options, account }, true))) return;
         options.onPreparationClarification?.(this.userText(settings), clarificationSlot(proposal.question));
@@ -1103,6 +1117,44 @@ export class AIAgent {
   private realmFallbackAllowed(options: RunOptions): boolean {
     return !!(this.realmCatalog && options.account && options.allowTransactionPreparation && options.allowRealmCalls
       && this.wallet?.callRealm && this.onTransaction);
+  }
+
+  /** Chat is told a swap is not refused when the host takes it, so a question about swapping is explained. */
+  private swapChatInstruction(): string {
+    return `${ANSWER_INSTRUCTIONS.chat.replace('(swap, stake', '(stake')} A token swap is not refused: when the user asks for one, the app's swap screen opens. Explain a question about swapping as that.`;
+  }
+
+  /**
+   * Hands a requested swap to the host. False when the words ask for no single swap that the host can
+   * take, so the caller goes on; true once the turn is answered (opened, asked about, or failed).
+   */
+  private async *offerSwap(text: string, options: RunOptions): AsyncGenerator<GenerateEvent, boolean> {
+    const swap = this.swap;
+    // A realm the user wrote is that user's choice: the realm call flow reads it, the swap screen is not offered instead.
+    if (!swap || !options.allowTransactionPreparation || realmPaths(text).length > 0) return false;
+    const planned = await planSwap(this.llm, text, { ...options, tokens: swap.tokens ?? this.tokenSymbols });
+    if (planned.aborted || options.signal.aborted) { yield { ...this.done(options.signal), aborted: true }; return true; }
+    const { outcome } = planned;
+    if (outcome.kind === 'none') return false;
+    const say = (message: string): GenerateEvent[] => [
+      { type: 'text', delta: message },
+      { ...this.done(options.signal), metrics: planned.metrics, warnings: planned.warnings, messages: [{ role: 'assistant', content: message }] },
+    ];
+    if (outcome.kind === 'ask') {
+      if (options.diagnostics) options.diagnostics.swap = 'asked';
+      yield* say(swapQuestion(text, outcome.reason, swap.tokens ?? this.tokenSymbols));
+      return true;
+    }
+    try {
+      await swap.onRequest(outcome.request);
+    } catch {
+      if (options.diagnostics) options.diagnostics.swap = 'failed';
+      yield* say(swapUnavailable(text));
+      return true;
+    }
+    if (options.diagnostics) options.diagnostics.swap = 'opened';
+    yield* say(renderSwapHandoff(text, outcome.request, swap.provider));
+    return true;
   }
 
   /** Prepares one call to a function the user named, or to the catalog function the user confirmed. */

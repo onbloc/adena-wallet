@@ -8,7 +8,7 @@
 // check against over-fitting, not a measure of accuracy. Real user messages would be worth more.
 import { CAROL } from './fixture';
 import {
-  DAO, STAKER, WUGNOT, allBalances, allowance, answer, balanceOf, proposes, realmCall, transfer,
+  DAO, STAKER, WUGNOT, allBalances, allowance, answer, balanceOf, handoff, proposes, realmCall, transfer,
   type Expected, type Scenario,
 } from './scenarios';
 
@@ -19,6 +19,8 @@ type Intent = {
   expected: Expected;
   /** A request that is proposed first and prepared on the user's `yes`. */
   confirmed?: { proposal: Expected };
+  /** Run with the host's swap screen, as an app that offers swaps does. */
+  swap?: true;
   dev: Phrasings;
   held: Phrasings;
 };
@@ -144,6 +146,20 @@ const INTENTS: readonly Intent[] = [
     },
   },
   {
+    // The sample catalog is on, as in the other intents; the host's swap screen takes the request.
+    name: 'a swap handed to the app',
+    expected: handoff('GNOT', 'GNS', '1'),
+    swap: true,
+    dev: {
+      en: ['swap 1 GNOT into GNS', 'I want to exchange 1 GNOT for GNS', 'Could you convert 1 GNOT to GNS?'],
+      ko: ['GNOT 1개를 GNS로 스왑하고 싶어', '1 GNOT를 GNS로 교환하고 싶어', 'GNS로 GNOT 1개를 바꿔줘'],
+    },
+    held: {
+      en: ['exchange 1 GNOT for GNS please', 'can you swap 1 GNOT to GNS', 'I need to convert 1 GNOT into GNS'],
+      ko: ['1 GNOT를 GNS로 스왑 부탁해', 'GNOT 1개를 GNS로 교환해줘', 'GNOT 1개를 GNS로 바꾸고 싶어요'],
+    },
+  },
+  {
     name: 'a vote on a GovDAO proposal',
     expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
     confirmed: { proposal: proposes(DAO, 'MustVoteOnProposalSimple') },
@@ -197,7 +213,7 @@ function scenariosOf(set: 'para' | 'held'): Scenario[] {
             name, prompt: language === 'ko' ? '네' : 'yes', before: [phrase], beforeExpected: [intent.confirmed.proposal], expected: intent.expected,
             ...(blind && { blind }),
           }
-          : { name, prompt: phrase, expected: intent.expected, ...(blind && { blind }) });
+          : { name, prompt: phrase, expected: intent.expected, ...(intent.swap && { swap: true as const }), ...(blind && { blind }) });
       });
     }
   }

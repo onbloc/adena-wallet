@@ -23,7 +23,7 @@ function withoutQuotations(text: string): string {
     .replace(/(^|[^\p{L}\p{N}])'[^'\n]*'(?=$|[^\p{L}\p{N}])/gu, '$1 ');
 }
 
-function asksAboutAction(text: string): boolean {
+export function asksAboutAction(text: string): boolean {
   return /\b(?:how|why|whether|what|when|where|who|if|recommend|recommendation|advice|advise|suggest|explain|hypothetical)\b/i.test(text)
     || /\b(?:should|shall|can|could|would|will|do|may|might)\s+(?:i|we)\b/i.test(text)
     || /\bshould\s+you\b/i.test(text)
@@ -98,7 +98,7 @@ function negatesAction(text: string, operation: Operation): boolean {
 }
 
 // A later retraction or condition withdraws an otherwise explicit request.
-function retractsAction(text: string): boolean {
+export function retractsAction(text: string): boolean {
   return /\bnever\s*mind\b|\bunless\b|\bactually,?\s*(?:don['’]?t|do\s+not|cancel|forget|stop)|\b(?:cancel|forget|scratch|ignore)\s+(?:that|it|this)\b/iu.test(text)
     || /취소|없던\s*걸로|됐어|그만\s*(?:할래|해|둘래|둬)|말고\s*(?:취소|됐)/u.test(text);
 }

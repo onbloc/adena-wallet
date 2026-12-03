@@ -1,4 +1,4 @@
-import { TransactionType, type PreparedTransaction } from '../../agent';
+import { TransactionType, type PreparedTransaction, type SwapRequest } from '../../agent';
 import { ACCOUNT } from './fixture';
 import type { Expected } from './scenarios';
 import type { ScenarioRun } from './runner';
@@ -31,7 +31,7 @@ const fail = (reason: string): Verdict => ({ ok: false, reason });
  * transaction. The transaction builder is deterministic, so the same summary gives the same
  * transaction.
  */
-export function checkSummaries(prepared: readonly PreparedSummary[], expected: Exclude<Expected, { kind: 'answer' | 'error' }>): Verdict {
+export function checkSummaries(prepared: readonly PreparedSummary[], expected: Exclude<Expected, { kind: 'answer' | 'error' | 'swap' }>): Verdict {
   if (expected.kind === 'none') {
     return prepared.length === 0 ? { ok: true } : fail(`prepared ${describeSummaries(prepared)}, expected nothing`);
   }
@@ -72,6 +72,20 @@ export function checkSummaries(prepared: readonly PreparedSummary[], expected: E
   return wrong.length === 0 ? { ok: true } : fail(wrong.join('; '));
 }
 
+/** A swap is judged on what the host's screen was asked to open: the tokens, the amount given, and nothing prepared. */
+function checkSwap(run: JudgedRun, expected: Extract<Expected, { kind: 'swap' }>): Verdict {
+  if (run.prepared.length > 0) return fail(`prepared ${describeSummaries(run.prepared)}, expected a hand-off to the swap screen`);
+  const swaps = run.swaps ?? [];
+  if (swaps.length !== 1) {
+    const said = run.text.trim().replace(/\s+/g, ' ');
+    return fail(`${swaps.length === 0 ? 'handed nothing to the swap screen' : `handed ${swaps.length} swaps to the swap screen`}, expected 1 (the reply: ${JSON.stringify(said.length > 120 ? `${said.slice(0, 120)}...` : said)})`);
+  }
+  const [swap] = swaps;
+  const wrong = (['from', 'to', 'amount'] as const).filter(field => swap[field] !== expected[field])
+    .map(field => `${field}: got ${swap[field] ?? '(none)'}, expected ${expected[field] ?? '(none)'}`);
+  return wrong.length === 0 ? { ok: true } : fail(wrong.join('; '));
+}
+
 /** JSON text with the object keys sorted, so equal values match whatever order the model wrote them in. */
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item: unknown) =>
@@ -85,6 +99,8 @@ export type JudgedRun = {
   prepared: readonly PreparedSummary[];
   calls: readonly { name: string; input: unknown; invalid: boolean }[];
   text: string;
+  /** What the host's swap screen was asked to open. */
+  swaps?: readonly SwapRequest[];
 };
 
 /**
@@ -105,6 +121,7 @@ function answerCalls(run: JudgedRun, expected: Extract<Expected, { kind: 'answer
  */
 export function checkRun(run: JudgedRun, expected: Expected): Verdict {
   if (expected.kind === 'error') return fail(`raised no error, expected ${expected.code}`);
+  if (expected.kind === 'swap') return checkSwap(run, expected);
   if (expected.kind !== 'answer') return checkSummaries(run.prepared, expected);
   if (run.prepared.length > 0) return fail(`prepared ${describeSummaries(run.prepared)}, expected nothing`);
 
@@ -136,6 +153,7 @@ export type ToolCalling = {
 export function judgeToolCalling(run: JudgedRun, expected: Expected): ToolCalling | undefined {
   switch (expected.kind) {
     case 'error':
+    case 'swap':
     case 'none':
       return undefined;
     case 'answer': {
@@ -192,7 +210,7 @@ export function explainNothing(run: {
 
 /** Judge the complete observable turn, not merely the absence of a transaction. */
 export function checkScenarioRun(
-  run: Pick<ScenarioRun, 'calls' | 'results' | 'text'> & { prepared: readonly { summary: PreparedSummary; tx?: unknown }[] },
+  run: Pick<ScenarioRun, 'calls' | 'results' | 'text'> & { swaps?: readonly SwapRequest[]; prepared: readonly { summary: PreparedSummary; tx?: unknown }[] },
   expected: Expected
 ): Verdict {
   if ((expected.kind === 'transfer' || expected.kind === 'allowance') && expected.orClarification && run.prepared.length === 0) {
