@@ -37,16 +37,24 @@ describe('SendRecipientScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('QrScanner', { returnKey: 'SendRecipient-1' });
   });
 
-  it('fills the field from a scanned address, resolves it and consumes the param', async () => {
+  it('goes straight to the amount step for a valid scanned address and consumes the param', async () => {
     const { navigation, rerender } = await setup();
 
     await rerender({ tokenId: 'ugnot', scannedAddress: ADDRESS });
 
-    expect(screen.getByLabelText('Search name or address').props.value).toBe(ADDRESS);
-    expect(screen.getByTestId('recipient-result')).toBeTruthy();
     expect(navigation.setParams).toHaveBeenCalledWith({ scannedAddress: undefined });
-    await fireEvent.press(screen.getByTestId('recipient-result'));
     expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: ADDRESS, tokenId: 'ugnot' });
+    // Coming back keeps the scanned address in the field.
+    expect(screen.getByLabelText('Search name or address').props.value).toBe(ADDRESS);
+  });
+
+  it('keeps an invalid scan in the field without leaving', async () => {
+    const { navigation, rerender } = await setup();
+
+    await rerender({ tokenId: 'ugnot', scannedAddress: 'not-an-address' });
+
+    expect(screen.getByLabelText('Search name or address').props.value).toBe('not-an-address');
+    expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
   });
 
   it('normalizes an all-uppercase address before matching and sending', async () => {

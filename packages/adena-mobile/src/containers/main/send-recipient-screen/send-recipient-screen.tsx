@@ -25,10 +25,18 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   }
 
   useEffect(() => {
-    if (scannedAddress) {
-      navigation.setParams({ scannedAddress: undefined });
+    if (!scannedAddress) {
+      return;
     }
-  }, [navigation, scannedAddress]);
+
+    navigation.setParams({ scannedAddress: undefined });
+    // A valid scan goes straight to the amount step; otherwise it stays in the field to fix.
+    const scanned = chainRegistry.forNetwork(network).normalizeAddress(scannedAddress.trim(), network);
+
+    if (scanned) {
+      navigation.navigate('SendAmount', { toAddress: scanned, tokenId });
+    }
+  }, [chainRegistry, navigation, network, scannedAddress, tokenId]);
 
   const trimmed = query.trim();
   // Canonical lowercase form, so `G1…` input matches own accounts and saved entries and is what gets signed.
