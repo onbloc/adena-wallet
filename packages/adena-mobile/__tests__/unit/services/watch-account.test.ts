@@ -1,6 +1,8 @@
-import { fromBech32, toBech32 } from '@cosmjs/encoding';
+import { ripemd160, sha256 } from '@cosmjs/crypto';
+import { fromBech32, fromHex, toBech32 } from '@cosmjs/encoding';
 
 import { isAppError } from '../../../src/core/errors';
+import { keyPairFromPrivateKey } from '../../../src/crypto/key-pair';
 import { AccountKind, isKeyAccount, isWatchAccount, requireKeyAccount, WatchAccount } from '../../../src/domain/account';
 import { TransactionDraft } from '../../../src/domain/transaction';
 import { buildResolveUsernameExpression, GNO_USERS_REALM } from '../../../src/repositories/chain/gno/gno-chain.repository';
@@ -173,6 +175,38 @@ describe('view-only accounts', () => {
 
       await container.walletService.removeWatchAccount(watch.id);
       expect(service.getAccounts().map(item => item.id)).toEqual([account.id]);
+      expect(service.getCurrentAccount()?.id).toBe(account.id);
+    });
+
+    it('drops the view-only entry when the key for its address is imported', async () => {
+      const { container, service, network } = await setup();
+      const privateKey = '2'.repeat(64);
+      const address = toBech32('g', ripemd160(sha256(keyPairFromPrivateKey(fromHex(privateKey)).publicKey)));
+      const watch = await service.addWatchAccount(address, network);
+      const dropScoped = jest.spyOn(container.tokenService, 'removeAccount');
+
+      expect(service.getCurrentAccount()?.id).toBe(watch.id);
+
+      const imported = await container.walletService.importPrivateKey(privateKey);
+
+      expect(service.getAccounts().filter(item => service.getAddress(item, network) === address).map(item => item.id)).toEqual([imported.id]);
+      expect(service.getCurrentAccount()?.id).toBe(imported.id);
+      expect(dropScoped).toHaveBeenCalledWith(watch.id);
+    });
+
+    it('drops the view-only entry when a new HD account derives its address', async () => {
+      const { service, network, account } = await setup();
+      const other = await service.createAccount(account.keyringId, account.keyringType);
+      const address = service.getAddress(other, network);
+
+      service.removeAccount(other.id);
+      const watch = await service.addWatchAccount(address, network);
+
+      service.selectAccount(account.id);
+      const recreated = await service.createAccount(account.keyringId, account.keyringType);
+
+      expect(service.getAccounts().map(item => item.id)).not.toContain(watch.id);
+      expect(service.getAddress(recreated, network)).toBe(address);
       expect(service.getCurrentAccount()?.id).toBe(account.id);
     });
 

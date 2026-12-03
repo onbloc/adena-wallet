@@ -95,7 +95,9 @@ export class WalletService {
     private readonly restoreMarker?: RestoreMarker,
     private readonly restoreScopedData?: RestoreScopedData,
     private readonly backupReminder?: BackupReminder,
-  ) {}
+  ) {
+    accountService.onWatchAccountReplaced(accountId => accountScopedData.forEach(store => store.removeAccount(accountId)));
+  }
 
   async getStatus(): Promise<WalletStatus> {
     // An unfinished reset stays on the lock screen, where the reset can be retried.

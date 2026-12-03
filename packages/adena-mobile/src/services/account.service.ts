@@ -1,3 +1,4 @@
+import { ripemd160, sha256 } from '@cosmjs/crypto';
 import { fromBase64, fromBech32, toBase64, toBech32 } from '@cosmjs/encoding';
 
 import { AppError, AppErrorCode } from '../core/errors';
@@ -76,6 +77,9 @@ const addressBytes = (address: string): string | null => {
   }
 };
 
+// Gno and AtomOne both derive the address as ripemd160(sha256(pubkey)), so the bytes are prefix-free.
+const publicKeyAddressBytes = (publicKey: string): string => toBase64(ripemd160(sha256(fromBase64(publicKey))));
+
 // Same shape r/sys/users accepts for a name; anything else cannot be registered.
 const USERNAME_PATTERN = /^[a-z][a-z0-9]*([_-][a-z0-9]+)*$/;
 const USERNAME_MAX_LENGTH = 64;
@@ -99,6 +103,29 @@ export class AccountService {
     private readonly random: () => number = Math.random,
     private readonly mutations: SerialQueue = new SerialQueue(),
   ) {}
+
+  private readonly replacedWatchListeners = new Set<(accountId: string) => void>();
+
+  // Called with the id of a view-only account dropped because its key was added, so account-scoped data can go too.
+  onWatchAccountReplaced(listener: (accountId: string) => void): () => void {
+    this.replacedWatchListeners.add(listener);
+    return () => this.replacedWatchListeners.delete(listener);
+  }
+
+  // A key account supersedes a view-only account for the same address; the watch entry is dropped in the same write.
+  private saveReplacingWatchAccounts(accounts: Account[], added: KeyAccount[]): void {
+    const addedBytes = new Set(added.map(account => publicKeyAddressBytes(account.publicKey)));
+    const replaced = accounts.filter(account => isWatchAccount(account) && addedBytes.has(addressBytes(account.address) ?? ''));
+    const currentId = this.accountRepository.getCurrentAccountId();
+
+    this.accountRepository.saveAccounts(accounts.filter(account => !replaced.includes(account)));
+
+    if (!currentId || replaced.some(account => account.id === currentId)) {
+      this.accountRepository.setCurrentAccountId(added[0].id);
+    }
+
+    replaced.forEach(account => this.replacedWatchListeners.forEach(listener => listener(account.id)));
+  }
 
   getAccounts(): Account[] {
     return this.accountRepository.getAccounts();
@@ -198,12 +225,7 @@ export class AccountService {
       ...this.resolveAvatarColor(accounts, avatarColor),
     };
 
-    this.accountRepository.saveAccounts([...accounts, account]);
-
-    if (!this.accountRepository.getCurrentAccountId()) {
-      this.accountRepository.setCurrentAccountId(account.id);
-    }
-
+    this.saveReplacingWatchAccounts([...accounts, account], [account]);
     return account;
   }
 
@@ -249,11 +271,7 @@ export class AccountService {
     }
 
     if (added.length > 0) {
-      this.accountRepository.saveAccounts(accounts);
-
-      if (!this.accountRepository.getCurrentAccountId()) {
-        this.accountRepository.setCurrentAccountId(added[0].id);
-      }
+      this.saveReplacingWatchAccounts(accounts, added);
     }
 
     return added;
