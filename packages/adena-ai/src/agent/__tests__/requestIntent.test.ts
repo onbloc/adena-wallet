@@ -641,6 +641,13 @@ describe('preparation argument proposals', () => {
       });
     });
 
+    it('accepts the native base-unit denomination when GNOT is known', async () => {
+      const { llm } = scriptedLlm(classificationEvents(sendToken(symbol('ugnot'))));
+      await expect(proposePreparation(llm, say('Send 1 ugnot to carol'), known)).resolves.toMatchObject({
+        proposal: { operation: 'transfer', asset: { kind: 'symbol', value: 'ugnot' }, amount: { kind: 'exact', value: '1' } },
+      });
+    });
+
     it.each(['Let carol spend 1 GNOT.', 'Let carol spend 1 GNOT...', 'carol에게 1 GNOT.'])(
       'recognizes an exact symbol before sentence punctuation: %s', async text => {
         const { llm } = scriptedLlm(classificationEvents(sendToken(symbol('GNOT'))));

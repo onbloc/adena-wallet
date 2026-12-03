@@ -1,3 +1,12 @@
+import { simulateStreamingMiddleware, wrapLanguageModel } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
+import { AIAgent, type PreparedTransaction } from '../../../../agent';
+import { ACCOUNT, FRIEND } from '../../../../agent/testing/fakeWallet';
+import { intentReplyText } from '../../../../agent/testing/intentReply';
+import { transactionOf } from '../../../../agent/testing/actions';
+import { Harness } from '../../../../harness/core';
+import { LLMFromModel } from '../../../../llm/core';
+import { MockWalletSdk } from '../../../wallet/mockWalletSdk';
 import { GNO_MAINNET_CHAIN } from '../../../../harness/mcp';
 import { boundedNumber, parseArgs, parseChatArgs, resolveOnblocEnv } from '../cli';
 
@@ -111,5 +120,61 @@ describe('boundedNumber', () => {
 
   it('allows fractions when integers are not required', () => {
     expect(boundedNumber(values('0.2'), 'n', 1, 0, 2, false)).toBe(0.2);
+  });
+});
+
+describe('chat snapshot token preparation', () => {
+  const coinPath = 'gno.land/r/demo/coin';
+  const lookalikePath = 'gno.land/r/demo/gnot';
+  const usage = { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
+  const answer = (text: string) => ({ content: [{ type: 'text' as const, text }], finishReason: { unified: 'stop' as const, raw: 'stop' }, usage, warnings: [] });
+
+  it.each([
+    { token: 'COIN', amount: '1.25', path: coinPath, units: '125000000' },
+    { token: 'GNOT', amount: '1', path: undefined, units: '1000000' },
+    { token: 'ugnot', amount: '1000000', path: undefined, units: '1000000' },
+    { token: lookalikePath, amount: '1.25', path: lookalikePath, units: '1250' },
+  ])('prepares $token with its own identity and precision', async ({ token, amount, path, units }) => {
+    const wallet = new MockWalletSdk({
+      accounts: [{
+        name: 'Snapshot', address: ACCOUNT, balances: { GNOT: '10', GNS: '0' },
+        holdings: [
+          { symbol: 'COIN', packagePath: coinPath, amount: '2', decimals: 8 },
+          { symbol: 'GNOT', packagePath: lookalikePath, amount: '2', decimals: 3 },
+        ],
+      }],
+      contacts: [FRIEND],
+    });
+    const request = {
+      operation: 'transfer', recipient: FRIEND.alias,
+      asset: { kind: token === lookalikePath ? 'id' : 'symbol', value: token },
+      amount: { kind: 'exact', value: amount },
+    };
+    const model = new MockLanguageModelV4({
+      doGenerate: [answer(intentReplyText({ kind: 'prepare' })), answer(JSON.stringify(request))],
+    });
+    const llm = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }));
+    const prepared: PreparedTransaction[] = [];
+    const agent = new AIAgent({
+      llm, harness: new Harness(), wallet, tokenSymbols: wallet.getTokenSymbols(ACCOUNT),
+      onAction: transaction => { prepared.push(transactionOf(transaction)); },
+    });
+
+    for await (const _event of agent.run({ prompt: `Send ${amount} ${token} to carol` }, {
+      account: ACCOUNT, allowTransactionPreparation: true,
+    })) { /* Drain the turn. */ }
+
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0].summary).toMatchObject({
+      from: ACCOUNT, to: FRIEND.address, amount: token === 'ugnot' ? '1' : amount,
+      token: path === coinPath ? 'COIN' : 'GNOT',
+    });
+    expect(prepared[0].tx).toEqual({
+      chainId: 'gnoland-1',
+      messages: path
+        ? [{ type: '/vm.m_call', value: { caller: ACCOUNT, pkg_path: path, func: 'Transfer', args: [FRIEND.address, units], send: '' } }]
+        : [{ type: '/bank.MsgSend', value: { from_address: ACCOUNT, to_address: FRIEND.address, amount: `${units}ugnot` } }],
+      signatures: [],
+    });
   });
 });

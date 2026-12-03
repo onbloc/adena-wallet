@@ -12,24 +12,28 @@ export const MOCK_REALM_ACTIONS: readonly RealmAction[] = [
       choices: [{ value: 'YES', aliases: ['agree', '찬성', '동의', '네'] }, { value: 'NO', aliases: ['disagree', 'against', '반대'] }],
     }],
     keywords: ['vote', 'govdao', 'proposal', 'governance', '투표', '거버넌스', '제안'],
+    examples: { en: ['Vote YES on GovDAO proposal 5'], ko: ['GovDAO 5번 제안에 YES로 투표해줘'] },
   },
   {
     id: 'profile_set_text', title: 'Set a text field of your profile', description: 'Sets one text field of your on-chain profile, such as a nickname or bio.',
     path: 'gno.land/r/demo/profile', func: 'SetStringField',
     params: [{ name: 'field', type: 'string', hint: 'the field name, e.g. nickname' }, { name: 'value', type: 'string', hint: 'the new text' }],
     keywords: ['profile', 'nickname', 'bio', '프로필', '닉네임'],
+    examples: { en: ['Set my profile field nickname to alice'], ko: ['내 프로필의 nickname 필드를 alice로 바꿔줘'] },
   },
   {
     id: 'staker_collect_reward', title: 'Collect GnoSwap staking rewards', description: 'Collects the staking rewards of one of your GnoSwap positions.',
     path: 'gno.land/r/gnoswap/staker', func: 'CollectReward',
     params: [{ name: 'positionId', type: 'uint64', hint: 'the position number' }],
     keywords: ['reward', 'staking', 'stake', 'position', 'gnoswap', '보상', '스테이킹', '포지션'],
+    examples: { en: ['Collect rewards for position 12 on GnoSwap'], ko: ['GnoSwap 포지션 12번의 보상을 수령해줘'] },
   },
   {
     id: 'wugnot_withdraw', title: 'Unwrap wGNOT into GNOT', description: 'Turns wrapped GNOT (wGNOT) back into GNOT.',
     path: 'gno.land/r/gnoland/wugnot', func: 'Withdraw',
     params: [{ name: 'amount', type: 'int64', hint: 'the amount in ugnot (6 decimals)' }],
     keywords: ['unwrap', 'wgnot', 'wrapped', 'withdraw', '언랩', '래핑'],
+    examples: { en: ['Unwrap 5000000 wGNOT'], ko: ['wGNOT 5000000 언랩해줘'] },
   },
 ];
 

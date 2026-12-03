@@ -1,4 +1,4 @@
-import type { AIAgent, BalanceResult, GenerateEvent as AgentEvent, PreparedTransaction, SwapOptions, SwapRequest, WalletOperationOptions } from 'adena-ai-llm-poc';
+import type { AgentAction, AIAgent, BalanceResult, GenerateEvent as AgentEvent, SwapOptions, SwapRequest, WalletOperationOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 import type { LLMOnDevice } from 'adena-ai-llm-poc/llm/device';
 
@@ -514,7 +514,7 @@ export class AiAssistantService implements AccountScopedData {
     });
     const wallet = this.wallet.createSdk(library, account, network);
     const tokenSymbols = await this.wallet.getTokenSymbols(account, network);
-    const swap = await this.swapOption(conversation, network);
+    const swapping = await this.swapOption(network);
 
     if (!isCurrent()) {
       throw new Error('The operation was aborted');
@@ -525,14 +525,21 @@ export class AiAssistantService implements AccountScopedData {
       llm,
       harness,
       wallet,
-      onTransaction: (prepared: PreparedTransaction, options?: WalletOperationOptions): void => {
-        if (conversation.active && !conversation.active.controller.signal.aborted && !options?.signal.aborted) {
-          conversation.drafts.push(prepared.tx as AiTransferDraft);
+      onAction: (action: AgentAction, options: WalletOperationOptions): void => {
+        if (!conversation.active || conversation.active.controller.signal.aborted || options.signal.aborted) {
+          return;
+        }
+
+        if (action.kind === 'transaction') {
+          conversation.drafts.push(action.tx as AiTransferDraft);
+        }
+        else {
+          conversation.swaps.push(toSwapRequest(action.request, swapping?.tokens ?? []));
         }
       },
       session: conversation.session,
       tokenSymbols,
-      swap,
+      swap: swapping?.swap,
     });
 
     conversation.agent = agent;
@@ -540,24 +547,17 @@ export class AiAssistantService implements AccountScopedData {
     return agent;
   }
 
-  // A swap the user asks for opens the swap screen, which quotes and signs; the agent only hands it over.
-  // Without GnoSwap on the network the agent declines swaps.
-  private async swapOption(conversation: Conversation, network: Network): Promise<SwapOptions | undefined> {
+  // A swap the user asks for is handed to the swap screen, which quotes and signs. Without GnoSwap on the network
+  // the agent declines swaps; `tokens` are the screen's tokens that the request's symbols resolve to.
+  private async swapOption(network: Network): Promise<{ swap: SwapOptions; tokens: SwapToken[] } | undefined> {
     if (!this.swapService?.isSupported(network)) {
       return undefined;
     }
 
     // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
-    const tokens = await this.swapService.getTokens(network).catch(() => undefined);
+    const tokens = await this.swapService.getTokens(network).catch((): SwapToken[] => []);
 
-    return {
-      ...(tokens && { tokens: [...new Set(tokens.map(token => token.symbol))] }),
-      onRequest: (request: SwapRequest): void => {
-        if (conversation.active && !conversation.active.controller.signal.aborted) {
-          conversation.swaps.push(toSwapRequest(request, tokens ?? []));
-        }
-      },
-    };
+    return { tokens, swap: tokens.length > 0 ? { tokens: [...new Set(tokens.map(token => token.symbol))] } : {} };
   }
 
   private* drainHandoffs(conversation: Conversation, isCurrent: () => boolean): Generator<AiRunEvent> {

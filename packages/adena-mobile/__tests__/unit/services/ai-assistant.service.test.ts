@@ -1,4 +1,4 @@
-import type { GenerateEvent, PreparedTransaction, SwapOptions } from 'adena-ai-llm-poc';
+import type { ActionHandler, AgentAction, GenerateEvent, SwapOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 
 import { createContainer } from '../../../src/di/container';
@@ -22,6 +22,10 @@ const ONYX_NETWORK = networkById('onyx-1');
 const OWNER = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 const done: GenerateEvent = { type: 'done', aborted: false, warnings: [], messages: [], metrics: { totalMs: 1, ttftMs: null } };
 
+const live = { signal: new AbortController().signal };
+const transaction = (tx: unknown): AgentAction => ({ kind: 'transaction', tx, summary: {} } as AgentAction);
+const handoff = (request: { from: string; to: string; amount?: string }): AgentAction => ({ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request });
+
 async function collect(events: AsyncIterable<AiRunEvent>): Promise<AiRunEvent[]> {
   const result: AiRunEvent[] = [];
 
@@ -41,7 +45,7 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
   await settings.saveApiKey('sk-first-same');
   const chats = new StorageAiChatRepository(store);
 
-  type Options = { session: ChatSession; onTransaction(prepared: PreparedTransaction): void; swap?: SwapOptions };
+  type Options = { session: ChatSession; onAction: ActionHandler; swap?: SwapOptions };
   let execute = async function* (options: Options, prompt: string): AsyncGenerator<GenerateEvent> {
     options.session.complete(prompt, 'answer');
     yield { type: 'text', delta: 'answer' };
@@ -273,7 +277,7 @@ describe('AiAssistantService', () => {
       started.resolve();
       await release.promise;
       options.session.complete(prompt, 'late answer');
-      options.onTransaction({ tx: { id: 'late' }, summary: {} } as PreparedTransaction);
+      options.onAction(transaction({ id: 'late' }), live);
       yield { type: 'text', delta: 'late answer' };
       yield done;
     });
@@ -364,7 +368,7 @@ describe('AiAssistantService', () => {
     const draft = { id: 'prepared' } as AiTransferDraft;
 
     env.setExecute(async function* (options) {
-      options.onTransaction({ tx: draft, summary: {} } as PreparedTransaction);
+      options.onAction(transaction(draft), live);
       yield done;
     });
     expect(await env.run()).toContainEqual({ type: 'draft', draft });
@@ -400,7 +404,7 @@ describe('AiAssistantService', () => {
       const env = await setup(swapService(true, new Error('offline')));
 
       await env.run();
-      expect(env.agents[0].options.swap).toEqual({ onRequest: expect.any(Function) });
+      expect(env.agents[0].options.swap).toEqual({});
     });
 
     it('hands the request over as an event with the screen tokens it resolved to, preferring a verified busy token', async () => {
@@ -412,7 +416,7 @@ describe('AiAssistantService', () => {
       ]));
 
       env.setExecute(async function* (options) {
-        await options.swap?.onRequest({ from: 'gnot', to: 'GNS', amount: '1' });
+        await options.onAction(handoff({ from: 'gnot', to: 'GNS', amount: '1' }), live);
         yield done;
       });
 
@@ -424,10 +428,10 @@ describe('AiAssistantService', () => {
       const controller = new AbortController();
 
       env.setExecute(async function* (options) {
-        await options.swap?.onRequest({ from: 'GNOT', to: 'XYZ' });
+        await options.onAction(handoff({ from: 'GNOT', to: 'XYZ' }), live);
         yield { type: 'text', delta: 'Opening the swap screen.' };
         controller.abort();
-        await options.swap?.onRequest({ from: 'GNOT', to: 'GNS' });
+        await options.onAction(handoff({ from: 'GNOT', to: 'GNS' }), live);
         yield done;
       });
 
@@ -668,8 +672,8 @@ describe('AiAssistantService', () => {
     const second = { id: 'second' } as AiTransferDraft;
 
     env.setExecute(async function* (options) {
-      options.onTransaction({ tx: first, summary: {} } as PreparedTransaction);
-      options.onTransaction({ tx: second, summary: {} } as PreparedTransaction);
+      options.onAction(transaction(first), live);
+      options.onAction(transaction(second), live);
       yield { type: 'text', delta: 'old-chain text' };
       yield done;
     });

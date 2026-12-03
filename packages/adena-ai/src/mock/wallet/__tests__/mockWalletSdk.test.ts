@@ -2,7 +2,7 @@ import { TransactionType, WalletErrorCode, type RealmCallParams } from '../../..
 import { INVALID_ADDRESS_LENGTH_MESSAGE, isValidAddress } from '../address';
 import { FIXTURE } from '../fixture';
 import { MockWalletSdk } from '../mockWalletSdk';
-import { TokenSymbol } from '../tokens';
+import { TOKEN_SYMBOLS, TokenSymbol } from '../tokens';
 
 const [acc1] = FIXTURE.accounts;
 const other = FIXTURE.contacts[0].address;
@@ -339,6 +339,49 @@ describe('inspect', () => {
 });
 
 describe('owner-scoped holdings snapshots', () => {
+  it.each([1, 2])('keeps native transfers and approvals separate from %s GNOT lookalikes', async (count) => {
+    const holdings = [
+      { symbol: 'GNOT', packagePath: 'gno.land/r/a/gnot', amount: '0.5', decimals: 8 },
+      { symbol: 'gNoT', packagePath: 'gno.land/r/b/gnot', amount: '0.5', decimals: 2 },
+    ].slice(0, count);
+    const sdk = new MockWalletSdk({ accounts: [{ ...acc1, holdings }] });
+    for (const token of ['GNOT', ' gNoT ', 'ugnot', ' UGNOT ']) {
+      const { summary, tx } = await sdk.transfer(send('1', token));
+      expect(summary).toEqual({
+        type: TransactionType.Transfer, chainId: 'gnoland-1', from: acc1.address, to, amount: '1', token: 'GNOT',
+      });
+      expect(tx).toEqual({
+        chainId: 'gnoland-1',
+        messages: [{ type: '/bank.MsgSend', value: { from_address: acc1.address, to_address: to, amount: '1000000ugnot' } }],
+        signatures: [],
+      });
+      await expect(sdk.approve(give('1', token))).rejects.toMatchObject({ code: WalletErrorCode.UnsupportedToken });
+    }
+    await expect(sdk.transfer(send('0.00000001', 'GNOT')))
+      .rejects.toMatchObject({ code: WalletErrorCode.InvalidAmount });
+    for (const holding of holdings) {
+      for (const [prepared, func] of [
+        [await sdk.transfer(send('0.25', holding.packagePath)), 'Transfer'],
+        [await sdk.approve(give('0.25', holding.packagePath, to)), 'Approve'],
+      ] as const) {
+        expect(prepared.summary).toMatchObject({
+          token: holding.symbol, packagePath: holding.packagePath, amount: '0.25',
+        });
+        expect(prepared.tx).toEqual({
+          chainId: 'gnoland-1',
+          messages: [{
+            type: '/vm.m_call',
+            value: {
+              caller: acc1.address, pkg_path: holding.packagePath, func,
+              args: [to, holding.decimals === 8 ? '25000000' : '25'], send: '',
+            },
+          }],
+          signatures: [],
+        });
+      }
+    }
+  });
+
   it.each([false, true])('retains duplicate-symbol identity and builds actual eight-decimal drafts (reverse=%s)', async (reverse) => {
     const a = 'gno.land/r/gnoswap/gns';
     const b = 'gno.land/r/other/gns';
@@ -387,5 +430,68 @@ describe('owner-scoped holdings snapshots', () => {
       .rejects.toMatchObject({ code: WalletErrorCode.InvalidAmount });
     await expect(sdk.transfer({ ...params, from: other, amount: '1.26' }))
       .rejects.toMatchObject({ code: WalletErrorCode.InsufficientBalance });
+  });
+});
+
+describe('getTokenSymbols', () => {
+  it('retains fixture symbols and exposes only native GNOT for an unknown owner', () => {
+    const sdk = makeSdk();
+    expect(sdk.getTokenSymbols(acc1.address.toUpperCase())).toEqual(TOKEN_SYMBOLS);
+    expect(sdk.getTokenSymbols(to)).toEqual(['GNOT']);
+  });
+
+  it('lists owner symbols in snapshot order and uses them for exact-precision transfers', async () => {
+    const path = 'gno.land/r/a/orbit';
+    const otherPath = 'gno.land/r/b/else';
+    const sdk = new MockWalletSdk({
+      accounts: [
+        {
+          ...acc1,
+          holdings: [
+            { symbol: 'ORBit', packagePath: path, amount: '0.12345678', decimals: 8 },
+            { symbol: 'beta', packagePath: 'gno.land/r/a/beta', amount: '1', decimals: 2 },
+            { symbol: 'BETA', packagePath: 'gno.land/r/b/beta', amount: '1', decimals: 0 },
+            { symbol: 'gnot', packagePath: 'gno.land/r/a/gnot', amount: '1', decimals: 8 },
+          ],
+        },
+        {
+          name: 'second', address: other, balances: { GNOT: '0', GNS: '0' },
+          holdings: [{ symbol: 'Else', packagePath: otherPath, amount: '0.125', decimals: 3 }],
+        },
+      ],
+    });
+    const symbols = sdk.getTokenSymbols(acc1.address.toUpperCase());
+    expect(symbols).toEqual(['GNOT', 'ORBit', 'beta']);
+    expect(sdk.getTokenSymbols(other)).toEqual(['GNOT', 'Else']);
+    expect(sdk.getTokenSymbols(to)).toEqual(['GNOT']);
+    for (const [from, token, amount, pkgPath, units] of [
+      [acc1.address, symbols[1], '0.12345678', path, '12345678'],
+      [other, sdk.getTokenSymbols(other)[1], '0.125', otherPath, '125'],
+    ]) {
+      const prepared = await sdk.transfer({ from, to, token, amount });
+      expect(prepared.summary).toMatchObject({ from, token, packagePath: pkgPath, amount });
+      expect(prepared.tx).toEqual({
+        chainId: 'gnoland-1',
+        messages: [{ type: '/vm.m_call', value: { caller: from, pkg_path: pkgPath, func: 'Transfer', args: [to, units], send: '' } }],
+        signatures: [],
+      });
+    }
+    for (const token of ['ORBit', path]) {
+      for (const from of [other, to]) {
+        await expect(sdk.transfer({ from, to, token, amount: '0.1' }))
+          .rejects.toMatchObject({ code: WalletErrorCode.UnknownToken });
+      }
+    }
+    await expect(sdk.transfer(send('0.1', symbols[2])))
+      .rejects.toMatchObject({
+        code: WalletErrorCode.AmbiguousToken,
+        candidateIds: ['gno.land/r/a/beta', 'gno.land/r/b/beta'],
+      });
+  });
+
+  it('validates addresses with the same messages as balance lookup', () => {
+    const sdk = makeSdk();
+    expect(() => sdk.getTokenSymbols('alice')).toThrow(INVALID_ADDRESS_LENGTH_MESSAGE);
+    expect(() => sdk.getTokenSymbols(invalidChecksum)).toThrow('Not a valid g1... address');
   });
 });

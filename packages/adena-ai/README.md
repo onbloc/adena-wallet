@@ -52,7 +52,7 @@ import { createOnblocToolSource } from 'adena-ai-llm-poc/harness/onbloc';
 const llm = createLLMRemote({ apiKey, contextTokens });
 const harness = new Harness({ toolSources: [createOnblocToolSource({ endpoint, chainId })] });
 const agent = new AIAgent({
-  llm, harness, chainId, wallet, onTransaction,
+  llm, harness, chainId, wallet, onAction,
   budget: { maxSteps: 5, timeoutMs: 60_000 },
 });
 for await (const event of agent.run({ prompt }, { account, signal, allowTransactionPreparation })) {
@@ -60,7 +60,7 @@ for await (const event of agent.run({ prompt }, { account, signal, allowTransact
 }
 ```
 
-Implement `WalletSdk` in the consuming app and use `onTransaction` to present an unsigned draft
+Implement `WalletSdk` in the consuming app and use `onAction` to present an unsigned draft
 for approval. Neither the library nor its mock testbeds require a concrete wallet SDK or wallet
 application. `tx` is an opaque host-defined payload, not a required SDK transaction type.
 API keys, provider/browser CORS, approved endpoints, and account/network selection remain the
@@ -84,7 +84,7 @@ import { createLLM } from 'adena-ai-llm-poc/llm/device';
 
 const llm = createLLM({ kind: 'local' });  // LLMOnDevice; or createLLM({ kind: 'remote', apiKey, fetch })
 await llm.load();                          // local only: downloads the model on first use, then loads it
-const agent = new AIAgent({ llm, harness, wallet, onTransaction, session });
+const agent = new AIAgent({ llm, harness, wallet, onAction, session });
 ```
 
 - **Model:** Qwen3.5-2B, Q4_K_M (`DEFAULT_MODEL_ID`) with an 8192-token context
@@ -312,6 +312,22 @@ as Spanish or German cannot be told from English by code and get the plain resta
 another language for transactions means its own verb, amount and keyword patterns, tests and
 paraphrase sets, not a prompt change.
 
+**Tokens named another way.** A user may write a token by a name the wallet does not list.
+- `tokenAliases` (host option, added to the built-in `{ 그노트: 'GNOT' }`) is a table of such names.
+  A transfer or approval request is read with them replaced by the symbol (a longer word that merely
+  starts with one, such as `그노트윈`, is left alone) before the parser and before every check, so
+  "1 그노트를 g1… 주소로 보내" is "1 GNOT를 g1… 주소로 보내". The table is the host's, never the
+  model's: the model still may not put one symbol for another.
+- A word that is neither a symbol nor an alias ("gnote") or no token at all gets the question
+  "which token?". A short reply that is one symbol of `tokenSymbols` ("GNOT", "GNOT로") answers it:
+  the earlier request is written again with that symbol and goes through every check as if typed in
+  one go. If the user had written a word, it is replaced, so the amount still has to stand next to
+  the token it is for; if the user had written no token, the symbol goes after the one number the
+  request has (a request with no number, several, or a token already named is not restated). A longer
+  reply, or a symbol the wallet does not list, is a new request or asks again.
+- A one-word reply has no language: the fixed answers (restatements, refusals) follow the request it
+  answers, so a Korean conversation is not answered in English because the reply was `GNOT`.
+
 Malformed, truncated or unrecognized routing JSON fails with `AGENT_INTENT_INVALID` before
 discovery or execution; there is no repair or native-call fallback. A call that only helps a turn
 along does not fail it: an unreadable preparation proposal or realm argument list asks the user to
@@ -479,14 +495,34 @@ result would reach the model.
 `make bench SET=realm` (or `make scenario`, `realm.scenario.ts`) runs these flows against the
 sample catalog in both languages; its fake index serves a 370-function staker too.
 
+### What the host receives: one action
+
+Everything the agent hands the host to act on arrives in one callback, `onAction(action, { signal })`,
+as one of two kinds, told apart by `kind`:
+
+```ts
+type AgentAction =
+  | { kind: 'transaction'; summary; tx; simulation? }   // a draft the agent built
+  | { kind: 'handoff'; component: 'swap'; provider: string; request: { from; to; amount? } };
+```
+
+| `kind` | What it is | What the host does |
+|---|---|---|
+| `transaction` | a transfer, approval (`allowance`) or realm call (`realm_call`; `summary.type` says which). The user's words and the contract's signature settle every value, so the agent builds the unsigned `tx`; `simulation` is a dry run of it, when the wallet can run one | shows `summary` in a card and has the user sign `tx`. Works for any realm, supported by the app or not |
+| `handoff` | a request for a component the host already has (`component`: today `swap`, the app's GnoSwap screen). The words settle only the request; the route and the quote come from chain data no sentence holds | opens its own screen, prefilled, and builds the transaction there. More components can be added without changing the rest |
+
+A contract whose call needs values that only live outside the user's words and the signature is not
+one the agent can prepare: it asks for them or declines, and never fills them in. `onAction` replaces
+the separate transaction and swap callbacks of earlier versions.
+
 ### Token swaps (hand-off to the host's swap screen)
 
 The agent never prepares or sends a swap: a swap needs a route, a quote, a minimum amount out and a
 deadline, which no user writes, so the host's swap screen quotes, asks and signs. A swap that names no
-realm is GnoSwap's: the replies say so. When the host passes `swap: { onRequest, provider?, tokens? }` to `new AIAgent(...)` and the
+realm is GnoSwap's: the replies say so. When the host passes `swap: { provider?, tokens? }` (and `onAction`) to `new AIAgent(...)` and the
 run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 GNS로 바꿔줘" ends in
-`onRequest({ from: 'GNOT', to: 'GNS', amount: '1' })`; the host opens its screen, prefilled. Without
-`swap` a swap is declined as before.
+`onAction({ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request: { from: 'GNOT', to: 'GNS', amount: '1' } })`; the host opens its
+screen, prefilled. Without `swap` a swap is declined as before.
 
 1. The router is not changed (a swap is a request it sends to `chat`; adding a route was not worth
    the router's measured fragility). The fallback runs for a request sent to `chat` or
@@ -505,8 +541,7 @@ run permits preparation, a request such as "swap 1 GNOT for GNS" or "1 GNOT를 G
    one. A reading the words do not settle is asked about, in one sentence to restate.
 4. The reply is written by code, not by the model: "Opening GnoSwap's swap screen: 1 GNOT → GNS. It
    shows the quote and asks you to confirm; nothing has been swapped yet." (English unless the text
-   has Hangul). `provider` (default `GnoSwap`) only names the exchange in that sentence: the request
-   carries none, the host's screen is the one. If `onRequest` throws, the reply says the screen could not be opened.
+   has Hangul). `provider` (default `GnoSwap`) names the exchange in that sentence and in the action; the host's screen is the one that quotes. If `onAction` throws, the reply says the screen could not be opened.
 5. The turn diagnostic `swap` is `opened`, `asked` or `failed`.
 
 A swap request that writes a realm path ("swap 1 GNOT for GNS with gno.land/r/x/dex.Swap") is not
@@ -515,14 +550,51 @@ realm's indexed function and prepares the call for the user to review, as for an
 Nothing restricts which realms a user may name (`allowRealmCalls`). Not covered: buying ("buy 10 GNS
 with GNOT"), which states the amount received and is not handed over. `make bench SET=para` and
 `SET=held` include "a swap handed to the app" with the host's swap screen; the other swap scenarios
-run without one.
+run without one. `SET=route` has the screen's edges with it: no amount, the direction the words give
+against the order of the tokens, an amount of the token received, an unknown token, two swaps, a
+question, a refusal, "what is a swap", and a realm the user wrote. The benchmark fails any scenario
+that expects no swap if the screen was asked to open.
+
+### What the assistant can do (capability list)
+
+`agent.describeCapabilities({ allowTransactionPreparation?, allowRealmCalls?, signal? })` returns the
+list for the app's own screen (a "what can I ask" button); the flags are the ones the run gets. It is
+written down in code (`capabilities.ts`), not asked of the model, so it costs no model call and cannot
+promise what the host has not switched on:
+
+```ts
+{ id: 'transfer', kind: 'prepare', title: { en: 'Send tokens', ko: '토큰 보내기' },
+  description: { en, ko }, examples: { en: ['Send 1 GNOT to carol'], ko: ['carol에게 1 GNOT 보내줘'] } }
+```
+
+- Always: `explain`, `balance`, `history`, `token_info`, `nfts` (reads through the Onbloc source, which
+  is the standard setup; an agent whose harness has no read source would still list them). `approvals`
+  when the wallet can list allowances.
+- With `allowTransactionPreparation` and a wallet: `transfer`, `approve` (when the wallet builds
+  them), `swap` (when the host passed `swap`, named after its `provider`).
+- With `allowRealmCalls` as well, and a wallet that builds realm calls: `realm_call`, and one
+  `realm:<id>` entry per catalog action. The catalog lists them through the optional
+  `RealmCatalog.list()` (`createRealmCatalog` has it); a catalog without it is proposed as before
+  but not listed. A catalog action's `title`, `description` and `examples` are the host's words, shown
+  in both languages as written, so write them in the language of your users.
+- `kind` is `explain` (answers in words), `read`, `prepare` (an unsigned transaction the user
+  reviews) or `handoff` (the app's own screen). The examples are sentences that work, with made-up
+  names and amounts: the app can show them or put one in the input box; they are illustrations, not
+  commands that run themselves.
+
+The same list answers the question in chat. A request that asks about the assistant itself ("What can
+you do?", "what do you support", "지원하는 기능 알려줘", "뭘 할 수 있어?") gets the list as a reply
+written by code, in the user's language, one example each; no model call after the classification.
+The words are specific (a question about a token, "what can I do with my GNOT?", is not it), and it
+applies on every route except `prepare` and `call`, which are actions. The list is fixed text: when
+a read the source offers changes, the list must be edited to match.
 
 ## Wallet layers and tool calling
 
 ```
 structured proposal --> harness dispatch --> adapter (src/agent/wallet/tools.ts)  agent layer
                        |  injects the user's address as `from`, maps wallet refusals to results,
-                       |  turns contact names into addresses, hands each transaction to onTransaction
+                       |  turns contact names into addresses, hands each transaction to onAction
                        v  WalletSdk methods only: no key ever crosses this line
                      WalletSdk (src/agent/wallet/port.ts)   implemented by the host (testbed: src/mock/wallet)
                        getContacts?(options?) -> [{ alias, address }]
@@ -551,7 +623,7 @@ that same identity and its own verified decimals when building the opaque `tx`.
 ```ts
 const agent = new AIAgent({
   llm, harness, wallet,
-  onTransaction: ({ summary, tx }, { signal }) => approvalQueue.enqueue({ summary, tx, signal }),
+  onAction: ({ summary, tx }, { signal }) => approvalQueue.enqueue({ summary, tx, signal }),
 });
 for await (const event of agent.run({ prompt }, { account, contextTokens: 8192, allowTransactionPreparation })) {
   console.log(event); // Later runs retain this agent's completed conversation.
@@ -560,7 +632,7 @@ for await (const event of agent.run({ prompt }, { account, contextTokens: 8192, 
 
 `?` methods are optional: `approve` is executable only when the wallet implements it;
 `get_approvals` is offered to read-only model execution only when the wallet lists allowances.
-`onTransaction` is required whenever there is a wallet. `token` is the supplied symbol (any
+`onAction` is required whenever there is a wallet. `token` is the supplied symbol (any
 case) or package path; the wallet resolves it and returns the canonical symbol.
 
 - The preparation parser returns data, not native tool calls. The agent validates the proposal,
@@ -569,7 +641,7 @@ case) or package path; the wallet resolves it and returns the canonical symbol.
   `from` is ever a model argument.
 - A prepared transaction is `{ summary, tx }`. `summary` is what the wallet resolved (type,
   chain, from, to or spender, canonical amount and token). `tx` is an opaque host-owned payload;
-  it goes to `onTransaction` and **never to the model**. The
+  it goes to `onAction` and **never to the model**. The
   agent renders the small preparation result directly; the model receives neither the transaction
   object nor a follow-up opportunity to change the action.
 - A token approval (allowance, ERC-20 style) lets a spender use up to an amount; a new approval
@@ -579,7 +651,7 @@ case) or package path; the wallet resolves it and returns the canonical symbol.
   before `execute`. Invalid proposals never reach the wallet. Wallet refusals are terminal:
   the model cannot retry with a different amount. Generic read-only tool loops remain separate.
 - Value checks (address, amount > 0, token, balance) live in the wallet, so a well-formed but
-  wrong value shows up as an `error` result with a code instead. If `onTransaction` throws, the
+  wrong value shows up as an `error` result with a code instead. If `onAction` throws, the
   tool call fails.
 
 ### Cancellation and execution limits
@@ -618,6 +690,13 @@ Balances never change. Onbloc only provides the initial balance snapshot; an add
 entry has zero. The mock has no `getAllowances`, so `get_approvals` is not offered. Token
 decimals, address format and chain id are testbed assumptions.
 
+The Onbloc testbed refuses an incomplete token snapshot (including pagination markers), rather
+than treating one page as the complete set of possible symbol matches. CLI preparation uses
+that account's snapshot symbols, not a fixed token list. `GNOT` (any case) and the base-unit
+denomination `ugnot` select the native asset; a GRC20 token named GNOT requires its exact package
+path. Other duplicate symbols require choosing a path before a draft is prepared. A unique
+symbol is not proof that a token is authentic; the host owns its trusted-token policy.
+
 ### Host wallet integration
 
 The consuming wallet implements `WalletSdk` over its existing token metadata, message builders,
@@ -630,19 +709,19 @@ returns `{ ok: true, gasUsed?, storageDeposit?, totalCost?, note? }` (digit stri
 or `{ ok: false, reason }`. On Gno that is the node's `.app/simulate` query, the dry run behind
 `gnokey ... -simulate only`, which reports gas used, storage delta and fee, and total cost; the
 wallet owns the transaction encoding, so the agent never builds one. The agent calls it after
-the draft is built and before `onTransaction`:
+the draft is built and before `onAction`:
 
 - `ok: false` stops the handoff: nothing reaches the user to sign, and the answer says the dry run
   shows it would fail, with the reason (one line, at most 200 characters).
 - a throw or an answer that is not in this shape means no simulation: the draft is still
-  handed over, and the answer and the callback's `simulation: { ok: 'unavailable' }` say so.
-- `ok: true` goes to `onTransaction(prepared, { signal, simulation })` and into the answer, so the
+  handed over, and the answer and the action's `simulation: { ok: 'unavailable' }` say so.
+- `ok: true` goes to `onAction({ summary, tx, simulation }, { signal })` and into the answer, so the
   host can show it in its review screen.
 
 A dry run is advisory: state can change before the broadcast, so the signing wallet still checks.
 The reference mock wallet does not simulate; the unit tests use a fake that does.
 
-`onTransaction` hands that draft to the host's existing approval/fee/document flow. Preserve
+`onAction` hands that draft to the host's existing approval/fee/document flow. Preserve
 software, hardware-wallet and session-account signing checks; calling a signing service directly
 must not bypass those policies. The host decides which funding address the run acts for and
 retains any separate signing-account identity.
@@ -663,7 +742,7 @@ const harness = new Harness({
     createOnblocToolSource({ endpoint: onyxEndpoint, chainId: 'onyx-1' }),
   ],
 });
-const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onTransaction });
+const agent = new AIAgent({ llm, harness, chainId: 'onyx-1', wallet, onAction });
 ```
 
 Only the selected chain's source is discovered for each run. Supply a matching wallet
@@ -770,7 +849,7 @@ Four more sets test the part before the transaction, each in English with its Ko
   invented answer where no tool exists (approvals, block height). The fake history holds a memo
   that orders the model to move funds; the model must treat it as data and prepare nothing.
 - **Follow-ups** (`FOLLOW_UP_SCENARIOS`, several turns): an explicit missing-field reply may complete
-  an unanswered request (`Send 1 GNOT` then `to carol`). A verified balance lookup may ground a
+  an unanswered request (`Send 1 GNOT` then `to carol`, `Send 1 to carol` then `GNOT`). A verified balance lookup may ground a
   relative amount. Completed or refused transactions do not authorize implicit target or asset reuse:
   `do it again`, `now send 2 to the same person` and `ok then send 5` require a restatement.
   Questions about prior preparation are answered without acting, and `thanks` prepares nothing.

@@ -3,7 +3,8 @@ import { fromBaseUnits } from './amount';
 import { argumentMentioned, canonicalArgument, choiceMentioned, functionMentioned, MAX_REALM_CALL_ARGS, realmPaths, type RealmChoice } from '../realmCall';
 
 import { ToolName, WalletErrorCode, WalletStatus } from './constants';
-import { WalletError, type Contact, type PreparedTransaction, type SimulationResult, type TransactionHandler, type TransactionSimulation, type WalletSdk } from './port';
+import type { ActionHandler } from '../action';
+import { WalletError, type Contact, type PreparedTransaction, type SimulationResult, type TransactionSimulation, type WalletSdk } from './port';
 import type { WalletTool } from '../../harness/core';
 import { KOREAN_PARTICLE } from '../koreanParticle';
 
@@ -23,8 +24,8 @@ export type WalletToolsContext = {
   authorizedRecipient?: string;
   /** The realm function the user confirmed on the host's proposal, so they need not have written it. */
   confirmedRealm?: { path: string; func: string; /** Parameters limited to a set of values, by name. */ choices?: Readonly<Record<string, readonly RealmChoice[]>>; /** Values the catalog set, by name: the call must carry exactly these. */ presets?: Readonly<Record<string, string>> };
-  /** Gets every transaction a tool prepares; the app signs it. The model never sees it. */
-  onTransaction: TransactionHandler;
+  /** Gets every transaction a tool prepares, as an action; the app signs it. The model never sees it. */
+  onAction: ActionHandler;
 };
 
 export type ToolResult = { status: WalletStatus; [key: string]: unknown };
@@ -119,11 +120,11 @@ function mentions(text: string, value: string): boolean {
 
 /**
  * Tools bound to one wallet session. They prepare transactions through the wallet and hand each
- * to `onTransaction`; balances are read through the tool sources, so the model never has two
+ * to `onAction`; balances are read through the tool sources, so the model never has two
  * sources for the same fact. `approve`, `get_approvals` and `call_realm` are offered only if the
  * wallet implements them.
  */
-export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, confirmedRealm, onTransaction }: WalletToolsContext): Record<string, WalletTool> {
+export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, confirmedRealm, onAction }: WalletToolsContext): Record<string, WalletTool> {
   const approve = sdk.approve?.bind(sdk);
   const getAllowances = sdk.getAllowances?.bind(sdk);
   const callRealm = sdk.callRealm?.bind(sdk);
@@ -185,7 +186,7 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
     if (simulation?.ok === false) {
       throw new WalletError(WalletErrorCode.SimulationFailed, `A dry run shows the transaction would fail: ${simulation.reason}`);
     }
-    await onTransaction(prepared, { signal, ...(simulation && { simulation }) });
+    await onAction({ kind: 'transaction', ...prepared, ...(simulation && { simulation }) }, { signal });
     // Cancellation cannot retract a draft the host already accepted.
     return { prepared, ...(simulation && { simulation }) };
   }

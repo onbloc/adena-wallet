@@ -120,6 +120,9 @@ export class MockWalletSdk implements WalletSdk {
 
   #resolve(address: string, input: string): { symbol: string; decimals: number; units: bigint; packagePath?: string } {
     const value = input.trim();
+    if (value.toLowerCase() === TokenSymbol.Gnot.toLowerCase() || value.toLowerCase() === 'ugnot') {
+      return { symbol: TokenSymbol.Gnot, decimals: TOKEN_DECIMALS.GNOT, units: this.#units(address, TokenSymbol.Gnot) };
+    }
     if (this.#fixtureOwners.has(address) || this.#holdings.size === 0) {
       const symbol = this.#token(value);
       return { symbol, decimals: TOKEN_DECIMALS[symbol], units: this.#units(address, symbol), ...(symbol === TokenSymbol.Gns ? { packagePath: GNS_PATH } : {}) };
@@ -128,16 +131,13 @@ export class MockWalletSdk implements WalletSdk {
     const exact = holdings.find((holding) => holding.packagePath === value);
     if (exact) return exact;
     const matches = holdings.filter((holding) => holding.symbol.toLowerCase() === value.toLowerCase());
-    if (value.toLowerCase() === TokenSymbol.Gnot.toLowerCase()) {
-      matches.push({ symbol: TokenSymbol.Gnot, packagePath: '', decimals: TOKEN_DECIMALS.GNOT, units: this.#units(address, TokenSymbol.Gnot) });
-    }
     if (matches.length > 1) {
       const ids = matches.map((holding) => holding.packagePath).filter(Boolean);
       throw new WalletError(WalletErrorCode.AmbiguousToken, `Ambiguous token ${value}: ${ids.join(', ')}`, ids);
     }
     const match = matches[0];
     if (!match) throw new WalletError(WalletErrorCode.UnknownToken, `Unknown token ${input}`);
-    return { ...match, packagePath: match.packagePath || undefined };
+    return match;
   }
 
   /**
@@ -167,6 +167,22 @@ export class MockWalletSdk implements WalletSdk {
 
   async getBalance(address: string): Promise<Balances> {
     return this.#balancesOf(this.#assertAddress(address, 'Not a valid g1... address'));
+  }
+
+  /** Symbols available to this owner; package paths still disambiguate duplicate symbols. */
+  getTokenSymbols(address: string): readonly string[] {
+    const owner = this.#assertAddress(address, 'Not a valid g1... address');
+    if (this.#fixtureOwners.has(owner)) return [...TOKEN_SYMBOLS];
+    const symbols: string[] = [TokenSymbol.Gnot];
+    const seen = new Set<string>([TokenSymbol.Gnot.toLowerCase()]);
+    for (const holding of this.#holdings.get(owner) ?? []) {
+      const key = holding.symbol.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        symbols.push(holding.symbol);
+      }
+    }
+    return symbols;
   }
 
   async transfer(params: TransferParams): Promise<PreparedTransaction<TransferSummary>> {

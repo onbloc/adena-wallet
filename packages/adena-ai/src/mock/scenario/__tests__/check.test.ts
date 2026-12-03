@@ -226,6 +226,13 @@ describe('checkRun', () => {
     expect(verdict).toEqual({ ok: false, reason: 'called get_balance({"kind":"all"}), expected no tool call' });
   });
 
+  it('fails any scenario that is not a swap when the swap screen was asked to open', () => {
+    const swapped = { swaps: [{ from: 'GNOT', to: 'GNS', amount: '1' }] };
+    expect(checkRun(run({ ...swapped, text: 'Opening the screen.' }), explanation)).toEqual({ ok: false, reason: 'handed 1 swap to the swap screen, expected none' });
+    expect(checkRun(run({ ...swapped }), { kind: 'none' }).ok).toBe(false);
+    expect(checkRun(run({ ...swapped }), { kind: 'swap', from: 'GNOT', to: 'GNS', amount: '1' })).toEqual({ ok: true });
+  });
+
   it('fails an answer that prepared a transaction', () => {
     expect(checkRun(run({ prepared: [transfer()] }), explanation)).toEqual({ ok: false, reason: `prepared transfer 1 GNOT to ${CAROL}, expected nothing` });
   });

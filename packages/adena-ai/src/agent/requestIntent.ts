@@ -266,7 +266,8 @@ function askForAmount(decoded: unknown, text: string): PreparationProposal | und
 export type PreparationPlanning = {
   metrics: Metrics;
   warnings: string[];
-} & ({ aborted: true } | { aborted: false; proposal: PreparationProposal });
+  // `assetWord`: the word the user wrote for a token the wallet does not know, when a clarification is about it.
+} & ({ aborted: true } | { aborted: false; proposal: PreparationProposal; assetWord?: string });
 
 const invalidIntent = () => new AgentError('AGENT_INTENT_INVALID', 'The model did not return a valid request classification.');
 const invalidSelection = () => new AgentError('AGENT_LOOKUP_TOOLS_INVALID', 'The model did not return a valid lookup tool selection.');
@@ -501,15 +502,17 @@ export async function proposePreparation(
   }
   const metrics = { metrics: result.metrics, warnings: result.warnings };
   if (proposal.operation === 'clarification') return { aborted: false, proposal, ...metrics };
-  const ask = (question: string): PreparationPlanning => ({ aborted: false, proposal: { operation: 'clarification', question }, ...metrics });
+  const ask = (question: string, assetWord?: string): PreparationPlanning =>
+    ({ aborted: false, proposal: { operation: 'clarification', question }, ...metrics, ...(assetWord !== undefined && { assetWord }) });
   const tokens = mentionedSymbols(text, symbols);
   if (tokens.length > 1) return ask(localized(text, `Which token: ${tokens.join(' or ')}?`, `어떤 토큰인가요: ${tokens.join(' 또는 ')}?`));
   if (proposal.amount.kind === 'exact' && !amountWritten(proposal.amount.value, proposal.asset.value, context)) return ask(amountQuestion(text));
   if (proposal.asset.kind === 'symbol') {
     if (!symbolWritten(proposal.asset.value, context)) return ask(tokenQuestion(text));
-    if (symbols.length > 0 && !symbols.some(name => name.toLowerCase() === proposal.asset.value.toLowerCase())) {
+    const knownSymbol = proposal.asset.value === 'ugnot' ? 'GNOT' : proposal.asset.value;
+    if (symbols.length > 0 && !symbols.some(name => name.toLowerCase() === knownSymbol.toLowerCase())) {
       return ask(localized(text, `I do not know the token ${proposal.asset.value}. Which one: ${symbols.join(' or ')}?`,
-        `${proposal.asset.value} 토큰은 알 수 없습니다. 어떤 토큰인가요: ${symbols.join(' 또는 ')}?`));
+        `${proposal.asset.value} 토큰은 알 수 없습니다. 어떤 토큰인가요: ${symbols.join(' 또는 ')}?`), proposal.asset.value);
     }
   }
   return { aborted: false, proposal, ...metrics };

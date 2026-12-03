@@ -8,6 +8,7 @@ import { AIAgent } from '../agent';
 import type { PreparationProposal } from '../requestIntent';
 import { ACCOUNT, FRIEND, fakeWallet } from '../testing/fakeWallet';
 import { intentReplyText } from '../testing/intentReply';
+import { transactionOf } from '../testing/actions';
 import { WalletError, type PreparedTransaction } from '../wallet/port';
 
 const usage = { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
@@ -28,7 +29,7 @@ async function run(prompt: string, proposal: PreparationProposal, options: { nat
   const model = new MockLanguageModelV4({ doGenerate: [answer(intentReplyText({ kind: 'prepare' })), answer(JSON.stringify(proposal))] });
   const llm = new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }));
   const harness = new Harness({ toolSources: [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher: mcp.fetcher })] });
-  const agent = new AIAgent({ llm, harness, wallet, onTransaction: transaction => { prepared.push(transaction); } });
+  const agent = new AIAgent({ llm, harness, wallet, onAction: transaction => { prepared.push(transactionOf(transaction)); } });
   const events: GenerateEvent[] = [];
   for await (const event of agent.run({ prompt }, { account: ACCOUNT, allowTransactionPreparation: true })) events.push(event);
   return { wallet, prepared, events };
