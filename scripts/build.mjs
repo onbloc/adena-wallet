@@ -12,6 +12,7 @@ const entryPoints = {
   index: 'src/index.ts',
   llm: 'src/llm/core/index.ts',
   'llm/remote': 'src/llm/remote/index.ts',
+  'llm/device': 'src/llm/device/index.ts',
   harness: 'src/harness/core/index.ts',
   'harness/onbloc': 'src/harness/mcp/index.ts',
 };

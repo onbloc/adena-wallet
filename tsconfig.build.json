@@ -17,6 +17,7 @@
     "src/index.ts",
     "src/llm/core/index.ts",
     "src/llm/remote/index.ts",
+    "src/llm/device/index.ts",
     "src/harness/core/index.ts",
     "src/harness/mcp/index.ts"
   ]

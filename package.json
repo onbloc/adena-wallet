@@ -16,6 +16,10 @@
       "import": { "types": "./dist/types/llm/remote/index.d.ts", "default": "./dist/llm/remote.js" },
       "require": { "types": "./dist/types/llm/remote/index.d.cts", "default": "./dist/llm/remote.cjs" }
     },
+    "./llm/device": {
+      "import": { "types": "./dist/types/llm/device/index.d.ts", "default": "./dist/llm/device.js" },
+      "require": { "types": "./dist/types/llm/device/index.d.cts", "default": "./dist/llm/device.cjs" }
+    },
     "./harness": {
       "import": { "types": "./dist/types/harness/core/index.d.ts", "default": "./dist/harness.js" },
       "require": { "types": "./dist/types/harness/core/index.d.cts", "default": "./dist/harness.cjs" }
@@ -30,6 +34,7 @@
     "*": {
       "llm": ["dist/types/llm/core/index.d.ts"],
       "llm/remote": ["dist/types/llm/remote/index.d.ts"],
+      "llm/device": ["dist/types/llm/device/index.d.ts"],
       "harness": ["dist/types/harness/core/index.d.ts"],
       "harness/onbloc": ["dist/types/harness/mcp/index.d.ts"]
     }
@@ -48,18 +53,36 @@
     "@babel/preset-env": "^7.29.14",
     "@babel/preset-typescript": "^7.29.16",
     "ai": "^7.0.179",
+    "@react-native-ai/llama": "^0.13.0",
     "@types/jest": "30.0.0",
+    "@types/react": "~19.3.0",
     "babel-jest": "~30.5.2",
     "eslint": "^9.39.5",
     "esbuild": "^0.28.2",
     "jest": "~30.5.2",
+    "llama.rn": "^0.13.0-rc.12",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-blob-util": "0.24.13",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
+    "@react-native-ai/llama": "^0.13.0",
     "ai": "^7.0.179",
+    "llama.rn": "^0.13.0-rc.12",
+    "react": ">=18",
+    "react-native": ">=0.76",
+    "react-native-blob-util": "^0.24.13",
     "zod": "^4.6.7"
+  },
+  "peerDependenciesMeta": {
+    "@react-native-ai/llama": { "optional": true },
+    "llama.rn": { "optional": true },
+    "react": { "optional": true },
+    "react-native": { "optional": true },
+    "react-native-blob-util": { "optional": true }
   },
   "scripts": {
     "build": "node scripts/build.mjs",

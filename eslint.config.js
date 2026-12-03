@@ -10,7 +10,7 @@ const ban = (...names) => names.flatMap((name) => [`**/${name}`, `**/${name}/**`
  */
 const deepImports = [
   [
-    ['**/agent/*', '**/agent/wallet/*', '**/llm/core/*', '**/llm/remote/*', '**/harness/core/*', '**/harness/mcp/*', '!**/testing'],
+    ['**/agent/*', '**/agent/wallet/*', '**/llm/core/*', '**/llm/remote/*', '**/llm/device/*', '**/harness/core/*', '**/harness/mcp/*', '!**/testing'],
     'Import a module through its index (e.g. ../agent), not its inner files.',
   ],
 ];
@@ -25,6 +25,12 @@ const restrict = (...groups) => ({
 
 const llmBan = [ban('harness', 'agent', 'mock'), 'llm must not depend on harness, agent or mock.'];
 const harnessBan = [ban('llm', 'agent', 'mock'), 'harness must not depend on llm, agent or mock.'];
+// The device runtime is the only module that may use React Native; everything else stays portable.
+const deviceBan = [ban('device'), 'Only native entries may use llm/device.'];
+const nativeBan = [
+  ['react', 'react-native', '@react-native-ai/*', 'llama.rn', 'react-native-blob-util'],
+  'Only llm/device may import React Native or llama.rn.',
+];
 
 module.exports = defineConfig([
   { ignores: ['dist/**', 'node_modules/**'] },
@@ -47,22 +53,26 @@ module.exports = defineConfig([
   //   own fakes (agent/testing, harness/mcp/testing)
   { files: ['src/**'], rules: restrict() },
   { files: ['src/llm/**'], rules: restrict(llmBan) },
-  { files: ['src/index.ts'], rules: restrict([ban('mock'), 'The library entry must not depend on the mock testbed.']) },
+  { files: ['src/index.ts'], rules: restrict([ban('mock'), 'The library entry must not depend on the mock testbed.'], deviceBan, nativeBan) },
+  {
+    files: ['src/llm/core/**', 'src/llm/remote/**'],
+    rules: restrict(llmBan, deviceBan, nativeBan),
+  },
   {
     files: ['src/llm/remote/**'],
-    rules: restrict(llmBan, [['../core/**'], 'Import llm/core through its index (../core).']),
+    rules: restrict(llmBan, deviceBan, nativeBan, [['../core/**'], 'Import llm/core through its index (../core).']),
   },
-  { files: ['src/harness/**'], rules: restrict(harnessBan) },
+  { files: ['src/harness/**'], rules: restrict(harnessBan, nativeBan) },
   {
     files: ['src/harness/core/**'],
-    rules: restrict(harnessBan, [ban('mcp'), 'harness/core must not depend on its plugins (harness/mcp).']),
+    rules: restrict(harnessBan, nativeBan, [ban('mcp'), 'harness/core must not depend on its plugins (harness/mcp).']),
   },
   {
     files: ['src/harness/mcp/**'],
-    rules: restrict(harnessBan, [['../core/**'], 'Import harness/core through its index (../core).']),
+    rules: restrict(harnessBan, nativeBan, [['../core/**'], 'Import harness/core through its index (../core).']),
   },
   {
     files: ['src/agent/**'],
-    rules: restrict([ban('mock'), 'agent must not depend on the mock testbed.']),
+    rules: restrict([ban('mock'), 'agent must not depend on the mock testbed.'], deviceBan, nativeBan),
   },
 ]);
