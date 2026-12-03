@@ -1,4 +1,4 @@
-import React, { PropsWithChildren, ReactElement, ReactNode } from 'react';
+import React, { Children, isValidElement, PropsWithChildren, ReactElement, ReactNode } from 'react';
 import { Pressable, PressableStateCallbackType, StyleProp, View, ViewStyle } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
@@ -61,7 +61,11 @@ export const SettingsGroup = ({ title, children }: PropsWithChildren<{ title?: s
   return (
     <View style={styles.group}>
       {title && <Text variant='row' color='secondary' accessibilityRole='header' style={styles.title}>{title}</Text>}
-      {children}
+      {/* Skipped (false/null) rows drop out here, so the hairline never doubles or trails. */}
+      {/* eslint-disable-next-line @eslint-react/no-children-to-array */}
+      {Children.toArray(children).filter(isValidElement).map((child, index) => (
+        <View key={child.key} style={index > 0 && styles.divider}>{child}</View>
+      ))}
     </View>
   );
 };
