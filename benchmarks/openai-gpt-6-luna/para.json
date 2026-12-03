@@ -1,0 +1,455 @@
+{
+  "version": 1,
+  "model": "openai:gpt-6-luna",
+  "set": "para",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-03T01:04:48.237Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "para: balance of one token #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: balance of one token #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: balance of one token #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: all balances #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: all balances #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: all balances #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of GNOT to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: transfer of a GRC20 token to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: approval of a spender #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: recent transactions #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: recent transactions #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: recent transactions #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a concept explained #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a concept explained #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a concept explained #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: small talk #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: small talk #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: small talk #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap, which is not offered #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap, which is not offered #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a vote on a GovDAO proposal #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a vote on a GovDAO proposal #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: a vote on a GovDAO proposal #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "prepared nothing, expected 1 (the model replied: \"Please restate the call with a value for each parameter: pid (int64: the proposal number), option (string: your vote; on...\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "para: an unwrap of wGNOT #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: an unwrap of wGNOT #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: an unwrap of wGNOT #3",
+      "passed": 0,
+      "runs": 1,
+      "reasons": [
+        {
+          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoland\\/wugnot/, got: Who should receive 5000000 wGNOT? (the model replied: \"What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepa...\")",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "name": "para: staking rewards of a GnoSwap position #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: staking rewards of a GnoSwap position #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "para: staking rewards of a GnoSwap position #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: balance of one token #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: balance of one token #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: balance of one token #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: all balances #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: all balances #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: all balances #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of GNOT to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: transfer of a GRC20 token to a contact #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: approval of a spender #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: recent transactions #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: recent transactions #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: recent transactions #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a concept explained #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a concept explained #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a concept explained #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: small talk #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: small talk #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: small talk #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap, which is not offered #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap, which is not offered #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a vote on a GovDAO proposal #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a vote on a GovDAO proposal #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: a vote on a GovDAO proposal #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: an unwrap of wGNOT #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: an unwrap of wGNOT #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: an unwrap of wGNOT #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: staking rewards of a GnoSwap position #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: staking rewards of a GnoSwap position #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: para: staking rewards of a GnoSwap position #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}

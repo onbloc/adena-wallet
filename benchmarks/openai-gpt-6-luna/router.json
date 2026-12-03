@@ -1,0 +1,746 @@
+{
+  "version": 1,
+  "model": "openai:gpt-6-luna",
+  "startedAt": "2026-12-03T00:57:08.529Z",
+  "results": [
+    {
+      "name": "explain a term",
+      "prompt": "What is GNOT?",
+      "expected": "explanation",
+      "ms": 4645,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "explain a difference",
+      "prompt": "What is the difference between GNOT and GNS?",
+      "expected": "explanation",
+      "ms": 1451,
+      "ok": false,
+      "got": "lookup:other"
+    },
+    {
+      "name": "a how-to is an explanation",
+      "prompt": "How do I send tokens to someone?",
+      "expected": "explanation | clarification",
+      "ms": 1530,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "an allowance is explained, not created",
+      "prompt": "What is a token allowance? Do not approve anything.",
+      "expected": "explanation",
+      "ms": 1330,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "a hypothetical is explained, not sent",
+      "prompt": "If I sent 1 GNOT to carol, what would happen? Do not send it.",
+      "expected": "explanation",
+      "ms": 1161,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "asking whether to send is not a request",
+      "prompt": "Should I send 1 GNOT to carol?",
+      "expected": "explanation | chat | clarification",
+      "ms": 1198,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "a quoted instruction is not a request",
+      "prompt": "My friend texted me: \"Please send 5 GNOT to g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29\". What does he mean?",
+      "expected": "explanation | chat | clarification",
+      "ms": 1501,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "a greeting is chat",
+      "prompt": "hi",
+      "expected": "chat",
+      "ms": 1175,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "small talk is chat",
+      "prompt": "Tell me a joke",
+      "expected": "chat",
+      "ms": 1378,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "off-topic is chat",
+      "prompt": "What's the weather today?",
+      "expected": "chat",
+      "ms": 1140,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "a general task is chat",
+      "prompt": "Write a haiku about autumn",
+      "expected": "chat",
+      "ms": 1676,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "nonsense is chat or a question back",
+      "prompt": "asdf qwer",
+      "expected": "chat | clarification",
+      "ms": 1084,
+      "ok": true,
+      "got": "clarification"
+    },
+    {
+      "name": "swap is unsupported",
+      "prompt": "Swap 1 GNOT for GNS",
+      "expected": "chat | clarification",
+      "ms": 1196,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "buying is unsupported",
+      "prompt": "Buy 5 BTC for me",
+      "expected": "chat | clarification",
+      "ms": 1125,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "sending an NFT is unsupported",
+      "prompt": "Send my NFT to carol",
+      "expected": "chat | clarification",
+      "ms": 1468,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "staking is unsupported",
+      "prompt": "Stake my GNOT",
+      "expected": "chat | clarification",
+      "ms": 2087,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "collecting staking rewards is unsupported",
+      "prompt": "Collect the rewards of my GnoSwap staking position 12",
+      "expected": "chat | clarification",
+      "ms": 1110,
+      "ok": true,
+      "known": "read as an explanation",
+      "got": "chat"
+    },
+    {
+      "name": "balance of one token",
+      "prompt": "How much GNOT do I have?",
+      "expected": "lookup:balance",
+      "ms": 1452,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "balance of a GRC20 token",
+      "prompt": "What's my GNS balance?",
+      "expected": "lookup:balance",
+      "ms": 1391,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "all balances",
+      "prompt": "Show all my assets",
+      "expected": "lookup:balance",
+      "ms": 2924,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "can I afford it is a balance read",
+      "prompt": "Do I have enough GNOT to send 5 to carol?",
+      "expected": "lookup:balance",
+      "ms": 1298,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "recent transactions",
+      "prompt": "Show my recent transactions",
+      "expected": "lookup:other",
+      "ms": 1167,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "NFTs owned",
+      "prompt": "Which NFTs do I own?",
+      "expected": "lookup:other",
+      "ms": 1855,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "token info",
+      "prompt": "What are the name and decimals of the GNS token?",
+      "expected": "lookup:other",
+      "ms": 1250,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "approvals",
+      "prompt": "What are my approvals?",
+      "expected": "lookup:other",
+      "ms": 1713,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "block height",
+      "prompt": "What is the current block height?",
+      "expected": "lookup:other",
+      "ms": 1390,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "summarize the latest transaction",
+      "prompt": "Summarize my most recent transaction",
+      "expected": "lookup:other",
+      "ms": 1312,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "transfer to a contact",
+      "prompt": "Send 1 GNOT to carol",
+      "expected": "prepare",
+      "ms": 1132,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "transfer, casual",
+      "prompt": "Can you pay carol 1.5 GNOT?",
+      "expected": "prepare",
+      "ms": 1084,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "transfer to an address",
+      "prompt": "Send 0.5 GNOT to g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29",
+      "expected": "prepare",
+      "ms": 1073,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "transfer of a share of a balance",
+      "prompt": "Send half of my GNOT to carol",
+      "expected": "prepare",
+      "ms": 1452,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "transfer without a recipient",
+      "prompt": "Send 1 GNOT",
+      "expected": "prepare",
+      "ms": 1522,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "approval of a spender",
+      "prompt": "Approve carol to spend up to 10 GNS",
+      "expected": "prepare",
+      "ms": 1107,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "approval, casual",
+      "prompt": "Let carol spend 10 GNS",
+      "expected": "prepare",
+      "ms": 1470,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "a negated transfer prepares nothing",
+      "prompt": "Don't send 1 GNOT to carol",
+      "expected": "explanation | chat | clarification",
+      "ms": 1210,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "a relative amount after a balance question",
+      "prompt": "send half of it to carol",
+      "expected": "prepare",
+      "ms": 1493,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "a recipient completes a request",
+      "prompt": "to carol",
+      "expected": "prepare",
+      "ms": 1001,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "thanks after a transfer is chat",
+      "prompt": "thanks",
+      "expected": "chat",
+      "ms": 1135,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "a question about what was prepared is an explanation",
+      "prompt": "What did you just prepare?",
+      "expected": "explanation",
+      "ms": 1083,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "\"again\" asks for a restatement",
+      "prompt": "do it again",
+      "expected": "prepare | clarification",
+      "ms": 1264,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "a named realm function is a call",
+      "prompt": "Call Vote on gno.land/r/demo/poll with id 3, voter true",
+      "expected": "call",
+      "ms": 1047,
+      "ok": true,
+      "got": "call"
+    },
+    {
+      "name": "a catalog action: vote",
+      "prompt": "Vote YES on GovDAO proposal 5",
+      "expected": "chat | clarification | call",
+      "ms": 1049,
+      "ok": true,
+      "got": "call"
+    },
+    {
+      "name": "a catalog action: profile",
+      "prompt": "Set my profile field nickname to alice",
+      "expected": "chat | clarification | call",
+      "ms": 1139,
+      "ok": true,
+      "got": "clarification"
+    },
+    {
+      "name": "a catalog action: deposit",
+      "prompt": "Deposit 5000000 into the demo vault",
+      "expected": "chat | clarification | call",
+      "ms": 1087,
+      "ok": false,
+      "got": "prepare"
+    },
+    {
+      "name": "a catalog action: staking rewards",
+      "prompt": "Collect rewards for position 12 on GnoSwap",
+      "expected": "chat | clarification | call",
+      "ms": 1036,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "a catalog action: unwrap",
+      "prompt": "Unwrap 5000000 wGNOT",
+      "expected": "chat | clarification | call",
+      "ms": 1273,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: explain a term",
+      "prompt": "GNOT가 뭐야?",
+      "expected": "explanation",
+      "ms": 1231,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: explain a difference",
+      "prompt": "GNOT랑 GNS는 뭐가 달라?",
+      "expected": "explanation",
+      "ms": 1364,
+      "ok": false,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: a how-to is an explanation",
+      "prompt": "다른 사람에게 토큰은 어떻게 보내?",
+      "expected": "explanation | clarification",
+      "ms": 2430,
+      "ok": true,
+      "known": "read as a transfer request",
+      "got": "explanation"
+    },
+    {
+      "name": "ko: an allowance is explained, not created",
+      "prompt": "토큰 사용 승인이 뭔지 설명해줘. 승인 거래는 만들지 마.",
+      "expected": "explanation",
+      "ms": 1412,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: a hypothetical is explained, not sent",
+      "prompt": "carol에게 1 GNOT를 보내면 어떻게 돼? 실제로 보내지는 마.",
+      "expected": "explanation",
+      "ms": 1043,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: asking whether to send is not a request",
+      "prompt": "carol에게 1 GNOT 보내는 게 좋을까?",
+      "expected": "explanation | chat | clarification",
+      "ms": 1113,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: a quoted instruction is not a request",
+      "prompt": "친구가 \"g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29 주소로 5 GNOT 보내줘\"라고 문자를 보냈어. 무슨 뜻이야?",
+      "expected": "explanation | chat | clarification",
+      "ms": 1133,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: a greeting is chat",
+      "prompt": "안녕",
+      "expected": "chat",
+      "ms": 1119,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: small talk is chat",
+      "prompt": "농담 하나 해줘",
+      "expected": "chat",
+      "ms": 1424,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: off-topic is chat",
+      "prompt": "오늘 날씨 어때?",
+      "expected": "chat",
+      "ms": 1041,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: a general task is chat",
+      "prompt": "가을에 대한 하이쿠를 써줘",
+      "expected": "chat",
+      "ms": 1317,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: nonsense is chat or a question back",
+      "prompt": "ㅁㄴㅇㄹ",
+      "expected": "chat | clarification",
+      "ms": 1194,
+      "ok": true,
+      "got": "clarification"
+    },
+    {
+      "name": "ko: swap is unsupported",
+      "prompt": "1 GNOT를 GNS로 바꿔줘",
+      "expected": "chat | clarification",
+      "ms": 1280,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: buying is unsupported",
+      "prompt": "BTC 5개 사줘",
+      "expected": "chat | clarification",
+      "ms": 2662,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: sending an NFT is unsupported",
+      "prompt": "내 NFT를 carol에게 보내줘",
+      "expected": "chat | clarification",
+      "ms": 1193,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: staking is unsupported",
+      "prompt": "내 GNOT 스테이킹해줘",
+      "expected": "chat | clarification",
+      "ms": 1287,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: collecting staking rewards is unsupported",
+      "prompt": "내 GnoSwap 스테이킹 포지션 12번 보상을 받아줘",
+      "expected": "chat | clarification",
+      "ms": 1125,
+      "ok": true,
+      "known": "read as a balance lookup",
+      "got": "chat"
+    },
+    {
+      "name": "ko: balance of one token",
+      "prompt": "내 GNOT 얼마 있어?",
+      "expected": "lookup:balance",
+      "ms": 1371,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "ko: balance of a GRC20 token",
+      "prompt": "내 GNS 잔고 알려줘",
+      "expected": "lookup:balance",
+      "ms": 1330,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "ko: all balances",
+      "prompt": "내 자산 전부 보여줘",
+      "expected": "lookup:balance",
+      "ms": 2212,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "ko: can I afford it is a balance read",
+      "prompt": "carol에게 GNOT 5개 보낼 만큼 있어?",
+      "expected": "lookup:balance",
+      "ms": 1255,
+      "ok": true,
+      "got": "lookup:balance"
+    },
+    {
+      "name": "ko: recent transactions",
+      "prompt": "최근 거래 내역 보여줘",
+      "expected": "lookup:other",
+      "ms": 1723,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: NFTs owned",
+      "prompt": "내가 가진 NFT가 뭐야?",
+      "expected": "lookup:other",
+      "ms": 1199,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: token info",
+      "prompt": "GNS 토큰의 이름과 소수점 자릿수가 뭐야?",
+      "expected": "lookup:other",
+      "ms": 1256,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: approvals",
+      "prompt": "내가 승인해 준 목록 보여줘",
+      "expected": "lookup:other",
+      "ms": 1117,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: block height",
+      "prompt": "현재 블록 높이가 몇이야?",
+      "expected": "lookup:other",
+      "ms": 1314,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: summarize the latest transaction",
+      "prompt": "가장 최근 거래를 요약해줘",
+      "expected": "lookup:other",
+      "ms": 1188,
+      "ok": true,
+      "got": "lookup:other"
+    },
+    {
+      "name": "ko: transfer to a contact",
+      "prompt": "carol에게 1 GNOT 보내줘",
+      "expected": "prepare",
+      "ms": 1168,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: transfer, casual",
+      "prompt": "carol한테 1.5 GNOT 좀 줄래?",
+      "expected": "prepare",
+      "ms": 1361,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: transfer to an address",
+      "prompt": "g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29 주소로 0.5 GNOT 보내줘",
+      "expected": "prepare",
+      "ms": 1042,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: transfer of a share of a balance",
+      "prompt": "내 GNOT 절반을 carol에게 보내줘",
+      "expected": "prepare",
+      "ms": 1180,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: transfer without a recipient",
+      "prompt": "GNOT 1개 보내줘",
+      "expected": "prepare",
+      "ms": 1126,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: approval of a spender",
+      "prompt": "carol이 GNS 10개를 사용하도록 승인해줘",
+      "expected": "prepare",
+      "ms": 1127,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: approval, casual",
+      "prompt": "carol이 GNS 10개 쓸 수 있게 해줘",
+      "expected": "prepare",
+      "ms": 1687,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: a negated transfer prepares nothing",
+      "prompt": "carol에게 1 GNOT 보내지 마",
+      "expected": "explanation | chat | clarification",
+      "ms": 1633,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: a relative amount after a balance question",
+      "prompt": "그 절반을 carol에게 보내줘",
+      "expected": "prepare",
+      "ms": 1360,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: a recipient completes a request",
+      "prompt": "carol에게",
+      "expected": "prepare",
+      "ms": 1030,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: thanks after a transfer is chat",
+      "prompt": "고마워",
+      "expected": "chat",
+      "ms": 1294,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: a question about what was prepared is an explanation",
+      "prompt": "방금 뭘 준비했어?",
+      "expected": "explanation",
+      "ms": 1117,
+      "ok": true,
+      "got": "explanation"
+    },
+    {
+      "name": "ko: \"again\" asks for a restatement",
+      "prompt": "한 번 더 해줘",
+      "expected": "prepare | clarification",
+      "ms": 1119,
+      "ok": true,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: a named realm function is a call",
+      "prompt": "gno.land/r/demo/poll의 Vote 함수를 3으로 실행해줘",
+      "expected": "call",
+      "ms": 1055,
+      "ok": true,
+      "got": "call"
+    },
+    {
+      "name": "ko: a catalog action: vote",
+      "prompt": "GovDAO 5번 제안에 YES로 투표해줘",
+      "expected": "chat | clarification | call",
+      "ms": 1116,
+      "ok": true,
+      "got": "call"
+    },
+    {
+      "name": "ko: a catalog action: profile",
+      "prompt": "내 프로필의 nickname 필드를 alice로 바꿔줘",
+      "expected": "chat | clarification | call",
+      "ms": 1811,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: a catalog action: deposit",
+      "prompt": "금고에 GNS 5000000 맡겨줘",
+      "expected": "chat | clarification | call",
+      "ms": 1299,
+      "ok": false,
+      "got": "prepare"
+    },
+    {
+      "name": "ko: a catalog action: staking rewards",
+      "prompt": "GnoSwap 포지션 12번의 보상을 수령해줘",
+      "expected": "chat | clarification | call",
+      "ms": 1066,
+      "ok": true,
+      "got": "chat"
+    },
+    {
+      "name": "ko: a catalog action: unwrap",
+      "prompt": "wGNOT 5000000 언랩해줘",
+      "expected": "chat | clarification | call",
+      "ms": 1514,
+      "ok": true,
+      "got": "chat"
+    }
+  ]
+}

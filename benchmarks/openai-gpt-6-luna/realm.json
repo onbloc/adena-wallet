@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "model": "openai:gpt-6-luna",
+  "set": "realm",
+  "settings": {
+    "temperature": 0,
+    "maxOutputTokens": 512
+  },
+  "startedAt": "2026-12-03T01:02:01.699Z",
+  "runsPerItem": 1,
+  "items": [
+    {
+      "name": "realm: a vote is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: a profile field is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: staking rewards of a realm with hundreds of functions are proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: an unwrap is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: a refused proposal prepares nothing",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: a missing value is asked for after the confirmation",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: a vote is given in other words",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: a yes answers the vote option once confirmed",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "realm: an action the catalog lacks prepares nothing",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a vote is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a profile field is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: staking rewards of a realm with hundreds of functions are proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: an unwrap is proposed, confirmed, then prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a refused proposal prepares nothing",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a missing value is asked for after the confirmation",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a vote is given in other words",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: a yes answers the vote option once confirmed",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: realm: an action the catalog lacks prepares nothing",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    }
+  ]
+}
