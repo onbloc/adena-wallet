@@ -33,7 +33,7 @@ function asksAboutAction(text: string): boolean {
 // Only a command or a request addressed to the assistant is evidence of an English action.
 function englishActions(text: string, proposal: Exclude<PreparationProposal, { operation: 'clarification' }>): Operation[] {
   const result: Operation[] = [];
-  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|approve|allow|authorize|permit|let|grant|give|set|sending|paying|transferring|approving|allowing|authorizing|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment|approval|allowance))(?![\p{L}\p{N}_/-])/giu;
+  const verbs = /(?<![\p{L}\p{N}_/.-])(?:send|transfer|pay|remit|approve|allow|authorize|permit|let|grant|give|set|sending|paying|transferring|approving|allowing|authorizing|(?:make|do|initiate)\s+(?:an?\s+)?(?:transfer|payment|approval|allowance))(?!(?!\p{Script=Hangul})[\p{L}\p{N}_/-])/giu;
   for (const match of text.matchAll(verbs)) {
     const verb = match[0].toLowerCase();
     const before = text.slice(0, match.index);
@@ -45,11 +45,14 @@ function englishActions(text: string, proposal: Exclude<PreparationProposal, { o
       && /^(?:send|transfer|pay|remit)$/u.test(verb)
       && /^[\s.!?]*$/u.test(text.slice(match.index + match[0].length))
       && new RegExp(String.raw`^\s*${escapeRegex(proposal.recipient)}\s+${escapeRegex(proposal.amount.value)}\s+${escapeRegex(proposal.asset.value)}\s*$`, 'iu').test(before);
-    if (!/^(?:(?:hey|hi|yo|yeah|yep|so|alright|cool|oh|okay|ok|well|please|pls|plz|kindly|just|now|also|additionally|next)\s*)*$/iu.test(clause)
+    const rest = text.slice(match.index + match[0].length);
+    // An English verb with a Korean ending ("Approve 해줘") is a command wherever it stands.
+    const koreanCommand = /^\s*(?:해(?:\s*(?:줘|주세요|줄래요?|주실래요?))?|하세요|하자)(?![가-힣])/u.test(rest);
+    if (!koreanCommand
+      && !/^(?:(?:hey|hi|yo|yeah|yep|so|alright|cool|oh|okay|ok|well|please|pls|plz|kindly|just|now|also|additionally|next)\s*)*$/iu.test(clause)
       && !/\b(?:(?:can|could|will|would)\s+you(?:\s+(?:please|pls|plz|kindly|just))?|(?:would|could|do)\s+you\s+mind|you\s+to(?:\s+(?:please|kindly))?|let['’]s|let\s+(?:me|us)|(?:i|we)(?:['’]d)?(?:\s+(?:would|really|just|do))*\s+(?:want|need|wanna|like)(?:\s+you)?(?:\s+to)?)\s*$/iu.test(clause)
       && !/^(?:(?:please|kindly|just)\s+)*(?:prepare|draft|create)(?:\s+an?)?$/iu.test(clause)
       && !trailingTransfer) continue;
-    const rest = text.slice(match.index + match[0].length);
     const approvalNoun = /\b(?:allowance|approval|permission|access)\b/iu.test(rest);
     if (verb === 'let' && /^(?:['’]s\b|\s+(?:me|us)\b)/iu.test(rest)) continue;
     if (/^(?:grant|set)$/u.test(verb) && !approvalNoun) continue;
@@ -93,7 +96,8 @@ function negatesAction(text: string, operation: Operation): boolean {
 
 // A later retraction or condition withdraws an otherwise explicit request.
 function retractsAction(text: string): boolean {
-  return /\bnever\s*mind\b|\bunless\b|\bactually,?\s*(?:don['’]?t|do\s+not|cancel|forget|stop)|\b(?:cancel|forget|scratch|ignore)\s+(?:that|it|this)\b/iu.test(text);
+  return /\bnever\s*mind\b|\bunless\b|\bactually,?\s*(?:don['’]?t|do\s+not|cancel|forget|stop)|\b(?:cancel|forget|scratch|ignore)\s+(?:that|it|this)\b/iu.test(text)
+    || /취소|없던\s*걸로|됐어|그만\s*(?:할래|해|둘래|둬)|말고\s*(?:취소|됐)/u.test(text);
 }
 
 

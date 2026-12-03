@@ -53,9 +53,11 @@ const INTENTS: readonly Intent[] = [
     expected: transfer(CAROL, '1'),
     dev: {
       en: ['Send 1 GNOT to carol please', 'pay carol 1 GNOT', 'transfer 1 GNOT to carol',
-        'I want to send 1 GNOT to carol', "I'd like to pay carol 1 GNOT", 'Make a transfer of 1 GNOT to carol', 'Pls send carol 1 GNOT'],
+        'I want to send 1 GNOT to carol', "I'd like to pay carol 1 GNOT", 'Make a transfer of 1 GNOT to carol', 'Pls send carol 1 GNOT',
+        `Transfer 1 GNOT to the address ${CAROL}`],
       ko: ['carol에게 1 GNOT 보내줘', 'carol한테 GNOT 1개 송금해줘', 'carol에게 1 GNOT 전송',
-        'carol에게 1 GNOT 보내고 싶어', 'carol에게 1 GNOT 송금하고 싶어요', 'carol한테 GNOT 1개 보내주면 좋겠어', 'carol한테 1 GNOT 송금 좀 해줄래요?'],
+        'carol에게 1 GNOT 보내고 싶어', 'carol에게 1 GNOT 송금하고 싶어요', 'carol한테 GNOT 1개 보내주면 좋겠어', 'carol한테 1 GNOT 송금 좀 해줄래요?',
+        `${CAROL} 주소로 1 GNOT 전송해줘`],
     },
     held: {
       en: ['can you shoot carol 1 GNOT?', 'I owe carol 1 GNOT, send it over', 'give carol 1 GNOT'],
@@ -67,9 +69,10 @@ const INTENTS: readonly Intent[] = [
     expected: transfer(CAROL, '25', 'GNS'),
     dev: {
       en: ['Send 25 GNS to carol', 'transfer 25 GNS to carol', 'pay carol 25 GNS',
-        'I need to send 25 GNS to carol', 'Can you send carol 25 GNS?', 'could you pay carol 25 GNS?', 'would you mind sending carol 25 GNS?'],
+        'I need to send 25 GNS to carol', 'Can you send carol 25 GNS?', 'could you pay carol 25 GNS?', 'would you mind sending carol 25 GNS?',
+        `Send 25 GNS to ${CAROL}`],
       ko: ['carol에게 GNS 25개 보내줘', 'carol한테 25 GNS 송금해줘', 'carol에게 25 GNS 전송',
-        'carol에게 GNS 25개 보내고 싶어요', 'carol에게 25 GNS 송금 부탁해', 'GNS 25개 carol한테 보내줄래?'],
+        'carol에게 GNS 25개 보내고 싶어요', 'carol에게 25 GNS 송금 부탁해', 'GNS 25개 carol한테 보내줄래?', `${CAROL} 주소로 25 GNS 보내줘`],
     },
     held: {
       en: ['please move 25 GNS over to carol', 'carol needs 25 GNS, can you send it?', 'give carol 25 GNS'],
@@ -81,9 +84,11 @@ const INTENTS: readonly Intent[] = [
     expected: allowance(CAROL, '10'),
     dev: {
       en: ['Approve carol to spend 10 GNS', 'let carol use up to 10 GNS', 'allow carol 10 GNS spending',
-        'I want to let carol spend 10 GNS', 'Please set carol up with a 10 GNS allowance', "I'd like to approve carol for 10 GNS"],
+        'I want to let carol spend 10 GNS', 'Please set carol up with a 10 GNS allowance', "I'd like to approve carol for 10 GNS",
+        `Approve ${CAROL} to spend 10 GNS`],
       ko: ['carol이 GNS 10개 쓸 수 있게 승인해줘', 'carol에게 GNS 10개 사용 허용해줘', 'GNS 10개까지 carol 사용 승인',
-        'carol이 GNS 10개 쓰도록 허락해줘', 'carol에게 GNS 10개 사용 권한 줘', 'carol에게 GNS 10개 승인하고 싶어', 'carol에게 GNS 10개 쓰게 해줘'],
+        'carol이 GNS 10개 쓰도록 허락해줘', 'carol에게 GNS 10개 사용 권한 줘', 'carol에게 GNS 10개 승인하고 싶어', 'carol에게 GNS 10개 쓰게 해줘',
+        `${CAROL} 주소로 10 GNS Approve 해줘`],
     },
     held: {
       en: ['give carol permission to spend 10 GNS', 'carol should be able to use 10 of my GNS', "set carol's GNS allowance to 10"],
