@@ -9,7 +9,9 @@ export const useStyles = makeStyles(colors => ({
     borderColor: colors.border.subtle,
     backgroundColor: colors.background.surface,
     paddingHorizontal: spacing.space16,
-    paddingVertical: spacing.space12,
+    paddingTop: spacing.space12,
+    // The last row's own vertical padding makes up the rest, so the bottom inset matches the top.
+    paddingBottom: spacing.space4,
   },
   title: { paddingBottom: spacing.space4 },
   row: {
