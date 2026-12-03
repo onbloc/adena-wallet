@@ -35,7 +35,7 @@ export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactEleme
     <Screen
       header={<TopBar title={props.name} onBack={props.onBack} />}
       footer={props.canRemove && props.onRequestRemove
-        ? <Button label='Remove account' tone='destructiveText' style={styles.remove} onPress={props.onRequestRemove} />
+        ? <Button label='Remove account' tone='destructiveTint' onPress={props.onRequestRemove} />
         : undefined}
     >
       <View style={styles.identity}>

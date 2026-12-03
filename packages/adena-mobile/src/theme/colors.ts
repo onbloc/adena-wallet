@@ -1,7 +1,7 @@
 import type { AvatarColor } from '../domain/account';
 import type { ColorScheme } from '../domain/preferences';
 
-// ADENA / Bold Monochrome light primitives (13).
+// ADENA / Bold Monochrome light primitives (15).
 export const palette = {
   neutral0: '#FFFFFF',
   neutral50: '#F7F8F9',
@@ -16,6 +16,8 @@ export const palette = {
   green700: '#067647',
   red700: '#B42318',
   amber700: '#8A5B00',
+  red50: '#FFE7E6',
+  red100: '#FFD6D3',
 } as const;
 
 // Dark primitives sampled from the dark-mode design sheet.
@@ -34,6 +36,9 @@ export const darkPalette = {
   green300: '#6ED7A6',
   red300: '#FF8A80',
   amber300: '#E5B96F',
+  // red300 tinted over gray950 so the red300 label stays readable.
+  red900: '#382524',
+  red850: '#452C2A',
 } as const;
 
 type Roles<K extends string> = Readonly<Record<K, string>>;
@@ -45,8 +50,9 @@ export interface ThemeColors {
   text: Roles<'primary' | 'secondary' | 'inverse' | 'disabled'>;
   icon: Roles<'primary' | 'secondary'>;
   border: Roles<'subtle' | 'input' | 'focus'>;
-  status: Roles<'success' | 'error' | 'warning'>;
-  chart: Roles<'line' | 'grid'>;
+  // `errorSubtle` fills a destructive pill behind `error` text; `errorSubtlePressed` is its pressed state.
+  status: Roles<'success' | 'error' | 'warning' | 'errorSubtle' | 'errorSubtlePressed'>;
+  chart: Roles<'line'>;
   overlay: Roles<'scrim' | 'shadow'>;
 }
 
@@ -85,10 +91,11 @@ export const lightColors: ThemeColors = {
     success: palette.green700,
     error: palette.red700,
     warning: palette.amber700,
+    errorSubtle: palette.red50,
+    errorSubtlePressed: palette.red100,
   },
   chart: {
     line: palette.neutral900,
-    grid: palette.neutral200,
   },
   overlay: {
     scrim: 'rgba(18, 18, 18, 0.32)',
@@ -132,10 +139,11 @@ export const darkColors: ThemeColors = {
     success: darkPalette.green300,
     error: darkPalette.red300,
     warning: darkPalette.amber300,
+    errorSubtle: darkPalette.red900,
+    errorSubtlePressed: darkPalette.red850,
   },
   chart: {
     line: darkPalette.gray50,
-    grid: darkPalette.gray700,
   },
   overlay: {
     scrim: 'rgba(0, 0, 0, 0.56)',

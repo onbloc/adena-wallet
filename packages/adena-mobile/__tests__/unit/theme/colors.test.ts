@@ -25,7 +25,7 @@ const contrast = (a: string, b: string): number => {
 
 describe('palettes', () => {
   it('hold hex primitives', () => {
-    expect(Object.keys(palette)).toHaveLength(13);
+    expect(Object.keys(palette)).toHaveLength(15);
     [...Object.values(palette), ...Object.values(darkPalette)].forEach(hex => expect(hex).toMatch(/^#[0-9A-F]{6}$/));
   });
 });
