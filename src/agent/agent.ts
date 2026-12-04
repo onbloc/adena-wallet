@@ -278,6 +278,12 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 const DEFAULT_TOKEN_ALIASES: Readonly<Record<string, string>> = { 그노트: 'GNOT' };
 // A number that stands alone, not a part of an address or a path.
 const STANDALONE_NUMBER = /(?<![\p{L}\p{N}_./+-])\d+(?:\.\d+)?(?=$|[^\p{L}\p{N}_./%]|\p{Script=Hangul})/gu;
+// A Latin word right beside the amount ("1 gnote", "gnote 1개") is the token the user wrote, unless it is a plain word of the sentence.
+const WORD_BESIDE_AMOUNT = [
+  /(?<![\p{L}\p{N}_./+-])\d+(?:\.\d+)?\s*([A-Za-z][A-Za-z0-9_]{1,15})(?=$|[^\p{L}\p{N}_/.-]|\p{Script=Hangul})/dgu,
+  /(?<![\p{L}\p{N}_./:-])([A-Za-z][A-Za-z0-9_]{1,15})\s*\d+(?:\.\d+)?\s*개/dgu,
+];
+const NOT_A_TOKEN = /^(?:to|of|for|from|in|on|at|with|and|or|the|a|an|my|me|it|token|tokens|coin|coins|unit|units|worth|each|please|pls|now|then|x)$/i;
 
 function restatementQuestion(text: string): string {
   return (/[\uac00-\ud7a3]/u.test(text)
@@ -1197,7 +1203,8 @@ export class AIAgent {
    * The request that was asked "which token?" about, written again with the symbol the user now named, or
    * undefined when this is no such reply. It then goes through every check as if typed in one go:
    * - the user had written a word the wallet does not know ("gnote"): the symbol takes its place, so the
-   *   amount still has to stand next to the token it is for;
+   *   amount still has to stand next to the token it is for. The word is the one the parser reported or,
+   *   when the model asked on its own, the one word beside the amount that is no symbol and no plain word;
    * - the user had written no token: the symbol is put after the one number the request has, since that is
    *   the amount the question was about. No number or several, or a token already named, is not restated.
    */
@@ -1214,6 +1221,9 @@ export class AIAgent {
     if (this.tokenSymbols.some(name => standalone(name).test(prior))) return undefined;
     const numbers = [...prior.matchAll(STANDALONE_NUMBER)];
     if (numbers.length !== 1) return undefined;
+    const written = WORD_BESIDE_AMOUNT.flatMap(pattern => [...prior.matchAll(pattern)].map(match => match.indices![1]!))
+      .filter(([from, to]) => !NOT_A_TOKEN.test(prior.slice(from, to)));
+    if (written.length === 1) return `${prior.slice(0, written[0][0])}${symbol}${prior.slice(written[0][1])}`;
     const start = numbers[0].index;
     const end = start + numbers[0][0].length;
     // "1개" reads "GNOT 1개", "1" reads "1 GNOT": the shapes the amount check accepts.

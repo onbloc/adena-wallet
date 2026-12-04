@@ -321,8 +321,9 @@ paraphrase sets, not a prompt change.
 - A word that is neither a symbol nor an alias ("gnote") or no token at all gets the question
   "which token?". A short reply that is one symbol of `tokenSymbols` ("GNOT", "GNOT로") answers it:
   the earlier request is written again with that symbol and goes through every check as if typed in
-  one go. If the user had written a word, it is replaced, so the amount still has to stand next to
-  the token it is for; if the user had written no token, the symbol goes after the one number the
+  one go. If the user had written a word, it is replaced (the word the parser reported or, when the
+  model asked on its own, the one word beside the amount that is no symbol and no plain word such as
+  "to"), so the amount still has to stand next to the token it is for; if the user had written no token, the symbol goes after the one number the
   request has (a request with no number, several, or a token already named is not restated). A longer
   reply, or a symbol the wallet does not list, is a new request or asks again.
 - A one-word reply has no language: the fixed answers (restatements, refusals) follow the request it

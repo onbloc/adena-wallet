@@ -2648,6 +2648,9 @@ describe('a token named after the question "which token?"', () => {
       ['an unknown word, replaced by the symbol', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', 'gnote', `Send 1 GNOT to ${RECIPIENT}`],
       ['no token, the symbol put after the one number', `Send 1 to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
       ['no token in Korean, with a particle on the symbol', `${RECIPIENT} 주소로 1 보내줘`, 'GNOT로', undefined, `${RECIPIENT} 주소로 1 GNOT 보내줘`],
+      ['a word the model asked about on its own', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
+      ['such a word before a counter word', `${RECIPIENT} 주소로 gnote 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
+      ['a word beside the amount with a particle', `1 gnote를 ${RECIPIENT} 주소로 보내줘`, 'GNOT로', undefined, `1 GNOT를 ${RECIPIENT} 주소로 보내줘`],
       ['no token before a counter word', `${RECIPIENT} 주소로 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
     ])('%s', async (_name, first, reply, word, restated) => {
       const amount = /3개/u.test(first) ? '3' : '1';
