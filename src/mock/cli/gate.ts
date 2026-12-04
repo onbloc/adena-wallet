@@ -133,7 +133,7 @@ async function main() {
   const total = outcomes.reduce((sum, outcome) => sum + outcome.regressions, 0);
   const without = outcomes.filter(outcome => outcome.missingBaseline).map(outcome => outcome.target);
   if (without.length > 0 && !update) console.log(`\nNo baseline for ${without.join(', ')} on ${key}: run again with UPDATE=1 to keep this run as the baseline.`);
-  if (update) console.log(`\nBaselines for ${key} written to ${dir}/${key}.`);
+  if (update) console.log(`\nBaselines for ${key} written to ${dir}/${key}${total > 0 ? ` despite ${total} regression(s)` : ''}.`);
   if (abort.signal.aborted || outcomes.length < targets.length) {
     console.log('\nStopped early: the gate is incomplete.');
     process.exitCode = 1;

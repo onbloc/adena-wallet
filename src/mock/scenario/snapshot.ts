@@ -28,8 +28,10 @@ export function parseSnapshot(text: string): BenchSnapshot {
   let value: unknown;
   try { value = JSON.parse(text); } catch { throw new Error('The baseline is not valid JSON.'); }
   const snapshot = value as Partial<BenchSnapshot> | null;
-  const valid = snapshot !== null && typeof snapshot === 'object' && snapshot.version === 1 && Array.isArray(snapshot.items)
-    && snapshot.items.every(item => typeof item?.name === 'string' && Number.isSafeInteger(item.passed) && Number.isSafeInteger(item.runs) && item.runs > 0);
+  const valid = snapshot !== null && typeof snapshot === 'object' && snapshot.version === 1 && typeof snapshot.model === 'string'
+    && Number.isFinite(snapshot.settings?.temperature) && Number.isFinite(snapshot.settings?.maxOutputTokens) && Array.isArray(snapshot.items)
+    && snapshot.items.every(item => typeof item?.name === 'string' && Number.isSafeInteger(item.passed) && Number.isSafeInteger(item.runs)
+      && item.runs > 0 && item.passed >= 0 && item.passed <= item.runs);
   if (!valid) throw new Error('The baseline is not a bench snapshot (version 1).');
   return snapshot as BenchSnapshot;
 }
