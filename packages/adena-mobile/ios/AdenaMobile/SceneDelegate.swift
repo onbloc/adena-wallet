@@ -73,12 +73,21 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     guard let window, privacyCover == nil else {
       return
     }
-    let cover = UIStoryboard(name: "LaunchScreen", bundle: nil).instantiateInitialViewController()?.view
-      ?? UIView()
-    // Matches the JS canvas; the window's interface style follows the in-app Theme setting.
-    cover.backgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground
-    cover.frame = window.bounds
+    // Theme-aware, unlike the always-dark launch screen, so the app's status bar style stays readable over it.
+    // The window's interface style follows the in-app Theme setting.
+    let cover = UIView(frame: window.bounds)
+    cover.backgroundColor = UIColor(named: "PrivacyBackground") ?? .systemBackground
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    let logo = UIImageView(image: UIImage(named: "PrivacyLogo"))
+    logo.contentMode = .scaleAspectFit
+    logo.translatesAutoresizingMaskIntoConstraints = false
+    cover.addSubview(logo)
+    NSLayoutConstraint.activate([
+      logo.widthAnchor.constraint(equalToConstant: 400),
+      logo.heightAnchor.constraint(equalToConstant: 400),
+      logo.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+      logo.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+    ])
     window.addSubview(cover)
     privacyCover = cover
   }
