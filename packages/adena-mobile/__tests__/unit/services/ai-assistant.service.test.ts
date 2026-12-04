@@ -1,4 +1,4 @@
-import type { ActionHandler, AgentAction, GenerateEvent, SwapOptions } from 'adena-ai-llm-poc';
+import type { ActionHandler, GenerateEvent, SwapOptions, SwapRequest } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 
 import { createContainer } from '../../../src/di/container';
@@ -22,10 +22,6 @@ const ONYX_NETWORK = networkById('onyx-1');
 const OWNER = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 const done: GenerateEvent = { type: 'done', aborted: false, warnings: [], messages: [], metrics: { totalMs: 1, ttftMs: null } };
 
-const live = { signal: new AbortController().signal };
-const transaction = (tx: unknown): AgentAction => ({ kind: 'transaction', tx, summary: {} } as AgentAction);
-const handoff = (request: { from: string; to: string; amount?: string }): AgentAction => ({ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request });
-
 async function collect(events: AsyncIterable<AiRunEvent>): Promise<AiRunEvent[]> {
   const result: AiRunEvent[] = [];
 
@@ -36,6 +32,14 @@ async function collect(events: AsyncIterable<AiRunEvent>): Promise<AiRunEvent[]>
   return result;
 }
 
+// What the agent calls the host's `onAction` with: a prepared transaction, or a request for the swap screen.
+const handTransaction = ({ onAction }: { onAction: ActionHandler }, tx: unknown): void | Promise<void> => (
+  onAction({ kind: 'transaction', tx, summary: {} } as unknown as Parameters<ActionHandler>[0], { signal: new AbortController().signal })
+);
+const handSwap = ({ onAction }: { onAction: ActionHandler }, request: SwapRequest): void | Promise<void> => (
+  onAction({ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request }, { signal: new AbortController().signal })
+);
+
 async function setup(swapService?: ConstructorParameters<typeof AiAssistantService>[6]) {
   const base = await loadRealAiLibrary();
   const store = new MemoryKeyValueStore();
@@ -45,7 +49,7 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
   await settings.saveApiKey('sk-first-same');
   const chats = new StorageAiChatRepository(store);
 
-  type Options = { session: ChatSession; onAction: ActionHandler; swap?: SwapOptions };
+  type Options = { session: ChatSession; onAction: ActionHandler; swap?: SwapOptions; tokenSymbols?: string[] };
   let execute = async function* (options: Options, prompt: string): AsyncGenerator<GenerateEvent> {
     options.session.complete(prompt, 'answer');
     yield { type: 'text', delta: 'answer' };
@@ -105,6 +109,37 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
     wallet,
     setExecute: (next: typeof execute): void => { execute = next; },
   };
+}
+
+const SENT = { id: 'prepared', amount: '1000000', toAddress: OWNER, token: { decimals: 6, symbol: 'GNOT' }, network: { networkName: 'Gno.land Mainnet' } } as unknown as AiTransferDraft;
+
+// Stops the running turn (`during` runs in the middle of it, `after` once it ended) and returns what the model sees next.
+async function seenAfterStop(env: Awaited<ReturnType<typeof setup>>, during: () => void, after: () => void): Promise<string> {
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const seen: string[] = [];
+
+  env.setExecute(async function* () {
+    started.resolve();
+    during();
+    await release.promise;
+    yield done;
+  });
+  const pending = env.run();
+
+  await started.promise;
+  env.service.clearPending(scope);
+  release.resolve();
+  await pending;
+  after();
+  env.setExecute(async function* (options, prompt) {
+    seen.push(...options.session.messages(prompt).map(message => String(message.content)));
+    options.session.complete(prompt, 'answer');
+    yield done;
+  });
+  await env.run();
+
+  return seen.join('\n');
 }
 
 async function setupNetworkAssistant({ foreignOutput = false, waitForBalance }: {
@@ -248,6 +283,65 @@ describe('AiAssistantService', () => {
     expect(await env.service.getTurns(scope)).toHaveLength(2);
   });
 
+  it('rebuilds the agent when the wallet token list changes and keeps it while it does not', async () => {
+    const env = await setup();
+
+    await env.run();
+    await env.run();
+    expect(env.agents).toHaveLength(1);
+
+    env.wallet.getTokenSymbols.mockResolvedValueOnce(['GNOT', 'NEW']);
+    await env.run();
+    expect(env.agents).toHaveLength(2);
+    expect(env.agents[1].options.tokenSymbols).toEqual(['GNOT', 'NEW']);
+  });
+
+  it('still tells the model about a transfer confirmed after the running reply was stopped', async () => {
+    const env = await setup();
+    const draft = { id: 'prepared', amount: '1000000', toAddress: OWNER, token: { decimals: 6, symbol: 'GNOT' }, network: { networkName: 'Gno.land Mainnet' } } as unknown as AiTransferDraft;
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const seen: string[] = [];
+
+    env.setExecute(async function* () {
+      started.resolve();
+      await release.promise;
+      yield done;
+    });
+    const pending = env.run();
+
+    await started.promise;
+    env.service.clearPending(scope);
+    release.resolve();
+    await pending;
+    env.service.recordTransferOutcome(scope, draft, 'sent');
+
+    env.setExecute(async function* (options, prompt) {
+      seen.push(...options.session.messages(prompt).map(message => String(message.content)));
+      options.session.complete(prompt, 'answer');
+      yield done;
+    });
+    await env.run();
+    expect(seen.join('\n')).toContain('[Wallet event] The transfer of 1 GNOT');
+    expect(env.chats.load(scope)).toContain('[Wallet event]');
+  });
+
+  it('keeps an outcome that was still waiting for the stopped turn to end', async () => {
+    const env = await setup();
+
+    expect(await seenAfterStop(env, () => env.service.recordTransferOutcome(scope, SENT, 'sent'), () => undefined)).toContain('[Wallet event] The transfer of 1 GNOT');
+  });
+
+  it('drops a stranded outcome when the conversation is reset', async () => {
+    const env = await setup();
+    const after = (): void => {
+      env.service.recordTransferOutcome(scope, SENT, 'sent');
+      env.service.reset(scope);
+    };
+
+    expect(await seenAfterStop(env, () => undefined, after)).not.toContain('[Wallet event]');
+  });
+
   it('replaces cached credentials even when length and last four characters are identical', async () => {
     const env = await setup();
 
@@ -277,7 +371,7 @@ describe('AiAssistantService', () => {
       started.resolve();
       await release.promise;
       options.session.complete(prompt, 'late answer');
-      options.onAction(transaction({ id: 'late' }), live);
+      handTransaction(options, { id: 'late' });
       yield { type: 'text', delta: 'late answer' };
       yield done;
     });
@@ -368,7 +462,7 @@ describe('AiAssistantService', () => {
     const draft = { id: 'prepared' } as AiTransferDraft;
 
     env.setExecute(async function* (options) {
-      options.onAction(transaction(draft), live);
+      handTransaction(options, draft);
       yield done;
     });
     expect(await env.run()).toContainEqual({ type: 'draft', draft });
@@ -407,6 +501,17 @@ describe('AiAssistantService', () => {
       expect(env.agents[0].options.swap).toEqual({});
     });
 
+    it('rebuilds the agent once the swap token list can be read again', async () => {
+      const getTokens = jest.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue([token('ugnot', 'GNOT'), token('gns', 'GNS')]);
+      const env = await setup({ isSupported: () => true, getTokens } as unknown as ConstructorParameters<typeof AiAssistantService>[6]);
+
+      await env.run();
+      expect(env.agents[0].options.swap?.tokens).toBeUndefined();
+      await env.run();
+      expect(env.agents).toHaveLength(2);
+      expect(env.agents[1].options.swap?.tokens).toEqual(['GNOT', 'GNS']);
+    });
+
     it('hands the request over as an event with the screen tokens it resolved to, preferring a verified busy token', async () => {
       const env = await setup(swapService(true, [
         token('ugnot', 'GNOT'),
@@ -416,7 +521,7 @@ describe('AiAssistantService', () => {
       ]));
 
       env.setExecute(async function* (options) {
-        await options.onAction(handoff({ from: 'gnot', to: 'GNS', amount: '1' }), live);
+        await handSwap(options, { from: 'gnot', to: 'GNS', amount: '1' });
         yield done;
       });
 
@@ -428,10 +533,10 @@ describe('AiAssistantService', () => {
       const controller = new AbortController();
 
       env.setExecute(async function* (options) {
-        await options.onAction(handoff({ from: 'GNOT', to: 'XYZ' }), live);
+        await handSwap(options, { from: 'GNOT', to: 'XYZ' });
         yield { type: 'text', delta: 'Opening the swap screen.' };
         controller.abort();
-        await options.onAction(handoff({ from: 'GNOT', to: 'GNS' }), live);
+        await handSwap(options, { from: 'GNOT', to: 'GNS' });
         yield done;
       });
 
@@ -672,8 +777,8 @@ describe('AiAssistantService', () => {
     const second = { id: 'second' } as AiTransferDraft;
 
     env.setExecute(async function* (options) {
-      options.onAction(transaction(first), live);
-      options.onAction(transaction(second), live);
+      handTransaction(options, first);
+      handTransaction(options, second);
       yield { type: 'text', delta: 'old-chain text' };
       yield done;
     });
