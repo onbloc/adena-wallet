@@ -6,6 +6,56 @@ implementation. It never signs, broadcasts, or handles private keys.
 
 The CLI chat and the scenario tests are Mac testbeds; neither is part of the library package.
 
+## Design principles
+
+Every part of the code follows these rules; a change that bends one needs a reason in its commit.
+
+- **Nothing is signed or sent.** The agent prepares an unsigned draft, or hands a request to the
+  host's own screen. The user signs in the host's wallet; the library never holds a key.
+- **Values come from the user's words or the contract's signature, never from the model.** A
+  recipient, an amount, a token and every argument of a realm call are prepared only when the user
+  wrote them, checked by code against the sentence. The model may name which token or function is
+  meant; it may not put one for another or fill a value in.
+- **What the sentence cannot settle is asked, not guessed.** A request that needs data outside the
+  words (a swap's route and quote) is not prepared: the host's own component takes it
+  ([the action](#what-the-host-receives-one-action)).
+- **The reply cannot claim what did not happen.** The result of a preparation, a swap hand-off and
+  the capability list are written by code; a model-written answer is checked against what the tools
+  returned (`answerGuard.ts`).
+- **The model never sees `tx` or keys**, and the host holds the confirmation state.
+- **Transactions are prepared from English or Korean requests**; other languages get a restatement.
+
+Where to start reading: `src/agent/agent.ts` is one turn, from classification to answer;
+`requestIntent.ts` is the routing and the parser; `preparationEvidence.ts` and `amountEvidence.ts`
+are the checks that the user wrote each value; `wallet/tools.ts` is the only code between the model
+and the wallet; `action.ts` is what the host receives. The sections below follow the same order
+([structure](#structure), [intent-first execution](#intent-first-wallet-execution),
+[wallet layers](#wallet-layers-and-tool-calling), [host integration](#host-wallet-integration)).
+
+## Status and known gaps
+
+What is verified, and what is not, as of this revision:
+
+- **Unit tests** cover the agent, the harness, the wallet adapter and the testbeds
+  (`npm test`; typecheck and lint are part of `make test`).
+- **Scenario benchmarks** run against a local Qwen3.5-2B and the hosted `gpt-6-luna`; the kept
+  results are in [`benchmarks/`](benchmarks/README.md). Their numbers are observations on one
+  author's phrasings, not a measure of accuracy for real users: no real user utterances exist yet.
+- **Not run on a phone**: `llm/device` has unit tests with the native modules mocked only (see
+  "Local (on-device) models").
+- **The host side is outside this repository**: the `WalletSdk` implementation, the card or screen
+  for each action, the swap screen, the token-alias table and a "what can I ask" button are the app's.
+  Nothing here was exercised against adena-mobile.
+- **Swaps are a hand-off**, not a transaction; the agent attaches no coins to a realm call, and it
+  cannot prepare a call whose arguments are data outside the sentence (a quote, a route).
+- **Token aliases** (`그노트` for `GNOT`) are read for transfers and approvals, not for lookups.
+- **Known failures on the hosted model**: the router sometimes sends an explanation question to a
+  lookup (`explain a difference`); the English `chain` pair (a deposit by catalog) fails and its
+  cause is not isolated (the benchmark now reports the route and the catalog stage of a failed
+  scenario); a follow-up such as "do it again" is answered with a confirming question rather than
+  by asking for the recipient (nothing is prepared); Korean "보내주면 좋겠어" is routed to chat; and
+  six `held` phrasings fail (blind, so not listed).
+
 ## Stack
 
 Library: TypeScript, AI SDK v7, Zod v4, MCP. Browser builds target ES2022; Node requires 22.12+.
@@ -171,20 +221,32 @@ src/llm/                      The language model
 src/harness/                  Bounds and polices a tool-using run
   core/                         Harness: step/token/time budget, scopes, decisions. No model, no AI SDK
   mcp/                          tool sources backed by MCP servers (Onbloc), and a fake one for tests
-src/agent/                    AIAgent({ llm, harness, wallet }): the assistant
+src/agent/                    AIAgent({ llm, harness, wallet, onAction }): the assistant
   agent.ts, aiSdkBridge.ts      the entry point: one turn (history, classification, answer), a harness run as a ToolLoop
+  action.ts                     what the host receives: AgentAction (a transaction, or a hand-off to its screen)
+  requestIntent.ts              schema-constrained request classification and the transfer/approval parser
+  preparationEvidence.ts        the user's words ask for this action (a request, not a question or a retraction)
+  amountEvidence.ts             the user wrote this amount, next to this token
+  swapIntent.ts                 a swap the host's screen takes: the reading, its check against the words
+  capabilities.ts               the capability list, written once, answered by code
+  balanceOperation.ts           the structured balance lookup; onblocBalanceAdapter.ts reads it from Onbloc
   toolRecord.ts                 the compact record of a turn's tool calls kept in the history
-  requestIntent.ts              schema-constrained request classification before wallet execution
   realmCall.ts                  realm function signatures, argument types and their grounding
   realmCatalog.ts               the host's allow-list of realm functions to propose (RealmCatalog)
   realmDiscovery.ts             pick, verify and propose a catalog function; read the user's reply
+  realmEvidence.ts              reads a realm's indexed functions from the lookup tools' output
   answerGuard.ts, prompts.ts    the answer checked against what the tools returned; the system prompt
+  localized.ts, koreanParticle.ts  fixed replies in the user's language; Korean postpositions after a name
+  errors.ts                     AgentError and its codes
   wallet/                       the WalletSdk port, ToolName/status constants, the zod tools
+  testing/                      fakes for the agent's tests (wallet, scripted classification, action helpers)
 src/mock/                     Test-only code, nothing above depends on it
   wallet/                       MockWalletSdk (read-only), fixture, tokens, funding the mock from Onbloc
   realm/                        the sample realm catalog and the fake realm index
-  cli/                          make chat (chat.ts), with-server.sh
-  scenario/                     scenarios, their check and the runner
+  cli/                          make chat, bench, router, gate, catalog-check; with-server.sh
+  scenario/                     the scenario sets (scenarios.ts, paraphrases.ts, routerCases.ts and the
+                                *.scenario.ts files), their check, the runner, the benchmark and the snapshots
+benchmarks/                   the kept results of each model, the baselines `make gate` compares with
 ```
 
 Consumers use `llm/remote` or supply an AI SDK model to `LLMFromModel`; native consumers use
@@ -946,8 +1008,8 @@ The agent's structured calls (routing, selection, argument extraction) always ru
 a temperature only reaches free-form answers and read-tool loops.
 Ctrl-C finishes and counts the current conversation, then prints the report; a second Ctrl-C
 terminates immediately. Pass rates on a handful of
-scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
-measured earlier on iOS with the same method.
+scenarios are observations, not a guarantee of model accuracy. The kept results and how they were
+made are in [`benchmarks/README.md`](benchmarks/README.md).
 
 **Keeping and comparing results.** `make bench SET=route OUT=file.json` keeps a scenario set's
 result (per scenario: runs, passes and the failure reasons, with the model and settings), and
@@ -986,13 +1048,13 @@ new phrasings of that intent into `para`, never by moving a held one. Both run w
 catalog, as in production. They are variants of one author's phrasing, not of real users', so they
 check over-fitting and say nothing certain about accuracy.
 
-The first run on the default local model shows why: `para` passed 62 of 72 and `held` 48 of 72.
+The kept local baselines show why: `para`, which was fixed from, passes 100 of 106, and `held` 64 of 78.
 
 **Workflow for a change.** Iterate on the local model (free): `make bench SET=para` and the sets the
 change touches, then `make gate` before handing over. A change to code that decides the same way
 whatever the model (validation, authorization, state) carries over as it is. A change to a prompt
-does not: the hosted model has other weaknesses (the iOS benchmark in `BENCHMARK.md` found
-scenarios at 100% locally and 0% hosted, and the reverse). After such a change run
+does not: the hosted model has other weaknesses (in the kept baselines `chain` passes 4 of 4
+locally and 2 of 4 hosted, `held` 64 of 78 locally and 72 of 78 hosted). After such a change run
 `make gate remote` against the hosted model's own baseline; `UPDATE=1` on the first run, and again
 after a result you accept.
 
