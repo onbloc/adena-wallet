@@ -47,6 +47,6 @@ describe('BackupPasswordScreen', () => {
     await fill(STRONG, STRONG);
     expect(screen.getByText('Confirm your backup password')).toBeTruthy();
     expect(useOnboardingStore.getState().backupPassword).toBe(STRONG);
-    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
+    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
   });
 });

@@ -93,14 +93,31 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
-  it('shows Buy disabled when no buy action is wired', async () => {
+  it('shows Swap in the Buy slot while no buy action is wired', async () => {
+    const onSwap = jest.fn();
+
+    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onSwap })} />);
+
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Swap' }));
+    expect(onSwap).toHaveBeenCalledTimes(1);
+  });
+
+  it('prefers Buy over Swap once a buy action is wired', async () => {
+    await renderPage(<WalletHomePage {...props({ onSwap: jest.fn() })} />);
+
+    expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
+  });
+
+  it('hides Buy when no buy action is wired', async () => {
     await renderPage(<WalletHomePage {...props({ onBuy: undefined })} />);
 
-    const buy = screen.getByRole('button', { name: 'Buy' });
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
 
-    expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
-    await fireEvent.press(buy);
-    expect(screen.getByRole('button', { name: 'Send' }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    for (const name of ['Send', 'Receive', 'Scan']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
   });
 
   it('toggles the hidden tokens section and opens a hidden token', async () => {

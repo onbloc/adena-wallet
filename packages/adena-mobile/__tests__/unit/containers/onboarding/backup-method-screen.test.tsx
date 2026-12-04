@@ -14,7 +14,7 @@ describe('BackupMethodScreen', () => {
     await fireEvent.press(await screen.findByRole('button', { name: /Set a recovery password/ }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('BackupPassword');
     await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('PushNotifications');
+    expect(navigation.navigate).toHaveBeenLastCalledWith('ProtectWallet');
   });
 
   it('shows the important notes before the manual backup', async () => {

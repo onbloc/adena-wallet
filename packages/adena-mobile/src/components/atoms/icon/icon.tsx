@@ -11,6 +11,7 @@ import {
   ChevronUp,
   CircleAlert,
   CircleCheck,
+  CircleHelp,
   CircleMinus,
   CircleX,
   Cloud,
@@ -20,6 +21,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Fingerprint,
   Globe,
   History,
@@ -101,6 +103,8 @@ const ICONS = {
   chevronUp: ChevronUp,
   minusCircle: CircleMinus,
   externalLink: ExternalLink,
+  help: CircleHelp,
+  document: FileText,
 } satisfies Record<string, LucideIcon | ((props: GlyphProps) => ReactElement)>;
 
 export type IconName = keyof typeof ICONS;

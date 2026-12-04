@@ -4,6 +4,7 @@ import React, { ReactElement, useState } from 'react';
 import { BackupPhrasePage } from '../../../components/pages';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
+import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
@@ -32,7 +33,7 @@ export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
 
   const handleContinue = (): void => {
     setPhraseSaved(true);
-    navigation.navigate('PushNotifications');
+    navigation.navigate(AFTER_WALLET_SETUP);
   };
 
   return (

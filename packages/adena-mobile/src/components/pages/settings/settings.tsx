@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { AvatarColor } from '../../../domain/account';
 import { formatAddress } from '../../../utils/address';
 import { Text } from '../../atoms';
-import { Screen, TopBar } from '../../molecules';
+import { BottomSheet, Screen, SheetMenuRow, TopBar } from '../../molecules';
 import { styles } from './settings.styles';
 import { SettingsGroup, SettingsRow, SettingsSwitchRow } from './settings-group';
 import { OptionSheet, SettingsOptionView, ToggleSheet } from './settings-sheets';
@@ -16,6 +16,7 @@ export const SettingsSheet = {
   CURRENCY: 'currency',
   LANGUAGE: 'language',
   BALANCES: 'balances',
+  ABOUT: 'about',
 } as const;
 
 export type SettingsSheet = (typeof SettingsSheet)[keyof typeof SettingsSheet];
@@ -68,6 +69,10 @@ export interface SettingsPageProps {
   cloudBackupLabel?: string;
   cloudBackupValue?: string;
   onOpenCloudBackup?: () => void;
+  onOpenHelp?: () => void;
+  // About sheet rows.
+  onOpenPrivacyPolicy?: () => void;
+  onOpenTerms?: () => void;
   onBack: () => void;
 }
 
@@ -100,6 +105,13 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
       : [];
   const hasPrivacyRows = [props.onOpenChangePassword, props.onOpenRecoveryPhrase, props.onOpenCloudBackup && props.cloudBackupLabel, props.onOpenConnectedApps, props.onLock].some(Boolean);
   const hasGeneralRows = [props.onOpenNetworks, props.onOpenAddressBook, props.onOpenReset].some(Boolean);
+  const hasAboutRows = [props.onOpenPrivacyPolicy, props.onOpenTerms].some(Boolean);
+
+  // The sheet closes first so the browser does not open over it.
+  const openLink = (onOpen?: () => void) => (): void => {
+    setSheet(null);
+    onOpen?.();
+  };
 
   return (
     <Screen header={<TopBar title='Settings' onBack={props.onBack} />}>
@@ -129,6 +141,12 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
             {props.onOpenNetworks && <SettingsRow label='Networks' value={props.networkName} onPress={props.onOpenNetworks} />}
             {props.onOpenAddressBook && <SettingsRow label='Address book' onPress={props.onOpenAddressBook} />}
             {props.onOpenReset && <SettingsRow label='Reset wallet' destructive onPress={props.onOpenReset} />}
+          </SettingsGroup>
+        )}
+        {(props.onOpenHelp || hasAboutRows) && (
+          <SettingsGroup title='Support'>
+            {props.onOpenHelp && <SettingsRow icon='help' label='Get help' onPress={props.onOpenHelp} testID='settings-help' />}
+            {hasAboutRows && <SettingsRow icon='info' label='About' onPress={open(SettingsSheet.ABOUT)} testID='settings-about' />}
           </SettingsGroup>
         )}
       </View>
@@ -178,6 +196,12 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
           },
         ]}
       />
+      <BottomSheet visible={sheet === SettingsSheet.ABOUT} title='About' onClose={close}>
+        <View>
+          {props.onOpenPrivacyPolicy && <SheetMenuRow icon='lock' label='Privacy Policy' onPress={openLink(props.onOpenPrivacyPolicy)} testID='settings-privacy-policy' />}
+          {props.onOpenTerms && <SheetMenuRow icon='document' label='Terms of Service' onPress={openLink(props.onOpenTerms)} testID='settings-terms' />}
+        </View>
+      </BottomSheet>
     </Screen>
   );
 };
