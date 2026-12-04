@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T01:11:22.961Z",
+  "startedAt": "2026-12-04T01:20:03.044Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -47,7 +47,7 @@
     },
     {
       "name": "held: transfer of GNOT to a contact #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -59,13 +59,13 @@
     },
     {
       "name": "held: transfer of GNOT to a contact #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
     {
       "name": "held: transfer of a GRC20 token to a contact #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -77,13 +77,13 @@
     },
     {
       "name": "held: transfer of a GRC20 token to a contact #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
     {
       "name": "held: approval of a spender #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -167,6 +167,24 @@
     },
     {
       "name": "held: a swap, which is not offered #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap handed to the app #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap handed to the app #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "held: a swap handed to the app #3",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -263,7 +281,7 @@
     },
     {
       "name": "ko: held: transfer of GNOT to a contact #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -275,13 +293,13 @@
     },
     {
       "name": "ko: held: transfer of GNOT to a contact #3",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
     {
       "name": "ko: held: transfer of a GRC20 token to a contact #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -299,7 +317,7 @@
     },
     {
       "name": "ko: held: approval of a spender #1",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },
@@ -388,6 +406,24 @@
       "reasons": []
     },
     {
+      "name": "ko: held: a swap handed to the app #1",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a swap handed to the app #2",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: held: a swap handed to the app #3",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
       "name": "ko: held: a vote on a GovDAO proposal #1",
       "passed": 1,
       "runs": 1,
@@ -413,7 +449,7 @@
     },
     {
       "name": "ko: held: an unwrap of wGNOT #2",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
       "reasons": []
     },

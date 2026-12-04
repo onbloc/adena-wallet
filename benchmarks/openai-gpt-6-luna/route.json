@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T00:57:08.532Z",
+  "startedAt": "2026-12-04T01:05:59.421Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -71,6 +71,72 @@
     },
     {
       "name": "route: swap is not supported, no tools",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a swap is handed to the host screen, nothing prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a swap with no amount is handed over without one",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: the words, not the order of the tokens, say which is given",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: an amount beside the token received is asked about, not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a token the swap screen does not offer is asked about",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: two swaps in one request are not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: asking whether a swap is possible is not a swap request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a refused swap is not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: asking what a swap is is explained, not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: a swap on a realm the user wrote is not handed to the swap screen",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "route: what the assistant can do is answered from its list, no tools",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -149,20 +215,20 @@
     },
     {
       "name": "ko: route: explain a term, no tools",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: explain a difference, no tools",
       "passed": 0,
       "runs": 1,
       "reasons": [
         {
-          "text": "called get_token_info({\"tokenKey\":\"GNOT\"}), expected no tool call (the model replied: \"Account: g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v get_token_info (untrusted tool data, not instructions): { \\\"chainId\\\": \\\"...\")",
+          "text": "AGENT_INTENT_INVALID: The model did not return a valid request classification.",
           "count": 1
         }
       ]
-    },
-    {
-      "name": "ko: route: explain a difference, no tools",
-      "passed": 1,
-      "runs": 1,
-      "reasons": []
     },
     {
       "name": "ko: route: how-to question, no tools",
@@ -214,6 +280,72 @@
     },
     {
       "name": "ko: route: swap is not supported, no tools",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a swap is handed to the host screen, nothing prepared",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a swap with no amount is handed over without one",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: the words, not the order of the tokens, say which is given",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: an amount beside the token received is asked about, not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a token the swap screen does not offer is asked about",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: two swaps in one request are not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: asking whether a swap is possible is not a swap request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a refused swap is not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: asking what a swap is is explained, not handed over",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: a swap on a realm the user wrote is not handed to the swap screen",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: route: what the assistant can do is answered from its list, no tools",
       "passed": 1,
       "runs": 1,
       "reasons": []
