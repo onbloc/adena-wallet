@@ -1,6 +1,7 @@
 // Runs scenarios or one prompt many times. Scenario verdicts check prepared transactions, calls,
 // and responses. Portable across app and CLI runners.
 import { checkScenarioRun, describeSummaries, explainNothing, judgeToolCalling, type ToolCalling, type Verdict } from './check';
+import { failureText } from './failureText';
 import type { ScenarioRunner } from './runner';
 import type { Scenario } from './scenarios';
 import type { Stage, StageLabel } from './timing';
@@ -82,8 +83,7 @@ const ranked = (counts: Map<string, number>) =>
 
 /** The code of an `AGENT_*` error, else the error's name. */
 function describeError(error: unknown): { code: string; text: string } {
-  const message = error instanceof Error ? error.message : String(error);
-  const firstLine = message.split('\n')[0];
+  const firstLine = failureText(error);
   const code = /^(AGENT_[A-Z_]+)/.exec(firstLine)?.[1] ?? (error instanceof Error ? error.name : 'Error');
   return { code, text: clip(firstLine) };
 }
