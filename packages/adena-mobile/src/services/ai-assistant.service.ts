@@ -1,4 +1,4 @@
-import type { AIAgent, BalanceResult, GenerateEvent as AgentEvent, PreparedTransaction, SwapOptions, SwapRequest, WalletOperationOptions } from 'adena-ai-llm-poc';
+import type { ActionHandler, AgentAction, AIAgent, BalanceResult, GenerateEvent as AgentEvent, SwapOptions, SwapRequest, WalletOperationOptions } from 'adena-ai-llm-poc';
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 import type { LLMOnDevice } from 'adena-ai-llm-poc/llm/device';
 
@@ -565,14 +565,10 @@ export class AiAssistantService implements AccountScopedData {
       llm,
       harness,
       wallet,
-      onTransaction: (prepared: PreparedTransaction, options?: WalletOperationOptions): void => {
-        if (conversation.active && !conversation.active.controller.signal.aborted && !options?.signal.aborted) {
-          conversation.drafts.push(prepared.tx as AiTransferDraft);
-        }
-      },
+      onAction: this.actionHandler(conversation, swapTokens),
       session: conversation.session,
       tokenSymbols,
-      swap: this.swapOption(conversation, swapTokens),
+      swap: this.swapOption(swapTokens),
     });
 
     conversation.agent = agent;
@@ -591,19 +587,28 @@ export class AiAssistantService implements AccountScopedData {
 
   // A swap the user asks for opens the swap screen, which quotes and signs; the agent only hands it over.
   // Without GnoSwap on the network the agent declines swaps.
-  private swapOption(conversation: Conversation, tokens: SwapToken[] | null | undefined): SwapOptions | undefined {
+  private swapOption(tokens: SwapToken[] | null | undefined): SwapOptions | undefined {
     if (tokens === undefined) {
       return undefined;
     }
 
-    return {
-      // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
-      ...(tokens && { tokens: [...new Set(tokens.map(token => token.symbol))] }),
-      onRequest: (request: SwapRequest): void => {
-        if (conversation.active && !conversation.active.controller.signal.aborted) {
-          conversation.swaps.push(toSwapRequest(request, tokens ?? []));
-        }
-      },
+    // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
+    return tokens ? { tokens: [...new Set(tokens.map(token => token.symbol))] } : {};
+  }
+
+  // Receives what the agent hands over: a transaction draft or a swap request, only while the run is live.
+  private actionHandler(conversation: Conversation, swapTokens: SwapToken[] | null | undefined): ActionHandler {
+    return (action: AgentAction, options: WalletOperationOptions): void => {
+      if (!conversation.active || conversation.active.controller.signal.aborted || options.signal.aborted) {
+        return;
+      }
+
+      if (action.kind === 'transaction') {
+        conversation.drafts.push(action.tx as AiTransferDraft);
+      }
+      else {
+        conversation.swaps.push(toSwapRequest(action.request, swapTokens ?? []));
+      }
     };
   }
 
