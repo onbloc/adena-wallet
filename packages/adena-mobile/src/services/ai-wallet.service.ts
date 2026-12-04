@@ -1,8 +1,8 @@
-import type { Contact, PreparedTransaction, RealmCallParams, RealmCallSummary, TransferParams, TransferSummary, WalletOperationOptions, WalletSdk } from 'adena-ai-llm-poc';
+import type { AllowanceParams, AllowanceSummary, Contact, PreparedTransaction, RealmCallParams, RealmCallSummary, TransferParams, TransferSummary, WalletOperationOptions, WalletSdk } from 'adena-ai-llm-poc';
 
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
-import { AiRealmCallDraft, AiTransferDraft } from '../domain/ai';
+import { AiApprovalDraft, AiRealmCallDraft, AiTransferDraft } from '../domain/ai';
 import { Network } from '../domain/network';
 import { ManagedToken } from '../domain/token';
 import { AiLibrary } from '../infrastructure/ai/ai-library';
@@ -67,6 +67,21 @@ export class AiWalletService {
       throw new WalletError(WalletErrorCode.AmbiguousToken, `Ambiguous token ${input}: ${candidates.join(', ')}`, candidates);
     };
 
+    // What the draft pipeline refuses, as the refusal the assistant can show.
+    const asWalletError = (error: unknown, fallback: string, signal?: AbortSignal): never => {
+      signal?.throwIfAborted();
+
+      if (error instanceof AppError && error.code === AppErrorCode.INVALID_ADDRESS) {
+        throw new WalletError(WalletErrorCode.InvalidAddress, 'Recipient is not a valid address');
+      }
+
+      if (error instanceof AppError && error.code === AppErrorCode.INVALID_AMOUNT) {
+        throw new WalletError(WalletErrorCode.InvalidAmount, 'Amount must be a positive decimal');
+      }
+
+      throw new WalletError(WalletErrorCode.WalletFailed, error instanceof Error ? error.message : fallback);
+    };
+
     return {
       getContacts: async (options?: WalletOperationOptions): Promise<Contact[]> => {
         options?.signal.throwIfAborted();
@@ -106,19 +121,7 @@ export class AiWalletService {
 
         const toAddress = params.to.trim();
         const draft = await this.transactionService.createTransferDraft({ account, network, token, toAddress, amount })
-          .catch((error: unknown) => {
-            signal?.throwIfAborted();
-
-            if (error instanceof AppError && error.code === AppErrorCode.INVALID_ADDRESS) {
-              throw new WalletError(WalletErrorCode.InvalidAddress, 'Recipient is not a valid address');
-            }
-
-            if (error instanceof AppError && error.code === AppErrorCode.INVALID_AMOUNT) {
-              throw new WalletError(WalletErrorCode.InvalidAmount, 'Amount must be a positive decimal');
-            }
-
-            throw new WalletError(WalletErrorCode.WalletFailed, error instanceof Error ? error.message : 'The transfer could not be prepared');
-          });
+          .catch((error: unknown) => asWalletError(error, 'The transfer could not be prepared', signal));
 
         signal?.throwIfAborted();
 
@@ -141,6 +144,61 @@ export class AiWalletService {
           amount: fromBaseUnits(units, token.decimals),
           token: token.symbol,
           ...(!token.isNative ? { packagePath: token.id } : {}),
+        };
+
+        return { summary, tx };
+      },
+
+      // An allowance for a GRC20 token: the spender may use up to the amount until the user gives another.
+      approve: async (params: AllowanceParams, options?: WalletOperationOptions): Promise<PreparedTransaction<AllowanceSummary>> => {
+        const signal = options?.signal;
+
+        signal?.throwIfAborted();
+
+        if (params.from.toLowerCase() !== owner) {
+          throw new WalletError(WalletErrorCode.WalletFailed, 'Approvals can only be prepared from the selected account');
+        }
+
+        const token = await resolveToken(params.token);
+
+        signal?.throwIfAborted();
+
+        if (token.isNative) {
+          throw new WalletError(WalletErrorCode.WalletFailed, 'Only GRC20 tokens can be approved, not the native coin');
+        }
+
+        const units = toBaseUnits(params.amount, token.decimals);
+
+        if (units === null || units <= 0n) {
+          throw new WalletError(WalletErrorCode.InvalidAmount, 'Amount must be a positive decimal');
+        }
+
+        const amount = units.toString();
+        const spenderAddress = params.spender.trim();
+        const draft = await this.transactionService.createApproveDraft({ account, network, token, spenderAddress, amount })
+          .catch((error: unknown) => asWalletError(error, 'The approval could not be prepared', signal));
+
+        signal?.throwIfAborted();
+
+        const tx: AiApprovalDraft = {
+          kind: 'approval',
+          id: createId(),
+          account,
+          network,
+          token,
+          spenderAddress,
+          spenderName: this.addressBookService.getEntriesFor(network).find(entry => entry.address.toLowerCase() === spenderAddress.toLowerCase())?.name,
+          amount,
+          draft,
+        };
+        const summary: AllowanceSummary = {
+          type: TransactionType.Allowance,
+          chainId: network.chainId,
+          from: owner,
+          spender: spenderAddress.toLowerCase(),
+          amount: fromBaseUnits(units, token.decimals),
+          token: token.symbol,
+          packagePath: token.id,
         };
 
         return { summary, tx };

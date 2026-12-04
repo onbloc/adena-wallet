@@ -51,6 +51,33 @@ export const toTransferReview = ({ review, symbol, tokenLocalIcon, tokenImageUrl
   fee: review.fee,
 });
 
+export interface ApprovalReview {
+  amountLabel: string;
+  spenderName?: string;
+  spenderAddress: string;
+  networkName: string;
+  // Contract of the GRC20 token, shown so the user can tell look-alike tokens apart.
+  tokenRealm?: string;
+  fee: FeeSelectorProps;
+}
+
+// A token allowance as the shared transaction review shows it: what the spender may use, and who it is.
+export const toApprovalReview = ({ review, symbol, tokenLocalIcon, tokenImageUrl }: Pick<TransferReviewSheetProps, 'symbol' | 'tokenLocalIcon' | 'tokenImageUrl'> & { review: ApprovalReview }): TransactionReview => ({
+  title: 'Review approval',
+  confirmLabel: 'Confirm approval',
+  headline: {
+    label: review.amountLabel,
+    icon: <TokenImage symbol={symbol} localIcon={tokenLocalIcon} imageUrl={tokenImageUrl} size={32} />,
+  },
+  recipient: { label: 'Spender', name: review.spenderName, address: review.spenderAddress },
+  rows: [
+    { label: 'Network', value: review.networkName, emphasis: true },
+    ...(review.tokenRealm ? [{ label: 'Token realm', value: review.tokenRealm, multiline: true }] : []),
+    { label: 'Allowance', value: 'Replaces an earlier approval for this spender and token', multiline: true },
+  ],
+  fee: review.fee,
+});
+
 // Token transfer review shared by the Send flow and the assistant, so both look the same.
 export const TransferReviewSheet = ({ review, symbol, tokenLocalIcon, tokenImageUrl, error, confirming, onConfirm, onClose }: TransferReviewSheetProps): ReactElement => (
   <TransactionReviewSheet

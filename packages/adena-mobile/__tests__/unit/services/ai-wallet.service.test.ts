@@ -1,7 +1,7 @@
-import type { RealmCallParams, TransferParams } from 'adena-ai-llm-poc';
+import type { AllowanceParams, RealmCallParams, TransferParams } from 'adena-ai-llm-poc';
 
 import { AppError, AppErrorCode } from '../../../src/core/errors';
-import { AiRealmCallDraft, AiTransferDraft } from '../../../src/domain/ai';
+import { AiApprovalDraft, AiRealmCallDraft, AiTransferDraft } from '../../../src/domain/ai';
 import { ManagedToken, TokenSource } from '../../../src/domain/token';
 import { AccountService } from '../../../src/services/account.service';
 import { AddressBookService } from '../../../src/services/address-book.service';
@@ -16,6 +16,7 @@ const recipient = 'g1recipient';
 const account = makeAccount();
 const token: ManagedToken = { ...makeToken(), source: TokenSource.DEFAULT, visible: true };
 const params: TransferParams = { from: owner, to: recipient, amount: '1.000001', token: 'FOO' };
+const approval: AllowanceParams = { from: owner, spender: recipient, amount: '2.5', token: 'FOO' };
 const call: RealmCallParams = {
   from: owner,
   pkgPath: 'gno.land/r/demo/poll',
@@ -32,6 +33,7 @@ async function setup(tokens = [token], network = GNO_NETWORK) {
   const transactionService = {
     createTransferDraft: jest.fn(async () => ({ messages: ['unsigned'] })),
     createDraft: jest.fn(() => ({ messages: ['unsigned call'] })),
+    createApproveDraft: jest.fn(async () => ({ messages: ['unsigned approval'] })),
     signAndBroadcast: jest.fn(),
   };
   const service = new AiWalletService(
@@ -57,7 +59,7 @@ describe('AiWalletService', () => {
     expect(prepared.summary).toMatchObject({ chainId: network.chainId, from: owner, to: recipient, amount: '1.000001', token: 'FOO', packagePath: token.id });
     expect(prepared.tx).toMatchObject({ account, network, recipientName: 'Friend', amount: '1000001' });
     expect(env.transactionService.signAndBroadcast).not.toHaveBeenCalled();
-    expect(Object.keys(env.sdk).sort()).toEqual(['callRealm', 'getContacts', 'transfer']);
+    expect(Object.keys(env.sdk).sort()).toEqual(['approve', 'callRealm', 'getContacts', 'transfer']);
   });
 
   it('retains precision for integer amounts larger than Number.MAX_SAFE_INTEGER', async () => {
@@ -176,6 +178,44 @@ describe('AiWalletService', () => {
 
       await expect(env.sdk.callRealm!(call)).rejects.toMatchObject({ message: 'Realm calls are only available on Gno networks' });
       expect(env.transactionService.createDraft).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('approve', () => {
+    it('prepares an unsigned allowance for a GRC20 in base units, naming the spender from the address book', async () => {
+      const env = await setup();
+      const prepared = await env.sdk.approve!(approval);
+
+      expect(env.transactionService.createApproveDraft).toHaveBeenCalledWith({ account, network: GNO_NETWORK, token, spenderAddress: recipient, amount: '2500000' });
+      expect(prepared.summary).toEqual({ type: 'allowance', chainId: GNO_NETWORK.chainId, from: owner, spender: recipient, amount: '2.5', token: 'FOO', packagePath: token.id });
+      expect(prepared.tx).toMatchObject({ kind: 'approval', account, network: GNO_NETWORK, token, spenderAddress: recipient, spenderName: 'Friend', amount: '2500000', draft: { messages: ['unsigned approval'] } });
+      expect((prepared.tx as AiApprovalDraft).id).toBeTruthy();
+      expect(env.transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    });
+
+    it('refuses the native coin: it has no allowance to give', async () => {
+      const native = { ...token, id: 'ugnot', symbol: 'GNOT', isNative: true, type: 'native' as const, denom: 'ugnot', pkgPath: undefined };
+      const env = await setup([native]);
+
+      await expect(env.sdk.approve!({ ...approval, token: 'GNOT' })).rejects.toMatchObject({ message: 'Only GRC20 tokens can be approved, not the native coin' });
+      expect(env.transactionService.createApproveDraft).not.toHaveBeenCalled();
+    });
+
+    it.each(['0', '-1', '1.0000001', '1e6'])('rejects the amount %s before building anything', async (amount) => {
+      const env = await setup();
+
+      await expect(env.sdk.approve!({ ...approval, amount })).rejects.toMatchObject({ code: env.library.agent.WalletErrorCode.InvalidAmount });
+      expect(env.transactionService.createApproveDraft).not.toHaveBeenCalled();
+    });
+
+    it('refuses another owner, and maps a spender the pipeline rejects', async () => {
+      const env = await setup();
+
+      await expect(env.sdk.approve!({ ...approval, from: 'g1someoneelse' })).rejects.toBeInstanceOf(env.library.agent.WalletError);
+      expect(env.transactionService.createApproveDraft).not.toHaveBeenCalled();
+
+      env.transactionService.createApproveDraft.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_ADDRESS, 'Enter a valid address'));
+      await expect(env.sdk.approve!({ ...approval, spender: 'carol' })).rejects.toMatchObject({ code: env.library.agent.WalletErrorCode.InvalidAddress });
     });
   });
 });

@@ -17,8 +17,8 @@ export interface TransactionReview {
     sublabel?: string;
     icon?: ReactNode;
   };
-  // Who receives it, for a transaction that sends to someone.
-  recipient?: { name?: string; address: string };
+  // Who it goes to, for a transaction that sends or allows something to someone; `label` is "To" unless set.
+  recipient?: { label?: string; name?: string; address: string };
   // Details below, in order: network, memo, realm, arguments, attached coins...
   rows: ReviewSheetProps['rows'];
   totalLabel?: string;
@@ -69,7 +69,7 @@ export const TransactionReviewSheet = ({ review, error, confirming, onConfirm, o
     </View>
     {review.recipient && (
       <View style={styles.recipient}>
-        <Text variant='meta' color='secondary'>To</Text>
+        <Text variant='meta' color='secondary'>{review.recipient.label ?? 'To'}</Text>
         {review.recipient.name ? <Text variant='row'>{review.recipient.name}</Text> : null}
         <Text variant='meta' color='secondary' tabular selectable>{review.recipient.address}</Text>
       </View>

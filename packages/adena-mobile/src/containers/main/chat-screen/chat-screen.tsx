@@ -43,6 +43,23 @@ const draftView = (draft: AiDraft): ChatDraftView => {
     };
   }
 
+  if (draft.kind === 'approval') {
+    return {
+      id: draft.id,
+      title: `Approve ${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`,
+      symbol: draft.token.symbol,
+      tokenLocalIcon: draft.token.localIcon,
+      tokenImageUrl: draft.token.imageUrl,
+      rows: [
+        { label: 'From', value: draft.account.name },
+        { label: 'Spender', value: draft.spenderAddress, multiline: true },
+        ...(draft.spenderName ? [{ label: 'Name', value: draft.spenderName }] : []),
+        { label: 'Network', value: draft.network.networkName },
+      ],
+      state: 'pending',
+    };
+  }
+
   return {
     id: draft.id,
     title: `Send ${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`,

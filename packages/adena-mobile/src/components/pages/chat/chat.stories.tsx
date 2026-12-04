@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
-import { CHAT_MESSAGES, CHAT_REALM_REVIEW, CHAT_REVIEW, CHAT_SETTINGS } from '../../../stories/fixtures';
+import { CHAT_APPROVAL_REVIEW, CHAT_MESSAGES, CHAT_REALM_REVIEW, CHAT_REVIEW, CHAT_SETTINGS } from '../../../stories/fixtures';
 import { Chat } from './chat';
 
 const meta = {
@@ -52,6 +52,8 @@ export const NeedsKey: Story = { args: { messages: [], setup: { kind: 'needs-key
 export const LocalModelDownloading: Story = { args: { messages: [], setup: { kind: 'local-model', state: 'downloading', percentage: 42 } } };
 
 export const Reviewing: Story = { args: { review: { ...CHAT_REVIEW, onConfirm: fn(), onClose: fn() } } };
+
+export const ReviewingApproval: Story = { args: { review: { ...CHAT_APPROVAL_REVIEW, onConfirm: fn(), onClose: fn() } } };
 
 export const ReviewingRealmCall: Story = { args: { review: { ...CHAT_REALM_REVIEW, onConfirm: fn(), onClose: fn() } } };
 

@@ -92,6 +92,32 @@ describe('TokenService', () => {
 
     expect(draft.messages[0]).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Transfer', args: ['g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', '10'] } });
   });
+
+  describe('approvals', () => {
+    const SPENDER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    it('approves a GRC20 through the registry when the token has no approve route', async () => {
+      const { container, account, network } = await setup();
+      const perun = { id: PERUN, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'Perun', symbol: 'PERUN', decimals: 6, pkgPath: 'gno.land/r/demo/defi/grc20factory', isNative: false };
+      const draft = await container.transactionService.createApproveDraft({ account, network, token: perun, spenderAddress: SPENDER, amount: '25' });
+      const [message] = draft.messages as { type: string; value: { caller: string; package: { files: { body: string }[] } } }[];
+
+      expect(message.type).toBe('/vm.m_run');
+      expect(message.value.caller).toBe(container.accountService.getAddress(account, network));
+      expect(message.value.package.files[0].body).toContain(`.Approve(0, cur, "${PERUN}", address("${SPENDER}"), 25)`);
+    });
+
+    it('refuses the native coin, an invalid spender and a zero amount before building a message', async () => {
+      const { container, account, network } = await setup();
+      const native = { id: 'ugnot', networkId: network.id, family: 'gno' as const, type: 'native' as const, name: 'Gno.land', symbol: 'GNOT', denom: 'ugnot', decimals: 6, isNative: true };
+      const perun = { ...native, id: PERUN, type: 'grc20' as const, denom: undefined, isNative: false };
+      const { transactionService } = container;
+
+      await expect(transactionService.createApproveDraft({ account, network, token: native, spenderAddress: SPENDER, amount: '1' })).rejects.toMatchObject({ message: 'Native coins cannot be approved' });
+      await expect(transactionService.createApproveDraft({ account, network, token: perun, spenderAddress: 'carol', amount: '1' })).rejects.toMatchObject({ code: 'INVALID_ADDRESS' });
+      await expect(transactionService.createApproveDraft({ account, network, token: perun, spenderAddress: SPENDER, amount: '0' })).rejects.toMatchObject({ code: 'INVALID_AMOUNT' });
+    });
+  });
 });
 
 describe('PriceService', () => {

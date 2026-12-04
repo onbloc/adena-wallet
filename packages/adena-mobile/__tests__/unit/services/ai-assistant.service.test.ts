@@ -2,7 +2,7 @@ import type { ActionHandler, GenerateEvent, SwapOptions, SwapRequest } from 'ade
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 
 import { createContainer } from '../../../src/di/container';
-import { AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../src/domain/ai';
+import { AiApprovalDraft, AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../src/domain/ai';
 import { AiLibrary } from '../../../src/infrastructure/ai/ai-library';
 import { StorageAccountRepository } from '../../../src/repositories/account.repository';
 import { StorageAiChatRepository } from '../../../src/repositories/ai-chat.repository';
@@ -239,6 +239,30 @@ describe('AiAssistantService', () => {
     await env.run();
 
     expect(env.runSettings).toEqual([{ prompt: 'question', temperature: 0.2, maxOutputTokens: 512, reasoning: 'none' }]);
+  });
+
+  it('tells the model what became of a prepared approval, naming the spender', async () => {
+    const env = await setup();
+    const draft = {
+      kind: 'approval',
+      id: 'prepared',
+      amount: '10000000',
+      spenderAddress: OWNER,
+      token: { decimals: 6, symbol: 'GNS' },
+      network: { networkName: 'Gno.land Mainnet' },
+    } as unknown as AiApprovalDraft;
+    const seen: string[] = [];
+
+    env.setExecute(async function* (options, prompt) {
+      seen.push(...options.session.messages(prompt).map(message => String(message.content)));
+      options.session.complete(prompt, 'answer');
+      yield done;
+    });
+    await env.run();
+    env.service.recordDraftOutcome(scope, draft, 'sent');
+    await env.run();
+
+    expect(seen.join('\n')).toContain(`[Wallet event] The approval of 10 GNS for spender ${OWNER} on Gno.land Mainnet was sent and confirmed.`);
   });
 
   it('lets the agent prepare transfers and realm calls, which the wallet turns into drafts for review', async () => {

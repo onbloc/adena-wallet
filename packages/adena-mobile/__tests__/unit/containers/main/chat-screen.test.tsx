@@ -3,7 +3,7 @@ import { AppState, AppStateStatus } from 'react-native';
 
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
 import { Activity } from '../../../../src/domain/activity';
-import { AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
+import { AiApprovalDraft, AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
 import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
@@ -41,6 +41,21 @@ const setup = async () => {
       value: { caller: address, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/poll', func: 'Vote', args: ['3', 'true'] },
     }], ''),
   });
+  const approvalFor = async (id: string): Promise<AiApprovalDraft> => {
+    const foo = { ...token, id: 'gno.land/r/demo/foo.FOO', type: 'grc20' as const, name: 'Foo', symbol: 'FOO', denom: undefined, pkgPath: 'gno.land/r/demo/foo', isNative: false };
+
+    return {
+      kind: 'approval',
+      id,
+      account,
+      network,
+      token: foo,
+      spenderAddress: RECIPIENT,
+      spenderName: 'Carol',
+      amount: '10000000',
+      draft: await env.container.transactionService.createApproveDraft({ account, network, token: foo, spenderAddress: RECIPIENT, amount: '10000000' }),
+    };
+  };
   const done: AiRunEvent = { type: 'done', aborted: false, warnings: [] };
 
   jest.spyOn(service, 'getConfig').mockResolvedValue({ provider: 'openai', model: 'm', hasApiKey: true, models: [] });
@@ -52,7 +67,7 @@ const setup = async () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
   };
 
-  return { env, draftFor, callFor, done, record, run, ask, address };
+  return { env, draftFor, callFor, approvalFor, done, record, run, ask, address };
 };
 
 describe('ChatScreen transfer drafts', () => {
@@ -152,6 +167,31 @@ describe('ChatScreen transfer drafts', () => {
     await fireEvent.press(await screen.findByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(within(screen.getByTestId('chat-draft-call')).getByText('Sent')).toBeTruthy());
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(record).toHaveBeenCalledWith({ networkId: draft.network.id, accountId: draft.account.id }, draft, 'sent');
+  });
+
+  it('shows a prepared approval as a card of the token, amount and spender, signs it from the shared review, and tells the assistant', async () => {
+    const { env, approvalFor, done, run, record, ask } = await setup();
+    const draft = await approvalFor('approval');
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'draft', draft };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('approve carol to spend 10 FOO');
+
+    const card = await screen.findByTestId('chat-draft-approval');
+
+    expect(within(card).getByText('Approve 10 FOO')).toBeTruthy();
+    expect(within(card).getByText(RECIPIENT)).toBeTruthy();
+    expect(within(card).getByText('Carol')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('chat-draft-review-approval'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm approval' }));
+
+    await waitFor(() => expect(within(screen.getByTestId('chat-draft-approval')).getByText('Sent')).toBeTruthy());
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(record).toHaveBeenCalledWith({ networkId: draft.network.id, accountId: draft.account.id }, draft, 'sent');
   });

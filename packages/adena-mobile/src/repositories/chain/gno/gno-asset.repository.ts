@@ -6,9 +6,9 @@ import { Token, TokenType } from '../../../domain/token';
 import { OnblocApiClient } from '../../../infrastructure/http/onbloc-api.client';
 import { getGrc20RegistryConfig, getNativeTokenFor } from '../../../resources';
 import { parseCoin } from '../../../utils/amount';
-import { AssetRepository, RegistryPage, TransferParams } from '../asset-repository';
+import { ApproveParams, AssetRepository, RegistryPage, TransferParams } from '../asset-repository';
 import { GnoGrc20Registry } from './gno-grc20-registry';
-import { buildGrc20TransferMessage } from './gno-grc20-transfer';
+import { buildGrc20ApproveMessage, buildGrc20TransferMessage } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
 import { parseRegistryKey, stripTokenSequence } from './gno-token-key';
@@ -168,6 +168,24 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
       toAddress,
       amount,
       route: routes[token.id]?.transfer,
+      config: getGrc20RegistryConfig(network.chainId),
+    })];
+  }
+
+  async buildApproveMessages({ network, fromAddress, spenderAddress, token, amount }: ApproveParams): Promise<GnoMessage[]> {
+    if (token.type === TokenType.NATIVE) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Native coins cannot be approved');
+    }
+
+    const { routes } = await this.tokenResources.get(network).catch(() => ({ routes: {} as Record<string, never> }));
+
+    return [buildGrc20ApproveMessage({
+      caller: fromAddress,
+      registryKey: token.id,
+      pkgPath: token.pkgPath ?? parseRegistryKey(token.id)?.pkgPath ?? '',
+      spender: spenderAddress,
+      amount,
+      route: routes[token.id]?.approve,
       config: getGrc20RegistryConfig(network.chainId),
     })];
   }

@@ -18,6 +18,20 @@ export interface AiTransferDraft {
   draft: TransactionDraft;
 }
 
+// An allowance the assistant prepared: the spender may use up to `amount` of the token, replacing an earlier one.
+export interface AiApprovalDraft {
+  kind: 'approval';
+  id: string;
+  account: Account;
+  network: Network;
+  token: Token;
+  spenderAddress: string;
+  spenderName?: string;
+  // Raw integer amount in the token's smallest unit.
+  amount: string;
+  draft: TransactionDraft;
+}
+
 // A call to a realm function the assistant prepared from the realm's indexed signature and the user's own values.
 export interface AiRealmCallDraft {
   kind: 'realm-call';
@@ -35,7 +49,7 @@ export interface AiRealmCallDraft {
 }
 
 // Anything the assistant hands over for the user to review and sign.
-export type AiDraft = AiTransferDraft | AiRealmCallDraft;
+export type AiDraft = AiTransferDraft | AiApprovalDraft | AiRealmCallDraft;
 
 // What became of a draft the assistant prepared; fed back so the model can answer questions about it.
 export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';

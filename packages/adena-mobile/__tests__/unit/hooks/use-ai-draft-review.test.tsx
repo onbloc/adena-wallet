@@ -12,7 +12,7 @@ import { createTestContainer } from '../../helpers/test-container';
 
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-const setup = async (realmCall?: { send?: string } | true) => {
+const setup = async (realmCall?: { send?: string } | true | 'approval') => {
   const { env, account, network, address } = await setupWallet(createTestContainer());
 
   env.gno.state.balances[address] = '10000000ugnot';
@@ -21,13 +21,26 @@ const setup = async (realmCall?: { send?: string } | true) => {
   const draft = await env.container.transactionService.createTransferDraft({ account, network, token, toAddress: RECIPIENT, amount: '1000000' });
   const transfer: AiTransferDraft = { kind: 'transfer', id: 'transfer', account, network, token, amount: '1000000', toAddress: RECIPIENT, draft };
   const send = typeof realmCall === 'object' ? realmCall.send ?? '' : '';
+  const perun = { ...token, id: 'gno.land/r/demo/foo.FOO', type: 'grc20' as const, name: 'Foo', symbol: 'FOO', denom: undefined, pkgPath: 'gno.land/r/demo/foo', isNative: false };
   const call = env.container.transactionService.createDraft(account, network, [{
     type: '/vm.m_call',
     value: { caller: address, send, max_deposit: '', pkg_path: 'gno.land/r/demo/poll', func: 'Vote', args: ['3', 'true'] },
   }], '');
-  const subject: AiDraft = realmCall
-    ? { kind: 'realm-call', id: 'call', account, network, pkgPath: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }], send, draft: call }
-    : transfer;
+  const approval: AiDraft = {
+    kind: 'approval',
+    id: 'approval',
+    account,
+    network,
+    token: perun,
+    spenderAddress: RECIPIENT,
+    amount: '2500000',
+    draft: await env.container.transactionService.createApproveDraft({ account, network, token: perun, spenderAddress: RECIPIENT, amount: '2500000' }),
+  };
+  const subject: AiDraft = realmCall === 'approval'
+    ? approval
+    : realmCall
+      ? { kind: 'realm-call', id: 'call', account, network, pkgPath: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }], send, draft: call }
+      : transfer;
   const settled = jest.fn();
 
   const Harness = (): ReactElement => {
@@ -262,6 +275,41 @@ describe('AI draft approval', () => {
       expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
       expect(accessKeys).not.toHaveBeenCalled();
       expect(env.gno.state.broadcasts).toEqual([]);
+    });
+  });
+
+  describe('an approval', () => {
+    it('shows what the spender may use and who they are, and replaces the transfer wording', async () => {
+      const { env, Harness } = await setup('approval');
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      await screen.findByRole('button', { name: 'Confirm approval' });
+
+      expect(screen.getByText('Review approval')).toBeTruthy();
+      expect(screen.getByText('2.5 FOO')).toBeTruthy();
+      expect(screen.getByText('Spender')).toBeTruthy();
+      expect(screen.getByText(RECIPIENT)).toBeTruthy();
+      expect(screen.getByText('gno.land/r/demo/foo')).toBeTruthy();
+      expect(screen.getByText('Replaces an earlier approval for this spender and token')).toBeTruthy();
+      expect(screen.queryByText('Total')).toBeNull();
+      expect(screen.queryByText('To')).toBeNull();
+    });
+
+    it('signs it only after the user confirms, and reports it as sent', async () => {
+      const { env, Harness, settled } = await setup('approval');
+      const accessKeys = jest.spyOn(env.container.keyringSession, 'withKeyPair');
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      const confirm = await screen.findByRole('button', { name: 'Confirm approval' });
+
+      expect(accessKeys).not.toHaveBeenCalled();
+      expect(env.gno.state.broadcasts).toEqual([]);
+
+      await fireEvent.press(confirm);
+      await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
+      expect(settled).toHaveBeenCalledWith('approval', 'sent');
     });
   });
 });

@@ -45,6 +45,16 @@ export interface TransferInput {
   memo?: string;
 }
 
+export interface ApproveInput {
+  account: Account;
+  network: Network;
+  token: Token;
+  spenderAddress: string;
+  // Raw integer amount in the token's smallest unit.
+  amount: string;
+  memo?: string;
+}
+
 const EMPTY_FEE: TransactionFee = { gasWanted: '0', gasFee: '' };
 
 export const PREVIOUS_TRANSACTION_PENDING_MESSAGE = 'A previous transaction is not confirmed yet. Check Activity before sending again.';
@@ -103,6 +113,28 @@ export class TransactionService {
       networkId: network.id,
       chainId: network.chainId,
       messages: await this.chainRegistry.assets(network).buildTransferMessages({ network, fromAddress, toAddress, token, amount }),
+      fee: EMPTY_FEE,
+      memo: memo ?? '',
+    };
+  }
+
+  async createApproveDraft({ account, network, token, spenderAddress, amount, memo }: ApproveInput): Promise<TransactionDraft> {
+    const chain = this.chainRegistry.forNetwork(network);
+
+    if (!chain.isValidAddress(spenderAddress, network)) {
+      throw new AppError(AppErrorCode.INVALID_ADDRESS, 'Enter a valid address');
+    }
+
+    if (compareAmount(amount, '0') <= 0) {
+      throw new AppError(AppErrorCode.INVALID_AMOUNT, 'Enter an amount greater than zero');
+    }
+
+    const fromAddress = this.accountService.getAddress(account, network);
+
+    return {
+      networkId: network.id,
+      chainId: network.chainId,
+      messages: await this.chainRegistry.assets(network).buildApproveMessages({ network, fromAddress, spenderAddress, token, amount }),
       fee: EMPTY_FEE,
       memo: memo ?? '',
     };

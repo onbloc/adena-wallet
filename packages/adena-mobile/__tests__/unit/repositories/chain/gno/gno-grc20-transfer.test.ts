@@ -1,4 +1,4 @@
-import { buildGrc20TransferMessage, resolveRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
+import { buildGrc20ApproveMessage, buildGrc20TransferMessage, resolveRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
 import { getGrc20RegistryConfig } from '../../../../../src/resources';
 
 const config = getGrc20RegistryConfig('gnoland-1');
@@ -76,5 +76,29 @@ describe('buildGrc20TransferMessage', () => {
 
   it('keeps huge amounts as integer literals', () => {
     expect(runBody(buildGrc20TransferMessage({ ...base, amount: '123456789012345678901234567890' }))).toContain(', 123456789012345678901234567890); return');
+  });
+});
+
+describe('buildGrc20ApproveMessage', () => {
+  const approve = { caller: 'g1caller', registryKey: base.registryKey, pkgPath: base.pkgPath, spender: 'g1spender', amount: '1500', config };
+
+  it('uses the token\'s approve route on its own package', () => {
+    expect(buildGrc20ApproveMessage({ ...approve, route: { name: 'Approve', args: ['$spender', '$amount'] } })).toEqual({
+      type: '/vm.m_call',
+      value: { caller: 'g1caller', send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo', func: 'Approve', args: ['g1spender', '1500'] },
+    });
+  });
+
+  it('falls back to a registry MsgRun when the route is missing or cannot be resolved', () => {
+    for (const route of [undefined, { name: 'Approve', args: ['$owner'] }]) {
+      const message = buildGrc20ApproveMessage({ ...approve, route });
+
+      expect(message.type).toBe('/vm.m_run');
+      expect(runBody(message)).toContain(`.Approve(0, cur, "${base.registryKey}", address("g1spender"), 1500)`);
+    }
+  });
+
+  it.each(['', '-1', '1.5', '1; panic("x")', '0x10'])('never writes the non-digit amount %p into the MsgRun source', (amount) => {
+    expect(() => buildGrc20ApproveMessage({ ...approve, amount })).toThrow('Enter an amount greater than zero');
   });
 });

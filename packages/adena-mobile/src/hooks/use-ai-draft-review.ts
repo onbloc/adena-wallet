@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
+import { toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
@@ -205,6 +205,24 @@ export const useAiDraftReview = (
 
     if (reviewed.kind === 'realm-call') {
       content = realmCallReview(reviewed, { fee: fee.selectorProps });
+    }
+    else if (reviewed.kind === 'approval') {
+      const { token } = reviewed;
+
+      content = toApprovalReview({
+        review: {
+          amountLabel: `${formatTokenAmount(reviewed.amount, token.decimals)} ${token.symbol}`,
+          spenderName: reviewed.spenderName
+            ?? accountService.getAccounts().find(item => accountService.getAddress(item, reviewed.network) === reviewed.spenderAddress)?.name,
+          spenderAddress: reviewed.spenderAddress,
+          networkName: reviewed.network.networkName,
+          tokenRealm: token.pkgPath,
+          fee: fee.selectorProps,
+        },
+        symbol: token.symbol,
+        tokenLocalIcon: token.localIcon,
+        tokenImageUrl: token.imageUrl,
+      });
     }
     else {
       const { token } = reviewed;

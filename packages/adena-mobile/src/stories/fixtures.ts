@@ -1,5 +1,5 @@
 // Shared sample data for page stories; public test addresses only.
-import { AiSettingsSheetProps, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
+import { AiSettingsSheetProps, toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { DappMessageView } from '../components/pages';
 import { AssetItemView, ChatDraftView, ChatMessageView, NftCardView } from '../components/view-models';
 import { FeeTier } from '../domain/fee';
@@ -103,6 +103,23 @@ export const CHAT_REVIEW: TransactionReviewSheetProps = {
     },
     symbol: 'GNOT',
     tokenLocalIcon: 'gnot',
+  }),
+  confirming: false,
+  onConfirm: () => undefined,
+  onClose: () => undefined,
+};
+
+export const CHAT_APPROVAL_REVIEW: TransactionReviewSheetProps = {
+  review: toApprovalReview({
+    review: {
+      amountLabel: '10 GNS',
+      spenderName: 'Carol',
+      spenderAddress: SAMPLE_RECIPIENT,
+      networkName: 'Gno.land Mainnet',
+      tokenRealm: 'gno.land/r/gnoswap/gns',
+      fee: SAMPLE_FEE,
+    },
+    symbol: 'GNS',
   }),
   confirming: false,
   onConfirm: () => undefined,

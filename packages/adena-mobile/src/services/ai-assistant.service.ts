@@ -54,6 +54,10 @@ const describeOutcome = (draft: AiDraft, outcome: AiDraftOutcome): string => {
 
   const amount = `${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`;
 
+  if (draft.kind === 'approval') {
+    return `The approval of ${amount} for spender ${draft.spenderAddress} on ${draft.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
+  }
+
   return `The transfer of ${amount} to ${draft.toAddress} on ${draft.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
 };
 

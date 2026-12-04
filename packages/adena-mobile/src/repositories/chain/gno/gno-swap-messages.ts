@@ -1,9 +1,8 @@
 import { isRawAmount, SwapType } from '../../../domain/swap';
 import { DexSwapConfig, Grc20RegistryConfig, isTokenPath } from '../../../resources';
 import { isValidAddress } from '../../../utils/address';
-import { resolveRouteArgs } from './gno-grc20-transfer';
+import { registryApprove, resolveRouteArgs } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
-import { gnoLiteral } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
 import { Grc20RouteFunc } from './gno-token-resource.repository';
 
@@ -39,30 +38,6 @@ const call = (caller: string, pkgPath: string, func: string, args: string[] | nu
   type: GnoMessageType.VM_CALL,
   value: { caller, send, max_deposit: '', pkg_path: pkgPath, func, args } satisfies VmCallValue,
 });
-
-// MsgRun approve through grc20reg: the run realm acts as the signer, so the allowance is the signer's.
-const registryApprove = (caller: string, registry: Grc20RegistryConfig, tokenPath: string, spender: string, amount: string): GnoMessage => {
-  const aliases = registry.registries.map((item, index) => ({ alias: `grc20reg${index}`, path: item.path }));
-  const body = [
-    'package main',
-    '',
-    'import (',
-    ...aliases.map(({ alias, path }) => `\t${alias} ${gnoLiteral(path)}`),
-    ')',
-    '',
-    'func main(cur realm) {',
-    ...aliases.map(({ alias }) =>
-      `\tif ${alias}.Get(${gnoLiteral(tokenPath)}) != nil { ${alias}.Approve(0, cur, ${gnoLiteral(tokenPath)}, address(${gnoLiteral(spender)}), ${amount}); return }`),
-    `\tpanic("token is not registered: " + ${gnoLiteral(tokenPath)})`,
-    '}',
-    '',
-  ].join('\n');
-
-  return {
-    type: GnoMessageType.VM_RUN,
-    value: { caller, send: '', max_deposit: '', package: { name: 'main', path: '', files: [{ name: 'main.gno', body }] } },
-  };
-};
 
 const approveMessage = (input: SwapMessagesInput, amountIn: string): GnoMessage => {
   const { caller, config, registry } = input;
