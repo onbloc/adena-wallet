@@ -93,14 +93,24 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
-  it('shows Buy disabled when no buy action is wired', async () => {
-    await renderPage(<WalletHomePage {...props({ onBuy: undefined })} />);
+  it('explains that Buy is coming soon and offers Receive when no buy action is wired', async () => {
+    jest.useFakeTimers();
+    const onReceive = jest.fn();
+
+    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onReceive })} />);
 
     const buy = screen.getByRole('button', { name: 'Buy' });
 
-    expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
     await fireEvent.press(buy);
-    expect(screen.getByRole('button', { name: 'Send' }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    expect(screen.getByText('Buying crypto is coming soon')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('home-buy-soon-receive'));
+    expect(screen.queryByText('Buying crypto is coming soon')).toBeNull();
+    expect(onReceive).not.toHaveBeenCalled();
+    await act(() => jest.runOnlyPendingTimers());
+    expect(onReceive).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
   });
 
   it('toggles the hidden tokens section and opens a hidden token', async () => {

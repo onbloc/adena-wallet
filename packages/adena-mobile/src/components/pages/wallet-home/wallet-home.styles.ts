@@ -42,6 +42,8 @@ export const useStyles = makeStyles(colors => ({
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space16 },
   gridCell: { width: '48%' },
   loading: { paddingVertical: spacing.space32 },
+  sheetActions: { flexDirection: 'row', gap: spacing.space12, marginTop: spacing.space8 },
+  sheetAction: { flex: 1 },
   viewOnlyFooter: {
     flexDirection: 'row',
     alignItems: 'center',

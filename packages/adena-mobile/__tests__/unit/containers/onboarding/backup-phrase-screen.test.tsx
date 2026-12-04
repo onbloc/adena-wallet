@@ -52,7 +52,7 @@ describe('BackupPhraseScreen', () => {
 
     expect(screen.getByTestId('backup-phrase-masked')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('backup-continue'));
-    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
+    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
   });
 
   it('stops listening once the screen is gone', async () => {

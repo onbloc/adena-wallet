@@ -19,7 +19,7 @@ describe('BackupPhraseScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     expect(screen.getByText('about')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
+    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
     expect(useOnboardingStore.getState().phraseSaved).toBe(true);
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));

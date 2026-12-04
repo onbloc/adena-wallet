@@ -3,6 +3,7 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useCallback } from 'react';
 
 import { BackupMethodPage } from '../../../components/pages';
+import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useCloudProvider } from '../use-cloud-restore';
@@ -21,7 +22,7 @@ export const BackupMethodScreen = ({ navigation }: NativeStackScreenProps<Onboar
       wordCount={wordCount}
       onCloudBackup={() => navigation.navigate('BackupPassword')}
       onManualBackup={() => navigation.navigate('BackupPhrase')}
-      onBackUpLater={() => navigation.navigate('PushNotifications')}
+      onBackUpLater={() => navigation.navigate(AFTER_WALLET_SETUP)}
       onBack={navigation.goBack}
     />
   );
