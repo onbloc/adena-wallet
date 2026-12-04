@@ -33,8 +33,9 @@ Passing scenarios of each file (a set of N scenarios counts both languages):
   has 48 scenarios there and 68 in the hosted file, and `follow` 16 and 20. Run `make gate` locally and
   the scenarios without a baseline are listed as new (a new failing scenario is shown, it does not fail
   the gate). Refresh them with `make gate UPDATE=1` after a result you accept.
-- **`args` is in neither directory.** `gate` does not run it; `make bench SET=args` does (it holds the
-  lowercase `gnot` and the Korean `그노트` scenarios).
+- **`args` has no baseline yet.** `gate` runs it now (it holds the lowercase `gnot` and the Korean `그노트`
+  scenarios, and the base-unit `ugnot` amount); its first hosted run, 34/36 on 6233e79, had only the
+  `ugnot` pair failing, a stale expectation since corrected. Keep it with `make gate remote ONLY=args UPDATE=1`.
 - **Each scenario ran once** (`RUNS=1`, temperature 0), and the hosted model varies from run to run:
   the router cases that fail change between runs (`explain a difference`, `ko: explain a term`, `again`),
   so a difference of one or two scenarios is noise, not a regression.

@@ -930,8 +930,9 @@ the user's own words, and a doubt becomes a question instead of a transaction:
 
 - the **amount** must be losslessly supported by the user's digits, unambiguous number words
   (`one and a half`, `한 개 반`) or an explicit share of a verified balance. Unsupported wording
-  or an amount invented by the model requires clarification; the `ugnot` scenario does not infer
-  a GNOT display amount;
+  or an amount invented by the model requires clarification. The one conversion is exact: a whole
+  number of `ugnot` is GNOT (`1000000 ugnot` is `1 GNOT`), done by the wallet tool and not by the
+  model; `1.5 ugnot` is refused;
 - the **token** must be the exact symbol or identifier the user supplied. A typo is not authority
   to choose a known token; `tokenSymbols` helps detect ambiguous or misspelled proposals without
   silently correcting them;
@@ -1019,8 +1020,8 @@ listed; `--tolerance X` (via `ARGS`) lets a small drop in a sampled run pass as 
 from another model or other settings is flagged, since it is then another measurement.
 `make router ARGS="--out file.json"` keeps every router case's route the same way.
 
-**The gate.** `make gate` runs the router set and the scenario sets `route`, `follow`, `reads`,
-`realm` and `chain` in one run (`ONLY=router,route` for a subset) and compares each with the kept
+**The gate.** `make gate` runs the router set and the scenario sets `route`, `args`, `follow`, `reads`,
+`realm`, `chain`, `para` and `held` in one run (`ONLY=router,route` for a subset) and compares each with the kept
 baseline of the model it ran on, in `benchmarks/<model>/` (`local-qwen`, `openai-gpt-6-luna`, ...).
 It prints only what failed and what changed, ends with one line per target, and exits 1 when
 something that passed in the baseline no longer does. A router case is judged against its own
