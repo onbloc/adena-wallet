@@ -701,11 +701,11 @@ describe('integrated request execution', () => {
       expect(prepared).toHaveLength(1);
       expect(model.doGenerateCalls).toHaveLength(2);
     });
-    it('keeps asking while the new amount is still refused, and takes the symbol or a Korean suffix', async () => {
+    it('keeps asking while the new amount is still refused, and takes the symbol on either side and a Korean suffix', async () => {
       const { agent, wallet, prepared } = refusing('insufficient_balance');
       await collect(agent.run({ prompt: `Send 5 GNOT to ${RECIPIENT}.` }, permission));
       expect(textOf(await collect(agent.run({ prompt: '3 GNOT' }, permission)))).toContain('The balance is too low for 3 GNOT');
-      await collect(agent.run({ prompt: '1개' }, permission));
+      await collect(agent.run({ prompt: 'GNOT 1개' }, permission));
       expect(jest.mocked(wallet.transfer).mock.calls.map(([params]) => params.amount)).toEqual(['5', '3', '1']);
       expect(prepared).toHaveLength(1);
     });

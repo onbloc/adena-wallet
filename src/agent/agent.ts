@@ -294,10 +294,14 @@ function restatementQuestion(text: string): string {
     : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.') + languageNote(text);
 }
 
-/** The amount of a reply that is only a number, optionally with the pending asset ("0.3", "0.3 GNOT", "0.3개"). */
+/** The amount of a reply that is only a number, with the pending asset before or after it or none ("0.3", "0.3 GNOT", "GNOT 0.3개"). */
 function amountReply(text: string, asset: string): string | undefined {
-  const match = /^(\d{1,30}(?:\.\d{1,30})?)(?:\s*([\p{L}\p{N}._:/-]+))?$/u.exec(text.trim().replace(/(?:개|으로|로)?[.!]*$/u, ''));
-  return match && (match[2] === undefined || match[2].toLowerCase() === asset.toLowerCase()) ? match[1] : undefined;
+  const word = String.raw`(\p{L}[\p{L}\p{N}._:/-]*)`;
+  const match = new RegExp(String.raw`^(?:${word}\s*)?(\d{1,30}(?:\.\d{1,30})?)(?:\s*${word})?$`, 'u')
+    .exec(text.trim().replace(/(?:개|으로|로)?[.!]*$/u, ''));
+  if (!match || match[1] !== undefined && match[3] !== undefined) return undefined;
+  const written = match[1] ?? match[3];
+  return written === undefined || written.toLowerCase() === asset.toLowerCase() ? match[2] : undefined;
 }
 
 /** Echoes what the user's own words state and asks only for the rest; a model guess is never echoed. */
