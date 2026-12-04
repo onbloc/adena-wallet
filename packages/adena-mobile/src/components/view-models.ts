@@ -86,6 +86,9 @@ export interface ActivityDetailView {
   explorerName: string;
 }
 
+// A transaction drawn in the chat: a call has no title, since the indexer does not say which function it called.
+export type ChatTransactionView = Omit<ActivityDetailView, 'title'> & { title?: string };
+
 export type ChatDraftState = 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
 export interface ChatDraftView {
@@ -140,7 +143,7 @@ export interface ChatMessageView {
   activities?: ActivitySectionView[];
   activitiesOwner?: ChatAssetOwner;
   // A single transaction the assistant looked up, drawn in place like the Activity detail.
-  transaction?: ActivityDetailView;
+  transaction?: ChatTransactionView;
   // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
   assets?: AssetItemView[];
   assetsOpenable?: boolean;

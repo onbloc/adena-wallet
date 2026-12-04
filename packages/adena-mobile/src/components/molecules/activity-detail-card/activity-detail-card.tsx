@@ -7,7 +7,7 @@ import { KeyValueRow, KeyValueRowProps } from '../key-value-row';
 import { styles } from './activity-detail-card.styles';
 
 export interface ActivityDetailCardProps {
-  title: string;
+  title?: string;
   amountLabel?: string;
   amountColor: TextColor;
   status: 'Confirmed' | 'Failed';
@@ -19,7 +19,7 @@ export const ActivityDetailCard = ({ title, amountLabel, amountColor, status, ro
   <View style={styles.body}>
     <View style={styles.hero}>
       <Badge label={status} tone={status === 'Confirmed' ? 'success' : 'error'} />
-      <Text variant='section'>{title}</Text>
+      {title ? <Text variant='section'>{title}</Text> : null}
       {amountLabel && <Text variant='display' tabular color={amountColor} adjustsFontSizeToFit numberOfLines={1}>{amountLabel}</Text>}
     </View>
     <Card>

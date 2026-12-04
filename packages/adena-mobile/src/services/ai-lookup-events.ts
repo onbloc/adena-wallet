@@ -239,9 +239,6 @@ const tokenInfoSummary = (token: z.infer<typeof TokenInfo>): string => [
   token.path,
 ].filter(Boolean).join('\n');
 
-// "collectEmissionReward" -> "Collect Emission Reward"
-const typeTitle = (type: string): string => type.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, first => first.toUpperCase());
-
 // The transaction as the Activity tab draws it, seen from the first of `hints` that is a party of its one transfer.
 const transactionActivity = (detail: TransactionDetail, hints: readonly string[]): Activity | null => {
   if (!detail.txHash || !detail.timestamp) {
@@ -276,15 +273,13 @@ const transactionActivity = (detail: TransactionDetail, hints: readonly string[]
     };
   }
 
-  const title = types.length > 0 ? typeTitle(types[0]) : 'Contract Interaction';
-
+  // The indexer names what a call did, not the function it called, so no name is made up for it.
   return {
     ...base,
-    type: types.length > 1 ? ActivityType.MULTI_CONTRACT_CALL : ActivityType.CONTRACT_CALL,
-    typeName: types.length > 1 ? title : 'Contract Interaction',
-    title,
+    type: ActivityType.CONTRACT_CALL,
+    typeName: 'Contract Interaction',
+    title: 'Contract Interaction',
     direction: ActivityDirection.NONE,
-    extraInfo: types.length > 1 ? `+${types.length - 1}` : undefined,
   };
 };
 

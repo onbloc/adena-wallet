@@ -182,15 +182,14 @@ describe('toLookupEvent lookups without a card of their own', () => {
     expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [] })?.event).toMatchObject({ activity: { title: 'Transfer', direction: 'none' } });
   });
 
-  it('draws a contract call by its types, and a failed transaction as failed', () => {
-    const detail = { txHash: HASH, timestamp: '2026-12-04T06:26:41Z', success: false, blockHeight: 5, summary: { types: ['approve', 'delegate'], transfers: [] } };
+  it('draws a call without making up a function name, and a failed transaction as failed', () => {
+    const detail = { txHash: HASH, timestamp: '2026-12-04T06:26:41Z', success: false, blockHeight: 5, summary: { types: ['closeRound', 'delegate'], transfers: [] } };
 
     expect(toLookupEvent(read('get_transaction', detail), CHAIN)?.event).toMatchObject({
       type: 'transaction',
-      activity: { type: 'MULTI_CONTRACT_CALL', title: 'Approve', extraInfo: '+1', status: 'FAIL', direction: 'none' },
+      activity: { type: 'CONTRACT_CALL', typeName: 'Contract Interaction', title: 'Contract Interaction', status: 'FAIL', direction: 'none' },
     });
-    expect(toLookupEvent(read('get_transaction', { ...detail, summary: { types: ['collectEmissionReward'], transfers: [] } }), CHAIN)?.event)
-      .toMatchObject({ activity: { type: 'CONTRACT_CALL', title: 'Collect Emission Reward' } });
+    expect(JSON.stringify(toLookupEvent(read('get_transaction', detail), CHAIN)?.event)).not.toMatch(/close ?round/i);
   });
 
   it('draws nothing for another chain or data it cannot read, so the raw block stays', () => {

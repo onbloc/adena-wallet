@@ -390,6 +390,23 @@ describe('ChatScreen transaction detail lookups', () => {
     expect(screen.getByRole('button', { name: 'View on Gnoscan' })).toBeTruthy();
   });
 
+  it('shows no title for a call, since the indexer does not say which function it called', async () => {
+    const call: Activity = { hash: HASH, type: 'CONTRACT_CALL', typeName: 'Contract Interaction', title: 'Contract Interaction', status: 'SUCCESS', direction: 'none', height: 1616018, timestamp: '2026-12-04T09:06:00Z' };
+    const { env, done, run, ask } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'transaction', activity: call };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask(`${HASH} 트랜잭션 정보 알려줘`);
+
+    expect(await screen.findByText('Confirmed')).toBeTruthy();
+    // Only the Type row names it.
+    expect(screen.getAllByText('Contract Interaction')).toHaveLength(1);
+    expect(screen.getByText('1616018')).toBeTruthy();
+  });
+
   it('copies a full value from a shortened row', async () => {
     await lookup();
 

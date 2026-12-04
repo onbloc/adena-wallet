@@ -8,7 +8,7 @@ import { ChatAssetOwner, ChatDraftView, ChatMessageView, ChatSetup, ChatSwapView
 import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
-import { Activity } from '../../../domain/activity';
+import { Activity, ActivityType } from '../../../domain/activity';
 import { AiConfig, AiDraft, AiDraftOutcome, AiLocalModel, AiSwapRequest } from '../../../domain/ai';
 import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
@@ -527,7 +527,11 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       assetsOwner: balanceViews?.owner,
       swap: message.swap && { ...message.swap, quote: swapQuote || undefined },
       activities: activitySet && toActivitySectionViews(groupActivities(activitySet.activities, tokens ?? [])),
-      transaction: transactionActivity && toActivityDetail(transactionActivity, tokens ?? [], network),
+      transaction: transactionActivity && {
+        ...toActivityDetail(transactionActivity, tokens ?? [], network),
+        // A transfer says what it was; a call does not say which function it called, so it carries no title.
+        title: transactionActivity.type === ActivityType.TRANSFER ? transactionActivity.title : undefined,
+      },
       activitiesOwner: activitySet?.address ? ownerOf(activitySet.address) : undefined,
     };
   }), [messages, prices.data, nfts.views, nftSets, balances.views, activitySets, transactionSets, tokens, network, swapQuotes, account?.name, wallet.address]);

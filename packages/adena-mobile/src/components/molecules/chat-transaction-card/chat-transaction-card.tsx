@@ -1,11 +1,11 @@
 import React, { ReactElement } from 'react';
 
 import { Button } from '../../atoms';
-import { ActivityDetailView, AmountTone } from '../../view-models';
+import { AmountTone, ChatTransactionView } from '../../view-models';
 import { ActivityDetailCard } from '../activity-detail-card';
 
 export interface ChatTransactionCardProps {
-  transaction: ActivityDetailView;
+  transaction: ChatTransactionView;
   onCopy: (value: string, message?: string) => void;
   onOpenExplorer: (url: string) => void;
 }
