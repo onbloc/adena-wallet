@@ -127,6 +127,7 @@ export async function runBenchmark({
   target,
   runs,
   signal,
+  stopSignal,
   onLog,
   header = [],
   preflight,
@@ -137,6 +138,8 @@ export async function runBenchmark({
   /** How many times each scenario (or the prompt) runs. */
   runs: number;
   signal?: AbortSignal;
+  /** Stops between runs without cancelling or discarding the current conversation. */
+  stopSignal?: AbortSignal;
   /** Gets every log line as it happens. */
   onLog: (line: string) => void;
   /** Lines describing the conditions (device, model, settings), logged first. */
@@ -182,7 +185,7 @@ export async function runBenchmark({
   rounds: for (let round = 1; round <= runs; round++) {
     roundPassed = 0;
     for (let i = 0; i < items.length; i++) {
-      if (signal?.aborted) { aborted = true; break rounds; }
+      if (signal?.aborted || stopSignal?.aborted) { aborted = true; break rounds; }
       const { name, prompt, scenario } = items[i];
       const runStarted = now();
       const record: RunRecord = { ms: 0 };

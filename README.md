@@ -922,7 +922,8 @@ right tool was chosen and its arguments filled in, and the time of every model c
 fresh conversation on the fake Onbloc reads, with the mock wallet of the scenarios (10 GNOT,
 250 GNS, contact `carol`). The generation settings are fixed (max 512 output tokens, no
 reasoning) so results compare across runs and builds. `make bench remote` runs the same on the
-hosted OpenAI model and is billed by OpenAI.
+hosted OpenAI model and is billed by OpenAI. Remote models that cannot disable reasoning and
+accept temperature sampling are rejected before any model call.
 
 ```bash
 make bench                                  # every scenario (English and Korean) once, temperature 0
@@ -935,12 +936,16 @@ make bench SET=route ARGS="--catalog"       # another set with the catalog offer
 make bench remote SET=repeat                # hosted model
 ```
 
-`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain`, `para`, `held` or `repeat`;
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain`, `para`, `held` or `repeat`.
+`all` includes the base and extra safety scenarios; `en` and `ko` select only the base cases.
+Catalog-dependent and paraphrase sets remain separate: select `realm`, `chain`, `para` or `held`.
+Argument accuracy includes wallet-rejected calls as failures when the right tool was selected.
 `RUNS` is 1-1000 (default 10 for `repeat` and `PROMPT`, else 1). At temperature 0 a repeat only
 repeats itself, so only `repeat` samples by default; other sets can via `ARGS="--temperature T"`.
 The agent's structured calls (routing, selection, argument extraction) always run at temperature 0:
 a temperature only reaches free-form answers and read-tool loops.
-Ctrl-C stops after the current run and still prints the report. Pass rates on a handful of
+Ctrl-C finishes and counts the current conversation, then prints the report; a second Ctrl-C
+terminates immediately. Pass rates on a handful of
 scenarios are observations, not a guarantee of model accuracy. `BENCHMARK.md` holds results
 measured earlier on iOS with the same method.
 

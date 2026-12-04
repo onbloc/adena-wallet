@@ -174,7 +174,7 @@ export function judgeToolCalling(run: JudgedRun, expected: Expected): ToolCallin
       const calls = run.calls.filter((call) => !call.invalid);
       const actions = calls.filter((call) => call.name === name);
       const tool = actions.length === 1 && calls.every((call) => call.name === name || call.name === 'get_balance' || call.name === 'get_realm_info');
-      return { tool, args: tool && run.prepared.length === 1 ? checkSummaries(run.prepared, expected).ok : undefined };
+      return { tool, args: tool ? checkSummaries(run.prepared, expected).ok : undefined };
     }
   }
 }

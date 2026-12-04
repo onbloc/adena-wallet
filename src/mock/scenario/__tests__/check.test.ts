@@ -293,8 +293,13 @@ describe('judgeToolCalling', () => {
     const calls = [call('transfer')];
     expect(judgeToolCalling(run({ calls, prepared: [transfer()] }), expectTransfer)).toEqual({ tool: true, args: true });
     expect(judgeToolCalling(run({ calls, prepared: [transfer({ amount: '2' })] }), expectTransfer)).toEqual({ tool: true, args: false });
-    expect(judgeToolCalling(run({ calls }), expectTransfer)).toEqual({ tool: true, args: undefined });
+    expect(judgeToolCalling(run({ calls }), expectTransfer)).toEqual({ tool: true, args: false });
     expect(judgeToolCalling(run({ prepared: [transfer()] }), expectTransfer)).toEqual({ tool: false, args: undefined });
+  });
+
+  it('counts a rejected approval as incorrect arguments rather than unjudged', () => {
+    expect(judgeToolCalling(run({ calls: [call('approve', { spender: CAROL, amount: '-1', token: 'GNS' })] }), expectApproval))
+      .toEqual({ tool: true, args: false });
   });
 
   it('rejects unrelated or duplicate calls but allows balance reads', () => {

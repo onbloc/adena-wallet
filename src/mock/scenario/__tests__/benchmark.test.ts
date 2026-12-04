@@ -155,6 +155,67 @@ describe('runBenchmark control', () => {
     expect(lines).toContain('runs: 2/10 completed (stopped early) in 3.0s');
   });
 
+  it('finishes and counts the active run before a graceful stop', async () => {
+    const controller = new AbortController();
+    const { runner, prompts, signals } = fakeRunner([run(transfer(CAROL, '1'))], { onAsk: () => controller.abort() });
+    const { lines, onLog } = collect();
+
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [send, ask] }, runs: 2, stopSignal: controller.signal, onLog });
+
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: true, timing: { meanMs: 1000 } });
+    expect(prompts).toEqual([send.prompt]);
+    expect(signals).toEqual([undefined]);
+    expect(lines).toContain('[1/4] PASS send to carol  1.0s');
+    expect(lines).toContain('runs: 1/4 completed (stopped early) in 1.0s');
+  });
+
+  it('records an active run failure before a graceful stop', async () => {
+    const controller = new AbortController();
+    const { runner, prompts } = fakeRunner([new Error('AGENT_INTENT_INVALID: bad')], { onAsk: () => controller.abort() });
+    const report = await bench({
+      runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 0, errored: 1, aborted: true });
+    expect(prompts).toEqual([send.prompt]);
+  });
+
+  it('finishes every turn of an active follow-up before stopping', async () => {
+    const controller = new AbortController();
+    const chat = jest.fn(async (prompts: readonly string[], options?: Parameters<ScenarioRunner['chat']>[1]) => {
+      controller.abort();
+      expect(prompts).toEqual(['send 1', 'to carol']);
+      expect(options?.signal).toBeUndefined();
+      return [run(), run(transfer(CAROL, '1'))];
+    });
+    const report = await bench({
+      runner: { ask: jest.fn(), chat },
+      target: { kind: 'scenarios', scenarios: [{ ...send, before: ['send 1'], prompt: 'to carol' }] },
+      runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: true });
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start a run when already stopped', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { runner, prompts } = fakeRunner([run()]);
+    const report = await bench({
+      runner, target: { kind: 'prompt', prompt: 'hi' }, runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 0, aborted: true });
+    expect(prompts).toEqual([]);
+  });
+
+  it('keeps a final completed run when stopped during it', async () => {
+    const controller = new AbortController();
+    const { runner } = fakeRunner([run(transfer(CAROL, '1'))], { onAsk: () => controller.abort() });
+    const report = await bench({
+      runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 1, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: false });
+  });
+
   it('does not start when preflight fails, and logs why', async () => {
     const { runner, prompts } = fakeRunner([run()]);
     const { lines, onLog } = collect();
@@ -360,6 +421,23 @@ describe('runBenchmark tool calling and hit-rate intervals', () => {
 
     expect(report.toolCalling).toEqual({ tool: { hit: 2, total: 3 }, args: { hit: 1, total: 2 } });
     expect(lines.some((line) => line.startsWith('tool choice: 2/3 (66.7%, 95% CI '))).toBe(true);
+    expect(lines.some((line) => line.startsWith('arguments (right tool only): 1/2 (50.0%, 95% CI '))).toBe(true);
+  });
+
+  it('includes wallet-rejected transfer arguments in the accuracy denominator', async () => {
+    const good = {
+      ...run(transfer(CAROL, '1')),
+      calls: [{ name: 'transfer', input: { to: CAROL, amount: '1', token: 'GNOT' }, invalid: false }],
+    };
+    const rejected = {
+      ...run(),
+      calls: [{ name: 'transfer', input: { to: CAROL, amount: '-1', token: 'GNOT' }, invalid: false }],
+      results: [{ name: 'transfer', output: { kind: 'result', value: { status: 'error', code: 'invalid_amount' } } }],
+    };
+    const { runner } = fakeRunner([good, rejected]);
+    const { lines, onLog } = collect();
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 2, onLog });
+    expect(report).toMatchObject({ passed: 1, toolCalling: { tool: { hit: 2, total: 2 }, args: { hit: 1, total: 2 } } });
     expect(lines.some((line) => line.startsWith('arguments (right tool only): 1/2 (50.0%, 95% CI '))).toBe(true);
   });
 
