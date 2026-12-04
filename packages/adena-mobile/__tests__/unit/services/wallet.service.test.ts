@@ -527,7 +527,13 @@ describe('WalletService', () => {
       container.accountPhotoService.save(account.id, 'data:image/jpeg;base64,AAAA');
       container.accountPhotoService.save(imported.id, 'data:image/jpeg;base64,BBBB');
 
+      for (const owner of [account, imported]) {
+        container.aiHistoryService.saveTurn({ networkId: network.id, accountId: owner.id }, 'conversation', { id: 'turn', at: '2026-12-04T09:06:00Z', prompt: 'hi', text: 'hello' });
+      }
+
       await wallet.removeAccount(imported.id, TEST_PASSWORD);
+      expect(container.aiHistoryService.list({ networkId: network.id, accountId: imported.id })).toEqual([]);
+      expect(container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toHaveLength(1);
       expect(container.connectedAppService.getConnectedApps().map(app => app.accountId)).toEqual([account.id]);
       expect(container.accountPhotoService.get(imported.id)).toBeUndefined();
       expect(container.accountPhotoService.get(account.id)).toBe('data:image/jpeg;base64,AAAA');

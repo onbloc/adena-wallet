@@ -61,7 +61,6 @@ const setup = async () => {
   const done: AiRunEvent = { type: 'done', aborted: false, warnings: [] };
 
   jest.spyOn(service, 'getConfig').mockResolvedValue({ provider: 'openai', model: 'm', hasApiKey: true, models: [] });
-  jest.spyOn(service, 'getTurns').mockResolvedValue([]);
   const record = jest.spyOn(service, 'recordDraftOutcome').mockImplementation(() => undefined);
   const run = jest.spyOn(service, 'run');
   const ask = async (text: string): Promise<void> => {
@@ -69,7 +68,7 @@ const setup = async () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
   };
 
-  return { env, draftFor, callFor, approvalFor, done, record, run, ask, address };
+  return { env, account, network, draftFor, callFor, approvalFor, done, record, run, ask, address };
 };
 
 describe('ChatScreen transfer drafts', () => {
@@ -343,6 +342,105 @@ describe('ChatScreen transaction lookups', () => {
     await fireEvent.press(await screen.findByText('Approve'));
 
     expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: approved });
+  });
+});
+
+describe('ChatScreen conversations', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  it('opens empty each time, forgetting the last conversation, which stays in the history', async () => {
+    const { env, account, network, done, run, ask } = await setup();
+    const reset = jest.spyOn(env.container.aiAssistantService, 'reset');
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'text', delta: 'You hold 11 GNOT.' };
+      yield done;
+    });
+    const first = await renderScreen(ChatScreen, { env });
+
+    await ask('what do I hold?');
+    expect(await screen.findByText('You hold 11 GNOT.')).toBeTruthy();
+    await act(async () => first.unmount());
+
+    await renderScreen(ChatScreen, { env });
+    expect(await screen.findByTestId('chat-empty')).toBeTruthy();
+    expect(screen.queryByText('You hold 11 GNOT.')).toBeNull();
+    expect(reset).toHaveBeenCalledTimes(2);
+    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toMatchObject([{ title: 'what do I hold?', turnCount: 1 }]);
+  });
+
+  it('saves each reply with what its lookups returned, so it can be drawn again', async () => {
+    const { env, account, network, run, ask } = await setup();
+    const activity: Activity = { hash: 'a'.repeat(64), type: 'TRANSFER', title: 'Receive', status: 'SUCCESS', direction: 'in', timestamp: '2025-01-02T10:00:00Z' };
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 't', name: 'list_account_transactions', status: 'done' };
+      yield { type: 'activities', address: RECIPIENT, activities: [activity] };
+      yield { type: 'text', delta: 'Here are your transactions.' };
+      yield { type: 'done', aborted: false, warnings: ['careful'] };
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('show my transactions');
+    await screen.findByText('Here are your transactions.');
+
+    const [summary] = env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id });
+    const turns = env.container.aiHistoryService.get({ networkId: network.id, accountId: account.id }, summary.id)!.turns;
+
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({
+      prompt: 'show my transactions',
+      text: 'Here are your transactions.',
+      tools: [{ label: 'Transactions', status: 'done' }],
+      warnings: ['careful'],
+      activities: { address: RECIPIENT, activities: [activity] },
+    });
+  });
+
+  it('starts a new conversation with New chat, leaving the one before in the history', async () => {
+    const { env, account, network, done, run, ask } = await setup();
+
+    run.mockImplementation(async function* () {
+      yield { type: 'text', delta: 'ok' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('first question');
+    await screen.findAllByText('ok');
+    await fireEvent.press(screen.getByTestId('chat-new'));
+    await ask('second question');
+    await waitFor(() => expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toHaveLength(2));
+
+    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id }).map(item => [item.title, item.turnCount])).toEqual([['second question', 1], ['first question', 1]]);
+  });
+
+  it('records what became of a transfer the user confirmed after its reply was saved', async () => {
+    const { env, account, network, draftFor, done, run, ask } = await setup();
+    const draft = await draftFor('transfer');
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'draft', draft };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('send 1 GNOT');
+    await fireEvent.press(await screen.findByTestId('chat-draft-review-transfer'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(within(screen.getByTestId('chat-draft-transfer')).getByText('Sent')).toBeTruthy());
+
+    const scope = { networkId: network.id, accountId: account.id };
+    const [summary] = env.container.aiHistoryService.list(scope);
+
+    expect(env.container.aiHistoryService.get(scope, summary.id)!.turns[0].drafts).toMatchObject([{ id: 'transfer', state: 'sent' }]);
+  });
+
+  it('opens the history from the top bar', async () => {
+    const { env } = await setup();
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Chat history' }));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('ChatHistory');
   });
 });
 

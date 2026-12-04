@@ -1,0 +1,66 @@
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { ReactElement, useMemo } from 'react';
+import { Linking } from 'react-native';
+
+import { ChatHistoryDetailPage } from '../../../components/pages';
+import { useContainer } from '../../../di/container-provider';
+import { useChatCards } from '../../../hooks/use-chat-cards';
+import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
+import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { MainStackParamList } from '../../../navigation/types';
+import { formatDateTime } from '../../../presenters/activity.presenter';
+import { toChatTranscript } from '../../../presenters/chat.presenter';
+import { useToastStore } from '../../../stores/toast.store';
+import { explorerName } from '../../../utils/explorer';
+
+export const ChatHistoryDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ChatHistoryDetail'>): ReactElement => {
+  const { conversationId } = route.params;
+  const { aiHistoryService } = useContainer();
+  const wallet = useWalletSnapshot();
+  const toast = useToastStore(state => state.show);
+  const copy = useCopyToClipboard();
+  const { account, network } = wallet;
+  const conversation = useMemo(
+    () => aiHistoryService.get({ networkId: network.id, accountId: account?.id ?? '' }, conversationId),
+    [aiHistoryService, network.id, account?.id, conversationId],
+  );
+  const transcript = useMemo(() => conversation && toChatTranscript(conversation), [conversation]);
+  const emptySets = useMemo(() => ({ nfts: {}, balances: {}, activities: {}, transactions: {} }), []);
+  const { cards, resolveNft, tokenIdOf, findActivity } = useChatCards(wallet, transcript?.sets ?? emptySets);
+  const messages = useMemo(() => (transcript?.messages ?? []).map(message => cards[message.id] ? { ...message, ...cards[message.id] } : message), [transcript, cards]);
+
+  return (
+    <ChatHistoryDetailPage
+      title={conversation ? formatDateTime(conversation.startedAt) ?? 'Conversation' : 'Conversation'}
+      messages={messages}
+      onBack={navigation.goBack}
+      onOpenActivity={(): void => navigation.navigate('Main', { screen: 'Activity' })}
+      onOpenNft={(key): void => {
+        const target = resolveNft(key);
+
+        if (target) {
+          navigation.navigate('NftDetail', { collection: target.collection, item: target.item });
+        }
+      }}
+      onOpenTransaction={(hash): void => {
+        const activity = findActivity(hash);
+
+        if (activity) {
+          navigation.navigate('ActivityDetail', { activity });
+        }
+      }}
+      onOpenAsset={(key): void => {
+        const tokenId = tokenIdOf(key);
+
+        if (tokenId) {
+          navigation.navigate('TokenDetails', { tokenId });
+        }
+      }}
+      onOpenSwap={({ inputTokenId, outputTokenId, amount }): void => navigation.navigate('Swap', { inputTokenId, outputTokenId, amount })}
+      onCopyValue={(value, message): void => copy(value, message)}
+      onOpenExplorer={(url): void => {
+        Linking.openURL(url).catch(() => toast(`Couldn’t open ${explorerName(network)}`, 'error'));
+      }}
+    />
+  );
+};

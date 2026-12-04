@@ -78,4 +78,6 @@ export type MainStackParamList = {
   // `inputTokenId` preselects the token to sell (e.g. from token details).
   Swap: { inputTokenId?: string; outputTokenId?: string; amount?: string } | undefined;
   Chat: undefined;
+  ChatHistory: undefined;
+  ChatHistoryDetail: { conversationId: string };
 };

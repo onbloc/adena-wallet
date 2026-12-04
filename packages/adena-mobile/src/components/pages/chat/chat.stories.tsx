@@ -27,6 +27,7 @@ const meta = {
     onOpenTransaction: fn(),
     onOpenAsset: fn(),
     onOpenSwap: fn(),
+    onOpenHistory: fn(),
     onCopyValue: fn(),
     onOpenExplorer: fn(),
     settings: { ...CHAT_SETTINGS, onSave: fn(), onClose: fn() },

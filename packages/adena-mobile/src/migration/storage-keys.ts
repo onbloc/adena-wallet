@@ -26,3 +26,4 @@ export const ACCOUNT_PHOTO_KEY_PREFIX = 'account-photo.';
 
 // One serialized conversation per account and network (`ai.chat.<networkId>.<accountId>`).
 export const AI_CHAT_KEY_PREFIX = 'ai.chat.';
+export const AI_HISTORY_KEY_PREFIX = 'ai.history.';

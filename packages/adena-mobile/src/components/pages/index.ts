@@ -13,6 +13,8 @@ export * from './backup-phrase';
 export * from './buy-crypto';
 export * from './change-password';
 export * from './chat';
+export * from './chat-history';
+export * from './chat-history-detail';
 export * from './checkout';
 export * from './cloud-backup';
 export * from './connected-apps';

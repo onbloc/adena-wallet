@@ -7,6 +7,7 @@ import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
 import { StorageAiChatRepository } from '../repositories/ai-chat.repository';
+import { StorageAiHistoryRepository } from '../repositories/ai-history.repository';
 import { StorageAiSettingsRepository } from '../repositories/ai-settings.repository';
 import { BiometricCredentialRepository, SecureBiometricCredentialRepository } from '../repositories/biometric-credential.repository';
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
@@ -37,6 +38,7 @@ import { AccountPhotoService } from '../services/account-photo.service';
 import { ActivityService } from '../services/activity.service';
 import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
+import { AiHistoryService } from '../services/ai-history.service';
 import { AiWalletService } from '../services/ai-wallet.service';
 import { AppResetService } from '../services/app-reset.service';
 import { BackupReminder } from '../services/backup-reminder';
@@ -123,6 +125,7 @@ export interface Services {
   cloudBackupService: CloudBackupService;
   backupReminder: BackupReminder;
   aiAssistantService: AiAssistantService;
+  aiHistoryService: AiHistoryService;
 }
 
 export type AppContainer = Services & {
@@ -182,8 +185,9 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     infra.aiFetch,
     swapService,
   );
+  const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),
@@ -214,6 +218,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     nftService,
     addressBookService,
     aiAssistantService,
+    aiHistoryService,
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
     appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),

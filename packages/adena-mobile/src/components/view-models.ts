@@ -89,6 +89,15 @@ export interface ActivityDetailView {
 // A transaction drawn in the chat: a call has no title, since the indexer does not say which function it called.
 export type ChatTransactionView = Omit<ActivityDetailView, 'title'> & { title?: string };
 
+// A past conversation in the history list.
+export interface ChatHistoryItemView {
+  id: string;
+  // The first thing asked.
+  title: string;
+  // e.g. "Dec 4, 2026, 6:06 PM · 3 messages".
+  subtitle: string;
+}
+
 export type ChatDraftState = 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
 export interface ChatDraftView {

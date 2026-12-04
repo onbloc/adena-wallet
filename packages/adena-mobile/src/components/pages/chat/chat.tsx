@@ -19,6 +19,8 @@ export interface ChatProps {
   // Only enabled when there are messages and no reply is streaming.
   onNewChat: () => void;
   onBack: () => void;
+  // Opens the earlier conversations.
+  onOpenHistory: () => void;
   onReviewDraft: (draftId: string) => void;
   onDismissDraft: (draftId: string) => void;
   settings: AiSettingsSheetProps;
@@ -91,6 +93,7 @@ export const Chat = ({
   onStop,
   onNewChat,
   onBack,
+  onOpenHistory,
   onReviewDraft,
   onDismissDraft,
   settings,
@@ -134,6 +137,7 @@ export const Chat = ({
       onBack={onBack}
       trailing={(
         <View style={styles.trailing}>
+          <IconButton icon='activity' accessibilityLabel='Chat history' onPress={onOpenHistory} testID='chat-history' />
           <IconButton icon='compose' accessibilityLabel='New chat' disabled={messages.length === 0 || sending} onPress={onNewChat} testID='chat-new' />
           <IconButton icon='settings' accessibilityLabel='AI settings' onPress={onOpenSettings} testID='chat-settings' />
         </View>
