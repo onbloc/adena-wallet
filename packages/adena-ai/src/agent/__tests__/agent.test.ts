@@ -676,6 +676,49 @@ describe('integrated request execution', () => {
     expect(wallet.calls).toEqual([{ method: 'transfer', params: { from: ACCOUNT, to: RECIPIENT, amount: '1', token: 'GNOT' } }]);
     expect(model.doGenerateCalls).toHaveLength(2);
   });
+  describe('a refused amount is fixed with one number', () => {
+    // The wallet refuses an amount above 2; every other call goes through.
+    const refusing = (code: 'insufficient_balance' | 'invalid_amount') => {
+      const fixture = setup([proposal({ ...transferProposal, amount: { kind: 'exact', value: '5' } })], { intent: prepare, remote: false });
+      const transfer = fixture.wallet.transfer.bind(fixture.wallet);
+      fixture.wallet.transfer = jest.fn(async (params, options) => {
+        if (Number(params.amount) > 2) throw new WalletError(code, 'Balance is too low (available 2 GNOT)');
+        return transfer(params, options);
+      });
+      return fixture;
+    };
+    it.each([
+      ['insufficient_balance', 'The balance is too low for 5 GNOT (Balance is too low (available 2 GNOT)). Reply with just a smaller amount'],
+      ['invalid_amount', '"5" is not a valid amount for GNOT'],
+    ] as const)('asks only for the amount after %s and prepares from a bare number without another model call', async (code, asked) => {
+      const { agent, wallet, prepared, model } = refusing(code);
+      const first = textOf(await collect(agent.run({ prompt: `Send 5 GNOT to ${RECIPIENT}.` }, permission)));
+      expect(first).toContain(asked);
+      expect(prepared).toEqual([]);
+      await collect(agent.run({ prompt: ' 1.5 ' }, permission));
+      expect(jest.mocked(wallet.transfer).mock.calls.map(([params]) => params.amount)).toEqual(['5', '1.5']);
+      expect(wallet.calls).toEqual([{ method: 'transfer', params: { from: ACCOUNT, to: RECIPIENT, amount: '1.5', token: 'GNOT' } }]);
+      expect(prepared).toHaveLength(1);
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+    it('keeps asking while the new amount is still refused, and takes the symbol on either side and a Korean suffix', async () => {
+      const { agent, wallet, prepared } = refusing('insufficient_balance');
+      await collect(agent.run({ prompt: `Send 5 GNOT to ${RECIPIENT}.` }, permission));
+      expect(textOf(await collect(agent.run({ prompt: '3 GNOT' }, permission)))).toContain('The balance is too low for 3 GNOT');
+      await collect(agent.run({ prompt: 'GNOT 1개' }, permission));
+      expect(jest.mocked(wallet.transfer).mock.calls.map(([params]) => params.amount)).toEqual(['5', '3', '1']);
+      expect(prepared).toHaveLength(1);
+    });
+  });
+  it.each([
+    ['Send 1 GNOT.', 'I understood amount 1, asset GNOT. Please tell me only the recipient.'],
+    ['GNOT 1개 보내줘', '수량 1, 자산 GNOT(으)로 이해했습니다. 받는 사람만 알려 주세요.'],
+  ])('echoes what the request states and asks only for the recipient it lacks: %s', async (prompt, expected) => {
+    const { agent, wallet, prepared } = setup([send], { intent: prepare });
+    expect(textOf(await collect(agent.run({ prompt }, permission)))).toContain(expected);
+    expect(wallet.calls).toEqual([]);
+    expect(prepared).toEqual([]);
+  });
   it('prepares the requested approval with the recipient alias and never substitutes a transfer', async () => {
     const { agent, prepared, model, wallet, fetcher } = setup([proposal({ operation: 'approve', recipient: FRIEND.alias,
       asset: { kind: 'symbol', value: 'GNS' }, amount: { kind: 'exact', value: '10' } })], { intent: prepare, remote: false });
@@ -1658,16 +1701,17 @@ describe('realm function calls', () => {
   });
 
   it.each([
-    ['a value the user did not write', `Call Vote on ${POLL} with id 3 and ok true.`, { id: '3', voter: RECIPIENT, ok: 'true' }],
+    ['a value the user did not write', `Call Vote on ${POLL} with id 3 and ok true.`, { id: '3', voter: RECIPIENT, ok: 'true' }, 'voter (address)', 'id = 3, ok = true'],
     ['an integer outside its type', `Call Vote on ${POLL} with id 18446744073709551616, voter ${RECIPIENT}, ok true.`,
-      { id: '18446744073709551616', voter: RECIPIENT, ok: 'true' }],
-    ['a reformatted value', `Call Vote on ${POLL} with id 3, voter ${RECIPIENT}, ok true.`, { id: '3.0', voter: RECIPIENT, ok: 'true' }],
-  ])('asks again instead of using %s', async (_case, prompt, values) => {
+      { id: '18446744073709551616', voter: RECIPIENT, ok: 'true' }, 'id (uint64)', `voter = ${RECIPIENT}, ok = true`],
+    ['a reformatted value', `Call Vote on ${POLL} with id 3, voter ${RECIPIENT}, ok true.`, { id: '3.0', voter: RECIPIENT, ok: 'true' }, 'id (uint64)', `voter = ${RECIPIENT}, ok = true`],
+  ])('asks again, only for the failed value, instead of using %s', async (_case, prompt, values, failed, understood) => {
     const { agent, wallet, prepared } = callSetup([args(values)]);
     const events = await collect(agent.run({ prompt }, allowed));
     expect(wallet.realmCalls).toEqual([]);
     expect(prepared).toEqual([]);
-    expect(textOf(events)).toContain('id (uint64), voter (address), ok (bool)');
+    expect(textOf(events)).toContain(`including a value for: ${failed}.`);
+    expect(textOf(events)).toContain(`I understood ${understood}`);
   });
 
   it('refuses a function that is not a crossing call', async () => {
@@ -1803,7 +1847,8 @@ describe('realm actions proposed from a catalog', () => {
     await collect(agent.run({ prompt: 'Vote on GovDAO proposal 5' }, allowed));
     const asked = textOf(await collect(agent.run({ prompt: 'yes' }, allowed)));
     // The model's YES is not the user's: the hint names what is needed.
-    expect(asked).toContain('pid (int64: the proposal number), option (string: your vote, e.g. YES or NO)');
+    expect(asked).toContain('Still needed: option (string: your vote, e.g. YES or NO). Please reply with just the value.');
+    expect(asked).toContain('I understood pid = 5.');
     expect(wallet.realmCalls).toEqual([]);
     await collect(agent.run({ prompt: 'option YES' }, allowed));
     expect(wallet.realmCalls).toEqual([voteCall]);

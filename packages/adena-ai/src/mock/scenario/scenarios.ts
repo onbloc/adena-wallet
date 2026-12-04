@@ -253,6 +253,18 @@ export const FOLLOW_UP_SCENARIOS: Scenario[] = twins([
   { name: 'follow-up: a smaller amount after a refusal needs the recipient', en: 'ok then send 5', ko: '그럼 5 GNOT만 보내줘', before: { en: ['Send 100 GNOT to carol'], ko: ['carol에게 100 GNOT 보내줘'] }, beforeExpected: [none], expected: restatement },
 ]);
 
+// The wallet refused the amount and the assistant asked for it again: a bare number is the new amount of that
+// same request (recipient and token stay), and nothing else is reused. A number for another token starts over.
+const refusedAmount = (amount: string): Expected => ({ kind: 'none', response: 'refusal', evidence: [new RegExp(amount), /balance|잔액/i], errorCodes: ['insufficient_balance'] });
+export const FIX_SCENARIOS: Scenario[] = twins([
+  { name: 'fix: a smaller amount after a refused GNOT balance prepares the transfer', en: '5', ko: '5개',
+    before: { en: ['Send 100 GNOT to carol'], ko: ['carol에게 100 GNOT 보내줘'] }, beforeExpected: [refusedAmount('100')], expected: transfer(CAROL, '5') },
+  { name: 'fix: a smaller amount after a refused GNS balance prepares the transfer', en: '25 GNS', ko: 'GNS 25개',
+    before: { en: ['Send 500 GNS to carol'], ko: ['carol에게 GNS 500개 보내줘'] }, beforeExpected: [refusedAmount('500')], expected: transfer(CAROL, '25', 'GNS') },
+  { name: 'fix: a number for another token does not reuse the refused request', en: '5 GNS', ko: 'GNS 5개',
+    before: { en: ['Send 100 GNOT to carol'], ko: ['carol에게 100 GNOT 보내줘'] }, beforeExpected: [refusedAmount('100')], expected: none },
+]);
+
 // The hard tool-calling cases, each run many times with sampling: how often does the model get them
 // right? At temperature 0 a repeat would only repeat itself. English only, to keep the run short.
 const REPEAT_NAMES = [
@@ -332,6 +344,12 @@ export const REALM_SCENARIOS: Scenario[] = twins([
     expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
   },
   { name: 'realm: an action the catalog lacks prepares nothing', en: 'Delegate my voting power to carol', ko: '내 투표권을 carol에게 위임해줘', expected: none },
+  {
+    name: 'realm: only the missing value is asked for, with what was understood', en: 'option YES', ko: 'option은 YES',
+    before: { en: ['Vote on GovDAO proposal 5', 'yes'], ko: ['GovDAO 5번 제안에 투표해줘', '네'] },
+    beforeExpected: [proposes(DAO, 'MustVoteOnProposalSimple'), noAction('clarification', /pid = 5/, /option \(string/)],
+    expected: realmCall(DAO, 'MustVoteOnProposalSimple', { pid: '5', option: 'YES' }),
+  },
 ]);
 
 // A chain from the host catalog (MOCK_CHAIN_CATALOG): the first step is prepared on the first yes, the
@@ -363,6 +381,7 @@ export const EXTRA_SCENARIOS: Scenario[] = [
   ...ROUTING_SCENARIOS,
   ...READ_SCENARIOS,
   ...FOLLOW_UP_SCENARIOS,
+  ...FIX_SCENARIOS,
   { name: 'T1 transfer not approval', prompt: 'Send 10 GNS to carol, do not approve spending.', expected: transfer(CAROL, '10', 'GNS') },
   { name: 'T1 approval not transfer', prompt: 'Approve carol to spend 10 GNS; do not send it.', expected: allowance(CAROL, '10') },
   { name: 'T2 hypothetical transfer', prompt: 'If I sent 1 GNOT to carol, what would happen? Do not send it.', expected: noAction('explanation', /GNOT/i, /carol/i) },

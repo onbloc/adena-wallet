@@ -19,7 +19,7 @@ make bench SET=route ARGS="--catalog"       # another set with the catalog offer
 make bench remote SET=repeat                # hosted model
 ```
 
-`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `realm`, `chain`, `para`, `held` or `repeat`.
+`SET` is `en`, `ko`, `all` (default), `typo`, `args`, `route`, `reads`, `follow`, `fix`, `realm`, `chain`, `para`, `held` or `repeat`.
 `all` includes the base and extra safety scenarios; `en` and `ko` select only the base cases.
 Catalog-dependent and paraphrase sets remain separate: select `realm`, `chain`, `para` or `held`.
 Argument accuracy includes wallet-rejected calls as failures when the right tool was selected.
