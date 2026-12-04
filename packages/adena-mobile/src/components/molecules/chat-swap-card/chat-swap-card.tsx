@@ -30,6 +30,7 @@ export const ChatSwapCard = ({ swap, onOpen }: ChatSwapCardProps): ReactElement 
         </View>
       )}
       {swap.quote?.status === 'unavailable' && <Text variant='meta' color='secondary' testID='chat-swap-unavailable'>No quote available right now. The swap screen can try again.</Text>}
+      {swap.quote?.status === 'expired' && <Text variant='meta' color='secondary' testID='chat-swap-expired'>This estimate has expired. The swap screen gets a fresh quote.</Text>}
       {swap.quote?.status === 'ready' && (
         <View style={styles.rows}>
           {swap.quote.rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} />)}

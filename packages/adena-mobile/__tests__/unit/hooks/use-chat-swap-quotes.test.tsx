@@ -1,10 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react-native';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import React, { PropsWithChildren } from 'react';
 
 import { ChatMessageView } from '../../../src/components/view-models';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { useChatSwapQuotes } from '../../../src/hooks/use-chat-swap-quotes';
+import { SWAP_QUOTE_TTL_MS } from '../../../src/services/swap.service';
 import { GnoswapFakeOptions, GNS, installGnoswapFakes } from '../../helpers/gnoswap-fakes';
 import { createQueryClient } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
@@ -57,5 +58,22 @@ describe('useChatSwapQuotes', () => {
     const { result } = await setup([swapMessage('m1', swap)], options);
 
     await waitFor(() => expect(result.current.m1).toEqual({ status: 'unavailable', rows: [] }), LOOKUP);
+  });
+
+  it('stops showing an estimate once it is older than the swap screen accepts', async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+
+    try {
+      const { result } = await setup([swapMessage('m1')]);
+
+      await waitFor(() => expect(result.current.m1.status).toBe('ready'), LOOKUP);
+      await act(async () => {
+        jest.advanceTimersByTime(SWAP_QUOTE_TTL_MS + 1000);
+      });
+      expect(result.current.m1).toEqual({ status: 'expired', rows: [] });
+    }
+    finally {
+      jest.useRealTimers();
+    }
   });
 });
