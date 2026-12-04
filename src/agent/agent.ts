@@ -157,7 +157,7 @@ export type TurnDiagnostic = Readonly<{
   refusal?: string;
   /** What the wallet's dry run of a prepared transaction showed. */
   simulation?: 'ok' | 'failed' | 'unavailable';
-  /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. */
+  /** Where a realm action stands after this turn: proposed from the catalog, confirmed, asked for values, and so on. `not_found`, `rejected`, `unverified` and `unclear` are also set when an entry matched the words, the catalog was only a fallback, and the reply went on without it. */
   realm?: 'proposed' | 'asked_which' | 'confirmed' | 'asked_values' | 'declined' | 'changed' | 'not_found' | 'rejected' | 'unverified' | 'unclear' | 'prepared';
   /** Where a swap request stands: handed to the host's screen, asked about, or the host could not open it. */
   swap?: 'opened' | 'asked' | 'failed';
@@ -1113,10 +1113,13 @@ export class AIAgent {
       yield { type: 'text', delta: message };
       yield { ...completion, aborted: options.signal.aborted, messages: [{ role: 'assistant', content: message }] };
     };
-    // Nothing fits: say so, or as a fallback leave the answer to the caller.
+    // The entries whose keywords the user's words show: the only ones the model is asked about.
+    let matching: RealmAction[] = [];
+    // Nothing fits: say so, or as a fallback leave the answer to the caller. A fallback look is recorded only
+    // when an entry was in question, so that a greeting is not reported as a miss.
     const none = function* (message: string, stage: NonNullable<TurnDiagnostic['realm']>): Generator<GenerateEvent, boolean> {
+      if (options.diagnostics && (!fallback || matching.length > 0)) options.diagnostics.realm = stage;
       if (fallback) return false;
-      if (options.diagnostics) options.diagnostics.realm = stage;
       yield* finish(message);
       return true;
     };
@@ -1124,7 +1127,7 @@ export class AIAgent {
     if (options.signal.aborted) { yield { ...completion, aborted: true }; return true; }
     let selection: Awaited<ReturnType<typeof selectRealmActions>> | undefined;
     try {
-      const matching = candidates.filter(candidate => keywordEvidence(candidate, text));
+      matching = candidates.filter(candidate => keywordEvidence(candidate, text));
       selection = matching.length ? await selectRealmActions(this.llm, text, matching, options) : undefined;
     } catch (error) {
       // A selection the model could not give is no match: a fallback look leaves the reply to the caller.

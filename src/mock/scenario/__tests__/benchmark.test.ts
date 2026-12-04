@@ -1,5 +1,5 @@
 import { TransactionType, type PreparedTransaction } from '../../../agent';
-import { formatReport, runBenchmark } from '../benchmark';
+import { diagnosticText, formatReport, runBenchmark } from '../benchmark';
 import { ACCOUNT, CAROL, RECIPIENT } from '../fixture';
 import type { ScenarioRun, ScenarioRunner } from '../runner';
 import type { Scenario } from '../scenarios';
@@ -510,3 +510,24 @@ describe('a blind scenario', () => {
   });
 });
 
+
+describe('diagnosticText', () => {
+  const base = { route: 'chat', outcome: 'complete', toolCalls: 0, invalidToolCalls: 0, toolErrors: 0, totalMs: 1 } as const;
+
+  it('names the route and where a realm or swap request stands, and nothing for a plain completed turn', () => {
+    expect(diagnosticText(undefined)).toBe('');
+    expect(diagnosticText(base)).toBe('[route chat] ');
+    expect(diagnosticText({ ...base, route: 'prepare', realm: 'rejected' })).toBe('[route prepare, realm rejected] ');
+    expect(diagnosticText({ ...base, outcome: 'timeout', swap: 'asked', refusal: 'insufficient_balance' })).toBe('[route chat, outcome timeout, swap asked, refusal insufficient_balance] ');
+  });
+});
+
+describe('a failed scenario', () => {
+  it('carries what the agent reported of the turn that failed, in front of the reason', async () => {
+    const scenario: Scenario = { name: 'a request', prompt: 'Send 1 GNOT to carol', expected: { kind: 'transfer', to: CAROL, amount: '1', token: 'GNOT' } };
+    const diagnostic = { route: 'chat', outcome: 'complete', realm: 'rejected', toolCalls: 0, invalidToolCalls: 0, toolErrors: 0, totalMs: 1 } as const;
+    const { runner } = fakeRunner([{ ...run(), diagnostic }]);
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [scenario] }, runs: 1, onLog: () => {} });
+    expect(report.items[0].reasons[0].text).toMatch(/^\[route chat, realm rejected\] prepared nothing, expected 1/);
+  });
+});

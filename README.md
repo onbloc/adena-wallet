@@ -1032,8 +1032,11 @@ wallet messages, only codes from fixed vocabularies:
 - `realm`: where a catalog realm action stands after the turn: `proposed`, `asked_which`,
   `confirmed`, `asked_values`, `declined`, `changed`, `prepared`, and for a request that got no
   proposal `not_found`, `rejected`, `unverified` or `unclear`. Counting them gives the funnel from proposal to
-  prepared call and the share of proposals the user turns down. A chat the catalog did not match
-  records nothing.
+  prepared call and the share of proposals the user turns down. These four are also recorded when an
+  entry matched the words, the catalog was only a fallback (the parser or the router had nothing to
+  complete) and the reply went on without it; a chat no entry's keywords matched records nothing. The
+  benchmark puts this, with the route, in front of the reason of a failed scenario
+  (`[route chat, realm rejected]`).
 - `swap`: where a swap request stands: `opened` (handed to the host's screen), `asked` (the reading
   did not match the words, or the words ask for two) or `failed` (the host could not open it). A
   request with no swap words records nothing.

@@ -2221,8 +2221,8 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     path, functions: signatures[String(path)] ? [{ name: 'MustVoteOnProposalSimple', signature: signatures[String(path)] }] : [] }) });
 
   /** Runs the turns in order and returns the diagnostics of each. */
-  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures }: { intent?: RequestIntent; signatures?: Record<string, string> } = {}) {
-    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog: catalog });
+  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures, realmCatalog = catalog }: { intent?: RequestIntent; signatures?: Record<string, string>; realmCatalog?: RealmCatalog } = {}) {
+    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog });
     const diagnostics: TurnDiagnostic[] = [];
     for (const prompt of prompts) await collect(agent.run({ prompt }, { ...allowed, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     return { diagnostics, wallet };
@@ -2254,10 +2254,23 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     expect(diagnostics.map(({ realm }) => realm)).toEqual(['proposed', 'changed']);
   });
 
-  it('records nothing about the realm for an ordinary chat the catalog did not match', async () => {
-    const { diagnostics } = await turns([pick(), answer('Hello there.')], ['Hi!'], { intent: { kind: 'chat' } });
-    expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
-    expect(diagnostics[0]).not.toHaveProperty('realm');
+  describe('on the chat route, the catalog being only a fallback', () => {
+    const keyworded = createRealmCatalog([{ id: 'vote', title: 'Vote on a proposal', description: 'Casts a vote.', path: DAO, func: 'MustVoteOnProposalSimple',
+      params: [{ name: 'pid', type: 'int64' }, { name: 'option', type: 'string' }], keywords: ['vote'] }]);
+    const chat = { kind: 'chat' } as const;
+
+    it('records nothing when no entry matched the words, so a greeting is not a miss', async () => {
+      const { diagnostics } = await turns([answer('Hello there.')], ['Hi!'], { intent: chat, realmCatalog: keyworded });
+      expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
+      expect(diagnostics[0]).not.toHaveProperty('realm');
+    });
+
+    it('records where the catalog said no when an entry matched the words, to tell a miss from a request that never looked', async () => {
+      const miss = await turns([pick(), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(miss.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'not_found' });
+      const unclear = await turns([answer('not JSON'), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(unclear.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'unclear' });
+    });
   });
 
   it.each([
