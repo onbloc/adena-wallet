@@ -1,0 +1,79 @@
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { ReactElement, useRef, useState } from 'react';
+
+import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
+import { AddWalletPage } from '../../../components/pages';
+import { toErrorMessage } from '../../../core/error-message';
+import { KeyringType } from '../../../crypto/keyring';
+import { useContainer } from '../../../di/container-provider';
+import { isKeyAccount, SecretImportMode } from '../../../domain/account';
+import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { MainStackParamList } from '../../../navigation/types';
+import { useSessionStore } from '../../../stores/session.store';
+import { useToastStore } from '../../../stores/toast.store';
+
+// "Add wallet" sheet: a new account of the recovery phrase, a view-only address, or an import.
+export const AddWalletScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddWallet'>): ReactElement => {
+  const { accountService } = useContainer();
+  const { accounts, account: current } = useWalletSnapshot();
+  const bumpRevision = useSessionStore(state => state.bumpRevision);
+  const showToast = useToastStore(state => state.show);
+  const [creating, setCreating] = useState(false);
+  // State updates land after the next render, so a quick second tap would add a second account.
+  const creatingRef = useRef(false);
+
+  // New accounts derive from the keyring of the selected HD account (or the first HD keyring).
+  const handleCreate = async (): Promise<void> => {
+    const keyAccounts = accounts.filter(isKeyAccount);
+    const source = isKeyAccount(current) && current.keyringType === KeyringType.HD_WALLET
+      ? current
+      : keyAccounts.find(item => item.keyringType === KeyringType.HD_WALLET);
+
+    if (!source) {
+      navigation.replace('ImportAccount', { mode: SecretImportMode.MNEMONIC });
+      return;
+    }
+
+    if (creatingRef.current) {
+      return;
+    }
+
+    creatingRef.current = true;
+    setCreating(true);
+
+    try {
+      const created = await accountService.createAccount(source.keyringId, KeyringType.HD_WALLET);
+
+      accountService.selectAccount(created.id);
+      bumpRevision();
+      showToast(`${created.name} added`, 'success');
+      navigation.goBack();
+    }
+    catch (error) {
+      showToast(toErrorMessage(error), 'error');
+    }
+    finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  };
+
+  const handleAddViewOnly = (): void => navigation.replace('AddWatchAccount');
+
+  const handleImportPhrase = (): void => navigation.replace('ImportAccount', { mode: SecretImportMode.MNEMONIC });
+
+  const handleImportPrivateKey = (): void => navigation.replace('ImportAccount', { mode: SecretImportMode.PRIVATE_KEY });
+
+  const page = (
+    <AddWalletPage
+      onCreate={handleCreate}
+      creating={creating}
+      onAddViewOnly={handleAddViewOnly}
+      onImportPhrase={handleImportPhrase}
+      onImportPrivateKey={handleImportPrivateKey}
+      onClose={navigation.goBack}
+    />
+  );
+
+  return JS_SHEET ? <SheetPresentation dismissible={!creating} onDismiss={navigation.goBack}>{page}</SheetPresentation> : page;
+};

@@ -1,0 +1,89 @@
+appId: ${APP_ID}
+name: Create a new wallet
+tags: [onboarding, smoke]
+---
+- runFlow: ../subflows/fresh-launch.yaml
+- tapOn:
+    id: welcome-create
+- extendedWaitUntil:
+    visible:
+      id: backup-method-manual
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn:
+    id: backup-method-manual
+    retryTapIfNoChange: true
+- assertVisible: Some important things to know
+- tapOn:
+    id: backup-notice-continue
+- assertVisible: Write down your recovery phrase
+- assertVisible:
+    id: backup-continue
+    enabled: false
+# A 24-word grid pushes Reveal below the fold.
+- scrollUntilVisible:
+    element:
+      id: backup-reveal
+    visibilityPercentage: 100
+    centerElement: true
+- tapOn:
+    id: backup-reveal
+- tapOn:
+    id: backup-continue
+- runFlow: ../subflows/skip-protect.yaml
+- assertVisible:
+    id: password-input
+# Too short, too simple, then mismatched, before the valid password.
+- tapOn:
+    id: password-input
+- inputText: short
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- inputText: short
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Password must be 8~256 characters
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: password1
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- eraseText: 40
+- inputText: password1
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Password is too simple\.?
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: ${PASSWORD}
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- eraseText: 40
+- inputText: ${PASSWORD}-typo
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Passwords do not match\.?
+# Re-enter both fields: re-editing a secure field on iOS can drop characters.
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: ${PASSWORD}
+- pressKey: Enter
+- eraseText: 40
+- inputText: ${PASSWORD}
+# Submit from the keyboard; with it open the footer can cover the button.
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: home-send
+    timeout: 60000
+- assertVisible:
+    id: home-receive

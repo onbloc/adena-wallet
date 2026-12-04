@@ -1,0 +1,35 @@
+appId: ${APP_ID}
+name: Reveal the recovery phrase behind the password
+tags: [security]
+---
+- runFlow: ../subflows/import-wallet.yaml
+- runFlow: ../subflows/open-settings.yaml
+- tapOn: Recovery phrase.*
+# The words stay masked until Reveal opens the password sheet.
+- assertVisible: Write down your recovery phrase
+- tapOn:
+    id: recovery-phrase-reveal
+- assertVisible: Enter your password to show the recovery phrase.
+- assertVisible:
+    text: Reveal phrase
+    enabled: false
+- tapOn:
+    text: Password
+    below:
+      text: Password
+- inputText: wrong-password
+# Submit from the keyboard: a tap above the sheet would close it.
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: Incorrect password.*
+    timeout: 30000
+- tapOn:
+    text: Password
+    below:
+      text: Password
+- eraseText: 40
+- inputText: ${PASSWORD}
+- pressKey: Enter
+- extendedWaitUntil:
+    visible: .*abandon.*
+    timeout: 30000
