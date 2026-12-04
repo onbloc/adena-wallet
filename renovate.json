@@ -1,0 +1,8 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>onbloc/renovate-config",
+    "github>onbloc/renovate-config:javascript",
+    "github>onbloc/renovate-config:go"
+  ]
+}
