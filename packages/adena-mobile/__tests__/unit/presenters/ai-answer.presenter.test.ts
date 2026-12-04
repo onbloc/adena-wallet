@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { isKorean, polishAnswer, polishWarning } from '../../../src/presenters/ai-answer.presenter';
 
 describe('isKorean', () => {
@@ -70,5 +73,75 @@ describe('polishWarning', () => {
 
   it('leaves a warning it does not know as it is', () => {
     expect(polishWarning('This address has never received funds from you.', true)).toBe('This address has never received funds from you.');
+  });
+});
+
+describe('polishAnswer on a whole answer', () => {
+  it('rewords every fixed reply of a failed answer and leaves no stray blank line or trailing space', () => {
+    const failed = [
+      'Some lookups could not be verified. Review the individual tool results.',
+      'Unable to complete the requested lookup: GNS transfers',
+      'The required wallet lookups did not complete successfully.',
+    ].join('\n\n');
+    const text = polishAnswer(failed, true);
+
+    expect(text.split('\n\n')).toEqual([
+      '일부 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.',
+      '요청을 완료하지 못했어요. 다시 시도하거나 다른 표현으로 물어봐 주세요.',
+      '지갑 정보를 끝까지 확인하지 못했어요. 다시 시도해 주세요.',
+    ]);
+    expect(text).not.toMatch(/[ \t]$/m);
+  });
+
+  it('is stable: a reply that was already reworded is not reworded again', () => {
+    const once = polishAnswer('Unsigned transaction prepared. Nothing was sent. Dry run unavailable: the wallet could not simulate it.', false);
+
+    expect(polishAnswer(once, false)).toBe(once);
+    expect(polishAnswer(polishAnswer('Some lookups could not be verified. Review the individual tool results.', true), true))
+      .toBe('일부 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  });
+
+  it('only touches a fixed reply that stands as its own line, never the same words inside an answer', () => {
+    const text = 'The model said: Some lookups could not be verified. Review the individual tool results.';
+
+    expect(polishAnswer(text, false)).toBe(text);
+  });
+});
+
+// The replies above are matched by their exact wording, which adena-ai owns and a subtree sync can change. If this
+// fails after a sync, update the rules in ai-answer.presenter.ts to the new wording.
+describe('the wording adena-ai writes', () => {
+  const source = ['agent.ts', 'answerGuard.ts']
+    .map(file => readFileSync(join(__dirname, '../../../../adena-ai/src/agent', file), 'utf8'))
+    .join('\n');
+
+  it.each([
+    'Some lookups could not be verified. Review the individual tool results.',
+    '일부 조회를 확인하지 못했습니다. 각 도구 결과를 직접 확인해 주세요.',
+    'Unable to complete the requested lookup',
+    '요청한 조회를 완료하지 못했습니다',
+    'The required wallet lookups did not complete successfully.',
+    '필요한 지갑 조회가 정상적으로 완료되지 않았습니다.',
+    'No wallet lookup or answer completed.',
+    '완료된 지갑 조회나 답변이 없습니다.',
+    'The requested explanation did not complete.',
+    '요청한 설명이 완료되지 않았습니다.',
+    'Tool results did not match the requested action and are not trusted.',
+    '도구 결과가 요청한 작업과 일치하지 않아 신뢰할 수 없습니다.',
+    'Transaction preparation failed:',
+    'Transaction preparation was not confirmed.',
+    '거래 준비를 확인하지 못했습니다.',
+    'Unsigned transaction prepared. Nothing was sent.',
+    '서명되지 않은 거래가 준비되었습니다. 아무것도 전송되지 않았습니다.',
+    'Dry run: it would succeed',
+    '사전 시뮬레이션: 성공 예상',
+    'Dry run unavailable: the wallet could not simulate it.',
+    '사전 시뮬레이션 불가: 지갑이 시뮬레이션하지 못했습니다.',
+    'No wallet lookup was performed; this is an unverified model explanation.',
+    'The explanatory text is model-generated; current facts are rendered separately from tool results.',
+    'Audit logging failed. Completed tool results were preserved and further execution was paused.',
+    'Audit logging failed; transaction preparation was stopped.',
+  ])('still writes %p', (phrase) => {
+    expect(source).toContain(phrase);
   });
 });
