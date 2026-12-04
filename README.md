@@ -45,7 +45,8 @@ What is verified, and what is not, as of this revision:
   [Local (on-device) models](src/llm/README.md#local-on-device-models)).
 - **The host side is outside this repository**: the `WalletSdk` implementation, the card or screen
   for each action, the swap screen, the token-alias table and a "what can I ask" button are the app's.
-  Nothing here was exercised against adena-mobile.
+  Adena mobile is integrating the library (below); that work is in progress, and this revision has not
+  been checked against it.
 - **Swaps are a hand-off**, not a transaction; the agent attaches no coins to a realm call, and it
   cannot prepare a call whose arguments are data outside the sentence (a quote, a route).
 - **Token aliases** (`그노트` for `GNOT`) are read for transfers and approvals, not for lookups.
@@ -55,6 +56,29 @@ What is verified, and what is not, as of this revision:
   scenario); a follow-up such as "do it again" is answered with a confirming question rather than
   by asking for the recipient (nothing is prepared); Korean "보내주면 좋겠어" is routed to chat; and
   six `held` phrasings fail (blind, so not listed).
+
+## Adena mobile integration (in progress)
+
+The library is being wired into the Adena mobile wallet on the branch
+[`feat/mobile-ai-package`](https://github.com/onbloc/adena-wallet/tree/feat/mobile-ai-package) of
+`onbloc/adena-wallet`. What its README says, as of this writing:
+
+- **How it is included**: this repository is a full-history git subtree at `packages/adena-ai`, built
+  before the app is typechecked or bundled and synced with `git subtree pull` from this repository's
+  `main`. The branch is synced to `7486b74`; later commits here (including the move of the docs) are
+  not in it yet.
+- **What the app does**: a **Chat** tab on Gno mainnet and Onyx, using the network selected in Adena.
+  AI settings choose OpenAI (the user's own key, kept only in Keychain/Keystore) or the on-device Qwen
+  model (download, unload, delete). Conversations are stored encrypted per account and network. The
+  agent reads public chain data and prepares a transfer; **Review** opens Adena's fee and review
+  sheet, and only **Confirm and send** signs, through the app's `TransactionService`.
+- **What it does not wire yet**: allowance approvals are not exposed. The README names transfers only;
+  realm calls from a catalog, the swap hand-off, the capability list and token aliases are what this
+  library offers beyond that.
+- **Safety choices made there**: GRC20 assets are identified by their registry key (`realm.SYMBOL`) and
+  an ambiguous symbol asks the user to choose; unsupported or custom networks cannot use Chat; the MCP
+  endpoints in `src/config/ai.ts` are development ones, and production-approved endpoints are required
+  before release.
 
 ## Stack
 
@@ -97,6 +121,7 @@ keep application-owned provider secrets on a backend.
 - [`src/mock/`](src/mock/README.md): the testbeds: `make chat`, [the mock wallet](src/mock/wallet/README.md),
   [the scenario tests](src/mock/scenario/README.md), [the benchmark, the gate and the router set](src/mock/scenario/BENCHMARK.md).
 - [`benchmarks/`](benchmarks/README.md): the kept results of each model.
+- The host side: [`adena-wallet` on `feat/mobile-ai-package`](https://github.com/onbloc/adena-wallet/tree/feat/mobile-ai-package) (`packages/adena-mobile`, this library as `packages/adena-ai`).
 
 ## Layout
 
