@@ -29,7 +29,7 @@ describe('NftDetailPage', () => {
     expect(screen.getByText('GRC721')).toBeTruthy();
     expect(screen.getByText('Traits')).toBeTruthy();
     expect(screen.getByText('Laser')).toBeTruthy();
-    expect(screen.getByText('NFT details')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Punk #1' })).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'GnoPunks, gno.land/r/demo/punks' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
@@ -37,6 +37,13 @@ describe('NftDetailPage', () => {
     expect(page.onOpenCollection).toHaveBeenCalledTimes(1);
     expect(page.onSend).toHaveBeenCalledTimes(1);
     expect(page.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the collection without a chevron button when it cannot be opened', async () => {
+    await renderPage(<NftDetailPage {...props({ onOpenCollection: undefined })} />);
+
+    expect(screen.getByText('GnoPunks')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /GnoPunks/ })).toBeNull();
   });
 
   it('renders duplicate traits without key collisions', async () => {

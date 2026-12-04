@@ -24,6 +24,7 @@ import { ChainRepository, SigningKey, SimulationSigner } from '../chain-reposito
 import { parseGnoMessages } from './gno-message-parser';
 import { GnoMemPackage, GnoMessage, GnoMessageType } from './gno-messages';
 import { GnoProvider, GnoProviderFactory } from './gno-provider';
+import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
 import {
   buildGnoSignBytes,
@@ -82,6 +83,13 @@ const isTxNotFound = (error: unknown): boolean => /could not find tx result for 
 
 const UINT = /^\d+$/;
 
+// Canonical name<->address store of gno.land usernames, deployed on every Gno network.
+export const GNO_USERS_REALM = 'gno.land/r/sys/users';
+
+// Only the user's current name or an alias resolves; deleted users read as not found.
+export const buildResolveUsernameExpression = (username: string): string =>
+  buildIife('string', [`d, _ := ResolveName(${gnoLiteral(username)})`, 'if d == nil { return "" }'], 'd.Addr().String()');
+
 export class GnoChainRepository implements ChainRepository<GnoMessage> {
   readonly family = ChainFamily.GNO;
 
@@ -103,6 +111,27 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
   }
 
   normalizeAddress(address: string, network: Network): string | null {
+    return normalizeAddress(address, network.addressPrefix);
+  }
+
+  async resolveUsername(username: string, network: Network): Promise<string | null> {
+    let raw: string;
+
+    try {
+      raw = await (await this.provider(network)).evaluateExpression(GNO_USERS_REALM, buildResolveUsernameExpression(username));
+    }
+    catch (error) {
+      // A chain answer (e.g. the realm is missing on a custom network) means no such user.
+      if (error instanceof TM2Error) {
+        return null;
+      }
+
+      throw toNetworkError(error);
+    }
+
+    const [value] = parseQEvalResult(raw);
+    const address = value?.type === 'string' ? decodeGoString(value.value) : '';
+
     return normalizeAddress(address, network.addressPrefix);
   }
 

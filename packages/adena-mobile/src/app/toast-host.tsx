@@ -15,10 +15,13 @@ export const ToastHost = (): ReactElement | null => {
   const insets = useSafeAreaInsets();
   const playHaptic = useHaptics();
 
-  // Success toasts confirm completed actions (send, copy, save), so they share one success haptic.
+  // Success toasts confirm completed actions (send, copy, save) and error toasts report failed ones.
   useEffect(() => {
     if (toast?.tone === 'success') {
       playHaptic(HapticKind.SUCCESS);
+    }
+    else if (toast?.tone === 'error') {
+      playHaptic(HapticKind.ERROR);
     }
   }, [playHaptic, toast]);
 

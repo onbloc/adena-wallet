@@ -1,4 +1,4 @@
-import React, { ReactElement, Ref, useState } from 'react';
+import React, { ReactElement, ReactNode, Ref, useState } from 'react';
 import { TextInput, TextInputInstance, TextInputProps, View } from 'react-native';
 
 import { useAppTheme } from '../../../hooks/use-app-theme';
@@ -11,10 +11,12 @@ export interface SearchFieldProps extends Omit<TextInputProps, 'style' | 'value'
   onChangeText: (value: string) => void;
   placeholder: string;
   disabled?: boolean;
+  // Extra control inside the field after the clear button, e.g. a scan button.
+  trailing?: ReactNode;
   ref?: Ref<TextInputInstance>;
 }
 
-export const SearchField = ({ value, onChangeText, placeholder, disabled = false, ref, ...rest }: SearchFieldProps): ReactElement => {
+export const SearchField = ({ value, onChangeText, placeholder, disabled = false, trailing, ref, ...rest }: SearchFieldProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { scheme } = useAppTheme();
@@ -52,6 +54,7 @@ export const SearchField = ({ value, onChangeText, placeholder, disabled = false
       {value.length > 0 && (
         <IconButton icon='close' accessibilityLabel='Clear' disabled={disabled} onPress={handlePress} />
       )}
+      {trailing}
     </View>
   );
 };

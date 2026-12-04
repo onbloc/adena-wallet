@@ -206,7 +206,7 @@ const transferActivities = (items: TransferItem[], viewer: string): Activity[] =
   }
 
   const received = transfer.toAddress === viewer;
-  const title = received ? 'Receive' : 'Send';
+  const title = received ? 'Received' : 'Sent';
 
   return [{
     hash: toHexHash(item.txHash),
@@ -259,7 +259,7 @@ const transactionActivity = (detail: TransactionDetail, hints: readonly string[]
     const [transfer] = transfers;
     const viewer = hints.find(hint => hint === transfer.from || hint === transfer.to);
     const received = viewer !== undefined && transfer.to === viewer;
-    const title = viewer === undefined ? 'Transfer' : received ? 'Receive' : 'Send';
+    const title = viewer === undefined ? 'Transfer' : received ? 'Received' : 'Sent';
 
     return {
       ...base,

@@ -8,6 +8,7 @@ describe('nativeHapticEngine', () => {
     nativeHapticEngine.play(HapticKind.IMPACT);
     nativeHapticEngine.play(HapticKind.SELECTION);
     nativeHapticEngine.play(HapticKind.SUCCESS);
+    nativeHapticEngine.play(HapticKind.ERROR);
 
     const options = { enableVibrateFallback: false, ignoreAndroidSystemSettings: false };
 
@@ -15,6 +16,7 @@ describe('nativeHapticEngine', () => {
       ['impactLight', options],
       ['selection', options],
       ['notificationSuccess', options],
+      ['notificationError', options],
     ]);
   });
 

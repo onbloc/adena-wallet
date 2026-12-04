@@ -138,7 +138,7 @@ describe('ChatScreen transfer drafts', () => {
     await renderScreen(ChatScreen, { env });
     await ask('send 1 GNOT');
     await fireEvent.press(await screen.findByTestId('chat-draft-review-transfer'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
 
     await waitFor(() => expect(within(screen.getByTestId('chat-draft-transfer')).getByText('Sent')).toBeTruthy());
     expect(record).toHaveBeenCalledWith({ networkId: draft.network.id, accountId: draft.account.id }, draft, 'sent');
@@ -190,7 +190,7 @@ describe('ChatScreen transfer drafts', () => {
     expect(within(card).getByText('Carol')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('chat-draft-review-approval'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm approval' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Approve / }));
 
     await waitFor(() => expect(within(screen.getByTestId('chat-draft-approval')).getByText('Sent')).toBeTruthy());
     expect(env.gno.state.broadcasts).toHaveLength(1);
@@ -213,7 +213,7 @@ describe('ChatScreen transfer drafts', () => {
 
     await ask('send 1 GNOT');
     await fireEvent.press(await screen.findByTestId('chat-draft-review-transfer'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
 
     const card = await screen.findByTestId('chat-draft-transfer');
 
@@ -332,8 +332,7 @@ describe('ChatScreen transaction lookups', () => {
 
     expect(await screen.findByText('Receive')).toBeTruthy();
     expect(screen.getByText('Approve')).toBeTruthy();
-    expect(screen.getByText('2025-01-02')).toBeTruthy();
-    expect(screen.getByText('2025-01-01')).toBeTruthy();
+    expect(screen.getByText('January 2025')).toBeTruthy();
   });
 
   it('opens the transaction detail of a tapped row', async () => {
@@ -425,7 +424,7 @@ describe('ChatScreen conversations', () => {
     await renderScreen(ChatScreen, { env });
     await ask('send 1 GNOT');
     await fireEvent.press(await screen.findByTestId('chat-draft-review-transfer'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
     await waitFor(() => expect(within(screen.getByTestId('chat-draft-transfer')).getByText('Sent')).toBeTruthy());
 
     const scope = { networkId: network.id, accountId: account.id };
@@ -452,23 +451,24 @@ describe('ChatScreen transaction detail lookups', () => {
   const sent: Activity = {
     hash: HASH,
     type: 'TRANSFER',
-    typeName: 'Send',
-    title: 'Send',
+    typeName: 'Sent',
+    title: 'Sent',
     status: 'SUCCESS',
     direction: 'out',
     amount: { value: '15000000', denom: 'ugnot' },
     from: 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q',
     to: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz',
+    networkFee: { value: '1030', denom: 'ugnot' },
     height: 1840188,
     timestamp: '2026-11-26T15:27:41Z',
   };
 
-  const lookup = async () => {
+  const lookup = async (activity: Activity = sent) => {
     jest.spyOn(Clipboard, 'setString').mockImplementation(() => undefined);
     const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
-      yield { type: 'transaction', activity: sent };
+      yield { type: 'transaction', activity };
       yield done;
     });
     await renderScreen(ChatScreen, { env });
@@ -478,42 +478,50 @@ describe('ChatScreen transaction detail lookups', () => {
   it('shows the transaction in the chat as the Activity detail does, without a tap', async () => {
     await lookup();
 
-    expect(await screen.findByText('Confirmed')).toBeTruthy();
-    // The title and the Type row, as on the detail page.
-    expect(screen.getAllByText('Send')).toHaveLength(2);
-    expect(screen.getByText('-15 GNOT')).toBeTruthy();
+    expect(await screen.findByText('15 GNOT')).toBeTruthy();
+    expect(screen.getByText('Sent')).toBeTruthy();
+    expect(screen.getByText(/November 2[67], 2026/)).toBeTruthy();
+    // The main rows lead with the counterparty; the sender waits behind "Show more".
+    expect(screen.getByText('To')).toBeTruthy();
+    expect(screen.getByText('g1nf5f...2vc2pz')).toBeTruthy();
+    expect(screen.getByText('Network cost')).toBeTruthy();
+    expect(screen.queryByText('Block')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Show more' }));
     expect(screen.getByText('Block')).toBeTruthy();
     expect(screen.getByText('1840188')).toBeTruthy();
-    expect(screen.getByText('g16tfj...3h893q')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'View on Gnoscan' })).toBeTruthy();
+    expect(screen.getByText('From')).toBeTruthy();
+  });
+
+  it('marks a failed transaction', async () => {
+    await lookup({ ...sent, status: 'FAIL' });
+
+    expect(await screen.findByText('Failed')).toBeTruthy();
   });
 
   it('shows no title for a call, since the indexer does not say which function it called', async () => {
     const call: Activity = { hash: HASH, type: 'CONTRACT_CALL', typeName: 'Contract Interaction', title: 'Contract Interaction', status: 'SUCCESS', direction: 'none', height: 1616018, timestamp: '2026-12-04T09:06:00Z' };
-    const { env, done, run, ask } = await setup();
 
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'transaction', activity: call };
-      yield done;
-    });
-    await renderScreen(ChatScreen, { env });
-    await ask(`${HASH} 트랜잭션 정보 알려줘`);
+    await lookup(call);
 
-    expect(await screen.findByText('Confirmed')).toBeTruthy();
-    // Only the Type row names it.
+    expect(await screen.findByText('Transaction details')).toBeTruthy();
+    expect(screen.queryByText('Contract Interaction')).toBeNull();
+
+    // Only the Type row, behind "Show more", names it.
+    await fireEvent.press(screen.getByRole('button', { name: 'Show more' }));
     expect(screen.getAllByText('Contract Interaction')).toHaveLength(1);
     expect(screen.getByText('1616018')).toBeTruthy();
   });
 
-  it('copies a full value from a shortened row', async () => {
+  it('copies a full address from its shortened row', async () => {
     await lookup();
 
-    await fireEvent.press(await screen.findByRole('button', { name: 'Copy transaction hash' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Copy to address' }));
 
-    expect(Clipboard.setString).toHaveBeenCalledWith(HASH);
+    expect(Clipboard.setString).toHaveBeenCalledWith(sent.to);
   });
 
-  it('opens the explorer, and says so when it cannot', async () => {
+  it('opens the transaction on its explorer, and says so when it cannot', async () => {
     const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('no handler'));
 
     await lookup();

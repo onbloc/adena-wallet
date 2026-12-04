@@ -9,17 +9,20 @@ import {
   exactOutTarget,
   hopCount,
   isRawAmount,
+  isWrapKind,
   slippageToBps,
   SwapApproveRoute,
   swapDeadline,
+  SwapKind,
   swapLimits,
   SwapQuote,
+  SwapQuoteSource,
   SwapSettings,
   SwapToken,
   SwapType,
   validateRoutes,
 } from '../domain/swap';
-import { TokenType } from '../domain/token';
+import { Token, TokenType } from '../domain/token';
 import { BroadcastResult, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { SwapDataError } from '../repositories/chain/gno/gno-swap-parsers';
@@ -89,6 +92,37 @@ export interface SwapMaxResult {
 
 type SupportedConfig = DexApiConfig & { swap: DexSwapConfig };
 
+const isWrappedNative = (config: DexSwapConfig, token: Token): boolean => token.type === TokenType.NATIVE && token.denom === config.wrappedNative.denom;
+
+// The wrapped pair whose unregistered side `token` is; the router cannot trade such a token.
+const wrappedPairOf = (config: DexSwapConfig, token: Token): DexSwapConfig['wrappedTokens'][number] | undefined =>
+  config.wrappedTokens.find(pair => pair.underlying.tokenPath === token.id);
+
+// ROUTE, a 1:1 WRAP/UNWRAP, or null when one side is an unregistered token paired with anything but its wrapper.
+export const resolveSwapKind = (config: DexSwapConfig, input: Token, output: Token): SwapKind | null => {
+  const wrappedNative = config.wrappedNative.tokenPath;
+
+  if (isWrappedNative(config, input) && output.id === wrappedNative) {
+    return SwapKind.WRAP;
+  }
+
+  if (input.id === wrappedNative && isWrappedNative(config, output)) {
+    return SwapKind.UNWRAP;
+  }
+
+  for (const pair of config.wrappedTokens) {
+    if (input.id === pair.underlying.tokenPath && output.id === pair.tokenPath) {
+      return SwapKind.WRAP;
+    }
+
+    if (input.id === pair.tokenPath && output.id === pair.underlying.tokenPath) {
+      return SwapKind.UNWRAP;
+    }
+  }
+
+  return wrappedPairOf(config, input) || wrappedPairOf(config, output) ? null : SwapKind.ROUTE;
+};
+
 // GnoSwap exact-in and exact-out swaps: route candidates -> router dry run -> wrap/approve/swap/unwrap transaction.
 export class SwapService {
   constructor(
@@ -131,16 +165,48 @@ export class SwapService {
     return repository.getTokens(network, config);
   }
 
-  getBalances(account: Account, network: Network, tokens: SwapToken[]): Promise<Record<string, string>> {
+  async getBalances(account: Account, network: Network, tokens: SwapToken[]): Promise<Record<string, string>> {
     const address = this.accountService.getAddress(account, network);
+    const swap = this.configFor(network)?.swap;
+    const unregistered = swap ? tokens.filter(token => wrappedPairOf(swap, token)) : [];
+    const registered = tokens.filter(token => !unregistered.includes(token));
+    const [balances, extra] = await Promise.all([
+      this.chainRegistry.assets(network).getBalances(address, registered, network),
+      unregistered.length > 0 ? this.require(network).repository.getUnregisteredBalances(network, address, unregistered) : {},
+    ]);
 
-    return this.chainRegistry.assets(network).getBalances(address, tokens, network);
+    return { ...balances, ...extra };
+  }
+
+  // Null when the pair cannot be exchanged (an unregistered token with anything but its wrapped token).
+  getSwapKind(network: Network, input: Token, output: Token): SwapKind | null {
+    const swap = this.configFor(network)?.swap;
+
+    return swap ? resolveSwapKind(swap, input, output) : null;
+  }
+
+  // Why a pair cannot be exchanged, for the screen to show.
+  unsupportedPairMessage(network: Network, input: Token, output: Token): string | undefined {
+    const swap = this.configFor(network)?.swap;
+
+    if (!swap || resolveSwapKind(swap, input, output) !== null) {
+      return undefined;
+    }
+
+    const plain = wrappedPairOf(swap, input) ? input : output;
+
+    return `${plain.name} (${plain.symbol}) can only be wrapped. Swap it for its wrapped token first.`;
   }
 
   async getQuote({ network, input, output, exactType, amount }: SwapQuoteRequest): Promise<SwapQuote> {
     const { config, repository } = this.require(network);
+    const kind = resolveSwapKind(config.swap, input, output);
 
-    if (input.swapPath === output.swapPath) {
+    if (kind === null) {
+      throw new AppError(AppErrorCode.SWAP_INVALID_TOKEN, this.unsupportedPairMessage(network, input, output) ?? 'This pair can’t be swapped');
+    }
+
+    if (input.id === output.id || (kind === SwapKind.ROUTE && input.swapPath === output.swapPath)) {
       throw new AppError(AppErrorCode.SWAP_INVALID_TOKEN, 'Choose two different tokens');
     }
 
@@ -150,6 +216,29 @@ export class SwapService {
 
     if (exactType !== SwapType.EXACT_IN && exactType !== SwapType.EXACT_OUT) {
       throw new AppError(AppErrorCode.INVALID_AMOUNT, 'Unsupported swap type');
+    }
+
+    // Wrapping is 1:1 by the wrapper realm: nothing to route or dry-run.
+    if (isWrapKind(kind)) {
+      return {
+        kind,
+        exactType,
+        requestedAmount: amount,
+        networkId: network.id,
+        inputTokenId: input.id,
+        outputTokenId: output.id,
+        inputPath: input.swapPath,
+        outputPath: output.swapPath,
+        amountIn: amount,
+        amountOut: amount,
+        routes: [],
+        routeArr: '',
+        quoteArr: '',
+        routerFeeBps: 0,
+        priceImpactPercent: 0,
+        source: SwapQuoteSource.WRAPPER,
+        quotedAt: this.now(),
+      };
     }
 
     const request = { inputPath: input.swapPath, outputPath: output.swapPath, exactType, amount };
@@ -202,6 +291,7 @@ export class SwapService {
     const routerFeeBps = feeBps ?? 0;
 
     return {
+      kind,
       exactType,
       requestedAmount: amount,
       networkId: network.id,
@@ -238,13 +328,13 @@ export class SwapService {
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
-  // name the review then shows. Wrapped GNOT is the registry's wugnot like any GRC20; native GNOT keeps the
-  // bundled network metadata because the router trades it 1:1 in raw units as wugnot, so wugnot decimals never apply.
-  private async onChainTokens(network: Network, tokens: SwapToken[]): Promise<SwapToken[]> {
+  // name the review then shows. GNOT and wugnot keep their listed metadata: they move 1:1 in raw units.
+  private async onChainTokens(network: Network, config: DexSwapConfig, tokens: SwapToken[]): Promise<SwapToken[]> {
     const assets = this.chainRegistry.assets(network);
 
     return Promise.all(tokens.map(async (token) => {
-      if (token.type !== TokenType.GRC20) {
+      // An unregistered underlying token has no registry entry; wugnot's registry decimals (0 on gnoland-1) never apply.
+      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token) || token.id === config.wrappedNative.tokenPath) {
         return token;
       }
 
@@ -264,6 +354,7 @@ export class SwapService {
     const messages = await repository.buildSwapMessages({
       network,
       config,
+      kind: quote.kind,
       caller: this.accountService.getAddress(account, network),
       input,
       output,
@@ -286,7 +377,8 @@ export class SwapService {
     const { config, repository } = this.require(network);
 
     if (quote.networkId !== network.id || quote.inputTokenId !== listedInput.id || quote.outputTokenId !== listedOutput.id
-      || quote.inputPath !== listedInput.swapPath || quote.outputPath !== listedOutput.swapPath) {
+      || quote.inputPath !== listedInput.swapPath || quote.outputPath !== listedOutput.swapPath
+      || quote.kind !== resolveSwapKind(config.swap, listedInput, listedOutput)) {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The quote no longer matches the selected tokens');
     }
 
@@ -294,14 +386,21 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The quote expired. Fetch a new one.');
     }
 
-    // Recomputed locally from the dry run; validateRoutes again so a tampered quote object cannot be signed.
-    validateRoutes(quote.routes, quote.inputPath, quote.outputPath, config.swap.feeTiers, isTokenPath);
+    if (isWrapKind(quote.kind)) {
+      if (quote.amountIn !== quote.requestedAmount || quote.amountOut !== quote.requestedAmount || quote.routes.length > 0) {
+        throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The quote is inconsistent. Fetch a new one.');
+      }
+    }
+    else {
+      // Recomputed locally from the dry run; validateRoutes again so a tampered quote object cannot be signed.
+      validateRoutes(quote.routes, quote.inputPath, quote.outputPath, config.swap.feeTiers, isTokenPath);
 
-    if (encodeRoutes(quote.routes).routeArr !== quote.routeArr || encodeRoutes(quote.routes).quoteArr !== quote.quoteArr) {
-      throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The quote is inconsistent. Fetch a new one.');
+      if (encodeRoutes(quote.routes).routeArr !== quote.routeArr || encodeRoutes(quote.routes).quoteArr !== quote.quoteArr) {
+        throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The quote is inconsistent. Fetch a new one.');
+      }
     }
 
-    const [input, output] = await this.onChainTokens(network, [listedInput, listedOutput]);
+    const [input, output] = await this.onChainTokens(network, config.swap, [listedInput, listedOutput]);
 
     const slippageBps = slippageToBps(effectiveSlippage(settings));
     const limits = swapLimits(quote, slippageBps);
@@ -310,7 +409,8 @@ export class SwapService {
       throw new AppError(AppErrorCode.INVALID_AMOUNT, 'The amount is below the minimum swap');
     }
 
-    const approveRoute = await repository.getApproveRoute(network, input);
+    // A wrap signs no router approve.
+    const approveRoute = isWrapKind(quote.kind) ? null : await repository.getApproveRoute(network, input);
     const base = { account, network, input, output, quote, slippageBps, ...limits, deadlineMinutes: settings.deadlineMinutes, approveRoute };
     const draft = await this.buildDraft(base, { gasWanted: '0', gasFee: '' });
     const estimate = await this.transactionService.estimateFee(draft, account, network);
@@ -356,7 +456,7 @@ export class SwapService {
         slippageBps,
         ...swapLimits(quote, slippageBps),
         deadlineMinutes: settings.deadlineMinutes,
-        approveRoute: await repository.getApproveRoute(network, input),
+        approveRoute: isWrapKind(quote.kind) ? null : await repository.getApproveRoute(network, input),
       }, { gasWanted: '0', gasFee: '' });
       const estimate = await this.transactionService.estimateFee(draft, account, network);
 
@@ -377,13 +477,19 @@ export class SwapService {
   // Rejects an expired review, re-quotes the exact signed route, refreshes the deadline, then signs and broadcasts.
   async submit(prepared: PreparedSwap, fee: TransactionFee, options: SignAndBroadcastOptions = {}): Promise<BroadcastResult> {
     const { config, repository } = this.require(prepared.network);
-    const { quote, account, network } = prepared;
+    const { quote, network } = prepared;
 
     if (this.now() - prepared.preparedAt > SWAP_REVIEW_TTL_MS) {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The review expired. Review a new quote.');
     }
 
     const exactOut = quote.exactType === SwapType.EXACT_OUT;
+
+    // A wrap has no price to re-check; only the reviewed messages and the funds are.
+    if (isWrapKind(quote.kind)) {
+      return this.signReviewed(prepared, fee, options);
+    }
+
     const dry = await repository.drySwap(network, config, {
       inputPath: quote.inputPath,
       outputPath: quote.outputPath,
@@ -402,6 +508,12 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The price moved beyond your slippage. Review a new quote.');
     }
 
+    return this.signReviewed(prepared, fee, options);
+  }
+
+  private async signReviewed(prepared: PreparedSwap, fee: TransactionFee, options: SignAndBroadcastOptions): Promise<BroadcastResult> {
+    const { repository } = this.require(prepared.network);
+    const { account, network } = prepared;
     const draft = await this.buildDraft(prepared, fee);
     const reviewed = repository.messageTargets(prepared.draft.messages);
     const rebuilt = repository.messageTargets(draft.messages);

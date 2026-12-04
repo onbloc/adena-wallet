@@ -40,8 +40,8 @@ describe('SelectAccountsScreen', () => {
     await waitFor(() => expect(isChecked(2)).toBe(true));
     expect(isChecked(0)).toBe(true);
     expect([1, 3, 4].map(isChecked)).toEqual([false, false, false]);
-    expect(screen.getByText('2 accounts selected')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Import 2 accounts' })).toBeTruthy();
+    expect(screen.getByText(/^2 accounts selected\./)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy();
   });
 
   it('loads five more, toggles and stores the picked indexes in order', async () => {
@@ -62,7 +62,7 @@ describe('SelectAccountsScreen', () => {
     expect(isChecked(0)).toBe(false);
     expect(isChecked(5)).toBe(true);
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Import 2 accounts' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(useOnboardingStore.getState().hdIndexes).toEqual([5, 7]);
     expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
   });
@@ -92,7 +92,9 @@ describe('SelectAccountsScreen', () => {
     expect(navigation.navigate).not.toHaveBeenCalled();
 
     release();
-    await fireEvent.press(await screen.findByRole('button', { name: 'Import 2 accounts' }));
+    expect(await screen.findByText(/^2 accounts selected\./)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Checking balances…')).toBeNull());
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(useOnboardingStore.getState().hdIndexes).toEqual([0, 3]);
     jest.restoreAllMocks();
   });
@@ -118,7 +120,7 @@ describe('SelectAccountsScreen', () => {
 
     await screen.findByTestId('select-account-0');
     await fireEvent.press(screen.getByTestId('select-account-0'));
-    await fireEvent.press(screen.getByRole('button', { name: 'Select an account' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
 
     expect(navigation.navigate).not.toHaveBeenCalled();
     expect(useOnboardingStore.getState().hdIndexes).toBeNull();

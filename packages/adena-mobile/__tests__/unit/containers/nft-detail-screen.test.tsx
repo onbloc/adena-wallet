@@ -47,6 +47,33 @@ describe('NftDetailScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
   });
 
+  it('shows another owner\'s NFT without a Send action', async () => {
+    const { env } = await setupWallet();
+
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue(null);
+    jest.spyOn(env.container.nftService, 'getMetadata').mockResolvedValue(null);
+    await renderScreen(NftDetailScreen, { env, params: { collection, item, ownerAddress: 'g1qyfled5ulf6wmu2u4smstn8rlzazanmqt0n8kh' } });
+
+    expect(await screen.findByText('g1qyfl...t0n8kh')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    await act(async () => undefined);
+  });
+
+  it('opens a Search highlight view-only and returns to the whole collection', async () => {
+    const { env } = await setupWallet();
+
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue(null);
+    jest.spyOn(env.container.nftService, 'getMetadata').mockResolvedValue(null);
+    const { navigation } = await renderScreen(NftDetailScreen, { env, params: { collection, item, viewOnly: true } });
+
+    expect(await screen.findByText('Demo #7')).toBeTruthy();
+    expect(screen.queryByText('Owned by')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: `Demo collection, ${collection.packagePath}` }));
+    expect(navigation.popTo).toHaveBeenCalledWith('NftCollection', { collection, allItems: true });
+    await act(async () => undefined);
+  });
+
   it('falls back to the item name without metadata or an account', async () => {
     const getMetadata = jest.spyOn((await setupWallet()).env.container.nftService, 'getMetadata');
 

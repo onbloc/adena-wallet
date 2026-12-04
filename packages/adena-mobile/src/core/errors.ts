@@ -43,10 +43,14 @@ export const AppErrorCode = {
   BACKUP_UNSUPPORTED_VERSION: 'BACKUP_UNSUPPORTED_VERSION',
   BACKUP_CONFLICT: 'BACKUP_CONFLICT',
   AI_NOT_CONFIGURED: 'AI_NOT_CONFIGURED',
+  VIEW_ONLY_ACCOUNT: 'VIEW_ONLY_ACCOUNT',
 } as const;
 
 export const BIOMETRICS_INVALIDATED_MESSAGE
   = 'Biometrics changed on this device. Unlock with your password and turn biometric unlock on again from Change password.';
+
+// Also sent to dApps, so it never names the account.
+export const VIEW_ONLY_ACCOUNT_MESSAGE = 'The selected account is view-only. Switch to an account that can sign in Adena.';
 
 // A replacement send found the pinned sequence no longer current on chain.
 export const PINNED_SEQUENCE_MISMATCH_MESSAGE = 'The previous transaction changed state. Reopen this screen to check it again.';

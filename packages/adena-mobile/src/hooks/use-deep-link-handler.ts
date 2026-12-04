@@ -60,7 +60,11 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
         // A tx left unconfirmed by an interrupted approval is looked up first, never re-sent.
         dappService.reconcile(request)
           .catch(() => undefined)
-          .then(() => Linking.openURL(dappService.answerDuplicate(request)))
+          .then(() => {
+            const answer = dappService.answerDuplicate(request);
+
+            return answer ? Linking.openURL(answer) : undefined;
+          })
           .catch(() => undefined);
         return;
       }

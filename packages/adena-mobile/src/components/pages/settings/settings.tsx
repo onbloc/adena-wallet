@@ -1,11 +1,12 @@
-import React, { PropsWithChildren, ReactElement, useState } from 'react';
+import React, { ReactElement, useState } from 'react';
 import { View } from 'react-native';
 
 import { AvatarColor } from '../../../domain/account';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, Switch, Text } from '../../atoms';
-import { ListRow, Screen, SectionLabel, TopBar } from '../../molecules';
+import { Text } from '../../atoms';
+import { BottomSheet, Screen, SheetMenuRow, TopBar } from '../../molecules';
 import { styles } from './settings.styles';
+import { SettingsGroup, SettingsRow, SettingsSwitchRow } from './settings-group';
 import { OptionSheet, SettingsOptionView, ToggleSheet } from './settings-sheets';
 
 export type { SettingsOptionView };
@@ -15,6 +16,7 @@ export const SettingsSheet = {
   CURRENCY: 'currency',
   LANGUAGE: 'language',
   BALANCES: 'balances',
+  ABOUT: 'about',
 } as const;
 
 export type SettingsSheet = (typeof SettingsSheet)[keyof typeof SettingsSheet];
@@ -26,9 +28,17 @@ export interface SettingsAccountView {
   avatarPhoto?: string;
 }
 
+export interface SettingsWalletView extends SettingsAccountView {
+  id: string;
+}
+
+// Action rows render only when their handler is set.
 export interface SettingsPageProps {
   account?: SettingsAccountView;
-  onOpenAccount: () => void;
+  onOpenAccount?: () => void;
+  // Every account for the "Wallet settings" card; `account` is the fallback without it.
+  wallets?: SettingsWalletView[];
+  onOpenWallet?: (id: string) => void;
   networkName: string;
   connectedAppCount: number;
   themeOptions: SettingsOptionView[];
@@ -47,35 +57,24 @@ export interface SettingsPageProps {
   hapticsEnabled: boolean;
   onToggleHaptics: (value: boolean) => void;
   appVersion: string;
-  onOpenNetworks: () => void;
-  onOpenConnectedApps: () => void;
-  onOpenAddressBook: () => void;
-  onOpenRecoveryPhrase: () => void;
-  onOpenChangePassword: () => void;
-  onLock: () => void;
-  onOpenReset: () => void;
+  onOpenNetworks?: () => void;
+  onOpenConnectedApps?: () => void;
+  onOpenAddressBook?: () => void;
+  onOpenRecoveryPhrase?: () => void;
+  onOpenChangePassword?: () => void;
+  onOpenNotifications?: () => void;
+  onLock?: () => void;
+  onOpenReset?: () => void;
   // "iCloud backup" / "Google Drive backup"; the row is hidden without it.
   cloudBackupLabel?: string;
   cloudBackupValue?: string;
   onOpenCloudBackup?: () => void;
+  onOpenHelp?: () => void;
+  // About sheet rows.
+  onOpenPrivacyPolicy?: () => void;
+  onOpenTerms?: () => void;
   onBack: () => void;
 }
-
-const SwitchRow = ({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }): ReactElement => (
-  <View style={styles.switchRow}>
-    <Text variant='row' style={styles.switchLabel}>{label}</Text>
-    <Switch value={value} onValueChange={onChange} accessibilityLabel={label} />
-  </View>
-);
-
-const Section = ({ label, children }: PropsWithChildren<{ label: string }>): ReactElement => {
-  return (
-    <View style={styles.section}>
-      <SectionLabel label={label} />
-      <View style={styles.rows}>{children}</View>
-    </View>
-  );
-};
 
 const titleOf = (options: SettingsOptionView[], value: string): string => options.find(option => option.value === value)?.title ?? value;
 
@@ -94,37 +93,63 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
     setSheet(null);
   };
 
+  const wallets: SettingsWalletView[] = props.wallets ?? [];
+  const walletRows: ReactElement[] = props.onOpenWallet && wallets.length > 0
+    ? wallets.map((wallet) => {
+        const handlePress = (): void => props.onOpenWallet?.(wallet.id);
+
+        return <SettingsRow key={wallet.id} icon='wallet' label={wallet.name} description={formatAddress(wallet.address)} onPress={handlePress} />;
+      })
+    : props.account && props.onOpenAccount
+      ? [<SettingsRow key='account' icon='wallet' label={props.account.name} description={formatAddress(props.account.address)} onPress={props.onOpenAccount} />]
+      : [];
+  const hasPrivacyRows = [props.onOpenChangePassword, props.onOpenRecoveryPhrase, props.onOpenCloudBackup && props.cloudBackupLabel, props.onOpenConnectedApps, props.onLock].some(Boolean);
+  const hasGeneralRows = [props.onOpenNetworks, props.onOpenAddressBook, props.onOpenReset].some(Boolean);
+  const hasAboutRows = [props.onOpenPrivacyPolicy, props.onOpenTerms].some(Boolean);
+
+  // The sheet closes first so the browser does not open over it.
+  const openLink = (onOpen?: () => void) => (): void => {
+    setSheet(null);
+    onOpen?.();
+  };
+
   return (
     <Screen header={<TopBar title='Settings' onBack={props.onBack} />}>
-      {props.account && (
-        <ListRow
-          leading={<Avatar name={props.account.name} color={props.account.avatarColor} imageUri={props.account.avatarPhoto} size={40} />}
-          label={props.account.name}
-          description={formatAddress(props.account.address)}
-          onPress={props.onOpenAccount}
-        />
-      )}
-      <Section label='General'>
-        <ListRow label='Local currency' value={codeOf(props.currencyOptions, props.currency)} onPress={open(SettingsSheet.CURRENCY)} />
-        <ListRow label='Language' value={titleOf(props.languageOptions, props.language)} onPress={open(SettingsSheet.LANGUAGE)} />
-        <ListRow label='Balances and activity' onPress={open(SettingsSheet.BALANCES)} />
-        <SwitchRow label='Haptic touch' value={props.hapticsEnabled} onChange={props.onToggleHaptics} />
-        <ListRow label='Theme' value={titleOf(props.themeOptions, props.theme)} onPress={open(SettingsSheet.THEME)} />
-      </Section>
-      <Section label='Manage'>
-        <ListRow label='Networks' value={props.networkName} onPress={props.onOpenNetworks} />
-        <ListRow label='Connected apps' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />
-        <ListRow label='Address book' onPress={props.onOpenAddressBook} />
-      </Section>
-      <Section label='Privacy and security'>
-        <ListRow label='Change password' onPress={props.onOpenChangePassword} />
-        <ListRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />
-        {props.cloudBackupLabel && props.onOpenCloudBackup && (
-          <ListRow label={props.cloudBackupLabel} value={props.cloudBackupValue} valueColor='warning' onPress={props.onOpenCloudBackup} />
+      <View style={styles.groups}>
+        {walletRows.length > 0 && <SettingsGroup title='Wallet settings'>{walletRows}</SettingsGroup>}
+        <SettingsGroup title='Preferences'>
+          <SettingsRow label='Theme' value={titleOf(props.themeOptions, props.theme)} onPress={open(SettingsSheet.THEME)} />
+          <SettingsRow label='Local currency' value={codeOf(props.currencyOptions, props.currency)} onPress={open(SettingsSheet.CURRENCY)} />
+          <SettingsRow label='Language' value={titleOf(props.languageOptions, props.language)} onPress={open(SettingsSheet.LANGUAGE)} />
+          {props.onOpenNotifications && <SettingsRow icon='bell' label='Notifications' onPress={props.onOpenNotifications} testID='settings-notifications' />}
+          <SettingsRow label='Balances and activity' onPress={open(SettingsSheet.BALANCES)} />
+          <SettingsSwitchRow label='Haptic touch' value={props.hapticsEnabled} onChange={props.onToggleHaptics} />
+        </SettingsGroup>
+        {hasPrivacyRows && (
+          <SettingsGroup title='Privacy and security'>
+            {props.onOpenChangePassword && <SettingsRow icon='lock' label='Change password' onPress={props.onOpenChangePassword} />}
+            {props.onOpenRecoveryPhrase && <SettingsRow icon='key' label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+            {props.cloudBackupLabel && props.onOpenCloudBackup && (
+              <SettingsRow icon='cloud' label={props.cloudBackupLabel} value={props.cloudBackupValue} valueColor='warning' onPress={props.onOpenCloudBackup} />
+            )}
+            {props.onOpenConnectedApps && <SettingsRow icon='globe' label='Connected apps' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />}
+            {props.onLock && <SettingsRow icon='lock' label='Lock wallet' onPress={props.onLock} />}
+          </SettingsGroup>
         )}
-        <ListRow label='Lock wallet' onPress={props.onLock} />
-        <ListRow label='Reset wallet' destructive onPress={props.onOpenReset} />
-      </Section>
+        {hasGeneralRows && (
+          <SettingsGroup title='General'>
+            {props.onOpenNetworks && <SettingsRow label='Networks' value={props.networkName} onPress={props.onOpenNetworks} />}
+            {props.onOpenAddressBook && <SettingsRow label='Address book' onPress={props.onOpenAddressBook} />}
+            {props.onOpenReset && <SettingsRow label='Reset wallet' destructive onPress={props.onOpenReset} />}
+          </SettingsGroup>
+        )}
+        {(props.onOpenHelp || hasAboutRows) && (
+          <SettingsGroup title='Support'>
+            {props.onOpenHelp && <SettingsRow icon='help' label='Get help' onPress={props.onOpenHelp} testID='settings-help' />}
+            {hasAboutRows && <SettingsRow icon='info' label='About' onPress={open(SettingsSheet.ABOUT)} testID='settings-about' />}
+          </SettingsGroup>
+        )}
+      </View>
       <Text variant='meta' color='secondary' align='center'>{`Version ${props.appVersion}`}</Text>
       <OptionSheet
         visible={sheet === SettingsSheet.THEME}
@@ -171,6 +196,12 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
           },
         ]}
       />
+      <BottomSheet visible={sheet === SettingsSheet.ABOUT} title='About' onClose={close}>
+        <View>
+          {props.onOpenPrivacyPolicy && <SheetMenuRow icon='lock' label='Privacy Policy' onPress={openLink(props.onOpenPrivacyPolicy)} testID='settings-privacy-policy' />}
+          {props.onOpenTerms && <SheetMenuRow icon='document' label='Terms of Service' onPress={openLink(props.onOpenTerms)} testID='settings-terms' />}
+        </View>
+      </BottomSheet>
     </Screen>
   );
 };

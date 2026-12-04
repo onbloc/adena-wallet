@@ -219,30 +219,31 @@ describe('form submit chaining', () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
-  it('add network: name → endpoint → submit when valid', async () => {
+  it('add network: name → endpoint → chain id → submit when valid', async () => {
     const onSubmit = jest.fn();
     const props = {
       name: 'Node',
-      rpcUrl: '',
-      baseNetworkName: 'Gno.land',
-      endpointLabel: 'RPC URL',
+      rpcUrl: 'https://rpc.example.com',
+      chainId: '',
       onChangeName: jest.fn(),
       onChangeRpcUrl: jest.fn(),
-      onSelectBaseNetwork: jest.fn(),
+      onChangeChainId: jest.fn(),
       submitting: false,
       onSubmit,
       onBack: jest.fn(),
     };
     const { rerender } = await renderPage(<AddNetworkPage {...props} />);
 
-    expect(screen.getByLabelText('RPC URL').props).toMatchObject({ keyboardType: 'url', autoCapitalize: 'none', autoCorrect: false, returnKeyType: 'go' });
+    expect(screen.getByLabelText('RPC URL').props).toMatchObject({ keyboardType: 'url', autoCapitalize: 'none', autoCorrect: false, returnKeyType: 'next' });
+    expect(screen.getByLabelText('Chain ID').props).toMatchObject({ autoCapitalize: 'none', autoCorrect: false, returnKeyType: 'go' });
     await fireEvent(screen.getByLabelText('Network name'), 'submitEditing');
-    expect(focusMock()).toHaveBeenCalledTimes(1);
     await fireEvent(screen.getByLabelText('RPC URL'), 'submitEditing');
+    expect(focusMock()).toHaveBeenCalledTimes(2);
+    await fireEvent(screen.getByLabelText('Chain ID'), 'submitEditing');
     expect(onSubmit).not.toHaveBeenCalled();
 
-    await rerender(wrapPage(<AddNetworkPage {...props} rpcUrl='https://rpc.example.com' />));
-    await fireEvent(screen.getByLabelText('RPC URL'), 'submitEditing');
+    await rerender(wrapPage(<AddNetworkPage {...props} chainId='dev' />));
+    await fireEvent(screen.getByLabelText('Chain ID'), 'submitEditing');
     expect(onSubmit).toHaveBeenCalledTimes(1);
   });
 

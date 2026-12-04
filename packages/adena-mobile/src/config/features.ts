@@ -2,6 +2,8 @@
 export const FEATURES = {
   // AtomOne (cosmos family): module, resources and tests are ready; flip to true to list its networks.
   atomone: false,
-  // Home Buy stays disabled until an on-ramp provider is contracted; the flow itself is kept.
+  // Buy entry points (home, token details) stay off until an on-ramp provider is contracted; the routes are kept.
   buy: false,
+  // Push delivery is not built yet; hides the onboarding step and the Settings row.
+  pushNotifications: false,
 } as const;

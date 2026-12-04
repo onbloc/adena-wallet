@@ -307,6 +307,18 @@ describe('AiAssistantService', () => {
     expect(seen.join('\n')).toContain(`[Wallet event] The approval of 10 GNS for spender ${OWNER} on Gno.land Mainnet was sent and confirmed.`);
   });
 
+  it('prepares nothing for a view-only account, which has no key to sign with', async () => {
+    const env = await setup();
+    const watch = { id: 'watch', name: 'Watching', createdAt: 1, kind: 'watch' as const, address: OWNER };
+
+    env.setExecute(async function* () {
+      yield done;
+    });
+    await collect(env.service.run({ prompt: 'send 1 GNOT to carol', account: watch, network: GNO_NETWORK }));
+
+    expect(env.runOptions[0]).toMatchObject({ allowTransactionPreparation: false, allowRealmCalls: false });
+  });
+
   it('lets the agent prepare transfers and realm calls, which the wallet turns into drafts for review', async () => {
     const env = await setup();
 
@@ -777,7 +789,7 @@ describe('AiAssistantService', () => {
 
       expect(event.address).toBe(OWNER);
       expect(event.activities).toEqual([
-        expect.objectContaining({ hash: HASH, title: 'Receive', direction: 'in', amount: { value: '399000000', denom: 'ugnot' } }),
+        expect.objectContaining({ hash: HASH, title: 'Received', direction: 'in', amount: { value: '399000000', denom: 'ugnot' } }),
         expect.objectContaining({ hash: 'a'.repeat(64), title: 'Approve', typeName: 'Contract Interaction', direction: 'none' }),
       ]);
     });
@@ -796,8 +808,8 @@ describe('AiAssistantService', () => {
         return activitiesOf(await collect(env.service.run({ prompt, account, network: GNO_NETWORK })));
       };
 
-      expect((await ask(`show the transactions of ${OWNER}`))[0]).toMatchObject({ address: OWNER, activities: [{ title: 'Receive', direction: 'in' }] });
-      expect((await ask(`show the transactions of ${other}`))[0]).toMatchObject({ address: other, activities: [{ title: 'Send', direction: 'out' }] });
+      expect((await ask(`show the transactions of ${OWNER}`))[0]).toMatchObject({ address: OWNER, activities: [{ title: 'Received', direction: 'in' }] });
+      expect((await ask(`show the transactions of ${other}`))[0]).toMatchObject({ address: other, activities: [{ title: 'Sent', direction: 'out' }] });
       // Two parties and no hint: it cannot tell whose list this is, so nothing is drawn and the data stays visible.
       expect(await ask('show my transactions')).toEqual([]);
     });

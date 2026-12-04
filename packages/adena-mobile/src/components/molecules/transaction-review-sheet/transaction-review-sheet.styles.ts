@@ -1,12 +1,11 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, radius, spacing } from '../../../theme';
 
-import { spacing } from '../../../theme';
-
-export const styles = StyleSheet.create({
-  headline: { alignItems: 'center', gap: spacing.space4 },
-  headlineRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space12, alignSelf: 'stretch' },
-  headlineLabel: { flexShrink: 1 },
-  recipient: { gap: spacing.space4, paddingVertical: spacing.space8 },
-  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: spacing.space16, paddingTop: spacing.space8 },
-  totalValue: { flexShrink: 1, textAlign: 'right' },
-});
+export const useStyles = makeStyles(colors => ({
+  caps: { textTransform: 'uppercase', letterSpacing: 0.4 },
+  headline: { gap: spacing.space8, paddingBottom: spacing.space8 },
+  headlineRow: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.space8 },
+  headlineValue: { flexShrink: 1, fontSize: 56, lineHeight: 64, letterSpacing: -1.4 },
+  // Inverted card: the primary action color with inverse text, as in the design.
+  recipient: { gap: spacing.space4, padding: spacing.space20, borderRadius: radius.surface, backgroundColor: colors.action.primary },
+  inverseMuted: { color: colors.text.inverse, opacity: 0.72 },
+}));

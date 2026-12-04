@@ -70,7 +70,7 @@ describe('AI draft approval', () => {
 
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    const confirm = await screen.findByRole('button', { name: 'Confirm send' });
+    const confirm = await screen.findByRole('button', { name: /^Send / });
 
     expect(env.gno.state.broadcasts).toEqual([]);
     expect(accessKeys).not.toHaveBeenCalled();
@@ -85,9 +85,9 @@ describe('AI draft approval', () => {
 
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByRole('button', { name: 'Confirm send' });
+    await screen.findByRole('button', { name: /^Send / });
     env.container.keyringSession.close();
-    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Send / }));
 
     expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
     expect(env.gno.state.broadcasts).toEqual([]);
@@ -99,9 +99,9 @@ describe('AI draft approval', () => {
 
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByRole('button', { name: 'Confirm send' });
+    await screen.findByRole('button', { name: /^Send / });
     env.container.networkService.selectNetwork(networkById('onyx-1').id);
-    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Send / }));
 
     expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
     expect(accessKeys).not.toHaveBeenCalled();
@@ -122,8 +122,8 @@ describe('AI draft approval', () => {
     });
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByRole('button', { name: 'Confirm send' });
-    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await screen.findByRole('button', { name: /^Send / });
+    await fireEvent.press(screen.getByRole('button', { name: /^Send / }));
 
     await started.promise;
     env.container.networkService.selectNetwork(networkById('onyx-1').id);
@@ -157,7 +157,7 @@ describe('AI draft approval', () => {
       await gate;
     });
 
-    expect(screen.queryByRole('button', { name: 'Confirm send' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Send / })).toBeNull();
     expect(env.gno.state.broadcasts).toEqual([]);
   });
 
@@ -166,10 +166,13 @@ describe('AI draft approval', () => {
 
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await screen.findByRole('button', { name: 'Confirm send' });
+    await screen.findByRole('button', { name: /^Send / });
 
-    expect(screen.getByText('Review transfer')).toBeTruthy();
-    expect(screen.getByText('1 GNOT')).toBeTruthy();
+    expect(screen.getByText('Review send')).toBeTruthy();
+    expect(screen.getByText('You send')).toBeTruthy();
+    expect(screen.getByText('1')).toBeTruthy();
+    expect(screen.getByText('GNOT')).toBeTruthy();
+    expect(screen.getByText('From wallet')).toBeTruthy();
     expect(screen.getByText(RECIPIENT)).toBeTruthy();
     expect(screen.getByText('Total')).toBeTruthy();
   });
@@ -180,7 +183,7 @@ describe('AI draft approval', () => {
     jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockResolvedValue({ hash: 'ABC', height: '0', committed: false });
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
 
     await waitFor(() => expect(settled).toHaveBeenCalledWith('transfer', 'submitted', 'Submitted. Confirmation is pending.'));
   });
@@ -194,7 +197,7 @@ describe('AI draft approval', () => {
     });
     await renderScreen(Harness, { env });
     await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm send' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
 
     await waitFor(() => expect(settled).toHaveBeenCalledWith('transfer', 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.'));
     expect(settled).not.toHaveBeenCalledWith('transfer', 'dismissed', expect.anything());
@@ -284,10 +287,12 @@ describe('AI draft approval', () => {
 
       await renderScreen(Harness, { env });
       await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-      await screen.findByRole('button', { name: 'Confirm approval' });
+      await screen.findByRole('button', { name: /^Approve / });
 
       expect(screen.getByText('Review approval')).toBeTruthy();
-      expect(screen.getByText('2.5 FOO')).toBeTruthy();
+      expect(screen.getByText('You approve')).toBeTruthy();
+      expect(screen.getByText('2.5')).toBeTruthy();
+      expect(screen.getByText('FOO')).toBeTruthy();
       expect(screen.getByText('Spender')).toBeTruthy();
       expect(screen.getByText(RECIPIENT)).toBeTruthy();
       expect(screen.getByText('gno.land/r/demo/foo')).toBeTruthy();
@@ -302,7 +307,7 @@ describe('AI draft approval', () => {
 
       await renderScreen(Harness, { env });
       await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
-      const confirm = await screen.findByRole('button', { name: 'Confirm approval' });
+      const confirm = await screen.findByRole('button', { name: /^Approve / });
 
       expect(accessKeys).not.toHaveBeenCalled();
       expect(env.gno.state.broadcasts).toEqual([]);

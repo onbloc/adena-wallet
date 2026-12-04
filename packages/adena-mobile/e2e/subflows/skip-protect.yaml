@@ -1,5 +1,7 @@
 appId: ${APP_ID}
 ---
+# Push is off (FEATURES.pushNotifications), so onboarding goes straight to the protect step.
+# Re-add `- runFlow: skip-notifications.yaml` here when it is turned back on.
 # The protect step only shows on devices with enrolled biometrics.
 - extendedWaitUntil:
     visible:

@@ -4,18 +4,23 @@ import React, { ReactElement, useMemo, useState } from 'react';
 
 import { NftCollectionPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { nftItemKey } from '../../../domain/nft';
+import { NftItem, nftItemKey } from '../../../domain/nft';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { refetchUnresolvedNftUris, useNftItemsQuery } from '../../../queries/nft.queries';
+import { useAddressNftItemsQuery, useCollectionItemsQuery } from '../../../queries/explore.queries';
+import { refetchUnresolvedNftUris, useNftCollectionLogos, useNftItemsQuery } from '../../../queries/nft.queries';
 
 export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftCollection'>): ReactElement => {
-  const { collection } = route.params;
+  const { collection, ownerAddress, allItems = false } = route.params;
   const { account, network } = useWalletSnapshot();
-  const itemsQuery = useNftItemsQuery(account, network, collection);
-  const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data]);
+  const ownItemsQuery = useNftItemsQuery(ownerAddress || allItems ? null : account, network, collection);
+  const addressItemsQuery = useAddressNftItemsQuery(network, allItems ? undefined : ownerAddress, collection);
+  const collectionItemsQuery = useCollectionItemsQuery(network, collection, allItems);
+  const itemsQuery = allItems ? collectionItemsQuery : ownerAddress ? addressItemsQuery : ownItemsQuery;
+  // Every item of a collection carries its own owner.
+  const items: (NftItem & { ownerAddress?: string })[] = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data]);
   const images = useNftImages(network, items.map(item => ({
     key: nftItemKey(item),
     packagePath: item.packagePath,
@@ -29,6 +34,7 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
     enabled: collection.supportsTokenUri,
   }])[collection.id];
 
+  const logos = useNftCollectionLogos(network);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const pull = usePullToRefresh(() => {
@@ -44,7 +50,12 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
     const item = items.find(entry => nftItemKey(entry) === key);
 
     if (item) {
-      navigation.navigate('NftDetail', { collection, item });
+      navigation.navigate('NftDetail', {
+        collection,
+        item: { collectionId: item.collectionId, packagePath: item.packagePath, nftId: item.nftId, name: item.name, symbol: item.symbol },
+        ownerAddress: item.ownerAddress ?? ownerAddress,
+        viewOnly: allItems || undefined,
+      });
     }
   };
 
@@ -54,8 +65,9 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
       subtitle={collection.packagePath}
       thumbnailUri={thumbnail?.uri}
       thumbnailLoading={thumbnail?.loading}
+      logoUrl={logos[collection.packagePath]}
       stats={[
-        { label: 'Owned', value: String(collection.ownedCount) },
+        ...(allItems ? [] : [{ label: 'Owned', value: String(collection.ownedCount) }]),
         { label: 'Symbol', value: collection.symbol },
         { label: 'Network', value: network.networkName },
       ]}

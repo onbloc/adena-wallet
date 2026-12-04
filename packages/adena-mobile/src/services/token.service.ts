@@ -5,7 +5,7 @@ import { ManagedToken, Token, TokenSource } from '../domain/token';
 import { RegistryPage } from '../repositories/chain/asset-repository';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { TokenListRepository } from '../repositories/token-list.repository';
-import { getDefaultTokensFor } from '../resources';
+import { getDefaultTokensFor, getNativeTokenFor } from '../resources';
 import { AccountService } from './account.service';
 
 const toManaged = (token: Token, source: ManagedToken['source'], visible = true): ManagedToken => ({ ...token, source, visible });
@@ -115,6 +115,18 @@ export class TokenService {
     const address = this.accountService.getAddress(account, network);
 
     return this.chainRegistry.assets(network).getBalances(address, tokens, network);
+  }
+
+  // Any address's native coin plus the tokens the API reports it holding, without zero balances.
+  async getHoldingsOf(address: string, network: Network): Promise<{ tokens: Token[]; balances: Record<string, string> }> {
+    const assets = this.chainRegistry.assets(network);
+    const native = getNativeTokenFor(network);
+    const discovered = await assets.discoverHeldTokens(address, network);
+    const candidates = [native, ...discovered.filter(token => token.id !== native.id)];
+    const balances = await assets.getBalances(address, candidates, network);
+    const tokens = candidates.filter(token => token.id === native.id || (balances[token.id] ?? '0') !== '0');
+
+    return { tokens, balances };
   }
 
   removeAccount(accountId: string): void {

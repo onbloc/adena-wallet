@@ -4,6 +4,7 @@ import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { SelectAccountOption, SelectAccountsPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { HdAccountCandidate, HdAccountPreview } from '../../../services/hd-account-preview';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
@@ -135,7 +136,7 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
     setHdIndexes(indexes);
     // An imported phrase is one the user already has.
     setPhraseSaved(true);
-    navigation.navigate('ProtectWallet');
+    navigation.navigate(AFTER_WALLET_SETUP);
   };
 
   const accounts: SelectAccountOption[] = candidates.map(candidate => ({

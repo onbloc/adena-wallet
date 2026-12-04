@@ -3,9 +3,10 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { AddNetworkScreen } from '../../../src/containers/main/add-network-screen';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 
-const fill = async (name: string, url: string, label = 'RPC URL'): Promise<void> => {
+const fill = async (name: string, url: string, chainId = 'gnoland-1'): Promise<void> => {
   await fireEvent.changeText(screen.getByLabelText('Network name'), name);
-  await fireEvent.changeText(screen.getByLabelText(label), url);
+  await fireEvent.changeText(screen.getByLabelText('RPC URL'), url);
+  await fireEvent.changeText(screen.getByLabelText('Chain ID'), chainId);
 };
 
 describe('AddNetworkScreen', () => {
@@ -42,22 +43,15 @@ describe('AddNetworkScreen', () => {
     expect(again.navigation.pop).not.toHaveBeenCalled();
   });
 
-  it('cycles through base networks and labels Cosmos endpoints as REST', async () => {
+  it('refuses a chain id the node does not report', async () => {
     const { env } = await setupWallet();
-    const bases = env.container.networkService.getNetworks().filter(network => !network.isCustom);
     const { navigation } = await renderScreen(AddNetworkScreen, { env });
 
-    expect(screen.getByText(`${bases[0].chainName} (${bases[0].networkName})`)).toBeTruthy();
+    await fill('My node', 'https://my.node', 'gnoland-2');
+    await fireEvent.press(screen.getByRole('button', { name: 'Add network' }));
 
-    for (const base of [...bases.slice(1), bases[0]]) {
-      await fireEvent.press(screen.getByText(/\(.+\)$/));
-      expect(screen.getByText(`${base.chainName} (${base.networkName})`)).toBeTruthy();
-
-      if (base.family === 'cosmos') {
-        expect(screen.getByLabelText('REST (LCD) URL')).toBeTruthy();
-      }
-    }
-
+    expect(await screen.findByText(/This node reports chain ID "gnoland-1", not "gnoland-2"/)).toBeTruthy();
+    expect(navigation.pop).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();
   });

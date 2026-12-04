@@ -41,10 +41,10 @@ const props = (overrides: Partial<SettingsPageProps> = {}): SettingsPageProps =>
 });
 
 const ORDER = [
-  'Account 1',
-  'General', 'Local currency', 'Language', 'Balances and activity', 'Haptic touch', 'Theme',
-  'Manage', 'Networks', 'Connected apps', 'Address book',
-  'Privacy and security', 'Change password', 'Recovery phrase', 'Lock wallet', 'Reset wallet',
+  'Wallet settings', 'Account 1',
+  'Preferences', 'Theme', 'Local currency', 'Language', 'Balances and activity', 'Haptic touch',
+  'Privacy and security', 'Change password', 'Recovery phrase', 'Connected apps', 'Lock wallet',
+  'General', 'Networks', 'Address book', 'Reset wallet',
 ];
 
 describe('SettingsPage', () => {
@@ -65,6 +65,38 @@ describe('SettingsPage', () => {
 
     ['Notifications', 'Advanced', 'Accounts', 'Hide reported activity'].forEach(label => expect(screen.queryByText(label)).toBeNull());
     expect(screen.queryByText(/coming soon/i)).toBeNull();
+  });
+
+  it('lists every wallet and shows Notifications only with its handler', async () => {
+    const page = props({
+      wallets: [{ id: 'a', name: 'Main', address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' }, { id: 'b', name: 'Savings', address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' }],
+      onOpenWallet: jest.fn(),
+      onOpenNotifications: jest.fn(),
+    });
+
+    await renderPage(<SettingsPage {...page} />);
+
+    expect(screen.queryByText('Account 1')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Savings, g1jg8m...fvsqf5' }));
+    await fireEvent.press(screen.getByTestId('settings-notifications'));
+    expect(page.onOpenWallet).toHaveBeenCalledWith('b');
+    expect(page.onOpenNotifications).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides action rows without a handler and drops empty groups', async () => {
+    await renderPage(
+      <SettingsPage {...props({
+        onOpenChangePassword: undefined,
+        onOpenRecoveryPhrase: undefined,
+        onOpenConnectedApps: undefined,
+        onLock: undefined,
+        onOpenReset: undefined,
+      })}
+      />,
+    );
+
+    ['Change password', 'Recovery phrase', 'Connected apps', 'Lock wallet', 'Reset wallet', 'Privacy and security'].forEach(label => expect(screen.queryByText(label)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Networks, Mainnet' })).toBeTruthy();
   });
 
   it('reports every navigation action', async () => {

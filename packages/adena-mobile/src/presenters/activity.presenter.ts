@@ -1,4 +1,4 @@
-import { ActivityDetailView, ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
+import { ActivityDetailRowView, ActivityDetailView, ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
 import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Token, TokenType } from '../domain/token';
@@ -14,6 +14,10 @@ export interface ActivityView {
   tone: AmountTone;
   statusLabel: 'Confirmed' | 'Failed';
   dateLabel?: string;
+  // List subtitle carrying the amount, e.g. "1.5 GNOT to g1jg8m...fvsqf5"; only for transfers.
+  summary?: string;
+  // Right-hand list time: "5m" or "3h" today, otherwise "Mar 8".
+  timeLabel?: string;
   extraInfo?: string;
   activity: Activity;
 }
@@ -59,33 +63,80 @@ export const formatDateTime = (iso?: string): string | undefined => {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-export const dateSectionTitle = (iso: string | undefined, now: Date = new Date()): string => {
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+const parseDate = (iso?: string): Date | undefined => {
   if (!iso) {
-    return 'Unknown date';
+    return undefined;
   }
 
   const date = new Date(iso);
 
-  if (Number.isNaN(date.getTime())) {
+  return Number.isNaN(date.getTime()) ? undefined : date;
+};
+
+const dayStart = (value: Date): number => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+
+const daysBetween = (now: Date, date: Date): number => Math.round((dayStart(now) - dayStart(date)) / 86_400_000);
+
+// Today and Yesterday, then one section per month; the year is added outside the current one.
+export const dateSectionTitle = (iso: string | undefined, now: Date = new Date()): string => {
+  const date = parseDate(iso);
+
+  if (!date) {
     return 'Unknown date';
   }
 
-  const day = (value: Date): number => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
-  const diffDays = Math.round((day(now) - day(date)) / 86_400_000);
+  const diffDays = daysBetween(now, date);
 
   if (diffDays === 0) return 'Today';
 
   if (diffDays === 1) return 'Yesterday';
 
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const month = MONTHS[date.getMonth()];
+
+  return date.getFullYear() === now.getFullYear() ? month : `${month} ${date.getFullYear()}`;
 };
 
-export const toActivityView = (activity: Activity, tokens: Token[]): ActivityView => {
+// "November 8, 2024 1:42 PM", as on the transaction detail.
+export const formatLongDateTime = (iso?: string): string | undefined => {
+  const date = parseDate(iso);
+
+  if (!date) {
+    return undefined;
+  }
+
+  const hours = date.getHours() % 12 || 12;
+
+  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()} ${hours}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
+};
+
+export const activityTimeLabel = (iso: string | undefined, now: Date = new Date()): string | undefined => {
+  const date = parseDate(iso);
+
+  if (!date) {
+    return undefined;
+  }
+
+  if (daysBetween(now, date) === 0) {
+    const minutes = Math.max(0, Math.floor((now.getTime() - date.getTime()) / 60_000));
+
+    if (minutes < 1) return 'now';
+
+    return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`;
+  }
+
+  return `${MONTHS[date.getMonth()].slice(0, 3)} ${date.getDate()}`;
+};
+
+export const toActivityView = (activity: Activity, tokens: Token[], now: Date = new Date()): ActivityView => {
   const counterparty = activity.direction === ActivityDirection.IN ? activity.from : activity.to;
   const hasAmount = activity.amount && activity.amount.value !== '' && activity.amount.value !== '0';
-  const signedAmount = hasAmount && activity.amount
-    ? `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${formatActivityAmount(activity.amount, tokens, activity.type === ActivityType.TRANSFER_GRC721)}`
+  const amount = hasAmount && activity.amount ? formatActivityAmount(activity.amount, tokens, activity.type === ActivityType.TRANSFER_GRC721) : undefined;
+  const signedAmount = amount
+    ? `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${amount}`
     : undefined;
+  const isTransfer = activity.type === ActivityType.TRANSFER || activity.type === ActivityType.TRANSFER_GRC721;
 
   return {
     key: activity.hash,
@@ -97,41 +148,53 @@ export const toActivityView = (activity: Activity, tokens: Token[]): ActivityVie
     tone: activity.status === ActivityStatus.FAIL ? AmountTone.MUTED : activity.direction === ActivityDirection.IN ? AmountTone.POSITIVE : AmountTone.DEFAULT,
     statusLabel: activity.status === ActivityStatus.SUCCESS ? 'Confirmed' : 'Failed',
     dateLabel: formatDateTime(activity.timestamp),
+    summary: isTransfer && amount && counterparty
+      ? `${amount} ${activity.direction === ActivityDirection.IN ? 'from' : 'to'} ${formatAddress(counterparty)}`
+      : undefined,
+    timeLabel: activityTimeLabel(activity.timestamp, now),
     extraInfo: activity.extraInfo,
     activity,
   };
 };
 
-// The rows and hero of the Activity detail, shared by its page and the chat's in-place card.
+// The Activity detail's hero and rows, shared by its page and the chat's in-place card. The counterparty leads; the sender
+// of an outgoing transfer is the user, so it waits under "Show more".
 export const toActivityDetail = (activity: Activity, tokens: Token[], network: Network): ActivityDetailView => {
-  const view = toActivityView(activity, tokens);
-  const party = (label: string, address: string): ActivityDetailView['rows'][number] => ({
+  const explorerUrl = transactionExplorerUrl(network, activity.hash) ?? undefined;
+  const explorer = explorerName(network);
+  const hasAmount = activity.amount && activity.amount.value !== '' && activity.amount.value !== '0';
+  const party = (label: string, address: string): ActivityDetailRowView => ({
     label,
     value: formatAddress(address),
     copy: { value: address, label: `Copy ${label.toLowerCase()} address` },
   });
+  const incoming = activity.direction === ActivityDirection.IN;
+  const counterparty = incoming ? activity.from && party('From', activity.from) : activity.to && party('To', activity.to);
+  const otherSide = incoming ? activity.to && party('To', activity.to) : activity.from && party('From', activity.from);
 
   return {
     title: activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title,
-    amountLabel: view.amountLabel,
-    tone: view.tone,
-    status: view.statusLabel,
+    amountLabel: hasAmount && activity.amount ? formatActivityAmount(activity.amount, tokens, activity.type === ActivityType.TRANSFER_GRC721) : undefined,
+    status: activity.status === ActivityStatus.FAIL ? 'Failed' : 'Confirmed',
+    icon: activityIcon(activity),
+    dateLabel: formatLongDateTime(activity.timestamp),
     rows: [
-      { label: 'Date', value: formatDateTime(activity.timestamp) ?? '-' },
+      ...(counterparty ? [counterparty] : []),
+      ...(activity.networkFee ? [{ label: 'Network cost', value: formatActivityAmount(activity.networkFee, tokens) }] : []),
+      explorerUrl
+        ? { label: 'Transaction', value: formatHash(activity.hash), open: { url: explorerUrl, label: `View on ${explorer}` } }
+        : { label: 'Transaction', value: formatHash(activity.hash), copy: { value: activity.hash, label: 'Copy transaction hash', message: 'Transaction hash copied' } },
+    ],
+    moreRows: [
       { label: 'Type', value: activity.typeName ?? activity.title },
-      ...(activity.from ? [party('From', activity.from)] : []),
-      ...(activity.to ? [party('To', activity.to)] : []),
-      ...(activity.networkFee ? [{ label: 'Network fee', value: formatActivityAmount(activity.networkFee, tokens) }] : []),
+      ...(otherSide ? [otherSide] : []),
       { label: 'Network', value: network.networkName },
       ...(activity.height ? [{ label: 'Block', value: String(activity.height) }] : []),
-      {
-        label: 'Transaction hash',
-        value: formatHash(activity.hash),
-        copy: { value: activity.hash, label: 'Copy transaction hash', message: 'Transaction hash copied' },
-      },
+      { label: 'Submitted on', value: formatDateTime(activity.timestamp) ?? '-' },
     ],
-    explorerUrl: transactionExplorerUrl(network, activity.hash) ?? undefined,
-    explorerName: explorerName(network),
+    hash: activity.hash,
+    explorerUrl,
+    explorerName: explorer,
   };
 };
 
@@ -141,7 +204,7 @@ export const groupActivities = (activities: Activity[], tokens: Token[], now?: D
   for (const activity of activities) {
     const title = dateSectionTitle(activity.timestamp, now);
     const section = sections.find(item => item.title === title);
-    const view = toActivityView(activity, tokens);
+    const view = toActivityView(activity, tokens, now);
 
     if (section) {
       section.items.push(view);
@@ -164,6 +227,17 @@ const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
   MULTI_CONTRACT_CALL: 'link',
 };
 
+// Transfers show their direction; everything else its type.
+export const activityIcon = (activity: Activity): ActivityItemView['icon'] => {
+  const transfer = activity.type === ActivityType.TRANSFER || activity.type === ActivityType.TRANSFER_GRC721;
+
+  if (transfer && activity.direction === ActivityDirection.OUT) return 'send';
+
+  if (transfer && activity.direction === ActivityDirection.IN) return 'receive';
+
+  return ACTIVITY_ICON[activity.type];
+};
+
 export const toActivitySectionViews = (sections: ActivitySection[]): ActivitySectionView[] =>
   sections.map(section => ({
     title: section.title,
@@ -175,6 +249,8 @@ export const toActivitySectionViews = (sections: ActivitySection[]): ActivitySec
       tone: item.tone,
       failed: item.activity.status === ActivityStatus.FAIL,
       extraInfo: item.extraInfo,
-      icon: ACTIVITY_ICON[item.activity.type],
+      icon: activityIcon(item.activity),
+      summary: item.summary,
+      timeLabel: item.timeLabel,
     })),
   }));

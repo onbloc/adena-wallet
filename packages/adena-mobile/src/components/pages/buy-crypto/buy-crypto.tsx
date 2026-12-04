@@ -1,8 +1,9 @@
 import React, { ReactElement } from 'react';
-import { View } from 'react-native';
+import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, useWindowDimensions, View, ViewStyle } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
-import { Button, Text } from '../../atoms';
+import { useThemeColors } from '../../../theme';
+import { Button, Icon, Text } from '../../atoms';
 import { BottomSheet, InlineAlert, KeypadKey, ListRow, NumericKeypad, Screen, TokenImage, TopBar } from '../../molecules';
 import { useStyles } from './buy-crypto.styles';
 
@@ -20,7 +21,7 @@ export interface BuyCryptoPageProps {
   // Grouped fiat amount as typed, e.g. "1,250.5".
   amountLabel: string;
   currency: string;
-  // e.g. "Estimated 120.5 GNOT before fees".
+  // Token equivalent of the amount, e.g. "~120.5 GNOT".
   estimateLabel?: string;
   token?: BuyTokenView;
   tokenOptions: BuyTokenView[];
@@ -28,6 +29,9 @@ export interface BuyCryptoPageProps {
   onOpenTokenPicker: () => void;
   onCloseTokenPicker: () => void;
   onSelectToken: (key: string) => void;
+  // Quick fiat amounts as plain decimals, e.g. ["100", "300", "1000"].
+  presets?: string[];
+  onPreset?: (amount: string) => void;
   // Set when no provider supports the selected token.
   unavailable?: { title: string; description: string };
   canContinue: boolean;
@@ -36,40 +40,71 @@ export interface BuyCryptoPageProps {
   onBack: () => void;
 }
 
+// Below this window height (iPhone SE and mini) the keypad rows shrink so the amount, chips and keypad fit.
+const COMPACT_HEIGHT = 820;
+const COMPACT_KEY_HEIGHT = 44;
+
+const currencySymbol = (currency: string): string => (currency === 'USD' ? '$' : '');
+
+const PresetChip = ({ label, onPress }: { label: string; onPress: () => void }): ReactElement => {
+  const styles = useStyles();
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.preset, pressed && styles.presetPressed];
+
+  return (
+    <Pressable accessibilityRole='button' accessibilityLabel={label} onPress={onPress} style={stylePressable}>
+      <Text variant='row' tabular>{label}</Text>
+    </Pressable>
+  );
+};
+
 export const BuyCryptoPage = (props: BuyCryptoPageProps): ReactElement => {
   const styles = useStyles();
+  const colors = useThemeColors();
+  const { height } = useWindowDimensions();
+  const symbol = currencySymbol(props.currency);
+  const canPick = props.tokenOptions.length > 1;
+  const tokenRowStyle = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenRow, pressed && canPick && styles.tokenRowPressed];
 
   return (
     <Screen
       scrollable={false}
-      header={<TopBar title='Buy crypto' onBack={props.onBack} />}
+      header={<TopBar title='Buy' onBack={props.onBack} />}
       footer={<Button label='Continue' disabled={!props.canContinue} onPress={props.onContinue} testID='buy-continue' />}
     >
-      <View style={styles.amountBlock}>
-        <Text variant='meta' color='secondary'>You pay</Text>
-        <View style={styles.amountRow}>
-          <Text variant='display' tabular numberOfLines={1} adjustsFontSizeToFit style={styles.amount} testID='buy-amount'>
-            {props.amountLabel || '0'}
-          </Text>
-          <View style={styles.currency}>
-            <Text variant='row'>{props.currency}</Text>
-          </View>
-        </View>
-        {props.estimateLabel ? <Text variant='meta' color='secondary' tabular>{props.estimateLabel}</Text> : null}
-      </View>
-      {props.unavailable && <InlineAlert tone='neutral' title={props.unavailable.title} description={props.unavailable.description} />}
-      <View style={styles.bottom}>
+      <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
+        <Text
+          variant='display'
+          tabular
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          style={[styles.amount, !props.amountLabel && styles.amountPlaceholder]}
+          accessibilityLabel={`Amount, ${props.amountLabel || '0'} ${props.currency}`}
+          testID='buy-amount'
+        >
+          {props.amountLabel ? `${symbol}${props.amountLabel}` : `${symbol}0.00`}
+        </Text>
         {props.token && (
-          <ListRow
-            leading={<TokenImage symbol={props.token.symbol} localIcon={props.token.localIcon} imageUrl={props.token.imageUrl} />}
-            label={props.token.name}
-            description={props.token.balanceLabel ?? props.token.symbol}
-            onPress={props.tokenOptions.length > 1 ? props.onOpenTokenPicker : undefined}
+          <Pressable
+            accessibilityRole='button'
+            accessibilityLabel={`${props.token.name}, ${props.estimateLabel ?? props.token.symbol}`}
+            disabled={!canPick}
+            onPress={props.onOpenTokenPicker}
+            style={tokenRowStyle}
             testID='buy-token'
-          />
+          >
+            <TokenImage symbol={props.token.symbol} localIcon={props.token.localIcon} imageUrl={props.token.imageUrl} size={24} />
+            <Text variant='body' color='secondary' tabular numberOfLines={1} style={styles.estimate}>{props.estimateLabel ?? props.token.symbol}</Text>
+            {canPick && <Icon name='chevronRight' size={18} color={colors.icon.primary} />}
+          </Pressable>
         )}
-        <NumericKeypad onKeyPress={props.onKeyPress} />
-      </View>
+        {props.presets && props.presets.length > 0 && (
+          <View style={styles.presets}>
+            {props.presets.map(preset => <PresetChip key={preset} label={`${symbol}${preset}`} onPress={() => props.onPreset?.(preset)} />)}
+          </View>
+        )}
+        {props.unavailable && <InlineAlert tone='neutral' title={props.unavailable.title} description={props.unavailable.description} />}
+        <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
+      </ScrollView>
       <BottomSheet visible={props.tokenPickerVisible} title='Select token' onClose={props.onCloseTokenPicker}>
         {props.tokenOptions.map((option) => {
           const handlePress = (): void => props.onSelectToken(option.key);

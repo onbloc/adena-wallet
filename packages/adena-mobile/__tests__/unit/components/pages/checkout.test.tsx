@@ -5,7 +5,6 @@ import { CheckoutPage, CheckoutPageProps } from '../../../../src/components/page
 import { renderPage } from './render-page';
 
 const props = (overrides: Partial<CheckoutPageProps> = {}): CheckoutPageProps => ({
-  amountLabel: '$150.00',
   tokenName: 'Gno.land',
   providers: [{ id: 'a', name: 'Provider A', paymentMethods: 'Debit card · Apple Pay' }],
   onSelectProvider: jest.fn(),
@@ -19,9 +18,8 @@ describe('CheckoutPage', () => {
 
     await renderPage(<CheckoutPage {...page} />);
 
-    expect(screen.getByText('$150.00')).toBeTruthy();
-    expect(screen.getByText('Buying Gno.land')).toBeTruthy();
-    expect(screen.getByText('Continue on the provider’s website to review the final quote, payment details and fees.')).toBeTruthy();
+    expect(screen.getByText('Debit card · Apple Pay')).toBeTruthy();
+    expect(screen.getByText('You’ll continue to the provider’s portal to see the fees associated with your transaction.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Provider A, Debit card · Apple Pay' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
@@ -33,5 +31,6 @@ describe('CheckoutPage', () => {
     await renderPage(<CheckoutPage {...props({ providers: [] })} />);
 
     expect(screen.getByText('No providers available')).toBeTruthy();
+    expect(screen.queryByText(/provider’s portal/)).toBeNull();
   });
 });

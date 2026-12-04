@@ -1,4 +1,4 @@
-import { makeStyles, radius, sizes, spacing } from '../../../theme';
+import { fontFamily, makeStyles, radius, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   // Pills share the row width equally, as in the token details design.
@@ -14,4 +14,7 @@ export const useStyles = makeStyles(colors => ({
   },
   active: { backgroundColor: colors.action.primary },
   pressed: { backgroundColor: colors.action.secondaryPressed },
+  textOption: { flex: 1, height: sizes.chip, alignItems: 'center', justifyContent: 'center', borderRadius: radius.smallControl },
+  textPressed: { backgroundColor: colors.background.pressed },
+  textActive: { fontFamily: fontFamily.semiBold },
 }));

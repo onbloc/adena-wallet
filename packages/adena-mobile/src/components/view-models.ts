@@ -43,7 +43,10 @@ export interface ActivityItemView {
   tone: AmountTone;
   failed: boolean;
   extraInfo?: string;
-  icon: 'swap' | 'activity' | 'plus' | 'link';
+  icon: 'swap' | 'activity' | 'plus' | 'link' | 'send' | 'receive';
+  // Subtitle with the amount, replacing `description` and the trailing amount.
+  summary?: string;
+  timeLabel?: string;
 }
 
 export interface ActivitySectionView {
@@ -68,19 +71,27 @@ export interface ChatToolView {
 
 // 'submitted': broadcast, confirmation pending. 'unconfirmed': signed but the outcome is unknown, so it may still land.
 // One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
-export interface ActivityDetailRow {
+export interface ActivityDetailRowView {
   label: string;
   value: string;
   // A truncated value keeps the full string reachable through a copy button.
   copy?: { value: string; label: string; message?: string };
+  // Opens the value elsewhere: the transaction on its explorer.
+  open?: { url: string; label: string };
 }
 
 export interface ActivityDetailView {
+  // Type line, e.g. "Sent" or "Received +2".
   title: string;
   amountLabel?: string;
-  tone: AmountTone;
   status: 'Confirmed' | 'Failed';
-  rows: ActivityDetailRow[];
+  icon: ActivityItemView['icon'];
+  // e.g. "November 8, 2024 1:42 PM".
+  dateLabel?: string;
+  rows: ActivityDetailRowView[];
+  // Secondary rows behind "Show more".
+  moreRows: ActivityDetailRowView[];
+  hash: string;
   explorerUrl?: string;
   // e.g. "Gnoscan" or "Mintscan".
   explorerName: string;

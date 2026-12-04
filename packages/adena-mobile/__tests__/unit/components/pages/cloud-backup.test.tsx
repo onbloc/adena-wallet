@@ -49,8 +49,7 @@ describe('CloudBackupPage', () => {
 
     await renderPage(<CloudBackupPage {...page} />);
 
-    expect(screen.getByText('Your backup is ready')).toBeTruthy();
-    expect(screen.getByText('Restore your wallet using your iCloud account and backup password.')).toBeTruthy();
+    expect(screen.getByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(screen.getByLabelText('Recovery phrase, Backed up')).toBeTruthy();
     expect(screen.getByText('Last backup: 2026-11-24 09:05')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Back up again' })).toBeNull();
@@ -64,7 +63,7 @@ describe('CloudBackupPage', () => {
     await renderPage(<CloudBackupPage {...page} />);
 
     expect(screen.getByText('Google Drive backup')).toBeTruthy();
-    expect(screen.getByText('Your backup is out of date')).toBeTruthy();
+    expect(screen.getByText('Accounts changed since your last backup')).toBeTruthy();
     expect(screen.getByLabelText('Private key, Out of date')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Back up again' }));
     expect(page.onBackUp).toHaveBeenCalledTimes(1);
@@ -112,9 +111,9 @@ describe('CloudBackupPage', () => {
     const page = props({ state: { kind: 'backedUp', backedUpAt: '-', outdated: false, items: [] }, deleteDialogVisible: true });
 
     await renderPage(<CloudBackupPage {...page} />);
-    expect(screen.getByText('Delete backup?')).toBeTruthy();
+    expect(screen.getByText('Are you sure?')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(page.onConfirmDelete).toHaveBeenCalledTimes(1);
     expect(page.onCancelDelete).toHaveBeenCalledTimes(1);
   });

@@ -10,7 +10,7 @@ React Native (CLI, New Architecture, Hermes) wallet for iOS and Android. Both pl
 | --- | --- |
 | Node.js | 26 (`.nvmrc` at the repo root; `engines` requires >= 22.11) |
 | pnpm | 11.28.11 (`corepack enable` picks it up from the root `packageManager`) |
-| iOS | macOS with Xcode (deployment target iOS 15.1), Ruby + Bundler for CocoaPods (`Gemfile`) |
+| iOS | macOS with Xcode (deployment target iOS 15.5), Ruby + Bundler for CocoaPods (`Gemfile`) |
 | Android | Android Studio, JDK 17, SDK Platform 37 + Build-Tools 37.0.0, NDK 27.1.12297006, `ANDROID_HOME` set |
 
 ### Install and run
@@ -139,11 +139,8 @@ Upstream sync uses `git subtree pull --prefix=packages/adena-ai https://github.c
 this creates a merge commit and requires the usual commit approval.
 
 `llama.rn` and `react-native-blob-util` require a native rebuild. The pnpm policy permits
-llama.rn's checksum-verified native artifact download. ML Kit currently lacks an arm64 simulator
-slice, so for simulator builds run `ADENA_SKIP_MLKIT=1 pod install` in `ios/` (drops the QR scanner pod).
-Do not commit the resulting `ios/Podfile.lock`; a plain `pod install` restores it. Real-device and
-release builds must not set the variable.
-
+llama.rn's checksum-verified native artifact download. iOS scans QR codes with the system frameworks
+(MLKit is skipped in `react-native.config.js`), so run a plain `pod install` in `ios/` after pulling.
 
 ### Cloud backup (iCloud / Google Drive)
 
@@ -177,7 +174,14 @@ On-device checks (not covered by Jest):
 
 ### Release builds (Android)
 
-Release signing is read from Gradle properties and never committed. Put these in `~/.gradle/gradle.properties` (or pass `ORG_GRADLE_PROJECT_<name>` in CI):
+Release signing is read from Gradle properties and never committed. Create the upload key once and keep it (and its passwords) out of the repository:
+
+```sh
+keytool -genkeypair -v -storetype PKCS12 -keystore upload.keystore -alias upload -keyalg RSA -keysize 2048 -validity 10000
+keytool -list -v -keystore upload.keystore -alias upload   # SHA-1 for the Google Cloud OAuth client
+```
+
+With Play App Signing, Google holds the app signing key and the first bundle uploaded to the Play Console registers this key as the upload key. Put these in `~/.gradle/gradle.properties` (or pass `ORG_GRADLE_PROJECT_<name>` in CI):
 
 ```properties
 ADENA_UPLOAD_STORE_FILE=/absolute/path/to/upload.keystore
@@ -197,6 +201,7 @@ node scripts/dapp-request.mjs connect --chain dev.gnoswap
 node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot
 node scripts/dapp-request.mjs call --chain dev.gnoswap --caller <g1 sender> --pkg gno.land/r/gnoswap/gns --func Transfer --args <g1 recipient>,1000000
 node scripts/dapp-request.mjs tx --chain dev.gnoswap --caller <g1 sender> --send <g1 recipient>:1ugnot --call gno.land/r/gnoswap/gns:Transfer:<g1 recipient>,1000
+node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot --no-callback
 node scripts/dapp-request.mjs decode '<callback url from the browser>'
 ```
 

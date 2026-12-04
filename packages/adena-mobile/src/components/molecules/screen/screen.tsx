@@ -1,7 +1,8 @@
-import React, { PropsWithChildren, ReactElement, ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, RefreshControlProps, ScrollView, View } from 'react-native';
+import React, { PropsWithChildren, ReactElement, ReactNode, useRef } from 'react';
+import { KeyboardAvoidingView, Platform, RefreshControlProps, ScrollView, ScrollViewInstance, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { useKeepFocusedInputVisible } from '../../../hooks/use-keep-focused-input-visible';
 import { useStyles } from './screen.styles';
 
 export interface ScreenProps {
@@ -13,17 +14,34 @@ export interface ScreenProps {
   testID?: string;
 }
 
+// A modal sheet has no top inset; `maximum` keeps a 20pt gap there instead of drawing the top bar on the sheet's edge.
+const SAFE_AREA_EDGES = { top: 'maximum', bottom: 'additive' } as const;
+
 // Page template: safe area, 24px screen inset, optional pinned header and footer.
 export const Screen = ({ header, footer, scrollable = true, refreshControl, testID, children }: PropsWithChildren<ScreenProps>): ReactElement => {
   const styles = useStyles();
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const keepFocusedInputVisible = useKeepFocusedInputVisible(scrollRef);
 
   return (
-    <SafeAreaView testID={testID} style={styles.root} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <SafeAreaView testID={testID} style={[styles.root, styles.minTop]} edges={SAFE_AREA_EDGES}>
+      <KeyboardAvoidingView
+        style={styles.root}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        onFocusCapture={scrollable ? keepFocusedInputVisible.onFocusCapture : undefined}
+      >
         {header}
         {scrollable
           ? (
-              <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps='handled' refreshControl={refreshControl}>
+              <ScrollView
+                ref={scrollRef}
+                contentContainerStyle={styles.content}
+                keyboardShouldPersistTaps='handled'
+                refreshControl={refreshControl}
+                onLayout={keepFocusedInputVisible.onLayout}
+                onScroll={keepFocusedInputVisible.onScroll}
+                scrollEventThrottle={16}
+              >
                 {children}
               </ScrollView>
             )

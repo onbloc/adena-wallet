@@ -66,7 +66,7 @@ describe('WalletHomePage', () => {
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.queryByText('Unable to load balances')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Switch account' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Scan QR code' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Settings' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));
@@ -93,14 +93,75 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
-  it('shows Buy disabled when no buy action is wired', async () => {
+  it('shows Swap in the Buy slot while no buy action is wired', async () => {
+    const onSwap = jest.fn();
+
+    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onSwap })} />);
+
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Swap' }));
+    expect(onSwap).toHaveBeenCalledTimes(1);
+  });
+
+  it('prefers Buy over Swap once a buy action is wired', async () => {
+    await renderPage(<WalletHomePage {...props({ onSwap: jest.fn() })} />);
+
+    expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
+  });
+
+  it('hides Buy when no buy action is wired', async () => {
     await renderPage(<WalletHomePage {...props({ onBuy: undefined })} />);
 
-    const buy = screen.getByRole('button', { name: 'Buy' });
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
 
-    expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
-    await fireEvent.press(buy);
-    expect(screen.getByRole('button', { name: 'Send' }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    for (const name of ['Send', 'Receive', 'Scan']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
+  });
+
+  it('toggles the hidden tokens section and opens a hidden token', async () => {
+    const onToggleHidden = jest.fn();
+    const onOpenToken = jest.fn();
+    const hiddenAssets = [{ key: 'bar', symbol: 'BAR', name: 'Bar Token', quantity: '2.5 BAR', value: '$9.00', trend: Trend.NEUTRAL, loading: false }];
+    const { rerender } = await renderPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, onToggleHidden, onOpenToken })} />);
+
+    expect(screen.queryByText('Bar Token')).toBeNull();
+    await fireEvent.press(screen.getByText('Hidden tokens (1)'));
+    expect(onToggleHidden).toHaveBeenCalledTimes(1);
+
+    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, hiddenExpanded: true, onToggleHidden, onOpenToken })} />));
+    expect(screen.getByTestId('home-hidden-tokens').props.accessibilityState).toEqual({ expanded: true });
+    expect(screen.getByText('2.5 BAR')).toBeTruthy();
+    expect(screen.queryByText('$9.00')).toBeNull();
+    await fireEvent.press(screen.getByText('Bar Token'));
+    expect(onOpenToken).toHaveBeenCalledWith('bar');
+    await fireEvent.press(screen.getByTestId('home-hidden-tokens-help'));
+    expect(screen.getByText(/tokens you hid from Manage tokens/)).toBeTruthy();
+
+    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 0, hiddenAssets: [], onToggleHidden })} />));
+    expect(screen.queryByText(/Hidden tokens \(/)).toBeNull();
+  });
+
+  it('shows the backup reminder until the view-only variant hides it with the actions', async () => {
+    const onBackUpPhrase = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ onBackUpPhrase })} />);
+
+    expect(screen.getByText('Back up your wallet')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('home-backup-reminder'));
+    expect(onBackUpPhrase).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('This is a view-only wallet')).toBeNull();
+
+    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true })} />));
+    expect(screen.getByText('This is a view-only wallet')).toBeTruthy();
+    expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+
+    for (const name of ['Buy', 'Send', 'Receive', 'Scan']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Copy address' })).toBeTruthy();
   });
 
   it('shows the balance error, testnet badge and loading skeletons', async () => {
@@ -133,6 +194,19 @@ describe('WalletHomePage', () => {
     expect(screen.queryByLabelText('Loading tokens')).toBeNull();
     expect(screen.getByText('1,234.5 GNOT')).toBeTruthy();
     expect(screen.getByText('0 GNS')).toBeTruthy();
+  });
+
+  it('replaces the token list with the receive guide for an empty wallet', async () => {
+    const onReceive = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ emptyGuide: true, onReceive })} />);
+
+    expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
+    await fireEvent.press(screen.getByTestId('home-guide-receive'));
+    expect(onReceive).toHaveBeenCalledTimes(1);
+
+    await rerender(wrapPage(<WalletHomePage {...props({ emptyGuide: true, viewOnly: true })} />));
+    expect(screen.queryByTestId('home-empty-guide')).toBeNull();
+    expect(screen.getByText('1,234.5 GNOT')).toBeTruthy();
   });
 
   it('renders an empty token list with only the manage action', async () => {
@@ -170,6 +244,9 @@ describe('WalletHomePage', () => {
     expect(screen.getByText('No collectibles yet')).toBeTruthy();
     expect(screen.queryByText(/collectibles ·/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Manage NFTs' })).toBeTruthy();
+
+    await rerender(<WalletHomePage {...props({ tab: 'nfts', collections: [], onManageNfts: undefined })} />);
+    expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
   it('shows a retryable error instead of the empty state when collectibles fail to load', async () => {

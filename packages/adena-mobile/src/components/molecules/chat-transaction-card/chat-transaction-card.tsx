@@ -1,8 +1,7 @@
 import React, { ReactElement } from 'react';
 
-import { Button } from '../../atoms';
-import { AmountTone, ChatTransactionView } from '../../view-models';
-import { ActivityDetailCard } from '../activity-detail-card';
+import { ChatTransactionView } from '../../view-models';
+import { ActivityDetailCard, toDetailRows } from '../activity-detail-card';
 
 export interface ChatTransactionCardProps {
   transaction: ChatTransactionView;
@@ -15,22 +14,18 @@ export const ChatTransactionCard = ({ transaction, onCopy, onOpenExplorer }: Cha
   const { explorerUrl } = transaction;
 
   return (
-    <>
-      <ActivityDetailCard
-        title={transaction.title}
-        amountLabel={transaction.amountLabel}
-        amountColor={transaction.tone === AmountTone.POSITIVE ? 'success' : transaction.tone === AmountTone.MUTED ? 'disabled' : 'primary'}
-        status={transaction.status}
-        rows={transaction.rows.map(row => ({
-          label: row.label,
-          value: row.value,
-          onCopy: row.copy ? (): void => onCopy(row.copy!.value, row.copy!.message) : undefined,
-          copyLabel: row.copy?.label,
-        }))}
-      />
-      {explorerUrl && (
-        <Button label={`View on ${transaction.explorerName}`} tone='secondary' size='compact' trailingIcon='chevronRight' onPress={() => onOpenExplorer(explorerUrl)} />
-      )}
-    </>
+    <ActivityDetailCard
+      title={transaction.title}
+      amountLabel={transaction.amountLabel}
+      amountColor={transaction.status === 'Failed' ? 'disabled' : 'primary'}
+      status={transaction.status}
+      icon={transaction.icon}
+      dateLabel={transaction.dateLabel}
+      rows={toDetailRows(transaction.rows, onCopy, onOpenExplorer)}
+      moreRows={toDetailRows(transaction.moreRows, onCopy, onOpenExplorer)}
+      onCopyHash={() => onCopy(transaction.hash, 'Transaction hash copied')}
+      onOpenExplorer={explorerUrl ? () => onOpenExplorer(explorerUrl) : undefined}
+      explorerName={transaction.explorerName}
+    />
   );
 };

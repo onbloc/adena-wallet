@@ -35,8 +35,9 @@ export type DappResponseStatus = (typeof DappResponseStatus)[keyof typeof DappRe
 interface DappRequestBase {
   requestId: string;
   method: DappMethod;
-  callbackUrl: string;
-  // Self-declared by the requester; only the user's review vouches for it.
+  // Absent only for sign-and-broadcast; the result is then shown in the app instead of returned.
+  callbackUrl?: string;
+  // Self-declared by the requester (the callback's origin, else dapp.url's); only the user's review vouches for it.
   callbackOrigin: string;
   // Android launching package reported by the system (not by the payload); absent on iOS.
   callerPackage?: string;

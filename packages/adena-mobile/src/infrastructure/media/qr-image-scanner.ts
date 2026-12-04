@@ -1,10 +1,10 @@
 import { launchImageLibrary } from 'react-native-image-picker';
-import { loadImage } from 'react-native-nitro-image';
-import { createBarcodeScanner } from 'react-native-vision-camera-barcode-scanner';
 
 import { AppError, AppErrorCode } from '../../core/errors';
+import NativeAdenaQrImageScanner from '../../native/NativeAdenaQrImageScanner';
 
 // Lets the user pick a photo and returns the QR payloads found in it; null when canceled.
+// iOS reads the photo with the system's Vision framework (qr-image-scanner.android.ts uses MLKit).
 export const scanQrFromPhotos = async (): Promise<string[] | null> => {
   const response = await launchImageLibrary({ mediaType: 'photo', selectionLimit: 1 });
 
@@ -18,16 +18,9 @@ export const scanQrFromPhotos = async (): Promise<string[] | null> => {
     throw new AppError(AppErrorCode.INVALID_REQUEST, response.errorMessage ?? 'Could not load this photo');
   }
 
-  const image = await loadImage({ filePath: uri });
-  const scanner = createBarcodeScanner({ barcodeFormats: ['qr-code'] });
-
-  try {
-    const barcodes = await scanner.scanCodesInImageAsync(image);
-
-    return barcodes.map(barcode => barcode.rawValue ?? barcode.displayValue).filter((value): value is string => Boolean(value));
+  if (!NativeAdenaQrImageScanner) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, 'Reading QR codes from photos is not available');
   }
-  finally {
-    image.dispose();
-    scanner.dispose();
-  }
+
+  return (await NativeAdenaQrImageScanner.scanQrCodes(uri)).filter(Boolean);
 };

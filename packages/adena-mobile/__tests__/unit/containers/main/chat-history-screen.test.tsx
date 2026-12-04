@@ -89,7 +89,7 @@ describe('ChatHistoryDetailScreen', () => {
     expect(screen.getByText('Here they are.')).toBeTruthy();
     expect(screen.getByLabelText('Transactions, done')).toBeTruthy();
     expect(screen.getByText('Receive')).toBeTruthy();
-    expect(screen.getByText('2025-01-02')).toBeTruthy();
+    expect(screen.getByText('January 2025')).toBeTruthy();
     expect(screen.queryByTestId('chat-input')).toBeNull();
   });
 
@@ -105,11 +105,12 @@ describe('ChatHistoryDetailScreen', () => {
 
   it('shows a transaction looked up by its hash in place, as in the chat', async () => {
     const { env, save } = await setup();
-    const id = save({ id: 'turn-1', text: '', transaction: { ...received, title: 'Send', direction: 'out', height: 1840188 } });
+    const id = save({ id: 'turn-1', text: '', transaction: { ...received, title: 'Sent', direction: 'out', amount: { value: '15000000', denom: 'ugnot' }, height: 1840188 } });
 
     await renderScreen(ChatHistoryDetailScreen, { env, params: { conversationId: id } });
 
-    expect(await screen.findByText('Confirmed')).toBeTruthy();
+    expect(await screen.findByText('15 GNOT')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Show more' }));
     expect(screen.getByText('1840188')).toBeTruthy();
   });
 

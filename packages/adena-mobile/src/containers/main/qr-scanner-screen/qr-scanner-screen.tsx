@@ -1,41 +1,27 @@
 import { CommonActions, useIsFocused } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useEffect, useRef, useState } from 'react';
-import { Linking, StyleSheet } from 'react-native';
-import { Camera, CameraDevice, useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
-import { Barcode, TargetBarcodeFormat, useBarcodeScannerOutput } from 'react-native-vision-camera-barcode-scanner';
+import { Linking } from 'react-native';
+import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
 
 import { QrScannerPage, QrScannerStatus } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { HapticKind } from '../../../domain/haptics';
+import { useHaptics } from '../../../hooks/use-haptics';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { scanQrFromPhotos } from '../../../infrastructure/media/qr-image-scanner';
 import { MainStackParamList } from '../../../navigation/types';
 import { useToastStore } from '../../../stores/toast.store';
 import { parseRecipientQr } from '../../../utils/recipient-qr';
-
-// Module constant: the scanner output is recreated whenever this array identity changes.
-const QR_FORMATS: TargetBarcodeFormat[] = ['qr-code'];
-
-interface ScannerCameraProps {
-  device: CameraDevice;
-  isActive: boolean;
-  onScan: (barcodes: Barcode[]) => void;
-  onError: (error: Error) => void;
-}
-
-const ScannerCamera = ({ device, isActive, onScan, onError }: ScannerCameraProps): ReactElement => {
-  const output = useBarcodeScannerOutput({ barcodeFormats: QR_FORMATS, onBarcodeScanned: onScan, onError });
-
-  // TextureView preview so the rounded viewfinder also clips it on Android.
-  return <Camera style={StyleSheet.absoluteFill} device={device} isActive={isActive} outputs={[output]} onError={onError} implementationMode='compatible' />;
-};
+import { ScannerCamera } from './qr-scanner-camera';
 
 export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'QrScanner'>): ReactElement => {
   const returnKey = route.params?.returnKey;
   const { chainRegistry } = useContainer();
   const { network } = useWalletSnapshot();
   const showToast = useToastStore(state => state.show);
+  const playHaptic = useHaptics();
   const permission = useCameraPermission();
   const device = useCameraDevice('back');
   const focused = useIsFocused();
@@ -91,6 +77,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
     doneRef.current = true;
     setDone(true);
+    playHaptic(HapticKind.SUCCESS);
 
     if (result.ignoredParams) {
       showToast('Only the address from this QR code was used.', 'info');
@@ -105,12 +92,12 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     navigation.goBack();
   };
 
-  const handleScan = (barcodes: Barcode[]): void => {
+  const handleCodes = (payloads: string[]): void => {
     if (photoPendingRef.current) {
       return;
     }
 
-    handlePayloads(barcodes.map(barcode => barcode.rawValue ?? barcode.displayValue).filter((value): value is string => Boolean(value)));
+    handlePayloads(payloads);
   };
 
   const handleFromPhotos = async (): Promise<void> => {
@@ -169,7 +156,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     <QrScannerPage
       status={status}
       camera={device && permission.hasPermission
-        ? <ScannerCamera device={device} isActive={focused && !done && !photoPending} onScan={handleScan} onError={handleCameraError} />
+        ? <ScannerCamera device={device} isActive={focused && !done && !photoPending} onCodes={handleCodes} onError={handleCameraError} />
         : undefined}
       hint={`${network.chainName} wallet address`}
       error={error}

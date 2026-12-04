@@ -3,11 +3,14 @@ import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../..
 import { ChainFamily, Network } from '../../../src/domain/network';
 import { Token, TokenType } from '../../../src/domain/token';
 import {
+  activityIcon,
   activityNetworkLabel,
+  activityTimeLabel,
   dateSectionTitle,
   findActivityToken,
   formatActivityAmount,
   formatDateTime,
+  formatLongDateTime,
   groupActivities,
   toActivityDetail,
   toActivitySectionViews,
@@ -24,7 +27,7 @@ const local = (y: number, m: number, d: number, h = 12, min = 0): string => new 
 const activity = (overrides: Partial<Activity> = {}): Activity => ({
   hash: 'h1',
   type: ActivityType.TRANSFER,
-  title: 'Send',
+  title: 'Sent',
   status: ActivityStatus.SUCCESS,
   direction: ActivityDirection.OUT,
   amount: { value: '1500000', denom: 'ugnot' },
@@ -84,9 +87,11 @@ describe('dateSectionTitle', () => {
     expect(dateSectionTitle(local(2024, 3, 9, 0, 0), now)).toBe('Yesterday');
   });
 
-  it('formats older and future dates', () => {
-    expect(dateSectionTitle(local(2024, 3, 8), now)).toBe('2024-03-08');
-    expect(dateSectionTitle(local(2024, 3, 11), now)).toBe('2024-03-11');
+  it('groups older and future dates by month, with the year outside the current one', () => {
+    expect(dateSectionTitle(local(2024, 3, 8), now)).toBe('March');
+    expect(dateSectionTitle(local(2024, 3, 11), now)).toBe('March');
+    expect(dateSectionTitle(local(2024, 1, 20), now)).toBe('January');
+    expect(dateSectionTitle(local(2023, 7, 16), now)).toBe('July 2023');
   });
 
   it('handles missing and invalid dates', () => {
@@ -99,18 +104,51 @@ describe('dateSectionTitle', () => {
   });
 });
 
+describe('formatLongDateTime', () => {
+  it('formats the month name and a 12-hour clock', () => {
+    expect(formatLongDateTime(local(2024, 11, 8, 13, 42))).toBe('November 8, 2024 1:42 PM');
+    expect(formatLongDateTime(local(2024, 1, 2, 0, 5))).toBe('January 2, 2024 12:05 AM');
+    expect(formatLongDateTime(local(2024, 1, 2, 12, 0))).toBe('January 2, 2024 12:00 PM');
+  });
+
+  it.each([undefined, 'garbage'])('returns undefined for %p', (value) => {
+    expect(formatLongDateTime(value)).toBeUndefined();
+  });
+});
+
+describe('activityTimeLabel', () => {
+  const now = new Date(2024, 2, 10, 15, 30);
+
+  it('is relative today', () => {
+    expect(activityTimeLabel(local(2024, 3, 10, 15, 30), now)).toBe('now');
+    expect(activityTimeLabel(local(2024, 3, 10, 15, 25), now)).toBe('5m');
+    expect(activityTimeLabel(local(2024, 3, 10, 12, 0), now)).toBe('3h');
+  });
+
+  it('shows the short date on other days', () => {
+    expect(activityTimeLabel(local(2024, 3, 9, 23, 0), now)).toBe('Mar 9');
+    expect(activityTimeLabel(local(2023, 7, 16), now)).toBe('Jul 16');
+  });
+
+  it('returns undefined without a date', () => {
+    expect(activityTimeLabel(undefined, now)).toBeUndefined();
+  });
+});
+
 describe('toActivityView', () => {
   it('builds an outgoing transfer view', () => {
     const item = activity();
 
-    expect(toActivityView(item, TOKENS)).toEqual({
+    expect(toActivityView(item, TOKENS, new Date(2024, 2, 10))).toEqual({
       key: 'h1',
-      title: 'Send',
+      title: 'Sent',
       description: 'To: g1to00...00000z',
       amountLabel: '-1.5 GNOT',
       tone: AmountTone.DEFAULT,
       statusLabel: 'Confirmed',
       dateLabel: '2024-03-05 09:07',
+      summary: '1.5 GNOT to g1to00...00000z',
+      timeLabel: 'Mar 5',
       extraInfo: undefined,
       activity: item,
     });
@@ -120,6 +158,7 @@ describe('toActivityView', () => {
     const view = toActivityView(activity({ direction: ActivityDirection.IN }), TOKENS);
 
     expect(view.description).toBe('From: g1from000000000000000000000000000000000');
+    expect(view.summary).toBe('1.5 GNOT from g1from000000000000000000000000000000000');
     expect(view.amountLabel).toBe('+1.5 GNOT');
     expect(view.tone).toBe(AmountTone.POSITIVE);
   });
@@ -128,6 +167,7 @@ describe('toActivityView', () => {
     const view = toActivityView(activity({ type: ActivityType.CONTRACT_CALL, typeName: 'Swap', direction: ActivityDirection.NONE, extraInfo: '+1' }), TOKENS);
 
     expect(view.description).toBe('Swap');
+    expect(view.summary).toBeUndefined();
     expect(view.amountLabel).toBe('1.5 GNOT');
     expect(view.extraInfo).toBe('+1');
   });
@@ -190,18 +230,27 @@ describe('toActivitySectionViews', () => {
     const [section] = toActivitySectionViews([{ title: 'Today', items }]);
 
     expect(section.title).toBe('Today');
-    expect(section.items.map(item => item.icon)).toEqual(['swap', 'swap', 'plus', 'link', 'link']);
+    expect(section.items.map(item => item.icon)).toEqual(['send', 'send', 'plus', 'link', 'link']);
     expect(section.items[0]).toEqual({
       key: '0',
-      title: 'Send',
+      title: 'Sent',
       description: 'To: g1to00...00000z',
       amountLabel: '-1.5 GNOT',
       tone: AmountTone.MUTED,
       failed: true,
       extraInfo: 'x',
-      icon: 'swap',
+      icon: 'send',
+      summary: '1.5 GNOT to g1to00...00000z',
+      timeLabel: items[0].timeLabel,
     });
     expect(section.items[1].failed).toBe(false);
+  });
+
+  it('picks transfer icons by direction', () => {
+    expect(activityIcon(activity({ direction: ActivityDirection.IN }))).toBe('receive');
+    expect(activityIcon(activity({ direction: ActivityDirection.OUT }))).toBe('send');
+    expect(activityIcon(activity({ direction: ActivityDirection.NONE }))).toBe('swap');
+    expect(activityIcon(activity({ type: ActivityType.CONTRACT_CALL, direction: ActivityDirection.OUT }))).toBe('link');
   });
 
   it('maps empty input', () => {
@@ -216,7 +265,8 @@ describe('toActivityDetail', () => {
   const HASH = 'a'.repeat(64);
   const sent = activity({
     hash: HASH,
-    typeName: 'Send',
+    typeName: 'Sent',
+    title: 'Sent',
     from: FROM,
     to: TO,
     height: 1840188,
@@ -224,22 +274,40 @@ describe('toActivityDetail', () => {
     timestamp: local(2026, 11, 26, 15, 27),
   });
 
-  it('gives the hero and the rows the Activity detail page shows, with a way to copy each shortened value', () => {
+  it('leads with the counterparty and the transaction on its explorer, and keeps the rest behind Show more', () => {
     const detail = toActivityDetail(sent, TOKENS, network);
 
-    expect(detail).toMatchObject({ title: 'Send', amountLabel: '-1.5 GNOT', tone: AmountTone.DEFAULT, status: 'Confirmed', explorerName: 'Gnoscan' });
-    expect(detail.rows.map(row => row.label)).toEqual(['Date', 'Type', 'From', 'To', 'Network fee', 'Network', 'Block', 'Transaction hash']);
-    expect(detail.rows.find(row => row.label === 'From')).toEqual({ label: 'From', value: 'g1from...00000f', copy: { value: FROM, label: 'Copy from address' } });
-    expect(detail.rows.find(row => row.label === 'Network fee')?.value).toBe('0.00103 GNOT');
-    expect(detail.rows.find(row => row.label === 'Transaction hash')).toMatchObject({ copy: { value: HASH, label: 'Copy transaction hash', message: 'Transaction hash copied' } });
+    expect(detail).toMatchObject({ title: 'Sent', amountLabel: '1.5 GNOT', status: 'Confirmed', icon: 'send', dateLabel: 'November 26, 2026 3:27 PM', hash: HASH, explorerName: 'Gnoscan' });
+    expect(detail.rows.map(row => row.label)).toEqual(['To', 'Network cost', 'Transaction']);
+    expect(detail.rows[0]).toEqual({ label: 'To', value: 'g1to00...00000t', copy: { value: TO, label: 'Copy to address' } });
+    expect(detail.rows[1].value).toBe('0.00103 GNOT');
+    expect(detail.rows[2]).toMatchObject({ value: 'aaaaaa...aaaaaa', open: { label: 'View on Gnoscan' } });
+    expect(detail.rows[2].open?.url).toContain(`txhash=${HASH}`);
+    expect(detail.moreRows.map(row => row.label)).toEqual(['Type', 'From', 'Network', 'Block', 'Submitted on']);
     expect(detail.explorerUrl).toContain(`txhash=${HASH}`);
   });
 
-  it('leaves out the rows a transaction has no data for, and marks a failure', () => {
+  it('puts the sender first for an incoming transfer', () => {
+    const detail = toActivityDetail({ ...sent, direction: ActivityDirection.IN }, TOKENS, network);
+
+    expect(detail.icon).toBe('receive');
+    expect(detail.rows[0]).toMatchObject({ label: 'From', copy: { value: FROM } });
+    expect(detail.moreRows.map(row => row.label)).toContain('To');
+  });
+
+  it('offers to copy the hash when the network has no explorer link', () => {
+    const detail = toActivityDetail(sent, TOKENS, { ...network, family: ChainFamily.COSMOS, linkUrl: undefined });
+
+    expect(detail.explorerUrl).toBeUndefined();
+    expect(detail.rows.at(-1)).toMatchObject({ label: 'Transaction', copy: { value: HASH, label: 'Copy transaction hash', message: 'Transaction hash copied' } });
+  });
+
+  it('leaves out what a transaction has no data for, and marks a failure', () => {
     const detail = toActivityDetail(activity({ status: ActivityStatus.FAIL, from: undefined, to: undefined, networkFee: undefined, height: undefined, timestamp: undefined, amount: undefined, extraInfo: '+2', title: 'Approve' }), TOKENS, network);
 
-    expect(detail).toMatchObject({ title: 'Approve +2', status: 'Failed', amountLabel: undefined });
-    expect(detail.rows.map(row => row.label)).toEqual(['Date', 'Type', 'Network', 'Transaction hash']);
-    expect(detail.rows[0].value).toBe('-');
+    expect(detail).toMatchObject({ title: 'Approve +2', status: 'Failed', amountLabel: undefined, dateLabel: undefined });
+    expect(detail.rows.map(row => row.label)).toEqual(['Transaction']);
+    expect(detail.moreRows.map(row => row.label)).toEqual(['Type', 'Network', 'Submitted on']);
+    expect(detail.moreRows.at(-1)?.value).toBe('-');
   });
 });

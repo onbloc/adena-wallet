@@ -3,7 +3,7 @@ import { TextInputInstance, View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, IconButton, Spinner, Text, TextColor } from '../../atoms';
-import { Dialog, InlineAlert, PasswordSheet, PasswordSheetProps, Screen, TextField, TopBar } from '../../molecules';
+import { BottomSheet, Dialog, InlineAlert, PasswordSheet, PasswordSheetProps, Screen, TextField, TopBar } from '../../molecules';
 import { useStyles } from './cloud-backup.styles';
 
 export type CloudBackupPageState
@@ -205,17 +205,6 @@ const BackedUpContent = ({ providerName, state }: { providerName: string; state:
 
   return (
     <>
-      <Header
-        title={state.upload
-          ? `Uploading to ${providerName}…`
-          : state.remoteChange ? state.remoteChange.title : state.outdated ? 'Your backup is out of date' : 'Your backup is ready'}
-        providerName={providerName}
-      />
-      <Text variant='body' color='secondary'>
-        {state.upload
-          ? `Your backup is saved on this device and is not in ${providerName} yet. Keep Adena installed until the upload finishes.`
-          : `Restore your wallet using your ${providerName} account and backup password.`}
-      </Text>
       {state.upload?.error && <InlineAlert tone='error' title={state.upload.error.title} description={state.upload.error.description} />}
       {state.remoteChange && <InlineAlert tone='warning' title={state.remoteChange.title} description={state.remoteChange.description} />}
       {state.outdated && (
@@ -228,20 +217,24 @@ const BackedUpContent = ({ providerName, state }: { providerName: string; state:
       <View style={styles.items}>
         {state.items.map(item => (
           <View key={item} style={styles.item} accessible accessibilityLabel={`${item}, ${status}`}>
-            <Text variant='row' style={styles.itemLabel}>{item}</Text>
+            <Text variant='body' style={styles.itemLabel}>{item}</Text>
             {state.upload || state.outdated
               ? <Text variant='meta' color='warning'>{status}</Text>
               : (
                   <>
-                    <Text variant='meta' color='success'>Backed up</Text>
+                    <Text variant='meta' color='secondary'>Backed up</Text>
                     <Icon name='check' size={20} color={colors.icon.primary} />
                   </>
                 )}
           </View>
         ))}
       </View>
+      <Text variant='body' color='secondary'>
+        {state.upload
+          ? `Your backup is saved on this device and is not in ${providerName} yet. Keep Adena installed until the upload finishes.`
+          : `By having your recovery phrase backed up to ${providerName}, you can recover your wallet just by being logged into your ${providerName} account on any device.`}
+      </Text>
       <Text variant='meta' color='secondary'>{`Last backup: ${state.backedUpAt}`}</Text>
-      <PasswordNote />
     </>
   );
 };
@@ -285,7 +278,7 @@ const Footer = ({ props }: { props: CloudBackupPageProps }): ReactElement | null
         <View style={styles.footer}>
           {state.upload && <Button label='Check again' tone='secondary' onPress={props.onRetry} testID='cloud-backup-check-upload' />}
           {(state.outdated || state.remoteChange) && <Button label='Back up again' onPress={props.onBackUp} testID='cloud-backup-update' />}
-          <Button label='Delete backup' tone='destructiveOutline' onPress={props.onDelete} testID='cloud-backup-delete' />
+          <Button label='Delete backup' tone='destructiveSecondary' onPress={props.onDelete} testID='cloud-backup-delete' />
         </View>
       );
   }
@@ -315,17 +308,29 @@ export const CloudBackupPage = (props: CloudBackupPageProps): ReactElement => {
         description='Your wallet password unlocks the keys to back up.'
         confirmLabel='Continue'
       />
-      <Dialog
+      <BottomSheet
         visible={props.deleteDialogVisible}
-        title='Delete backup?'
+        icon='info'
+        title='Are you sure?'
         description={props.deleteDialogDescription
-          ?? `The wallet stays on this device, but you won't be able to restore it from ${providerName} until you back up again.`}
-        confirmLabel='Delete'
-        destructive
-        loading={props.deleting}
-        onConfirm={props.onConfirmDelete}
-        onCancel={props.onCancelDelete}
-      />
+          ?? `If you delete your ${providerName} backup, you'll only be able to recover your wallet with a manual backup of your recovery phrase. Your assets can't be recovered if you lose your recovery phrase.`}
+        dismissible={!props.deleting}
+        onClose={props.onCancelDelete}
+      >
+        <View style={styles.sheetActions}>
+          <Button label='Close' tone='secondary' fullWidth={false} style={styles.sheetAction} disabled={props.deleting} onPress={props.onCancelDelete} testID='cloud-backup-delete-cancel' />
+          <Button
+            label='Delete'
+            tone='destructiveSecondary'
+            fullWidth={false}
+            style={styles.sheetAction}
+            loading={props.deleting}
+            loadingLabel='Delete'
+            onPress={props.onConfirmDelete}
+            testID='cloud-backup-delete-confirm'
+          />
+        </View>
+      </BottomSheet>
       {props.deletePasswordSheet && (
         <PasswordSheet
           {...props.deletePasswordSheet}

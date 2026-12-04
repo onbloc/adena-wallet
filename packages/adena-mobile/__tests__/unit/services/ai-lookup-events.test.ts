@@ -113,8 +113,8 @@ describe('toLookupEvent lookups without a card of their own', () => {
       type: 'activities',
       address: WALLET,
       activities: [
-        { hash: HASH, title: 'Send', direction: 'out', amount: { value: '15000000', denom: 'ugnot' }, to: PEER },
-        { title: 'Receive', direction: 'in', amount: { value: '2000000', denom: 'ugnot' }, from: PEER },
+        { hash: HASH, title: 'Sent', direction: 'out', amount: { value: '15000000', denom: 'ugnot' }, to: PEER },
+        { title: 'Received', direction: 'in', amount: { value: '2000000', denom: 'ugnot' }, from: PEER },
       ],
     });
   });
@@ -176,9 +176,9 @@ describe('toLookupEvent lookups without a card of their own', () => {
     expect(drawing?.summary).toBeUndefined();
     expect(drawing?.event).toMatchObject({
       type: 'transaction',
-      activity: { hash: HASH, title: 'Send', direction: 'out', status: 'SUCCESS', amount: { value: '15000000', denom: 'ugnot' }, networkFee: { value: '1030', denom: 'ugnot' }, height: 1840188 },
+      activity: { hash: HASH, title: 'Sent', direction: 'out', status: 'SUCCESS', amount: { value: '15000000', denom: 'ugnot' }, networkFee: { value: '1030', denom: 'ugnot' }, height: 1840188 },
     });
-    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [PEER] })?.event).toMatchObject({ activity: { title: 'Receive', direction: 'in' } });
+    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [PEER] })?.event).toMatchObject({ activity: { title: 'Received', direction: 'in' } });
     expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [] })?.event).toMatchObject({ activity: { title: 'Transfer', direction: 'none' } });
   });
 

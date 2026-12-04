@@ -1,22 +1,25 @@
-import React, { ReactElement } from 'react';
+import React, { ReactElement, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarColor } from '../../../domain/account';
-import { useRefreshControlColors } from '../../../theme';
-import { Avatar, Badge, Button, IconButton, Text, TextColor } from '../../atoms';
+import { useRefreshControlColors, useThemeColors } from '../../../theme';
+import { formatAddress } from '../../../utils/address';
+import { Badge, Button, Icon, IconButton, IconName, Text, TextColor } from '../../atoms';
 import {
-  AddressRow,
+  ActionGrid,
   AssetRow,
   AssetRowSkeleton,
-  BalanceHeader,
+  BalanceCard,
+  BottomSheet,
   EmptyState,
   InlineAlert,
   NftCard,
-  OptionCard,
+  PopoverMenu,
   Tabs,
   TokenImage,
   useFloatingNavigationClearance,
+  WalletAvatar,
 } from '../../molecules';
 import { AssetItemView, NftCardView } from '../../view-models';
 import { useStyles } from './wallet-home.styles';
@@ -32,6 +35,7 @@ export interface WalletHomePageProps {
   isTestnet: boolean;
   headline?: string;
   headlineCaption?: string;
+  // Unused on the inverted balance card, where status colors lack contrast; the sign carries the trend.
   headlineCaptionColor?: TextColor;
   headlineLoading: boolean;
   error?: string;
@@ -39,6 +43,13 @@ export interface WalletHomePageProps {
   assetsLoading?: boolean;
   assetPlaceholderCount?: number;
   assets: AssetItemView[];
+  // Tokens the user hid in Manage tokens, listed under a collapsible "Hidden tokens (N)" row.
+  hiddenCount?: number;
+  hiddenAssets?: AssetItemView[];
+  hiddenExpanded?: boolean;
+  onToggleHidden?: () => void;
+  // Wallet holds no balance: getting-started rows replace the token list.
+  emptyGuide?: boolean;
   collections: NftCardView[];
   // Caption above the NFT grid, e.g. "3 collectibles · 2 collections".
   nftSummary?: string;
@@ -62,31 +73,52 @@ export interface WalletHomePageProps {
   onManageTokens: () => void;
   // Buy is shown disabled when omitted.
   onBuy?: () => void;
+  // Fills the Buy slot while no on-ramp is wired.
+  onSwap?: () => void;
   onSend: () => void;
   onReceive: () => void;
   // Shown until a new wallet's recovery phrase was viewed or its cloud backup confirmed.
   onBackUpPhrase?: () => void;
-  onManageNfts: () => void;
+  // Hidden when the account holds no NFTs; collections the user hid still count.
+  onManageNfts?: () => void;
+  // Long-press menu on a collection card; no menu when omitted.
+  onHideCollection?: (collectionId: string) => void;
+  // Watch-only wallet: no action grid or backup reminder, plus a view-only footer.
+  viewOnly?: boolean;
 }
 
-const NftGrid = ({ collections, imageRetryKey, onOpen }: { collections: NftCardView[]; imageRetryKey?: number; onOpen: (key: string) => void }): ReactElement => {
+interface NftGridProps {
+  collections: NftCardView[];
+  imageRetryKey?: number;
+  onOpen: (key: string) => void;
+  onHide?: (key: string) => void;
+}
+
+const NftGrid = ({ collections, imageRetryKey, onOpen, onHide }: NftGridProps): ReactElement => {
   const styles = useStyles();
 
   return (
     <View style={styles.grid}>
       {collections.map((collection) => {
         const handlePress = (): void => onOpen(collection.key);
+        const handleHide = (): void => onHide?.(collection.key);
+        const renderCard = (onLongPress?: () => void): ReactElement => (
+          <NftCard
+            title={collection.title}
+            subtitle={collection.subtitle}
+            imageUri={collection.imageUri}
+            imageLoading={collection.imageLoading}
+            imageRetryKey={imageRetryKey}
+            onPress={handlePress}
+            onLongPress={onLongPress}
+          />
+        );
 
         return (
           <View key={collection.key} style={styles.gridCell}>
-            <NftCard
-              title={collection.title}
-              subtitle={collection.subtitle}
-              imageUri={collection.imageUri}
-              imageLoading={collection.imageLoading}
-              imageRetryKey={imageRetryKey}
-              onPress={handlePress}
-            />
+            {onHide
+              ? <PopoverMenu items={[{ key: 'hide', label: 'Hide collection', icon: 'eyeOff', destructive: true, onPress: handleHide }]} renderTrigger={renderCard} />
+              : renderCard()}
           </View>
         );
       })}
@@ -95,6 +127,18 @@ const NftGrid = ({ collections, imageRetryKey, onOpen }: { collections: NftCardV
 };
 
 const DEFAULT_PLACEHOLDER_ROWS = 3;
+
+const ViewOnlyFooter = (): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.viewOnlyFooter} testID='home-view-only'>
+      <Icon name='eye' size={20} color={colors.icon.primary} />
+      <Text variant='body'>This is a view-only wallet</Text>
+    </View>
+  );
+};
 
 const AssetListSkeleton = ({ count }: { count: number }): ReactElement => {
   const styles = useStyles();
@@ -106,20 +150,120 @@ const AssetListSkeleton = ({ count }: { count: number }): ReactElement => {
   );
 };
 
+interface AssetListProps {
+  assets: AssetItemView[];
+  onOpen: (key: string) => void;
+  // Hidden token rows show the quantity only.
+  quantityOnly?: boolean;
+  testID?: string;
+}
+
+const AssetList = ({ assets, onOpen, quantityOnly = false, testID }: AssetListProps): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.assetList} testID={testID}>
+      {assets.map((asset) => {
+        const handlePress = (): void => onOpen(asset.key);
+
+        return (
+          <AssetRow
+            key={asset.key}
+            name={asset.name}
+            quantity={asset.quantity}
+            value={quantityOnly ? undefined : asset.value}
+            change={!quantityOnly && asset.change ? { label: asset.change, trend: asset.trend } : undefined}
+            loading={asset.loading}
+            valueLoading={!quantityOnly && asset.valueLoading}
+            icon={<TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} />}
+            onPress={handlePress}
+          />
+        );
+      })}
+    </View>
+  );
+};
+
+interface GuideRowProps {
+  icon: IconName;
+  title: string;
+  description: string;
+  // Short status before the chevron, e.g. "Required".
+  status?: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+  testID?: string;
+}
+
+const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPress, testID }: GuideRowProps): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <Pressable
+      accessibilityRole='button'
+      accessibilityLabel={accessibilityLabel ?? title}
+      onPress={onPress}
+      testID={testID}
+      style={({ pressed }) => [styles.reminder, pressed && styles.pressed]}
+    >
+      <Icon name={icon} size={24} color={colors.icon.primary} />
+      <View style={styles.reminderTexts}>
+        <Text variant='row'>{title}</Text>
+        <Text variant='meta' color='secondary'>{description}</Text>
+      </View>
+      {status && <Text variant='meta' color='secondary'>{status}</Text>}
+      <Icon name='chevronRight' size={20} color={colors.icon.primary} />
+    </Pressable>
+  );
+};
+
+const BackupReminder = ({ onPress }: { onPress: () => void }): ReactElement => (
+  <GuideRow
+    icon='shield'
+    title='Back up your wallet'
+    description='Set up a recovery plan if you ever lose your phone or get a new one.'
+    status='Required'
+    accessibilityLabel='Back up your wallet, required'
+    onPress={onPress}
+    testID='home-backup-reminder'
+  />
+);
+
 export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const refreshColors = useRefreshControlColors();
   const styles = useStyles();
+  const colors = useThemeColors();
   const bottomClearance = useFloatingNavigationClearance();
+  const hiddenCount = props.hiddenCount ?? 0;
+  const [hiddenHelpVisible, setHiddenHelpVisible] = useState(false);
+  const showGuide = Boolean(props.emptyGuide) && !props.viewOnly && !props.assetsLoading;
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <View style={styles.topBar}>
-        <Pressable accessibilityRole='button' accessibilityLabel='Switch account' onPress={props.onOpenAccounts} style={styles.identity}>
-          <Avatar name={props.accountName} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} />
-          <Text variant='row' numberOfLines={1} style={styles.identityName}>{props.accountName}</Text>
-        </Pressable>
-        <IconButton icon='scan' variant='surface' accessibilityLabel='Scan QR code' onPress={props.onScan} />
-        <IconButton icon='settings' variant='surface' accessibilityLabel='Settings' onPress={props.onOpenSettings} />
+        <View style={styles.identity}>
+          {/* Extra touch target; screen readers use the name button below. */}
+          <Pressable onPress={props.onOpenAccounts} accessible={false} importantForAccessibility='no-hide-descendants'>
+            <WalletAvatar name={props.accountName} size={40} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} viewOnly={props.viewOnly} />
+          </Pressable>
+          <View style={styles.identityTexts}>
+            <Pressable accessibilityRole='button' accessibilityLabel='Switch account' onPress={props.onOpenAccounts} style={styles.identityName}>
+              <Text variant='row' numberOfLines={1}>{props.accountName}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole='button'
+              accessibilityLabel='Copy address'
+              onPress={props.onCopyAddress}
+              hitSlop={{ top: 4, bottom: 8 }}
+              style={({ pressed }) => [styles.address, pressed && styles.pressed]}
+            >
+              <Text variant='meta' color='secondary' numberOfLines={1}>{formatAddress(props.address)}</Text>
+              <Icon name='copy' size={12} color={colors.icon.secondary} />
+            </Pressable>
+          </View>
+        </View>
+        <IconButton icon='settings' accessibilityLabel='Settings' onPress={props.onOpenSettings} />
       </View>
       <ScrollView
         contentContainerStyle={[styles.content, { paddingBottom: bottomClearance }]}
@@ -131,53 +275,71 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
             <Badge label={props.networkName} tone='warning' />
           </View>
         )}
-        <BalanceHeader
-          value={props.headline}
-          caption={props.headlineCaption}
-          captionColor={props.headlineCaptionColor}
-          loading={props.headlineLoading}
-        />
-        <AddressRow address={props.address} onCopy={props.onCopyAddress} />
+        <BalanceCard value={props.headline} caption={props.headlineCaption} loading={props.headlineLoading} />
         {props.error && <InlineAlert tone='error' title='Unable to load balances' description={props.error} />}
-        <View style={styles.actions}>
-          <Button label='Buy' tone='secondary' size='compact' style={styles.action} disabled={!props.onBuy} onPress={props.onBuy} testID='home-buy' />
-          <Button label='Send' tone='secondary' size='compact' style={styles.action} onPress={props.onSend} testID='home-send' />
-          <Button label='Receive' tone='secondary' size='compact' style={styles.action} onPress={props.onReceive} testID='home-receive' />
-        </View>
-        {props.onBackUpPhrase && (
-          <OptionCard
-            icon='key'
-            title='Back up your recovery phrase'
-            description='Without it, this wallet cannot be restored on another device.'
-            onPress={props.onBackUpPhrase}
-            testID='home-backup-reminder'
+        {!props.viewOnly && (
+          <ActionGrid
+            items={[
+              // Buy shows only once an on-ramp is wired; until then Swap takes its slot when available.
+              ...(props.onBuy
+                ? [{ key: 'buy', label: 'Buy', icon: 'wallet' as const, onPress: props.onBuy, testID: 'home-buy' }]
+                : props.onSwap ? [{ key: 'swap', label: 'Swap', icon: 'swap' as const, onPress: props.onSwap, testID: 'home-swap' }] : []),
+              { key: 'send', label: 'Send', icon: 'send', onPress: props.onSend, testID: 'home-send' },
+              { key: 'receive', label: 'Receive', icon: 'receive', onPress: props.onReceive, testID: 'home-receive' },
+              { key: 'scan', label: 'Scan', icon: 'scan', onPress: props.onScan, testID: 'home-scan' },
+            ]}
           />
         )}
+        {!props.viewOnly && props.onBackUpPhrase && <BackupReminder onPress={props.onBackUpPhrase} />}
         <Tabs
+          fill
           items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }]}
           selected={props.tab}
           onSelect={props.onTabChange}
         />
         {props.tab === 'tokens' && (
           <>
-            {props.assetsLoading && <AssetListSkeleton count={props.assetPlaceholderCount || DEFAULT_PLACEHOLDER_ROWS} />}
-            {!props.assetsLoading && props.assets.map((asset) => {
-              const handlePress = (): void => props.onOpenToken(asset.key);
-
-              return (
-                <AssetRow
-                  key={asset.key}
-                  name={asset.name}
-                  quantity={asset.quantity}
-                  value={asset.value}
-                  change={asset.change ? { label: asset.change, trend: asset.trend } : undefined}
-                  loading={asset.loading}
-                  valueLoading={asset.valueLoading}
-                  icon={<TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} />}
-                  onPress={handlePress}
-                />
-              );
-            })}
+            {props.assetsLoading
+              ? <AssetListSkeleton count={props.assetPlaceholderCount || DEFAULT_PLACEHOLDER_ROWS} />
+              : showGuide
+                ? (
+                    <View testID='home-empty-guide'>
+                      <GuideRow
+                        icon='receive'
+                        title='Receive funds'
+                        description='Transfer tokens from another wallet or crypto exchange.'
+                        onPress={props.onReceive}
+                        testID='home-guide-receive'
+                      />
+                    </View>
+                  )
+                : <AssetList assets={props.assets} onOpen={props.onOpenToken} />}
+            {hiddenCount > 0 && props.onToggleHidden && (
+              <Pressable
+                accessibilityRole='button'
+                accessibilityState={{ expanded: Boolean(props.hiddenExpanded) }}
+                onPress={props.onToggleHidden}
+                testID='home-hidden-tokens'
+                style={({ pressed }) => [styles.hiddenToggle, props.hiddenExpanded && styles.hiddenToggleExpanded, pressed && styles.pressed]}
+              >
+                <Text variant={props.hiddenExpanded ? 'section' : 'meta'} color='secondary'>{`Hidden tokens (${hiddenCount})`}</Text>
+                <Icon name={props.hiddenExpanded ? 'chevronUp' : 'chevronDown'} size={16} color={colors.icon.secondary} />
+              </Pressable>
+            )}
+            {hiddenCount > 0 && props.hiddenExpanded && (
+              <>
+                <AssetList assets={props.hiddenAssets ?? []} onOpen={props.onOpenToken} quantityOnly testID='home-hidden-token-list' />
+                <Pressable
+                  accessibilityRole='button'
+                  onPress={() => setHiddenHelpVisible(true)}
+                  testID='home-hidden-tokens-help'
+                  style={({ pressed }) => [styles.hiddenHelp, pressed && styles.pressed]}
+                >
+                  <Icon name='info' size={14} color={colors.icon.primary} />
+                  <Text variant='meta'>Learn more about hidden tokens</Text>
+                </Pressable>
+              </>
+            )}
             <Button label='Manage tokens' tone='tertiary' size='compact' onPress={props.onManageTokens} />
           </>
         )}
@@ -193,14 +355,24 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                 : (
                     <>
                       {props.nftSummary && <Text variant='meta' color='secondary'>{props.nftSummary}</Text>}
-                      <NftGrid collections={props.collections} imageRetryKey={props.imageRetryKey} onOpen={props.onOpenCollection} />
+                      <NftGrid collections={props.collections} imageRetryKey={props.imageRetryKey} onOpen={props.onOpenCollection} onHide={props.onHideCollection} />
                     </>
                   )
         )}
-        {props.tab === 'nfts' && props.nftSupported && (
+        {props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
           <Button label='Manage NFTs' tone='tertiary' size='compact' onPress={props.onManageNfts} />
         )}
+        {props.viewOnly && <ViewOnlyFooter />}
       </ScrollView>
+      <BottomSheet
+        visible={hiddenHelpVisible}
+        icon='eyeOff'
+        title='Hidden tokens'
+        description='These are tokens you hid from Manage tokens or a token’s menu. They stay in your wallet but are left out of your total balance. Show them again from the same place.'
+        onClose={() => setHiddenHelpVisible(false)}
+      >
+        <Button label='Got it' onPress={() => setHiddenHelpVisible(false)} />
+      </BottomSheet>
     </SafeAreaView>
   );
 };

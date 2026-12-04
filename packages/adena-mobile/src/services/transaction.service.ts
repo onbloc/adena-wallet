@@ -1,7 +1,7 @@
 import { fromBase64 } from '@cosmjs/encoding';
 
 import { AppError, AppErrorCode, TransactionPendingError } from '../core/errors';
-import { Account } from '../domain/account';
+import { Account, requireKeyAccount } from '../domain/account';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, FeeSelection } from '../domain/fee';
 import { Network } from '../domain/network';
 import { Token } from '../domain/token';
@@ -158,10 +158,11 @@ export class TransactionService {
   }
 
   estimateFee(draft: TransactionDraft, account: Account, network: Network, { signing = true }: EstimateFeeOptions = {}): Promise<FeeEstimate> {
+    const keyAccount = requireKeyAccount(account);
     const signer: SimulationSigner = {
-      publicKey: fromBase64(account.publicKey),
+      publicKey: fromBase64(keyAccount.publicKey),
       withKey: signing && this.keyringSession.isUnlocked()
-        ? <T>(task: (key: SigningKey) => Promise<T>): Promise<T> => this.keyringSession.withKeyPair(account.keyringId, account.hdIndex, task)
+        ? <T>(task: (key: SigningKey) => Promise<T>): Promise<T> => this.keyringSession.withKeyPair(keyAccount.keyringId, keyAccount.hdIndex, task)
         : undefined,
     };
 
@@ -260,9 +261,10 @@ export class TransactionService {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Transaction network does not match');
     }
 
+    const { keyringId, hdIndex } = requireKeyAccount(account);
     const chain = this.chainRegistry.forNetwork(network);
 
-    return this.keyringSession.withKeyPair(account.keyringId, account.hdIndex, keyPair =>
+    return this.keyringSession.withKeyPair(keyringId, hdIndex, keyPair =>
       chain.signTransaction(draft, keyPair, network, pin));
   }
 

@@ -36,12 +36,20 @@ describe('BottomSheet without a sheet navigator', () => {
     const onClose = jest.fn();
 
     await render(renderSheet({ description: 'Details', onClose }));
-    expect(screen.getByRole('header', { name: 'Sheet title' })).toBeTruthy();
-    expect(screen.getByText('Details')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 34 });
+    expect(screen.getByText('Details')).toHaveStyle({ fontSize: 13 });
     expect(screen.getByText('Body')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the sheet and its content views unflattened so a ScrollView stays nested', async () => {
+    await render(renderSheet());
+    const sheet = screen.getByTestId('sheet-drag-area').parent;
+
+    expect(sheet?.props.collapsable).toBe(false);
+    expect(screen.getByText('Body').parent?.props.collapsable).toBe(false);
   });
 
   it('hides the close button when not dismissible', async () => {

@@ -5,6 +5,7 @@ import { RestoreBackupPage, RestoreBackupPageState, RestoreBackupVersionOption, 
 import { toErrorMessage } from '../../../core/error-message';
 import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
+import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName, describeBackupError, formatBackupTime } from '../../../presenters/cloud-backup.presenter';
 import { useRestorableBackupsQuery } from '../../../queries/cloud-backup.queries';
@@ -102,7 +103,7 @@ export const RestoreBackupScreen = ({ navigation }: NativeStackScreenProps<Onboa
 
       setRestoreBackup(content);
       setPassword('');
-      navigation.navigate('ProtectWallet');
+      navigation.navigate(AFTER_WALLET_SETUP);
     }
     catch (openError) {
       if (operation !== operationRef.current) {

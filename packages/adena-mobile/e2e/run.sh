@@ -142,6 +142,21 @@ fi
 
 echo "e2e: platform=$PLATFORM app id=$APP_ID${DEVICE:+ device=$DEVICE}" >&2
 
+# Another build registering adena:// (e.g. a side-installed test bundle) receives the deep links instead.
+if [ "$PLATFORM" = ios ]; then
+  IFS=',' read -r -a SIM_IDS <<< "${DEVICE:-booted}"
+
+  for id in "${SIM_IDS[@]}"; do
+    id="$(printf '%s' "$id" | tr -d '[:space:]')"
+    [ -z "$id" ] && continue
+    conflicts="$(node e2e/scripts/find-scheme-conflicts.mjs "$id" "$APP_ID" adena | tr '\n' ' ')"
+
+    if [ -n "$conflicts" ]; then
+      fail "simulator $id has other apps registering adena:// ($conflicts); remove them with 'xcrun simctl uninstall $id <bundle id>'"
+    fi
+  done
+fi
+
 exec "$MAESTRO_BIN" test \
   -e APP_ID="$APP_ID" \
   -e MNEMONIC="$MNEMONIC" \

@@ -13,8 +13,10 @@ export class ActivityService {
   }
 
   getActivities(account: Account, network: Network, filter: ActivityFilter, cursor?: string | null): Promise<Page<Activity>> {
-    const address = this.accountService.getAddress(account, network);
+    return this.getActivitiesOf(this.accountService.getAddress(account, network), network, filter, cursor);
+  }
 
+  getActivitiesOf(address: string, network: Network, filter: ActivityFilter, cursor?: string | null): Promise<Page<Activity>> {
     return this.chainRegistry.history(network).getActivities(address, network, filter, cursor);
   }
 }

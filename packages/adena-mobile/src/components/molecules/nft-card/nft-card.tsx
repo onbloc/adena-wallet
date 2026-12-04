@@ -1,6 +1,8 @@
 import React, { ReactElement } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { HapticKind } from '../../../domain/haptics';
+import { useHaptics } from '../../../hooks/use-haptics';
 import { Text } from '../../atoms';
 import { NftImage } from '../nft-image';
 import { styles } from './nft-card.styles';
@@ -14,28 +16,40 @@ export interface NftCardProps {
   // Dense grids lead with a small subtitle label above an emphasized title.
   compact?: boolean;
   onPress?: () => void;
+  onLongPress?: () => void;
 }
 
-export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey, compact = false, onPress }: NftCardProps): ReactElement => (
-  <Pressable
-    accessibilityRole='button'
-    accessibilityLabel={compact && subtitle ? `${subtitle} ${title}` : title}
-    onPress={onPress}
-    style={styles.card}
-  >
-    <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} />
-    {compact
-      ? (
-          <View style={styles.texts}>
-            {subtitle && <Text variant='meta' numberOfLines={1}>{subtitle}</Text>}
-            <Text variant='row' numberOfLines={1}>{title}</Text>
-          </View>
-        )
-      : (
-          <View style={styles.texts}>
-            <Text variant='row' numberOfLines={1}>{title}</Text>
-            {subtitle && <Text variant='meta' color='secondary' numberOfLines={1}>{subtitle}</Text>}
-          </View>
-        )}
-  </Pressable>
-);
+export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey, compact = false, onPress, onLongPress }: NftCardProps): ReactElement => {
+  const playHaptic = useHaptics();
+
+  // A long press opens a menu, so it gets the tap that confirms the hold.
+  const handleLongPress = onLongPress && ((): void => {
+    playHaptic(HapticKind.IMPACT);
+    onLongPress();
+  });
+
+  return (
+    <Pressable
+      accessibilityRole='button'
+      accessibilityLabel={compact && subtitle ? `${subtitle} ${title}` : title}
+      onPress={onPress}
+      onLongPress={handleLongPress}
+      style={styles.card}
+    >
+      <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} />
+      {compact
+        ? (
+            <View style={styles.texts}>
+              {subtitle && <Text variant='meta' numberOfLines={1}>{subtitle}</Text>}
+              <Text variant='row' numberOfLines={1}>{title}</Text>
+            </View>
+          )
+        : (
+            <View style={styles.texts}>
+              <Text variant='row' numberOfLines={1}>{title}</Text>
+              {subtitle && <Text variant='meta' color='secondary' numberOfLines={1}>{subtitle}</Text>}
+            </View>
+          )}
+    </Pressable>
+  );
+};

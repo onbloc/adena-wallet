@@ -2,19 +2,24 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement } from 'react';
 
 import { NftDetailPage } from '../../../components/pages';
+import { isWatchAccount } from '../../../domain/account';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftArtworkQuery, useNftMetadataQuery } from '../../../queries/nft.queries';
+import { formatAddress } from '../../../utils/address';
 
 export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftDetail'>): ReactElement => {
-  const { collection, item } = route.params;
+  const { collection, item, ownerAddress } = route.params;
+  // Opened from Search highlights rather than from someone's holdings.
+  const fromCollection = Boolean(route.params.viewOnly);
+  const viewOnly = fromCollection || Boolean(ownerAddress);
   const { account, network } = useWalletSnapshot();
   const uri = useNftArtworkQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const metadata = useNftMetadataQuery(network, item.packagePath, item.nftId, collection.supportsMetadata);
   const meta = metadata.data;
 
   // Details open from the collection page, so return to it instead of stacking another copy.
-  const handleOpenCollection = (): void => navigation.popTo('NftCollection', { collection });
+  const handleOpenCollection = (): void => navigation.popTo('NftCollection', fromCollection ? { collection, allItems: true } : { collection, ownerAddress });
 
   const handleSend = (): void => navigation.navigate('SendNft', { collection, item });
 
@@ -29,11 +34,11 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       rows={[
         { label: 'Token ID', value: item.nftId },
         { label: 'Network', value: network.networkName },
-        { label: 'Owned by', value: account?.name ?? '-' },
+        ...(viewOnly && !ownerAddress ? [] : [{ label: 'Owned by', value: ownerAddress ? formatAddress(ownerAddress) : account?.name ?? '-' }]),
       ]}
       traits={(meta?.attributes ?? []).map(attribute => ({ label: attribute.traitType, value: attribute.value }))}
       onOpenCollection={handleOpenCollection}
-      onSend={handleSend}
+      onSend={viewOnly || isWatchAccount(account) ? undefined : handleSend}
       onBack={navigation.goBack}
     />
   );

@@ -38,8 +38,8 @@ const meta = {
     onOpenMemo: fn(),
     onCloseMemo: fn(),
     tokenOptions: [
-      { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', balanceLabel: '11,301.850689 GNOT' },
-      { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', balanceLabel: '49,985,441.056734 GNS' },
+      { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', localIcon: 'gnot', balanceLabel: '11,301.850689 GNOT', valueLabel: '$1,243.20', changeLabel: '+2.41%', trend: 'positive' },
+      { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', balanceLabel: '49,985,441.056734 GNS', valueLabel: '$812.04', changeLabel: '-0.85%', trend: 'negative' },
     ],
     tokenPickerVisible: false,
     onOpenTokenPicker: fn(),
@@ -64,6 +64,8 @@ export const Review: Story = {
   args: {
     review: {
       amountLabel: '1 GNOT',
+      amountValue: '1',
+      fromName: 'Account 1',
       amountFiatLabel: '≈ $0.42',
       recipientName: '123123123',
       recipientAddress: SAMPLE_RECIPIENT,

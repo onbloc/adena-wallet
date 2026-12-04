@@ -1,6 +1,6 @@
-import { isRawAmount, SwapType } from '../../../domain/swap';
+import { isRawAmount, SwapKind, SwapType } from '../../../domain/swap';
 import { DexSwapConfig, Grc20RegistryConfig, isTokenPath } from '../../../resources';
-import { isValidAddress } from '../../../utils/address';
+import { derivePackageAddress, isValidAddress } from '../../../utils/address';
 import { registryApprove, resolveRouteArgs } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
 import { parseRegistryKey } from './gno-token-key';
@@ -125,4 +125,56 @@ export const buildSwapMessages = (input: SwapMessagesInput): GnoMessage[] => {
   }
 
   return messages;
+};
+
+export interface WrapMessagesInput {
+  caller: string;
+  config: DexSwapConfig;
+  kind: typeof SwapKind.WRAP | typeof SwapKind.UNWRAP;
+  input: Pick<SwapMessageToken, 'native' | 'swapPath'>;
+  output: Pick<SwapMessageToken, 'native' | 'swapPath'>;
+  // Raw amount; wrapping is 1:1, so it is both what leaves and what arrives.
+  amount: string;
+}
+
+// GNOT: wugnot.Deposit (coins sent) / wugnot.Withdraw. Both assert an origin call, so they must be MsgCalls.
+// GRC20: underlying.Approve(wrapper, amount) -> wrapper.Wrap(amount) / wrapper.Unwrap(amount).
+export const buildWrapMessages = ({ caller, config, kind, input, output, amount }: WrapMessagesInput): GnoMessage[] => {
+  if (!isValidAddress(caller)) {
+    throw new Error('invalid swap address');
+  }
+
+  if (!isPositiveRaw(amount)) {
+    throw new Error('invalid swap amount');
+  }
+
+  const wrap = kind === SwapKind.WRAP;
+  const plain = wrap ? input : output;
+  const wrapped = wrap ? output : input;
+  const native = config.wrappedNative;
+
+  if (plain.native) {
+    if (wrapped.native || wrapped.swapPath !== native.tokenPath) {
+      throw new Error('invalid swap token');
+    }
+
+    if (wrap && BigInt(amount) < BigInt(native.minDeposit)) {
+      throw new Error('amount is below the wrap minimum');
+    }
+
+    return [wrap
+      ? call(caller, native.packagePath, 'Deposit', null, `${amount}${native.denom}`)
+      : call(caller, native.packagePath, 'Withdraw', [amount])];
+  }
+
+  const pair = config.wrappedTokens.find(item => item.underlying.tokenPath === plain.swapPath && item.tokenPath === wrapped.swapPath);
+  const underlyingPkg = pair ? parseRegistryKey(pair.underlying.tokenPath)?.pkgPath : undefined;
+
+  if (!pair || !underlyingPkg || wrapped.native) {
+    throw new Error('invalid swap token');
+  }
+
+  return wrap
+    ? [call(caller, underlyingPkg, 'Approve', [derivePackageAddress(pair.packagePath), amount]), call(caller, pair.packagePath, 'Wrap', [amount])]
+    : [call(caller, pair.packagePath, 'Unwrap', [amount])];
 };

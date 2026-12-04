@@ -8,6 +8,7 @@ import { MainTab } from '../components/view-models';
 import { ActivityScreen } from '../containers/main/activity-screen';
 import { HomeScreen } from '../containers/main/home-screen';
 import { useContainer } from '../di/container-provider';
+import { isWatchAccount } from '../domain/account';
 import { useWalletSnapshot } from '../hooks/use-wallet-snapshot';
 import { useThemeColors } from '../theme';
 import { MainTabParamList } from './types';
@@ -48,9 +49,9 @@ const TabBar = ({ state, navigation, showSwap, showChat }: BottomTabBarProps & {
 export const MainTabs = (): ReactElement => {
   const colors = useThemeColors();
   const { swapService, aiAssistantService } = useContainer();
-  const { network } = useWalletSnapshot();
-  // Swap needs GnoSwap metadata for the network (none on AtomOne or custom networks).
-  const showSwap = swapService.isSupported(network);
+  const { network, account } = useWalletSnapshot();
+  // Swap needs GnoSwap metadata for the network (none on AtomOne or custom networks) and an account that can sign.
+  const showSwap = swapService.isSupported(network) && !isWatchAccount(account);
   const showChat = aiAssistantService.isSupported(network);
 
   const tabBarTabsNavigator = (props: BottomTabBarProps): React.JSX.Element => <TabBar {...props} showSwap={showSwap} showChat={showChat} />;

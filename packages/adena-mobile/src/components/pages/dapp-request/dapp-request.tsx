@@ -1,10 +1,13 @@
 import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
+import { formatAddress } from '../../../utils/address';
 import { Button, Skeleton } from '../../atoms';
-import { Card, Dialog, InlineAlert, KeyValueRow, Screen, TopBar } from '../../molecules';
+import { Dialog, InlineAlert, KeyValueRow, Screen } from '../../molecules';
 import { DappMessageList, DappMessageView } from './dapp-message-list';
+import { DappPermissions, DappPermissionView } from './dapp-permissions';
 import { styles } from './dapp-request.styles';
+import { DappRequestTitle } from './dapp-request-title';
 import { DappRequester } from './dapp-requester';
 
 export interface DappRequestPageProps {
@@ -15,6 +18,8 @@ export interface DappRequestPageProps {
   networkName: string;
   accountName: string;
   address: string;
+  // Connect requests list what approving grants.
+  permissions?: DappPermissionView[];
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
@@ -34,10 +39,9 @@ export interface DappRequestPageProps {
 
 export const DappRequestPage = (props: DappRequestPageProps): ReactElement => (
   <Screen
-    header={<TopBar title={props.title} />}
     footer={(
       <View style={styles.actions}>
-        <Button label='Reject' tone='secondary' style={styles.action} disabled={props.approving} onPress={props.onReject} testID='dapp-reject' />
+        <Button label='Cancel' tone='secondary' style={styles.action} disabled={props.approving} onPress={props.onReject} testID='dapp-reject' />
         <Button
           label={props.approveLabel}
           style={styles.action}
@@ -49,12 +53,11 @@ export const DappRequestPage = (props: DappRequestPageProps): ReactElement => (
       </View>
     )}
   >
-    <DappRequester style={styles.origin} dappName={props.dappName} origin={props.origin} callerPackage={props.callerPackage} />
-    <Card>
-      <KeyValueRow label='Account' value={props.accountName} />
-      <KeyValueRow label='Address' value={props.address} multiline />
-      <KeyValueRow label='Network' value={props.networkName} />
-    </Card>
+    <DappRequestTitle title={props.title} />
+    <DappRequester dappName={props.dappName} origin={props.origin} callerPackage={props.callerPackage} />
+    {/* Blocks approval, so it leads the details. */}
+    {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
+    {props.permissions && <DappPermissions permissions={props.permissions} />}
     {props.loading && <Skeleton height={120} />}
     <DappMessageList
       messages={props.messages}
@@ -62,10 +65,14 @@ export const DappRequestPage = (props: DappRequestPageProps): ReactElement => (
       onToggleCode={props.onToggleCode}
       codeReviewPending={props.codeReviewPending}
     />
-    {props.memo ? <KeyValueRow label='Memo' value={props.memo} multiline /> : null}
-    {props.fee && <KeyValueRow label='Network fee' value={props.fee} emphasis />}
+    <View>
+      {props.memo ? <KeyValueRow label='Memo' value={props.memo} multiline /> : null}
+      <KeyValueRow label='Network' value={props.networkName} />
+      {props.fee && <KeyValueRow label='Network cost' value={props.fee} />}
+      <KeyValueRow label='Wallet' value={props.accountName} />
+      <KeyValueRow label='Address' value={formatAddress(props.address)} />
+    </View>
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
-    {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.networkSwitch && (
       <Dialog
         visible={props.networkSwitch.visible}

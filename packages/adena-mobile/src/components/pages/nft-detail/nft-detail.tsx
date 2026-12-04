@@ -1,8 +1,9 @@
 import React, { ReactElement } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
-import { Button, Text } from '../../atoms';
-import { KeyValueRow, ListRow, NftImage, Screen, SectionLabel, TopBar } from '../../molecules';
+import { useThemeColors } from '../../../theme';
+import { Button, Icon, Text } from '../../atoms';
+import { NftImage, Screen, TopBar } from '../../molecules';
 import { useStyles } from './nft-detail.styles';
 
 export interface NftDetailPageProps {
@@ -33,6 +34,7 @@ const traitKeys = <T extends { label: string; value: string }>(traits: T[]): { k
   });
 };
 
+// Artwork beside the name and collection row, then description, detail rows and traits.
 export const NftDetailPage = ({
   name,
   collectionName,
@@ -47,35 +49,60 @@ export const NftDetailPage = ({
   onBack,
 }: NftDetailPageProps): ReactElement => {
   const styles = useStyles();
+  const colors = useThemeColors();
+  const collectionTexts = (
+    <View style={styles.collectionTexts}>
+      <Text variant='row' numberOfLines={2}>{collectionName}</Text>
+      {collectionDescription && <Text variant='meta' color='secondary' numberOfLines={1}>{collectionDescription}</Text>}
+    </View>
+  );
 
   return (
-    <Screen header={<TopBar title='NFT details' variant='root' onBack={onBack} />} footer={onSend && <Button label='Send' onPress={onSend} />}>
-      <View style={styles.image}>
-        <NftImage uri={imageUri} loading={imageLoading} size='70%' />
+    <Screen header={<TopBar onBack={onBack} />} footer={onSend && <Button label='Send' onPress={onSend} />}>
+      <View style={styles.hero}>
+        <View style={styles.image}>
+          <NftImage uri={imageUri} loading={imageLoading} />
+        </View>
+        <View style={styles.heroTexts}>
+          <Text variant='title' numberOfLines={3} accessibilityRole='header'>{name}</Text>
+          {onOpenCollection
+            ? (
+                <Pressable
+                  accessibilityRole='button'
+                  accessibilityLabel={[collectionName, collectionDescription].filter(Boolean).join(', ')}
+                  onPress={onOpenCollection}
+                  style={({ pressed }) => [styles.collection, pressed && styles.pressed]}
+                >
+                  {collectionTexts}
+                  <Icon name='chevronRight' size={20} color={colors.icon.primary} />
+                </Pressable>
+              )
+            : <View style={styles.collection}>{collectionTexts}</View>}
+        </View>
       </View>
-      <View style={styles.names}>
-        <Text variant='title'>{name}</Text>
-        <Text variant='meta' color='secondary'>{collectionName}</Text>
-      </View>
-      {onOpenCollection && <ListRow label={collectionName} description={collectionDescription} onPress={onOpenCollection} />}
-      {description && <Text variant='body'>{description}</Text>}
+      {description && <Text variant='body' color='secondary'>{description}</Text>}
       {rows.length > 0 && (
-        <View style={styles.rows}>
-          {rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} emphasis />)}
+        <View>
+          {rows.map(row => (
+            <View key={row.label} style={styles.row}>
+              <Text variant='row'>{row.label}</Text>
+              <Text variant='meta' color='secondary' tabular selectable numberOfLines={1} style={styles.rowValue}>{row.value}</Text>
+            </View>
+          ))}
         </View>
       )}
       {traits.length > 0 && (
-        <>
-          <SectionLabel label='Traits' />
+        <View style={styles.traitsSection}>
+          <Text variant='section' accessibilityRole='header'>Traits</Text>
           <View style={styles.traits}>
             {traitKeys(traits).map(({ key, trait }) => (
               <View key={key} style={styles.trait}>
                 <Text variant='meta' color='secondary'>{trait.label}</Text>
-                <Text variant='row'>{trait.value}</Text>
+                <Text variant='meta'>{trait.value}</Text>
               </View>
             ))}
           </View>
-        </>
+        </View>
       )}
     </Screen>
   );

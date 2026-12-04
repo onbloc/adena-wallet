@@ -29,12 +29,23 @@ export const queryKeys = {
   nftCollectionsOf: (networkId: string, address: string) => [...queryKeys.all, 'nft-collections-of', networkId, address] as const,
   nftItems: (networkId: string, accountId: string, collectionId: string) =>
     [...queryKeys.all, 'nft-items', networkId, accountId, collectionId] as const,
+  nftCollectionLogos: (networkId: string) => [...queryKeys.all, 'nft-collection-logos', networkId] as const,
   nftUris: (networkId: string) => [...queryKeys.all, 'nft-uri', networkId] as const,
   nftUri: (networkId: string, packagePath: string, nftId: string) => [...queryKeys.nftUris(networkId), packagePath, nftId] as const,
   nftMetadata: (networkId: string, packagePath: string, nftId: string) =>
     [...queryKeys.all, 'nft-metadata', networkId, packagePath, nftId] as const,
   marketData: (networkId: string, tokenId: string, range: string) => [...queryKeys.all, 'market', networkId, tokenId, range] as const,
   tokenInfo: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-info', networkId, tokenId] as const,
+  exploreTokens: (networkId: string) => [...queryKeys.all, 'explore', 'tokens', networkId] as const,
+  exploreNfts: (networkId: string) => [...queryKeys.all, 'explore', 'nfts', networkId] as const,
+  exploreToken: (networkId: string, tokenId: string) => [...queryKeys.all, 'explore', 'token', networkId, tokenId] as const,
+  collectionItems: (networkId: string, collectionId: string) => [...queryKeys.all, 'explore', 'collection-items', networkId, collectionId] as const,
+  // Any address, e.g. a profile opened from Search; separate from the wallet's own account caches.
+  addressHoldings: (networkId: string, address: string) => [...queryKeys.balances(), 'address', networkId, address] as const,
+  addressNftCollections: (networkId: string, address: string) => [...queryKeys.all, 'address-nft-collections', networkId, address] as const,
+  addressNftItems: (networkId: string, address: string, collectionId: string) =>
+    [...queryKeys.all, 'address-nft-items', networkId, address, collectionId] as const,
+  addressActivities: (networkId: string, address: string) => [...queryKeys.all, 'address-activities', networkId, address] as const,
   activities: (networkId: string, accountId: string, filterKey: string) =>
     [...queryKeys.all, 'activities', networkId, accountId, filterKey] as const,
 };

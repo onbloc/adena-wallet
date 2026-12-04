@@ -1,8 +1,7 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, spacing } from '../../../theme';
 
-import { spacing } from '../../../theme';
-
-export const styles = StyleSheet.create({
-  section: { gap: spacing.space8, marginTop: spacing.space8 },
-  rows: { gap: spacing.space4 },
-});
+export const useStyles = makeStyles(() => ({
+  identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.space16 },
+  texts: { flex: 1 },
+  addressRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
+}));

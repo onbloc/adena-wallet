@@ -50,6 +50,10 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       : { label: 'Medium', color: 'warning' }
     : undefined;
 
+  const livePasswordIssue = password ? findPasswordIssue(password) : null;
+  // Mismatch shows once the confirmation is as long as the password, so it does not flash while typing.
+  const confirmMismatch = confirmPassword.length >= password.length && confirmPassword.length > 0 && confirmPassword !== password;
+
   // Leaving mid-submit would let the stale phrase still create the wallet behind the user's back.
   useEffect(() => navigation.addListener('beforeRemove', (event) => {
     if (submittingRef.current) {
@@ -220,6 +224,8 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       onChangeConfirmPassword={handleChangeConfirmPassword}
       passwordError={passwordError}
       confirmError={confirmError}
+      passwordHint={livePasswordIssue ? PASSWORD_ISSUE_MESSAGE[livePasswordIssue] : undefined}
+      confirmHint={confirmMismatch ? PASSWORD_ISSUE_MESSAGE[PasswordIssue.NOT_MATCH] : undefined}
       submitting={submitting}
       onSubmit={submit}
       onBack={handleBack}

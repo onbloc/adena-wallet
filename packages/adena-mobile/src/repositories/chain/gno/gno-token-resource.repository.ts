@@ -58,6 +58,7 @@ const parseRoutes = (raw: unknown): Record<string, Grc20RouteFunc> | null => {
 // Curated token lists published in onbloc/gno-token-resource, cached per network.
 export class GnoTokenResourceRepository {
   private readonly cache = new Map<string, { at: number; value: Promise<CuratedTokenList> }>();
+  private readonly logoCache = new Map<string, { at: number; value: Promise<Record<string, string>> }>();
 
   constructor(private readonly http: HttpClient, private readonly baseUrl: string = REMOTE_RESOURCES.gnoTokenResourceBase) {}
 
@@ -79,6 +80,40 @@ export class GnoTokenResourceRepository {
     value.then(list => !list.complete && evict(), evict);
     this.cache.set(network.id, { at: Date.now(), value });
     return value;
+  }
+
+  // Collection logos from the GRC721 list, keyed by package path; empty when the list is unavailable.
+  getCollectionLogos(network: Network): Promise<Record<string, string>> {
+    const cached = this.logoCache.get(network.id);
+
+    if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+      return cached.value;
+    }
+
+    const value = this.http.request<{ pkg_path?: string; image?: string }[]>(`${this.baseUrl}/grc721/${network.id}.json`)
+      .then((items) => {
+        const logos: Record<string, string> = {};
+
+        for (const item of Array.isArray(items) ? items : []) {
+          const url = this.imageUrl(item.image);
+
+          if (item.pkg_path && url) {
+            logos[item.pkg_path] = url;
+          }
+        }
+
+        return logos;
+      });
+
+    this.logoCache.set(network.id, { at: Date.now(), value });
+    // A failed load is not cached, so the next call retries.
+    return value.catch(() => {
+      if (this.logoCache.get(network.id)?.value === value) {
+        this.logoCache.delete(network.id);
+      }
+
+      return {};
+    });
   }
 
   private imageUrl(path?: string): string | undefined {

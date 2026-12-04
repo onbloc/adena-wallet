@@ -3,9 +3,12 @@ import { TM2Error } from '@gnolang/tm2-js-client';
 import { NftCollection } from '../../../../../src/domain/nft';
 import { OnblocApiClient } from '../../../../../src/infrastructure/http/onbloc-api.client';
 import { GnoNftRepository } from '../../../../../src/repositories/chain/gno/gno-nft.repository';
+import { GnoTokenResourceRepository } from '../../../../../src/repositories/chain/gno/gno-token-resource.repository';
 import { BUILT_IN_NETWORKS } from '../../../../../src/resources';
 import { createFakeGnoProvider } from '../../../../helpers/fake-gno-provider';
 import { FakeHttpClient } from '../../../../helpers/fake-http';
+
+const RESOURCE_BASE = 'https://resource.test';
 
 const network = BUILT_IN_NETWORKS[0];
 const API = network.apiUrl!;
@@ -20,7 +23,7 @@ const setup = () => {
   const gno = createFakeGnoProvider();
   const http = new FakeHttpClient();
 
-  return { gno, http, repository: new GnoNftRepository(gno.factory, new OnblocApiClient(http)) };
+  return { gno, http, repository: new GnoNftRepository(gno.factory, new OnblocApiClient(http), new GnoTokenResourceRepository(http, RESOURCE_BASE)) };
 };
 
 const stringResult = (value: string) => `(${JSON.stringify(value)} string)\n(undefined)`;
@@ -327,6 +330,30 @@ describe('GnoNftRepository', () => {
         type: '/vm.m_call',
         value: { caller: OWNER, send: '', max_deposit: '', pkg_path: PKG, func: 'TransferFrom', args: [OWNER, 'g1to', '7'] },
       }]);
+    });
+  });
+
+  describe('getCollectionLogos', () => {
+    const network = BUILT_IN_NETWORKS[0];
+    const url = `${RESOURCE_BASE}/grc721/${network.id}.json`;
+
+    it('maps curated logos by package path and skips entries without an image', async () => {
+      const { http, repository } = setup();
+
+      http.on(url, [
+        { pkg_path: 'gno.land/r/gnoswap/gnft', image: '/grc721/images/gnft.svg' },
+        { pkg_path: 'gno.land/r/demo/plain' },
+      ]);
+
+      await expect(repository.getCollectionLogos(network)).resolves.toEqual({ 'gno.land/r/gnoswap/gnft': `${RESOURCE_BASE}/grc721/images/gnft.svg` });
+    });
+
+    it('returns no logos when the list is unavailable and retries next time', async () => {
+      const { http, repository } = setup();
+
+      await expect(repository.getCollectionLogos(network)).resolves.toEqual({});
+      http.on(url, [{ pkg_path: 'gno.land/r/a', image: '/a.png' }]);
+      await expect(repository.getCollectionLogos(network)).resolves.toEqual({ 'gno.land/r/a': `${RESOURCE_BASE}/a.png` });
     });
   });
 });

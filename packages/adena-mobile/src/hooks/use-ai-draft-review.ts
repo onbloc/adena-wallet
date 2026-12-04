@@ -2,11 +2,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
+import { toApprovalReview, toRealmCallReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
 import { useContainer } from '../di/container-provider';
-import { Account } from '../domain/account';
-import { AiDraft, AiDraftOutcome, AiRealmCallDraft } from '../domain/ai';
+import { Account, accountIdentity } from '../domain/account';
+import { AiDraft, AiDraftOutcome } from '../domain/ai';
 import { FeeEstimate } from '../domain/fee';
 import { Network } from '../domain/network';
 import { queryKeys } from '../queries/query-keys';
@@ -38,19 +38,6 @@ const formatCoins = (coins: string, network: Network): string => coins.split(','
     : `${parsed.amount} ${parsed.denom}`;
 }).join(', ');
 
-// A realm call as the shared transaction review shows it: the function as the headline, then every value the user will sign.
-const realmCallReview = (draft: AiRealmCallDraft, base: Pick<TransactionReview, 'fee'>): TransactionReview => ({
-  title: 'Review transaction',
-  confirmLabel: 'Confirm',
-  headline: { label: draft.func, sublabel: draft.pkgPath },
-  rows: [
-    { label: 'Network', value: draft.network.networkName, emphasis: true },
-    ...draft.args.map(arg => ({ label: `${arg.name} · ${arg.type}`, value: arg.value, multiline: true })),
-    ...(draft.send ? [{ label: 'Attached coins', value: formatCoins(draft.send, draft.network), emphasis: true }] : []),
-  ],
-  fee: base.fee,
-});
-
 // Reviews and signs what the assistant prepared: a transfer or a realm call, both through the app's own signing.
 export const useAiDraftReview = (
   account: Account | null,
@@ -80,7 +67,7 @@ export const useAiDraftReview = (
     const current = networkService.getCurrentNetwork();
 
     if (!liveRef.current || !keyringSession.isUnlocked() || AppState.currentState === 'background'
-      || selected?.id !== reviewed.account.id || selected.publicKey !== reviewed.account.publicKey
+      || selected?.id !== reviewed.account.id || accountIdentity(selected) !== accountIdentity(reviewed.account)
       || current.id !== reviewed.network.id || current.chainId !== reviewed.network.chainId
       || current.rpcUrl !== reviewed.network.rpcUrl) {
       throw new Error('Wallet context changed. Prepare the transaction again.');
@@ -204,24 +191,30 @@ export const useAiDraftReview = (
     let content: TransactionReview;
 
     if (reviewed.kind === 'realm-call') {
-      content = realmCallReview(reviewed, { fee: fee.selectorProps });
+      content = toRealmCallReview({
+        func: reviewed.func,
+        pkgPath: reviewed.pkgPath,
+        args: reviewed.args,
+        attached: reviewed.send ? formatCoins(reviewed.send, reviewed.network) : undefined,
+        fromName: reviewed.account.name,
+        networkName: reviewed.network.networkName,
+        fee: fee.selectorProps,
+      });
     }
     else if (reviewed.kind === 'approval') {
       const { token } = reviewed;
 
       content = toApprovalReview({
-        review: {
-          amountLabel: `${formatTokenAmount(reviewed.amount, token.decimals)} ${token.symbol}`,
-          spenderName: reviewed.spenderName
-            ?? accountService.getAccounts().find(item => accountService.getAddress(item, reviewed.network) === reviewed.spenderAddress)?.name,
-          spenderAddress: reviewed.spenderAddress,
-          networkName: reviewed.network.networkName,
-          tokenRealm: token.pkgPath,
-          fee: fee.selectorProps,
-        },
+        amountLabel: `${formatTokenAmount(reviewed.amount, token.decimals)} ${token.symbol}`,
+        amountValue: formatTokenAmount(reviewed.amount, token.decimals),
         symbol: token.symbol,
-        tokenLocalIcon: token.localIcon,
-        tokenImageUrl: token.imageUrl,
+        spenderName: reviewed.spenderName
+          ?? accountService.getAccounts().find(item => accountService.getAddress(item, reviewed.network) === reviewed.spenderAddress)?.name,
+        spenderAddress: reviewed.spenderAddress,
+        fromName: reviewed.account.name,
+        networkName: reviewed.network.networkName,
+        tokenRealm: token.pkgPath,
+        fee: fee.selectorProps,
       });
     }
     else {
@@ -233,20 +226,18 @@ export const useAiDraftReview = (
         ?? accountService.getAccounts().find(item => accountService.getAddress(item, reviewed.network) === reviewed.toAddress)?.name;
 
       content = toTransferReview({
-        review: {
-          amountLabel: `${formatTokenAmount(reviewed.amount, token.decimals)} ${token.symbol}`,
-          amountFiatLabel: PriceService.fiatLabel(reviewed.amount, token, prices.data),
-          recipientName,
-          recipientAddress: reviewed.toAddress,
-          networkName: reviewed.network.networkName,
-          tokenRealm: token.pkgPath,
-          totalLabel: total === undefined ? undefined : `${formatTokenAmount(total, token.decimals)} ${token.symbol}`,
-          totalFiatLabel: total === undefined ? undefined : PriceService.fiatLabel(total, token, prices.data),
-          fee: fee.selectorProps,
-        },
+        amountLabel: `${formatTokenAmount(reviewed.amount, token.decimals)} ${token.symbol}`,
+        amountValue: formatTokenAmount(reviewed.amount, token.decimals),
         symbol: token.symbol,
-        tokenLocalIcon: token.localIcon,
-        tokenImageUrl: token.imageUrl,
+        amountFiatLabel: PriceService.fiatLabel(reviewed.amount, token, prices.data),
+        recipientName,
+        recipientAddress: reviewed.toAddress,
+        fromName: reviewed.account.name,
+        networkName: reviewed.network.networkName,
+        tokenRealm: token.pkgPath,
+        totalLabel: total === undefined ? undefined : `${formatTokenAmount(total, token.decimals)} ${token.symbol}`,
+        totalFiatLabel: total === undefined ? undefined : PriceService.fiatLabel(total, token, prices.data),
+        fee: fee.selectorProps,
       });
     }
 

@@ -9,7 +9,7 @@ const meta = {
   title: 'Pages/Onboarding/BackupPhrase',
   component: BackupPhrasePage,
   parameters: { layout: 'fullscreen' },
-  args: { words: WORDS, masked: true, onReveal: fn(), canContinue: false, onContinue: fn(), onBack: fn() },
+  args: { words: WORDS, masked: true, onReveal: fn(), onCopy: fn(), canContinue: false, onContinue: fn(), onBack: fn() },
 } satisfies Meta<typeof BackupPhrasePage>;
 
 export default meta;

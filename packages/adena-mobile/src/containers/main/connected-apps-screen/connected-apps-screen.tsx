@@ -17,6 +17,11 @@ export const ConnectedAppsScreen = ({ navigation }: NativeStackScreenProps<MainS
     setApps(connectedAppService.getConnectedApps());
   };
 
+  const handleDisconnectAll = (): void => {
+    new Set(apps.map(app => app.origin)).forEach(origin => connectedAppService.disconnect(origin));
+    setApps(connectedAppService.getConnectedApps());
+  };
+
   const describe = (app: ConnectedApp): string => [
     networks.find(network => network.id === app.networkId)?.networkName ?? app.networkId,
     accounts.find(account => account.id === app.accountId)?.name ?? 'Removed account',
@@ -34,6 +39,7 @@ export const ConnectedAppsScreen = ({ navigation }: NativeStackScreenProps<MainS
     <ConnectedAppsPage
       apps={items}
       onDisconnect={handleDisconnect}
+      onDisconnectAll={handleDisconnectAll}
       onBack={navigation.goBack}
     />
   );

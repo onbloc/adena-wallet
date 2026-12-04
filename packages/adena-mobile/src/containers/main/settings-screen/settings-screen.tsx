@@ -1,11 +1,15 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useReducer } from 'react';
+import { Linking } from 'react-native';
 
 import packageJson from '../../../../package.json';
 import { SettingsOptionView, SettingsPage } from '../../../components/pages';
+import { ADENA_LINKS } from '../../../config/endpoints';
+import { FEATURES } from '../../../config/features';
 import { KeyringType } from '../../../crypto/keyring';
 import { useContainer } from '../../../di/container-provider';
+import { isKeyAccount } from '../../../domain/account';
 import {
   isCurrencyCode,
   isLanguageCode,
@@ -21,6 +25,7 @@ import { toAvatarColor } from '../../../presenters/account.presenter';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
 import { useCloudBackupAvailableQuery } from '../../../queries/cloud-backup.queries';
 import { SessionStatus, useSessionStore } from '../../../stores/session.store';
+import { useToastStore } from '../../../stores/toast.store';
 
 const THEME_VIEWS: SettingsOptionView[] = THEME_OPTIONS.map(option => ({
   value: option.value,
@@ -33,7 +38,7 @@ const CURRENCY_VIEWS: SettingsOptionView[] = SUPPORTED_CURRENCIES.map(option => 
 const LANGUAGE_VIEWS: SettingsOptionView[] = SUPPORTED_LANGUAGES.map(option => ({ value: option.code, title: option.name }));
 
 export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Settings'>): ReactElement => {
-  const { walletService, preferenceService, connectedAppService, accountPhotoService, cloudBackupService } = useContainer();
+  const { walletService, accountService, preferenceService, connectedAppService, accountPhotoService, cloudBackupService } = useContainer();
   const { data: cloudBackupAvailable } = useCloudBackupAvailableQuery();
   // Re-render on focus so returning from account changes shows an outdated backup.
   const [, refreshOnFocus] = useReducer((count: number) => count + 1, 0);
@@ -43,6 +48,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
   const { network, accounts, account, address } = useWalletSnapshot();
   const { setStatus } = useSessionStore();
   const queryClient = useQueryClient();
+  const showToast = useToastStore(state => state.show);
 
   const theme = usePreference('theme');
   const currency = usePreference('currency');
@@ -51,9 +57,9 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
   const hideUnknownTokens = usePreference('hideUnknownTokens');
   const hapticsEnabled = usePreference('hapticsEnabled');
 
-  const recoveryKeyringId = account?.keyringType === KeyringType.HD_WALLET
+  const recoveryKeyringId = isKeyAccount(account) && account.keyringType === KeyringType.HD_WALLET
     ? account.keyringId
-    : accounts.find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
+    : accounts.filter(isKeyAccount).find(item => item.keyringType === KeyringType.HD_WALLET)?.keyringId;
 
   // Counted per origin, matching the Connected apps list.
   const connectedAppCount = new Set(connectedAppService.getConnectedApps().map(app => app.origin)).size;
@@ -88,12 +94,16 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
     }
   };
 
+  const handleOpenWallet = (accountId: string): void => navigation.navigate('AccountSettings', { accountId });
+
   const handleOpenNetworks = (): void => navigation.navigate('Networks');
+
+  const handleOpenNotifications = (): void => navigation.navigate('NotificationSettings');
 
   // Same destination as Account settings > Manage connections.
   const handleOpenConnectedApps = (): void => navigation.navigate('ConnectedApps');
 
-  const handleOpenRecoveryPhrase = (): void | '' | undefined => recoveryKeyringId && navigation.navigate('RecoveryPhrase', { keyringId: recoveryKeyringId });
+  const handleOpenRecoveryPhrase = recoveryKeyringId ? (): void => navigation.navigate('RecoveryPhrase', { keyringId: recoveryKeyringId }) : undefined;
 
   const handleOpenChangePassword = (): void => navigation.navigate('ChangePassword');
 
@@ -109,12 +119,18 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
 
   const handleOpenCloudBackup = (): void => navigation.navigate('CloudBackup');
 
+  const openLink = (url: string) => (): void => {
+    Linking.openURL(url).catch(() => showToast('Couldn’t open the link', 'error'));
+  };
+
   return (
     <SettingsPage
       account={account
         ? { name: account.name, address, avatarColor: toAvatarColor(account), avatarPhoto: accountPhotoService.get(account.id) }
         : undefined}
       onOpenAccount={handleOpenAccount}
+      wallets={accounts.map(item => ({ id: item.id, name: item.name, address: accountService.getAddress(item, network) }))}
+      onOpenWallet={handleOpenWallet}
       networkName={network.networkName}
       connectedAppCount={connectedAppCount}
       themeOptions={THEME_VIEWS}
@@ -134,6 +150,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
       onToggleHaptics={handleToggleHaptics}
       appVersion={packageJson.version}
       onOpenNetworks={handleOpenNetworks}
+      onOpenNotifications={FEATURES.pushNotifications ? handleOpenNotifications : undefined}
       onOpenConnectedApps={handleOpenConnectedApps}
       onOpenRecoveryPhrase={handleOpenRecoveryPhrase}
       onOpenChangePassword={handleOpenChangePassword}
@@ -143,6 +160,9 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
       cloudBackupLabel={cloudBackupAvailable ? `${cloudProviderName(cloudBackupService.provider)} backup` : undefined}
       cloudBackupValue={backupStatus?.kind === 'backedUp' ? (backupStatus.uploading ? 'Uploading' : backupStatus.outdated ? 'Out of date' : undefined) : undefined}
       onOpenCloudBackup={handleOpenCloudBackup}
+      onOpenHelp={openLink(ADENA_LINKS.help)}
+      onOpenPrivacyPolicy={openLink(ADENA_LINKS.privacyPolicy)}
+      onOpenTerms={openLink(ADENA_LINKS.termsOfService)}
       onBack={navigation.goBack}
     />
   );

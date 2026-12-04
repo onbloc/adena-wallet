@@ -1,4 +1,4 @@
-import { formatFeeTier, HIGH_PRICE_IMPACT_PERCENT, SwapQuote, SwapToken } from '../domain/swap';
+import { formatFeeTier, HIGH_PRICE_IMPACT_PERCENT, SwapKind, SwapQuote, SwapToken } from '../domain/swap';
 import { BigNumber } from '../utils/big-number';
 import { formatTokenPriceUSD } from '../utils/price';
 
@@ -31,6 +31,10 @@ export interface SwapActionInput {
   // Display amount of the native wrap minimum when the input is below it.
   belowMinimumLabel?: string;
   sameToken: boolean;
+  // An unregistered token paired with anything but its wrapped token.
+  unsupportedPair?: boolean;
+  // WRAP and UNWRAP name the button after themselves.
+  kind?: SwapKind | null;
   quoteStatus: SwapQuoteStatus;
   canSend: boolean;
   preparing: boolean;
@@ -58,6 +62,10 @@ export const swapActionState = (input: SwapActionInput): SwapActionState => {
 
   if (input.sameToken) {
     return state('Select a different token');
+  }
+
+  if (input.unsupportedPair) {
+    return state('Pair not supported');
   }
 
   if (!input.hasAmount) {
@@ -89,9 +97,14 @@ export const swapActionState = (input: SwapActionInput): SwapActionState => {
     case SwapQuoteStatus.ERROR:
       return state('Retry quote', SwapAction.RETRY);
     case SwapQuoteStatus.READY:
-      return { ...state('Review swap', SwapAction.REVIEW), loading: input.preparing };
+      return { ...state(reviewLabelOf(input.kind), SwapAction.REVIEW), loading: input.preparing };
   }
 };
+
+export const swapVerbOf = (kind?: SwapKind | null): string => (kind === SwapKind.WRAP ? 'wrap' : kind === SwapKind.UNWRAP ? 'unwrap' : 'swap');
+
+// A plain swap reads "Review"; a wrap or unwrap names itself.
+const reviewLabelOf = (kind?: SwapKind | null): string => (kind === SwapKind.WRAP || kind === SwapKind.UNWRAP ? `Review ${swapVerbOf(kind)}` : 'Review');
 
 const BN = BigNumber.clone({ EXPONENTIAL_AT: 1e9, ROUNDING_MODE: BigNumber.ROUND_DOWN });
 

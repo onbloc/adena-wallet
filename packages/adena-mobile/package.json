@@ -123,6 +123,7 @@
     "ios": {
       "modulesProvider": {
         "AdenaCloudBackup": "AdenaCloudBackup",
+        "AdenaQrImageScanner": "AdenaQrImageScanner",
         "AdenaSecureClipboard": "AdenaSecureClipboard"
       }
     }

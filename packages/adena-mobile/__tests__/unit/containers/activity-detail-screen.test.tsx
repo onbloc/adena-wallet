@@ -4,6 +4,7 @@ import { Linking } from 'react-native';
 
 import { ActivityDetailScreen } from '../../../src/containers/main/activity-detail-screen';
 import { Activity } from '../../../src/domain/activity';
+import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 
 jest.setTimeout(20_000);
@@ -14,7 +15,7 @@ const full: Activity = {
   height: 42,
   type: 'TRANSFER',
   typeName: 'Transfer',
-  title: 'Receive',
+  title: 'Received',
   status: 'SUCCESS',
   direction: 'in',
   amount: { value: '1500000', denom: 'ugnot' },
@@ -33,6 +34,7 @@ describe('ActivityDetailScreen', () => {
   beforeEach(() => {
     resetStores();
     jest.restoreAllMocks();
+    anchorPopovers();
   });
 
   it('shows every row, copies the hash and opens Gnoscan', async () => {
@@ -42,15 +44,20 @@ describe('ActivityDetailScreen', () => {
     jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([]);
     const { navigation } = await renderScreen(ActivityDetailScreen, { env, params: { activity: full } });
 
-    expect(screen.getByText('Receive +2')).toBeTruthy();
-    expect(screen.getByText('Transfer')).toBeTruthy();
+    expect(screen.getByText('Received +2')).toBeTruthy();
+    expect(screen.getByRole('header', { name: '1500000 ugnot (raw)' })).toBeTruthy();
+    expect(screen.getByText('From')).toBeTruthy();
     expect(screen.getByText('g1from')).toBeTruthy();
-    expect(screen.getByText('g1to')).toBeTruthy();
-    expect(screen.getByText('Network fee')).toBeTruthy();
-    expect(screen.getByText('42')).toBeTruthy();
-    expect(screen.getByText('Confirmed')).toBeTruthy();
+    expect(screen.getByText('Network cost')).toBeTruthy();
+    expect(screen.queryByText('42')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Copy transaction hash' }));
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.getByText('Transfer')).toBeTruthy();
+    expect(screen.getByText('g1to')).toBeTruthy();
+    expect(screen.getByText('42')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    await fireEvent.press(screen.getByText('Copy transaction ID'));
     expect(Clipboard.setString).toHaveBeenCalledWith(HASH);
     expect(toastMessage()).toBe('Transaction hash copied');
 
@@ -67,12 +74,13 @@ describe('ActivityDetailScreen', () => {
 
     await renderScreen(ActivityDetailScreen, { env, params: { activity: minimal } });
 
-    expect(screen.getAllByText('Swap').length).toBeGreaterThan(0);
-    expect(screen.getByText('-')).toBeTruthy();
+    expect(screen.getByText('Swap')).toBeTruthy();
     expect(screen.getByText('Failed')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.getByText('-')).toBeTruthy();
     expect(screen.queryByText('From')).toBeNull();
     expect(screen.queryByText('To')).toBeNull();
-    expect(screen.queryByText('Network fee')).toBeNull();
+    expect(screen.queryByText('Network cost')).toBeNull();
     expect(screen.queryByText('Block')).toBeNull();
     await settle();
   });
@@ -83,8 +91,10 @@ describe('ActivityDetailScreen', () => {
     env.container.networkService.selectNetwork('atomone-testnet-1');
     await renderScreen(ActivityDetailScreen, { env, params: { activity: { ...full, direction: 'out', extraInfo: undefined } } });
 
-    expect(screen.getByText('Receive')).toBeTruthy();
+    expect(screen.getByText('Received')).toBeTruthy();
+    expect(screen.getByText('To')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy transaction hash' })).toBeTruthy();
     await settle();
   });
 });

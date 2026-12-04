@@ -23,6 +23,21 @@ const COLLECTION: NftCollection = { id: 'gno.land/r/demo/gnomes', packagePath: '
 
 const HIDDEN: NftCollection = { ...COLLECTION, id: 'gno.land/r/demo/gnomes2', packagePath: 'gno.land/r/demo/gnomes2', name: 'Gnome Hidden' };
 
+// Three days before now, so the relative label does not depend on the clock.
+const EXPLORE_TOKEN = { id: 'gno.land/r/demo/foo.FOO', packagePath: 'gno.land/r/demo/foo', name: 'Foo', symbol: 'FOO', createdAt: new Date(Date.now() - 3 * 86_400_000 - 60_000).toISOString() };
+const MINT = { collectionId: 'gno.land/r/gnoswap/gnft.GNFT.0000000', packagePath: 'gno.land/r/gnoswap/gnft', collectionName: 'GNOSWAP NFT', nftId: '7', mintedAt: '2026-11-29T08:58:52Z' };
+
+const RISING = { collectionId: MINT.collectionId, packagePath: MINT.packagePath, name: 'GNOSWAP NFT', mints24h: 1, newHolders24h: 0, transfers24h: 2 };
+const RISING_COLLECTION = {
+  id: MINT.collectionId,
+  packagePath: MINT.packagePath,
+  name: 'GNOSWAP NFT',
+  symbol: 'GNFT',
+  ownedCount: 0,
+  supportsTokenUri: true,
+  supportsMetadata: true,
+};
+
 const setup = async () => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
@@ -45,6 +60,11 @@ const setup = async () => {
       getPreferences: () => ({ hidden: [HIDDEN.packagePath], pinned: [] }),
       getTokenUri: async () => null,
     },
+    exploreService: {
+      isSupported: () => true,
+      getTokenHighlights: async () => ({ newlyAdded: [EXPLORE_TOKEN], mostActive: [{ ...EXPLORE_TOKEN, id: 'ugnot', name: 'Gno.land', symbol: 'GNOT', transfers24h: 3, deltaPct: null }] }),
+      getNftHighlights: async () => ({ justMinted: [MINT], rising: [RISING] }),
+    },
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const Screen = SearchScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
@@ -59,7 +79,7 @@ const setup = async () => {
 };
 
 const search = async (value: string): Promise<void> => {
-  await fireEvent.changeText(screen.getByLabelText('Tokens, wallets or collections'), value);
+  await fireEvent.changeText(screen.getByLabelText('Tokens, collections or address'), value);
   // Debounce plus the query cache settling.
   await act(() => new Promise<void>((done) => {
     setTimeout(done, 250);
@@ -71,20 +91,42 @@ describe('SearchScreen', () => {
     setTimeout(done, 0);
   })));
 
-  it('starts with a hint and searches tokens on every built-in network', async () => {
+  it('starts with the network highlights', async () => {
+    const { navigation } = await setup();
+
+    expect(await screen.findByText('Foo')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Gno.land, GNOT · New, 3 transfers' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Foo, FOO · Not added, 3d ago' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · New, 3 transfers' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+
+    expect(await screen.findByText('GNOSWAP NFT #7')).toBeTruthy();
+    await fireEvent.press(screen.getByText('GNOSWAP NFT #7'));
+    await fireEvent.press(screen.getByText('GNOSWAP NFT'));
+
+    const collection = { ...RISING_COLLECTION };
+
+    expect(navigation.navigate.mock.calls).toEqual([
+      ['TokenDetails', { tokenId: EXPLORE_TOKEN.id }],
+      ['TokenDetails', { tokenId: 'ugnot' }],
+      ['NftDetail', {
+        collection,
+        item: { collectionId: MINT.collectionId, packagePath: MINT.packagePath, nftId: '7', name: 'GNOSWAP NFT', symbol: 'GNFT' },
+        viewOnly: true,
+      }],
+      ['NftCollection', { collection, allItems: true }],
+    ]);
+  });
+
+  it('searches only the current network', async () => {
     const { getCachedTokenList } = await setup();
 
-    expect(screen.getByText('Search your wallet')).toBeTruthy();
     await search('gno');
 
     expect(screen.getByRole('button', { name: 'Gno.land, GNOT' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
-    expect(getCachedTokenList.mock.calls.map(([, network]) => network.id)).not.toContain(CUSTOM.id);
-
-    await fireEvent.press(screen.getByRole('button', { name: 'All networks' }));
     expect(screen.queryByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Gno.land Testnet' })).toBeTruthy();
+    expect(getCachedTokenList).not.toHaveBeenCalled();
   });
 
   it('opens tokens, wallets and collections', async () => {
@@ -93,33 +135,39 @@ describe('SearchScreen', () => {
     await search('gn');
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Savings, g1acc-2' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnad, g1jg8m...fvsqf5' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks, Gno.land · NFT collection' }));
 
     expect(screen.queryByText('Gnome Hidden')).toBeNull();
     expect(navigation.navigate.mock.calls).toEqual([
       ['TokenDetails', { tokenId: 'ugnot' }],
-      ['AddToken', { query: REGISTRY_TOKEN.id }],
-      ['AccountSettings', { accountId: SAVINGS.id }],
-      ['SendRecipient', { scannedAddress: CONTACT_ADDRESS }],
+      ['TokenDetails', { tokenId: REGISTRY_TOKEN.id }],
       ['NftCollection', { collection: COLLECTION }],
     ]);
   });
 
-  it('asks before switching to the token network', async () => {
-    const { navigation, selectNetwork } = await setup();
+  it('looks accounts up by address, not by name', async () => {
+    const { navigation } = await setup();
 
-    await search('gnot');
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' }));
-    expect(screen.getByText('Switch to Gno.land Other?')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
-    expect(selectNetwork).not.toHaveBeenCalled();
+    await search('gnome sav');
+    expect(screen.queryByText('Accounts')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Switch' }));
-    expect(selectNetwork).toHaveBeenCalledWith(OTHER.id);
-    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: 'ugnot' });
+    await search('g1acc');
+    expect(screen.getByRole('button', { name: 'g1acc-1, Your account · A' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'g1acc-2, Your account · Gnome Savings' }));
+
+    await search(CONTACT_ADDRESS.toUpperCase());
+    await fireEvent.press(screen.getByRole('button', { name: 'g1jg8m...fvsqf5, Contact · Gnad' }));
+
+    const stranger = 'g1qyfled5ulf6wmu2u4smstn8rlzazanmqt0n8kh';
+
+    await search(stranger);
+    await fireEvent.press(screen.getByRole('button', { name: 'g1qyfl...t0n8kh, Account' }));
+
+    expect(navigation.navigate.mock.calls).toEqual([
+      ['AccountProfile', { address: 'g1acc-2' }],
+      ['AccountProfile', { address: CONTACT_ADDRESS }],
+      ['AccountProfile', { address: stranger }],
+    ]);
   });
 
   it('shows the no-result state', async () => {

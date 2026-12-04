@@ -100,7 +100,7 @@ describe('Chat', () => {
     await rerender(wrapPage(<Chat {...page} />));
     await fireEvent.press(screen.getByTestId('review-confirm'));
 
-    expect(screen.getByText('Review transfer')).toBeTruthy();
+    expect(screen.getByText('Review send')).toBeTruthy();
     expect(page.review?.onConfirm).toHaveBeenCalledTimes(1);
   });
 });

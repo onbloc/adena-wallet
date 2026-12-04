@@ -42,6 +42,21 @@ export const useNftItemsQuery = (account: Account | null, network: Network, coll
   });
 };
 
+const NO_LOGOS: Record<string, string> = {};
+
+// Curated collection logos keyed by package path; empty while loading or when unavailable.
+export const useNftCollectionLogos = (network: Network): Record<string, string> => {
+  const { nftService } = useContainer();
+  const query = useQuery({
+    queryKey: queryKeys.nftCollectionLogos(network.id),
+    queryFn: () => nftService.getCollectionLogos(network),
+    enabled: nftService.isSupported(network),
+    staleTime: 10 * 60_000,
+  });
+
+  return query.data ?? NO_LOGOS;
+};
+
 export const useNftArtworkQuery = (network: Network, packagePath: string, nftId?: string, enabled = true): UseQueryResult<string | null, Error> => {
   const { nftService } = useContainer();
 

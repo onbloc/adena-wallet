@@ -4,19 +4,40 @@ import React, { ReactElement, useState } from 'react';
 import { Linking } from 'react-native';
 
 import { ErrorBoundary } from '../../../app/error-boundary';
-import { DappRequestPage } from '../../../components/pages';
+import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
+import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
 import { DappMethod } from '../../../domain/dapp';
 import { useDappRequestFlow } from '../../../hooks/use-dapp-request-flow';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
 import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useSessionStore } from '../../../stores/session.store';
+import { parseCoin } from '../../../utils/amount';
 
 type Props = NativeStackScreenProps<MainStackParamList, 'DappRequest'>;
 
+// A committed dApp tx as Activity detail shows it, before the indexer has it.
+const dappActivity = (tx: { hash: string; height?: string }, titles: string[], from: string, gasFee: string | undefined): Activity => {
+  const fee = gasFee ? parseCoin(gasFee) : null;
+  const height = Number(tx.height);
+
+  return {
+    hash: tx.hash,
+    ...(height > 0 ? { height } : {}),
+    type: titles.length > 1 ? ActivityType.MULTI_CONTRACT_CALL : ActivityType.CONTRACT_CALL,
+    title: titles[0] ?? 'Transaction',
+    ...(titles.length > 1 ? { extraInfo: `+${titles.length - 1}` } : {}),
+    status: ActivityStatus.SUCCESS,
+    direction: ActivityDirection.NONE,
+    from,
+    ...(fee ? { networkFee: { value: fee.amount, denom: fee.denom } } : {}),
+    timestamp: new Date().toISOString(),
+  };
+};
+
 const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
-  const { networkService } = useContainer();
+  const { networkService, dappService } = useContainer();
 
   useSessionStore(state => state.revision);
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -57,14 +78,35 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
     }
 
     setInFlight(true);
-    const callbackUrl = await flow.approve().catch(() => null);
+    // Wrapped so a request without a callback (null URL) still counts as approved.
+    const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), () => null);
 
     setInFlight(false);
 
-    if (callbackUrl) {
-      queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
-      finish(callbackUrl);
+    if (!approved) {
+      return;
     }
+
+    queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
+
+    // Nobody to answer: show the committed tx in the app, or Activity while it is still unconfirmed.
+    const tx = approved.callbackUrl ? undefined : dappService.broadcastOf(request);
+
+    if (tx && context) {
+      queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
+      setActive(null);
+
+      if (tx.committed === false) {
+        navigation.replace('Main', { screen: 'Activity' });
+      }
+      else {
+        navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });
+      }
+
+      return;
+    }
+
+    finish(approved.callbackUrl);
   };
 
   return (
@@ -76,6 +118,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       networkName={context?.network.networkName ?? request.chainId ?? '-'}
       accountName={context?.account.name ?? '-'}
       address={context?.address ?? '-'}
+      permissions={request.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
       messages={flow.messages}
       memo={request.method !== DappMethod.CONNECT ? request.memo : undefined}
       fee={flow.feeLabel}
@@ -125,7 +168,11 @@ export const DappRequestScreen = (props: Props): ReactElement => {
     }
 
     // A crash's message is internal; the dApp only gets a generic failure.
-    Linking.openURL(dappService.failUnexpected(active.request)).catch(() => undefined);
+    const callbackUrl = dappService.failUnexpected(active.request);
+
+    if (callbackUrl) {
+      Linking.openURL(callbackUrl).catch(() => undefined);
+    }
   };
 
   const fallbackErrorBoundary = (): null => null;

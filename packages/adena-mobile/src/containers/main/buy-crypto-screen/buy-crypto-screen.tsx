@@ -8,12 +8,14 @@ import { tokenPriceKey } from '../../../domain/token';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { AssetView } from '../../../presenters/asset.presenter';
+import { formatSwapAmount } from '../../../presenters/swap.presenter';
 import { ONRAMP_CURRENCY } from '../../../services/onramp.service';
 import { isPositiveAmount } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
 
 const FIAT_DECIMALS = 2;
 const ESTIMATE_DECIMALS = 6;
+const PRESETS = ['100', '300', '1000'];
 
 const groupDigits = (amount: string): string => {
   const [integer, fraction] = amount.split('.');
@@ -50,6 +52,21 @@ export const BuyCryptoScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
   const handleKeyPress = (key: KeypadKey): void => setAmount(current => applyKeypadKey(current, key, FIAT_DECIMALS));
 
+  const handlePreset = (preset: string): void => setAmount(preset);
+
+  const estimateLabelOf = (): string | undefined => {
+    if (!token || !available) {
+      return undefined;
+    }
+
+    if (estimate) {
+      // Six significant digits, as on Swap.
+      return `~${formatSwapAmount(estimate)} ${token.symbol}`;
+    }
+
+    return isPositiveAmount(amount) ? token.symbol : `0 ${token.symbol}`;
+  };
+
   const handleOpenTokenPicker = (): void => setPickerVisible(true);
 
   const handleCloseTokenPicker = (): void => setPickerVisible(false);
@@ -69,13 +86,15 @@ export const BuyCryptoScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     <BuyCryptoPage
       amountLabel={groupDigits(amount)}
       currency={ONRAMP_CURRENCY}
-      estimateLabel={estimate && token && available ? `Estimated ${estimate.toFormat()} ${token.symbol} before fees` : undefined}
+      estimateLabel={estimateLabelOf()}
       token={selected ? toTokenView(selected) : undefined}
       tokenOptions={supported.map(toTokenView)}
       tokenPickerVisible={pickerVisible}
       onOpenTokenPicker={handleOpenTokenPicker}
       onCloseTokenPicker={handleCloseTokenPicker}
       onSelectToken={handleSelectToken}
+      presets={PRESETS}
+      onPreset={handlePreset}
       unavailable={token && !available
         ? { title: `Buying ${token.symbol} isn’t available yet`, description: 'No payment provider supports this token yet. Check back later.' }
         : undefined}

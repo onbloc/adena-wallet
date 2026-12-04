@@ -168,6 +168,16 @@ export const DexProvider = {
 export type DexProvider = (typeof DexProvider)[keyof typeof DexProvider];
 
 // GnoSwap contracts used to build swap transactions; validated so nothing is hardcoded in code.
+// A GRC20 that is not in the registry, so the router cannot trade it, and the registered token wrapping it 1:1.
+export interface WrappedTokenConfig {
+  // Wrapper realm exposing Wrap(amount) and Unwrap(amount).
+  packagePath: string;
+  // Registry key of the wrapped token the router trades.
+  tokenPath: string;
+  // "{pkgPath}.{symbol}" of the wrapped token; Wrap spends an allowance granted to the wrapper realm on it.
+  underlying: { tokenPath: string; name: string; symbol: string; decimals: number };
+}
+
 export interface DexSwapConfig {
   // Router proxy realm that exposes ExactInSwapRoute / DrySwapRoute.
   routerPath: string;
@@ -180,6 +190,8 @@ export interface DexSwapConfig {
   nativeFeeReserve: string;
   // Token ids offered as quick picks in the token selector.
   popularTokens: string[];
+  // Swapped against their wrapped token by Wrap/Unwrap instead of the router.
+  wrappedTokens: WrappedTokenConfig[];
 }
 
 export interface DexApiConfig {
@@ -222,6 +234,24 @@ const toDexSwapConfig = (networkId: string, resource: unknown): DexSwapConfig | 
   assert(/^\d+$/.test(swap.nativeFeeReserve ?? ''), `${networkId} swap nativeFeeReserve must be an integer`);
   assert(Array.isArray(swap.popularTokens) && swap.popularTokens.every(id => id === wrapped.denom || isTokenPath(id)), `${networkId} swap popularTokens must be token ids`);
 
+  const wrappedTokens = (swap.wrappedTokens ?? []).map((item, index) => {
+    const entry = (item ?? {}) as Partial<WrappedTokenConfig>;
+    const underlying = (entry.underlying ?? {}) as Partial<WrappedTokenConfig['underlying']>;
+    const label = `${networkId} swap wrappedTokens[${index}]`;
+
+    assert(isRealmPath(entry.packagePath), `${label}.packagePath must be a realm path`);
+    assert(isTokenPath(entry.tokenPath) && (entry.tokenPath as string).startsWith(`${entry.packagePath}.`), `${label}.tokenPath must belong to its package`);
+    assert(isTokenPath(underlying.tokenPath) && underlying.tokenPath !== entry.tokenPath, `${label}.underlying.tokenPath must be another token path`);
+    assert(isNonEmptyString(underlying.name) && isNonEmptyString(underlying.symbol), `${label}.underlying needs a name and a symbol`);
+    assert(Number.isInteger(underlying.decimals) && (underlying.decimals as number) >= 0, `${label}.underlying.decimals must be an integer`);
+
+    return {
+      packagePath: entry.packagePath as string,
+      tokenPath: entry.tokenPath as string,
+      underlying: { tokenPath: underlying.tokenPath as string, name: underlying.name as string, symbol: underlying.symbol as string, decimals: underlying.decimals as number },
+    };
+  });
+
   return {
     routerPath: swap.routerPath as string,
     routerAddress: swap.routerAddress as string,
@@ -229,6 +259,7 @@ const toDexSwapConfig = (networkId: string, resource: unknown): DexSwapConfig | 
     feeTiers: [...(swap.feeTiers as number[])],
     nativeFeeReserve: swap.nativeFeeReserve as string,
     popularTokens: [...(swap.popularTokens as string[])],
+    wrappedTokens,
   };
 };
 

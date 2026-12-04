@@ -26,7 +26,7 @@ describe('ImportWalletScreen', () => {
   it('counts the words and keeps Continue off while empty', async () => {
     const { navigation } = await renderScreen(ImportWalletScreen);
 
-    expect(screen.getByText('0 words')).toBeTruthy();
+    expect(screen.queryByText('0 words')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(navigation.navigate).not.toHaveBeenCalled();
 

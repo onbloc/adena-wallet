@@ -14,6 +14,7 @@ const unsupportedNfts: NftRepository = {
   getItems: async () => ({ items: [], cursor: null, hasNext: false }),
   getTokenUri: async () => null,
   getMetadata: async () => null,
+  getCollectionLogos: async () => ({}),
   buildTransferMessages: () => {
     throw new Error('NFT transfers are not supported on this chain');
   },

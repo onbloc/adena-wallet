@@ -8,6 +8,7 @@ import { ChatMessageView, ChatSetup, ChatSwapView } from '../../../components/vi
 import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { accountIdentity } from '../../../domain/account';
 import { Activity } from '../../../domain/activity';
 import { AiConfig, AiDraft, AiDraftOutcome, AiLocalModel } from '../../../domain/ai';
 import { AiHistoryTurn } from '../../../domain/ai-history';
@@ -88,7 +89,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
     const selectedAccount = accountService.getCurrentAccount();
     const selectedNetwork = networkService.getCurrentNetwork();
 
-    return mountedRef.current && selectedAccount?.id === account?.id && selectedAccount?.publicKey === account?.publicKey
+    return mountedRef.current && selectedAccount?.id === account?.id && (selectedAccount && account ? accountIdentity(selectedAccount) === accountIdentity(account) : selectedAccount === account)
       && selectedNetwork.id === network.id && selectedNetwork.chainId === network.chainId
       && selectedNetwork.rpcUrl === network.rpcUrl && assistant.isSupported(selectedNetwork);
   };

@@ -7,7 +7,7 @@ const meta = {
   title: 'Pages/Onboarding/ProtectWallet',
   component: ProtectWalletPage,
   parameters: { layout: 'fullscreen' },
-  args: { eyebrow: 'Setup / 1 of 2', biometryLabel: 'Face ID', onEnable: fn(), onSkip: fn(), onBack: fn() },
+  args: { biometryLabel: 'Face ID', onEnable: fn(), onSkip: fn(), onBack: fn() },
 } satisfies Meta<typeof ProtectWalletPage>;
 
 export default meta;

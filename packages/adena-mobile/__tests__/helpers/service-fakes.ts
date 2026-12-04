@@ -1,7 +1,7 @@
 import { toBase64 } from '@cosmjs/encoding';
 
 import { KeyringType } from '../../src/crypto/keyring';
-import { Account } from '../../src/domain/account';
+import { KeyAccount } from '../../src/domain/account';
 import { ChainFamily, Network } from '../../src/domain/network';
 import { Token, TokenType } from '../../src/domain/token';
 import { ChainModule, ChainRegistry } from '../../src/repositories/chain/chain-registry';
@@ -20,7 +20,7 @@ export const networkById = (id: string): Network => {
 export const GNO_NETWORK = networkById('gnoland-1');
 export const COSMOS_NETWORK = networkById('atomone-1');
 
-export const makeAccount = (overrides: Partial<Account> = {}): Account => ({
+export const makeAccount = (overrides: Partial<KeyAccount> = {}): KeyAccount => ({
   id: 'account-1',
   keyringId: 'keyring-1',
   keyringType: KeyringType.HD_WALLET,

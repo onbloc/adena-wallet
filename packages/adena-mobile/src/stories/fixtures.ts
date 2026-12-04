@@ -1,5 +1,5 @@
 // Shared sample data for page stories; public test addresses only.
-import { AiSettingsSheetProps, toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
+import { AiSettingsSheetProps, toApprovalReview, toRealmCallReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { DappMessageView } from '../components/pages';
 import { AssetItemView, ChatDraftView, ChatMessageView, NftCardView } from '../components/view-models';
 import { FeeTier } from '../domain/fee';
@@ -11,6 +11,11 @@ export const SAMPLE_ASSETS: AssetItemView[] = [
   { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', localIcon: 'gnot', quantity: '11,301.850689 GNOT', value: '$1,243.20', change: '+2.41%', trend: 'positive', loading: false },
   { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', quantity: '49,985,441.056734 GNS', value: '$812.04', change: '-0.85%', trend: 'negative', loading: false },
   { key: 'gno.land/r/demo/foo.FOO', symbol: 'FOO', name: 'Foo Token', quantity: '0 FOO', trend: 'neutral', loading: false },
+];
+
+export const SAMPLE_HIDDEN_ASSETS: AssetItemView[] = [
+  { key: 'gno.land/r/demo/bar.BAR', symbol: 'BAR', name: 'Bar Token', quantity: '73.89 BAR', trend: 'neutral', loading: false },
+  { key: 'gno.land/r/demo/baz.BAZ', symbol: 'BAZ', name: 'Baz Token', quantity: '5.26 BAZ', trend: 'neutral', loading: false },
 ];
 
 export const SAMPLE_COLLECTIONS: NftCardView[] = [
@@ -92,17 +97,16 @@ const SAMPLE_FEE: TransactionReview['fee'] = {
 
 export const CHAT_REVIEW: TransactionReviewSheetProps = {
   review: toTransferReview({
-    review: {
-      amountLabel: '1 GNOT',
-      amountFiatLabel: '≈ $0.11',
-      recipientAddress: SAMPLE_RECIPIENT,
-      networkName: 'Gno.land Mainnet',
-      fee: SAMPLE_FEE,
-      totalLabel: '1.1103 GNOT',
-      totalFiatLabel: '≈ $0.12',
-    },
+    amountLabel: '1 GNOT',
+    amountValue: '1',
     symbol: 'GNOT',
-    tokenLocalIcon: 'gnot',
+    amountFiatLabel: '≈ $0.11',
+    recipientAddress: SAMPLE_RECIPIENT,
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
+    fee: SAMPLE_FEE,
+    totalLabel: '1.1103 GNOT',
+    totalFiatLabel: '≈ $0.12',
   }),
   confirming: false,
   onConfirm: () => undefined,
@@ -111,15 +115,15 @@ export const CHAT_REVIEW: TransactionReviewSheetProps = {
 
 export const CHAT_APPROVAL_REVIEW: TransactionReviewSheetProps = {
   review: toApprovalReview({
-    review: {
-      amountLabel: '10 GNS',
-      spenderName: 'Carol',
-      spenderAddress: SAMPLE_RECIPIENT,
-      networkName: 'Gno.land Mainnet',
-      tokenRealm: 'gno.land/r/gnoswap/gns',
-      fee: SAMPLE_FEE,
-    },
+    amountLabel: '10 GNS',
+    amountValue: '10',
     symbol: 'GNS',
+    spenderName: 'Carol',
+    spenderAddress: SAMPLE_RECIPIENT,
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
+    tokenRealm: 'gno.land/r/gnoswap/gns',
+    fee: SAMPLE_FEE,
   }),
   confirming: false,
   onConfirm: () => undefined,
@@ -128,17 +132,14 @@ export const CHAT_APPROVAL_REVIEW: TransactionReviewSheetProps = {
 
 // A call to a realm function: the function as the headline, every argument the user signs below it.
 export const CHAT_REALM_REVIEW: TransactionReviewSheetProps = {
-  review: {
-    title: 'Review transaction',
-    confirmLabel: 'Confirm',
-    headline: { label: 'Vote', sublabel: 'gno.land/r/demo/poll' },
-    rows: [
-      { label: 'Network', value: 'Gno.land Mainnet', emphasis: true },
-      { label: 'id · int', value: '3', multiline: true },
-      { label: 'voter · bool', value: 'true', multiline: true },
-    ],
+  review: toRealmCallReview({
+    func: 'Vote',
+    pkgPath: 'gno.land/r/demo/poll',
+    args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }],
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
     fee: SAMPLE_FEE,
-  },
+  }),
   confirming: false,
   onConfirm: () => undefined,
   onClose: () => undefined,

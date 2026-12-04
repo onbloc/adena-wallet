@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
+import { Linking } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SettingsScreen } from '../../../../src/containers/main/settings-screen';
@@ -72,6 +73,31 @@ describe('SettingsScreen', () => {
       ['ConnectedApps'],
       ['AddressBook'],
     ]);
+  });
+
+  it('hides the notifications row while push is off', async () => {
+    await setup();
+
+    expect(screen.queryByTestId('settings-notifications')).toBeNull();
+  });
+
+  it('opens help and the About links in the browser', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    await setup();
+
+    await fireEvent.press(screen.getByTestId('settings-help'));
+    await fireEvent.press(screen.getByTestId('settings-about'));
+    await fireEvent.press(screen.getByTestId('settings-privacy-policy'));
+    await fireEvent.press(screen.getByTestId('settings-about'));
+    await fireEvent.press(screen.getByTestId('settings-terms'));
+
+    expect(openURL.mock.calls).toEqual([
+      ['https://docs.adena.app/resources/faq'],
+      ['https://adena.app/privacy'],
+      ['https://adena.app/terms'],
+    ]);
+    openURL.mockRestore();
   });
 
   it('persists the theme picked in the sheet and shows it on the row', async () => {

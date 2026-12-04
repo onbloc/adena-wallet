@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { builtinModules } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 import { crx, type ManifestV3Export } from '@crxjs/vite-plugin';
@@ -34,6 +34,10 @@ const WEB3AUTH_ENV_KEYS = [
   'X_AUTH0_DOMAIN',
 ];
 
+// The git tag a QA build is made from (e.g. v1.23.0-rc.0); it picks the
+// adena-mcp channel the AI agent setup page shows. Empty for local builds.
+const BUILD_TAG_ENV_KEY = 'ADENA_BUILD_TAG';
+
 // AMO rejects any script over 5MB, so large chunks are split below it.
 const MAX_CHUNK_SIZE = 3 * 1024 * 1024;
 
@@ -65,6 +69,8 @@ export const alias = {
 const NODE_BUILTINS = new Set(builtinModules);
 const POLYFILL_PREFIX = '\0polyfill-node.';
 const SOURCE_DIR = resolve(root, 'src') + '/';
+// The plugin's buffer-es6 throws on `readUInt8()` without an offset, which breaks Ledger.
+const BUFFER_PATH = createRequire(import.meta.url).resolve('buffer/');
 
 /**
  * Node built-in polyfills, resolved before Vite externalizes the built-ins.
@@ -87,6 +93,7 @@ const polyfills = (): Plugin => {
       if (name === 'crypto' && importer?.startsWith(SOURCE_DIR)) {
         throw new Error(`${importer} imports Node's crypto, which bundles as an empty module; use globalThis.crypto`);
       }
+      if (name === 'buffer' || importee === `${POLYFILL_PREFIX}buffer`) return BUFFER_PATH;
       const isInternal = importee.startsWith('\0') || !!importer?.startsWith(POLYFILL_PREFIX);
       if (!isInternal && !NODE_BUILTINS.has(name)) return null;
       return resolveId.call(this, importee, importer, ...rest);
@@ -193,7 +200,10 @@ export default defineConfig(({ mode }) => {
   // Real environment variables (CI secrets) take precedence over the local .env file.
   const env = loadEnv(mode, root, '');
   const define = Object.fromEntries(
-    WEB3AUTH_ENV_KEYS.map(key => [`process.env.${key}`, JSON.stringify(env[key] ?? '')]),
+    [...WEB3AUTH_ENV_KEYS, BUILD_TAG_ENV_KEY].map(key => [
+      `process.env.${key}`,
+      JSON.stringify(env[key] ?? ''),
+    ]),
   );
 
   return {
@@ -224,6 +234,7 @@ export default defineConfig(({ mode }) => {
         input: {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
+          'agent-setup': resolve(root, 'agent-setup.html'),
         },
         output: {
           codeSplitting: {

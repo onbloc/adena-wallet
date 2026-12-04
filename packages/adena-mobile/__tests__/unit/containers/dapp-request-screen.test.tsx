@@ -10,6 +10,7 @@ import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '..
 import { DappRequest } from '../../../src/domain/dapp';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
+import { formatAddress } from '../../../src/utils/address';
 import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
 
 jest.mock('../../../src/components/pages', () => {
@@ -62,7 +63,7 @@ describe('DappRequestScreen', () => {
 
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   });
 
   it('approves a connect request and answers through the callback', async () => {
@@ -71,8 +72,9 @@ describe('DappRequestScreen', () => {
     activate();
     const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText('Connect app')).toBeTruthy();
-    expect(screen.getByText(address)).toBeTruthy();
+    expect(screen.getByText('Connect request')).toBeTruthy();
+    expect(screen.getByText(formatAddress(address))).toBeTruthy();
+    expect(screen.getByText('App permissions')).toBeTruthy();
     expect(screen.queryByText('Memo')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
 
@@ -91,7 +93,7 @@ describe('DappRequestScreen', () => {
     openURL.mockRejectedValue(new Error('no handler'));
     activate();
     await renderScreen(DappRequestScreen, { env, navigation, client: client() });
-    await fireEvent.press(screen.getByRole('button', { name: 'Reject' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
@@ -107,8 +109,8 @@ describe('DappRequestScreen', () => {
 
     expect(screen.getByText(`${ORIGIN} is not connected to this account. Connect the app first.`)).toBeTruthy();
     expect(screen.getByText('gnoland-1')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
-    await fireEvent.press(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'NOT_CONNECTED' } });
@@ -133,12 +135,44 @@ describe('DappRequestScreen', () => {
     await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText('hello memo')).toBeTruthy();
-    expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText('Network cost', {}, { timeout: 10_000 })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
     expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('opens the transaction in the app when the request has no callback', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(navigation.replace).toHaveBeenCalledWith('ActivityDetail', {
+      activity: expect.objectContaining({ hash: 'HASH', status: 'SUCCESS', from: address, networkFee: expect.objectContaining({ denom: 'ugnot' }) }),
+    });
+    expect(openURL).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState().active).toBeNull();
+  });
+
+  it('closes a rejected request without a callback and answers nobody', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: ORIGIN } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().active).toBeNull());
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
   });
 
   it('signs once and ignores reject when approve is tapped twice before re-rendering', async () => {
@@ -152,7 +186,7 @@ describe('DappRequestScreen', () => {
     connect(env);
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
-    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await screen.findByText('Network cost', {}, { timeout: 10_000 });
     const { onApprove, onReject } = pageProps();
 
     await act(async () => {
@@ -175,8 +209,8 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
 
-    await screen.findByText('Network fee', {}, { timeout: 10_000 });
-    await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
 
     expect(await screen.findByText('broadcast failed')).toBeTruthy();
     expect(openURL).not.toHaveBeenCalled();
@@ -192,8 +226,8 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    await screen.findByText('Network fee', {}, { timeout: 10_000 });
-    await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
+    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(pageProps().canApprove).toBe(false));
     await act(async () => pageProps().onReject());
 
@@ -223,7 +257,7 @@ describe('DappRequestScreen', () => {
     connect(env);
     activate(callRequest(address, 'onyx-1'));
     await renderScreen(DappRequestScreen, { env, client: client() });
-    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Cancel' }).find(button => button.props.testID !== 'dapp-reject')!);
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });

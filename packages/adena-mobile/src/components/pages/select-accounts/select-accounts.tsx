@@ -53,8 +53,8 @@ const AccountOptionRow = ({ option, onToggle }: { option: SelectAccountOption; o
         {option.balance === undefined
           ? <Skeleton width={64} height={16} />
           : <Text variant='meta' tabular numberOfLines={1}>{option.balance ?? '—'}</Text>}
-        <View style={[styles.check, option.selected ? { backgroundColor: colors.action.primary, borderColor: colors.action.primary } : { borderColor: colors.border.input }]}>
-          {option.selected && <Icon name='check' size={18} color={colors.text.inverse} />}
+        <View style={[styles.check, !option.selected && styles.checkOff]}>
+          {option.selected && <Icon name='check' size={20} color={colors.icon.primary} />}
         </View>
       </View>
     </Pressable>
@@ -69,27 +69,29 @@ export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBal
     <Screen
       header={<TopBar onBack={onBack} />}
       footer={(
-        <Button
-          label={selectedCount > 0 ? `Import ${plural(selectedCount)}` : 'Select an account'}
-          disabled={selectedCount === 0 || checkingBalances}
-          loading={checkingBalances && !loading}
-          loadingLabel='Checking balances…'
-          onPress={onSubmit}
-          testID='select-accounts-submit'
-        />
+        <>
+          <Text variant='meta' color='secondary' align='center' testID='select-accounts-count'>
+            {`${plural(selectedCount)} selected. Accounts with a balance are selected for you.`}
+          </Text>
+          <Button
+            label='Continue'
+            disabled={selectedCount === 0 || checkingBalances}
+            loading={checkingBalances && !loading}
+            loadingLabel='Checking balances…'
+            onPress={onSubmit}
+            testID='select-accounts-submit'
+          />
+        </>
       )}
     >
-      <PageHeading eyebrow='Import / Select accounts' title={'Select your\naccounts.'} description='Choose which accounts you want to add to Adena.' />
+      <PageHeading title='Select wallets to import' icon='wallet' />
       <View style={styles.list}>
         {loading
-          ? [0, 1, 2].map(key => <Skeleton key={key} height={104} />)
+          ? [0, 1, 2].map(key => <Skeleton key={key} height={80} />)
           : accounts.map(option => <AccountOptionRow key={option.hdIndex} option={option} onToggle={onToggle} />)}
       </View>
       {!loading && (
-        <>
-          <Button label='Load 5 more' tone='secondary' leadingIcon='plus' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} testID='select-accounts-more' />
-          <Text variant='meta' color='secondary' testID='select-accounts-count'>{`${plural(selectedCount)} selected`}</Text>
-        </>
+        <Button label='Load 5 more' tone='tertiary' leadingIcon='plus' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} testID='select-accounts-more' />
       )}
     </Screen>
   );

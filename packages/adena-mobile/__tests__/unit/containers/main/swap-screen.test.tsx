@@ -9,7 +9,7 @@ import { queryKeys } from '../../../../src/queries/query-keys';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
-import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval } from '../../../helpers/gnoswap-fakes';
+import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
@@ -56,19 +56,20 @@ describe('SwapScreen', () => {
     setTimeout(done, 0);
   })));
 
-  it('docks four equal-width percentage chips above the keypad', async () => {
+  it('docks three equal-width percentage chips above the keypad and Max in the sell card', async () => {
     await setup();
-    await screen.findByText('Balance 100', undefined, LOOKUP);
-    const labels = ['25%', '50%', '75%', 'Max'];
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+    const labels = ['25%', '50%', '75%'];
 
-    labels.forEach(label => expect(screen.getByRole('button', { name: label }).props.accessibilityState).toMatchObject({ disabled: false }));
+    [...labels, 'Max'].forEach(label => expect(screen.getByRole('button', { name: label }).props.accessibilityState).toMatchObject({ disabled: false }));
     expect(new Set(labels.map(label => JSON.stringify(screen.getByRole('button', { name: label }).props.style)))).toHaveProperty('size', 1);
+    expect(within(screen.getByTestId('swap-sell')).getByRole('button', { name: 'Max' })).toBeTruthy();
   });
 
   it('starts with GNOT to sell and asks for a token to buy', async () => {
     await setup();
 
-    expect(await screen.findByText('Balance 100', undefined, LOOKUP)).toBeTruthy();
+    expect(await screen.findByLabelText('Balance 100', undefined, LOOKUP)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Token to sell, GNOT' })).toBeTruthy();
     expect(screen.getByTestId('swap-select-buy')).toBeTruthy();
     expect(screen.getByText('Select a token')).toBeTruthy();
@@ -79,21 +80,21 @@ describe('SwapScreen', () => {
 
     expect(await screen.findByText('4.15136', undefined, LOOKUP)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sell amount' }).props.accessibilityValue).toEqual({ text: '1' });
-    expect(screen.getByText('Review swap')).toBeTruthy();
+    expect(screen.getByText('Review')).toBeTruthy();
     expect(dryExpressions).toHaveLength(1);
   });
 
   it('ignores a handed-over amount that is not a positive number', async () => {
     await setup({}, undefined, undefined, { outputTokenId: GNS, amount: '-3' });
 
-    await screen.findByText('Balance 100', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
     expect(screen.getByText('Enter an amount')).toBeTruthy();
   });
 
   it('does not put a handed-over amount on the default coin when the requested token to sell is unknown', async () => {
     await setup({}, undefined, undefined, { outputTokenId: GNS, amount: '5' });
 
-    await screen.findByText('Balance 100', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
     expect(screen.getByText('Enter an amount')).toBeTruthy();
   });
 
@@ -104,7 +105,7 @@ describe('SwapScreen', () => {
     expect(screen.getByText('Enter an amount')).toBeTruthy();
     await typeAmount('1');
     expect(await screen.findByText('4.15136', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.getByText('Review swap')).toBeTruthy();
+    expect(screen.getByText('Review')).toBeTruthy();
     expect(dryExpressions).toHaveLength(1);
     expect(screen.getByText(/^1 GNOT = 4\.15136 GNS/)).toBeTruthy();
   });
@@ -127,12 +128,12 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('200');
     expect(await screen.findByText('Not enough GNOT', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.getByTestId('swap-sell-balance').props.children).toBe('Balance 100');
+    expect(screen.getByTestId('swap-sell-balance').props.children).toBe('100 GNOT');
   });
 
   it('falls back to the bundled reserve without a token to buy and says the max is approximate', async () => {
     await setup();
-    await screen.findByText('Balance 100', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
 
     await press('50%');
     expect(await screen.findByText('50', undefined, LOOKUP)).toBeTruthy();
@@ -166,7 +167,7 @@ describe('SwapScreen', () => {
     jest.spyOn(env.container.transactionService, 'estimateFee')
       .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY });
     await pickGns();
-    await screen.findByText('Balance 0.0015', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 0.0015', undefined, LOOKUP);
     await press('Max');
     expect(await screen.findByText('Insufficient GNOT for the network fee', undefined, LOOKUP)).toBeTruthy();
   });
@@ -216,8 +217,8 @@ describe('SwapScreen', () => {
     await fireEvent.press(screen.getByTestId('swap-details-toggle'));
     expect(screen.getByText('Max. sent')).toBeTruthy();
 
-    await press('Review swap');
-    expect(await screen.findByText('Confirm swap', undefined, LOOKUP)).toBeTruthy();
+    await press('Review');
+    expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
     expect(screen.getByText('You pay (max)')).toBeTruthy();
     expect(screen.getByText('You receive (exact)')).toBeTruthy();
     // ceil(962,929 x 1.005) = 967,744.
@@ -232,8 +233,8 @@ describe('SwapScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
     await typeAmount('4.123456');
     await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
-    await press('Review swap');
-    await screen.findByText('Confirm swap', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
     expect(screen.getByText('4.123456 GNS')).toBeTruthy();
   });
 
@@ -242,7 +243,7 @@ describe('SwapScreen', () => {
 
     env.gno.state.balances[address] = '965000ugnot';
     await pickGns();
-    await screen.findByText('Balance 0.965', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 0.965', undefined, LOOKUP);
     await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
     await typeAmount('4');
     // 962,929 quoted fits, but the 967,744 maximum does not.
@@ -293,13 +294,13 @@ describe('SwapScreen', () => {
 
   it('searches the token selector by symbol and package path', async () => {
     await setup();
-    await screen.findByText('Balance 100', undefined, LOOKUP);
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
 
     await press('Token to sell, GNOT');
-    await fireEvent.changeText(screen.getByLabelText('Search name, symbol or path'), 'gnomi');
+    await fireEvent.changeText(screen.getByLabelText('Search tokens'), 'gnomi');
     expect(screen.getByTestId('swap-token-gno.land/r/nym-thegnomic001/gnomic.GNOMIC')).toBeTruthy();
     expect(screen.getByTestId('swap-token-gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3.GNOMI')).toBeTruthy();
-    await fireEvent.changeText(screen.getByLabelText('Search name, symbol or path'), 'nym-thegnomic');
+    await fireEvent.changeText(screen.getByLabelText('Search tokens'), 'nym-thegnomic');
     expect(screen.queryByTestId('swap-token-gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3.GNOMI')).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-token-gno.land/r/nym-thegnomic001/gnomic.GNOMIC'));
     expect(screen.getByRole('button', { name: 'Token to sell, GNOMIC' })).toBeTruthy();
@@ -341,11 +342,11 @@ describe('SwapScreen', () => {
     await act(() => client.refetchQueries({ queryKey: [...queryKeys.all, 'swap-quote'] }));
 
     expect(await screen.findByText('Retry quote', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.queryByText('Review swap')).toBeNull();
+    expect(screen.queryByText('Review')).toBeNull();
     expect(screen.queryByText('4.15136')).toBeNull();
     down = false;
     await press('Retry quote');
-    expect(await screen.findByText('Review swap', undefined, LOOKUP)).toBeTruthy();
+    expect(await screen.findByText('Review', undefined, LOOKUP)).toBeTruthy();
   });
 
   it('offers a retry instead of review once the shown quote is past its TTL', async () => {
@@ -357,7 +358,7 @@ describe('SwapScreen', () => {
     try {
       await typeAmount('1');
       expect(await screen.findByText('Retry quote', undefined, LOOKUP)).toBeTruthy();
-      expect(screen.queryByText('Review swap')).toBeNull();
+      expect(screen.queryByText('Review')).toBeNull();
       expect(screen.getByText('The quote expired. Fetch a new one.')).toBeTruthy();
     }
     finally {
@@ -371,8 +372,8 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
-    expect(await screen.findByText('Confirm swap', undefined, LOOKUP)).toBeTruthy();
+    await press('Review');
+    expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
     // Auto 0.5% of 4,151,365.
     expect(screen.getByText('4.130608 GNS')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-confirm'));
@@ -388,10 +389,10 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
 
     await waitFor(() => expect(dryExpressions).toHaveLength(2), LOOKUP);
-    expect(await screen.findByText('Review swap', undefined, LOOKUP)).toBeTruthy();
+    expect(await screen.findByText('Review', undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByText(message)).toBeNull();
     expect(toastMessage()).toBe(message);
   });
@@ -406,7 +407,7 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
 
     expect(await screen.findByText('Simulation failed', undefined, LOOKUP)).toBeTruthy();
     expect(screen.getByText(REPLACEABLE_NOTICE)).toBeTruthy();
@@ -419,8 +420,8 @@ describe('SwapScreen', () => {
     await pickGns();
     await press('Max');
     expect(await screen.findByText(/The amount is approximate\./, undefined, LOOKUP)).toBeTruthy();
-    await screen.findByText('Review swap', undefined, LOOKUP);
-    await press('Review swap');
+    await screen.findByText('Review', undefined, LOOKUP);
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
 
     await waitFor(() => expect(toastMessage()).toBe('Swap confirmed'), LOOKUP);
@@ -434,15 +435,15 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
-    await screen.findByText('Confirm swap', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
     amountOut = '4000000';
     await fireEvent.press(screen.getByTestId('review-confirm'));
 
-    await waitFor(() => expect(screen.queryByText('Confirm swap')).toBeNull(), LOOKUP);
+    await waitFor(() => expect(screen.queryByText('You’re swapping')).toBeNull(), LOOKUP);
     expect(toastMessage()).toBe('The price moved beyond your slippage. Review a new quote.');
     expect(await within(screen.getByTestId('swap-buy')).findByText('4', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.getByText('Review swap')).toBeTruthy();
+    expect(screen.getByText('Review')).toBeTruthy();
     expect(env.gno.state.broadcasts).toHaveLength(0);
   });
 
@@ -452,8 +453,8 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
-    await screen.findByText('Confirm swap', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
     jest.spyOn(env.container.networkService, 'getCurrentNetwork')
       .mockReturnValue({ ...network, feeToken: { ...network.feeToken, symbol: 'OTHER' } });
     await act(async () => useSessionStore.setState(state => ({ revision: state.revision + 1 })));
@@ -469,7 +470,7 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
 
     expect(await screen.findByText(PENDING_NOTICE, undefined, LOOKUP)).toBeTruthy();
@@ -491,9 +492,11 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
     await screen.findByText(PENDING_NOTICE, undefined, LOOKUP);
+    expect(screen.getByText('Swap pending')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('swap-pending-close'));
 
     await typeAmount('2');
     committed = true;
@@ -522,11 +525,12 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
     await screen.findByText(REPLACEABLE_NOTICE, undefined, { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    await fireEvent.press(screen.getByTestId('swap-pending-close'));
 
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
     phase = 'committed';
     await waitFor(() => expect(toastMessage()).toBe('Swap confirmed'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
@@ -547,12 +551,12 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
 
     await waitFor(() => expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(1), LOOKUP);
     expect(await screen.findByText(PENDING_NOTICE, undefined, LOOKUP)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Review swap' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
   });
 
   it('replaces a replaceable pending tx pinned to its sequence and clears the record', async () => {
@@ -566,7 +570,7 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
+    await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
 
     await waitFor(() => expect(toastMessage()).toBe('Swap confirmed'), LOOKUP);
@@ -585,8 +589,7 @@ describe('SwapScreen', () => {
     expect(screen.getByTestId('swap-settings-save').props.accessibilityState).toMatchObject({ disabled: true });
 
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
-    expect(screen.getByText('Max slippage')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('radio', { name: 'Custom' }));
+    expect(screen.getByText('Slippage Settings')).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '80');
     expect(screen.getByText('Enter 0.01% to 50% with up to two decimals.')).toBeTruthy();
     expect(screen.getByTestId('swap-settings-done').props.accessibilityState).toMatchObject({ disabled: true });
@@ -615,7 +618,6 @@ describe('SwapScreen', () => {
 
     await fireEvent.press(screen.getByTestId('swap-settings'));
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
-    await fireEvent.press(screen.getByRole('radio', { name: 'Custom' }));
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '0,75');
     expect(screen.queryByText('Enter 0.01% to 50% with up to two decimals.')).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings-done'));
@@ -660,6 +662,41 @@ describe('SwapScreen', () => {
   });
 });
 
+describe('SwapScreen wrap', () => {
+  beforeEach(resetStores);
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  // As on gnoland-1, where the registry reports wugnot with 0 decimals but the swap API lists 6.
+  it('reviews a GNOT to wugnot wrap', async () => {
+    await setup({ decimals: { [WUGNOT]: 0 } });
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+    await typeAmount('1');
+    await screen.findByText('Review wrap', undefined, LOOKUP);
+    await press('Review wrap');
+    expect(await screen.findByText('You’re wrapping', undefined, LOOKUP)).toBeTruthy();
+  });
+
+  it('reviews a wugnot to GNOT unwrap', async () => {
+    await setup({ grc20Balances: { [GNS]: '5000000', [WUGNOT]: '5000000' }, decimals: { [WUGNOT]: 0 } });
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+
+    await press('Token to sell, GNOT');
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Buy GNOT' }, LOOKUP));
+    await typeAmount('1');
+    await screen.findByText('Review unwrap', undefined, LOOKUP);
+    await press('Review unwrap');
+    expect(await screen.findByText('You’re unwrapping', undefined, LOOKUP)).toBeTruthy();
+  });
+});
+
 describe('SwapScreen review', () => {
   beforeEach(resetStores);
 
@@ -678,8 +715,9 @@ describe('SwapScreen review', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await press('Review swap');
-    await screen.findByText('Confirm swap', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('swap-review-more'));
 
     if (label) {
       expect(screen.getByText('Storage deposit')).toBeTruthy();
@@ -697,8 +735,8 @@ describe('SwapScreen review', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
     await typeAmount('4.123456');
     await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
-    await press('Review swap');
-    await screen.findByText('Confirm swap', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
     expect(screen.getByText('4.123456 GNS')).toBeTruthy();
     expect(screen.queryByText('4.123455 GNS')).toBeNull();
   });
@@ -715,7 +753,7 @@ describe('SwapScreen pending settlement', () => {
     const { env, account, network, address } = await setup({}, undefined, ({ env: testEnv, account: sender, network: current }) => {
       testEnv.container.pendingBroadcastRepository.add({ hashes: ['OLD'], accountId: sender.id, chainId: current.chainId, createdAt: Date.now() });
     });
-    const balance = (): unknown => screen.getByTestId('swap-sell-balance').props.children;
+    const balance = (): unknown => screen.getByTestId('swap-sell-balance').props.accessibilityLabel;
 
     await waitFor(() => expect(balance()).toBe('Balance 100'), LOOKUP);
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
@@ -727,6 +765,30 @@ describe('SwapScreen pending settlement', () => {
 
     await waitFor(() => expect(balance()).toBe('Balance 50'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     expect(toastMessage()).toBe('Your previous transaction was confirmed.');
+  }, 15_000);
+
+  it('closes the pending view when the tracked swap fails on chain', async () => {
+    const { env, account, network } = await setup();
+    let failed = false;
+
+    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
+      const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+      return failed && record
+        ? { status: 'none', settled: [{ id: record.id, status: 'failed', hash: 'SUBMITTED' }] }
+        : { status: 'pending', settled: [] };
+    });
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+
+    failed = true;
+    await waitFor(() => expect(toastMessage()).toBe('The transaction failed. You can try again.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    expect(screen.queryByText('Swap pending')).toBeNull();
   }, 15_000);
 });
 

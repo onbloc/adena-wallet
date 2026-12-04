@@ -5,7 +5,7 @@ import type { LLMOnDevice } from 'adena-ai-llm-poc/llm/device';
 import { getAiNetworkConfig } from '../config/ai';
 import { toErrorMessage } from '../core/error-message';
 import { AppError, AppErrorCode } from '../core/errors';
-import { Account } from '../domain/account';
+import { Account, isWatchAccount } from '../domain/account';
 import {
   AiChatTurn,
   AiConfig,
@@ -250,6 +250,8 @@ export class AiAssistantService implements AccountScopedData {
     const hiddenTexts: string[] = [];
     // The fixed replies of the agent are reworded in the language the user wrote in.
     const korean = isKorean(prompt);
+    // A view-only account has no key, so nothing may be prepared for it to sign.
+    const canSign = !isWatchAccount(account);
     const summaries = new Map<string, string[]>();
 
     try {
@@ -281,7 +283,7 @@ export class AiAssistantService implements AccountScopedData {
       // formatBalance validates its input itself, so the cast only names the type it then checks.
       const formatBalance = (result: unknown): string => library.agent.formatBalance(result as BalanceResult);
 
-      for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: true, allowRealmCalls: true })) {
+      for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: canSign, allowRealmCalls: canSign })) {
         if (!isCurrent()) {
           break;
         }

@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
 import { CHAT_APPROVAL_REVIEW, CHAT_MESSAGES, CHAT_REALM_REVIEW, CHAT_REVIEW, CHAT_SETTINGS } from '../../../stories/fixtures';
-import { AmountTone } from '../../view-models';
 import { Chat } from './chat';
 
 const meta = {
@@ -60,21 +59,26 @@ export const TransactionDetail: Story = {
         role: 'assistant',
         text: '',
         transaction: {
-          title: 'Send',
-          amountLabel: '-15 GNOT',
-          tone: AmountTone.DEFAULT,
+          title: 'Sent',
+          amountLabel: '15 GNOT',
           status: 'Confirmed',
-          explorerName: 'Gnoscan',
-          explorerUrl: 'https://gnoscan.io/transactions/details',
+          icon: 'send',
+          dateLabel: 'November 26, 2026 3:27 PM',
           rows: [
-            { label: 'Date', value: 'Nov 26, 2026, 3:27 PM' },
+            { label: 'To', value: 'g1nf5f...vc2pz', copy: { value: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz', label: 'Copy to address' } },
+            { label: 'Network cost', value: '0.00103 GNOT' },
+            { label: 'Transaction', value: 'ac550a...98e64a', open: { url: 'https://gnoscan.io/transactions/details', label: 'View on Gnoscan' } },
+          ],
+          moreRows: [
             { label: 'Type', value: 'Send' },
             { label: 'From', value: 'g16tfj...3h893q', copy: { value: 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q', label: 'Copy from address' } },
-            { label: 'To', value: 'g1nf5f...vc2pz', copy: { value: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz', label: 'Copy to address' } },
-            { label: 'Network fee', value: '0.00103 GNOT' },
             { label: 'Network', value: 'Gno.land Mainnet' },
             { label: 'Block', value: '1840188' },
+            { label: 'Submitted on', value: 'November 26, 2026 3:27 PM' },
           ],
+          hash: 'ac550af5dc49fab2fd27fe457b9ac7e4559a8bb0b6527b77645780101498e64a',
+          explorerUrl: 'https://gnoscan.io/transactions/details',
+          explorerName: 'Gnoscan',
         },
       },
     ],

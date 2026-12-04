@@ -1,10 +1,10 @@
 import { NavigationState, ParamListBase, StackActions } from '@react-navigation/native';
 import { NativeStackNavigationOptions, NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
 
 import { radius, useThemeColors } from '../../../theme';
 import { SheetFrame } from './sheet-frame';
+import { JS_SHEET, SheetPresentation } from './sheet-presentation';
 import { sheetStore } from './sheet-store';
 
 export const SHEET_ROUTE = 'Sheet';
@@ -13,22 +13,26 @@ export interface SheetRouteParams {
   id: string;
 }
 
-// `fitToContents` needs iOS 16; iOS 15 falls back to the large detent so no content is cut off.
-const LEGACY_IOS = Platform.OS === 'ios' && Number.parseInt(String(Platform.Version), 10) < 16;
-const SHEET_DETENTS: NativeStackNavigationOptions['sheetAllowedDetents'] = LEGACY_IOS ? [1] : 'fitToContents';
-
-// Native sheet presentation: UISheetPresentationController on iOS, Material bottom sheet on Android.
+// Android: the native Material bottom sheet. iOS: a transparent modal hosting SheetPresentation, as iOS 26+
+// insets partial-height native sheets from the screen edges.
 export const useSheetScreenOptions = (): NativeStackNavigationOptions => {
   const surface = useThemeColors().background.surface;
 
-  return useMemo(() => ({
-    headerShown: false,
-    presentation: 'formSheet',
-    sheetAllowedDetents: SHEET_DETENTS,
-    sheetGrabberVisible: true,
-    sheetCornerRadius: radius.sheet,
-    contentStyle: { backgroundColor: surface },
-  }), [surface]);
+  return useMemo(() => (JS_SHEET
+    ? {
+        headerShown: false,
+        presentation: 'transparentModal',
+        animation: 'fade',
+        contentStyle: { backgroundColor: 'transparent' },
+      }
+    : {
+        headerShown: false,
+        presentation: 'formSheet',
+        sheetAllowedDetents: 'fitToContents',
+        sheetGrabberVisible: true,
+        sheetCornerRadius: radius.sheet,
+        contentStyle: { backgroundColor: surface },
+      }), [surface]);
 };
 
 interface StateReader {
@@ -89,9 +93,12 @@ export const SheetScreen = ({ navigation, route }: SheetScreenProps): ReactEleme
     return null;
   }
 
-  return (
-    <SheetFrame title={content.title} description={content.description} onClose={content.dismissible ? content.onClose : undefined}>
+  const frame = (
+    <SheetFrame title={content.title} description={content.description} icon={content.icon} onClose={content.dismissible ? content.onClose : undefined}>
       {content.children}
     </SheetFrame>
   );
+
+  // A scrim tap or drag is a user dismissal, like the native swipe: popping the route tells the owner.
+  return JS_SHEET ? <SheetPresentation dismissible={dismissible} onDismiss={navigation.goBack}>{frame}</SheetPresentation> : frame;
 };

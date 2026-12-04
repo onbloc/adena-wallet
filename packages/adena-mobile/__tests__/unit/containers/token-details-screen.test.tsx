@@ -94,7 +94,7 @@ describe('TokenDetailsScreen', () => {
     await fireEvent.press(screen.getByText('Insecure'));
     expect(openURL).toHaveBeenCalledTimes(1);
 
-    await fireEvent.press(await screen.findByRole('button', { name: /^Receive, / }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Received, / }));
     expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: expect.objectContaining({ hash: 'ab'.repeat(32), to: address }) });
 
     await fireEvent.press(screen.getByRole('button', { name: 'Send' }));

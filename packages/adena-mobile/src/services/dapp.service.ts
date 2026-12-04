@@ -1,6 +1,6 @@
-import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
-import { Account } from '../domain/account';
+import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
 import { Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
@@ -74,6 +74,10 @@ const fromProcessed = ({ state, tx, error }: ProcessedDappRequest): ResponseBody
   }
 };
 
+// Null when the request has no callback: nobody is answered.
+const answerUrl = (request: DappRequest, response: ResponseBody): string | null =>
+  (request.callbackUrl ? buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...response }) : null);
+
 const processedKey = (request: DappRequest): string => `${request.callbackOrigin}\n${request.requestId}`;
 
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
@@ -86,7 +90,8 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
 
 export interface DappRequestContext {
   network: Network;
-  account: Account;
+  // dApps always talk to the selected account, which must be able to sign.
+  account: KeyAccount;
   address: string;
   // True when the request targets a network other than the selected one.
   requiresNetworkSwitch: boolean;
@@ -127,10 +132,17 @@ export class DappService {
 
   // Answers a repeated request with the state of the first one: still processing, pending with its hash,
   // or the original outcome. Never asks for a new request, which could execute it twice.
-  answerDuplicate(request: DappRequest): string {
+  answerDuplicate(request: DappRequest): string | null {
     const record = this.processedRequests.get(processedKey(request)) ?? { state: ProcessedDappRequestState.DONE };
 
-    return buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...fromProcessed(record) });
+    return answerUrl(request, fromProcessed(record));
+  }
+
+  // The tx a finished sign-and-broadcast approval sent, for showing it in the app.
+  broadcastOf(request: DappRequest): ProcessedDappRequest['tx'] {
+    const record = this.processedRequests.get(processedKey(request));
+
+    return record?.state === ProcessedDappRequestState.DONE ? record.tx : undefined;
   }
 
   // Settles a tx left unconfirmed by an interrupted approval from the chain only; it is never sent again.
@@ -174,6 +186,10 @@ export class DappService {
 
     if (!account) {
       throw new AppError(AppErrorCode.WALLET_NOT_FOUND, 'No account available');
+    }
+
+    if (isWatchAccount(account)) {
+      throw new AppError(AppErrorCode.VIEW_ONLY_ACCOUNT, VIEW_ONLY_ACCOUNT_MESSAGE);
     }
 
     // Like the extension's checkEstablished: transactions need a prior connect from this origin
@@ -220,7 +236,7 @@ export class DappService {
     };
   }
 
-  approveConnect(request: DappRequest, context: DappRequestContext): string {
+  approveConnect(request: DappRequest, context: DappRequestContext): string | null {
     this.begin(request);
 
     try {
@@ -244,7 +260,7 @@ export class DappService {
     request: DappTransactionRequest,
     context: DappRequestContext,
     draft: TransactionDraft,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const { account, network } = context;
     const key = processedKey(request);
 
@@ -283,12 +299,12 @@ export class DappService {
     }
   }
 
-  reject(request: DappRequest): string {
+  reject(request: DappRequest): string | null {
     return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.USER_REJECTED, message: 'User rejected the request' } });
   }
 
   // Only AppError messages (written for dApps) are forwarded; anything else stays generic.
-  fail(request: DappRequest, error: unknown): string {
+  fail(request: DappRequest, error: unknown): string | null {
     if (!isAppError(error)) {
       return this.failUnexpected(request);
     }
@@ -300,7 +316,7 @@ export class DappService {
   }
 
   // Crashes (error boundaries) must not leak internal error text to the dApp.
-  failUnexpected(request: DappRequest): string {
+  failUnexpected(request: DappRequest): string | null {
     return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.UNEXPECTED_ERROR, message: 'The request could not be completed' } });
   }
 
@@ -319,13 +335,13 @@ export class DappService {
   }
 
   // The outcome of this service's own approval; it replaces the in-progress mark.
-  private respond(request: DappRequest, response: ResponseBody): string {
+  private respond(request: DappRequest, response: ResponseBody): string | null {
     this.processedRequests.set(processedKey(request), toProcessed(response));
-    return buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...response });
+    return answerUrl(request, response);
   }
 
   // A rejection or failure must not overwrite a request another sheet is approving, or hide a pending hash.
-  private answer(request: DappRequest, response: ResponseBody): string {
+  private answer(request: DappRequest, response: ResponseBody): string | null {
     return this.isProcessed(request) ? this.answerDuplicate(request) : this.respond(request, response);
   }
 }

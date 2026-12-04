@@ -1,13 +1,14 @@
 import type { AvatarColor } from '../domain/account';
 import type { ColorScheme } from '../domain/preferences';
 
-// ADENA / Bold Monochrome light primitives (12).
+// ADENA / Bold Monochrome light primitives (15).
 export const palette = {
   neutral0: '#FFFFFF',
   neutral50: '#F7F8F9',
   neutral100: '#F1F3F4',
   neutral150: '#E6E6E6',
   neutral200: '#E2E2E2',
+  neutral300: '#C4C4C4',
   neutral400: '#858585',
   neutral500: '#636363',
   neutral600: '#333333',
@@ -15,6 +16,8 @@ export const palette = {
   green700: '#067647',
   red700: '#B42318',
   amber700: '#8A5B00',
+  red50: '#FFE7E6',
+  red100: '#FFD6D3',
 } as const;
 
 // Dark primitives sampled from the dark-mode design sheet.
@@ -33,19 +36,23 @@ export const darkPalette = {
   green300: '#6ED7A6',
   red300: '#FF8A80',
   amber300: '#E5B96F',
+  // red300 tinted over gray950 so the red300 label stays readable.
+  red900: '#382524',
+  red850: '#452C2A',
 } as const;
 
 type Roles<K extends string> = Readonly<Record<K, string>>;
 
 export interface ThemeColors {
   background: Roles<'canvas' | 'surface' | 'subtle' | 'pressed'>;
-  // `thumb` is the off-state switch knob, which must stand out from the secondary track.
-  action: Roles<'primary' | 'primaryPressed' | 'secondary' | 'secondaryPressed' | 'disabled' | 'thumb'>;
+  // `track`/`thumb` are the off-state switch track and knob, which must stand out from card surfaces.
+  action: Roles<'primary' | 'primaryPressed' | 'secondary' | 'secondaryPressed' | 'disabled' | 'track' | 'thumb'>;
   text: Roles<'primary' | 'secondary' | 'inverse' | 'disabled'>;
   icon: Roles<'primary' | 'secondary'>;
   border: Roles<'subtle' | 'input' | 'focus'>;
-  status: Roles<'success' | 'error' | 'warning'>;
-  chart: Roles<'line' | 'grid'>;
+  // `errorSubtle` fills a destructive pill behind `error` text; `errorSubtlePressed` is its pressed state.
+  status: Roles<'success' | 'error' | 'warning' | 'errorSubtle' | 'errorSubtlePressed'>;
+  chart: Roles<'line'>;
   overlay: Roles<'scrim' | 'shadow'>;
 }
 
@@ -62,6 +69,7 @@ export const lightColors: ThemeColors = {
     secondary: palette.neutral100,
     secondaryPressed: palette.neutral150,
     disabled: palette.neutral150,
+    track: palette.neutral300,
     thumb: palette.neutral0,
   },
   text: {
@@ -83,10 +91,11 @@ export const lightColors: ThemeColors = {
     success: palette.green700,
     error: palette.red700,
     warning: palette.amber700,
+    errorSubtle: palette.red50,
+    errorSubtlePressed: palette.red100,
   },
   chart: {
     line: palette.neutral900,
-    grid: palette.neutral200,
   },
   overlay: {
     scrim: 'rgba(18, 18, 18, 0.32)',
@@ -108,6 +117,7 @@ export const darkColors: ThemeColors = {
     secondary: darkPalette.gray850,
     secondaryPressed: darkPalette.gray750,
     disabled: darkPalette.gray750,
+    track: darkPalette.gray700,
     thumb: darkPalette.gray300,
   },
   text: {
@@ -129,10 +139,11 @@ export const darkColors: ThemeColors = {
     success: darkPalette.green300,
     error: darkPalette.red300,
     warning: darkPalette.amber300,
+    errorSubtle: darkPalette.red900,
+    errorSubtlePressed: darkPalette.red850,
   },
   chart: {
     line: darkPalette.gray50,
-    grid: darkPalette.gray700,
   },
   overlay: {
     scrim: 'rgba(0, 0, 0, 0.56)',

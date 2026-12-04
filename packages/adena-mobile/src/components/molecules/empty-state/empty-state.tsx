@@ -15,6 +15,6 @@ export const EmptyState = ({ title, description, actionLabel, onAction }: EmptyS
   <View style={styles.box}>
     <Text variant='row' align='center'>{title}</Text>
     {description && <Text variant='meta' color='secondary' align='center'>{description}</Text>}
-    {actionLabel && onAction && <Button label={actionLabel} tone='secondary' size='compact' fullWidth={false} onPress={onAction} />}
+    {actionLabel && onAction && <Button label={actionLabel} tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onAction} />}
   </View>
 );

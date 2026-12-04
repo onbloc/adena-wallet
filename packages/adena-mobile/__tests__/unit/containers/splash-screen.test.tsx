@@ -31,7 +31,7 @@ describe('SplashScreen', () => {
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.isBiometricUnlockEnabled.mockResolvedValue(true);
     walletService.unlockWithBiometrics.mockResolvedValue(undefined);
-    useSessionStore.setState({ status: SessionStatus.LOCKED, revision: 0 });
+    useSessionStore.setState({ status: SessionStatus.LOCKED, revision: 0, unlockedBefore: false });
   });
 
   it('shows the labelled logo while it asks for biometrics', async () => {
@@ -39,7 +39,19 @@ describe('SplashScreen', () => {
     await setup().view;
 
     expect(screen.getByLabelText('Adena, unlocking')).toBeTruthy();
+    expect(screen.getByTestId('splash')).toBeTruthy();
     await waitFor(() => expect(walletService.unlockWithBiometrics).toHaveBeenCalledWith({ title: 'Unlock Adena', cancel: 'Use password' }));
+  });
+
+  it('shows a plain canvas instead of the logo when the wallet locks again mid-use', async () => {
+    useSessionStore.getState().setStatus(SessionStatus.UNLOCKED);
+    useSessionStore.getState().setStatus(SessionStatus.LOCKED);
+    walletService.unlockWithBiometrics.mockReturnValue(new Promise(() => undefined));
+    await setup().view;
+
+    expect(screen.getByTestId('relock')).toBeTruthy();
+    expect(screen.queryByTestId('splash')).toBeNull();
+    await waitFor(() => expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(1));
   });
 
   it('unlocks straight into the wallet when biometrics succeed', async () => {
