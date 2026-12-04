@@ -44,6 +44,9 @@ import { signArbitrary } from './transaction';
 
 const SIGNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const OTHER = 'g1vcq3xd966wryuk9pmgfy7r2c8r02sm957zv9en';
+const PURPOSE = 'auth/SignIn';
+const SENDER = { tab: { id: 1 }, origin: 'https://example.com' } as chrome.runtime.MessageSender;
+const valid = { signer: SIGNER, data: 'hello', purpose: PURPOSE };
 
 // `getCurrentAccount` resolves undefined when the wallet is locked, which is
 // how the locked case is expressed here.
@@ -80,7 +83,8 @@ describe('signArbitrary', () => {
     const sendResponse = vi.fn();
     await signArbitrary(
       makeCore(SIGNER),
-      makeRequest({ signer: SIGNER, data: 'hello' }),
+      makeRequest(valid),
+      SENDER,
       sendResponse,
     );
 
@@ -92,7 +96,8 @@ describe('signArbitrary', () => {
   it('arms the window with a SIGN_REJECTED close message', async () => {
     await signArbitrary(
       makeCore(SIGNER),
-      makeRequest({ signer: SIGNER, data: 'hello' }),
+      makeRequest(valid),
+      SENDER,
       vi.fn(),
     );
 
@@ -105,13 +110,13 @@ describe('signArbitrary', () => {
   // directly, so the handler is what keeps extra fields out of the popup URL.
   it('carries only the validated fields into the approval window', async () => {
     const request = {
-      ...makeRequest({ signer: SIGNER, data: 'hello', padding: 'x'.repeat(100_000) }),
+      ...makeRequest({ ...valid, padding: 'x'.repeat(100_000) }),
       extra: 'x'.repeat(100_000),
     };
-    await signArbitrary(makeCore(SIGNER), request, vi.fn());
+    await signArbitrary(makeCore(SIGNER), request, SENDER, vi.fn());
 
     const popupRequest = mockCreatePopup.mock.calls[0][1] as InjectionMessage;
-    expect(popupRequest.data).toEqual({ signer: SIGNER, data: 'hello' });
+    expect(popupRequest.data).toEqual({ ...valid, origin: 'https://example.com' });
     expect(popupRequest).not.toHaveProperty('extra');
     expect(popupRequest).toMatchObject({
       key: 'request-key',
@@ -127,7 +132,8 @@ describe('signArbitrary', () => {
     const sendResponse = vi.fn();
     await signArbitrary(
       makeCore(OTHER),
-      makeRequest({ signer: SIGNER, data: 'hello' }),
+      makeRequest(valid),
+      SENDER,
       sendResponse,
     );
 
@@ -145,20 +151,23 @@ describe('signArbitrary', () => {
   // SIGN_ARBITRARY back to it.
   it('opens the approval window and answers nothing when no account can be resolved', async () => {
     const sendResponse = vi.fn();
-    await signArbitrary(makeCore(), makeRequest({ signer: SIGNER, data: 'hello' }), sendResponse);
+    await signArbitrary(makeCore(), makeRequest(valid), SENDER, sendResponse);
 
     expect(mockCreatePopup).toHaveBeenCalledTimes(1);
     expect(sendResponse).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['a missing message', { signer: SIGNER }],
-    ['an empty message', { signer: SIGNER, data: '' }],
-    ['an address that is not bech32', { signer: 'nope', data: 'hello' }],
+    ['a missing message', { signer: SIGNER, purpose: PURPOSE }],
+    ['an empty message', { ...valid, data: '' }],
+    ['a message with a carriage return', { ...valid, data: 'a\r\nb' }],
+    ['a missing purpose', { signer: SIGNER, data: 'hello' }],
+    ['a purpose with a space', { ...valid, purpose: 'sign in' }],
+    ['an address that is not bech32', { ...valid, signer: 'nope' }],
     ['no params at all', undefined],
   ])('answers INVALID_FORMAT for %s, without opening a window', async (_label, data) => {
     const sendResponse = vi.fn();
-    await signArbitrary(makeCore(SIGNER), makeRequest(data), sendResponse);
+    await signArbitrary(makeCore(SIGNER), makeRequest(data), SENDER, sendResponse);
 
     expect(mockCreatePopup).not.toHaveBeenCalled();
     expect(sendResponse).toHaveBeenCalledTimes(1);
@@ -166,5 +175,34 @@ describe('signArbitrary', () => {
       type: 'INVALID_FORMAT',
       key: 'request-key',
     });
+  });
+
+  // The page writes its own hostname; the proof binds the sender's origin.
+  it('binds the origin the browser reports, ignoring the one the page claims', async () => {
+    await signArbitrary(
+      makeCore(SIGNER),
+      makeRequest({ ...valid, origin: 'https://gno.land' }),
+      { tab: { id: 1 }, url: 'http://localhost:8888/login' } as chrome.runtime.MessageSender,
+      vi.fn(),
+    );
+
+    const popupRequest = mockCreatePopup.mock.calls[0][1] as InjectionMessage;
+    expect(popupRequest.data?.origin).toBe('http://localhost:8888');
+  });
+
+  it.each([
+    ['an opaque origin', { tab: { id: 1 }, origin: 'null', url: 'file:///dapp.html' }],
+    ['no sender url', { tab: { id: 1 } }],
+  ])('answers INVALID_FORMAT for %s', async (_label, sender) => {
+    const sendResponse = vi.fn();
+    await signArbitrary(
+      makeCore(SIGNER),
+      makeRequest(valid),
+      sender as chrome.runtime.MessageSender,
+      sendResponse,
+    );
+
+    expect(mockCreatePopup).not.toHaveBeenCalled();
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({ type: 'INVALID_FORMAT' });
   });
 });

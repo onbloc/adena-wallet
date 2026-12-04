@@ -2,8 +2,9 @@ import { WalletResponseFailureType, WalletResponseRejectType } from '@adena-wall
 import { GNO_CHAIN } from '@common/utils/chain-utils';
 import { validateSignArbitraryParams } from '@common/validation';
 import { validateInjectionData } from '@common/validation/validation-transaction';
-import { SignArbitraryParams } from '@inject/types';
+import { SignArbitraryParams, SignArbitraryPopupData } from '@inject/types';
 import { RoutePath } from '@types';
+import { validateArbitraryOrigin } from 'adena-module';
 
 import { HandlerMethod } from '..';
 import { InjectionMessage, InjectionMessageInstance } from '../message';
@@ -27,12 +28,32 @@ export const signAmino = async (
   );
 };
 
+// The page writes its own `hostname`/`protocol`, so the origin a proof binds is
+// taken from the sender, which only the browser sets.
+export const getSenderOrigin = (sender: chrome.runtime.MessageSender): string | null => {
+  if (sender.origin) {
+    return sender.origin;
+  }
+  try {
+    return sender.url ? new URL(sender.url).origin : null;
+  }
+  catch {
+    return null;
+  }
+};
+
 export const signArbitrary = async (
   core: InjectCore,
   requestData: InjectionMessage,
+  sender: chrome.runtime.MessageSender,
   sendResponse: (message: any) => void,
 ): Promise<void> => {
-  if (!validateSignArbitraryParams(requestData.data)) {
+  const origin = getSenderOrigin(sender);
+  if (
+    !validateSignArbitraryParams(requestData.data)
+    || origin === null
+    || validateArbitraryOrigin(origin) !== null
+  ) {
     sendResponse(
       InjectionMessageInstance.failure(
         WalletResponseFailureType.INVALID_FORMAT,
@@ -43,7 +64,7 @@ export const signArbitrary = async (
     return;
   }
 
-  const { signer, data } = requestData.data as SignArbitraryParams;
+  const { signer, data, purpose } = requestData.data as SignArbitraryParams;
 
   // Refuse a signer the user does not hold before opening anything. A window
   // that says signing proves you control this address, while showing one you
@@ -78,7 +99,7 @@ export const signArbitrary = async (
     hostname: requestData.hostname,
     protocol: requestData.protocol,
     withNotification: requestData.withNotification,
-    data: { signer, data },
+    data: { signer, data, purpose, origin } satisfies SignArbitraryPopupData,
   };
 
   HandlerMethod.createPopup(

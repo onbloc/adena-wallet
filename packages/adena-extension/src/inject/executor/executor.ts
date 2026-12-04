@@ -181,6 +181,7 @@ export class AdenaExecutor {
       AdenaExecutor.createSignArbitraryEventMessage(SignArbitraryExecuteType.SIGN_ARBITRARY, {
         signer: params.signer,
         data: params.data,
+        purpose: params.purpose,
       }),
     );
   };

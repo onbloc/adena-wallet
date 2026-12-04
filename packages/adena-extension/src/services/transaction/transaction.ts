@@ -19,6 +19,7 @@ import { SignArbitraryData } from '@inject/types';
 import {
   Account,
   AdenaLedgerConnector,
+  ArbitraryMessageContent,
   ChainRegistry,
   compressPubkeyIfNeeded,
   CosmosChain,
@@ -441,17 +442,15 @@ export class TransactionService {
    *
    * Nothing produced here is broadcastable: the document carries a message type
    * no node can decode (see `ARBITRARY_MSG_TYPE`). `chainId` comes from the
-   * connected network rather than the caller, so the proof is bound to one
-   * network and a caller cannot choose that binding for itself.
+   * connected network and `origin` from the requesting page, never from the
+   * request, so a caller cannot choose either binding for itself.
    *
    * Ledger takes the separate path below, for the same reason the Cosmos amino
    * signer does: the wallet-owned keyring has no connector after a restore.
    */
   public signArbitraryDoc = async (
     accountId: string,
-    chainId: string,
-    signer: string,
-    data: string,
+    content: ArbitraryMessageContent,
   ): Promise<SignArbitraryData> => {
     const { account, keyring, hdPath } = await this.resolveSigningKey(accountId);
     if (account.type === 'LEDGER') {
@@ -459,11 +458,9 @@ export class TransactionService {
     }
 
     const { doc, signature } = await signArbitraryMessage({
+      ...content,
       keyring,
       publicKey: account.publicKey,
-      chainId,
-      signer,
-      data,
       hdPath,
     });
 
@@ -477,19 +474,15 @@ export class TransactionService {
   public signArbitraryDocWithLedger = async (
     ledgerConnector: AdenaLedgerConnector,
     account: LedgerAccount,
-    chainId: string,
-    signer: string,
-    data: string,
+    content: ArbitraryMessageContent,
   ): Promise<SignArbitraryData> => {
     const keyring = await LedgerKeyring.fromLedger(ledgerConnector);
     await keyring.assertPublicKey(account.publicKey, account.derivationPath);
 
     const { doc, signature } = await signArbitraryMessage({
+      ...content,
       keyring,
       publicKey: account.publicKey,
-      chainId,
-      signer,
-      data,
       hdPath: account.derivationPath,
     });
 
