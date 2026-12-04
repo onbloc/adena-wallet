@@ -16,14 +16,17 @@ export interface ChatAssetListProps {
   onOpen?: (key: string) => void;
 }
 
+// Whose lookup a chat card shows: the account name and a shortened address, or the address alone.
+export const ChatOwnerLabel = ({ owner, testID }: { owner: ChatAssetOwner; testID?: string }): ReactElement => (
+  <Text variant='meta' color='secondary' testID={testID}>
+    {owner.name ? `${owner.name} · ${formatAddress(owner.address)}` : formatAddress(owner.address)}
+  </Text>
+);
+
 // Balances an assistant lookup returned, drawn like the home token list.
 export const ChatAssetList = ({ items, owner, onOpen }: ChatAssetListProps): ReactElement => (
   <View style={styles.list} testID='chat-assets'>
-    {owner && (
-      <Text variant='meta' color='secondary' testID='chat-assets-owner'>
-        {owner.name ? `${owner.name} · ${formatAddress(owner.address)}` : formatAddress(owner.address)}
-      </Text>
-    )}
+    {owner && <ChatOwnerLabel owner={owner} testID='chat-assets-owner' />}
     {items.map(asset => (
       <AssetRow
         key={asset.key}

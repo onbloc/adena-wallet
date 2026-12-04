@@ -5,7 +5,7 @@ import { useThemeColors } from '../../../theme';
 import { Icon, Spinner, Text } from '../../atoms';
 import { ChatDraftView, ChatMessageView, ChatSwapView, ChatToolView } from '../../view-models';
 import { ActivityList } from '../activity-list';
-import { ChatAssetList } from '../chat-asset-list';
+import { ChatAssetList, ChatOwnerLabel } from '../chat-asset-list';
 import { ChatDraftCard } from '../chat-draft-card';
 import { ChatNftGrid } from '../chat-nft-grid';
 import { ChatSwapCard } from '../chat-swap-card';
@@ -74,9 +74,21 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
               ))}
               {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} onOpen={message.assetsOpenable ? key => onOpenAsset?.(key) : undefined} /> : null}
               {message.swap ? <ChatSwapCard swap={message.swap} onOpen={() => onOpenSwap?.(message.swap!)} /> : null}
-              {message.nfts?.length ? <ChatNftGrid items={message.nfts} more={message.nftsMore} onOpen={key => onOpenNft?.(key)} /> : null}
+              {message.nfts?.length
+                ? (
+                    <View style={styles.owned} testID='chat-nfts-owned'>
+                      {message.nftsOwner && <ChatOwnerLabel owner={message.nftsOwner} testID='chat-nfts-owner' />}
+                      <ChatNftGrid items={message.nfts} more={message.nftsMore} onOpen={key => onOpenNft?.(key)} />
+                    </View>
+                  )
+                : null}
               {message.activities?.length
-                ? <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />
+                ? (
+                    <View style={styles.owned} testID='chat-activities'>
+                      {message.activitiesOwner && <ChatOwnerLabel owner={message.activitiesOwner} testID='chat-activities-owner' />}
+                      <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />
+                    </View>
+                  )
                 : null}
               {message.error && <InlineAlert tone='error' title={message.error} />}
             </View>

@@ -15,6 +15,7 @@ export const useStyles = makeStyles(colors => ({
     borderColor: colors.border.subtle,
   },
   attachments: { alignSelf: 'stretch', gap: spacing.space8 },
+  owned: { gap: spacing.space12 },
   tools: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
   tool: {
     flexDirection: 'row',

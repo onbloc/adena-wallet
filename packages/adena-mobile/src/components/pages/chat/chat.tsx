@@ -73,8 +73,6 @@ const getBanner = (setup: ChatSetup): Banner | null => {
 
 const keyExtractor = (message: ChatMessageView): string => message.id;
 
-const EXAMPLE_HINT = 'Send 1 GNOT to <address>';
-
 // Lets a card finish laying out its image before the list scrolls to the end.
 const ARTWORK_SCROLL_DELAY_MS = 150;
 
@@ -165,10 +163,10 @@ export const Chat = ({
       <Text variant='body' color='secondary' align='center'>Check balances, look up activity, or prepare a transfer you review before anything is sent.</Text>
       {suggestions && suggestions.length > 0 && (
         <View style={styles.suggestions}>
-          {suggestions.map(text => <Chip key={text} label={text} disabled={banner !== null || !onSelectSuggestion} onPress={() => onSelectSuggestion?.(text)} />)}
+          {/* Chip is alignSelf flex-start, so a wrapper keeps each one centered */}
+          {suggestions.map(text => <View key={text}><Chip label={text} disabled={banner !== null || !onSelectSuggestion} onPress={() => onSelectSuggestion?.(text)} /></View>)}
         </View>
       )}
-      <Text variant='meta' color='disabled' align='center'>{`Try: ${EXAMPLE_HINT}`}</Text>
     </View>
   );
 

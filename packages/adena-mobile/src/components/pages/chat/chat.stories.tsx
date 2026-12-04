@@ -37,7 +37,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Conversation: Story = {};
 
-export const Empty: Story = { args: { messages: [], suggestions: ['What is my GNOT balance?', 'Show my recent activity'] } };
+export const Empty: Story = { args: { messages: [], suggestions: ['What can you do?', 'What is my GNOT balance?'] } };
 
 export const Streaming: Story = {
   args: {

@@ -49,6 +49,40 @@ describe('toLookupEvent balances', () => {
   });
 });
 
+describe('toLookupEvent transactions', () => {
+  const OTHER = 'g12dz0vh9gk50wsjc7jvefs7l8fafraalcrvtypr';
+  const transaction = {
+    amountIn: { denom: 'ugnot', value: '1000000' },
+    amountOut: null,
+    fee: null,
+    func: [],
+    txHash: 'h'.repeat(44),
+    fromAddress: OTHER,
+    toAddress: ACCOUNT,
+    timestamp: '2025-01-02T10:00:00Z',
+    successYn: true,
+    isGRC20Transfer: false,
+    isGRC721Transfer: false,
+    messageCount: 1,
+    blockHeight: 1,
+  };
+  const history = (): GenerateEvent => ({
+    type: 'tool-result',
+    id: 'history',
+    name: 'list_account_transactions',
+    output: { kind: 'result', value: { chainId: CHAIN, untrustedData: { address: ACCOUNT, items: [transaction] } } },
+  });
+
+  it('names the answer\'s raw Account line as drawn, since the card names the owner', () => {
+    const drawing = toLookupEvent(history(), CHAIN);
+
+    expect(drawing?.event).toMatchObject({ type: 'activities', address: ACCOUNT });
+    expect(drawing?.hidden).toEqual([`Account: ${ACCOUNT}`]);
+    expect(withoutLookupData(`Account: ${ACCOUNT}\n\nThese are your transactions.`, new Set([drawing!.tool]), drawing!.hidden))
+      .toBe('These are your transactions.');
+  });
+});
+
 describe('withoutLookupData', () => {
   it('removes the printed text of drawn balances and the data blocks of drawn lookups, and nothing else', () => {
     const answer = [

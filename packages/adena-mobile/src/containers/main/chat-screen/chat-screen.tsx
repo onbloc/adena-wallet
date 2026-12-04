@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 
 import { AiSettingsSheetProps } from '../../../components/molecules';
 import { Chat } from '../../../components/pages/chat';
-import { ChatDraftView, ChatMessageView, ChatSetup, ChatSwapView } from '../../../components/view-models';
+import { ChatAssetOwner, ChatDraftView, ChatMessageView, ChatSetup, ChatSwapView } from '../../../components/view-models';
 import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
@@ -86,7 +86,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
   const turnDraftsRef = useRef(new Set<string>());
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
   const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
-  const [activitySets, setActivitySets] = useState<Record<string, Activity[]>>({});
+  const [activitySets, setActivitySets] = useState<Record<string, { address: string; activities: Activity[] }>>({});
   const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
   const isCurrentScope = (): boolean => {
@@ -277,7 +277,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
             setNftSets(current => ({ ...current, [id]: { address: event.address, items: event.items } }));
             break;
           case 'activities':
-            setActivitySets(current => ({ ...current, [id]: event.activities }));
+            setActivitySets(current => ({ ...current, [id]: { address: event.address, activities: event.activities } }));
             break;
           case 'swap':
             update(message => ({ ...message, swap: swapView(event.request) }));
@@ -424,13 +424,16 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
   const prices = useTokenPricesQuery(network, draftTokens);
   const tokens = useTokenListQuery(account, network).data;
   const viewMessages = useMemo(() => messages.map((message) => {
+    // The wallet's account name for its own address, the address alone otherwise.
+    const ownerOf = (address: string): ChatAssetOwner => ({ address, name: address.toLowerCase() === wallet.address.toLowerCase() ? account?.name : undefined });
     const nftViews = nfts.views[message.id];
+    const nftSet = nftSets[message.id];
     const balanceViews = balances.views[message.id];
-    const activities = activitySets[message.id];
+    const activitySet = activitySets[message.id];
 
     const swapQuote = message.swap && swapQuotes[message.id];
 
-    if (!message.drafts && !nftViews && !balanceViews && !activities && !swapQuote) {
+    if (!message.drafts && !nftViews && !balanceViews && !activitySet && !swapQuote) {
       return message;
     }
 
@@ -443,13 +446,15 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       }),
       nfts: nftViews?.cards,
       nftsMore: nftViews?.more,
+      nftsOwner: nftSet && ownerOf(nftSet.address),
       assets: balanceViews?.items,
       assetsOpenable: balanceViews?.openable,
       assetsOwner: balanceViews?.owner,
       swap: message.swap && { ...message.swap, quote: swapQuote || undefined },
-      activities: activities && toActivitySectionViews(groupActivities(activities, tokens ?? [])),
+      activities: activitySet && toActivitySectionViews(groupActivities(activitySet.activities, tokens ?? [])),
+      activitiesOwner: activitySet && ownerOf(activitySet.address),
     };
-  }), [messages, prices.data, nfts.views, balances.views, activitySets, tokens, swapQuotes]);
+  }), [messages, prices.data, nfts.views, nftSets, balances.views, activitySets, tokens, swapQuotes, account?.name, wallet.address]);
 
   return (
     <Chat
@@ -472,7 +477,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
         }
       }}
       onOpenTransaction={(hash): void => {
-        const activity = Object.values(activitySets).flat().find(item => item.hash === hash);
+        const activity = Object.values(activitySets).flatMap(set => set.activities).find(item => item.hash === hash);
 
         if (activity) {
           onOpenTransaction(activity);
@@ -505,7 +510,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
         }
       }}
       onDismissDraft={id => settled(id, 'dismissed')}
-      suggestions={['What is my GNOT balance?', 'Show my recent transactions']}
+      suggestions={['What can you do?', 'What is my GNOT balance?']}
       onSelectSuggestion={setInput}
     />
   );

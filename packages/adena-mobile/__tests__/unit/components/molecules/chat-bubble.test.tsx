@@ -42,6 +42,25 @@ describe('ChatBubble', () => {
     expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('g1jg8m...fvsqf5');
   });
 
+  it('names the owner of looked-up transactions above the list', async () => {
+    const sections = [{ title: '2025-01-02', items: [{ key: 'h1', title: 'Receive', description: 'From g1abc', tone: 'positive', failed: false, icon: 'activity' }] }] as ChatMessageView['activities'];
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    await render(<ChatBubble message={message({ activities: sections, activitiesOwner: { name: 'Account 1', address } })} />);
+
+    expect(screen.getByTestId('chat-activities-owner')).toHaveTextContent('Account 1 · g1jg8m...fvsqf5');
+    expect(screen.getByText('Receive')).toBeTruthy();
+  });
+
+  it('names the owner of looked-up NFTs above the grid', async () => {
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    await render(<ChatBubble message={message({ nfts: [{ key: 'k1', title: '#1', subtitle: 'Collection', imageLoading: false }], nftsOwner: { address } })} />);
+
+    expect(screen.getByTestId('chat-nfts-owner')).toHaveTextContent('g1jg8m...fvsqf5');
+    expect(screen.getByText('#1')).toBeTruthy();
+  });
+
   it('opens the swap screen with the handed-over swap from its card', async () => {
     const onOpenSwap = jest.fn();
     const swap = { title: 'Swap 1 GNOT → GNS', inputTokenId: 'ugnot', outputTokenId: 'gns', amount: '1' };

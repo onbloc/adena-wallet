@@ -115,8 +115,10 @@ export interface ChatMessageView {
   // NFTs the assistant looked up, drawn like the NFT tab does; `nftsMore` counts the ones not shown.
   nfts?: NftCardView[];
   nftsMore?: number;
-  // Transactions the assistant looked up, grouped by day like the Activity tab.
+  nftsOwner?: ChatAssetOwner;
+  // Transactions the assistant looked up, grouped by day like the Activity tab, under `activitiesOwner`.
   activities?: ActivitySectionView[];
+  activitiesOwner?: ChatAssetOwner;
   // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
   assets?: AssetItemView[];
   assetsOpenable?: boolean;

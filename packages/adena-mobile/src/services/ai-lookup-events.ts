@@ -144,13 +144,17 @@ export const toLookupEvent = (event: AgentEvent, chainId: string, { hints = [], 
   if (event.name === NFT_LOOKUP_TOOL) {
     const refs: AiNftRef[] = validItems(NftItem, items, MAX_NFT_ITEMS).map(item => ({ collectionId: item.tokenId, packagePath: item.packagePath, nftId: item.nftId }));
 
-    return address && refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs } } : null;
+    // The card names the address itself, so the answer's raw `Account:` line goes too.
+    return address && refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs }, hidden: [`Account: ${address}`] } : null;
   }
 
   const transactions = validItems<TransactionHistoryItem>(Transaction, items, MAX_TRANSACTIONS);
   const account = transactions.length > 0 ? (address ?? accountOf(transactions, hints)) : undefined;
 
-  return account ? { tool: event.name, event: { type: 'activities', address: account, activities: transactions.map(item => mapApiHistoryItem(item, account)) } } : null;
+  // The card names the account itself, so the answer's raw `Account:` line goes too.
+  return account
+    ? { tool: event.name, event: { type: 'activities', address: account, activities: transactions.map(item => mapApiHistoryItem(item, account)) }, hidden: [`Account: ${account}`] }
+    : null;
 };
 
 // The answer lists each read's data under this header (adena-ai answerGuard), a block running to the next blank line.
