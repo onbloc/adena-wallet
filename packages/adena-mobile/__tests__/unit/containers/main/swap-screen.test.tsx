@@ -90,6 +90,13 @@ describe('SwapScreen', () => {
     expect(screen.getByText('Enter an amount')).toBeTruthy();
   });
 
+  it('does not put a handed-over amount on the default coin when the requested token to sell is unknown', async () => {
+    await setup({}, undefined, undefined, { outputTokenId: GNS, amount: '5' });
+
+    await screen.findByText('Balance 100', undefined, LOOKUP);
+    expect(screen.getByText('Enter an amount')).toBeTruthy();
+  });
+
   it('quotes through the router dry run and enables review', async () => {
     const { dryExpressions } = await setup();
 

@@ -137,7 +137,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [inputId, setInputId] = useState<string | undefined>(route.params?.inputTokenId ?? network.nativeToken.id);
   const [outputId, setOutputId] = useState<string | undefined>(route.params?.outputTokenId);
   // The typed amount belongs to `exactSide`: sell = EXACT_IN, buy = EXACT_OUT (Uniswap's independent field).
-  const [amount, setAmount] = useState(() => (route.params?.amount && isPositiveAmount(route.params.amount) ? route.params.amount : ''));
+  // A handed-over amount is the sell side's, so it needs the requested token; without one it would land on the default coin.
+  const [amount, setAmount] = useState(() => (route.params?.inputTokenId && route.params.amount && isPositiveAmount(route.params.amount) ? route.params.amount : ''));
   const [exactSide, setExactSide] = useState<Side>('sell');
   const [sheetSide, setSheetSide] = useState<Side | null>(null);
   const [query, setQuery] = useState('');

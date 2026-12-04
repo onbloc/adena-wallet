@@ -96,7 +96,7 @@ export interface ChatSwapView {
 }
 
 export interface ChatSwapQuoteView {
-  status: 'loading' | 'ready' | 'unavailable';
+  status: 'loading' | 'ready' | 'expired' | 'unavailable';
   rows: { label: string; value: string }[];
   warning?: string;
 }

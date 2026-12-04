@@ -26,4 +26,11 @@ describe('ChatSwapCard', () => {
     await fireEvent.press(screen.getByTestId('chat-swap-open'));
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
+
+  it('says an expired estimate is out of date and shows no rows', async () => {
+    await render(<ChatSwapCard swap={swap({ status: 'expired', rows: [] })} onOpen={jest.fn()} />);
+
+    expect(screen.getByTestId('chat-swap-expired')).toBeTruthy();
+    expect(screen.queryByTestId('chat-swap-loading')).toBeNull();
+  });
 });
