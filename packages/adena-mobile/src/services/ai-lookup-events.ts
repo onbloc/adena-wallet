@@ -170,9 +170,6 @@ export interface LookupDrawing {
   summary?: string;
 }
 
-const accountLines = (addresses: readonly (string | undefined)[]): string[] =>
-  [...new Set(addresses.filter((address): address is string => !!address))].map(address => `Account: ${address}`);
-
 const nativeAsset = (amount: string): AiBalanceAsset => ({ kind: 'native', assetId: NATIVE_DENOM, symbol: NATIVE_SYMBOL, amount, decimals: NATIVE_DECIMALS });
 
 // Amounts as the user reads them: the lookup's own symbol and decimals, else GNOT's, else the raw units.
@@ -303,7 +300,7 @@ const toOtherDrawing = (name: string, data: unknown, hints: readonly string[], p
     const balance = NativeBalance.safeParse(data);
 
     return balance.success
-      ? { tool: name, event: { type: 'balances', account: balance.data.address, assets: [nativeAsset(balance.data.balance)] }, hidden: accountLines([balance.data.address, ...hints]) }
+      ? { tool: name, event: { type: 'balances', account: balance.data.address, assets: [nativeAsset(balance.data.balance)] } }
       : null;
   }
 
@@ -318,11 +315,11 @@ const toOtherDrawing = (name: string, data: unknown, hints: readonly string[], p
       const activity = transactionActivity(parsed.data as TransactionDetail, hints);
 
       return activity
-        ? { tool: name, event: { type: 'activities', activities: [activity] }, hidden: accountLines(hints) }
-        : { tool: name, summary: transactionSummary(parsed.data as TransactionDetail), hidden: accountLines(hints) };
+        ? { tool: name, event: { type: 'activities', activities: [activity] } }
+        : { tool: name, summary: transactionSummary(parsed.data as TransactionDetail) };
     }
 
-    return { tool: name, summary: tokenInfoSummary(parsed.data as z.infer<typeof TokenInfo>), hidden: accountLines(hints) };
+    return { tool: name, summary: tokenInfoSummary(parsed.data as z.infer<typeof TokenInfo>) };
   }
 
   const listing = Listing.safeParse(data);
@@ -344,9 +341,8 @@ const toOtherDrawing = (name: string, data: unknown, hints: readonly string[], p
       ? {
           tool: name,
           event: { type: 'balances', account: address, assets: tokens.map(token => ({ kind: 'token', assetId: token.packagePath, symbol: token.symbol, amount: token.amount, decimals: token.decimals })) },
-          hidden: accountLines([address, ...hints]),
         }
-      : { tool: name, summary: 'No token balances.', hidden: accountLines([address, ...hints]) };
+      : { tool: name, summary: 'No token balances.' };
   }
 
   // The transfer lists of one account or of one token.
@@ -358,14 +354,14 @@ const toOtherDrawing = (name: string, data: unknown, hints: readonly string[], p
   }
 
   if (transfers.length === 0) {
-    return { tool: name, summary: 'No transfers found.', hidden: accountLines([address, ...hints]) };
+    return { tool: name, summary: 'No transfers found.' };
   }
 
   const account = address ?? accountOf(transfers.map(item => new Set(item.transfers.flatMap(transfer => [transfer.fromAddress, transfer.toAddress]).filter(Boolean))), hints);
 
   return account
-    ? { tool: name, event: { type: 'activities', address: account, activities: transferActivities(transfers, account) }, hidden: accountLines([account, ...hints]) }
-    : { tool: name, summary: transferSummary(transfers), hidden: accountLines(hints) };
+    ? { tool: name, event: { type: 'activities', address: account, activities: transferActivities(transfers, account) } }
+    : { tool: name, summary: transferSummary(transfers) };
 };
 
 const toBalanceDrawing = (output: unknown, chainId: string, formatBalance: LookupContext['formatBalance']): LookupDrawing | null => {
@@ -379,8 +375,7 @@ const toBalanceDrawing = (output: unknown, chainId: string, formatBalance: Looku
 
   try {
     // The loose schema keeps the whole result, which the formatter validates again itself.
-    // The card names the account itself, so the answer's raw `Account:` line goes too.
-    return { tool: BALANCE_LOOKUP_TOOL, event: { type: 'balances', account, assets }, hidden: [`Account: ${account}`, formatBalance(result.data.value)] };
+    return { tool: BALANCE_LOOKUP_TOOL, event: { type: 'balances', account, assets }, hidden: [formatBalance(result.data.value)] };
   }
   catch {
     return null;
@@ -415,18 +410,21 @@ export const toLookupEvent = (event: AgentEvent, chainId: string, { hints = [], 
   if (event.name === NFT_LOOKUP_TOOL) {
     const refs: AiNftRef[] = validItems(NftItem, items, MAX_NFT_ITEMS).map(item => ({ collectionId: item.tokenId, packagePath: item.packagePath, nftId: item.nftId }));
 
-    // The card names the address itself, so the answer's raw `Account:` line goes too.
-    return address && refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs }, hidden: [`Account: ${address}`] } : null;
+    return address && refs.length > 0 ? { tool: event.name, event: { type: 'nfts', address, items: refs } } : null;
   }
 
   const transactions = validItems<TransactionHistoryItem>(Transaction, items, MAX_TRANSACTIONS);
   const account = transactions.length > 0 ? (address ?? accountOf(transactions.map(item => new Set([item.fromAddress, item.toAddress].filter(Boolean))), hints)) : undefined;
 
-  // The card names the account itself, so the answer's raw `Account:` line goes too.
   return account
-    ? { tool: event.name, event: { type: 'activities', address: account, activities: transactions.map(item => mapApiHistoryItem(item, account)) }, hidden: [`Account: ${account}`] }
+    ? { tool: event.name, event: { type: 'activities', address: account, activities: transactions.map(item => mapApiHistoryItem(item, account)) } }
     : null;
 };
+
+// Every lookup's answer opens with the account it is for; the chat names an owner on its cards and has no use for the line.
+// A failed lookup keeps it too, so it goes from any answer.
+export const withoutAccountLine = (answer: string): string =>
+  answer.replace(/^Account: g1[0-9a-z]{38}[ \t]*(?:\r?\n)*/gm, '');
 
 // The answer lists each read's data under this header (adena-ai answerGuard), a block running to the next blank line.
 // Blocks of the tools already drawn and the texts printed for drawn balances are removed; the rest of the answer stays.

@@ -666,10 +666,16 @@ describe('AiAssistantService', () => {
           .toBe(`${block('list_account_transactions')}\n\nThese are your NFTs.`);
       });
 
-      it('stays visible when there are no cards to replace it', async () => {
+      it('stays visible when there are no cards to replace it, without the account line', async () => {
         const text = `Account: ${OWNER}\n\n${block('get_nfts_balance')}`;
 
-        expect(await answerWith([lookup([]), answer(text)])).toBe(text);
+        expect(await answerWith([lookup([]), answer(text)])).toBe(block('get_nfts_balance'));
+      });
+
+      it('drops the account line from an answer that drew nothing, such as a failed lookup', async () => {
+        const text = `Account: ${OWNER}\n\nSome lookups could not be verified. Review the individual tool results.`;
+
+        expect(await answerWith([answer(text)])).toBe('Some lookups could not be verified. Review the individual tool results.');
       });
 
       it('sends no empty text when the data block was the whole answer', async () => {
@@ -783,7 +789,6 @@ describe('AiAssistantService', () => {
     // The balance is drawn as the app's token list, so the answer no longer prints it.
     expect(amountsOf(balances)).toEqual(['11000000']);
     expect(text(balances)).not.toContain('11 GNOT');
-    // The card names the account, so the answer drops its raw `Account:` line too.
     expect(text(balances)).not.toContain('Account:');
     expect(env.endpoints.every(url => url === 'https://dev-gnoscan-v2.api.onbloc.xyz/mcp')).toBe(true);
     expect(env.mainnet.calls).toEqual([{ name: 'get_native_balance', arguments: { address: OWNER } }]);

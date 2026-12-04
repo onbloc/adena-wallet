@@ -1,6 +1,6 @@
 import type { GenerateEvent } from 'adena-ai-llm-poc';
 
-import { toLookupEvent, withoutLookupData } from '../../../src/services/ai-lookup-events';
+import { toLookupEvent, withoutAccountLine, withoutLookupData } from '../../../src/services/ai-lookup-events';
 
 const ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 const CHAIN = 'gnoland-1';
@@ -25,7 +25,7 @@ describe('toLookupEvent balances', () => {
     expect(toLookupEvent(balance(), CHAIN, { formatBalance })).toEqual({
       tool: 'get_balance',
       event: { type: 'balances', account: ACCOUNT, assets: [native, token] },
-      hidden: [`Account: ${ACCOUNT}`, 'printed {"kind":"all"}'],
+      hidden: ['printed {"kind":"all"}'],
     });
   });
 
@@ -73,13 +73,8 @@ describe('toLookupEvent transactions', () => {
     output: { kind: 'result', value: { chainId: CHAIN, untrustedData: { address: ACCOUNT, items: [transaction] } } },
   });
 
-  it('names the answer\'s raw Account line as drawn, since the card names the owner', () => {
-    const drawing = toLookupEvent(history(), CHAIN);
-
-    expect(drawing?.event).toMatchObject({ type: 'activities', address: ACCOUNT });
-    expect(drawing?.hidden).toEqual([`Account: ${ACCOUNT}`]);
-    expect(withoutLookupData(`Account: ${ACCOUNT}\n\nThese are your transactions.`, new Set([drawing!.tool]), drawing!.hidden))
-      .toBe('These are your transactions.');
+  it('draws the transactions of the looked-up account', () => {
+    expect(toLookupEvent(history(), CHAIN)?.event).toMatchObject({ type: 'activities', address: ACCOUNT });
   });
 });
 
@@ -95,11 +90,10 @@ describe('toLookupEvent lookups without a card of their own', () => {
   });
   const HASH = 'a'.repeat(64);
 
-  it('draws a native balance as a balance card and hides the raw block and the account line', () => {
+  it('draws a native balance as a balance card', () => {
     const drawing = toLookupEvent(read('get_native_balance', { address: WALLET, balance: '15000000', denom: 'ugnot', isVesting: false }), CHAIN);
 
     expect(drawing?.event).toEqual({ type: 'balances', account: WALLET, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '15000000', decimals: 6 }] });
-    expect(drawing?.hidden).toContain(`Account: ${WALLET}`);
   });
 
   it('draws token balances by realm path, and says so when there are none', () => {
@@ -123,7 +117,6 @@ describe('toLookupEvent lookups without a card of their own', () => {
         { title: 'Receive', direction: 'in', amount: { value: '2000000', denom: 'ugnot' }, from: PEER },
       ],
     });
-    expect(drawing?.hidden).toContain(`Account: ${WALLET}`);
   });
 
   it('sums up the transfers of a token when no account is common to them', () => {
@@ -161,7 +154,7 @@ describe('toLookupEvent lookups without a card of their own', () => {
 
   it('sums up token info and a transaction in a few lines', () => {
     expect(toLookupEvent(read('get_token_info', { name: 'Gnoswap', symbol: 'GNS', decimals: 6, path: 'gno.land/r/gnoswap/gns', tokenType: 'GRC20', logoUrl: 'https://x' }), CHAIN, { hints: [WALLET] }))
-      .toMatchObject({ summary: 'Gnoswap (GNS)\nGRC20 · 6 decimals\ngno.land/r/gnoswap/gns', hidden: [`Account: ${WALLET}`] });
+      .toMatchObject({ summary: 'Gnoswap (GNS)\nGRC20 · 6 decimals\ngno.land/r/gnoswap/gns' });
 
     const detail = { success: true, blockHeight: 1840188, gas: { used: 936946, wanted: 1029903 }, summary: { transfers: [{ amount: { denom: 'ugnot', value: '15000000' }, assetType: 'native', from: WALLET, to: PEER }] } };
 
@@ -204,6 +197,22 @@ describe('toLookupEvent lookups without a card of their own', () => {
     expect(toLookupEvent(read('get_token_info', { name: 'Gnoswap', symbol: 'GNS' }, 'onyx-1'), CHAIN)).toBeNull();
     expect(toLookupEvent(read('get_token_info', { symbol: 'GNS' }), CHAIN)).toBeNull();
     expect(toLookupEvent(read('get_native_balance', { address: WALLET, balance: 'lots', denom: 'ugnot' }), CHAIN)).toBeNull();
+  });
+});
+
+describe('withoutAccountLine', () => {
+  const OWNER = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
+
+  it('drops the account line from a failed lookup too, keeping the rest of the answer', () => {
+    expect(withoutAccountLine(`Account: ${OWNER}\n\nSome lookups could not be verified.\n\nUnable to complete the requested lookup: GNS transfers`))
+      .toBe('Some lookups could not be verified.\n\nUnable to complete the requested lookup: GNS transfers');
+    expect(withoutAccountLine(`Account: ${OWNER}`)).toBe('');
+  });
+
+  it('leaves a text that only mentions an account, and the answer without the line, alone', () => {
+    expect(withoutAccountLine('Your Account: is fine')).toBe('Your Account: is fine');
+    expect(withoutAccountLine('The Account: line is shown')).toBe('The Account: line is shown');
+    expect(withoutAccountLine('No account line here.')).toBe('No account line here.');
   });
 });
 

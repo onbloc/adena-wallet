@@ -25,7 +25,7 @@ import { AiChatRepository, AiChatScope } from '../repositories/ai-chat.repositor
 import { AiProvider, AiSettingsRepository } from '../repositories/ai-settings.repository';
 import { formatTokenAmount } from '../utils/amount';
 import { AccountService } from './account.service';
-import { addressesIn, toLookupEvent, withoutLookupData } from './ai-lookup-events';
+import { addressesIn, toLookupEvent, withoutAccountLine, withoutLookupData } from './ai-lookup-events';
 import { AiWalletService } from './ai-wallet.service';
 import type { SwapService } from './swap.service';
 import { AccountScopedData } from './wallet.service';
@@ -297,7 +297,7 @@ export class AiAssistantService implements AccountScopedData {
           }
 
           // What the chat draws as the app does (NFT cards, transactions, balances) is left out of the answer's raw data.
-          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn, hiddenTexts, summaries) } : mapped;
+          const shown = mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(withoutAccountLine(mapped.delta), drawn, hiddenTexts, summaries) } : mapped;
 
           if (shown.type !== 'text' || shown.delta) {
             yield shown;
