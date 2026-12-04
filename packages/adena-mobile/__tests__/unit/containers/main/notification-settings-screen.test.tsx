@@ -1,34 +1,68 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { NotificationSettingsScreen } from '../../../../src/containers/main/notification-settings-screen';
-import { allNotifications } from '../../../../src/domain/preferences';
+import { NotificationPermission } from '../../../../src/domain/notification';
+import { NOOP_NOTIFICATION_API } from '../../../../src/infrastructure/http/notification-api.client';
+import { StorageNotificationSettingRepository } from '../../../../src/repositories/notification-setting.repository';
+import { NotificationService, UNAVAILABLE_PUSH_MESSAGING } from '../../../../src/services/notification.service';
+import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { renderScreen, resetStores } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
 const isOn = (name: string): boolean | undefined => screen.getByRole('switch', { name }).props.accessibilityState?.checked;
 
+const createEnv = (granted: boolean) => {
+  const env = createTestContainer();
+
+  env.container.notificationService = new NotificationService(
+    new StorageNotificationSettingRepository(new MemoryKeyValueStore()),
+    {
+      ...UNAVAILABLE_PUSH_MESSAGING,
+      getPermission: async () => (granted ? NotificationPermission.GRANTED : NotificationPermission.DENIED),
+      requestPermission: async () => (granted ? NotificationPermission.GRANTED : NotificationPermission.DENIED),
+      getToken: async () => 'token',
+    },
+    NOOP_NOTIFICATION_API,
+    env.container.accountService,
+    env.container.networkService,
+  );
+  return env;
+};
+
 describe('NotificationSettingsScreen', () => {
   beforeEach(resetStores);
 
-  it('shows the stored topics and saves each toggle', async () => {
-    const env = createTestContainer();
-
-    env.container.preferenceService.update({ ...allNotifications(false), notifySecurityAlerts: true });
+  it('turns notifications on and filters a topic', async () => {
+    const env = createEnv(true);
+    const { notificationService } = env.container;
     const { navigation } = await renderScreen(NotificationSettingsScreen, { env });
 
-    expect(isOn('Transactions')).toBe(false);
-    expect(isOn('dApp requests')).toBe(false);
-    expect(isOn('Security alerts')).toBe(true);
+    expect(isOn('Allow notifications')).toBe(false);
+    await fireEvent.press(screen.getByRole('switch', { name: 'Allow notifications' }));
+    await waitFor(() => expect(isOn('Allow notifications')).toBe(true));
 
-    await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
-    expect(env.container.preferenceService.get().notifyTransactions).toBe(true);
-    expect(isOn('Transactions')).toBe(true);
-
-    // Changes made elsewhere (e.g. onboarding) show up live.
-    await act(async () => void env.container.preferenceService.update({ notifySecurityAlerts: false }));
-    expect(isOn('Security alerts')).toBe(false);
+    await fireEvent.press(screen.getByRole('switch', { name: 'Sent' }));
+    await waitFor(() => expect(notificationService.getSettings().topics).toEqual({ received: true, sent: false, swap: true }));
+    expect(isOn('Sent')).toBe(false);
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();
+  });
+
+  it('keeps notifications off and points to the system settings when the OS refuses', async () => {
+    const env = createEnv(false);
+
+    await renderScreen(NotificationSettingsScreen, { env });
+    await fireEvent.press(screen.getByRole('switch', { name: 'Allow notifications' }));
+
+    expect(await screen.findByText('Notifications are turned off for Adena')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open settings' })).toBeTruthy();
+    expect(env.container.notificationService.getSettings().enabled).toBe(false);
+  });
+
+  it('explains when this build has no push provider', async () => {
+    await renderScreen(NotificationSettingsScreen);
+
+    expect(await screen.findByText('Notifications are unavailable')).toBeTruthy();
   });
 });

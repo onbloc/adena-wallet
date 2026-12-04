@@ -1,9 +1,9 @@
-import { allNotifications, CurrencyCode, isCurrencyCode, isLanguageCode, isThemePreference, LanguageCode, NOTIFICATION_OPTIONS, NotificationPreferences, ThemePreference } from '../domain/preferences';
+import { CurrencyCode, isCurrencyCode, isLanguageCode, isThemePreference, LanguageCode, ThemePreference } from '../domain/preferences';
 import { DEFAULT_SWAP_SETTINGS, isValidDeadline, isValidSlippage } from '../domain/swap';
 import { StorageKey } from '../migration/storage-keys';
 import { KeyValueStore, readJson, writeJson } from '../storage/key-value-store';
 
-export interface Preferences extends NotificationPreferences {
+export interface Preferences {
   biometricUnlockEnabled: boolean;
   hapticsEnabled: boolean;
   currency: CurrencyCode;
@@ -26,20 +26,14 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hideUnknownTokens: true,
   swapSlippage: DEFAULT_SWAP_SETTINGS.slippage,
   swapDeadlineMinutes: DEFAULT_SWAP_SETTINGS.deadlineMinutes,
-  // Off until the user opts in, during onboarding or in Settings.
-  ...allNotifications(false),
 };
 
 // Values no longer supported (or corrupt) fall back to the defaults.
 const sanitize = (stored: Partial<Preferences> | null | undefined): Preferences => {
   const merged = { ...DEFAULT_PREFERENCES, ...stored };
-  const notifications = Object.fromEntries(
-    NOTIFICATION_OPTIONS.map(({ key }) => [key, typeof merged[key] === 'boolean' ? merged[key] : DEFAULT_PREFERENCES[key]]),
-  ) as NotificationPreferences;
 
   return {
     ...merged,
-    ...notifications,
     currency: isCurrencyCode(merged.currency) ? merged.currency : DEFAULT_PREFERENCES.currency,
     language: isLanguageCode(merged.language) ? merged.language : DEFAULT_PREFERENCES.language,
     theme: isThemePreference(merged.theme) ? merged.theme : DEFAULT_PREFERENCES.theme,

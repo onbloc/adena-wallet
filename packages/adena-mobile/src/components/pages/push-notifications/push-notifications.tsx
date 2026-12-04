@@ -14,7 +14,7 @@ export interface PushNotificationsPageProps {
 const SAMPLES = [
   { key: 'received', title: 'You received 100 GNOT', description: 'From g1jg8m…fvsqf5', time: '19m ago' },
   { key: 'confirmed', title: 'Transaction confirmed', description: 'Sent 25 GNOT to g1us84…5anjlj', time: '21m ago' },
-  { key: 'dapp', title: 'Connection request', description: 'New request from a dApp', time: '34m ago' },
+  { key: 'swap', title: 'Swap confirmed', description: 'Swapped 10 GNOT', time: '34m ago' },
 ] as const;
 
 export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPageProps): ReactElement => (
@@ -27,7 +27,7 @@ export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPag
     <PageHeading
       title='Turn on push notifications'
       icon='bell'
-      description='Get notified when your transfers and transactions complete, and when a dApp needs your approval.'
+      description='Get notified when tokens arrive and when your transfers and swaps are confirmed.'
     />
     <View style={styles.samples} accessibilityLabel='Sample notifications'>
       {SAMPLES.map(sample => (

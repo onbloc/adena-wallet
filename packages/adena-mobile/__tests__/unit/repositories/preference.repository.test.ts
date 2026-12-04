@@ -1,4 +1,4 @@
-import { allNotifications, CurrencyCode, LanguageCode, ThemePreference } from '../../../src/domain/preferences';
+import { CurrencyCode, LanguageCode, ThemePreference } from '../../../src/domain/preferences';
 import { StorageKey } from '../../../src/migration/storage-keys';
 import { DEFAULT_PREFERENCES, StoragePreferenceRepository } from '../../../src/repositories/preference.repository';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
@@ -24,19 +24,7 @@ describe('StoragePreferenceRepository', () => {
       hideUnknownTokens: true,
       swapSlippage: null,
       swapDeadlineMinutes: 10,
-      notifyTransactions: false,
-      notifyDappRequests: false,
-      notifySecurityAlerts: false,
     });
-  });
-
-  it('persists notification topics and drops non-boolean values', () => {
-    repository.update(allNotifications(true));
-    expect(new StoragePreferenceRepository(store).get()).toMatchObject({ notifyTransactions: true, notifyDappRequests: true, notifySecurityAlerts: true });
-    repository.update({ notifyDappRequests: false });
-    expect(repository.get()).toMatchObject({ notifyTransactions: true, notifyDappRequests: false, notifySecurityAlerts: true });
-    store.setString(StorageKey.PREFERENCES, JSON.stringify({ notifyTransactions: 'yes', notifySecurityAlerts: true }));
-    expect(repository.get()).toMatchObject({ notifyTransactions: false, notifyDappRequests: false, notifySecurityAlerts: true });
   });
 
   it('persists swap settings and drops out-of-range values', () => {
