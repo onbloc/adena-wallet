@@ -3,10 +3,12 @@ import {
   WalletResponseRejectType,
   WalletResponseType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { InjectionMessage } from '@inject/message';
 import { CosmosResponseExecuteType } from '@inject/types';
 import { RoutePath } from '@types';
@@ -43,6 +45,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
   // Prevent the retry loop from firing signRaw twice if the effect re-runs
   // while a request is already in flight on the device.
   const inFlightRef = useRef(false);
+  const { isActive, scheduleRetry } = useLedgerRetryLifecycle();
 
   useEffect(() => {
     if (!currentAccount || completed) {
@@ -52,19 +55,22 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
   }, [currentAccount]);
 
   const requestLedgerSign = async (): Promise<void> => {
-    if (inFlightRef.current) {
+    if (inFlightRef.current || !isActive()) {
       return;
     }
     inFlightRef.current = true;
     const done = await signWithLedger();
     inFlightRef.current = false;
+    if (!isActive()) {
+      return;
+    }
     setCompleted(done);
     // Mirror approve-sign-ledger-loading's retry cadence: transport hiccups
     // (app locked, cable jostled) surface as "Ledger …" errors and retry
     // after 1s. Terminal outcomes (success / user reject) flip `completed`
     // and break the loop.
     if (!done) {
-      setTimeout(() => requestLedgerSign(), 1000);
+      scheduleRetry(() => requestLedgerSign());
     }
   };
 
@@ -77,7 +83,8 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
-    if (!connected) {
+    // The approval may have been left or replaced while looking for the device.
+    if (!connected || !isActive()) {
       return false;
     }
     const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
@@ -94,7 +101,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           signature: response.signature,
         }),
       );
-      window.close();
+      closeApprovalSurface(responseKey);
       return true;
     }
     catch (error) {
@@ -109,7 +116,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseRejectType.SIGN_REJECTED,
           ),
         );
-        window.close();
+        closeApprovalSurface(responseKey);
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -124,7 +131,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
             WalletResponseFailureType.ACCOUNT_MISMATCH,
           ),
         );
-        window.close();
+        closeApprovalSurface(responseKey);
         return true;
       }
       if (message.includes('Ledger')) {
@@ -139,7 +146,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
           WalletResponseFailureType.UNEXPECTED_ERROR,
         ),
       );
-      window.close();
+      closeApprovalSurface(responseKey);
       return true;
     }
   };
@@ -154,7 +161,7 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
         WalletResponseRejectType.SIGN_REJECTED,
       ),
     );
-    window.close();
+    closeApprovalSurface(responseKey);
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

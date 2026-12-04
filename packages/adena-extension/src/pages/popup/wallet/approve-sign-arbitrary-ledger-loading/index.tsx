@@ -3,10 +3,12 @@ import {
   WalletResponseRejectType,
   WalletResponseType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { SignArbitraryExecuteType } from '@inject/types';
 import { RoutePath } from '@types';
@@ -43,6 +45,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   // Stops the retry loop firing a second request at the device while one is
   // already in flight.
   const inFlightRef = useRef(false);
+  const { isActive, scheduleRetry } = useLedgerRetryLifecycle();
 
   useEffect(() => {
     if (!currentAccount || completed) {
@@ -52,18 +55,21 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   }, [currentAccount]);
 
   const requestLedgerSign = async (): Promise<void> => {
-    if (inFlightRef.current) {
+    if (inFlightRef.current || !isActive()) {
       return;
     }
     inFlightRef.current = true;
     const done = await signWithLedger();
     inFlightRef.current = false;
+    if (!isActive()) {
+      return;
+    }
     setCompleted(done);
     // Mirrors the other Ledger loading pages: transport hiccups (app locked,
     // cable jostled) surface as errors and retry after a second, while terminal
     // outcomes flip `completed` and break the loop.
     if (!done) {
-      setTimeout(() => requestLedgerSign(), 1000);
+      scheduleRetry(() => requestLedgerSign());
     }
   };
 
@@ -76,7 +82,8 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
-    if (!connected) {
+    // The approval may have been left or replaced while looking for the device.
+    if (!connected || !isActive()) {
       return false;
     }
     const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
@@ -92,7 +99,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
       chrome.runtime.sendMessage(
         createSignArbitraryResponse('success', responseKey, { ...response }),
       );
-      window.close();
+      closeApprovalSurface(responseKey);
       return true;
     }
     catch (error) {
@@ -101,7 +108,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         chrome.runtime.sendMessage(
           InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
         );
-        window.close();
+        closeApprovalSurface(responseKey);
         return true;
       }
       // A device holding a different seed never succeeds on retry, so answer
@@ -114,7 +121,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
             responseKey,
           ),
         );
-        window.close();
+        closeApprovalSurface(responseKey);
         return true;
       }
       return false;
@@ -125,7 +132,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
     );
-    window.close();
+    closeApprovalSurface(responseKey);
   };
 
   return <ApproveLedgerLoading document={null} onClickCancel={onClickCancel} />;

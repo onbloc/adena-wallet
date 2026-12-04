@@ -1,9 +1,11 @@
-import { FullButtonRightIcon } from '@components/atoms';
+import { FullButtonRightIcon, Icon, Text } from '@components/atoms';
 import { IconName } from '@components/atoms/icon';
+import Toggle from '@components/atoms/toggle';
 import { BottomFixedButton } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
+import { useSidePanelMode } from '@hooks/use-side-panel-mode';
 import { CommandMessage } from '@inject/message/command-message';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
@@ -60,6 +62,7 @@ export const Settings = (): JSX.Element => {
   const { walletService } = useAdenaContext();
   const { clearWallet } = useWalletContext();
   const { loadAccounts } = useLoadAccounts();
+  const sidePanelMode = useSidePanelMode();
 
   const onClickLockWallet = useCallback(async () => {
     await walletService.lockWallet();
@@ -94,6 +97,26 @@ export const Settings = (): JSX.Element => {
           onClick={(): void => navigate(v.navigatePath)}
         />
       ))}
+      {sidePanelMode.supported && (
+        <>
+          <Divider />
+          <ToggleItem
+            role='switch'
+            aria-checked={sidePanelMode.enabled}
+            onClick={(): void => sidePanelMode.toggle(!sidePanelMode.enabled)}
+          >
+            <div className='left-group'>
+              <Icon name='iconSidePanel' className='icon-left' />
+              <Text type='body1Bold' color='inherit'>
+                Open in Side Panel
+              </Text>
+            </div>
+            <div className='toggle'>
+              <Toggle activated={sidePanelMode.enabled} onToggle={(): void => undefined} />
+            </div>
+          </ToggleItem>
+        </>
+      )}
       <BottomFixedButton text='Close' onClick={goBack} />
     </Wrapper>
   );
@@ -114,6 +137,37 @@ const Wrapper = styled.main`
     .title {
       ${fonts.header4};
     }
+  }
+`;
+
+const ToggleItem = styled.div`
+  ${mixins.flex({ direction: 'row', justify: 'space-between' })};
+  flex-shrink: 0;
+  width: 100%;
+  height: 54px;
+  padding: 0px 20px;
+  border-radius: 18px;
+  background-color: ${getTheme('neutral', '_7')};
+  color: ${getTheme('neutral', '_1')};
+  cursor: pointer;
+  transition: all 0.3s ease;
+
+  &:hover {
+    background-color: ${getTheme('neutral', 'b')};
+  }
+
+  .left-group {
+    ${mixins.flex({ direction: 'row', align: 'center' })};
+    gap: 8px;
+  }
+
+  .icon-left * {
+    stroke: ${getTheme('neutral', 'a')};
+  }
+
+  /* The whole row toggles; keep the switch from handling the click twice. */
+  .toggle {
+    pointer-events: none;
   }
 `;
 

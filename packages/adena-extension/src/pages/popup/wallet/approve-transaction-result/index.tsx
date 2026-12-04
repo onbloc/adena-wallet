@@ -1,3 +1,4 @@
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import TransactionResult from '@components/molecules/transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
 import useLink from '@hooks/use-link';
@@ -39,7 +40,7 @@ const ApproveTransactionResult: React.FC = () => {
       return;
     }
 
-    window.close();
+    closeApprovalSurface(response?.key);
   }, [response, navigate, isSuccess]);
 
   const onClickViewGnoscan = useCallback(() => {

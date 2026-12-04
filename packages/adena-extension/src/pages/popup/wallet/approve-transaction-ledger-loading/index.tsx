@@ -3,11 +3,13 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
+import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { useNetwork } from '@hooks/use-network';
 import { InjectionMessageInstance } from '@inject/message';
 import { RoutePath } from '@types';
@@ -21,6 +23,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   const { document, requestData } = params;
   const { currentAccount } = useCurrentAccount();
   const [completed, setCompleted] = useState(false);
+  const { isActive, scheduleRetry } = useLedgerRetryLifecycle();
   const { currentNetwork } = useNetwork();
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
@@ -41,12 +44,17 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   }, [signingAccount]);
 
   const requestTransaction = async (): Promise<void> => {
-    if (completed) {
+    if (completed || !isActive()) {
       return;
     }
     const result = await createLedgerTransaction();
+    if (!isActive()) {
+      return;
+    }
     setCompleted(result);
-    setTimeout(() => !result && requestTransaction(), 1000);
+    if (!result) {
+      scheduleRetry(() => requestTransaction());
+    }
   };
 
   const createLedgerTransaction = async (): Promise<boolean> => {
@@ -62,11 +70,20 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
       console.log('Ledger not found');
       return false;
     }
+    // The approval may have been left or replaced while looking for the device.
+    if (!isActive()) {
+      return false;
+    }
     const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
 
     const result = await transactionService
       .createTransactionWithLedger(ledgerConnector, signingAccount, document)
       .then(async ({ signed }) => {
+        // Signing waits on the device. If the approval was left or replaced
+        // meanwhile, its request is already cancelled: do not broadcast.
+        if (!isActive()) {
+          return true;
+        }
         const hash = transactionService.createHash(signed);
         const response = await transactionService
           .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)
@@ -148,7 +165,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
 
   const onClickCancel = (): void => {
     if (!requestData) {
-      window.close();
+      closeApprovalSurface();
       return;
     }
     chrome.runtime.sendMessage(
