@@ -41,6 +41,9 @@ describe('swapEvidence', () => {
       ['swap GNS for GNOT', read('GNOT', 'GNS'), { from: 'GNS', to: 'GNOT' }],
       ['GNS로 GNOT를 바꿔줘', read('GNS', 'GNOT'), { from: 'GNOT', to: 'GNS' }],
       ['swap 5 GNS for GNOT', read('GNOT', 'GNS', '5'), { from: 'GNS', to: 'GNOT', amount: '5' }],
+      // An amount the model made up where the words hold no digit is dropped; the screen asks for it.
+      ['swap my GNS into GNOT', read('GNS', 'GNOT', '1'), { from: 'GNS', to: 'GNOT' }],
+      ['GNS를 GNOT로 스왑해줘', read('GNS', 'GNOT', '1'), { from: 'GNS', to: 'GNOT' }],
     ])('%s', (text, picked, request) => expect(swapEvidence(text, picked, tokens)).toEqual({ kind: 'swap', request }));
   });
 

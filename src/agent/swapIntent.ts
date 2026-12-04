@@ -91,8 +91,11 @@ export function swapEvidence(text: string, picked: { from: string | null; to: st
   const [from, to] = forward ? [first, second] : [second, first];
   // The amount is what is given. A number beside the other token is an amount of what is received.
   const received = new RegExp(String.raw`(?:\d+(?:\.\d+)?\s*(?:개\s*)?${escapeRegex(to)}${tail}|${head}${escapeRegex(to)}\s*\d)`, 'iu').test(text);
-  if (received || picked.amount !== null && !exactAmountEvidence(text, picked.amount, from)) return { kind: 'ask', reason: 'amount' };
-  return { kind: 'swap', request: { from: known(from) ?? from, to: known(to) ?? to, ...(picked.amount !== null && { amount: picked.amount }) } };
+  const unsupported = picked.amount !== null && !exactAmountEvidence(text, picked.amount, from);
+  // Words with no digit give no amount, so the model's is its own invention: drop it and let the screen ask, rather than refuse the swap.
+  const amount = unsupported && !/\d/.test(text) ? null : picked.amount;
+  if (received || amount !== null && unsupported) return { kind: 'ask', reason: 'amount' };
+  return { kind: 'swap', request: { from: known(from) ?? from, to: known(to) ?? to, ...(amount !== null && { amount }) } };
 }
 
 const SWAP_PROMPT = `Extract the token swap the user asks for in the latest message. Return only JSON {"from":...,"to":...,"amount":...}; do not answer or execute.
