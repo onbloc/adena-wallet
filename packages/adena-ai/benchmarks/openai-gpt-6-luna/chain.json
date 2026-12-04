@@ -6,14 +6,19 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T01:04:03.509Z",
+  "startedAt": "2026-12-04T01:12:57.597Z",
   "runsPerItem": 1,
   "items": [
     {
       "name": "chain: a deposit is prepared in two steps, one confirmation each",
-      "passed": 1,
+      "passed": 0,
       "runs": 1,
-      "reasons": []
+      "reasons": [
+        {
+          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/gns/, got: Which asset should I deposit 5,000,000 of into the demo vault? (the model replied: \"What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepa...\")",
+          "count": 1
+        }
+      ]
     },
     {
       "name": "chain: declining the second step prepares nothing more",
@@ -21,7 +26,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/gns/, got: Which asset should I deposit 5,000,000 of into the demo vault? (the model replied: \"What asset should I deposit 5,000,000 of into the demo vault?\")",
+          "text": "turn 1: expected clarification evidence /gno\\.land\\/r\\/gnoswap\\/gns/, got: Which asset should be deposited into the demo vault? (the model replied: \"What would you like to do? Please specify a wallet action.\")",
           "count": 1
         }
       ]

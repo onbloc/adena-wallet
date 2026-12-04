@@ -16,6 +16,8 @@ export type ScenarioRun = {
   swaps: SwapRequest[];
   /** The model calls of this turn, in order, with their times. */
   stages: Stage[];
+  /** How the agent reports the turn: its route, outcome and where a realm or swap request stands. */
+  diagnostic?: TurnDiagnostic;
 };
 
 /** How one request runs. */
@@ -56,7 +58,8 @@ async function collectTurn(
   const startSwaps = swaps.length;
   const run: ScenarioRun = { prepared: [], calls: [], results: [], text: '', swaps: [], stages: [] };
   timing.take();
-  const runOptions = { account: account ? ACCOUNT : undefined, allowTransactionPreparation, allowRealmCalls, signal, onDiagnostic };
+  const runOptions = { account: account ? ACCOUNT : undefined, allowTransactionPreparation, allowRealmCalls, signal,
+    onDiagnostic: async (diagnostic: TurnDiagnostic) => { run.diagnostic = diagnostic; await onDiagnostic?.(diagnostic); } };
   for await (const event of agent.run({ prompt, ...settings }, runOptions)) {
     if (event.type === GenerateEventType.ToolCall) {
       run.calls.push({ name: event.name, input: event.input, invalid: Boolean(event.invalid) });

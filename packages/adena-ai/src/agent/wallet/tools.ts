@@ -14,6 +14,8 @@ import { KOREAN_PARTICLE } from '../koreanParticle';
 
 export type WalletToolsContext = {
   sdk: WalletSdk;
+  /** The chain the agent serves. A draft the wallet built for another chain is never handed to the app. */
+  chainId: string;
   /** The user's address. Injected here as `from`; the model never chooses it. */
   account: string;
   /** Address book: the model may name a contact instead of writing its address. */
@@ -124,7 +126,7 @@ function mentions(text: string, value: string): boolean {
  * sources for the same fact. `approve`, `get_approvals` and `call_realm` are offered only if the
  * wallet implements them.
  */
-export function createWalletTools({ sdk, account, contacts, userText, authorizedRecipient, confirmedRealm, onAction }: WalletToolsContext): Record<string, WalletTool> {
+export function createWalletTools({ sdk, chainId, account, contacts, userText, authorizedRecipient, confirmedRealm, onAction }: WalletToolsContext): Record<string, WalletTool> {
   const approve = sdk.approve?.bind(sdk);
   const getAllowances = sdk.getAllowances?.bind(sdk);
   const callRealm = sdk.callRealm?.bind(sdk);
@@ -180,6 +182,10 @@ export function createWalletTools({ sdk, account, contacts, userText, authorized
       throw error;
     }
     if (!prepared || cancelled()) return undefined;
+    // The wallet must have built the draft for the chain this agent serves; `tx` stays opaque.
+    if (prepared.summary.chainId !== chainId) {
+      throw new WalletError(WalletErrorCode.WalletFailed, 'The wallet draft does not match the active chain. No transaction was prepared.');
+    }
     const simulation = await simulateDraft(prepared, signal);
     if (cancelled()) return undefined;
     // A run that shows the transaction would fail is not worth the user's signature.

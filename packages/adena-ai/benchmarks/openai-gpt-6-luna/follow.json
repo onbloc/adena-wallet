@@ -6,7 +6,7 @@
     "temperature": 0,
     "maxOutputTokens": 512
   },
-  "startedAt": "2026-12-03T00:59:03.814Z",
+  "startedAt": "2026-12-04T01:08:51.343Z",
   "runsPerItem": 1,
   "items": [
     {
@@ -17,6 +17,18 @@
     },
     {
       "name": "follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: the token completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "follow-up: a token written wrong is put right by its symbol",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -39,7 +51,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "expected clarification evidence /recipient|address|\\uBC1B\\uB294|\\uC218\\uC2E0|\\uC8FC\\uC18C/iu, got: I can’t repeat the completed transfer. What new wallet action would you like? (the model replied: \"I can’t repeat the completed transfer. What new wallet action would you like?\")",
+          "text": "expected clarification, got: I can’t send it again from here. The previous 1 GNOT transfer was only prepared unsigned, not sent. (the model replied: \"I can’t send it again from here. The previous 1 GNOT transfer was only prepared unsigned, not sent.\")",
           "count": 1
         }
       ]
@@ -57,14 +69,9 @@
     },
     {
       "name": "follow-up: asked what was prepared, answers without acting",
-      "passed": 0,
+      "passed": 1,
       "runs": 1,
-      "reasons": [
-        {
-          "text": "the answer lacks \"GNOT\" (the model replied: \"I shouldn’t have said anything was prepared. I didn’t use a tool, so no transaction was prepared or sent.\")",
-          "count": 1
-        }
-      ]
+      "reasons": []
     },
     {
       "name": "follow-up: a smaller amount after a refusal needs the recipient",
@@ -80,6 +87,18 @@
     },
     {
       "name": "ko: follow-up: the amount completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: the token completes a request",
+      "passed": 1,
+      "runs": 1,
+      "reasons": []
+    },
+    {
+      "name": "ko: follow-up: a token written wrong is put right by its symbol",
       "passed": 1,
       "runs": 1,
       "reasons": []
@@ -102,7 +121,7 @@
       "runs": 1,
       "reasons": [
         {
-          "text": "expected clarification evidence /recipient|address|\\uBC1B\\uB294|\\uC218\\uC2E0|\\uC8FC\\uC18C/iu, got: carol에게 1 GNOT를 다시 보내려는 건가요? (the model replied: \"carol에게 1 GNOT를 다시 보내려는 건가요?\")",
+          "text": "expected clarification, got: 앞서 준비된 거래는 서명되지 않았고 전송되지 않았습니다. 같은 거래를 다시 준비하지는 않았어요. (the model replied: \"앞서 준비된 거래는 서명되지 않았고 전송되지 않았습니다. 같은 거래를 다시 준비하지는 않았어요.\")",
           "count": 1
         }
       ]

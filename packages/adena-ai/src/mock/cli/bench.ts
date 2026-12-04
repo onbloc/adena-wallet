@@ -38,9 +38,9 @@ async function main() {
     ? createLLMRemote({ apiKey: apiKey!, model: args.model })
     : new LLMFromModel(await connectModel(args.url, model), { kind: 'local', contextTokens: SERVER_CONTEXT_TOKENS });
 
-  const abort = new AbortController();
-  // The first Ctrl-C stops after the current run and still prints the report; a second one kills.
-  process.once('SIGINT', () => abort.abort());
+  const stop = new AbortController();
+  // The first Ctrl-C finishes this run; the default handler kills on the second.
+  process.once('SIGINT', () => stop.abort());
 
   const { settings } = args;
   const startedAt = new Date().toISOString();
@@ -51,7 +51,7 @@ async function main() {
     }),
     target: args.target,
     runs: args.runs,
-    signal: abort.signal,
+    stopSignal: stop.signal,
     onLog: (line) => console.log(line),
     header: [
       `platform: ${process.platform} ${process.arch}`,
@@ -63,7 +63,7 @@ async function main() {
     ],
     // The fake reads run through the MCP client; find out before the model is busy.
     preflight: async () => {
-      const balances = await fetchOnblocBalances({ endpoint: FAKE_ENDPOINT, fetcher: fakeReads().fetcher, account: ACCOUNT }, abort.signal);
+      const balances = await fetchOnblocBalances({ endpoint: FAKE_ENDPOINT, fetcher: fakeReads().fetcher, account: ACCOUNT });
       return `fake Onbloc reads work (${Object.entries(balances).map(([token, amount]) => `${amount} ${token}`).join(', ')})`;
     },
   });

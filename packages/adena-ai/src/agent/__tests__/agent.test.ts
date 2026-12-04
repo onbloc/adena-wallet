@@ -221,6 +221,16 @@ describe('integrated request execution', () => {
     expect(textOf(events)).toContain(identifier);
     expect(prepared).toEqual([]);
   });
+  it.each([
+    ['transfer', send, `Send 1 GNOT to ${RECIPIENT}.`],
+    ['approval', proposal({ ...transferProposal, operation: 'approve', asset: { kind: 'symbol', value: 'GNS' } }), `Let ${RECIPIENT} spend 1 GNS.`],
+  ] as const)('does not hand the app a %s draft the wallet built for another chain', async (_name, step, prompt) => {
+    const { agent, prepared, wallet } = setup([step], { intent: prepare, walletOptions: { chainId: 'onyx-1' } });
+    const events = await collect(agent.run({ prompt }, permission));
+    expect(wallet.calls).toHaveLength(1);
+    expect(prepared).toEqual([]);
+    expect(textOf(events)).not.toContain('Unsigned transaction prepared');
+  });
   it.each(['Send -2 GNOT to carol.', 'carol에게 GNOT -2개 보내줘'])(
     'explains an invalid amount even when classified as chat: %s', async prompt => {
       const { agent, prepared, wallet } = setup([], { intent: { kind: 'chat' } });
@@ -2221,8 +2231,8 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     path, functions: signatures[String(path)] ? [{ name: 'MustVoteOnProposalSimple', signature: signatures[String(path)] }] : [] }) });
 
   /** Runs the turns in order and returns the diagnostics of each. */
-  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures }: { intent?: RequestIntent; signatures?: Record<string, string> } = {}) {
-    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog: catalog });
+  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures, realmCatalog = catalog }: { intent?: RequestIntent; signatures?: Record<string, string>; realmCatalog?: RealmCatalog } = {}) {
+    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog });
     const diagnostics: TurnDiagnostic[] = [];
     for (const prompt of prompts) await collect(agent.run({ prompt }, { ...allowed, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     return { diagnostics, wallet };
@@ -2254,10 +2264,23 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     expect(diagnostics.map(({ realm }) => realm)).toEqual(['proposed', 'changed']);
   });
 
-  it('records nothing about the realm for an ordinary chat the catalog did not match', async () => {
-    const { diagnostics } = await turns([pick(), answer('Hello there.')], ['Hi!'], { intent: { kind: 'chat' } });
-    expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
-    expect(diagnostics[0]).not.toHaveProperty('realm');
+  describe('on the chat route, the catalog being only a fallback', () => {
+    const keyworded = createRealmCatalog([{ id: 'vote', title: 'Vote on a proposal', description: 'Casts a vote.', path: DAO, func: 'MustVoteOnProposalSimple',
+      params: [{ name: 'pid', type: 'int64' }, { name: 'option', type: 'string' }], keywords: ['vote'] }]);
+    const chat = { kind: 'chat' } as const;
+
+    it('records nothing when no entry matched the words, so a greeting is not a miss', async () => {
+      const { diagnostics } = await turns([answer('Hello there.')], ['Hi!'], { intent: chat, realmCatalog: keyworded });
+      expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
+      expect(diagnostics[0]).not.toHaveProperty('realm');
+    });
+
+    it('records where the catalog said no when an entry matched the words, to tell a miss from a request that never looked', async () => {
+      const miss = await turns([pick(), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(miss.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'not_found' });
+      const unclear = await turns([answer('not JSON'), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(unclear.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'unclear' });
+    });
   });
 
   it.each([
@@ -2648,6 +2671,9 @@ describe('a token named after the question "which token?"', () => {
       ['an unknown word, replaced by the symbol', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', 'gnote', `Send 1 GNOT to ${RECIPIENT}`],
       ['no token, the symbol put after the one number', `Send 1 to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
       ['no token in Korean, with a particle on the symbol', `${RECIPIENT} 주소로 1 보내줘`, 'GNOT로', undefined, `${RECIPIENT} 주소로 1 GNOT 보내줘`],
+      ['a word the model asked about on its own', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
+      ['such a word before a counter word', `${RECIPIENT} 주소로 gnote 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
+      ['a word beside the amount with a particle', `1 gnote를 ${RECIPIENT} 주소로 보내줘`, 'GNOT로', undefined, `1 GNOT를 ${RECIPIENT} 주소로 보내줘`],
       ['no token before a counter word', `${RECIPIENT} 주소로 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
     ])('%s', async (_name, first, reply, word, restated) => {
       const amount = /3개/u.test(first) ? '3' : '1';

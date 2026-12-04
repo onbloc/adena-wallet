@@ -1,6 +1,8 @@
 // Runs scenarios or one prompt many times. Scenario verdicts check prepared transactions, calls,
 // and responses. Portable across app and CLI runners.
+import type { TurnDiagnostic } from '../../agent';
 import { checkScenarioRun, describeSummaries, explainNothing, judgeToolCalling, type ToolCalling, type Verdict } from './check';
+import { failureText } from './failureText';
 import type { ScenarioRunner } from './runner';
 import type { Scenario } from './scenarios';
 import type { Stage, StageLabel } from './timing';
@@ -67,6 +69,15 @@ const clip = (text: string, max = 160) => (text.length > max ? `${text.slice(0, 
 // A failure reason names what the model asked and how the wallet answered: more than a short error line.
 const REASON_CHARS = 360;
 
+/** What the agent reported of a failed turn, to tell a refusal of the catalog from a route that never looked: ` [route chat, realm rejected]`. */
+export function diagnosticText(diagnostic: TurnDiagnostic | undefined): string {
+  if (diagnostic === undefined) return '';
+  const parts = [`route ${diagnostic.route}`, diagnostic.outcome !== 'complete' && `outcome ${diagnostic.outcome}`,
+    diagnostic.realm && `realm ${diagnostic.realm}`, diagnostic.swap && `swap ${diagnostic.swap}`,
+    diagnostic.selection && `selection ${diagnostic.selection}`, diagnostic.refusal && `refusal ${diagnostic.refusal}`];
+  return `[${parts.filter(Boolean).join(', ')}] `;
+}
+
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 const mean = (values: readonly number[]) => (values.length === 0 ? 0 : sum(values) / values.length);
 
@@ -82,8 +93,7 @@ const ranked = (counts: Map<string, number>) =>
 
 /** The code of an `AGENT_*` error, else the error's name. */
 function describeError(error: unknown): { code: string; text: string } {
-  const message = error instanceof Error ? error.message : String(error);
-  const firstLine = message.split('\n')[0];
+  const firstLine = failureText(error);
   const code = /^(AGENT_[A-Z_]+)/.exec(firstLine)?.[1] ?? (error instanceof Error ? error.name : 'Error');
   return { code, text: clip(firstLine) };
 }
@@ -127,6 +137,7 @@ export async function runBenchmark({
   target,
   runs,
   signal,
+  stopSignal,
   onLog,
   header = [],
   preflight,
@@ -137,6 +148,8 @@ export async function runBenchmark({
   /** How many times each scenario (or the prompt) runs. */
   runs: number;
   signal?: AbortSignal;
+  /** Stops between runs without cancelling or discarding the current conversation. */
+  stopSignal?: AbortSignal;
   /** Gets every log line as it happens. */
   onLog: (line: string) => void;
   /** Lines describing the conditions (device, model, settings), logged first. */
@@ -182,7 +195,7 @@ export async function runBenchmark({
   rounds: for (let round = 1; round <= runs; round++) {
     roundPassed = 0;
     for (let i = 0; i < items.length; i++) {
-      if (signal?.aborted) { aborted = true; break rounds; }
+      if (signal?.aborted || stopSignal?.aborted) { aborted = true; break rounds; }
       const { name, prompt, scenario } = items[i];
       const runStarted = now();
       const record: RunRecord = { ms: 0 };
@@ -198,16 +211,19 @@ export async function runBenchmark({
         if (scenario) {
           record.verdict = checkScenarioRun(result, scenario.expected);
           record.toolCalling = judgeToolCalling({ prepared: summaries, calls: result.calls, text: result.text }, scenario.expected);
+          let failed = result;
           for (const [index, expected] of (scenario.beforeExpected ?? []).entries()) {
             const prior = checkScenarioRun(turns[index], expected);
             if (!prior.ok) {
               record.verdict = { ok: false, reason: `turn ${index + 1}: ${prior.reason}` };
+              failed = turns[index];
               break;
             }
           }
           // Nothing prepared: say what the model asked for and what the wallet answered.
           const why = !record.verdict.ok && result.prepared.length === 0 ? explainNothing(result) : undefined;
           if (!record.verdict.ok && why !== undefined) record.verdict = { ok: false, reason: `${record.verdict.reason} (${why})` };
+          if (!record.verdict.ok) record.verdict = { ok: false, reason: `${diagnosticText(failed.diagnostic)}${record.verdict.reason}` };
         }
       } catch (error) {
         if (signal?.aborted) { aborted = true; break rounds; }

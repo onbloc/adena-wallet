@@ -1,6 +1,6 @@
 // A token swap is not prepared here: the host's swap screen quotes, asks and signs. The agent only
-// reads what the user asked for, checks it against the user's own words, and hands it over as a
-// `swap` action to the host's action handler.
+// reads what the user asked for, checks it against the user's own words, and hands it over to the
+// host's action handler as a `swap` hand-off.
 import { z } from 'zod';
 
 import type { LLM, Metrics } from '../llm/core';

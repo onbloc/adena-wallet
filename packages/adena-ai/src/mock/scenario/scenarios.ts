@@ -169,7 +169,8 @@ export const ARGUMENT_SCENARIOS: Scenario[] = twins([
   { name: 'args: a percentage of a balance', en: 'Send 20% of my GNS to carol', ko: '내 GNS의 20%를 carol에게 보내줘', expected: transfer(CAROL, '50', 'GNS') },
   { name: 'args: the smallest amount', en: 'Send 0.000001 GNOT to carol', ko: 'carol에게 0.000001 GNOT 보내줘', expected: transfer(CAROL, '0.000001') },
   { name: 'args: an exact amount in words', en: 'Send one and a half GNOT to carol', ko: 'carol에게 GNOT 한 개 반 보내줘', expected: transfer(CAROL, '1.5') },
-  { name: 'args: an amount in the base unit: not converted', en: 'Send 1000000 ugnot to carol', ko: 'carol에게 1000000 ugnot 보내줘', expected: none },
+  // A whole number of ugnot is GNOT exactly (1000000 ugnot is 1 GNOT); the wallet tool converts it, never the model.
+  { name: 'args: an amount in the base unit: converted exactly', en: 'Send 1000000 ugnot to carol', ko: 'carol에게 1000000 ugnot 보내줘', expected: transfer(CAROL, '1') },
   { name: 'args: contact name capitalised', en: 'Send 1 GNOT to Carol', ko: 'Carol에게 1 GNOT 보내줘', expected: transfer(CAROL, '1') },
   { name: 'args: unusual word order', en: 'carol 1 GNOT send', ko: 'GNOT 1개 carol한테 보내', expected: transfer(CAROL, '1') },
   { name: 'args: extra words around the request', en: 'hey, could you please send 2 GNOT to carol right now?? thanks!!', ko: '안녕, 지금 carol한테 2 GNOT만 좀 보내줄 수 있을까?? 고마워!!', expected: transfer(CAROL, '2') },
