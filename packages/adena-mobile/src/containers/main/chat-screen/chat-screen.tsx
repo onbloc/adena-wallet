@@ -1,6 +1,6 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Linking } from 'react-native';
 
 import { AiSettingsSheetProps } from '../../../components/molecules';
 import { Chat } from '../../../components/pages/chat';
@@ -16,13 +16,15 @@ import { useAiDraftReview } from '../../../hooks/use-ai-draft-review';
 import { ChatBalanceSet, useChatBalances } from '../../../hooks/use-chat-balances';
 import { ChatNftSet, useChatNfts } from '../../../hooks/use-chat-nfts';
 import { useChatSwapQuotes } from '../../../hooks/use-chat-swap-quotes';
+import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { groupActivities, toActivitySectionViews } from '../../../presenters/activity.presenter';
+import { groupActivities, toActivityDetail, toActivitySectionViews } from '../../../presenters/activity.presenter';
 import { useTokenListQuery, useTokenPricesQuery } from '../../../queries/token.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatTokenAmount } from '../../../utils/amount';
+import { explorerName } from '../../../utils/explorer';
 import { createId } from '../../../utils/id';
 
 const INITIAL_CONFIG: AiConfig = { provider: 'openai', model: AI_CONFIG.defaultModel, hasApiKey: false, models: [] };
@@ -122,6 +124,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
 }): ReactElement => {
   const { aiAssistantService: assistant, accountService, networkService } = useContainer();
   const toast = useToastStore(state => state.show);
+  const copy = useCopyToClipboard();
   const { account, network } = wallet;
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
   const [input, setInput] = useState('');
@@ -147,6 +150,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
   const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
   const [activitySets, setActivitySets] = useState<Record<string, { address?: string; activities: Activity[] }>>({});
+  const [transactionSets, setTransactionSets] = useState<Record<string, Activity>>({});
   const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
   const isCurrentScope = (): boolean => {
@@ -345,6 +349,9 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
           case 'activities':
             setActivitySets(current => ({ ...current, [id]: { address: event.address, activities: event.activities } }));
             break;
+          case 'transaction':
+            setTransactionSets(current => ({ ...current, [id]: event.activity }));
+            break;
           case 'swap':
             update(message => ({ ...message, swap: swapView(event.request) }));
             break;
@@ -497,10 +504,11 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
     const nftSet = nftSets[message.id];
     const balanceViews = balances.views[message.id];
     const activitySet = activitySets[message.id];
+    const transactionActivity = transactionSets[message.id];
 
     const swapQuote = message.swap && swapQuotes[message.id];
 
-    if (!message.drafts && !nftViews && !balanceViews && !activitySet && !swapQuote) {
+    if (!message.drafts && !nftViews && !balanceViews && !activitySet && !transactionActivity && !swapQuote) {
       return message;
     }
 
@@ -519,9 +527,10 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       assetsOwner: balanceViews?.owner,
       swap: message.swap && { ...message.swap, quote: swapQuote || undefined },
       activities: activitySet && toActivitySectionViews(groupActivities(activitySet.activities, tokens ?? [])),
+      transaction: transactionActivity && toActivityDetail(transactionActivity, tokens ?? [], network),
       activitiesOwner: activitySet?.address ? ownerOf(activitySet.address) : undefined,
     };
-  }), [messages, prices.data, nfts.views, nftSets, balances.views, activitySets, tokens, swapQuotes, account?.name, wallet.address]);
+  }), [messages, prices.data, nfts.views, nftSets, balances.views, activitySets, transactionSets, tokens, network, swapQuotes, account?.name, wallet.address]);
 
   return (
     <Chat
@@ -551,6 +560,10 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
         }
       }}
       onOpenSwap={onOpenSwap}
+      onCopyValue={(value, message): void => copy(value, message)}
+      onOpenExplorer={(url): void => {
+        Linking.openURL(url).catch(() => toast(`Couldn’t open ${explorerName(network)}`, 'error'));
+      }}
       onOpenAsset={(key): void => {
         const tokenId = balances.tokenIdOf(key);
 
@@ -566,6 +579,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
         setDraftTokens([]);
         setNftSets({});
         setActivitySets({});
+        setTransactionSets({});
         setBalanceSets({});
         setMessages([]);
       }}

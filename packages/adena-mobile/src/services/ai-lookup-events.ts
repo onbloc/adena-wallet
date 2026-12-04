@@ -315,7 +315,7 @@ const toOtherDrawing = (name: string, data: unknown, hints: readonly string[], p
       const activity = transactionActivity(parsed.data as TransactionDetail, hints);
 
       return activity
-        ? { tool: name, event: { type: 'activities', activities: [activity] } }
+        ? { tool: name, event: { type: 'transaction', activity } }
         : { tool: name, summary: transactionSummary(parsed.data as TransactionDetail) };
     }
 

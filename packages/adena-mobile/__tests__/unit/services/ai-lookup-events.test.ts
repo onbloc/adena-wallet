@@ -162,7 +162,7 @@ describe('toLookupEvent lookups without a card of their own', () => {
       .toBe('Success · block 1840188 · gas used 936946 of 1029903\n15 GNOT · g16tfj...3h893q → g1nf5f...2vc2pz');
   });
 
-  it('draws a transaction as an activity row, seen from the wallet when it is a party', () => {
+  it('draws a transaction in place, seen from the wallet when it is a party', () => {
     const detail = {
       txHash: HASH,
       timestamp: '2026-11-26T15:27:41Z',
@@ -175,22 +175,22 @@ describe('toLookupEvent lookups without a card of their own', () => {
 
     expect(drawing?.summary).toBeUndefined();
     expect(drawing?.event).toMatchObject({
-      type: 'activities',
-      activities: [{ hash: HASH, title: 'Send', direction: 'out', status: 'SUCCESS', amount: { value: '15000000', denom: 'ugnot' }, networkFee: { value: '1030', denom: 'ugnot' }, height: 1840188 }],
+      type: 'transaction',
+      activity: { hash: HASH, title: 'Send', direction: 'out', status: 'SUCCESS', amount: { value: '15000000', denom: 'ugnot' }, networkFee: { value: '1030', denom: 'ugnot' }, height: 1840188 },
     });
-    expect(drawing?.event).not.toHaveProperty('address');
-    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [PEER] })?.event).toMatchObject({ activities: [{ title: 'Receive', direction: 'in' }] });
-    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [] })?.event).toMatchObject({ activities: [{ title: 'Transfer', direction: 'none' }] });
+    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [PEER] })?.event).toMatchObject({ activity: { title: 'Receive', direction: 'in' } });
+    expect(toLookupEvent(read('get_transaction', detail), CHAIN, { hints: [] })?.event).toMatchObject({ activity: { title: 'Transfer', direction: 'none' } });
   });
 
   it('draws a contract call by its types, and a failed transaction as failed', () => {
     const detail = { txHash: HASH, timestamp: '2026-12-04T06:26:41Z', success: false, blockHeight: 5, summary: { types: ['approve', 'delegate'], transfers: [] } };
 
     expect(toLookupEvent(read('get_transaction', detail), CHAIN)?.event).toMatchObject({
-      activities: [{ type: 'MULTI_CONTRACT_CALL', title: 'Approve', extraInfo: '+1', status: 'FAIL', direction: 'none' }],
+      type: 'transaction',
+      activity: { type: 'MULTI_CONTRACT_CALL', title: 'Approve', extraInfo: '+1', status: 'FAIL', direction: 'none' },
     });
     expect(toLookupEvent(read('get_transaction', { ...detail, summary: { types: ['collectEmissionReward'], transfers: [] } }), CHAIN)?.event)
-      .toMatchObject({ activities: [{ type: 'CONTRACT_CALL', title: 'Collect Emission Reward' }] });
+      .toMatchObject({ activity: { type: 'CONTRACT_CALL', title: 'Collect Emission Reward' } });
   });
 
   it('draws nothing for another chain or data it cannot read, so the raw block stays', () => {

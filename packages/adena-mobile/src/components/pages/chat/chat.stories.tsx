@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
 import { CHAT_APPROVAL_REVIEW, CHAT_MESSAGES, CHAT_REALM_REVIEW, CHAT_REVIEW, CHAT_SETTINGS } from '../../../stories/fixtures';
+import { AmountTone } from '../../view-models';
 import { Chat } from './chat';
 
 const meta = {
@@ -26,6 +27,8 @@ const meta = {
     onOpenTransaction: fn(),
     onOpenAsset: fn(),
     onOpenSwap: fn(),
+    onCopyValue: fn(),
+    onOpenExplorer: fn(),
     settings: { ...CHAT_SETTINGS, onSave: fn(), onClose: fn() },
     onSelectSuggestion: fn(),
   },
@@ -44,6 +47,36 @@ export const Streaming: Story = {
     sending: true,
     input: '',
     messages: [CHAT_MESSAGES[0], { id: 's', role: 'assistant', text: 'Looking that up', streaming: true, tools: [{ id: 't', label: 'Get balance', status: 'running' }] }],
+  },
+};
+
+export const TransactionDetail: Story = {
+  args: {
+    messages: [
+      { id: 'u', role: 'user', text: '0xac55…e64a 트랜잭션 정보 알려줘' },
+      {
+        id: 'a',
+        role: 'assistant',
+        text: '',
+        transaction: {
+          title: 'Send',
+          amountLabel: '-15 GNOT',
+          tone: AmountTone.DEFAULT,
+          status: 'Confirmed',
+          explorerName: 'Gnoscan',
+          explorerUrl: 'https://gnoscan.io/transactions/details',
+          rows: [
+            { label: 'Date', value: 'Nov 26, 2026, 3:27 PM' },
+            { label: 'Type', value: 'Send' },
+            { label: 'From', value: 'g16tfj...3h893q', copy: { value: 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q', label: 'Copy from address' } },
+            { label: 'To', value: 'g1nf5f...vc2pz', copy: { value: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz', label: 'Copy to address' } },
+            { label: 'Network fee', value: '0.00103 GNOT' },
+            { label: 'Network', value: 'Gno.land Mainnet' },
+            { label: 'Block', value: '1840188' },
+          ],
+        },
+      },
+    ],
   },
 };
 

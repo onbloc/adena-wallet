@@ -67,6 +67,25 @@ export interface ChatToolView {
 }
 
 // 'submitted': broadcast, confirmation pending. 'unconfirmed': signed but the outcome is unknown, so it may still land.
+// One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
+export interface ActivityDetailRow {
+  label: string;
+  value: string;
+  // A truncated value keeps the full string reachable through a copy button.
+  copy?: { value: string; label: string; message?: string };
+}
+
+export interface ActivityDetailView {
+  title: string;
+  amountLabel?: string;
+  tone: AmountTone;
+  status: 'Confirmed' | 'Failed';
+  rows: ActivityDetailRow[];
+  explorerUrl?: string;
+  // e.g. "Gnoscan" or "Mintscan".
+  explorerName: string;
+}
+
 export type ChatDraftState = 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
 export interface ChatDraftView {
@@ -120,6 +139,8 @@ export interface ChatMessageView {
   // Transactions the assistant looked up, grouped by day like the Activity tab, under `activitiesOwner`.
   activities?: ActivitySectionView[];
   activitiesOwner?: ChatAssetOwner;
+  // A single transaction the assistant looked up, drawn in place like the Activity detail.
+  transaction?: ActivityDetailView;
   // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
   assets?: AssetItemView[];
   assetsOpenable?: boolean;

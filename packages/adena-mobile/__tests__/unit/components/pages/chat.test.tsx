@@ -24,6 +24,8 @@ const props = (overrides: Partial<ChatProps> = {}): ChatProps => ({
   onOpenTransaction: jest.fn(),
   onOpenAsset: jest.fn(),
   onOpenSwap: jest.fn(),
+  onCopyValue: jest.fn(),
+  onOpenExplorer: jest.fn(),
   settings: CHAT_SETTINGS,
   ...overrides,
 });

@@ -1,3 +1,4 @@
+export * from './activity-detail-card';
 export * from './activity-list';
 export * from './activity-row';
 export * from './address-row';
@@ -13,6 +14,7 @@ export * from './chat-composer';
 export * from './chat-draft-card';
 export * from './chat-nft-grid';
 export * from './chat-swap-card';
+export * from './chat-transaction-card';
 export * from './dialog';
 export * from './empty-state';
 export * from './fee-selector';

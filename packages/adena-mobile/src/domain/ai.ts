@@ -100,6 +100,8 @@ export type AiRunEvent
     | { type: 'nfts'; address: string; items: AiNftRef[] }
     // An account's recent transactions, mapped like the Activity tab does.
     | { type: 'activities'; address?: string; activities: Activity[] }
+    // One transaction looked up by its hash, to be drawn in place like the Activity detail.
+    | { type: 'transaction'; activity: Activity }
     // An account's verified balances, as the balance lookup returned them.
     | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
     // A swap to open on the swap screen; nothing is swapped until the user confirms there.

@@ -32,6 +32,9 @@ export interface ChatProps {
   onOpenAsset: (key: string) => void;
   // The card of a swap the assistant handed over.
   onOpenSwap: (swap: ChatSwapView) => void;
+  // The transaction card: copy a full value, open the explorer.
+  onCopyValue: (value: string, message?: string) => void;
+  onOpenExplorer: (url: string) => void;
   // When set, the review sheet is shown.
   review?: TransactionReviewSheetProps;
   // Empty-state chips.
@@ -97,6 +100,8 @@ export const Chat = ({
   onOpenTransaction,
   onOpenAsset,
   onOpenSwap,
+  onCopyValue,
+  onOpenExplorer,
   suggestions,
   onSelectSuggestion,
 }: ChatProps): ReactElement => {
@@ -120,7 +125,7 @@ export const Chat = ({
   }, [artworkKey]);
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
-    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} />
+    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />
   );
 
   const header = (

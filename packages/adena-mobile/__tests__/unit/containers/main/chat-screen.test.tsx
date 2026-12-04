@@ -1,10 +1,12 @@
+import Clipboard from '@react-native-clipboard/clipboard';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, Linking } from 'react-native';
 
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
 import { Activity } from '../../../../src/domain/activity';
 import { AiApprovalDraft, AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
+import { useToastStore } from '../../../../src/stores/toast.store';
 import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
@@ -341,6 +343,69 @@ describe('ChatScreen transaction lookups', () => {
     await fireEvent.press(await screen.findByText('Approve'));
 
     expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: approved });
+  });
+});
+
+describe('ChatScreen transaction detail lookups', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const HASH = 'a'.repeat(64);
+  const sent: Activity = {
+    hash: HASH,
+    type: 'TRANSFER',
+    typeName: 'Send',
+    title: 'Send',
+    status: 'SUCCESS',
+    direction: 'out',
+    amount: { value: '15000000', denom: 'ugnot' },
+    from: 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q',
+    to: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz',
+    height: 1840188,
+    timestamp: '2026-11-26T15:27:41Z',
+  };
+
+  const lookup = async () => {
+    jest.spyOn(Clipboard, 'setString').mockImplementation(() => undefined);
+    const { env, done, run, ask } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'transaction', activity: sent };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask(`${HASH} 트랜잭션 정보 알려줘`);
+  };
+
+  it('shows the transaction in the chat as the Activity detail does, without a tap', async () => {
+    await lookup();
+
+    expect(await screen.findByText('Confirmed')).toBeTruthy();
+    // The title and the Type row, as on the detail page.
+    expect(screen.getAllByText('Send')).toHaveLength(2);
+    expect(screen.getByText('-15 GNOT')).toBeTruthy();
+    expect(screen.getByText('Block')).toBeTruthy();
+    expect(screen.getByText('1840188')).toBeTruthy();
+    expect(screen.getByText('g16tfj...3h893q')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'View on Gnoscan' })).toBeTruthy();
+  });
+
+  it('copies a full value from a shortened row', async () => {
+    await lookup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Copy transaction hash' }));
+
+    expect(Clipboard.setString).toHaveBeenCalledWith(HASH);
+  });
+
+  it('opens the explorer, and says so when it cannot', async () => {
+    const open = jest.spyOn(Linking, 'openURL').mockRejectedValueOnce(new Error('no handler'));
+
+    await lookup();
+    await fireEvent.press(await screen.findByRole('button', { name: 'View on Gnoscan' }));
+
+    expect(open).toHaveBeenCalledWith(expect.stringContaining(`txhash=${HASH}`));
+    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Couldn’t open Gnoscan' }));
   });
 });
 

@@ -9,6 +9,7 @@ import {
   formatActivityAmount,
   formatDateTime,
   groupActivities,
+  toActivityDetail,
   toActivitySectionViews,
   toActivityView,
 } from '../../../src/presenters/activity.presenter';
@@ -205,5 +206,40 @@ describe('toActivitySectionViews', () => {
 
   it('maps empty input', () => {
     expect(toActivitySectionViews([])).toEqual([]);
+  });
+});
+
+describe('toActivityDetail', () => {
+  const network = { id: 'gnoland-1', family: ChainFamily.GNO, chainId: 'gnoland-1', networkName: 'Gno.land Mainnet', apiUrl: 'https://api.test' } as Network;
+  const FROM = 'g1from0000000000000000000000000000000000f';
+  const TO = 'g1to00000000000000000000000000000000000t';
+  const HASH = 'a'.repeat(64);
+  const sent = activity({
+    hash: HASH,
+    typeName: 'Send',
+    from: FROM,
+    to: TO,
+    height: 1840188,
+    networkFee: { value: '1030', denom: 'ugnot' },
+    timestamp: local(2026, 11, 26, 15, 27),
+  });
+
+  it('gives the hero and the rows the Activity detail page shows, with a way to copy each shortened value', () => {
+    const detail = toActivityDetail(sent, TOKENS, network);
+
+    expect(detail).toMatchObject({ title: 'Send', amountLabel: '-1.5 GNOT', tone: AmountTone.DEFAULT, status: 'Confirmed', explorerName: 'Gnoscan' });
+    expect(detail.rows.map(row => row.label)).toEqual(['Date', 'Type', 'From', 'To', 'Network fee', 'Network', 'Block', 'Transaction hash']);
+    expect(detail.rows.find(row => row.label === 'From')).toEqual({ label: 'From', value: 'g1from...00000f', copy: { value: FROM, label: 'Copy from address' } });
+    expect(detail.rows.find(row => row.label === 'Network fee')?.value).toBe('0.00103 GNOT');
+    expect(detail.rows.find(row => row.label === 'Transaction hash')).toMatchObject({ copy: { value: HASH, label: 'Copy transaction hash', message: 'Transaction hash copied' } });
+    expect(detail.explorerUrl).toContain(`txhash=${HASH}`);
+  });
+
+  it('leaves out the rows a transaction has no data for, and marks a failure', () => {
+    const detail = toActivityDetail(activity({ status: ActivityStatus.FAIL, from: undefined, to: undefined, networkFee: undefined, height: undefined, timestamp: undefined, amount: undefined, extraInfo: '+2', title: 'Approve' }), TOKENS, network);
+
+    expect(detail).toMatchObject({ title: 'Approve +2', status: 'Failed', amountLabel: undefined });
+    expect(detail.rows.map(row => row.label)).toEqual(['Date', 'Type', 'Network', 'Transaction hash']);
+    expect(detail.rows[0].value).toBe('-');
   });
 });

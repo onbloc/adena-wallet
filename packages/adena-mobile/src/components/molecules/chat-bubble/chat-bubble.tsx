@@ -9,6 +9,7 @@ import { ChatAssetList, ChatOwnerLabel } from '../chat-asset-list';
 import { ChatDraftCard } from '../chat-draft-card';
 import { ChatNftGrid } from '../chat-nft-grid';
 import { ChatSwapCard } from '../chat-swap-card';
+import { ChatTransactionCard } from '../chat-transaction-card';
 import { InlineAlert } from '../inline-alert';
 import { useStyles } from './chat-bubble.styles';
 
@@ -21,6 +22,9 @@ export interface ChatBubbleProps {
   onOpenTransaction?: (key: string) => void;
   onOpenAsset?: (key: string) => void;
   onOpenSwap?: (swap: ChatSwapView) => void;
+  // For the transaction card: copy a full value, open the explorer.
+  onCopyValue?: (value: string, message?: string) => void;
+  onOpenExplorer?: (url: string) => void;
 }
 
 const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
@@ -38,7 +42,7 @@ const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
 };
 
 // User text on the right, assistant text on the left with tool activity, warnings, errors and draft cards beneath.
-export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap }: ChatBubbleProps): ReactElement => {
+export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatBubbleProps): ReactElement => {
   const styles = useStyles();
   const isUser = message.role === 'user';
   const hasBody = message.text.length > 0 || message.streaming;
@@ -59,7 +63,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
           {message.tools.map(tool => <ToolChip key={tool.id} tool={tool} />)}
         </View>
       )}
-      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length || message.assets?.length || message.swap)
+      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length || message.transaction || message.assets?.length || message.swap)
         ? (
             <View style={styles.attachments}>
               {message.warnings?.map(warning => <InlineAlert key={warning} tone='warning' title={warning} />)}
@@ -90,6 +94,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                     </View>
                   )
                 : null}
+              {message.transaction ? <ChatTransactionCard transaction={message.transaction} onCopy={(value, text) => onCopyValue?.(value, text)} onOpenExplorer={url => onOpenExplorer?.(url)} /> : null}
               {message.error && <InlineAlert tone='error' title={message.error} />}
             </View>
           )

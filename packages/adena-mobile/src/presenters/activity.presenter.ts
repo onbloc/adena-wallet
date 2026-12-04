@@ -1,9 +1,10 @@
-import { ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
+import { ActivityDetailView, ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
 import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Token, TokenType } from '../domain/token';
-import { formatAddress } from '../utils/address';
+import { formatAddress, formatHash } from '../utils/address';
 import { formatTokenAmount } from '../utils/amount';
+import { explorerName, transactionExplorerUrl } from '../utils/explorer';
 
 export interface ActivityView {
   key: string;
@@ -98,6 +99,39 @@ export const toActivityView = (activity: Activity, tokens: Token[]): ActivityVie
     dateLabel: formatDateTime(activity.timestamp),
     extraInfo: activity.extraInfo,
     activity,
+  };
+};
+
+// The rows and hero of the Activity detail, shared by its page and the chat's in-place card.
+export const toActivityDetail = (activity: Activity, tokens: Token[], network: Network): ActivityDetailView => {
+  const view = toActivityView(activity, tokens);
+  const party = (label: string, address: string): ActivityDetailView['rows'][number] => ({
+    label,
+    value: formatAddress(address),
+    copy: { value: address, label: `Copy ${label.toLowerCase()} address` },
+  });
+
+  return {
+    title: activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title,
+    amountLabel: view.amountLabel,
+    tone: view.tone,
+    status: view.statusLabel,
+    rows: [
+      { label: 'Date', value: formatDateTime(activity.timestamp) ?? '-' },
+      { label: 'Type', value: activity.typeName ?? activity.title },
+      ...(activity.from ? [party('From', activity.from)] : []),
+      ...(activity.to ? [party('To', activity.to)] : []),
+      ...(activity.networkFee ? [{ label: 'Network fee', value: formatActivityAmount(activity.networkFee, tokens) }] : []),
+      { label: 'Network', value: network.networkName },
+      ...(activity.height ? [{ label: 'Block', value: String(activity.height) }] : []),
+      {
+        label: 'Transaction hash',
+        value: formatHash(activity.hash),
+        copy: { value: activity.hash, label: 'Copy transaction hash', message: 'Transaction hash copied' },
+      },
+    ],
+    explorerUrl: transactionExplorerUrl(network, activity.hash) ?? undefined,
+    explorerName: explorerName(network),
   };
 };
 
