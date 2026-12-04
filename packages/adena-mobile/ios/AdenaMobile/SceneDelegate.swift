@@ -51,6 +51,11 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     }
   }
 
+  // A discarded scene never becomes active again, so stop the cover's sync timer here.
+  func sceneDidDisconnect(_ scene: UIScene) {
+    hidePrivacyCover()
+  }
+
   func sceneWillResignActive(_ scene: UIScene) {
     showPrivacyCover()
   }
