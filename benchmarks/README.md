@@ -1,7 +1,7 @@
 # Kept benchmark results
 
 One directory per model: the baselines `make gate` compares a run with (see "The gate" in the
-[README](../README.md#benchmark)). A file is one set's result: per scenario its runs, passes and
+[benchmark docs](../src/mock/scenario/BENCHMARK.md#benchmark)). A file is one set's result: per scenario its runs, passes and
 failure reasons, with the model and settings; `router.json` has one route per router case. A baseline
 from another model or other settings is flagged by the comparison, since it is another measurement.
 
@@ -40,7 +40,7 @@ Passing scenarios of each file (a set of N scenarios counts both languages):
   the router cases that fail change between runs (`explain a difference`, `ko: explain a term`, `again`),
   so a difference of one or two scenarios is noise, not a regression.
 - **`held` shows how many failed, never why.** Its scenarios are blind: the files keep the names and the
-  counts, and the phrasings must not be read to tune a fix (see "Paraphrase sets" in the README).
+  counts, and the phrasings must not be read to tune a fix (see "Paraphrase sets" in the [benchmark docs](../src/mock/scenario/BENCHMARK.md)).
 - **Two models, two weaknesses.** What passes on one can fail on the other (`chain` 4/4 locally, 2/4
   hosted), and a change to a prompt is not covered by the local run alone: run `make gate remote` too.
 - **The numbers are on one author's phrasings.** They check over-fitting and regressions; they do not
