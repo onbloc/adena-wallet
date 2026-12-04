@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 
-import { AIAgent, formatBalance, type AgentSettings, type PreparedTransaction, type TransactionSimulation } from '../../agent';
+import { AIAgent, formatBalance, type AgentAction, type AgentSettings } from '../../agent';
 import { DEFAULT_BUDGET, Harness } from '../../harness/core';
 import { createOnblocToolSource, type OnblocMcpConfig } from '../../harness/mcp';
 import {
@@ -24,7 +24,7 @@ import { createLLMRemote, DEFAULT_REMOTE_CONTEXT_TOKENS, DEFAULT_REMOTE_MODEL } 
 import { MOCK_REALM_CATALOG } from '../realm/catalog';
 import { FIXTURE } from '../wallet/fixture';
 import type { MockWalletSdk } from '../wallet/mockWalletSdk';
-import { TOKEN_SYMBOLS, type Balances } from '../wallet/tokens';
+import type { Balances } from '../wallet/tokens';
 import { createOnblocMockWallet } from '../wallet/onblocWallet';
 import { boundedNumber, parseChatArgs, resolveOnblocEnv } from './lib/cli';
 import { describeTransaction } from './lib/describeTransaction';
@@ -153,7 +153,13 @@ async function main() {
   const you = options.onbloc?.account;
 
   /** Prepared, never signed: the user signs in their own wallet. */
-  const printTransaction = ({ summary }: PreparedTransaction, { simulation }: { simulation?: TransactionSimulation }) => {
+  const printAction = (action: AgentAction) => {
+    if (action.kind === 'handoff') {
+      const { from, to, amount } = action.request;
+      console.log(`  [${action.component} handed to the ${action.provider} screen] ${amount === undefined ? '' : `${amount} `}${from} -> ${to}`);
+      return;
+    }
+    const { summary, simulation } = action;
     const { title, rows, warning } = describeTransaction(summary);
     console.log(`  [transaction prepared, not signed] ${title}`);
     if (warning !== undefined) console.log(`    warning: ${warning}`);
@@ -178,7 +184,7 @@ async function main() {
       budget: { ...DEFAULT_BUDGET, maxTokens: 2 * llm.contextTokens, timeoutMs: 5 * 60_000 },
     });
     const agent = sdk
-      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onTransaction: printTransaction, tokenSymbols: TOKEN_SYMBOLS,
+      ? new AIAgent({ llm, harness, chainId: options.onbloc.chainId, wallet: sdk, onAction: printAction, tokenSymbols: sdk.getTokenSymbols(options.onbloc.account),
         realmCatalog: options.allowRealmCalls ? MOCK_REALM_CATALOG : undefined })
       : new AIAgent({ llm, harness, chainId: options.onbloc.chainId });
     return { agent, sdk };

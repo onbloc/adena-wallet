@@ -1,4 +1,5 @@
 import { BENCH_SETS, DEFAULT_REPEAT_RUNS, parseBenchArgs } from '../benchArgs';
+import { EXTRA_SCENARIOS, SCENARIOS } from '../../../scenario/scenarios';
 
 describe('parseBenchArgs', () => {
   it('runs every scenario once at temperature 0 by default', () => {
@@ -8,6 +9,26 @@ describe('parseBenchArgs', () => {
     expect(args.runs).toBe(1);
     expect(args.settings).toEqual({ temperature: 0, maxOutputTokens: 512, reasoning: 'none' });
     expect(args.remote).toBe(false);
+  });
+
+  it('includes the base and extra safety scenarios exactly once in all', () => {
+    const args = parseBenchArgs(['--set', 'all']);
+    expect(args.target).toEqual({ kind: 'scenarios', scenarios: [...SCENARIOS, ...EXTRA_SCENARIOS] });
+    expect(new Set(BENCH_SETS.all.map(({ name }) => name)).size).toBe(BENCH_SETS.all.length);
+  });
+
+  it.each(['o3', 'o3-2025-04-16'])('rejects remote models that would change the benchmark settings: %s', (model) => {
+    expect(() => parseBenchArgs(['--remote', '--model', model, '--set', 'repeat'])).toThrow('must support reasoning none and temperature sampling');
+  });
+
+  it.each(['gpt-6-luna', 'gpt-4.1', 'gpt-5.4-mini-2026-03-17'])('keeps sampling settings on compatible remote models: %s', (model) => {
+    expect(parseBenchArgs(['--remote', '--model', model, '--set', 'repeat'])).toMatchObject({
+      remote: true, model, settings: { reasoning: 'none', temperature: 0.7, maxOutputTokens: 512 },
+    });
+  });
+
+  it('does not apply the remote catalog to local model names', () => {
+    expect(parseBenchArgs(['--model', 'my-local-model']).model).toBe('my-local-model');
   });
 
   it('samples the repeat set at temperature 0.7, many times, unless told otherwise', () => {

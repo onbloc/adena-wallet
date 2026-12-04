@@ -3,6 +3,7 @@ import type { ModelMessage } from 'ai';
 
 import { classifyRequest } from '../../agent';
 import type { LLM } from '../../llm/core';
+import { failureText } from './failureText';
 import type { RouterCase } from './routerCases';
 
 export type RouterResult = {
@@ -51,7 +52,7 @@ export async function runRouterCases({ llm, cases, signal, onLog = () => {}, now
       result.got = routeName(classified.intent);
       result.ok = expected.split(' | ').includes(result.got);
     } catch (error) {
-      result.error = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+      result.error = failureText(error);
     }
     result.ms = now() - started;
     results.push(result);

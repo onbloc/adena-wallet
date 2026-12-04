@@ -31,7 +31,7 @@ async function collect(events: AsyncIterable<GenerateEvent>) {
 const llmOf = (model: MockLanguageModelV4) => new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() }));
 const lookupTools = (fetcher: typeof fetch) => createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher });
 const agentOver = (llm: LLM, session?: ChatSession, harness = new Harness(), wallet = fakeWallet()) =>
-  new AIAgent({ llm, harness, wallet, onTransaction: jest.fn(), session });
+  new AIAgent({ llm, harness, wallet, onAction: jest.fn(), session });
 
 // Every turn is a classification call followed by the answer call.
 function setup(answers = ['First answer', 'Follow-up answer']) {
@@ -114,7 +114,7 @@ describe('agent history', () => {
     const wallet = fakeWallet();
     const session = createChatSession();
     session.complete('kept question', 'kept answer');
-    const agent = new AIAgent({ llm, harness: new Harness({ toolSources: [source] }), wallet, onTransaction: jest.fn(), session });
+    const agent = new AIAgent({ llm, harness: new Harness({ toolSources: [source] }), wallet, onAction: jest.fn(), session });
 
     await expect(collect(agent.run({ prompt: 'x'.repeat(4000), maxOutputTokens: 128 }, { account: ACCOUNT, contextTokens: 1024 })))
       .rejects.toThrow('AGENT_CONTEXT_LIMIT');
@@ -186,7 +186,7 @@ describe('agent history', () => {
       llm: llmOf(model),
       harness: new Harness({ toolSources: [lookupTools(mcp.fetcher)] }),
       wallet,
-      onTransaction: handoff,
+      onAction: handoff,
       session,
     });
 
@@ -223,7 +223,7 @@ describe('agent history', () => {
     const agent = new AIAgent({
       llm: llmOf(model),
       harness: new Harness({ toolSources: [lookupTools(mcp.fetcher)] }),
-      wallet, onTransaction: handoff,
+      wallet, onAction: handoff,
     });
     const options = { account: ACCOUNT };
     await collect(agent.run({ prompt: 'Show me all my assets.' }, options));
@@ -309,7 +309,7 @@ describe('agent history', () => {
     const agent = new AIAgent({
       llm: llmOf(model),
       harness: new Harness({ toolSources: [lookupTools(mcp.fetcher)] }),
-      wallet, onTransaction: handoff,
+      wallet, onAction: handoff,
     });
     const options = { account: ACCOUNT, ...(enabled === undefined ? {} : { allowTransactionPreparation: enabled }) };
 

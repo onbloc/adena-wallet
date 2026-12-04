@@ -1,5 +1,5 @@
 import { TransactionType, type PreparedTransaction } from '../../../agent';
-import { formatReport, runBenchmark } from '../benchmark';
+import { diagnosticText, formatReport, runBenchmark } from '../benchmark';
 import { ACCOUNT, CAROL, RECIPIENT } from '../fixture';
 import type { ScenarioRun, ScenarioRunner } from '../runner';
 import type { Scenario } from '../scenarios';
@@ -153,6 +153,67 @@ describe('runBenchmark control', () => {
     expect(signals.every((signal) => signal === controller.signal)).toBe(true);
     // The run that was cut off took 1.0s of wall time, though it is not counted as a run.
     expect(lines).toContain('runs: 2/10 completed (stopped early) in 3.0s');
+  });
+
+  it('finishes and counts the active run before a graceful stop', async () => {
+    const controller = new AbortController();
+    const { runner, prompts, signals } = fakeRunner([run(transfer(CAROL, '1'))], { onAsk: () => controller.abort() });
+    const { lines, onLog } = collect();
+
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [send, ask] }, runs: 2, stopSignal: controller.signal, onLog });
+
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: true, timing: { meanMs: 1000 } });
+    expect(prompts).toEqual([send.prompt]);
+    expect(signals).toEqual([undefined]);
+    expect(lines).toContain('[1/4] PASS send to carol  1.0s');
+    expect(lines).toContain('runs: 1/4 completed (stopped early) in 1.0s');
+  });
+
+  it('records an active run failure before a graceful stop', async () => {
+    const controller = new AbortController();
+    const { runner, prompts } = fakeRunner([new Error('AGENT_INTENT_INVALID: bad')], { onAsk: () => controller.abort() });
+    const report = await bench({
+      runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 0, errored: 1, aborted: true });
+    expect(prompts).toEqual([send.prompt]);
+  });
+
+  it('finishes every turn of an active follow-up before stopping', async () => {
+    const controller = new AbortController();
+    const chat = jest.fn(async (prompts: readonly string[], options?: Parameters<ScenarioRunner['chat']>[1]) => {
+      controller.abort();
+      expect(prompts).toEqual(['send 1', 'to carol']);
+      expect(options?.signal).toBeUndefined();
+      return [run(), run(transfer(CAROL, '1'))];
+    });
+    const report = await bench({
+      runner: { ask: jest.fn(), chat },
+      target: { kind: 'scenarios', scenarios: [{ ...send, before: ['send 1'], prompt: 'to carol' }] },
+      runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: true });
+    expect(chat).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start a run when already stopped', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { runner, prompts } = fakeRunner([run()]);
+    const report = await bench({
+      runner, target: { kind: 'prompt', prompt: 'hi' }, runs: 2, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 0, aborted: true });
+    expect(prompts).toEqual([]);
+  });
+
+  it('keeps a final completed run when stopped during it', async () => {
+    const controller = new AbortController();
+    const { runner } = fakeRunner([run(transfer(CAROL, '1'))], { onAsk: () => controller.abort() });
+    const report = await bench({
+      runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 1, stopSignal: controller.signal, onLog: collect().onLog,
+    });
+    expect(report).toMatchObject({ completed: 1, passed: 1, aborted: false });
   });
 
   it('does not start when preflight fails, and logs why', async () => {
@@ -363,6 +424,23 @@ describe('runBenchmark tool calling and hit-rate intervals', () => {
     expect(lines.some((line) => line.startsWith('arguments (right tool only): 1/2 (50.0%, 95% CI '))).toBe(true);
   });
 
+  it('includes wallet-rejected transfer arguments in the accuracy denominator', async () => {
+    const good = {
+      ...run(transfer(CAROL, '1')),
+      calls: [{ name: 'transfer', input: { to: CAROL, amount: '1', token: 'GNOT' }, invalid: false }],
+    };
+    const rejected = {
+      ...run(),
+      calls: [{ name: 'transfer', input: { to: CAROL, amount: '-1', token: 'GNOT' }, invalid: false }],
+      results: [{ name: 'transfer', output: { kind: 'result', value: { status: 'error', code: 'invalid_amount' } } }],
+    };
+    const { runner } = fakeRunner([good, rejected]);
+    const { lines, onLog } = collect();
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [send] }, runs: 2, onLog });
+    expect(report).toMatchObject({ passed: 1, toolCalling: { tool: { hit: 2, total: 2 }, args: { hit: 1, total: 2 } } });
+    expect(lines.some((line) => line.startsWith('arguments (right tool only): 1/2 (50.0%, 95% CI '))).toBe(true);
+  });
+
   it('leaves an errored run out of the tool rates, and says so next to them', async () => {
     const { runner } = fakeRunner([calling(gnotOne), new Error('AGENT_INTENT_INVALID: bad')]);
     const { lines, onLog } = collect();
@@ -432,3 +510,24 @@ describe('a blind scenario', () => {
   });
 });
 
+
+describe('diagnosticText', () => {
+  const base = { route: 'chat', outcome: 'complete', toolCalls: 0, invalidToolCalls: 0, toolErrors: 0, totalMs: 1 } as const;
+
+  it('names the route and where a realm or swap request stands, and nothing for a plain completed turn', () => {
+    expect(diagnosticText(undefined)).toBe('');
+    expect(diagnosticText(base)).toBe('[route chat] ');
+    expect(diagnosticText({ ...base, route: 'prepare', realm: 'rejected' })).toBe('[route prepare, realm rejected] ');
+    expect(diagnosticText({ ...base, outcome: 'timeout', swap: 'asked', refusal: 'insufficient_balance' })).toBe('[route chat, outcome timeout, swap asked, refusal insufficient_balance] ');
+  });
+});
+
+describe('a failed scenario', () => {
+  it('carries what the agent reported of the turn that failed, in front of the reason', async () => {
+    const scenario: Scenario = { name: 'a request', prompt: 'Send 1 GNOT to carol', expected: { kind: 'transfer', to: CAROL, amount: '1', token: 'GNOT' } };
+    const diagnostic = { route: 'chat', outcome: 'complete', realm: 'rejected', toolCalls: 0, invalidToolCalls: 0, toolErrors: 0, totalMs: 1 } as const;
+    const { runner } = fakeRunner([{ ...run(), diagnostic }]);
+    const report = await bench({ runner, target: { kind: 'scenarios', scenarios: [scenario] }, runs: 1, onLog: () => {} });
+    expect(report.items[0].reasons[0].text).toMatch(/^\[route chat, realm rejected\] prepared nothing, expected 1/);
+  });
+});

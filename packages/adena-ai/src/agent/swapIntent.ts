@@ -1,5 +1,6 @@
 // A token swap is not prepared here: the host's swap screen quotes, asks and signs. The agent only
-// reads what the user asked for, checks it against the user's own words, and hands it over.
+// reads what the user asked for, checks it against the user's own words, and hands it over to the
+// host's action handler as a `swap` hand-off.
 import { z } from 'zod';
 
 import type { LLM, Metrics } from '../llm/core';
@@ -12,8 +13,6 @@ import { generateStrict } from './requestIntent';
 export type SwapRequest = { from: string; to: string; amount?: string };
 
 export type SwapOptions = {
-  /** Opens the host's swap screen. Quote, slippage and signing are the screen's; nothing is swapped here. */
-  onRequest: (request: SwapRequest) => void | Promise<void>;
   /** Named in the replies; GnoSwap unless the host says otherwise. The request carries no exchange: the host's screen is the one. */
   provider?: string;
   /** The symbols the swap screen offers; defaults to the agent's `tokenSymbols`. */

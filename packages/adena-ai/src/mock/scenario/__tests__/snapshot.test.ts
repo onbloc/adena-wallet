@@ -22,6 +22,16 @@ describe('snapshots', () => {
     expect(() => parseSnapshot(text)).toThrow('baseline');
   });
 
+  it.each([
+    ['without settings', { settings: undefined }],
+    ['without a model', { model: undefined }],
+    ['with a non-numeric setting', { settings: { temperature: 'hot', maxOutputTokens: 512 } }],
+    ['with more passes than runs', { items: [{ name: 'a', passed: 2, runs: 1, reasons: [] }] }],
+    ['with a negative pass count', { items: [{ name: 'a', passed: -1, runs: 1, reasons: [] }] }],
+  ])('refuses a baseline %s', (_case, broken) => {
+    expect(() => parseSnapshot(JSON.stringify({ ...snapshot([['a', 1, 1]]), ...broken }))).toThrow('baseline');
+  });
+
   it('reads back what it wrote', () => {
     const kept = snapshot([['a', 1, 1]]);
     expect(parseSnapshot(JSON.stringify(kept))).toEqual(kept);

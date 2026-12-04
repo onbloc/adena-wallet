@@ -4,6 +4,7 @@ import { Harness, type Budget, type HarnessRun } from '../../harness/core';
 import { createOnblocToolSource } from '../../harness/mcp';
 import { fakeOnblocMcp, type FakeOnblocTool } from '../../harness/mcp/testing/fakeOnblocMcp';
 import { canRememberTurn, createChatSession, LLMFromModel, type GenerateEvent, type LLM } from '../../llm/core';
+import type { ActionHandler, AgentAction } from '../action';
 import { AIAgent, type TurnDiagnostic } from '../agent';
 import { createRealmCatalog, type RealmAction, type RealmCatalog } from '../realmCatalog';
 import type { SwapRequest } from '../swapIntent';
@@ -11,6 +12,7 @@ import type { BalanceRequest } from '../balanceOperation';
 import type { PreparationProposal, RequestIntent } from '../requestIntent';
 import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../testing/fakeWallet';
 import { intentReplyText } from '../testing/intentReply';
+import { transactionOf } from '../testing/actions';
 import { WalletError, type PreparedTransaction, type TransferSummary, type WalletOperationOptions } from '../wallet/port';
 
 const usage = { inputTokens: { total: 5, noCache: 5, cacheRead: undefined, cacheWrite: undefined }, outputTokens: { total: 5, text: 5, reasoning: undefined } };
@@ -32,11 +34,13 @@ const permission = { account: ACCOUNT, allowTransactionPreparation: true };
 async function collect(events: AsyncIterable<GenerateEvent>) { const out: GenerateEvent[] = []; for await (const event of events) out.push(event); return out; }
 const textOf = (events: GenerateEvent[]) => events.filter(event => event.type === 'text').map(event => event.delta).join('');
 const doneOf = (events: GenerateEvent[]) => events.find(event => event.type === 'done');
-function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true, swap }: {
+function setup(steps: Step[], { intent = native, selection, fit = true, fallbackFit, walletOptions, remote = true, withWallet = true, failAudit = false, classificationText, tools, budget, contextTokens, realmCatalog, realmFit = () => true, swap, tokenSymbols, tokenAliases }: {
   intent?: RequestIntent; selection?: string[]; fit?: boolean; fallbackFit?: boolean; walletOptions?: FakeWalletOptions; remote?: boolean; withWallet?: boolean; failAudit?: boolean;
   classificationText?: string; tools?: FakeOnblocTool[]; budget?: Partial<Budget>; contextTokens?: number; realmCatalog?: RealmCatalog;
   /** The host's swap screen: what it was asked to open lands in `swaps`; `fails` makes it refuse. */
   swap?: { provider?: string; tokens?: readonly string[]; fails?: boolean };
+  /** The symbols the wallet can prepare, and the host's words for them. */
+  tokenSymbols?: readonly string[]; tokenAliases?: Record<string, string>;
   /** Answers the agent's check that a picked catalog action is what the user asked for; it never uses a scripted step. */
   realmFit?: (system: string, userText: string) => boolean | 'not JSON';
 } = {}) {
@@ -77,11 +81,18 @@ function setup(steps: Step[], { intent = native, selection, fit = true, fallback
   const harness = new Harness({ audit: () => { if (failAudit) throw new Error('Audit storage failed'); },
     toolSources: remote ? [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher })] : [] });
   const swaps: SwapRequest[] = [];
-  const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens,
-    onRequest: (request: SwapRequest) => { if (swap.fails) throw new Error('screen unavailable'); swaps.push(request); } };
-  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, onTransaction: transaction => { prepared.push(transaction); } })
-    : new AIAgent({ llm, harness, budget, swap: swapOptions });
-  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps };
+  const swapOptions = swap && { provider: swap.provider, tokens: swap.tokens };
+  // One handler gets every action: the swap screen's share lands in `swaps`, the transactions in `prepared`.
+  const actions: AgentAction[] = [];
+  const onAction: ActionHandler = action => {
+    actions.push(action);
+    if (action.kind === 'transaction') { prepared.push(action); return; }
+    if (swap?.fails) throw new Error('screen unavailable');
+    swaps.push(action.request);
+  };
+  const agent = withWallet ? new AIAgent({ llm, harness, wallet, budget, realmCatalog, swap: swapOptions, tokenSymbols, tokenAliases, onAction })
+    : new AIAgent({ llm, harness, budget, swap: swapOptions, onAction });
+  return { agent, model, wallet, prepared, mcp, fetcher, llm, harness, fitChecks, swaps, actions };
 }
 
 describe('integrated request execution', () => {
@@ -209,6 +220,16 @@ describe('integrated request execution', () => {
     const events = await collect(agent.run({ prompt }, permission));
     expect(textOf(events)).toContain(identifier);
     expect(prepared).toEqual([]);
+  });
+  it.each([
+    ['transfer', send, `Send 1 GNOT to ${RECIPIENT}.`],
+    ['approval', proposal({ ...transferProposal, operation: 'approve', asset: { kind: 'symbol', value: 'GNS' } }), `Let ${RECIPIENT} spend 1 GNS.`],
+  ] as const)('does not hand the app a %s draft the wallet built for another chain', async (_name, step, prompt) => {
+    const { agent, prepared, wallet } = setup([step], { intent: prepare, walletOptions: { chainId: 'onyx-1' } });
+    const events = await collect(agent.run({ prompt }, permission));
+    expect(wallet.calls).toHaveLength(1);
+    expect(prepared).toEqual([]);
+    expect(textOf(events)).not.toContain('Unsigned transaction prepared');
   });
   it.each(['Send -2 GNOT to carol.', 'carol에게 GNOT -2개 보내줘'])(
     'explains an invalid amount even when classified as chat: %s', async prompt => {
@@ -1482,7 +1503,7 @@ describe('stateful SDK token selection', () => {
     const next = new AIAgent({ llm, harness, wallet,
       session: replacement === 'restored session' ? createChatSession(agent.serialize()) : agent.session,
       chainId: replacement === 'chain' ? 'another-chain' : 'gnoland-1',
-      onTransaction: tx => { prepared.push(tx); } });
+      onAction: tx => { prepared.push(transactionOf(tx)); } });
     await collect(next.run({ prompt: candidates[0] }, permission));
     expect(wallet.transfer).toHaveBeenCalledTimes(1);
     expect(prepared).toEqual([]);
@@ -1501,7 +1522,7 @@ describe('stateful SDK token selection', () => {
   it('accepts a current candidate when a host returns a fresh array of unchanged turns', async () => {
     const { llm, harness, wallet, prepared } = setupCandidate();
     const history = createChatSession();
-    const agent = new AIAgent({ llm, harness, wallet, onTransaction: tx => { prepared.push(tx); },
+    const agent = new AIAgent({ llm, harness, wallet, onAction: tx => { prepared.push(transactionOf(tx)); },
       session: { ...history, get turns() { return [...history.turns]; } } });
     await collect(agent.run({ prompt: `Send 1 GNS to ${RECIPIENT}.` }, permission));
     await collect(agent.run({ prompt: candidates[0] }, permission));
@@ -2210,8 +2231,8 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     path, functions: signatures[String(path)] ? [{ name: 'MustVoteOnProposalSimple', signature: signatures[String(path)] }] : [] }) });
 
   /** Runs the turns in order and returns the diagnostics of each. */
-  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures }: { intent?: RequestIntent; signatures?: Record<string, string> } = {}) {
-    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog: catalog });
+  async function turns(steps: Step[], prompts: string[], { intent = { kind: 'call' } as RequestIntent, signatures, realmCatalog = catalog }: { intent?: RequestIntent; signatures?: Record<string, string>; realmCatalog?: RealmCatalog } = {}) {
+    const { agent, wallet } = setup(steps, { intent, tools: [info(signatures)], walletOptions: { callRealm: true }, realmCatalog });
     const diagnostics: TurnDiagnostic[] = [];
     for (const prompt of prompts) await collect(agent.run({ prompt }, { ...allowed, onDiagnostic: diagnostic => { diagnostics.push(diagnostic); } }));
     return { diagnostics, wallet };
@@ -2243,10 +2264,23 @@ describe('turn diagnostics of the realm flow, refusals and failures', () => {
     expect(diagnostics.map(({ realm }) => realm)).toEqual(['proposed', 'changed']);
   });
 
-  it('records nothing about the realm for an ordinary chat the catalog did not match', async () => {
-    const { diagnostics } = await turns([pick(), answer('Hello there.')], ['Hi!'], { intent: { kind: 'chat' } });
-    expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
-    expect(diagnostics[0]).not.toHaveProperty('realm');
+  describe('on the chat route, the catalog being only a fallback', () => {
+    const keyworded = createRealmCatalog([{ id: 'vote', title: 'Vote on a proposal', description: 'Casts a vote.', path: DAO, func: 'MustVoteOnProposalSimple',
+      params: [{ name: 'pid', type: 'int64' }, { name: 'option', type: 'string' }], keywords: ['vote'] }]);
+    const chat = { kind: 'chat' } as const;
+
+    it('records nothing when no entry matched the words, so a greeting is not a miss', async () => {
+      const { diagnostics } = await turns([answer('Hello there.')], ['Hi!'], { intent: chat, realmCatalog: keyworded });
+      expect(diagnostics[0]).toMatchObject({ route: 'chat', outcome: 'complete' });
+      expect(diagnostics[0]).not.toHaveProperty('realm');
+    });
+
+    it('records where the catalog said no when an entry matched the words, to tell a miss from a request that never looked', async () => {
+      const miss = await turns([pick(), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(miss.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'not_found' });
+      const unclear = await turns([answer('not JSON'), answer('I cannot do that.')], ['Vote YES on proposal 5'], { intent: chat, realmCatalog: keyworded });
+      expect(unclear.diagnostics[0]).toMatchObject({ route: 'chat', realm: 'unclear' });
+    });
   });
 
   it.each([
@@ -2374,6 +2408,20 @@ describe('a swap handed to the host', () => {
     const built = setup(steps, { intent, swap: swap ?? undefined });
     return { ...built, events: await collect(built.agent.run({ prompt }, options)) };
   };
+
+  it('hands the swap over as a hand-off action: the pair and the amount, and the exchange; no transaction', async () => {
+    const { actions } = await run('Swap 1 GNOT for GNS', [read('GNOT', 'GNS', '1')]);
+    expect(actions).toEqual([{ kind: 'handoff', component: 'swap', provider: 'GnoSwap', request: { from: 'GNOT', to: 'GNS', amount: '1' } }]);
+  });
+
+  it('hands a transfer over as an action with its unsigned transaction', async () => {
+    const { agent, actions, prepared } = setup([proposal({ operation: 'transfer', recipient: RECIPIENT, asset: { kind: 'symbol', value: 'GNOT' }, amount: { kind: 'exact', value: '1' } })], { intent: prepare });
+    await collect(agent.run({ prompt: `Send 1 GNOT to ${RECIPIENT}` }, permission));
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ kind: 'transaction', summary: { type: 'transfer', to: RECIPIENT, amount: '1', token: 'GNOT' } });
+    expect(actions[0]).toHaveProperty('tx');
+    expect(prepared).toHaveLength(1);
+  });
 
   it.each([
     ['Swap 1 GNOT for GNS', "Opening GnoSwap's swap screen: 1 GNOT → GNS", 'nothing has been swapped'],
@@ -2520,5 +2568,163 @@ describe('a swap read the wrong way round', () => {
       await collect(built.agent.run({ prompt }, permission));
       expect(built.swaps).toEqual([want]);
     }
+  });
+});
+
+describe('what the assistant can do', () => {
+  const vote: RealmAction = { id: 'vote', title: 'Vote on a GovDAO proposal', description: 'Casts your vote.', path: 'gno.land/r/gov/dao', func: 'Vote',
+    examples: { en: ['Vote YES on GovDAO proposal 5'] } };
+  const built = (options: Parameters<typeof setup>[1] = {}, steps: Step[] = []) => setup(steps, { walletOptions: { callRealm: true, allowances: [] }, realmCatalog: createRealmCatalog([vote]), ...options });
+  const idsOf = async (agent: AIAgent, options?: Parameters<AIAgent['describeCapabilities']>[0]) => (await agent.describeCapabilities(options)).map(({ id }) => id);
+  const reading = ['explain', 'balance', 'history', 'token_info', 'nfts', 'approvals'];
+
+  it('lists only what needs no permission until the run permits preparation', async () => {
+    const { agent } = built({ swap: { tokens: ['GNOT', 'GNS'] } });
+    expect(await idsOf(agent)).toEqual(reading);
+    expect(await idsOf(agent, { allowRealmCalls: true })).toEqual(reading);
+  });
+
+  it('adds transfers, approvals and the swap screen with the permission to prepare', async () => {
+    const { agent } = built({ swap: { tokens: ['GNOT', 'GNS'] } });
+    expect(await idsOf(agent, { allowTransactionPreparation: true })).toEqual([...reading, 'transfer', 'approve', 'swap']);
+  });
+
+  it('adds a realm call and the catalog actions only with both permissions', async () => {
+    const { agent } = built();
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual([...reading, 'transfer', 'approve', 'realm_call', 'realm:vote']);
+  });
+
+  it('lists no catalog action when the catalog does not list them, nor an approval the wallet cannot list', async () => {
+    const { agent } = built({ walletOptions: { callRealm: true }, realmCatalog: { find: () => [vote], resolve: () => undefined } });
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual(['explain', 'balance', 'history', 'token_info', 'nfts', 'transfer', 'approve', 'realm_call']);
+  });
+
+  it('lists no transaction for an agent that has no wallet', async () => {
+    const { agent } = setup([], { withWallet: false });
+    expect(await idsOf(agent, { allowTransactionPreparation: true, allowRealmCalls: true })).toEqual(['explain', 'balance', 'history', 'token_info', 'nfts']);
+  });
+
+  describe('asked in chat', () => {
+    const chat: RequestIntent = { kind: 'chat' };
+
+    it('is answered from the list in the language of the question, with no call to the model for it', async () => {
+      const { agent, model } = built({ intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+      const english = textOf(await collect(agent.run({ prompt: 'What can you do?' }, { ...permission, allowRealmCalls: true })));
+      expect(english).toContain('Here is what I can do:');
+      expect(english).toContain('- Swap tokens: Opens GnoSwap');
+      expect(english).toContain('- Vote on a GovDAO proposal: Casts your vote. (e.g. “Vote YES on GovDAO proposal 5”)');
+      // Only the classification: the reply is written by code.
+      expect(model.doGenerateCalls).toHaveLength(1);
+      const asked = built({ intent: chat });
+      const korean = textOf(await collect(asked.agent.run({ prompt: '뭘 할 수 있어?' }, permission)));
+      expect(korean).toContain('제가 할 수 있는 일은 다음과 같습니다.');
+    });
+
+    it('names no transaction the run does not permit', async () => {
+      const { agent } = built({ intent: chat, swap: { tokens: ['GNOT', 'GNS'] } });
+      const text = textOf(await collect(agent.run({ prompt: 'What can you do?' })));
+      expect(text).not.toMatch(/Send tokens|Swap tokens|Approve a spender|Call a realm/u);
+      expect(text).toContain('Balances');
+    });
+
+    it('is not the answer to a request that only sounds alike', async () => {
+      const { agent, model } = built({ intent: chat }, [answer('Normal reply.')]);
+      expect(textOf(await collect(agent.run({ prompt: 'What can I do with my GNOT?' }, permission)))).toBe('Normal reply.');
+      expect(model.doGenerateCalls).toHaveLength(2);
+    });
+
+    it('is answered even when the router took it for a lookup, but never when it is an action', async () => {
+      const lookup = built({ intent: { kind: 'lookup', requests: [{ target: 'other', query: 'List the supported features.' }] } });
+      expect(textOf(await collect(lookup.agent.run({ prompt: 'List the supported features' }, permission)))).toContain('Here is what I can do:');
+      expect(lookup.mcp.calls).toEqual([]);
+      const action = built({ intent: prepare }, [proposal({ operation: 'clarification', question: 'Which asset?' })]);
+      expect(textOf(await collect(action.agent.run({ prompt: 'What can you do? Send 1 to carol' }, permission)))).toBe('Which asset?');
+    });
+
+    it('is remembered as the answer in the conversation', async () => {
+      const { agent } = built({ intent: chat });
+      await collect(agent.run({ prompt: 'What can you do?' }, permission));
+      expect(agent.turns.at(-1)?.answer).toContain('Here is what I can do:');
+    });
+  });
+});
+
+describe('a token named after the question "which token?"', () => {
+  const korean = (text: string) => /[가-힣]/u.test(text);
+  const ask = (question: string) => proposal({ operation: 'clarification', question });
+  const transferOf = (asset: string, amount = '1') => proposal({ operation: 'transfer', recipient: RECIPIENT, asset: { kind: 'symbol', value: asset }, amount: { kind: 'exact', value: amount } });
+  // The model calls of the parser: the router's classification comes first in each turn.
+  const turns = async (prompts: string[], parsed: Step[], options: Parameters<typeof setup>[1] = {}) => {
+    // setup() scripts the first turn's classification; every later turn needs its own.
+    const built = setup([parsed[0], ...parsed.slice(1).flatMap(step => [answer(intentReplyText(prepare)), step])], { intent: prepare, tokenSymbols: ['GNOT', 'GNS'], ...options });
+    const outs: string[] = [];
+    for (const prompt of prompts) outs.push(textOf(await collect(built.agent.run({ prompt }, permission))));
+    return { ...built, outs };
+  };
+  const parserSaw = (model: { doGenerateCalls: readonly { prompt: unknown }[] }) => model.doGenerateCalls.map(call => {
+    const last = (call.prompt as { content: unknown }[]).at(-1)!.content;
+    return typeof last === 'string' ? last : (last as { text?: string }[]).map(part => part.text ?? '').join('');
+  });
+
+  describe('is read as the request it answers', () => {
+    it.each([
+      ['an unknown word, replaced by the symbol', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', 'gnote', `Send 1 GNOT to ${RECIPIENT}`],
+      ['no token, the symbol put after the one number', `Send 1 to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
+      ['no token in Korean, with a particle on the symbol', `${RECIPIENT} 주소로 1 보내줘`, 'GNOT로', undefined, `${RECIPIENT} 주소로 1 GNOT 보내줘`],
+      ['a word the model asked about on its own', `Send 1 gnote to ${RECIPIENT}`, 'GNOT', undefined, `Send 1 GNOT to ${RECIPIENT}`],
+      ['such a word before a counter word', `${RECIPIENT} 주소로 gnote 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
+      ['a word beside the amount with a particle', `1 gnote를 ${RECIPIENT} 주소로 보내줘`, 'GNOT로', undefined, `1 GNOT를 ${RECIPIENT} 주소로 보내줘`],
+      ['no token before a counter word', `${RECIPIENT} 주소로 3개 보내줘`, 'GNOT', undefined, `${RECIPIENT} 주소로 GNOT 3개 보내줘`],
+    ])('%s', async (_name, first, reply, word, restated) => {
+      const amount = /3개/u.test(first) ? '3' : '1';
+      const { prepared, outs, model } = await turns([first, reply],
+        [word === undefined ? ask('Which token?') : transferOf(word), transferOf('GNOT', amount)]);
+      expect(prepared).toHaveLength(1);
+      expect(prepared[0].summary).toMatchObject({ amount, token: 'GNOT' });
+      // The parser got the whole request, not "GNOT" alone, and every check ran on it.
+      expect(parserSaw(model)).toContain(restated);
+      expect(outs[1]).toMatch(korean(first) ? /서명되지 않은 거래/u : /Unsigned transaction prepared/u);
+    });
+  });
+
+  describe('is not read that way', () => {
+    it.each([
+      ['two numbers, so which is the amount is unknown', `${RECIPIENT} 주소로 1이나 2 보내줘`, 'GNOT'],
+      ['a token that is already named', `${RECIPIENT} 주소로 1 GNS 보내줘`, 'GNOT'],
+      ['a reply that is a sentence', `Send 1 to ${RECIPIENT}`, 'use GNOT please'],
+      ['a symbol the wallet does not list', `Send 1 to ${RECIPIENT}`, 'XYZ'],
+    ])('%s', async (_name, first, reply) => {
+      const { prepared, model } = await turns([first, reply], [ask('Which token?'), transferOf(reply === 'XYZ' ? 'XYZ' : 'GNOT')]);
+      expect(prepared).toEqual([]);
+      // The parser was never given the request put together with the symbol, only what the user wrote.
+      expect(parserSaw(model).some(text => text.includes(RECIPIENT) && /\bGNOT\b/u.test(text) && !text.includes('\n'))).toBe(false);
+    });
+  });
+
+  it('asks again in the language of the request, not of the one-word reply', async () => {
+    const { outs } = await turns([`${RECIPIENT} 주소로 1이나 2 보내줘`, 'GNOT'], [ask('어떤 토큰인가요?'), transferOf('GNOT')]);
+    expect(korean(outs[1])).toBe(true);
+    const english = await turns([`Send 1 or 2 to ${RECIPIENT}`, 'GNOT'], [ask('Which token?'), transferOf('GNOT')]);
+    expect(korean(english.outs[1])).toBe(false);
+  });
+
+  describe('a Korean name for a token', () => {
+    it.each([
+      ['by the built-in 그노트', `1 그노트를 ${RECIPIENT} 주소로 보내`, undefined, `1 GNOT를 ${RECIPIENT} 주소로 보내`],
+      ['with a counter word', `${RECIPIENT} 주소로 그노트 1개 보내줘`, undefined, `${RECIPIENT} 주소로 GNOT 1개 보내줘`],
+      ['by a name the host added', `1 그노스를 ${RECIPIENT} 주소로 보내`, { 그노스: 'GNS' }, `1 GNS를 ${RECIPIENT} 주소로 보내`],
+    ])('is read as the symbol before the parser and every check, %s', async (_name, prompt, aliases, said) => {
+      const symbol = /GNS/u.test(said) ? 'GNS' : 'GNOT';
+      const { prepared, model } = await turns([prompt], [transferOf(symbol)], aliases ? { tokenAliases: aliases } : {});
+      expect(prepared).toHaveLength(1);
+      expect(prepared[0].summary).toMatchObject({ token: symbol });
+      expect(parserSaw(model)).toContain(said);
+    });
+
+    it('leaves a longer word that merely starts with it', async () => {
+      const { prepared, model } = await turns([`1 그노트윈을 ${RECIPIENT} 주소로 보내`], [transferOf('그노트윈')]);
+      expect(prepared).toEqual([]);
+      expect(parserSaw(model)).toContain(`1 그노트윈을 ${RECIPIENT} 주소로 보내`);
+    });
   });
 });

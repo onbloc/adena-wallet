@@ -1,10 +1,11 @@
-import { DEFAULT_REMOTE_MODEL } from '../../../llm/remote';
+import { DEFAULT_REMOTE_MODEL, resolveOpenAIModel } from '../../../llm/remote';
 import type { BenchmarkTarget } from '../../scenario/benchmark';
 import type { ScenarioSettings } from '../../scenario/runner';
 import { PARAPHRASE_DEV_SCENARIOS, PARAPHRASE_HELD_SCENARIOS } from '../../scenario/paraphrases';
 import {
   ARGUMENT_SCENARIOS,
   ENGLISH_SCENARIOS,
+  EXTRA_SCENARIOS,
   FOLLOW_UP_SCENARIOS,
   KOREAN_SCENARIOS,
   CHAIN_SCENARIOS,
@@ -23,7 +24,7 @@ import { DEFAULT_MODEL_NAME, DEFAULT_SERVER_URL } from './server';
 export const BENCH_SETS = {
   en: ENGLISH_SCENARIOS,
   ko: KOREAN_SCENARIOS,
-  all: SCENARIOS,
+  all: [...SCENARIOS, ...EXTRA_SCENARIOS],
   typo: TYPO_SCENARIOS,
   args: ARGUMENT_SCENARIOS,
   route: ROUTING_SCENARIOS,
@@ -60,7 +61,8 @@ export const BENCH_USAGE = `Usage: bun src/mock/cli/bench.ts [options]
   --tolerance X      pass-rate drop (0-1) still counted as noise in that comparison (default 0)
   --remote           hosted OpenAI model (${DEFAULT_REMOTE_MODEL}); needs OPENAI_API_KEY, billed by OpenAI
   --url URL          local server base URL (default ${DEFAULT_SERVER_URL})
-  --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model`;
+  --model NAME       local server model name (default ${DEFAULT_MODEL_NAME}); with --remote, an OpenAI model
+                     that supports no reasoning and temperature sampling`;
 
 export type BenchArgs = {
   target: BenchmarkTarget;
@@ -95,6 +97,12 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
   }
   const sampled = prompt !== undefined || set === 'repeat';
   if (prompt !== undefined && (values.has('out') || values.has('baseline'))) throw new Error('--out and --baseline apply to a scenario set, not --prompt.');
+  if (remote) {
+    const model = resolveOpenAIModel(values.get('model') ?? DEFAULT_REMOTE_MODEL);
+    if (model.reasoning.supported && !model.reasoning.efforts.includes(FIXED_SETTINGS.reasoning)) {
+      throw new Error(`Benchmark model "${model.id}" must support reasoning none and temperature sampling.`);
+    }
+  }
 
   return {
     target: prompt === undefined ? { kind: 'scenarios', scenarios: BENCH_SETS[set as BenchSet] } : { kind: 'prompt', prompt },

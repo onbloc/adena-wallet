@@ -5,3 +5,4 @@ export { GNO_MAINNET_CHAIN, gnoChainId, gnoPublicAddress, isValidGnoAddress } fr
 export { parseOnblocEndpoint } from './onbloc-endpoint';
 export { createOnblocReader, createOnblocToolSource } from './onbloc-mcp';
 export type { OnblocMcpConfig } from './onbloc-mcp';
+export { isCompletePage } from './pagination';

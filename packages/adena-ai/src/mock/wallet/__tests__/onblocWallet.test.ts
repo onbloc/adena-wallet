@@ -1,6 +1,6 @@
 import { fakeOnblocMcp } from '../../../harness/mcp/testing/fakeOnblocMcp';
 import { TransactionType, WalletErrorCode } from '../../../agent';
-import { balancesFromOnbloc, createOnblocMockWallet, fetchOnblocBalances } from '../onblocWallet';
+import { balancesFromOnbloc, createOnblocMockWallet, fetchOnblocBalances, holdingsFromOnbloc } from '../onblocWallet';
 import { FIXTURE } from '../fixture';
 import { TokenSymbol } from '../tokens';
 
@@ -165,5 +165,100 @@ describe('Onbloc token identity', () => {
     ]);
     await expect(createOnblocMockWallet({ onbloc: { endpoint: 'https://example.test/mcp', account, fetcher } }))
       .rejects.toMatchObject({ code: WalletErrorCode.WalletFailed });
+  });
+});
+
+describe('Onbloc snapshot pagination safety', () => {
+  const invalidMetadata = [
+    { hasMore: true },
+    { has_more: true },
+    { hasNextPage: true },
+    { has_next_page: true },
+    { nextCursor: 'another-token-page' },
+    { next_cursor: 'another-token-page' },
+    { nextPage: 2 },
+    { next_page: 0 },
+    { total: 2 },
+    { totalCount: 2 },
+    { total_count: 2 },
+    { total: 0 },
+    { page: 1, totalPages: 2 },
+    { page: 2, totalPages: 2 },
+    { page: 2 },
+    { total_pages: 2 },
+    { hasMore: 'false' },
+    { nextCursor: 1 },
+    { totalCount: '1' },
+    { total: -1 },
+    { totalPages: 1.5 },
+  ];
+  const wrappers = [
+    ['top-level', (metadata: object) => metadata],
+    ['pagination', (metadata: object) => ({ pagination: metadata })],
+    ['pageInfo', (metadata: object) => ({ pageInfo: metadata })],
+    ['page_info', (metadata: object) => ({ page_info: metadata })],
+  ] as const;
+
+  describe.each(wrappers)('%s metadata', (_name, wrap) => {
+    it.each(invalidMetadata)('rejects %p before a partial snapshot can resolve a symbol', async (metadata) => {
+      // A second GNS may exist on an unseen page.
+      const output = { ...tokens(gnsItem), ...wrap(metadata) };
+      const failure = {
+        code: WalletErrorCode.WalletFailed,
+        message: expect.stringContaining('complete token holdings snapshot'),
+      };
+      for (const read of [balancesFromOnbloc.bind(null, native), holdingsFromOnbloc]) {
+        expect(() => read(output)).toThrow(expect.objectContaining(failure));
+      }
+      for (const create of [false, true]) {
+        const { fetcher, calls } = fakeOnblocMcp([
+          { name: 'get_native_balance', output: native },
+          { name: 'get_token_balances', output },
+        ]);
+        const onbloc = { endpoint: 'https://example.test/mcp', account, fetcher };
+        await expect(create ? createOnblocMockWallet({ onbloc }) : fetchOnblocBalances(onbloc))
+          .rejects.toMatchObject(failure);
+        expect(calls).toHaveLength(2);
+      }
+    });
+
+    it('accepts explicit terminal metadata and preserves transfer precision', async () => {
+      const output = {
+        ...tokens(gnsItem),
+        ...wrap({
+          hasMore: false, has_more: false, hasNextPage: false, has_next_page: false,
+          nextCursor: null, next_cursor: '', nextPage: null, next_page: '',
+          total: 1, totalCount: 1, total_count: 1, page: 1, totalPages: 1, total_pages: 1,
+        }),
+      };
+      const { fetcher } = fakeOnblocMcp([
+        { name: 'get_native_balance', output: native },
+        { name: 'get_token_balances', output },
+      ]);
+      const onbloc = { endpoint: 'https://example.test/mcp', account, fetcher };
+      expect(await fetchOnblocBalances(onbloc)).toEqual({ GNOT: '44290.358689', GNS: '0.063607' });
+      const sdk = await createOnblocMockWallet({ onbloc });
+      const draft = await sdk.transfer({ from: account, to: FIXTURE.recipient, token: 'GNS', amount: '0.000001' });
+      expect(draft.summary).toMatchObject({ token: 'GNS', packagePath: gnsItem.packagePath, amount: '0.000001' });
+      expect(draft.tx).toMatchObject({ messages: [{ value: { args: [FIXTURE.recipient, '1'] } }] });
+    });
+  });
+
+  it.each([
+    { pagination: null },
+    { pagination: [] },
+    { pagination: 'terminal' },
+    { pageInfo: false },
+    { page_info: 1 },
+  ])('rejects malformed pagination containers %p', async (metadata) => {
+    for (const create of [false, true]) {
+      const { fetcher } = fakeOnblocMcp([
+        { name: 'get_native_balance', output: native },
+        { name: 'get_token_balances', output: { ...tokens(gnsItem), ...metadata } },
+      ]);
+      const onbloc = { endpoint: 'https://example.test/mcp', account, fetcher };
+      await expect(create ? createOnblocMockWallet({ onbloc }) : fetchOnblocBalances(onbloc))
+        .rejects.toMatchObject({ code: WalletErrorCode.WalletFailed });
+    }
   });
 });

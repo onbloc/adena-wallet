@@ -14,7 +14,7 @@ describe('agent context compaction', () => {
   it('prunes old history before classification without replaying a past action or using an old balance', async () => {
     const mcp = fakeOnblocMcp([{ name: 'get_native_balance', output: { address: ACCOUNT, denom: 'ugnot', balance: '42000000' } }]);
     const wallet = fakeWallet();
-    const onTransaction = jest.fn();
+    const onAction = jest.fn();
     const model = new MockLanguageModelV4({ doGenerate: [{
       content: [{ type: 'text', text: intentReplyText({ kind: 'lookup', requests: [{ target: 'balance', request: { kind: 'one', asset: { kind: 'symbol', value: 'GNOT' } } }] }) }],
       finishReason: { unified: 'stop', raw: 'stop' }, usage, warnings: [],
@@ -24,7 +24,7 @@ describe('agent context compaction', () => {
     session.complete('send one to alice', 'An unsigned transaction was prepared. Previous balance: 999 GNOT.');
     const agent = new AIAgent({
       llm: new LLMFromModel(wrapLanguageModel({ model, middleware: simulateStreamingMiddleware() })),
-      harness: new Harness({ toolSources: [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher: mcp.fetcher })] }), wallet, onTransaction,
+      harness: new Harness({ toolSources: [createOnblocToolSource({ endpoint: 'https://example.test/mcp', fetcher: mcp.fetcher })] }), wallet, onAction,
       session: createChatSession(session.serialize()),
     });
     let text = '';
@@ -37,7 +37,7 @@ describe('agent context compaction', () => {
     expect(text).toContain(ACCOUNT);
     expect(mcp.calls).toEqual([{ name: 'get_native_balance', arguments: { address: ACCOUNT } }]);
     expect(wallet.calls).toEqual([]);
-    expect(onTransaction).not.toHaveBeenCalled();
+    expect(onAction).not.toHaveBeenCalled();
     expect(agent.serialize()).not.toContain('old request');
   });
 });

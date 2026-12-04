@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isCompletePage } from '../harness/mcp';
 import type { BalanceAdapter, BalanceAsset, BalanceRequest, BalanceScope } from './balanceOperation';
 
 const nativeTool = 'get_native_balance';
@@ -22,39 +23,6 @@ const envelope = z.object({
   kind: z.literal('result'),
   value: z.object({ chainId: z.string(), untrustedData: z.unknown() }),
 });
-
-// An explicit continuation is evidence that the returned list is only a page, not a portfolio.
-const page = z.object({
-  nextCursor: z.string().nullable().optional(),
-  next_cursor: z.string().nullable().optional(),
-  nextPage: z.union([z.string(), z.number().int().nonnegative(), z.null()]).optional(),
-  next_page: z.union([z.string(), z.number().int().nonnegative(), z.null()]).optional(),
-  hasMore: z.boolean().optional(),
-  has_more: z.boolean().optional(),
-  hasNextPage: z.boolean().optional(),
-  total: z.number().int().nonnegative().optional(),
-  totalCount: z.number().int().nonnegative().optional(),
-  total_count: z.number().int().nonnegative().optional(),
-  page: z.number().int().nonnegative().optional(),
-  totalPages: z.number().int().nonnegative().optional(),
-});
-
-function pageIsComplete(data: unknown, count: number): boolean {
-  const object = z.record(z.string(), z.unknown()).safeParse(data);
-  if (!object.success) return false;
-  for (const value of [object.data, object.data.pagination, object.data.pageInfo]) {
-    if (value === undefined || value === null) continue;
-    const parsed = page.safeParse(value);
-    if (!parsed.success) return false;
-    const info = parsed.data;
-    if (info.hasMore || info.has_more || info.hasNextPage || info.nextCursor || info.next_cursor ||
-      (info.nextPage !== undefined && info.nextPage !== null && info.nextPage !== '') ||
-      (info.next_page !== undefined && info.next_page !== null && info.next_page !== '') ||
-      [info.total, info.totalCount, info.total_count].some(total => total !== undefined && total > count) ||
-      (info.page !== undefined && info.totalPages !== undefined && info.page < info.totalPages)) return false;
-  }
-  return true;
-}
 
 function sources(request: BalanceRequest): BalanceScope[] {
   if (request.kind === 'all') return ['native', 'tokens'];
@@ -110,7 +78,7 @@ export const onblocBalanceAdapter: BalanceAdapter = {
           assets.push({ kind: 'token', assetId: (item.tokenId ?? item.packagePath)!, symbol: item.symbol, amount: item.amount, decimals: item.decimals });
         }
         // A dropped item means the portfolio is incomplete.
-        if (items.length !== rawItems.length || !pageIsComplete(data, rawItems.length)) missing.push(scope);
+        if (items.length !== rawItems.length || !isCompletePage(data, rawItems.length)) missing.push(scope);
       }
     }
     return { assets, missing };

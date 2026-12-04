@@ -13,8 +13,11 @@ describe('gate', () => {
 
   it('runs every target by default, in order, or the named ones in that order', () => {
     expect(chooseTargets(undefined)).toEqual([...GATE_TARGETS]);
-    expect(chooseTargets('')).toEqual([...GATE_TARGETS]);
     expect(chooseTargets('realm, router')).toEqual(['router', 'realm']);
+  });
+
+  it.each(['', '  ', ',', ' , , '])('rejects an explicit selector with no targets: %j', only => {
+    expect(() => chooseTargets(only)).toThrow('No gate targets selected');
   });
 
   it('refuses a target it does not know', () => {
