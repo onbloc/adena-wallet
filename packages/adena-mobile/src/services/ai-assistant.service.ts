@@ -53,11 +53,13 @@ const describeOutcome = (transfer: AiTransferDraft, outcome: AiTransferOutcome):
   return `The transfer of ${amount} to ${transfer.toAddress} on ${transfer.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
 };
 
-// A conversation and the agent continuing it. The agent is rebuilt when the model, key or account data changes.
+// A conversation and the agent continuing it. The agent is rebuilt when the model, key or token lists change.
 interface Conversation {
   session: ChatSession;
   agent?: AIAgent;
   llm?: LLM;
+  // The token lists the agent was built with.
+  context?: string;
   // Drafts the running turn prepared, drained into the event stream in order.
   drafts: AiTransferDraft[];
   // Swaps the running turn handed to the swap screen, drained the same way.
@@ -80,6 +82,16 @@ const toSwapRequest = ({ from, to, amount }: SwapRequest, tokens: SwapToken[]): 
   outputTokenId: swapTokenId(tokens, to),
 });
 
+// The agent holds the wallet's and the swap screen's symbols as plain arrays, so a changed list needs a new agent.
+// `undefined` swap tokens: no GnoSwap on the network; `null`: the list could not be read.
+const agentContext = (tokenSymbols: string[], swapTokens: SwapToken[] | null | undefined): string => {
+  const swap = swapTokens === undefined || swapTokens === null
+    ? String(swapTokens)
+    : [...new Set(swapTokens.map(token => token.symbol))].sort();
+
+  return JSON.stringify([[...tokenSymbols].sort(), swap]);
+};
+
 const scopeKey = ({ networkId, accountId }: AiChatScope): string => JSON.stringify([networkId, accountId]);
 
 interface ActiveRun {
@@ -94,6 +106,8 @@ export class AiAssistantService implements AccountScopedData {
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly removedAccounts = new Set<string>();
   private readonly revisions = new Map<string, number>();
+  // Wallet outcomes of a conversation that was dropped before they reached the model, by scope.
+  private readonly strandedNotes = new Map<string, string[]>();
   private llmCache?: { model: string; apiKey: string; llm: LLM };
 
   constructor(
@@ -353,8 +367,12 @@ export class AiAssistantService implements AccountScopedData {
     conversation?.agent?.clearPending();
     conversation?.drafts.splice(0);
 
-    // A canceled provider may finish late; never reuse its mutable session.
+    // A canceled provider may finish late; never reuse its mutable session. Outcomes it had not taken yet wait for the next one.
     if (active) {
+      if (conversation?.notes.length) {
+        this.strand(key, conversation.notes);
+      }
+
       this.conversations.delete(key);
     }
   }
@@ -374,13 +392,20 @@ export class AiAssistantService implements AccountScopedData {
 
   // Tells the model what became of a transfer it prepared, so a later "did it go through?" is answered from fact.
   recordTransferOutcome(scope: AiChatScope, transfer: AiTransferDraft, outcome: AiTransferOutcome): void {
-    const conversation = this.conversations.get(scopeKey(scope));
+    const key = scopeKey(scope);
+    const note = `${WALLET_EVENT_PREFIX}${describeOutcome(transfer, outcome)}`;
+    const conversation = this.conversations.get(key);
 
     if (!conversation) {
+      // Stopping a reply drops the conversation, yet a transfer from an earlier reply can still be confirmed afterwards.
+      if (!this.removedAccounts.has(scope.accountId)) {
+        this.strand(key, [note]);
+      }
+
       return;
     }
 
-    conversation.notes.push(`${WALLET_EVENT_PREFIX}${describeOutcome(transfer, outcome)}`);
+    conversation.notes.push(note);
 
     // A running turn flushes its notes when it ends, so they never interleave with its own turn.
     if (!conversation.active && this.flushNotes(conversation)) {
@@ -395,6 +420,7 @@ export class AiAssistantService implements AccountScopedData {
     conversation?.agent?.reset();
     conversation?.session.reset();
     this.conversations.delete(scopeKey(scope));
+    this.strandedNotes.delete(scopeKey(scope));
     this.chats.clear(scope);
   }
 
@@ -415,7 +441,17 @@ export class AiAssistantService implements AccountScopedData {
       }
     }
 
+    for (const key of this.strandedNotes.keys()) {
+      if ((JSON.parse(key) as [string, string])[1] === accountId) {
+        this.strandedNotes.delete(key);
+      }
+    }
+
     this.chats.removeAccount(accountId);
+  }
+
+  private strand(key: string, notes: string[]): void {
+    this.strandedNotes.set(key, [...(this.strandedNotes.get(key) ?? []), ...notes]);
   }
 
   // True when at least one note joined the session.
@@ -444,9 +480,10 @@ export class AiAssistantService implements AccountScopedData {
       session: library.llm.createChatSession(this.chats.load(scope)),
       drafts: [],
       swaps: [],
-      notes: [],
+      notes: this.strandedNotes.get(key) ?? [],
     };
 
+    this.strandedNotes.delete(key);
     this.conversations.set(key, conversation);
     return conversation;
   }
@@ -501,11 +538,21 @@ export class AiAssistantService implements AccountScopedData {
       throw new Error('The operation was aborted');
     }
 
-    if (conversation.agent && conversation.llm === llm) {
+    // The agent holds both lists as plain arrays, so it is rebuilt when either changes.
+    const tokenSymbols = await this.wallet.getTokenSymbols(account, network);
+    const swapTokens = await this.readSwapTokens(network);
+
+    if (!isCurrent()) {
+      throw new Error('The operation was aborted');
+    }
+
+    const context = agentContext(tokenSymbols, swapTokens);
+
+    if (conversation.agent && conversation.llm === llm && conversation.context === context) {
       return conversation.agent;
     }
 
-    // Switching models keeps the visible history; pending clarifications are dropped by design.
+    // Switching models or token lists keeps the visible history; pending clarifications are dropped by design.
     conversation.agent?.clearPending();
 
     const harness = new library.harness.Harness({
@@ -513,13 +560,6 @@ export class AiAssistantService implements AccountScopedData {
       budget: { ...library.harness.DEFAULT_BUDGET, maxTokens: 2 * llm.contextTokens, timeoutMs: TURN_TIMEOUT_MS },
     });
     const wallet = this.wallet.createSdk(library, account, network);
-    const tokenSymbols = await this.wallet.getTokenSymbols(account, network);
-    const swap = await this.swapOption(conversation, network);
-
-    if (!isCurrent()) {
-      throw new Error('The operation was aborted');
-    }
-
     const agent = new library.agent.AIAgent({
       chainId: network.chainId,
       llm,
@@ -532,25 +572,32 @@ export class AiAssistantService implements AccountScopedData {
       },
       session: conversation.session,
       tokenSymbols,
-      swap,
+      swap: this.swapOption(conversation, swapTokens),
     });
 
     conversation.agent = agent;
     conversation.llm = llm;
+    conversation.context = context;
     return agent;
   }
 
-  // A swap the user asks for opens the swap screen, which quotes and signs; the agent only hands it over.
-  // Without GnoSwap on the network the agent declines swaps.
-  private async swapOption(conversation: Conversation, network: Network): Promise<SwapOptions | undefined> {
+  private async readSwapTokens(network: Network): Promise<SwapToken[] | null | undefined> {
     if (!this.swapService?.isSupported(network)) {
       return undefined;
     }
 
-    // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
-    const tokens = await this.swapService.getTokens(network).catch(() => undefined);
+    return this.swapService.getTokens(network).catch(() => null);
+  }
+
+  // A swap the user asks for opens the swap screen, which quotes and signs; the agent only hands it over.
+  // Without GnoSwap on the network the agent declines swaps.
+  private swapOption(conversation: Conversation, tokens: SwapToken[] | null | undefined): SwapOptions | undefined {
+    if (tokens === undefined) {
+      return undefined;
+    }
 
     return {
+      // The symbols the screen offers; when the list cannot be read the agent falls back to the wallet's own.
       ...(tokens && { tokens: [...new Set(tokens.map(token => token.symbol))] }),
       onRequest: (request: SwapRequest): void => {
         if (conversation.active && !conversation.active.controller.signal.aborted) {
