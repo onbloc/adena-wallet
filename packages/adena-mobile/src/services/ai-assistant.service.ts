@@ -21,6 +21,7 @@ import { Network } from '../domain/network';
 import { SwapToken } from '../domain/swap';
 import { AiLibrary, AiLibraryLoader, loadAiLibrary } from '../infrastructure/ai/ai-library';
 import { streamingFetch } from '../infrastructure/ai/streaming-fetch';
+import { isKorean, polishAnswer, polishWarning } from '../presenters/ai-answer.presenter';
 import { AiChatRepository, AiChatScope } from '../repositories/ai-chat.repository';
 import { AiProvider, AiSettingsRepository } from '../repositories/ai-settings.repository';
 import { formatTokenAmount } from '../utils/amount';
@@ -247,6 +248,8 @@ export class AiAssistantService implements AccountScopedData {
     let completed = false;
     const drawn = new Set<string>();
     const hiddenTexts: string[] = [];
+    // The fixed replies of the agent are reworded in the language the user wrote in.
+    const korean = isKorean(prompt);
     const summaries = new Map<string, string[]>();
 
     try {
@@ -297,7 +300,9 @@ export class AiAssistantService implements AccountScopedData {
           }
 
           // What the chat draws as the app does (NFT cards, transactions, balances) is left out of the answer's raw data.
-          const shown = mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(withoutAccountLine(mapped.delta), drawn, hiddenTexts, summaries) } : mapped;
+          const shown = mapped.type === 'text'
+            ? { ...mapped, delta: polishAnswer(withoutLookupData(withoutAccountLine(mapped.delta), drawn, hiddenTexts, summaries), korean) }
+            : mapped.type === 'done' ? { ...mapped, warnings: mapped.warnings.map(warning => polishWarning(warning, korean)) } : mapped;
 
           if (shown.type !== 'text' || shown.delta) {
             yield shown;

@@ -241,6 +241,48 @@ describe('AiAssistantService', () => {
     expect(env.runSettings).toEqual([{ prompt: 'question', temperature: 0.2, maxOutputTokens: 512, reasoning: 'none' }]);
   });
 
+  describe('the fixed replies of the agent', () => {
+    const polished = async (prompt: string, events: GenerateEvent[]) => {
+      const env = await setup();
+
+      env.setExecute(async function* () {
+        yield* events;
+        yield done;
+      });
+
+      return collect(env.service.run({ prompt, account, network: GNO_NETWORK }));
+    };
+    const failure: GenerateEvent = {
+      type: 'text',
+      delta: `Account: ${OWNER}\n\nSome lookups could not be verified. Review the individual tool results.\n\nUnable to complete the requested lookup: GNS transfers`,
+    };
+
+    it('say what went wrong in plain words, in the language the user wrote in', async () => {
+      const english = await polished('show GNS transfers', [failure]);
+      const korean = await polished('GNS 전송 내역 보여줘', [failure]);
+      const textOf = (events: AiRunEvent[]): string => events.flatMap(event => event.type === 'text' ? [event.delta] : []).join('');
+
+      expect(textOf(english)).toBe('Some of the information couldn\'t be confirmed. Please try again in a moment.\n\nI couldn\'t complete that request. Please try again, or ask in a different way.');
+      expect(textOf(korean)).toBe('일부 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.\n\n요청을 완료하지 못했어요. 다시 시도하거나 다른 표현으로 물어봐 주세요.');
+    });
+
+    it('reword the warnings under the answer, leaving a warning they do not know as it is', async () => {
+      const env = await setup();
+      const warnings = ['No wallet lookup was performed; this is an unverified model explanation.', 'Something the app does not know.'];
+
+      env.setExecute(async function* () {
+        yield { ...done, warnings };
+      });
+
+      const events = await collect(env.service.run({ prompt: 'GNS가 뭐야?', account, network: GNO_NETWORK }));
+
+      expect(events.at(-1)).toMatchObject({
+        type: 'done',
+        warnings: ['지갑 데이터를 조회하지 않은 일반적인 설명이에요.', 'Something the app does not know.'],
+      });
+    });
+  });
+
   it('tells the model what became of a prepared approval, naming the spender', async () => {
     const env = await setup();
     const draft = {
@@ -675,7 +717,7 @@ describe('AiAssistantService', () => {
       it('drops the account line from an answer that drew nothing, such as a failed lookup', async () => {
         const text = `Account: ${OWNER}\n\nSome lookups could not be verified. Review the individual tool results.`;
 
-        expect(await answerWith([answer(text)])).toBe('Some lookups could not be verified. Review the individual tool results.');
+        expect(await answerWith([answer(text)])).toBe('Some of the information couldn\'t be confirmed. Please try again in a moment.');
       });
 
       it('sends no empty text when the data block was the whole answer', async () => {
