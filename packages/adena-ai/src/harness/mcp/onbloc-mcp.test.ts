@@ -157,8 +157,8 @@ describe('Onbloc discovered read policy', () => {
       ['get_nfts_balance', {}],
       ['get_token_balances', {}],
       ['list_account_transactions', { cursor: 'next', limit: 10 }],
-      ['list_native_transfers', { page: 2 }],
-      ['list_token_transfers', {}],
+      ['list_native_transfers', { page: 2, limit: 10 }],
+      ['list_token_transfers', { limit: 10 }],
       ['get_realm_info', { path: realm }],
       ['get_realm_source', { path: realm, filename: 'gns.gno' }],
       ['get_token_info', { tokenKey: realm }],
@@ -254,8 +254,8 @@ describe('Onbloc discovered read policy', () => {
       expect(await run.dispatch({ name: 'list_token_transfers', input: { tokenKey: account } })).toEqual(invalidInput);
       expect(await run.dispatch({ name: 'list_token_transfers', input: { tokenKey: '' } })).toEqual(invalidInput);
       expect(calls).toEqual([
-        { name: 'list_token_transfers', arguments: { tokenKey: realm, limit: 10 } },
-        { name: 'list_token_transfers', arguments: { address: account, page: 2 } },
+        { name: 'list_token_transfers', arguments: { tokenKey: realm, limit: 3 } },
+        { name: 'list_token_transfers', arguments: { address: account, page: 2, limit: 10 } },
       ]);
     } finally { run.close(); }
   });
@@ -281,6 +281,33 @@ describe('Onbloc discovered read policy', () => {
       expect(calls.map(call => call.arguments)).toEqual([
         { address: account, limit: 10 }, { address: account, limit: 10 }, { address: account, limit: 3 },
       ]);
+    } finally { run.close(); }
+  });
+
+  it('reads transfers in a page that fits the result cap: 10 for an account, 3 for a token whose lists carry every event', async () => {
+    const { run, calls } = await open([
+      { name: 'list_native_transfers', output: { items: [] } },
+      { name: 'list_token_transfers', output: { items: [] } },
+    ]);
+    try {
+      await run.dispatch({ name: 'list_native_transfers', input: {} });
+      await run.dispatch({ name: 'list_token_transfers', input: { limit: 50 } });
+      await run.dispatch({ name: 'list_token_transfers', input: { tokenKey: realm } });
+      await run.dispatch({ name: 'list_token_transfers', input: { tokenKey: realm, limit: 2 } });
+      expect(calls.map(call => call.arguments)).toEqual([
+        { address: account, limit: 10 }, { address: account, limit: 10 }, { tokenKey: realm, limit: 3 }, { tokenKey: realm, limit: 2 },
+      ]);
+    } finally { run.close(); }
+  });
+
+  it('tells the model which list tokenKey selects, since the wallet address is bound by the host', async () => {
+    const { run } = await open([{ name: 'list_token_transfers', output: { items: [] } }, { name: 'list_native_transfers', output: { items: [] }, description: 'native' }]);
+    try {
+      const described = Object.fromEntries(run.tools.map(tool => [tool.name, tool.description]));
+
+      expect(described.list_token_transfers).toMatch(/Without arguments it lists the wallet's own movements of every token/);
+      expect(described.list_token_transfers).toMatch(/never a bare symbol/);
+      expect(described.list_native_transfers).toBe('native');
     } finally { run.close(); }
   });
 

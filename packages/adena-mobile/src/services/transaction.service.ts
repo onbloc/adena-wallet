@@ -178,6 +178,8 @@ export class TransactionService {
     network: Network,
     transfer?: { token: Token; amount: string },
     storageDeposit = '0',
+    // Coins a call sends along, as a coin list such as "1000000ugnot".
+    attached?: string,
   ): Promise<void> {
     const fee = parseCoin(draft.fee.gasFee);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === (fee?.denom ?? network.feeToken.denom));
@@ -193,6 +195,17 @@ export class TransactionService {
       required.set(transfer.token.id, { token: transfer.token, amount: addAmount(existing?.amount ?? '0', transfer.amount) });
     }
 
+    const sent = new Set<string>(transfer ? [transfer.token.id] : []);
+
+    for (const coin of (attached ?? '').split(',').map(part => parseCoin(part)).filter(part => part !== null)) {
+      const token = getDefaultTokensFor(network).find(item => item.denom === coin.denom);
+
+      if (token) {
+        required.set(token.id, { token, amount: addAmount(required.get(token.id)?.amount ?? '0', coin.amount) });
+        sent.add(token.id);
+      }
+    }
+
     if (required.size === 0) {
       return;
     }
@@ -202,7 +215,7 @@ export class TransactionService {
 
     for (const { token, amount } of required.values()) {
       if (compareAmount(balances[token.id] ?? '0', amount) < 0) {
-        const forFee = token.id === feeToken?.id && transfer?.token.id !== token.id;
+        const forFee = token.id === feeToken?.id && !sent.has(token.id);
 
         throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`);
       }

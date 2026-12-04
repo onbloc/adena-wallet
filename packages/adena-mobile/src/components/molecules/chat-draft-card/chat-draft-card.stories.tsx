@@ -16,6 +16,23 @@ type Story = StoryObj<typeof meta>;
 
 export const Pending: Story = {};
 
+export const RealmCall: Story = {
+  args: {
+    draft: {
+      id: 'call',
+      title: 'Call Vote',
+      rows: [
+        { label: 'From', value: 'Account 1' },
+        { label: 'Realm', value: 'gno.land/r/demo/poll', multiline: true },
+        { label: 'id', value: '3', multiline: true },
+        { label: 'voter', value: 'true', multiline: true },
+        { label: 'Network', value: 'Gno.land Mainnet' },
+      ],
+      state: 'pending',
+    },
+  },
+};
+
 export const Sent: Story = { args: { draft: { ...CHAT_DRAFT, state: 'sent' } } };
 
 export const Dismissed: Story = { args: { draft: { ...CHAT_DRAFT, state: 'dismissed' } } };

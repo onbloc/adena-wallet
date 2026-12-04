@@ -2,9 +2,9 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import React, { ReactElement } from 'react';
 import { Button, Text } from 'react-native';
 
-import { TransferReviewSheet } from '../../../src/components/molecules';
-import { AiTransferDraft } from '../../../src/domain/ai';
-import { useAiTransferReview } from '../../../src/hooks/use-ai-transfer-review';
+import { TransactionReviewSheet } from '../../../src/components/molecules';
+import { AiDraft, AiTransferDraft } from '../../../src/domain/ai';
+import { useAiDraftReview } from '../../../src/hooks/use-ai-draft-review';
 import { useWalletSnapshot } from '../../../src/hooks/use-wallet-snapshot';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 import { networkById } from '../../helpers/service-fakes';
@@ -12,27 +12,35 @@ import { createTestContainer } from '../../helpers/test-container';
 
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-const setup = async () => {
+const setup = async (realmCall?: { send?: string } | true) => {
   const { env, account, network, address } = await setupWallet(createTestContainer());
 
   env.gno.state.balances[address] = '10000000ugnot';
 
   const token = { ...network.nativeToken, name: 'Gno.land', family: network.family, type: 'native' as const, isNative: true, networkId: network.id };
   const draft = await env.container.transactionService.createTransferDraft({ account, network, token, toAddress: RECIPIENT, amount: '1000000' });
-  const transfer: AiTransferDraft = { id: 'transfer', account, network, token, amount: '1000000', toAddress: RECIPIENT, draft };
+  const transfer: AiTransferDraft = { kind: 'transfer', id: 'transfer', account, network, token, amount: '1000000', toAddress: RECIPIENT, draft };
+  const send = typeof realmCall === 'object' ? realmCall.send ?? '' : '';
+  const call = env.container.transactionService.createDraft(account, network, [{
+    type: '/vm.m_call',
+    value: { caller: address, send, max_deposit: '', pkg_path: 'gno.land/r/demo/poll', func: 'Vote', args: ['3', 'true'] },
+  }], '');
+  const subject: AiDraft = realmCall
+    ? { kind: 'realm-call', id: 'call', account, network, pkgPath: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }], send, draft: call }
+    : transfer;
   const settled = jest.fn();
 
   const Harness = (): ReactElement => {
     const wallet = useWalletSnapshot();
-    const review = useAiTransferReview(wallet.account, wallet.network, settled);
+    const review = useAiDraftReview(wallet.account, wallet.network, settled);
     const [failure, setFailure] = React.useState('');
 
     return (
       <>
-        <Button title='Review' onPress={(): void => { void review.open(transfer).catch(error => setFailure(error.message)); }} />
+        <Button title='Review' onPress={(): void => { void review.open(subject).catch((error: Error) => setFailure(error.message)); }} />
         <Button title='Invalidate' onPress={review.invalidate} />
         <Text>{failure}</Text>
-        {review.review && <TransferReviewSheet {...review.review} />}
+        {review.review && <TransactionReviewSheet {...review.review} />}
       </>
     );
   };
@@ -40,7 +48,7 @@ const setup = async () => {
   return { env, transfer, settled, Harness };
 };
 
-describe('AI transfer approval', () => {
+describe('AI draft approval', () => {
   beforeEach(resetStores);
 
   it('never accesses signing keys until the reviewed transfer is explicitly confirmed', async () => {
@@ -68,7 +76,7 @@ describe('AI transfer approval', () => {
     env.container.keyringSession.close();
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
 
-    expect(await screen.findByText('Wallet context changed. Prepare the transfer again.')).toBeTruthy();
+    expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
     expect(env.gno.state.broadcasts).toEqual([]);
   });
 
@@ -82,7 +90,7 @@ describe('AI transfer approval', () => {
     env.container.networkService.selectNetwork(networkById('onyx-1').id);
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
 
-    expect(await screen.findByText('Wallet context changed. Prepare the transfer again.')).toBeTruthy();
+    expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
     expect(accessKeys).not.toHaveBeenCalled();
     expect(env.gno.state.broadcasts).toEqual([]);
   });
@@ -111,7 +119,7 @@ describe('AI transfer approval', () => {
       await release.promise;
     });
 
-    expect(await screen.findByText('Wallet context changed. Prepare the transfer again.')).toBeTruthy();
+    expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
     expect(accessKeys).not.toHaveBeenCalled();
     expect(env.gno.state.broadcasts).toEqual([]);
   });
@@ -177,5 +185,83 @@ describe('AI transfer approval', () => {
 
     await waitFor(() => expect(settled).toHaveBeenCalledWith('transfer', 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.'));
     expect(settled).not.toHaveBeenCalledWith('transfer', 'dismissed', expect.anything());
+  });
+
+  describe('a realm call', () => {
+    it('shows the function as the headline with every value the user signs, and asks for a plain confirmation', async () => {
+      const { env, Harness } = await setup(true);
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      await screen.findByRole('button', { name: 'Confirm' });
+
+      expect(screen.getByText('Review transaction')).toBeTruthy();
+      expect(screen.getByText('Vote')).toBeTruthy();
+      expect(screen.getByText('gno.land/r/demo/poll')).toBeTruthy();
+      expect(screen.getByText('id · int')).toBeTruthy();
+      expect(screen.getByText('3')).toBeTruthy();
+      expect(screen.getByText('voter · bool')).toBeTruthy();
+      expect(screen.getByText('true')).toBeTruthy();
+      expect(screen.queryByText('Total')).toBeNull();
+      expect(screen.queryByText('To')).toBeNull();
+      expect(screen.queryByText('Attached coins')).toBeNull();
+    });
+
+    it('signs and broadcasts the reviewed call only after the user confirms it', async () => {
+      const { env, Harness, settled } = await setup(true);
+      const accessKeys = jest.spyOn(env.container.keyringSession, 'withKeyPair');
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      const confirm = await screen.findByRole('button', { name: 'Confirm' });
+
+      expect(env.gno.state.broadcasts).toEqual([]);
+      expect(accessKeys).not.toHaveBeenCalled();
+
+      await fireEvent.press(confirm);
+      await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
+      expect(settled).toHaveBeenCalledWith('call', 'sent');
+    });
+
+    it('shows the coins a call sends along and refuses to sign when the balance cannot cover them', async () => {
+      const { env, Harness } = await setup({ send: '20000000ugnot' });
+      const accessKeys = jest.spyOn(env.container.keyringSession, 'withKeyPair');
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Confirm' }));
+
+      expect(screen.getByText('Attached coins')).toBeTruthy();
+      expect(screen.getByText('20 GNOT')).toBeTruthy();
+      expect(await screen.findByText('Insufficient GNOT balance')).toBeTruthy();
+      expect(accessKeys).not.toHaveBeenCalled();
+      expect(env.gno.state.broadcasts).toEqual([]);
+    });
+
+    it('signs a call whose attached coins the balance covers', async () => {
+      const { env, Harness, settled } = await setup({ send: '1000000ugnot' });
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      expect(await screen.findByText('1 GNOT')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+      await waitFor(() => expect(settled).toHaveBeenCalledWith('call', 'sent'));
+    });
+
+    it('keeps the signing guards of a transfer: nothing is signed after the network changes', async () => {
+      const { env, Harness } = await setup(true);
+      const accessKeys = jest.spyOn(env.container.keyringSession, 'withKeyPair');
+
+      await renderScreen(Harness, { env });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review' }));
+      await screen.findByRole('button', { name: 'Confirm' });
+      env.container.networkService.selectNetwork(networkById('onyx-1').id);
+      await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+      expect(await screen.findByText('Wallet context changed. Prepare the transaction again.')).toBeTruthy();
+      expect(accessKeys).not.toHaveBeenCalled();
+      expect(env.gno.state.broadcasts).toEqual([]);
+    });
   });
 });

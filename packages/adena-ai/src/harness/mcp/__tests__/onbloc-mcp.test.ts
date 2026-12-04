@@ -124,7 +124,6 @@ describe('Onbloc MCP without runtime code generation', () => {
 
   it.each([
     ['missing required fields', {}],
-    ['missing pagination limit', { page: input.page }],
     ['incorrect nested types', { ...input, page: { limit: '2' } }],
     ['out-of-range nested values', { ...input, page: { limit: 0 } }],
     ['out-of-range limits', { ...input, limit: 0 }],

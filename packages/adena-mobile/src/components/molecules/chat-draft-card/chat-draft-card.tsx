@@ -31,7 +31,7 @@ export const ChatDraftCard = ({ draft, onReview, onDismiss, onViewActivity }: Ch
   return (
     <View style={styles.card} testID={`chat-draft-${draft.id}`}>
       <View style={styles.header}>
-        <TokenImage symbol={draft.symbol} localIcon={draft.tokenLocalIcon} imageUrl={draft.tokenImageUrl} size={32} />
+        {draft.symbol ? <TokenImage symbol={draft.symbol} localIcon={draft.tokenLocalIcon} imageUrl={draft.tokenImageUrl} size={32} /> : null}
         <View style={styles.headerText}>
           <Text variant='row'>{draft.title}</Text>
           {draft.fiatLabel ? <Text variant='meta' color='secondary' tabular>{draft.fiatLabel}</Text> : null}

@@ -1,5 +1,5 @@
 // Shared sample data for page stories; public test addresses only.
-import { AiSettingsSheetProps, TransferReviewSheetProps } from '../components/molecules';
+import { AiSettingsSheetProps, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { DappMessageView } from '../components/pages';
 import { AssetItemView, ChatDraftView, ChatMessageView, NftCardView } from '../components/view-models';
 import { FeeTier } from '../domain/fee';
@@ -77,29 +77,51 @@ export const CHAT_SETTINGS: AiSettingsSheetProps = {
   onClose: () => undefined,
 };
 
-export const CHAT_REVIEW: TransferReviewSheetProps = {
-  review: {
-    amountLabel: '1 GNOT',
-    amountFiatLabel: '≈ $0.11',
-    recipientAddress: SAMPLE_RECIPIENT,
-    networkName: 'Gno.land Mainnet',
-    fee: {
-      options: [
-        { tier: FeeTier.SLOW, label: 'Slow', feeLabel: '0.1003 GNOT' },
-        { tier: FeeTier.AVERAGE, label: 'Average', feeLabel: '0.1103 GNOT' },
-        { tier: FeeTier.FAST, label: 'Fast', feeLabel: '0.1204 GNOT' },
-      ],
-      selected: FeeTier.AVERAGE,
-      onSelect: () => undefined,
-      customAdjustment: '1',
-      onChangeCustomAdjustment: () => undefined,
-      tooLow: false,
+const SAMPLE_FEE: TransactionReview['fee'] = {
+  options: [
+    { tier: FeeTier.SLOW, label: 'Slow', feeLabel: '0.1003 GNOT' },
+    { tier: FeeTier.AVERAGE, label: 'Average', feeLabel: '0.1103 GNOT' },
+    { tier: FeeTier.FAST, label: 'Fast', feeLabel: '0.1204 GNOT' },
+  ],
+  selected: FeeTier.AVERAGE,
+  onSelect: () => undefined,
+  customAdjustment: '1',
+  onChangeCustomAdjustment: () => undefined,
+  tooLow: false,
+};
+
+export const CHAT_REVIEW: TransactionReviewSheetProps = {
+  review: toTransferReview({
+    review: {
+      amountLabel: '1 GNOT',
+      amountFiatLabel: '≈ $0.11',
+      recipientAddress: SAMPLE_RECIPIENT,
+      networkName: 'Gno.land Mainnet',
+      fee: SAMPLE_FEE,
+      totalLabel: '1.1103 GNOT',
+      totalFiatLabel: '≈ $0.12',
     },
-    totalLabel: '1.1103 GNOT',
-    totalFiatLabel: '≈ $0.12',
+    symbol: 'GNOT',
+    tokenLocalIcon: 'gnot',
+  }),
+  confirming: false,
+  onConfirm: () => undefined,
+  onClose: () => undefined,
+};
+
+// A call to a realm function: the function as the headline, every argument the user signs below it.
+export const CHAT_REALM_REVIEW: TransactionReviewSheetProps = {
+  review: {
+    title: 'Review transaction',
+    confirmLabel: 'Confirm',
+    headline: { label: 'Vote', sublabel: 'gno.land/r/demo/poll' },
+    rows: [
+      { label: 'Network', value: 'Gno.land Mainnet', emphasis: true },
+      { label: 'id · int', value: '3', multiline: true },
+      { label: 'voter · bool', value: 'true', multiline: true },
+    ],
+    fee: SAMPLE_FEE,
   },
-  symbol: 'GNOT',
-  tokenLocalIcon: 'gnot',
   confirming: false,
   onConfirm: () => undefined,
   onClose: () => undefined,

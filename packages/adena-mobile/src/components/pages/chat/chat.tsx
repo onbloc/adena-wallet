@@ -2,7 +2,7 @@ import React, { ReactElement, useEffect, useRef } from 'react';
 import { FlatList, View } from 'react-native';
 
 import { Button, Chip, IconButton, Text } from '../../atoms';
-import { AiSettingsSheet, AiSettingsSheetProps, ChatBubble, ChatComposer, InlineAlert, Screen, TopBar, TransferReviewSheet, TransferReviewSheetProps } from '../../molecules';
+import { AiSettingsSheet, AiSettingsSheetProps, ChatBubble, ChatComposer, InlineAlert, Screen, TopBar, TransactionReviewSheet, TransactionReviewSheetProps } from '../../molecules';
 import { ChatMessageView, ChatSetup, ChatSwapView } from '../../view-models';
 import { useStyles } from './chat.styles';
 
@@ -33,7 +33,7 @@ export interface ChatProps {
   // The card of a swap the assistant handed over.
   onOpenSwap: (swap: ChatSwapView) => void;
   // When set, the review sheet is shown.
-  review?: TransferReviewSheetProps;
+  review?: TransactionReviewSheetProps;
   // Empty-state chips.
   suggestions?: string[];
   onSelectSuggestion?: (text: string) => void;
@@ -184,7 +184,7 @@ export const Chat = ({
         keyboardShouldPersistTaps='handled'
       />
       <AiSettingsSheet {...settings} />
-      {review && <TransferReviewSheet {...review} />}
+      {review && <TransactionReviewSheet {...review} />}
     </Screen>
   );
 };

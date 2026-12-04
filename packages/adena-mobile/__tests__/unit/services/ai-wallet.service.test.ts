@@ -1,7 +1,7 @@
-import type { TransferParams } from 'adena-ai-llm-poc';
+import type { RealmCallParams, TransferParams } from 'adena-ai-llm-poc';
 
 import { AppError, AppErrorCode } from '../../../src/core/errors';
-import { AiTransferDraft } from '../../../src/domain/ai';
+import { AiRealmCallDraft, AiTransferDraft } from '../../../src/domain/ai';
 import { ManagedToken, TokenSource } from '../../../src/domain/token';
 import { AccountService } from '../../../src/services/account.service';
 import { AddressBookService } from '../../../src/services/address-book.service';
@@ -16,6 +16,12 @@ const recipient = 'g1recipient';
 const account = makeAccount();
 const token: ManagedToken = { ...makeToken(), source: TokenSource.DEFAULT, visible: true };
 const params: TransferParams = { from: owner, to: recipient, amount: '1.000001', token: 'FOO' };
+const call: RealmCallParams = {
+  from: owner,
+  pkgPath: 'gno.land/r/demo/poll',
+  func: 'Vote',
+  args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }],
+};
 
 async function setup(tokens = [token], network = GNO_NETWORK) {
   const library = await loadRealAiLibrary();
@@ -25,6 +31,7 @@ async function setup(tokens = [token], network = GNO_NETWORK) {
   };
   const transactionService = {
     createTransferDraft: jest.fn(async () => ({ messages: ['unsigned'] })),
+    createDraft: jest.fn(() => ({ messages: ['unsigned call'] })),
     signAndBroadcast: jest.fn(),
   };
   const service = new AiWalletService(
@@ -50,7 +57,7 @@ describe('AiWalletService', () => {
     expect(prepared.summary).toMatchObject({ chainId: network.chainId, from: owner, to: recipient, amount: '1.000001', token: 'FOO', packagePath: token.id });
     expect(prepared.tx).toMatchObject({ account, network, recipientName: 'Friend', amount: '1000001' });
     expect(env.transactionService.signAndBroadcast).not.toHaveBeenCalled();
-    expect(Object.keys(env.sdk).sort()).toEqual(['getContacts', 'transfer']);
+    expect(Object.keys(env.sdk).sort()).toEqual(['callRealm', 'getContacts', 'transfer']);
   });
 
   it('retains precision for integer amounts larger than Number.MAX_SAFE_INTEGER', async () => {
@@ -134,5 +141,41 @@ describe('AiWalletService', () => {
     });
     await expect(env.sdk.transfer(params, { signal: active.signal })).rejects.toMatchObject({ name: 'AbortError' });
     expect(env.transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
+  describe('callRealm', () => {
+    it('turns the assistant\'s normalized call into an unsigned MsgCall draft with no coins attached', async () => {
+      const env = await setup();
+      const prepared = await env.sdk.callRealm!(call);
+
+      expect(env.transactionService.createDraft).toHaveBeenCalledWith(account, GNO_NETWORK, [{
+        type: '/vm.m_call',
+        value: { caller: owner, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/poll', func: 'Vote', args: ['3', 'true'] },
+      }], '');
+      expect(prepared.summary).toEqual({ type: 'realm_call', chainId: GNO_NETWORK.chainId, ...call });
+      expect(prepared.tx).toMatchObject({ kind: 'realm-call', account, network: GNO_NETWORK, pkgPath: call.pkgPath, func: 'Vote', args: call.args, send: '', draft: { messages: ['unsigned call'] } });
+      expect((prepared.tx as AiRealmCallDraft).id).toBeTruthy();
+      expect(env.transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['another account', { ...call, from: 'g1someoneelse' }],
+      ['a path outside gno.land/r', { ...call, pkgPath: 'gno.land/p/demo/poll' }],
+      ['a path with a traversal', { ...call, pkgPath: 'gno.land/r/demo/../poll' }],
+      ['a function name that is not an identifier', { ...call, func: 'Vote(1)' }],
+    ])('refuses %s before building anything', async (_name, params) => {
+      const env = await setup();
+
+      await expect(env.sdk.callRealm!(params)).rejects.toBeInstanceOf(env.library.agent.WalletError);
+      expect(env.transactionService.createDraft).not.toHaveBeenCalled();
+    });
+
+    it('is only for Gno networks', async () => {
+      const cosmos = networkById('atomone-1');
+      const env = await setup([token], cosmos);
+
+      await expect(env.sdk.callRealm!(call)).rejects.toMatchObject({ message: 'Realm calls are only available on Gno networks' });
+      expect(env.transactionService.createDraft).not.toHaveBeenCalled();
+    });
   });
 });

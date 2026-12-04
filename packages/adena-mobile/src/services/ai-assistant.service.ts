@@ -10,12 +10,12 @@ import {
   AiChatTurn,
   AiConfig,
   AiConfigInput,
+  AiDraft,
+  AiDraftOutcome,
   AiLocalModel,
   AiLocalModelStatus,
   AiRunEvent,
   AiSwapRequest,
-  AiTransferDraft,
-  AiTransferOutcome,
 } from '../domain/ai';
 import { Network } from '../domain/network';
 import { SwapToken } from '../domain/swap';
@@ -40,17 +40,21 @@ const GENERATION = { temperature: 0.2, maxOutputTokens: 512, reasoning: 'none' }
 const WALLET_EVENT_PREFIX = '[Wallet event] ';
 const WALLET_EVENT_ACK = 'Noted.';
 
-const OUTCOME_TEXT: Record<AiTransferOutcome, string> = {
+const OUTCOME_TEXT: Record<AiDraftOutcome, string> = {
   sent: 'was sent and confirmed',
   submitted: 'was broadcast; confirmation is still pending',
   unconfirmed: 'was signed but its outcome is unknown; the user was told to check Activity',
   dismissed: 'was declined by the user and not sent',
 };
 
-const describeOutcome = (transfer: AiTransferDraft, outcome: AiTransferOutcome): string => {
-  const amount = `${formatTokenAmount(transfer.amount, transfer.token.decimals)} ${transfer.token.symbol}`;
+const describeOutcome = (draft: AiDraft, outcome: AiDraftOutcome): string => {
+  if (draft.kind === 'realm-call') {
+    return `The call to ${draft.func} of ${draft.pkgPath} on ${draft.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
+  }
 
-  return `The transfer of ${amount} to ${transfer.toAddress} on ${transfer.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
+  const amount = `${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`;
+
+  return `The transfer of ${amount} to ${draft.toAddress} on ${draft.network.networkName} ${OUTCOME_TEXT[outcome]}.`;
 };
 
 // A conversation and the agent continuing it. The agent is rebuilt when the model, key or token lists change.
@@ -61,7 +65,7 @@ interface Conversation {
   // The token lists the agent was built with.
   context?: string;
   // Drafts the running turn prepared, drained into the event stream in order.
-  drafts: AiTransferDraft[];
+  drafts: AiDraft[];
   // Swaps the running turn handed to the swap screen, drained the same way.
   swaps: AiSwapRequest[];
   // Wallet outcomes waiting to join the session once no turn is running.
@@ -239,6 +243,7 @@ export class AiAssistantService implements AccountScopedData {
     let completed = false;
     const drawn = new Set<string>();
     const hiddenTexts: string[] = [];
+    const summaries = new Map<string, string[]>();
 
     try {
       if (!isCurrent()) {
@@ -269,7 +274,7 @@ export class AiAssistantService implements AccountScopedData {
       // formatBalance validates its input itself, so the cast only names the type it then checks.
       const formatBalance = (result: unknown): string => library.agent.formatBalance(result as BalanceResult);
 
-      for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: true })) {
+      for await (const event of agent.run({ prompt, ...GENERATION }, { account: address, signal: active.controller.signal, allowTransactionPreparation: true, allowRealmCalls: true })) {
         if (!isCurrent()) {
           break;
         }
@@ -288,14 +293,14 @@ export class AiAssistantService implements AccountScopedData {
           }
 
           // What the chat draws as the app does (NFT cards, transactions, balances) is left out of the answer's raw data.
-          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn, hiddenTexts) } : mapped;
+          const shown = drawn.size > 0 && mapped.type === 'text' ? { ...mapped, delta: withoutLookupData(mapped.delta, drawn, hiddenTexts, summaries) } : mapped;
 
           if (shown.type !== 'text' || shown.delta) {
             yield shown;
           }
         }
 
-        const lookup = toLookupEvent(event, network.chainId, { hints, formatBalance });
+        const lookup = toLookupEvent(event, network.chainId, { hints, prompt, formatBalance });
 
         if (lookup) {
           drawn.add(lookup.tool);
@@ -304,7 +309,13 @@ export class AiAssistantService implements AccountScopedData {
             hiddenTexts.push(...lookup.hidden);
           }
 
-          yield lookup.event;
+          if (lookup.summary) {
+            summaries.set(lookup.tool, [...(summaries.get(lookup.tool) ?? []), lookup.summary]);
+          }
+
+          if (lookup.event) {
+            yield lookup.event;
+          }
         }
       }
 
@@ -390,10 +401,10 @@ export class AiAssistantService implements AccountScopedData {
     });
   }
 
-  // Tells the model what became of a transfer it prepared, so a later "did it go through?" is answered from fact.
-  recordTransferOutcome(scope: AiChatScope, transfer: AiTransferDraft, outcome: AiTransferOutcome): void {
+  // Tells the model what became of a draft it prepared, so a later "did it go through?" is answered from fact.
+  recordDraftOutcome(scope: AiChatScope, draft: AiDraft, outcome: AiDraftOutcome): void {
     const key = scopeKey(scope);
-    const note = `${WALLET_EVENT_PREFIX}${describeOutcome(transfer, outcome)}`;
+    const note = `${WALLET_EVENT_PREFIX}${describeOutcome(draft, outcome)}`;
     const conversation = this.conversations.get(key);
 
     if (!conversation) {
@@ -604,7 +615,7 @@ export class AiAssistantService implements AccountScopedData {
       }
 
       if (action.kind === 'transaction') {
-        conversation.drafts.push(action.tx as AiTransferDraft);
+        conversation.drafts.push(action.tx as AiDraft);
       }
       else {
         conversation.swaps.push(toSwapRequest(action.request, swapTokens ?? []));
@@ -614,7 +625,7 @@ export class AiAssistantService implements AccountScopedData {
 
   private* drainHandoffs(conversation: Conversation, isCurrent: () => boolean): Generator<AiRunEvent> {
     while (isCurrent() && conversation.drafts.length > 0) {
-      yield { type: 'draft', draft: conversation.drafts.shift() as AiTransferDraft };
+      yield { type: 'draft', draft: conversation.drafts.shift() as AiDraft };
     }
 
     while (isCurrent() && conversation.swaps.length > 0) {

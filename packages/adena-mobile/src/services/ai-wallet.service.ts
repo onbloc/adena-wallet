@@ -1,17 +1,21 @@
-import type { Contact, PreparedTransaction, TransferParams, TransferSummary, WalletOperationOptions, WalletSdk } from 'adena-ai-llm-poc';
+import type { Contact, PreparedTransaction, RealmCallParams, RealmCallSummary, TransferParams, TransferSummary, WalletOperationOptions, WalletSdk } from 'adena-ai-llm-poc';
 
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
-import { AiTransferDraft } from '../domain/ai';
+import { AiRealmCallDraft, AiTransferDraft } from '../domain/ai';
 import { Network } from '../domain/network';
 import { ManagedToken } from '../domain/token';
 import { AiLibrary } from '../infrastructure/ai/ai-library';
+import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import { compareAmount, toDisplayAmount } from '../utils/amount';
 import { createId } from '../utils/id';
 import { AccountService } from './account.service';
 import { AddressBookService } from './address-book.service';
 import { TokenService } from './token.service';
 import { TransactionService } from './transaction.service';
+
+const REALM_PATH = /^gno\.land\/r\/[a-z0-9_]+(?:\/[a-z0-9_]+)*$/;
+const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // Gives the assistant the wallet's data and builds unsigned transfer drafts on the app's own pipeline.
 // It never signs or sends: the draft goes to the review sheet, which uses TransactionService.signAndBroadcast.
@@ -119,6 +123,7 @@ export class AiWalletService {
         signal?.throwIfAborted();
 
         const tx: AiTransferDraft = {
+          kind: 'transfer',
           id: createId(),
           account,
           network,
@@ -136,6 +141,61 @@ export class AiWalletService {
           amount: fromBaseUnits(units, token.decimals),
           token: token.symbol,
           ...(!token.isNative ? { packagePath: token.id } : {}),
+        };
+
+        return { summary, tx };
+      },
+
+      // The assistant names a realm function and its values; this turns them into the same unsigned draft any
+      // call is reviewed and signed from. Coins are never attached: `send` stays empty until the assistant can ask for them.
+      callRealm: async (params: RealmCallParams, options?: WalletOperationOptions): Promise<PreparedTransaction<RealmCallSummary>> => {
+        const signal = options?.signal;
+
+        signal?.throwIfAborted();
+
+        if (network.family !== 'gno') {
+          throw new WalletError(WalletErrorCode.WalletFailed, 'Realm calls are only available on Gno networks');
+        }
+
+        if (params.from.toLowerCase() !== owner) {
+          throw new WalletError(WalletErrorCode.WalletFailed, 'Calls can only be prepared from the selected account');
+        }
+
+        if (!REALM_PATH.test(params.pkgPath) || !FUNCTION_NAME.test(params.func)) {
+          throw new WalletError(WalletErrorCode.InvalidArgument, 'The realm path or function name is not valid');
+        }
+
+        const send = '';
+        const draft = this.transactionService.createDraft(account, network, [{
+          type: GnoMessageType.VM_CALL,
+          value: {
+            caller: this.accountService.getAddress(account, network),
+            send,
+            max_deposit: '',
+            pkg_path: params.pkgPath,
+            func: params.func,
+            args: params.args.map(arg => arg.value),
+          },
+        }], '');
+
+        const tx: AiRealmCallDraft = {
+          kind: 'realm-call',
+          id: createId(),
+          account,
+          network,
+          pkgPath: params.pkgPath,
+          func: params.func,
+          args: params.args,
+          send,
+          draft,
+        };
+        const summary: RealmCallSummary = {
+          type: TransactionType.RealmCall,
+          chainId: network.chainId,
+          from: owner,
+          pkgPath: params.pkgPath,
+          func: params.func,
+          args: params.args,
         };
 
         return { summary, tx };

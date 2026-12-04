@@ -41,4 +41,5 @@ export * from './text-field';
 export * from './toast';
 export * from './token-image';
 export * from './top-bar';
+export * from './transaction-review-sheet';
 export * from './transfer-review-sheet';

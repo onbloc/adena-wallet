@@ -9,10 +9,10 @@ import { AI_CONFIG } from '../../../config/ai';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { Activity } from '../../../domain/activity';
-import { AiConfig, AiLocalModel, AiSwapRequest, AiTransferDraft, AiTransferOutcome } from '../../../domain/ai';
+import { AiConfig, AiDraft, AiDraftOutcome, AiLocalModel, AiSwapRequest } from '../../../domain/ai';
 import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
-import { useAiTransferReview } from '../../../hooks/use-ai-transfer-review';
+import { useAiDraftReview } from '../../../hooks/use-ai-draft-review';
 import { ChatBalanceSet, useChatBalances } from '../../../hooks/use-chat-balances';
 import { ChatNftSet, useChatNfts } from '../../../hooks/use-chat-nfts';
 import { useChatSwapQuotes } from '../../../hooks/use-chat-swap-quotes';
@@ -28,20 +28,36 @@ import { createId } from '../../../utils/id';
 const INITIAL_CONFIG: AiConfig = { provider: 'openai', model: AI_CONFIG.defaultModel, hasApiKey: false, models: [] };
 const INITIAL_LOCAL: AiSettingsSheetProps['local'] = { state: 'idle' };
 
-const draftView = (draft: AiTransferDraft): ChatDraftView => ({
-  id: draft.id,
-  title: `Send ${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`,
-  symbol: draft.token.symbol,
-  tokenLocalIcon: draft.token.localIcon,
-  tokenImageUrl: draft.token.imageUrl,
-  rows: [
-    { label: 'From', value: draft.account.name },
-    { label: 'To', value: draft.toAddress, multiline: true },
-    ...(draft.recipientName ? [{ label: 'Recipient', value: draft.recipientName }] : []),
-    { label: 'Network', value: draft.network.networkName },
-  ],
-  state: 'pending',
-});
+const draftView = (draft: AiDraft): ChatDraftView => {
+  if (draft.kind === 'realm-call') {
+    return {
+      id: draft.id,
+      title: `Call ${draft.func}`,
+      rows: [
+        { label: 'From', value: draft.account.name },
+        { label: 'Realm', value: draft.pkgPath, multiline: true },
+        ...draft.args.map(arg => ({ label: arg.name, value: arg.value, multiline: true })),
+        { label: 'Network', value: draft.network.networkName },
+      ],
+      state: 'pending',
+    };
+  }
+
+  return {
+    id: draft.id,
+    title: `Send ${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`,
+    symbol: draft.token.symbol,
+    tokenLocalIcon: draft.token.localIcon,
+    tokenImageUrl: draft.token.imageUrl,
+    rows: [
+      { label: 'From', value: draft.account.name },
+      { label: 'To', value: draft.toAddress, multiline: true },
+      ...(draft.recipientName ? [{ label: 'Recipient', value: draft.recipientName }] : []),
+      { label: 'Network', value: draft.network.networkName },
+    ],
+    state: 'pending',
+  };
+};
 
 // 'Swap 1 GNOT → GNS'; the ids and amount prefill the swap screen.
 const swapView = ({ from, to, amount, inputTokenId, outputTokenId }: AiSwapRequest): ChatSwapView => ({
@@ -50,6 +66,33 @@ const swapView = ({ from, to, amount, inputTokenId, outputTokenId }: AiSwapReque
   outputTokenId,
   amount,
 });
+
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+  get_balance: 'Balance',
+  get_native_balance: 'GNOT balance',
+  get_token_balances: 'Token balances',
+  get_nfts_balance: 'NFTs',
+  list_account_transactions: 'Transactions',
+  list_native_transfers: 'GNOT transfers',
+  list_token_transfers: 'Token transfers',
+  get_token_info: 'Token info',
+  get_transaction: 'Transaction',
+  get_realm_info: 'Realm info',
+  get_realm_source: 'Realm source',
+  transfer: 'Transfer',
+  approve: 'Approval',
+  call_realm: 'Realm call',
+};
+
+const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, ' ');
+
+const mergeBalances = (current: ChatBalanceSet | undefined, account: string, assets: ChatBalanceSet['assets']): ChatBalanceSet => {
+  if (current?.account !== account) {
+    return { account, assets };
+  }
+
+  return { account, assets: [...current.assets, ...assets.filter(asset => !current.assets.some(known => known.assetId === asset.assetId))] };
+};
 
 const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken, onOpenSwap }: {
   wallet: WalletSnapshot;
@@ -79,14 +122,14 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
   const localUnsubscribeRef = useRef<(() => void) | undefined>(undefined);
   const activeRef = useRef<AbortController | undefined>(undefined);
   const mountedRef = useRef(true);
-  const draftsRef = useRef(new Map<string, AiTransferDraft>());
+  const draftsRef = useRef(new Map<string, AiDraft>());
   // Every draft the chat has seen, kept after settling so its card can still show a fiat estimate.
-  const draftMetaRef = useRef(new Map<string, AiTransferDraft>());
+  const draftMetaRef = useRef(new Map<string, AiDraft>());
   // Drafts prepared by the reply that is running.
   const turnDraftsRef = useRef(new Set<string>());
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
   const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
-  const [activitySets, setActivitySets] = useState<Record<string, { address: string; activities: Activity[] }>>({});
+  const [activitySets, setActivitySets] = useState<Record<string, { address?: string; activities: Activity[] }>>({});
   const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
   const isCurrentScope = (): boolean => {
@@ -98,13 +141,13 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       && selectedNetwork.rpcUrl === network.rpcUrl && assistant.isSupported(selectedNetwork);
   };
 
-  const settled = useCallback((id: string, outcome: AiTransferOutcome, message?: string): void => {
+  const settled = useCallback((id: string, outcome: AiDraftOutcome, message?: string): void => {
     const draft = draftsRef.current.get(id);
 
     draftsRef.current.delete(id);
 
     if (draft) {
-      assistant.recordTransferOutcome({ networkId: draft.network.id, accountId: draft.account.id }, draft, outcome);
+      assistant.recordDraftOutcome({ networkId: draft.network.id, accountId: draft.account.id }, draft, outcome);
     }
 
     setMessages(current => current.map(item => ({
@@ -112,7 +155,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       drafts: item.drafts?.map(view => view.id === id ? { ...view, state: outcome, message } : view),
     })));
   }, [assistant]);
-  const transferReview = useAiTransferReview(account, network, settled);
+  const transferReview = useAiDraftReview(account, network, settled);
 
   // Cancels pending drafts, only the given ones when `ids` is set; an open review of a canceled draft closes with it.
   const dismissDrafts = (ids?: ReadonlySet<string>): void => {
@@ -263,14 +306,20 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
             break;
           case 'tool': update(message => ({
             ...message,
-            tools: [...(message.tools ?? []).filter(tool => tool.id !== event.id), { id: event.id, label: event.name.replace(/_/g, ' '), status: event.status }],
+            tools: [...(message.tools ?? []).filter(tool => tool.id !== event.id), { id: event.id, label: toolLabel(event.name), status: event.status }],
           }));
             break;
           case 'draft':
             draftsRef.current.set(event.draft.id, event.draft);
             draftMetaRef.current.set(event.draft.id, event.draft);
             turnDraftsRef.current.add(event.draft.id);
-            setDraftTokens(current => current.some(token => token.id === event.draft.token.id) ? current : [...current, event.draft.token]);
+
+            if (event.draft.kind === 'transfer') {
+              const { token } = event.draft;
+
+              setDraftTokens(current => current.some(item => item.id === token.id) ? current : [...current, token]);
+            }
+
             update(message => ({ ...message, drafts: [...(message.drafts ?? []), draftView(event.draft)] }));
             break;
           case 'nfts':
@@ -283,7 +332,8 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
             update(message => ({ ...message, swap: swapView(event.request) }));
             break;
           case 'balances':
-            setBalanceSets(current => ({ ...current, [id]: { account: event.account, assets: event.assets } }));
+            // Several lookups of one account in a reply (native coin, tokens) share one card.
+            setBalanceSets(current => ({ ...current, [id]: mergeBalances(current[id], event.account, event.assets) }));
             break;
           case 'error':
             update(message => ({ ...message, error: event.message }));
@@ -442,7 +492,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       drafts: message.drafts?.map((view) => {
         const draft = draftMetaRef.current.get(view.id);
 
-        return draft ? { ...view, fiatLabel: PriceService.fiatLabel(draft.amount, draft.token, prices.data) } : view;
+        return draft?.kind === 'transfer' ? { ...view, fiatLabel: PriceService.fiatLabel(draft.amount, draft.token, prices.data) } : view;
       }),
       nfts: nftViews?.cards,
       nftsMore: nftViews?.more,
@@ -452,7 +502,7 @@ const Conversation = ({ wallet, onBack, onOpenActivity, onOpenNft, onOpenTransac
       assetsOwner: balanceViews?.owner,
       swap: message.swap && { ...message.swap, quote: swapQuote || undefined },
       activities: activitySet && toActivitySectionViews(groupActivities(activitySet.activities, tokens ?? [])),
-      activitiesOwner: activitySet && ownerOf(activitySet.address),
+      activitiesOwner: activitySet?.address ? ownerOf(activitySet.address) : undefined,
     };
   }), [messages, prices.data, nfts.views, nftSets, balances.views, activitySets, tokens, swapQuotes, account?.name, wallet.address]);
 

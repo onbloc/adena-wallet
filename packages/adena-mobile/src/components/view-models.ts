@@ -71,9 +71,10 @@ export type ChatDraftState = 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 
 
 export interface ChatDraftView {
   id: string;
-  // e.g. 'Send 1 GNOT'.
+  // e.g. 'Send 1 GNOT' or 'Call Vote'.
   title: string;
-  symbol: string;
+  // Of the token a transfer moves; a call to a realm has none.
+  symbol?: string;
   tokenLocalIcon?: LocalTokenIcon;
   tokenImageUrl?: string;
   // Pre-formatted fiat estimate of the amount, e.g. "≈ $12.30".

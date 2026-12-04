@@ -6,6 +6,7 @@ import { TransactionDraft } from './transaction';
 
 // A transfer the assistant prepared. Nothing is signed or sent until the user reviews and confirms it.
 export interface AiTransferDraft {
+  kind: 'transfer';
   id: string;
   account: Account;
   network: Network;
@@ -17,8 +18,27 @@ export interface AiTransferDraft {
   draft: TransactionDraft;
 }
 
-// What became of a transfer the assistant prepared; fed back so the model can answer questions about it.
-export type AiTransferOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
+// A call to a realm function the assistant prepared from the realm's indexed signature and the user's own values.
+export interface AiRealmCallDraft {
+  kind: 'realm-call';
+  id: string;
+  account: Account;
+  network: Network;
+  // A gno.land/r/... realm path.
+  pkgPath: string;
+  func: string;
+  // Every parameter after the leading `cur realm`, each value as the user wrote it.
+  args: { name: string; type: string; value: string }[];
+  // Coins sent along with the call, as a coin list such as "1000000ugnot"; empty when none.
+  send: string;
+  draft: TransactionDraft;
+}
+
+// Anything the assistant hands over for the user to review and sign.
+export type AiDraft = AiTransferDraft | AiRealmCallDraft;
+
+// What became of a draft the assistant prepared; fed back so the model can answer questions about it.
+export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
 export interface AiChatTurn {
   prompt: string;
@@ -61,11 +81,11 @@ export interface AiSwapRequest {
 export type AiRunEvent
   = { type: 'text'; delta: string }
     | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
-    | { type: 'draft'; draft: AiTransferDraft }
+    | { type: 'draft'; draft: AiDraft }
     // The NFTs an account owns, as the lookup returned them.
     | { type: 'nfts'; address: string; items: AiNftRef[] }
     // An account's recent transactions, mapped like the Activity tab does.
-    | { type: 'activities'; address: string; activities: Activity[] }
+    | { type: 'activities'; address?: string; activities: Activity[] }
     // An account's verified balances, as the balance lookup returned them.
     | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
     // A swap to open on the swap screen; nothing is swapped until the user confirms there.

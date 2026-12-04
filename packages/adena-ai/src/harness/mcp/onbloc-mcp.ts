@@ -57,9 +57,11 @@ const paginatedReads: Readonly<Record<string, true>> = {
   list_token_transfers: true,
 };
 
-// The server's default page (20) overflows the result cap for an account with many transactions, which made the
-// whole lookup fail. A missing or larger `limit` becomes this size; a smaller one is kept.
-const accountTransactionsPage = 10;
+// The server's default page (20) overflows the result cap for an account with many transactions or transfers, which
+// made the whole lookup fail. A missing or larger `limit` becomes this size; a smaller one is kept.
+const accountPage = 10;
+// A token's transfer list (by `tokenKey`) carries every event of each transaction, about 2.7k chars per item for GNS.
+const tokenTransfersPage = 3;
 
 function withPageSize(input: unknown, size: number): unknown {
   const base = input === undefined ? {} : input;
@@ -68,11 +70,16 @@ function withPageSize(input: unknown, size: number): unknown {
   return limit === undefined || limit === null || (typeof limit === 'number' && limit > size) ? { ...base, limit: size } : input;
 }
 
-function limitItems(remote: RemoteTool, pageSize?: number): RemoteTool {
+function pageSizeOf(name: string, input: unknown): number {
+  if (name === 'list_token_transfers' && typeof input === 'object' && input !== null && 'tokenKey' in input && input.tokenKey) return tokenTransfersPage;
+  return accountPage;
+}
+
+function limitItems(remote: RemoteTool, name: string): RemoteTool {
   return {
     ...remote,
     async execute(given, forCode) {
-      const input = pageSize === undefined ? given : withPageSize(given, pageSize);
+      const input = withPageSize(given, pageSizeOf(name, given));
       const result = await remote.execute(input, forCode);
       if (result.kind !== 'result' || !input || typeof input !== 'object' || !('limit' in input) ||
         !Number.isSafeInteger(input.limit) || typeof input.limit !== 'number' || input.limit <= 0 ||
@@ -84,6 +91,15 @@ function limitItems(remote: RemoteTool, pageSize?: number): RemoteTool {
     },
   };
 }
+
+// The wallet's address is bound by the host, so the model sees only `tokenKey` and, asked for "my GNS transfers",
+// passed the symbol, which the server rejects as an unknown token. Says which of the two lists each form reads.
+const readDescriptions: Readonly<Record<string, string>> = {
+  list_token_transfers: 'List indexed GRC20 and GRC721 movements grouped by transaction, newest first. Without arguments it lists the wallet\'s own movements of every token, which also answers a request about one of the wallet\'s tokens. Set tokenKey only to list one token\'s movements across all accounts, and only as a full token key, token ID or realm path such as gno.land/r/gnoswap/gns, never a bare symbol such as GNS.',
+};
+
+const withDescription = (remote: RemoteTool, name: string): RemoteTool =>
+  Object.hasOwn(readDescriptions, name) ? { ...remote, definition: { ...remote.definition, description: readDescriptions[name] } } : remote;
 
 export function createOnblocReader({
   endpoint, chainId = GNO_MAINNET_CHAIN, fetcher, allowLoopbackHttp, trustedServerEnforcesReadOnly,
@@ -146,7 +162,7 @@ export function createOnblocReader({
                     'address' in item && item.address !== address)))));
             },
           });
-          if (remote) tools.set(name, Object.hasOwn(paginatedReads, name) ? limitItems(remote, name === 'list_account_transactions' ? accountTransactionsPage : undefined) : remote);
+          if (remote) tools.set(name, withDescription(Object.hasOwn(paginatedReads, name) ? limitItems(remote, name) : remote, name));
         }
         cursor = page.nextCursor;
         if (cursor !== undefined) {

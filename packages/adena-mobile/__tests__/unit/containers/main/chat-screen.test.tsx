@@ -3,7 +3,7 @@ import { AppState, AppStateStatus } from 'react-native';
 
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
 import { Activity } from '../../../../src/domain/activity';
-import { AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
+import { AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
 import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
@@ -18,6 +18,7 @@ const setup = async () => {
   const service = env.container.aiAssistantService;
   const token = { ...network.nativeToken, name: 'Gno.land', family: network.family, type: 'native' as const, isNative: true, networkId: network.id };
   const draftFor = async (id: string): Promise<AiTransferDraft> => ({
+    kind: 'transfer',
     id,
     account,
     network,
@@ -26,18 +27,32 @@ const setup = async () => {
     toAddress: RECIPIENT,
     draft: await env.container.transactionService.createTransferDraft({ account, network, token, toAddress: RECIPIENT, amount: '1000000' }),
   });
+  const callFor = (id: string): AiRealmCallDraft => ({
+    kind: 'realm-call',
+    id,
+    account,
+    network,
+    pkgPath: 'gno.land/r/demo/poll',
+    func: 'Vote',
+    args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }],
+    send: '',
+    draft: env.container.transactionService.createDraft(account, network, [{
+      type: '/vm.m_call',
+      value: { caller: address, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/poll', func: 'Vote', args: ['3', 'true'] },
+    }], ''),
+  });
   const done: AiRunEvent = { type: 'done', aborted: false, warnings: [] };
 
   jest.spyOn(service, 'getConfig').mockResolvedValue({ provider: 'openai', model: 'm', hasApiKey: true, models: [] });
   jest.spyOn(service, 'getTurns').mockResolvedValue([]);
-  const record = jest.spyOn(service, 'recordTransferOutcome').mockImplementation(() => undefined);
+  const record = jest.spyOn(service, 'recordDraftOutcome').mockImplementation(() => undefined);
   const run = jest.spyOn(service, 'run');
   const ask = async (text: string): Promise<void> => {
     await fireEvent.changeText(screen.getByTestId('chat-input'), text);
     await fireEvent.press(screen.getByTestId('chat-send'));
   };
 
-  return { env, draftFor, done, record, run, ask, address };
+  return { env, draftFor, callFor, done, record, run, ask, address };
 };
 
 describe('ChatScreen transfer drafts', () => {
@@ -113,6 +128,32 @@ describe('ChatScreen transfer drafts', () => {
     expect(record).toHaveBeenCalledWith({ networkId: draft.network.id, accountId: draft.account.id }, draft, 'sent');
     expect(screen.queryByText('Transaction confirmed.')).toBeNull();
     expect(screen.queryByTestId('chat-draft-activity-transfer')).toBeNull();
+  });
+
+  it('shows a prepared realm call as a card of its function and values, signs it from the shared review, and tells the assistant', async () => {
+    const { env, callFor, done, run, record, ask } = await setup();
+    const draft = callFor('call');
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'draft', draft };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('call Vote on gno.land/r/demo/poll with id 3, voter true');
+
+    const card = await screen.findByTestId('chat-draft-call');
+
+    expect(within(card).getByText('Call Vote')).toBeTruthy();
+    expect(within(card).getByText('gno.land/r/demo/poll')).toBeTruthy();
+    expect(within(card).getByText('3')).toBeTruthy();
+    expect(within(card).getByText('true')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('chat-draft-review-call'));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(within(screen.getByTestId('chat-draft-call')).getByText('Sent')).toBeTruthy());
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(record).toHaveBeenCalledWith({ networkId: draft.network.id, accountId: draft.account.id }, draft, 'sent');
   });
 
   it('points an unconfirmed transfer to Activity instead of calling it dismissed', async () => {

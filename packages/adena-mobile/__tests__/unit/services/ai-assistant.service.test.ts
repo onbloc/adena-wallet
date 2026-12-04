@@ -2,7 +2,7 @@ import type { ActionHandler, GenerateEvent, SwapOptions, SwapRequest } from 'ade
 import type { ChatSession, LLM } from 'adena-ai-llm-poc/llm';
 
 import { createContainer } from '../../../src/di/container';
-import { AiRunEvent, AiTransferDraft } from '../../../src/domain/ai';
+import { AiRealmCallDraft, AiRunEvent, AiTransferDraft } from '../../../src/domain/ai';
 import { AiLibrary } from '../../../src/infrastructure/ai/ai-library';
 import { StorageAccountRepository } from '../../../src/repositories/account.repository';
 import { StorageAiChatRepository } from '../../../src/repositories/ai-chat.repository';
@@ -57,6 +57,7 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
   };
   const agents: FakeAgent[] = [];
   const runSettings: Record<string, unknown>[] = [];
+  const runOptions: Record<string, unknown>[] = [];
 
   class FakeAgent {
     clearPending = jest.fn();
@@ -65,8 +66,9 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
       agents.push(this);
     }
 
-    run(settings: { prompt: string }): AsyncGenerator<GenerateEvent> {
+    run(settings: { prompt: string }, options: Record<string, unknown>): AsyncGenerator<GenerateEvent> {
       runSettings.push(settings);
+      runOptions.push(options);
       return execute(this.options, settings.prompt);
     }
   }
@@ -101,6 +103,7 @@ async function setup(swapService?: ConstructorParameters<typeof AiAssistantServi
     chats,
     agents,
     runSettings,
+    runOptions,
     run,
     library,
     loadLibrary,
@@ -238,6 +241,41 @@ describe('AiAssistantService', () => {
     expect(env.runSettings).toEqual([{ prompt: 'question', temperature: 0.2, maxOutputTokens: 512, reasoning: 'none' }]);
   });
 
+  it('lets the agent prepare transfers and realm calls, which the wallet turns into drafts for review', async () => {
+    const env = await setup();
+
+    env.setExecute(async function* () {
+      yield done;
+    });
+    await env.run();
+
+    expect(env.runOptions[0]).toMatchObject({ allowTransactionPreparation: true, allowRealmCalls: true });
+  });
+
+  it('tells the model what became of a prepared realm call without repeating its values', async () => {
+    const env = await setup();
+    const draft = {
+      kind: 'realm-call',
+      id: 'prepared',
+      pkgPath: 'gno.land/r/demo/poll',
+      func: 'Vote',
+      args: [{ name: 'id', type: 'int', value: '3' }],
+      network: { networkName: 'Gno.land Mainnet' },
+    } as unknown as AiRealmCallDraft;
+    const seen: string[] = [];
+
+    env.setExecute(async function* (options, prompt) {
+      seen.push(...options.session.messages(prompt).map(message => String(message.content)));
+      options.session.complete(prompt, 'answer');
+      yield done;
+    });
+    await env.run();
+    env.service.recordDraftOutcome(scope, draft, 'sent');
+    await env.run();
+
+    expect(seen.join('\n')).toContain('[Wallet event] The call to Vote of gno.land/r/demo/poll on Gno.land Mainnet was sent and confirmed.');
+  });
+
   it('tells the model what became of a prepared transfer without showing it in the transcript', async () => {
     const env = await setup();
     const draft = {
@@ -255,7 +293,7 @@ describe('AiAssistantService', () => {
       yield done;
     });
     await env.run();
-    env.service.recordTransferOutcome(scope, draft, 'unconfirmed');
+    env.service.recordDraftOutcome(scope, draft, 'unconfirmed');
 
     expect(await env.service.getTurns(scope)).toEqual([{ prompt: 'question', answer: 'answer' }]);
     expect(env.chats.load(scope)).toContain('[Wallet event]');
@@ -271,7 +309,7 @@ describe('AiAssistantService', () => {
 
     await env.run();
     env.setExecute(async function* (options, prompt) {
-      env.service.recordTransferOutcome(scope, draft, 'sent');
+      env.service.recordDraftOutcome(scope, draft, 'sent');
       turns.push(options.session.turns.length);
       options.session.complete(prompt, 'answer');
       yield done;
@@ -314,7 +352,7 @@ describe('AiAssistantService', () => {
     env.service.clearPending(scope);
     release.resolve();
     await pending;
-    env.service.recordTransferOutcome(scope, draft, 'sent');
+    env.service.recordDraftOutcome(scope, draft, 'sent');
 
     env.setExecute(async function* (options, prompt) {
       seen.push(...options.session.messages(prompt).map(message => String(message.content)));
@@ -329,13 +367,13 @@ describe('AiAssistantService', () => {
   it('keeps an outcome that was still waiting for the stopped turn to end', async () => {
     const env = await setup();
 
-    expect(await seenAfterStop(env, () => env.service.recordTransferOutcome(scope, SENT, 'sent'), () => undefined)).toContain('[Wallet event] The transfer of 1 GNOT');
+    expect(await seenAfterStop(env, () => env.service.recordDraftOutcome(scope, SENT, 'sent'), () => undefined)).toContain('[Wallet event] The transfer of 1 GNOT');
   });
 
   it('drops a stranded outcome when the conversation is reset', async () => {
     const env = await setup();
     const after = (): void => {
-      env.service.recordTransferOutcome(scope, SENT, 'sent');
+      env.service.recordDraftOutcome(scope, SENT, 'sent');
       env.service.reset(scope);
     };
 
