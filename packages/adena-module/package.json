@@ -1,7 +1,7 @@
 {
   "name": "adena-module",
   "private": true,
-  "version": "1.23.0",
+  "version": "1.23.1",
   "description": "Adena's Wallet",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
