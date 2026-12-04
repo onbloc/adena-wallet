@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useMemo, useState } from 'react';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
+import { FEATURES } from '../../../config/features';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
@@ -28,7 +29,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const wallet = useWalletAssets();
   const hideSmallBalances = usePreference('hideSmallBalances');
   const hideUnknownTokens = usePreference('hideUnknownTokens');
-  const { nftService, accountPhotoService, backupReminder, cloudBackupService, accountService } = useContainer();
+  const { nftService, accountPhotoService, backupReminder, cloudBackupService, accountService, swapService } = useContainer();
 
   useSessionStore(state => state.revision);
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -148,6 +149,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleReceive = (): void => navigation.navigate('Receive');
 
+  const handleBuy = (): void => navigation.navigate('BuyCrypto');
+
+  const handleSwap = (): void => navigation.navigate('Swap');
+
   const handleRetryNfts = (): void => {
     collectionsQuery.refetch();
   };
@@ -203,6 +208,8 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onHideCollection={handleHideCollection}
       onSend={handleSend}
       onReceive={handleReceive}
+      onBuy={FEATURES.buy ? handleBuy : undefined}
+      onSwap={swapService.isSupported(network) ? handleSwap : undefined}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}
       viewOnly={isWatchAccount(account)}
     />

@@ -93,24 +93,31 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
-  it('explains that Buy is coming soon and offers Receive when no buy action is wired', async () => {
-    jest.useFakeTimers();
-    const onReceive = jest.fn();
+  it('shows Swap in the Buy slot while no buy action is wired', async () => {
+    const onSwap = jest.fn();
 
-    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onReceive })} />);
+    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onSwap })} />);
 
-    const buy = screen.getByRole('button', { name: 'Buy' });
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Swap' }));
+    expect(onSwap).toHaveBeenCalledTimes(1);
+  });
 
-    expect(buy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
-    await fireEvent.press(buy);
-    expect(screen.getByText('Buying crypto is coming soon')).toBeTruthy();
+  it('prefers Buy over Swap once a buy action is wired', async () => {
+    await renderPage(<WalletHomePage {...props({ onSwap: jest.fn() })} />);
 
-    await fireEvent.press(screen.getByTestId('home-buy-soon-receive'));
-    expect(screen.queryByText('Buying crypto is coming soon')).toBeNull();
-    expect(onReceive).not.toHaveBeenCalled();
-    await act(() => jest.runOnlyPendingTimers());
-    expect(onReceive).toHaveBeenCalledTimes(1);
-    jest.useRealTimers();
+    expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
+  });
+
+  it('hides Buy when no buy action is wired', async () => {
+    await renderPage(<WalletHomePage {...props({ onBuy: undefined })} />);
+
+    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
+
+    for (const name of ['Send', 'Receive', 'Scan']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy();
+    }
   });
 
   it('toggles the hidden tokens section and opens a hidden token', async () => {

@@ -40,7 +40,7 @@ const setup = ({ pricesSupported = true } = {}) => {
   const prices = deferred<TokenPriceMap>();
   const tokenService = { getTokenList: jest.fn(() => list.promise), getBalances: jest.fn(() => balances.promise) };
   const priceService = { isSupported: () => pricesSupported, getPrices: jest.fn(() => prices.promise) };
-  const { Wrapper, client } = createWrapper({ tokenService, priceService, nftService: { getPreferences: () => ({}) } });
+  const { Wrapper, client } = createWrapper({ tokenService, priceService, nftService: { getPreferences: () => ({}) }, swapService: { isSupported: () => false } });
   const Screen = HomeScreen as unknown as React.ComponentType<{ navigation: unknown }>;
 
   const view = render(

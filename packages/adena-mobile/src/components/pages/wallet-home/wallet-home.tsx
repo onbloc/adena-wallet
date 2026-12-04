@@ -1,4 +1,4 @@
-import React, { ReactElement, useRef, useState } from 'react';
+import React, { ReactElement, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -73,6 +73,8 @@ export interface WalletHomePageProps {
   onManageTokens: () => void;
   // Buy is shown disabled when omitted.
   onBuy?: () => void;
+  // Fills the Buy slot while no on-ramp is wired.
+  onSwap?: () => void;
   onSend: () => void;
   onReceive: () => void;
   // Shown until a new wallet's recovery phrase was viewed or its cloud backup confirmed.
@@ -235,21 +237,6 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const bottomClearance = useFloatingNavigationClearance();
   const hiddenCount = props.hiddenCount ?? 0;
   const [hiddenHelpVisible, setHiddenHelpVisible] = useState(false);
-  const [buySoonVisible, setBuySoonVisible] = useState(false);
-  // Receive opens once the Buy sheet is gone, so the two never overlap.
-  const receiveAfterBuySheetRef = useRef(false);
-
-  const handleBuyReceive = (): void => {
-    receiveAfterBuySheetRef.current = true;
-    setBuySoonVisible(false);
-  };
-
-  const handleBuySheetDismissed = (): void => {
-    if (receiveAfterBuySheetRef.current) {
-      receiveAfterBuySheetRef.current = false;
-      props.onReceive();
-    }
-  };
   const showGuide = Boolean(props.emptyGuide) && !props.viewOnly && !props.assetsLoading;
 
   return (
@@ -293,7 +280,10 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         {!props.viewOnly && (
           <ActionGrid
             items={[
-              { key: 'buy', label: 'Buy', icon: 'wallet', onPress: props.onBuy ?? ((): void => setBuySoonVisible(true)), testID: 'home-buy' },
+              // Buy shows only once an on-ramp is wired; until then Swap takes its slot when available.
+              ...(props.onBuy
+                ? [{ key: 'buy', label: 'Buy', icon: 'wallet' as const, onPress: props.onBuy, testID: 'home-buy' }]
+                : props.onSwap ? [{ key: 'swap', label: 'Swap', icon: 'swap' as const, onPress: props.onSwap, testID: 'home-swap' }] : []),
               { key: 'send', label: 'Send', icon: 'send', onPress: props.onSend, testID: 'home-send' },
               { key: 'receive', label: 'Receive', icon: 'receive', onPress: props.onReceive, testID: 'home-receive' },
               { key: 'scan', label: 'Scan', icon: 'scan', onPress: props.onScan, testID: 'home-scan' },
@@ -382,19 +372,6 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         onClose={() => setHiddenHelpVisible(false)}
       >
         <Button label='Got it' onPress={() => setHiddenHelpVisible(false)} />
-      </BottomSheet>
-      <BottomSheet
-        visible={buySoonVisible}
-        icon='wallet'
-        title='Buying crypto is coming soon'
-        description='Card and bank purchases aren’t available yet. Until then, receive tokens from an exchange or another wallet.'
-        onClose={() => setBuySoonVisible(false)}
-        onDismissed={handleBuySheetDismissed}
-      >
-        <View style={styles.sheetActions}>
-          <Button label='Close' tone='secondary' fullWidth={false} style={styles.sheetAction} onPress={() => setBuySoonVisible(false)} testID='home-buy-soon-close' />
-          <Button label='Receive' fullWidth={false} style={styles.sheetAction} onPress={handleBuyReceive} testID='home-buy-soon-receive' />
-        </View>
       </BottomSheet>
     </SafeAreaView>
   );
