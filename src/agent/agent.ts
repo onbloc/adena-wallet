@@ -954,7 +954,7 @@ export class AIAgent {
       const action = proposal.operation;
       // Only now may the address book be read; the model never sees it.
       const contacts: Contact[] = [];
-      const all = createWalletTools({ sdk: this.wallet, account, contacts, userText: current,
+      const all = createWalletTools({ sdk: this.wallet, chainId: this.chainId, account, contacts, userText: current,
         authorizedRecipient: selected?.proposal.recipient ?? (continuation ? proposal.recipient : undefined), onAction: this.onAction });
       if (!Object.hasOwn(all, action)) {
         yield { type: 'text', delta: `The wallet does not support ${action}. No transaction was prepared.` };
@@ -1288,7 +1288,7 @@ export class AIAgent {
       if (fixed && options.diagnostics) options.diagnostics.realm = 'asked_values';
       if (fixed) options.onRealmProposal?.({ request: text, targets: [fixed.target], confirmed: true, account: options.account, chainId: this.chainId });
     };
-    const tools: Record<string, WalletTool> = this.wallet && this.onAction ? createWalletTools({ sdk: this.wallet,
+    const tools: Record<string, WalletTool> = this.wallet && this.onAction ? createWalletTools({ sdk: this.wallet, chainId: this.chainId,
       account: options.account, contacts: [], userText: text, onAction: this.onAction,
       confirmedRealm: fixed && { path: fixed.target.path, func: fixed.target.func, choices: fixed.target.choices, presets: fixed.target.presets } }) : {};
     if (!options.allowTransactionPreparation || !options.allowRealmCalls || !Object.hasOwn(tools, ToolName.CallRealm)) {
@@ -1427,7 +1427,7 @@ export class AIAgent {
   private async *answerLookups(intent: Extract<RequestIntent, { kind: 'lookup' }>, settings: AnswerSettings, options: AccountRunOptions, activeAccount?: string): AsyncGenerator<GenerateEvent> {
     const other = intent.requests.find(request => request.target === 'other');
     const walletTools = this.wallet && this.onAction && other && options.account === activeAccount
-      ? Object.fromEntries(Object.entries(createWalletTools({ sdk: this.wallet, account: options.account, contacts: [], userText: this.userText(settings), onAction: this.onAction })).filter(([, tool]) => tool.effect === 'read')) : {};
+      ? Object.fromEntries(Object.entries(createWalletTools({ sdk: this.wallet, chainId: this.chainId, account: options.account, contacts: [], userText: this.userText(settings), onAction: this.onAction })).filter(([, tool]) => tool.effect === 'read')) : {};
     const run = await this.harness.startRun({ account: options.account, chainId: this.chainId, operationId: this.operationId('lookup'),
       scope: 'read-only', purpose: 'mainnet-read', walletTools, signal: options.signal, budget: options.budget });
     try {

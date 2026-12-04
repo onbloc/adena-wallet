@@ -57,6 +57,8 @@ case) or package path; the wallet resolves it and returns the canonical symbol.
   it goes to `onAction` and **never to the model**. The
   agent renders the small preparation result directly; the model receives neither the transaction
   object nor a follow-up opportunity to change the action.
+  The agent compares `summary.chainId` exactly with its own `chainId`; a draft for another chain
+  gets a `wallet_failed` result and never reaches `simulate` or `onAction`.
 - A token approval (allowance, ERC-20 style) lets a spender use up to an amount; a new approval
   for the same spender and token replaces the old one. An allowance may exceed the balance.
   Spending an allowance (`transferFrom`) is not implemented.

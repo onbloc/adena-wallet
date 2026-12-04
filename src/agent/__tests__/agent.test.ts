@@ -221,6 +221,16 @@ describe('integrated request execution', () => {
     expect(textOf(events)).toContain(identifier);
     expect(prepared).toEqual([]);
   });
+  it.each([
+    ['transfer', send, `Send 1 GNOT to ${RECIPIENT}.`],
+    ['approval', proposal({ ...transferProposal, operation: 'approve', asset: { kind: 'symbol', value: 'GNS' } }), `Let ${RECIPIENT} spend 1 GNS.`],
+  ] as const)('does not hand the app a %s draft the wallet built for another chain', async (_name, step, prompt) => {
+    const { agent, prepared, wallet } = setup([step], { intent: prepare, walletOptions: { chainId: 'onyx-1' } });
+    const events = await collect(agent.run({ prompt }, permission));
+    expect(wallet.calls).toHaveLength(1);
+    expect(prepared).toEqual([]);
+    expect(textOf(events)).not.toContain('Unsigned transaction prepared');
+  });
   it.each(['Send -2 GNOT to carol.', 'carol에게 GNOT -2개 보내줘'])(
     'explains an invalid amount even when classified as chat: %s', async prompt => {
       const { agent, prepared, wallet } = setup([], { intent: { kind: 'chat' } });

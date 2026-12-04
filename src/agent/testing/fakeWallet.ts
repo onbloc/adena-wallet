@@ -1,7 +1,10 @@
 // A stand-in wallet for the agent's own tests. It owns no data model (no token list, no balances):
 // it records what the tools ask of it and answers like a wallet that resolved the arguments.
 import { TransactionType } from '../wallet/constants';
+import { GNO_MAINNET_CHAIN } from '../../harness/mcp';
 import type { Allowance, Contact, RealmCallParams, SimulationResult, WalletSdk } from '../wallet/port';
+
+export const CHAIN = GNO_MAINNET_CHAIN;
 
 export const ACCOUNT = 'g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v';
 export const RECIPIENT = 'g1l7aum6echk45nj3s0wdvt2fg8x9yrzpqcg7v29';
@@ -20,18 +23,20 @@ export type FakeWalletOptions = {
   callRealm?: boolean;
   /** Offer `simulate`, answering with this (or throwing it, when it is an Error). */
   simulate?: SimulationResult | Error;
+  /** The chain its drafts name. Defaults to the agent's default chain. */
+  chainId?: string;
 };
 
 /** The calls the wallet got, oldest first. */
 export type FakeWalletCall = { method: 'transfer' | 'approve'; params: Record<string, string> };
 
-export function fakeWallet({ failWith, approve = true, allowances, contacts, callRealm = false, simulate }: FakeWalletOptions = {}) {
+export function fakeWallet({ failWith, approve = true, allowances, contacts, callRealm = false, simulate, chainId = CHAIN }: FakeWalletOptions = {}) {
   const calls: FakeWalletCall[] = [];
   const realmCalls: RealmCallParams[] = [];
   const simulated = { count: 0 };
   // As a wallet would: lowercase addresses, upper-case symbol.
   const resolved = (params: Record<string, string>) => ({
-    chainId: 'test-chain',
+    chainId,
     from: params.from.toLowerCase(),
     amount: params.amount,
     token: params.token.trim().toUpperCase(),
@@ -64,7 +69,7 @@ export function fakeWallet({ failWith, approve = true, allowances, contacts, cal
         realmCalls.push(params);
         if (failWith) throw failWith;
         return {
-          summary: { type: TransactionType.RealmCall, chainId: 'test-chain', ...params, from: params.from.toLowerCase() },
+          summary: { type: TransactionType.RealmCall, chainId, ...params, from: params.from.toLowerCase() },
           tx: { fake: 'call' },
         };
       },

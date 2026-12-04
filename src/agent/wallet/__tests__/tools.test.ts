@@ -1,4 +1,4 @@
-import { ACCOUNT, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../../testing/fakeWallet';
+import { ACCOUNT, CHAIN, FRIEND, RECIPIENT, fakeWallet, type FakeWalletOptions } from '../../testing/fakeWallet';
 import type { AgentAction, TransactionAction } from '../../action';
 import { transactionOf } from '../../testing/actions';
 import { ToolName, TransactionType, WalletErrorCode, WalletStatus } from '../constants';
@@ -10,6 +10,7 @@ function setup(options: FakeWalletOptions = {}) {
   const wallet = fakeWallet(options);
   const prepared: PreparedTransaction[] = [];
   const tools = createWalletTools({
+    chainId: CHAIN,
     sdk: wallet,
     account: ACCOUNT,
     contacts: [FRIEND],
@@ -109,6 +110,7 @@ describe('transfer', () => {
 
   it('fails the call when the app cannot take the transaction', async () => {
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk: fakeWallet(),
       account: ACCOUNT,
       contacts: [],
@@ -233,7 +235,7 @@ describe('trusted recipient authorization', () => {
   ])('rejects an unmentioned target in %p', async (userText, name, params) => {
     const wallet = fakeWallet();
     const onAction = jest.fn();
-    const walletTools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [FRIEND], userText, onAction });
+    const walletTools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [FRIEND], userText, onAction });
     const started = await new Harness().startRun({
       account: ACCOUNT, chainId: 'test-chain', operationId: 'target-guard', scope: 'prepare-wallet', walletTools,
     });
@@ -255,7 +257,7 @@ describe('trusted recipient authorization', () => {
   ])('allows a target explicitly named in %p', async (userText, name, params, expectedAddress) => {
     const wallet = fakeWallet();
     const onAction = jest.fn();
-    const walletTools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [FRIEND], userText, onAction });
+    const walletTools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [FRIEND], userText, onAction });
     const started = await new Harness().startRun({
       account: ACCOUNT, chainId: 'test-chain', operationId: 'explicit-target', scope: 'prepare-wallet', walletTools,
     });
@@ -271,6 +273,7 @@ describe('trusted recipient authorization', () => {
     const wallet = fakeWallet();
     const onAction = jest.fn();
     const walletTools = createWalletTools({
+      chainId: CHAIN,
       sdk: wallet, account: ACCOUNT, userText: `Send to ${FRIEND.alias}`, onAction,
       contacts: [FRIEND, { alias: FRIEND.alias.toUpperCase(), address: RECIPIENT }],
     });
@@ -324,7 +327,7 @@ describe('wallet dispatch policy', () => {
       return [];
     };
     const onAction = jest.fn();
-    const walletTools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction });
+    const walletTools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction });
     const started = await new Harness().startRun({
       account: ACCOUNT, chainId: 'test-chain', operationId: 'read-concurrent', scope: 'read-only', walletTools,
     });
@@ -398,6 +401,7 @@ describe('wallet dispatch policy', () => {
       };
     }
     const all = createWalletTools({
+      chainId: CHAIN,
       sdk: wallet, account: ACCOUNT, contacts: [FRIEND], userText: RECIPIENT,
       onAction: transaction => { prepared.push(transactionOf(transaction)); },
     });
@@ -425,6 +429,7 @@ describe('wallet dispatch policy', () => {
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const walletTools = createWalletTools({
+      chainId: CHAIN,
       sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT,
       onAction: async transaction => {
         prepared.push(transactionOf(transaction));
@@ -465,7 +470,7 @@ it('preserves a handoff already in progress when the run times out', async () =>
       entered.resolve();
       await release.promise;
     });
-    const walletTools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction });
+    const walletTools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction });
     const events: PolicyEvent[] = [];
     const started = await new Harness({ audit: event => { events.push(event); } }).startRun({
       account: ACCOUNT, chainId: 'test-chain', operationId: 'timeout-handoff', scope: 'prepare-wallet',
@@ -592,6 +597,7 @@ it('does not call a failed app handoff a cancellation merely because it failed l
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const walletTools = createWalletTools({
+    chainId: CHAIN,
     sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT,
     onAction: async transaction => {
       received.push(transactionOf(transaction));
@@ -625,6 +631,7 @@ describe('wallet operation cancellation', () => {
     const sdk = { transfer: jest.fn(), approve: jest.fn(), getAllowances: jest.fn() } satisfies WalletSdk;
     const onAction = jest.fn();
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction,
     });
     controller.abort(reason);
@@ -656,6 +663,7 @@ describe('wallet operation cancellation', () => {
       return prepared;
     };
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction,
     });
 
@@ -677,6 +685,7 @@ describe('wallet operation cancellation', () => {
       },
     };
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk: wallet, account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction: () => {},
     });
 
@@ -695,6 +704,7 @@ describe('wallet operation cancellation', () => {
       expect(signal.aborted).toBe(true);
     });
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk: fakeWallet(), account: ACCOUNT, contacts: [], userText: RECIPIENT, onAction,
     });
 
@@ -711,7 +721,7 @@ describe('call_realm', () => {
   function callTool(userText: string) {
     const wallet = fakeWallet({ callRealm: true });
     const prepared: PreparedTransaction[] = [];
-    const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, onAction: transaction => { prepared.push(transactionOf(transaction)); } });
+    const tools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText, onAction: transaction => { prepared.push(transactionOf(transaction)); } });
     return { wallet, prepared, tool: tools[ToolName.CallRealm] };
   }
 
@@ -735,7 +745,7 @@ describe('call_realm', () => {
   describe('on a function the user confirmed', () => {
     const confirmed = (userText: string, target = { path: PATH, func: 'Vote' }) => {
       const wallet = fakeWallet({ callRealm: true });
-      const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: target, onAction: () => {} });
+      const tools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: target, onAction: () => {} });
       return { wallet, tool: tools[ToolName.CallRealm] };
     };
 
@@ -759,7 +769,7 @@ describe('call_realm', () => {
       const choices = { id: [{ value: '3', aliases: ['three'] }, { value: '4', aliases: ['four'] }] };
       const withChoices = (userText: string) => {
         const wallet = fakeWallet({ callRealm: true });
-        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', choices }, onAction: () => {} });
+        const tools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', choices }, onAction: () => {} });
         return { wallet, tool: tools[ToolName.CallRealm] };
       };
 
@@ -791,7 +801,7 @@ describe('call_realm', () => {
       const approveCall = { path: PATH, func: 'Vote', args: [{ name: 'spender', type: 'address', value: RECIPIENT }, { name: 'id', type: 'uint64', value: '3' }] };
       const withPreset = (userText: string) => {
         const wallet = fakeWallet({ callRealm: true });
-        const tools = createWalletTools({ sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', presets }, onAction: () => {} });
+        const tools = createWalletTools({ chainId: CHAIN, sdk: wallet, account: ACCOUNT, contacts: [], userText, confirmedRealm: { path: PATH, func: 'Vote', presets }, onAction: () => {} });
         return { wallet, tool: tools[ToolName.CallRealm] };
       };
 
@@ -836,6 +846,7 @@ describe('simulation before the handoff', () => {
     const wallet = fakeWallet({ callRealm: true, ...options });
     const handed: TransactionAction[] = [];
     const tools = createWalletTools({
+      chainId: CHAIN,
       sdk: wrap ? wrap(wallet) : wallet, account: ACCOUNT, contacts: [FRIEND], userText,
       onAction: action => { handed.push(transactionOf(action)); },
     });
@@ -889,6 +900,44 @@ describe('simulation before the handoff', () => {
     const controller = new AbortController();
     const { tools, handed } = simulated({ simulate: ok }, wallet => ({ ...wallet, transfer: wallet.transfer.bind(wallet), simulate: () => { controller.abort(); return new Promise<never>(() => {}); } }));
     expect(await tools[ToolName.Transfer]!.execute(calls[ToolName.Transfer], controller.signal)).toEqual({ kind: 'denied', code: 'CANCELLED' });
+    expect(handed).toEqual([]);
+  });
+});
+
+describe('draft chain', () => {
+  const userText = `${RECIPIENT} bob 3 gno.land/r/demo/poll Vote`;
+  const calls = {
+    [ToolName.Transfer]: { to: RECIPIENT, amount: '0.5', token: 'gnot' },
+    [ToolName.Approve]: { spender: RECIPIENT, amount: '5', token: 'GNS' },
+    [ToolName.CallRealm]: { path: 'gno.land/r/demo/poll', func: 'Vote', args: [{ name: 'id', type: 'uint64', value: '3' }] },
+  } as const;
+  const names = [ToolName.Transfer, ToolName.Approve, ToolName.CallRealm];
+  function drafted(chainId: string, agentChain = CHAIN) {
+    const wallet = fakeWallet({ callRealm: true, simulate: { ok: true }, chainId });
+    const handed: TransactionAction[] = [];
+    const tools = createWalletTools({ chainId: agentChain, sdk: wallet, account: ACCOUNT, contacts: [], userText,
+      onAction: action => { handed.push(transactionOf(action)); } });
+    return { tools, handed, wallet };
+  }
+
+  it.each(names)('hands %s over when the wallet built it for the active chain', async name => {
+    const { tools, handed } = drafted('onyx-1', 'onyx-1');
+    expect(await run(tools[name]!, calls[name])).toMatchObject({ status: WalletStatus.Prepared });
+    expect(handed).toHaveLength(1);
+  });
+
+  it.each(names)('refuses %s from another chain before any dry run or handoff', async name => {
+    const { tools, handed, wallet } = drafted('onyx-1');
+    expect(await run(tools[name]!, calls[name])).toMatchObject({
+      status: WalletStatus.Error, code: WalletErrorCode.WalletFailed, message: expect.stringContaining('does not match the active chain'),
+    });
+    expect(handed).toEqual([]);
+    expect(wallet.simulated.count).toBe(0);
+  });
+
+  it.each(['GNOLAND-1', ' gnoland-1', ''])('compares the chain exactly: %j', async chainId => {
+    const { tools, handed } = drafted(chainId);
+    expect(await run(tools[ToolName.Transfer]!, calls[ToolName.Transfer])).toMatchObject({ status: WalletStatus.Error });
     expect(handed).toEqual([]);
   });
 });
