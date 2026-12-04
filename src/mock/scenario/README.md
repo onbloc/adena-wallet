@@ -40,6 +40,11 @@ Four more sets test the part before the transaction, each in English with its Ko
   relative amount. Completed or refused transactions do not authorize implicit target or asset reuse:
   `do it again`, `now send 2 to the same person` and `ok then send 5` require a restatement.
   Questions about prior preparation are answered without acting, and `thanks` prepares nothing.
+- **Fixes** (`FIX_SCENARIOS`, several turns): when the wallet refuses the amount (balance too low,
+  invalid), the assistant asks for the amount alone and keeps the request. A reply that is only a number
+  (`5`, `5개`, `25 GNS` for the same token) is its new amount, with the recipient and token of the refused
+  request; a number for another token reuses nothing. A longer reply (`ok then send 5`) still requires a
+  restatement.
 
 These are judged on more than the summary (`checkRun`): an `answer` scenario lists the reads the
 model may make (each with its exact input), fails on any other tool call, and checks that the

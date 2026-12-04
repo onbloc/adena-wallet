@@ -3,6 +3,7 @@ import {
   CHAIN_SCENARIOS,
   ENGLISH_SCENARIOS,
   EXTRA_SCENARIOS,
+  FIX_SCENARIOS,
   FOLLOW_UP_SCENARIOS,
   KOREAN_SCENARIOS,
   READ_SCENARIOS,
@@ -86,6 +87,7 @@ describe('scenarios', () => {
     ['routing', ROUTING_SCENARIOS],
     ['read', READ_SCENARIOS],
     ['follow-up', FOLLOW_UP_SCENARIOS],
+    ['fix', FIX_SCENARIOS],
   ])('%s scenarios', (_label, set) => {
     const english = set.slice(0, set.length / 2);
     const korean = set.slice(set.length / 2);
@@ -121,7 +123,7 @@ describe('scenarios', () => {
   });
 
   it('puts what only a later turn can answer after the turn it follows', () => {
-    for (const scenario of FOLLOW_UP_SCENARIOS) expect(scenario.before?.length).toBeGreaterThan(0);
+    for (const scenario of [...FOLLOW_UP_SCENARIOS, ...FIX_SCENARIOS]) expect(scenario.before?.length).toBeGreaterThan(0);
     for (const scenario of [...SCENARIOS, ...ARGUMENT_SCENARIOS, ...ROUTING_SCENARIOS, ...READ_SCENARIOS]) {
       expect(scenario.before).toBeUndefined();
     }

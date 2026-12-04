@@ -129,7 +129,10 @@ function clarificationSlot(question: string): ClarificationSlot | undefined {
 }
 type PendingPreparation = {
   proposal: Exclude<PreparationProposal, { operation: 'clarification' }>;
+  /** The exact IDs a reply may pick from; empty when the pending state is an amount fix. */
   candidateIds: string[];
+  /** The wallet refused the amount: the next reply that is a bare number replaces it. */
+  fix?: 'amount';
   account: string;
   chainId: string;
 };
@@ -289,6 +292,35 @@ function restatementQuestion(text: string): string {
   return (/[\uac00-\ud7a3]/u.test(text)
     ? '어떤 거래를 원하시나요? 동작, 받는 사람, 수량과 정확한 자산을 함께 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.'
     : 'What transaction would you like? Please restate the action, recipient, amount, and exact asset. No transaction was prepared.') + languageNote(text);
+}
+
+/** The amount of a reply that is only a number, optionally with the pending asset ("0.3", "0.3 GNOT", "0.3개"). */
+function amountReply(text: string, asset: string): string | undefined {
+  const match = /^(\d{1,30}(?:\.\d{1,30})?)(?:\s*([\p{L}\p{N}._:/-]+))?$/u.exec(text.trim().replace(/(?:개|으로|로)?[.!]*$/u, ''));
+  return match && (match[2] === undefined || match[2].toLowerCase() === asset.toLowerCase()) ? match[1] : undefined;
+}
+
+/** Echoes what the user's own words state and asks only for the rest; a model guess is never echoed. */
+function missingFieldsQuestion(text: string, voiceText: string, proposal: Exclude<PreparationProposal, { operation: 'clarification' }>): string {
+  const same = proposal.recipient.toLowerCase() === proposal.asset.value.toLowerCase();
+  const exact = proposal.amount.kind === 'exact' ? proposal.amount.value : undefined;
+  const fields = [
+    { ko: '받는 사람', en: 'recipient', value: proposal.recipient, stated: mentionsIdentifier(text, proposal.recipient, false, same ? 2 : 1) },
+    { ko: '수량', en: 'amount', value: exact,
+      stated: proposal.amount.kind === 'exact' ? exactAmountEvidence(text, proposal.amount.value, proposal.asset.value) : fractionEvidence(text, proposal.amount) },
+    { ko: '자산', en: 'asset', value: proposal.asset.value, stated: mentionsIdentifier(text, proposal.asset.value, proposal.asset.kind === 'id') },
+  ];
+  const known = fields.filter(field => field.stated && field.value !== undefined);
+  const missing = fields.filter(field => !field.stated);
+  if (!known.length || !missing.length) return restatementQuestion(voiceText);
+  const korean = /[\uac00-\ud7a3]/u.test(voiceText);
+  // A one-word answer is only continued for a single missing field; otherwise the whole request is written again.
+  const ask = missing.length === 1
+    ? (korean ? `${missing[0].ko}만 알려 주세요.` : `Please tell me only the ${missing[0].en}.`)
+    : (korean ? `${missing.map(field => field.ko).join(', ')}을(를) 포함해 요청을 다시 말씀해 주세요.`
+      : `Please restate the request including the ${missing.map(field => field.en).join(' and ')}.`);
+  return (korean ? `${known.map(field => `${field.ko} ${field.value}`).join(', ')}(으)로 이해했습니다. ${ask} 거래는 준비되지 않았습니다.`
+    : `I understood ${known.map(field => `${field.en} ${field.value}`).join(', ')}. ${ask} No transaction was prepared.`) + languageNote(voiceText);
 }
 
 function isClarificationReply(text: string): boolean {
@@ -716,8 +748,9 @@ export class AIAgent {
           if (text.length <= MAX_REALM_REQUEST_LENGTH) realmRun = { target: realmPending.targets[0], text };
         }
       }
-      const selected = pendingPreparation && pendingPreparation.account === account && pendingPreparation.chainId === this.chainId
-        && pendingPreparation.candidateIds.includes(choice) ? choice : undefined;
+      const pendingChoice = pendingPreparation && pendingPreparation.account === account && pendingPreparation.chainId === this.chainId ? pendingPreparation : undefined;
+      const fixedAmount = pendingChoice?.fix === 'amount' ? amountReply(this.aliased(choice), pendingChoice.proposal.asset.value) : undefined;
+      const selected = pendingChoice && (fixedAmount !== undefined || pendingChoice.candidateIds.includes(choice)) ? choice : undefined;
       const classified = selected || realmRun
         ? { aborted: false as const, intent: { kind: realmRun ? 'call' as const : 'prepare' as const }, messages,
           metrics: { totalMs: 0, ttftMs: null, outputTokens: 0 }, warnings: [] as string[] }
@@ -729,7 +762,9 @@ export class AIAgent {
       }
       if (realmRun && diagnostics) diagnostics.realm = 'confirmed';
       const options: RunOptions = activeOptions = { account, signal: controller.signal, contextTokens, budget, onContextCompacted: compact, allowTransactionPreparation, allowRealmCalls,
-        onAmbiguousPreparation, pendingPreparation: selected ? pendingPreparation : undefined, onRealmProposal, confirmedRealm: realmRun,
+        onAmbiguousPreparation, onRealmProposal, confirmedRealm: realmRun,
+        pendingPreparation: selected && pendingChoice ? fixedAmount === undefined ? pendingChoice
+          : { ...pendingChoice, proposal: { ...pendingChoice.proposal, amount: { kind: 'exact', value: fixedAmount } } } : undefined,
         pendingClarification, onPreparationClarification, balanceReferent, onBalanceReferent, diagnostics };
       const { prompt: _prompt, ...answerSettings } = settings;
       // A short reply continues a clarification, unless the classifier read it as a new lookup.
@@ -833,7 +868,7 @@ export class AIAgent {
       let completion = this.done(options.signal);
       let assetWord: string | undefined;
       if (selected) {
-        proposal = { ...selected.proposal, asset: { kind: 'id', value: typed.trim() } };
+        proposal = selected.fix ? selected.proposal : { ...selected.proposal, asset: { kind: 'id', value: typed.trim() } };
       } else {
         let planned: PreparationPlanning;
         try {
@@ -896,7 +931,7 @@ export class AIAgent {
           token: proposal.asset.value };
         yield { type: 'tool-call', id, name: proposal.operation, input, invalid: false };
         yield { type: 'tool-result', id, name: proposal.operation, output: { kind: 'denied', code: 'TARGET_CHANGED' } };
-        const question = restatementQuestion(voice(current));
+        const question = missingFieldsQuestion(current, voice(current), proposal);
         yield { type: 'text', delta: question };
         yield { ...completion, messages: [{ role: 'assistant', content: question }] };
         return;
@@ -945,9 +980,7 @@ export class AIAgent {
         || !mentionsIdentifier(authorizedText, proposal.asset.value, proposal.asset.kind === 'id')
         || proposal.amount.kind === 'exact' && !exactAmountEvidence(authorizedText, proposal.amount.value, proposal.asset.value))) {
         options.onPreparationClarification?.(current, missingPreparationSlot(current, proposal));
-        yield { type: 'text', delta: /[\uac00-\ud7a3]/u.test(voice(authorizedText))
-          ? '받는 사람, 수량과 정확한 자산을 모두 다시 알려 주시겠어요? 거래는 준비되지 않았습니다.'
-          : 'Could you restate the recipient, amount, and exact asset for this transaction? No transaction was prepared.' };
+        yield { type: 'text', delta: missingFieldsQuestion(authorizedText, voice(authorizedText), proposal) };
         yield completion;
         return;
       }
@@ -1066,6 +1099,20 @@ export class AIAgent {
           clarification = korean
             ? `받는 사람 또는 연락처${recipient}의 주소를 확인하지 못했습니다. 정확한 주소나 연락처를 포함해 요청을 다시 말씀해 주시겠어요? 거래는 준비되지 않았습니다.`
             : `The recipient or contact${recipient} could not be verified. Could you restate the request with the exact address or contact? No transaction was prepared.`;
+        } else if (code === 'invalid_amount' || code === 'insufficient_balance') {
+          // The amount is the only thing to fix: the next bare number replaces it, the rest of the request stands.
+          const message = 'message' in event.output.value && typeof event.output.value.message === 'string'
+            ? event.output.value.message.replace(/\p{Cc}+/gu, ' ').trim().slice(0, 200) : '';
+          const detail = code === 'insufficient_balance' && message ? ` (${message})` : '';
+          const shown = input.amount;
+          clarification = code === 'insufficient_balance'
+            ? korean ? `잔액이 부족해 ${shown} ${token}을(를) 준비하지 못했습니다${detail}. 수량만 더 작게 다시 알려 주세요(예: 0.5). 거래는 준비되지 않았습니다.`
+              : `The balance is too low for ${shown} ${token}${detail}. Reply with just a smaller amount, for example 0.5. No transaction was prepared.`
+            : korean ? `수량 "${shown}"은(는) 사용할 수 없습니다. 0보다 크고 ${token}의 소수 자릿수 이내인 숫자여야 합니다. 수량만 다시 알려 주세요. 거래는 준비되지 않았습니다.`
+              : `"${shown}" is not a valid amount for ${token}. It must be a number above 0 within the token's decimals. Reply with just the amount. No transaction was prepared.`;
+          if (!run.auditFailed && !run.signal.aborted) {
+            onAmbiguousPreparation?.({ proposal, candidateIds: [], fix: 'amount', account: run.context.account, chainId: run.context.chainId });
+          }
         }
       }
       if (event.type === 'text' && clarification && !run.auditFailed && !run.signal.aborted) onClarification?.(userText);
@@ -1363,11 +1410,15 @@ export class AIAgent {
       const free = target.params.filter(param => !Object.hasOwn(presets, param.name));
       const given = new Map<string, string>();
       if (free.length) {
-        const expected = parameterList(free, fixed?.target.hints);
-        const restate = () => {
+        const restate = (failed: typeof free = free, understood: readonly string[] = []) => {
           keepConfirmed();
-          return say(`Please restate the call with a value for each parameter: ${expected}. Write integers as plain base-unit digits. No transaction was prepared.`,
-            `각 파라미터 값을 함께 다시 요청해 주세요: ${expected}. 정수는 구분 기호 없이 기본 단위로 적어 주세요. 거래는 준비되지 않았습니다.`);
+          const list = parameterList(failed, fixed?.target.hints);
+          const integers = failed.some(param => /^u?int/.test(param.type));
+          const known = understood.join(', ');
+          // A confirmed call stays pending: its reply may be just the missing values. Otherwise the whole call is written again.
+          return say(
+            `${known ? `I understood ${known}. ` : ''}${fixed ? `Still needed: ${list}. Please reply with just the value${failed.length > 1 ? 's' : ''}.` : `Please restate the whole call, including a value for: ${list}.`}${integers ? ' Write integers as plain base-unit digits.' : ''} No transaction was prepared.`,
+            `${known ? `${known}(으)로 이해했습니다. ` : ''}${fixed ? `아직 필요한 값: ${list}. 값만 알려 주세요.` : `전체 호출을 다시 요청해 주세요. 다음 값을 포함해야 합니다: ${list}.`}${integers ? ' 정수는 구분 기호 없이 기본 단위로 적어 주세요.' : ''} 거래는 준비되지 않았습니다.`);
         };
         let planned: RealmArgumentsPlanning;
         try {
@@ -1386,6 +1437,8 @@ export class AIAgent {
           yield* say(planned.value.question, planned.value.question);
           return;
         }
+        const failed: typeof free = [];
+        const understood: string[] = [];
         for (const param of free) {
           const raw = planned.value.args[param.name];
           const choices = fixed?.target.choices[param.name];
@@ -1393,9 +1446,11 @@ export class AIAgent {
           const value = raw === undefined ? undefined : choices ? resolveChoice(raw, choices) : canonicalArgument(param.type, raw);
           // A value counts only as the user wrote it; the model may not fill or reformat one.
           const written = value !== undefined && (choices ? choiceMentioned(text, choices, value) : argumentMentioned(text, param.type, value));
-          if (value === undefined || !written) { yield* restate(); return; }
+          if (value === undefined || !written) { failed.push(param); continue; }
           given.set(param.name, value);
+          understood.push(`${param.name} = ${value}`);
         }
+        if (failed.length) { yield* restate(failed, understood); return; }
       }
       for (const param of target.params) args.push({ ...param, value: Object.hasOwn(presets, param.name) ? presets[param.name] : given.get(param.name)! });
       const name = ToolName.CallRealm;

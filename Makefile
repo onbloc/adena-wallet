@@ -41,7 +41,7 @@ scenario-remote: ## Same scenarios on the hosted OpenAI model (costs money). Env
 	@test -n "$$OPENAI_API_KEY" || { echo "set OPENAI_API_KEY" >&2; exit 1; }
 	SCENARIO_REMOTE=1 npm run scenario
 
-bench: ## Benchmark: scenarios or one prompt run many times; `make bench remote` uses OpenAI. Vars: SET=all|en|ko|typo|args|route|reads|follow|realm|chain|para|held|repeat RUNS=N OUT=file.json BASELINE=file.json PROMPT="..." ARGS="--temperature 0.7"
+bench: ## Benchmark: scenarios or one prompt run many times; `make bench remote` uses OpenAI. Vars: SET=all|en|ko|typo|args|route|reads|follow|fix|realm|chain|para|held|repeat RUNS=N OUT=file.json BASELINE=file.json PROMPT="..." ARGS="--temperature 0.7"
 ifeq ($(filter remote,$(MAKECMDGOALS)),remote)
 	@$(ASK_KEY); $(BENCH) --remote
 else
