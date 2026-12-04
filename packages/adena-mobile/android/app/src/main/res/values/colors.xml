@@ -1,4 +1,4 @@
 <resources>
-    <!-- Matches the JS theme canvas so no white/gray frame shows before React renders. -->
-    <color name="window_background">#FFFFFF</color>
+    <!-- The logo's background: the launch window (and Android 12+ splash) in every theme, under the matching JS splash. -->
+    <color name="window_background">#121212</color>
 </resources>

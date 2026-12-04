@@ -27,7 +27,6 @@ class MainActivity : ReactActivity() {
   // Edge-to-edge sets the navigation bar icons once at launch; keep them readable after a switch.
   private fun applyNavigationBarAppearance(config: Configuration) {
     val night = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    window.setBackgroundDrawableResource(R.color.window_background)
     WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightNavigationBars = !night
   }
 
