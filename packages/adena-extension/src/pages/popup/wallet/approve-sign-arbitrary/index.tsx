@@ -19,7 +19,12 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { createSessionAccountUnsupportedResponse } from '@inject/message/session-account-response';
-import { SignArbitraryExecuteType, SignArbitraryPopupData } from '@inject/types';
+import {
+  SIGN_ARBITRARY_MULTISIG_ERROR,
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SignArbitraryExecuteType,
+  SignArbitraryPopupData,
+} from '@inject/types';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
@@ -128,7 +133,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isMultisigAccount(currentAccount)) {
       chrome.runtime.sendMessage(
-        InjectionMessageInstance.failure(WalletResponseFailureType.UNSUPPORTED_TYPE, {}, key),
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.UNSUPPORTED_TYPE,
+          { error: SIGN_ARBITRARY_MULTISIG_ERROR },
+          key,
+        ),
       );
       window.close();
     }
@@ -145,7 +154,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     currentAccount.getAddress(chain.bech32Prefix).then((address) => {
       if (cancelled || address === signer) return;
       chrome.runtime.sendMessage(
-        InjectionMessageInstance.failure(WalletResponseFailureType.ACCOUNT_MISMATCH, {}, key),
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.ACCOUNT_MISMATCH,
+          { error: SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR },
+          key,
+        ),
       );
       window.close();
     });

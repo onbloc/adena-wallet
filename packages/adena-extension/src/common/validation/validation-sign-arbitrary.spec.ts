@@ -1,6 +1,6 @@
 import { MAX_ARBITRARY_MESSAGE_BYTES } from '@inject/types';
 
-import { validateSignArbitraryParams } from './validation-sign-arbitrary';
+import { getSignArbitraryParamsError, validateSignArbitraryParams } from './validation-sign-arbitrary';
 
 const SIGNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const PURPOSE = 'auth/SignIn';
@@ -52,5 +52,29 @@ describe('validateSignArbitraryParams', () => {
     const data = '🔑'.repeat(MAX_ARBITRARY_MESSAGE_BYTES / 4 + 1);
     expect(data.length).toBeLessThan(MAX_ARBITRARY_MESSAGE_BYTES);
     expect(validateSignArbitraryParams({ signer: SIGNER, data, purpose: PURPOSE })).toBe(false);
+  });
+
+  it.each([
+    ['no params', undefined, 'SignArbitrary expects { signer, data, purpose }'],
+    ['a non-bech32 signer', { signer: 'nope', data: 'hello', purpose: PURPOSE }, 'signer must be a bech32 address'],
+    ['a non-string message', { signer: SIGNER, data: 1, purpose: PURPOSE }, 'data must be a string'],
+    [
+      'a message over the size limit',
+      { signer: SIGNER, data: 'x'.repeat(MAX_ARBITRARY_MESSAGE_BYTES + 1), purpose: PURPOSE },
+      `data is over ${MAX_ARBITRARY_MESSAGE_BYTES} UTF-8 bytes`,
+    ],
+    ['a non-string purpose', { signer: SIGNER, data: 'hello', purpose: 1 }, 'purpose must be a string'],
+  ])('names the reason for %s', (_label, params, reason) => {
+    expect(getSignArbitraryParamsError(params)).toBe(reason);
+  });
+
+  it('names the offending character and where it is', () => {
+    expect(getSignArbitraryParamsError({ signer: SIGNER, data: 'a\tb', purpose: PURPOSE })).toContain(
+      'U+0009 at index 1',
+    );
+  });
+
+  it('tells a request without purpose that the format changed', () => {
+    expect(getSignArbitraryParamsError({ signer: SIGNER, data: 'hello' })).toMatch(/^purpose is required/);
   });
 });

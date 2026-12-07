@@ -1,8 +1,12 @@
 import { WalletResponseFailureType, WalletResponseRejectType } from '@adena-wallet/sdk';
 import { GNO_CHAIN } from '@common/utils/chain-utils';
-import { validateSignArbitraryParams } from '@common/validation';
+import { getSignArbitraryParamsError } from '@common/validation';
 import { validateInjectionData } from '@common/validation/validation-transaction';
-import { SignArbitraryParams, SignArbitraryPopupData } from '@inject/types';
+import {
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SignArbitraryParams,
+  SignArbitraryPopupData,
+} from '@inject/types';
 import { RoutePath } from '@types';
 import { validateArbitraryOrigin } from 'adena-module';
 
@@ -49,15 +53,16 @@ export const signArbitrary = async (
   sendResponse: (message: any) => void,
 ): Promise<void> => {
   const origin = getSenderOrigin(sender);
-  if (
-    !validateSignArbitraryParams(requestData.data)
-    || origin === null
-    || validateArbitraryOrigin(origin) !== null
-  ) {
+  const error
+    = getSignArbitraryParamsError(requestData.data)
+      ?? (origin === null || origin === 'null'
+        ? 'The requesting page has no origin (e.g. file:// or a sandboxed frame), so the proof cannot be bound to a site'
+        : validateArbitraryOrigin(origin));
+  if (error || origin === null) {
     sendResponse(
       InjectionMessageInstance.failure(
         WalletResponseFailureType.INVALID_FORMAT,
-        {},
+        { error },
         requestData.key,
       ),
     );
@@ -80,7 +85,7 @@ export const signArbitrary = async (
       sendResponse(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.ACCOUNT_MISMATCH,
-          {},
+          { error: SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR },
           requestData.key,
         ),
       );

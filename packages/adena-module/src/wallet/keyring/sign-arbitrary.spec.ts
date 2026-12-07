@@ -121,6 +121,23 @@ describe('validateArbitraryData', () => {
   });
 });
 
+describe('validation messages', () => {
+  it('names the offending character and its index', () => {
+    expect(validateArbitraryData('ok\u2028')).toContain('U+2028 at index 2');
+  });
+
+  it('names the rejected origin and why', () => {
+    expect(validateArbitraryOrigin('https://gno.land:443')).toBe(
+      'Arbitrary message origin "https://gno.land:443" is not scheme://host[:port]: the scheme\'s default port is left out'
+    );
+    expect(validateArbitraryOrigin('https://gno.land/')).toContain('no path, query or fragment');
+  });
+
+  it('names the rejected purpose', () => {
+    expect(validateArbitraryPurpose('sign in')).toContain('purpose "sign in"');
+  });
+});
+
 describe('validateArbitraryOrigin', () => {
   it.each([
     'https://gno.land',

@@ -10,11 +10,11 @@ import {
   serializeTxBytes,
 } from '@common/utils/cosmos-serialize';
 import {
+  getSignArbitraryParamsError,
   validateChainId,
   validateFee,
   validateMultisigSigners,
   validateMultisigThreshold,
-  validateSignArbitraryParams,
   validateTransactionDocumentFee,
   validateTransactionDocumentMessages,
 } from '@common/validation';
@@ -168,9 +168,10 @@ export class AdenaExecutor {
   };
 
   public signArbitrary = (params: SignArbitraryParams): Promise<SignArbitraryResponse> => {
-    if (!validateSignArbitraryParams(params)) {
+    const error = getSignArbitraryParamsError(params);
+    if (error) {
       return this.sendEventMessage(
-        InjectionMessageInstance.failure(WalletResponseFailureType.INVALID_FORMAT),
+        InjectionMessageInstance.failure(WalletResponseFailureType.INVALID_FORMAT, { error }),
       );
     }
 

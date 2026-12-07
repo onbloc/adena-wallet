@@ -17,6 +17,11 @@ export type SignArbitraryExecuteType
 // own size. Capping makes an oversized message a rejection, not a truncation.
 export const MAX_ARBITRARY_MESSAGE_BYTES = 4096;
 
+// Reasons carried in a failure's `data.error`, so a dApp can tell failures apart.
+export const SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR
+  = 'signer is not the account currently selected in Adena';
+export const SIGN_ARBITRARY_MULTISIG_ERROR = 'A multisig account cannot sign arbitrary data';
+
 export interface SignArbitraryParams {
   signer: string;
   // Text, not bytes: `Uint8Array` does not survive the JSON boundary to the

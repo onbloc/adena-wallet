@@ -142,6 +142,7 @@ describe('signArbitrary', () => {
     expect(sendResponse.mock.calls[0][0]).toMatchObject({
       type: 'ACCOUNT_MISMATCH',
       key: 'request-key',
+      data: { error: 'signer is not the account currently selected in Adena' },
     });
   });
 
@@ -158,14 +159,14 @@ describe('signArbitrary', () => {
   });
 
   it.each([
-    ['a missing message', { signer: SIGNER, purpose: PURPOSE }],
-    ['an empty message', { ...valid, data: '' }],
-    ['a message with a carriage return', { ...valid, data: 'a\r\nb' }],
-    ['a missing purpose', { signer: SIGNER, data: 'hello' }],
-    ['a purpose with a space', { ...valid, purpose: 'sign in' }],
-    ['an address that is not bech32', { ...valid, signer: 'nope' }],
-    ['no params at all', undefined],
-  ])('answers INVALID_FORMAT for %s, without opening a window', async (_label, data) => {
+    ['a missing message', { signer: SIGNER, purpose: PURPOSE }, 'data must be a string'],
+    ['an empty message', { ...valid, data: '' }, 'non-empty message'],
+    ['a message with a carriage return', { ...valid, data: 'a\r\nb' }, 'U+000D at index 1'],
+    ['a missing purpose', { signer: SIGNER, data: 'hello' }, 'purpose is required'],
+    ['a purpose with a space', { ...valid, purpose: 'sign in' }, 'purpose "sign in"'],
+    ['an address that is not bech32', { ...valid, signer: 'nope' }, 'signer must be a bech32'],
+    ['no params at all', undefined, 'expects { signer, data, purpose }'],
+  ])('answers INVALID_FORMAT naming the reason for %s, without opening a window', async (_label, data, reason) => {
     const sendResponse = vi.fn();
     await signArbitrary(makeCore(SIGNER), makeRequest(data), SENDER, sendResponse);
 
@@ -174,6 +175,7 @@ describe('signArbitrary', () => {
     expect(sendResponse.mock.calls[0][0]).toMatchObject({
       type: 'INVALID_FORMAT',
       key: 'request-key',
+      data: { error: expect.stringContaining(reason) },
     });
   });
 
@@ -193,7 +195,7 @@ describe('signArbitrary', () => {
   it.each([
     ['an opaque origin', { tab: { id: 1 }, origin: 'null', url: 'file:///dapp.html' }],
     ['no sender url', { tab: { id: 1 } }],
-  ])('answers INVALID_FORMAT for %s', async (_label, sender) => {
+  ])('answers INVALID_FORMAT naming the missing origin for %s', async (_label, sender) => {
     const sendResponse = vi.fn();
     await signArbitrary(
       makeCore(SIGNER),
@@ -203,6 +205,9 @@ describe('signArbitrary', () => {
     );
 
     expect(mockCreatePopup).not.toHaveBeenCalled();
-    expect(sendResponse.mock.calls[0][0]).toMatchObject({ type: 'INVALID_FORMAT' });
+    expect(sendResponse.mock.calls[0][0]).toMatchObject({
+      type: 'INVALID_FORMAT',
+      data: { error: expect.stringContaining('has no origin') },
+    });
   });
 });

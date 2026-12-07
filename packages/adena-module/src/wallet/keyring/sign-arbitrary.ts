@@ -71,18 +71,20 @@ export function validateArbitraryData(data: string): string | null {
   if (data.length === 0) {
     return 'Arbitrary message signing requires a non-empty message';
   }
-  if (INVALID_DATA_CHARACTER.test(data)) {
-    return 'Arbitrary message must hold no control character but the line feed';
+  const invalid = INVALID_DATA_CHARACTER.exec(data);
+  if (invalid) {
+    const codePoint = invalid[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+    return `Arbitrary message holds U+${codePoint} at index ${invalid.index}: no control character but the line feed, no U+2028/U+2029 and no unpaired surrogate`;
   }
   return null;
 }
 
 export function validateArbitraryPurpose(purpose: string): string | null {
   if (purpose.length === 0) {
-    return 'Arbitrary message signing requires a purpose';
+    return 'Arbitrary message signing requires a purpose (e.g. "auth/SignIn")';
   }
   if (purpose.length > MAX_ARBITRARY_PURPOSE_BYTES || !PURPOSE_PATTERN.test(purpose)) {
-    return 'Arbitrary message purpose must be 1-64 ASCII letters, digits or . _ / -';
+    return `Arbitrary message purpose ${JSON.stringify(purpose.slice(0, MAX_ARBITRARY_PURPOSE_BYTES + 1))} must be 1-64 ASCII letters, digits or . _ / -`;
   }
   return null;
 }
@@ -158,19 +160,17 @@ export function validateArbitraryOrigin(origin: string): string | null {
     return 'Arbitrary message signing requires an origin';
   }
   if (new TextEncoder().encode(origin).length > MAX_ARBITRARY_ORIGIN_BYTES) {
-    return 'Arbitrary message origin is too long';
+    return `Arbitrary message origin is over ${MAX_ARBITRARY_ORIGIN_BYTES} bytes`;
   }
 
-  const invalid = 'Arbitrary message origin must be scheme://host[:port]';
+  const invalid = (why: string): string =>
+    `Arbitrary message origin ${JSON.stringify(origin)} is not scheme://host[:port]: ${why}`;
   const separator = origin.indexOf('://');
-  if (separator < 0) {
-    return invalid;
+  if (separator < 0 || !isOriginScheme(origin.slice(0, separator))) {
+    return invalid('it must start with a lowercase scheme and ://');
   }
   const scheme = origin.slice(0, separator);
   const hostport = origin.slice(separator + 3);
-  if (!isOriginScheme(scheme)) {
-    return invalid;
-  }
 
   let host = hostport;
   let port: string | null = null;
@@ -181,15 +181,17 @@ export function validateArbitraryOrigin(origin: string): string | null {
   }
 
   if (!isOriginHost(host)) {
-    return invalid;
+    return invalid(
+      'the host must be a lowercase ASCII name or an IP address, with no path, query or fragment after it'
+    );
   }
 
   if (port !== null) {
     if (!/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) {
-      return invalid;
+      return invalid('the port must be a number from 1 to 65535, without leading zeros');
     }
     if (port === ORIGIN_DEFAULT_PORTS[scheme]) {
-      return invalid;
+      return invalid('the scheme\'s default port is left out');
     }
   }
 

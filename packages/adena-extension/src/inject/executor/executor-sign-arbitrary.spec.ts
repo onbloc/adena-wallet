@@ -98,5 +98,12 @@ describe('AdenaExecutor - signArbitrary', () => {
 
     expect(spy.getLast().type).toBe('INVALID_FORMAT');
     expect(spy.getLast().status).toBe('failure');
+    expect(spy.getLast().data).toEqual({ error: expect.any(String) });
+  });
+
+  it('tells a dApp written for the earlier SignArbitrary that purpose is now required', () => {
+    new AdenaExecutor().signArbitrary({ signer: SIGNER, data: 'hello' } as never);
+
+    expect(spy.getLast().data).toEqual({ error: expect.stringContaining('purpose is required') });
   });
 });
