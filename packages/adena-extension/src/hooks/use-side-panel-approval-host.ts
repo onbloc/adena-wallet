@@ -7,7 +7,7 @@ import {
 } from '@common/utils/side-panel';
 import { setSidePanelApprovalCloser } from '@common/utils/side-panel-approval';
 import { RoutePath } from '@types';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 const RECONNECT_DELAY_MS = 250;
@@ -17,7 +17,16 @@ const RECONNECT_DELAY_MS = 250;
  * window open here instead of in a popup window, and leaves the approval
  * screen once the request is settled.
  */
-export const useSidePanelApprovalHost = (enabled: boolean): void => {
+export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): void => {
+  // Register only after the app's first routing (e.g. locked → /login) is done,
+  // or it would land on top of the approval screen. Once ready, stay ready.
+  const [ready, setReady] = useState(appReady);
+  useEffect(() => {
+    if (appReady) {
+      setReady(true);
+    }
+  }, [appReady]);
+  const active = enabled && ready;
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const navigateRef = useRef(navigate);
@@ -51,13 +60,13 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
   // Leaving the approval screens without answering (menu, links) rejects the
   // request, as closing its popup window would.
   useEffect(() => {
-    if (enabled && activeKeyRef.current && !isApprovalPathname(pathname)) {
+    if (active && activeKeyRef.current && !isApprovalPathname(pathname)) {
       releaseActiveApproval();
     }
-  }, [enabled, pathname]);
+  }, [active, pathname]);
 
   useEffect(() => {
-    if (!enabled) {
+    if (!active) {
       return;
     }
 
@@ -131,5 +140,5 @@ export const useSidePanelApprovalHost = (enabled: boolean): void => {
       portRef.current?.disconnect();
       portRef.current = null;
     };
-  }, [enabled]);
+  }, [active]);
 };

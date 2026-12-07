@@ -199,4 +199,27 @@ describe('useSidePanelApprovalHost', () => {
     expect(mounts).toEqual(['?key=k1', '?key=k2']);
     expect(unmounts).toEqual(['?key=k1']);
   });
+
+  // A fresh panel routes a locked wallet to /login once it knows the lock
+  // state; an approval opened before that would be overwritten and rejected.
+  it('registers only once the app has finished its first routing, and stays registered', async () => {
+    const { posted } = setupChrome();
+    const wrapper = ({ children }: { children: React.ReactNode }): React.ReactElement => (
+      <MemoryRouter initialEntries={['/wallet']}>{children}</MemoryRouter>
+    );
+    const { rerender } = renderHook(({ ready }) => useSidePanelApprovalHost(true, ready), {
+      wrapper,
+      initialProps: { ready: false },
+    });
+
+    await act(async () => undefined);
+    expect(chrome.runtime.connect).not.toHaveBeenCalled();
+
+    rerender({ ready: true });
+    await waitFor(() => expect(posted).toContainEqual({ type: 'SIDE_PANEL_READY', windowId: 7 }));
+
+    rerender({ ready: false });
+    await act(async () => undefined);
+    expect(chrome.runtime.connect).toHaveBeenCalledTimes(1);
+  });
 });

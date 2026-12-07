@@ -48,9 +48,12 @@ const RunApp = (): ReactElement => {
   useInitWallet();
   useClosePopupBesideSidePanel();
   useSidePanelSync(isSidePanelSurface());
-  useSidePanelApprovalHost(isSidePanelSurface());
   const { pathname, search } = useLocation();
   const { existWallet, isLoadingExistWallet, isLoadingLockedWallet } = useWallet();
+  useSidePanelApprovalHost(
+    isSidePanelSurface(),
+    isLoadingExistWallet === false && isLoadingLockedWallet === false,
+  );
   const { openRegister } = useLink();
 
   // Guards the register-tab side effect so it runs exactly once.
