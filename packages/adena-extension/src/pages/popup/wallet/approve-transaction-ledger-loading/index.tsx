@@ -76,101 +76,107 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
-    if (!connected) {
-      console.log('Ledger not found');
-      return false;
-    }
-    // The approval may have been left or replaced while looking for the device.
-    if (!isActive()) {
-      return false;
-    }
-    const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
-
-    const result = await transactionService
-      .createTransactionWithLedger(ledgerConnector, signingAccount, document)
-      .then(async ({ signed }) => {
-        // Signing waits on the device. If the approval was left or replaced
-        // meanwhile, its request is already cancelled: do not broadcast.
-        if (!isActive()) {
-          return true;
-        }
-        const hash = transactionService.createHash(signed);
-        const response = await transactionService
-          .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)
-          .catch((error: TM2Error | Error) => {
-            return error;
-          });
-
-        if (!response) {
-          respondWithResult(
-            InjectionMessageInstance.failure(
-              WalletResponseFailureType.TRANSACTION_FAILED,
-              {
-                hash,
-                error: null,
-              },
-              requestData?.key,
-              requestData?.withNotification,
-            ),
-          );
-          return true;
-        }
-        if (response instanceof TM2Error || response instanceof Error) {
-          respondWithResult(
-            InjectionMessageInstance.failure(
-              WalletResponseFailureType.TRANSACTION_FAILED,
-              {
-                hash,
-                error: response,
-              },
-              requestData?.key,
-              requestData?.withNotification,
-            ),
-          );
-          return true;
-        }
-
-        respondWithResult(
-          InjectionMessageInstance.success(
-            WalletResponseSuccessType.TRANSACTION_SUCCESS,
-            response,
-            requestData?.key,
-            requestData?.withNotification,
-          ),
-        );
-        return true;
-      })
-      .catch((error: Error) => {
-        // A device holding a different seed never succeeds on retry, so answer
-        // the request instead of re-prompting the device every second.
-        if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
-          chrome.runtime.sendMessage(
-            InjectionMessageInstance.failure(
-              WalletResponseFailureType.ACCOUNT_MISMATCH,
-              {},
-              requestData?.key,
-              requestData?.withNotification,
-            ),
-          );
-          return true;
-        }
-        if (error instanceof LedgerError && error.kind === 'UserRejected') {
-          chrome.runtime.sendMessage(
-            InjectionMessageInstance.failure(
-              WalletResponseRejectType.TRANSACTION_REJECTED,
-              {},
-              requestData?.key,
-              requestData?.withNotification,
-            ),
-          );
-          return true;
-        }
-        if (error.message.includes('Ledger')) {
-          return false;
-        }
+    // Release the device afterwards: a side panel stays open for the next approval.
+    try {
+      if (!connected) {
+        console.log('Ledger not found');
         return false;
-      });
-    return result;
+      }
+      // The approval may have been left or replaced while looking for the device.
+      if (!isActive()) {
+        return false;
+      }
+      const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
+
+      const result = await transactionService
+        .createTransactionWithLedger(ledgerConnector, signingAccount, document)
+        .then(async ({ signed }) => {
+          // Signing waits on the device. If the approval was left or replaced
+          // meanwhile, its request is already cancelled: do not broadcast.
+          if (!isActive()) {
+            return true;
+          }
+          const hash = transactionService.createHash(signed);
+          const response = await transactionService
+            .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)
+            .catch((error: TM2Error | Error) => {
+              return error;
+            });
+
+          if (!response) {
+            respondWithResult(
+              InjectionMessageInstance.failure(
+                WalletResponseFailureType.TRANSACTION_FAILED,
+                {
+                  hash,
+                  error: null,
+                },
+                requestData?.key,
+                requestData?.withNotification,
+              ),
+            );
+            return true;
+          }
+          if (response instanceof TM2Error || response instanceof Error) {
+            respondWithResult(
+              InjectionMessageInstance.failure(
+                WalletResponseFailureType.TRANSACTION_FAILED,
+                {
+                  hash,
+                  error: response,
+                },
+                requestData?.key,
+                requestData?.withNotification,
+              ),
+            );
+            return true;
+          }
+
+          respondWithResult(
+            InjectionMessageInstance.success(
+              WalletResponseSuccessType.TRANSACTION_SUCCESS,
+              response,
+              requestData?.key,
+              requestData?.withNotification,
+            ),
+          );
+          return true;
+        })
+        .catch((error: Error) => {
+          // A device holding a different seed never succeeds on retry, so answer
+          // the request instead of re-prompting the device every second.
+          if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
+            chrome.runtime.sendMessage(
+              InjectionMessageInstance.failure(
+                WalletResponseFailureType.ACCOUNT_MISMATCH,
+                {},
+                requestData?.key,
+                requestData?.withNotification,
+              ),
+            );
+            return true;
+          }
+          if (error instanceof LedgerError && error.kind === 'UserRejected') {
+            chrome.runtime.sendMessage(
+              InjectionMessageInstance.failure(
+                WalletResponseRejectType.TRANSACTION_REJECTED,
+                {},
+                requestData?.key,
+                requestData?.withNotification,
+              ),
+            );
+            return true;
+          }
+          if (error.message.includes('Ledger')) {
+            return false;
+          }
+          return false;
+        });
+      return result;
+    }
+    finally {
+      await connected?.close().catch(() => undefined);
+    }
   };
 
   const onClickCancel = (): void => {

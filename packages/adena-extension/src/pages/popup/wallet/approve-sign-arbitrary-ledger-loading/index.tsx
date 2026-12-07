@@ -82,49 +82,55 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
-    // The approval may have been left or replaced while looking for the device.
-    if (!connected || !isActive()) {
-      return false;
-    }
-    const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
-
+    // Release the device afterwards: a side panel stays open for the next approval.
     try {
-      const response = await transactionService.signArbitraryDocWithLedger(
-        ledgerConnector,
-        currentAccount,
-        chainId,
-        signer,
-        data,
-      );
-      chrome.runtime.sendMessage(
-        createSignArbitraryResponse('success', responseKey, { ...response }),
-      );
-      closeApprovalSurface(responseKey);
-      return true;
+      // The approval may have been left or replaced while looking for the device.
+      if (!connected || !isActive()) {
+        return false;
+      }
+      const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
+
+      try {
+        const response = await transactionService.signArbitraryDocWithLedger(
+          ledgerConnector,
+          currentAccount,
+          chainId,
+          signer,
+          data,
+        );
+        chrome.runtime.sendMessage(
+          createSignArbitraryResponse('success', responseKey, { ...response }),
+        );
+        closeApprovalSurface(responseKey);
+        return true;
+      }
+      catch (error) {
+        const message = (error as Error)?.message ?? String(error);
+        if (error instanceof LedgerError && error.kind === 'UserRejected') {
+          chrome.runtime.sendMessage(
+            InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
+          );
+          closeApprovalSurface(responseKey);
+          return true;
+        }
+        // A device holding a different seed never succeeds on retry, so answer
+        // the request rather than re-prompting it every second.
+        if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
+          chrome.runtime.sendMessage(
+            InjectionMessageInstance.failure(
+              WalletResponseFailureType.ACCOUNT_MISMATCH,
+              { error: message },
+              responseKey,
+            ),
+          );
+          closeApprovalSurface(responseKey);
+          return true;
+        }
+        return false;
+      }
     }
-    catch (error) {
-      const message = (error as Error)?.message ?? String(error);
-      if (error instanceof LedgerError && error.kind === 'UserRejected') {
-        chrome.runtime.sendMessage(
-          InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
-        );
-        closeApprovalSurface(responseKey);
-        return true;
-      }
-      // A device holding a different seed never succeeds on retry, so answer
-      // the request rather than re-prompting it every second.
-      if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
-        chrome.runtime.sendMessage(
-          InjectionMessageInstance.failure(
-            WalletResponseFailureType.ACCOUNT_MISMATCH,
-            { error: message },
-            responseKey,
-          ),
-        );
-        closeApprovalSurface(responseKey);
-        return true;
-      }
-      return false;
+    finally {
+      await connected?.close().catch(() => undefined);
     }
   };
 

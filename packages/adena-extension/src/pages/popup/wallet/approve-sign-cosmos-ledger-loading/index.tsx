@@ -83,71 +83,77 @@ const ApproveSignCosmosLedgerLoadingContainer: React.FC = () => {
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
-    // The approval may have been left or replaced while looking for the device.
-    if (!connected || !isActive()) {
-      return false;
-    }
-    const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
-
+    // Release the device afterwards: a side panel stays open for the next approval.
     try {
-      const response = await transactionService.signCosmosAminoDocWithLedger(
-        ledgerConnector,
-        currentAccount,
-        signDoc,
-      );
-      chrome.runtime.sendMessage(
-        createCosmosResponse(CosmosResponseExecuteType.SIGN_COSMOS_AMINO, 'success', responseKey, {
-          signed: response.signed,
-          signature: response.signature,
-        }),
-      );
-      closeApprovalSurface(responseKey);
-      return true;
-    }
-    catch (error) {
-      const message = (error as Error)?.message ?? String(error);
-      if (error instanceof LedgerError && error.kind === 'UserRejected') {
-        chrome.runtime.sendMessage(
-          createCosmosResponse(
-            CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
-            'failure',
-            responseKey,
-            undefined,
-            WalletResponseRejectType.SIGN_REJECTED,
-          ),
-        );
-        closeApprovalSurface(responseKey);
-        return true;
-      }
-      // A device holding a different seed never succeeds on retry, so answer
-      // the request instead of re-prompting the device every second.
-      if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
-        chrome.runtime.sendMessage(
-          createCosmosResponse(
-            CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
-            'failure',
-            responseKey,
-            undefined,
-            WalletResponseFailureType.ACCOUNT_MISMATCH,
-          ),
-        );
-        closeApprovalSurface(responseKey);
-        return true;
-      }
-      if (message.includes('Ledger')) {
+      // The approval may have been left or replaced while looking for the device.
+      if (!connected || !isActive()) {
         return false;
       }
-      chrome.runtime.sendMessage(
-        createCosmosResponse(
-          CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
-          'failure',
-          responseKey,
-          { error: message },
-          WalletResponseFailureType.UNEXPECTED_ERROR,
-        ),
-      );
-      closeApprovalSurface(responseKey);
-      return true;
+      const ledgerConnector = AdenaLedgerConnector.fromTransport(connected);
+
+      try {
+        const response = await transactionService.signCosmosAminoDocWithLedger(
+          ledgerConnector,
+          currentAccount,
+          signDoc,
+        );
+        chrome.runtime.sendMessage(
+          createCosmosResponse(CosmosResponseExecuteType.SIGN_COSMOS_AMINO, 'success', responseKey, {
+            signed: response.signed,
+            signature: response.signature,
+          }),
+        );
+        closeApprovalSurface(responseKey);
+        return true;
+      }
+      catch (error) {
+        const message = (error as Error)?.message ?? String(error);
+        if (error instanceof LedgerError && error.kind === 'UserRejected') {
+          chrome.runtime.sendMessage(
+            createCosmosResponse(
+              CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
+              'failure',
+              responseKey,
+              undefined,
+              WalletResponseRejectType.SIGN_REJECTED,
+            ),
+          );
+          closeApprovalSurface(responseKey);
+          return true;
+        }
+        // A device holding a different seed never succeeds on retry, so answer
+        // the request instead of re-prompting the device every second.
+        if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
+          chrome.runtime.sendMessage(
+            createCosmosResponse(
+              CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
+              'failure',
+              responseKey,
+              undefined,
+              WalletResponseFailureType.ACCOUNT_MISMATCH,
+            ),
+          );
+          closeApprovalSurface(responseKey);
+          return true;
+        }
+        if (message.includes('Ledger')) {
+          return false;
+        }
+        chrome.runtime.sendMessage(
+          createCosmosResponse(
+            CosmosResponseExecuteType.SIGN_COSMOS_AMINO,
+            'failure',
+            responseKey,
+            { error: message },
+            WalletResponseFailureType.UNEXPECTED_ERROR,
+          ),
+        );
+        closeApprovalSurface(responseKey);
+        return true;
+      }
+    }
+    finally {
+      await connected?.close().catch(() => undefined);
     }
   };
 

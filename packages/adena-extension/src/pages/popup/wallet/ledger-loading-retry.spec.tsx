@@ -135,7 +135,7 @@ describe('transaction Ledger loading screen broadcast', () => {
 
   beforeEach(() => {
     mockOpenConnected.mockReset();
-    mockOpenConnected.mockResolvedValue({});
+    mockOpenConnected.mockResolvedValue({ close: vi.fn(async () => undefined) });
     mockTransactionService.sendTransactionByLedger.mockReset();
     mockTransactionService.sendTransactionByLedger.mockResolvedValue({ hash: 'hash' });
     mockTransactionService.createTransactionWithLedger.mockReset();

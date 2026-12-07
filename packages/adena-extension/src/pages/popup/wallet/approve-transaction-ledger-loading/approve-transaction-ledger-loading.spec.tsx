@@ -6,9 +6,10 @@ vi.mock('@adena-wallet/sdk', () => ({
   WalletResponseSuccessType: { TRANSACTION_SUCCESS: 'TRANSACTION_SUCCESS' },
 }));
 
+const mockTransport = { close: vi.fn(async () => undefined) };
 vi.mock('adena-module', () => ({
   AdenaLedgerConnector: {
-    openConnected: vi.fn(async () => ({})),
+    openConnected: vi.fn(async () => mockTransport),
     fromTransport: vi.fn(() => ({})),
   },
   isLedgerAccount: (): boolean => true,
@@ -59,6 +60,7 @@ describe('Ledger transaction approval', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
     sendMessage.mockClear();
+    mockTransport.close.mockClear();
     (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
   });
 
@@ -86,5 +88,14 @@ describe('Ledger transaction approval', () => {
     expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 'success', key: 'k2' }));
     await act(async () => undefined);
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  // The side panel stays open, so a device left open fails the next approval
+  // with "The device is already open".
+  it('releases the Ledger device once the approval is done', async () => {
+    mockParams.requestData = { key: 'k3', data: {} };
+    render(<ApproveTransactionLedgerLoading />);
+
+    await waitFor(() => expect(mockTransport.close).toHaveBeenCalledTimes(1));
   });
 });
