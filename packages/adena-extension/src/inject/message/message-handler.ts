@@ -88,7 +88,7 @@ export class MessageHandler {
     // those requests force-closes the in-flight approval popup and the user
     // sees a spurious TRANSACTION_REJECTED.
     if (!NON_POPUP_REQUEST_TYPES.has(message.type)) {
-      trackRequestWindow(message.key, sender.tab?.windowId);
+      trackRequestWindow(message.key, sender.tab?.windowId, sender.tab?.id);
       const isPopup = await existsPopups();
       if (isPopup) {
         await removePopups();

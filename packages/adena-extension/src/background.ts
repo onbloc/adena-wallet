@@ -5,7 +5,11 @@ import { AlarmKey, SCHEDULE_ALARMS } from '@common/constants/alarm-key.constant'
 import { TransactionEventStore } from '@common/event-store';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { AUTO_LOCK_TRIGGERED_MESSAGE } from '@common/utils/auto-lock-timer';
-import { restoreSidePanelMode, toggleSidePanelFromAction } from '@common/utils/side-panel';
+import {
+  isSidePanelOpenMessage,
+  isSidePanelOpenQuery,
+  toggleSidePanelFromAction,
+} from '@common/utils/side-panel';
 import {
   initAgentHostBridge,
   isAgentHostReconnectRequest,
@@ -34,7 +38,12 @@ import {
 } from '@inject/message/methods/transaction-event';
 
 import { InjectionMessage, MessageHandler } from './inject/message';
-import { initSidePanelHost } from './inject/side-panel/side-panel-host';
+import {
+  handleSidePanelOpenMessage,
+  initSidePanelHost,
+  isSidePanelOpenIn,
+  syncSidePanelAction,
+} from './inject/side-panel/side-panel-host';
 
 const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
@@ -325,9 +334,9 @@ chrome.runtime.onInstalled.addListener((details) => {
 
 // Side panel mode is opt-in dynamic action state on top of the static popup, so
 // it is re-applied on every start; if that is lost the icon falls back to the popup.
-restoreSidePanelMode().catch(console.warn);
+syncSidePanelAction();
 chrome.runtime.onStartup.addListener(() => {
-  restoreSidePanelMode().catch(console.warn);
+  syncSidePanelAction();
 });
 
 // Only fires when the popup is cleared, i.e. in side panel mode. Chrome normally
@@ -400,6 +409,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // use chrome.runtime.onMessageExternal instead.
   if (sender.id !== chrome.runtime.id) {
     return;
+  }
+
+  // Must stay synchronous: it spends the click gesture the dApp tab forwarded.
+  if (isSidePanelOpenMessage(message)) {
+    handleSidePanelOpenMessage(message, sender);
+    return;
+  }
+
+  if (isSidePanelOpenQuery(message)) {
+    sendResponse(isSidePanelOpenIn(message.windowId));
+    return true;
   }
 
   // Handle ping from content script for connection check

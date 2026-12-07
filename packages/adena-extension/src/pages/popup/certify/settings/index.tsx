@@ -82,6 +82,25 @@ export const Settings = (): JSX.Element => {
       <div className='title-wrapper'>
         <span className='title'>Settings</span>
       </div>
+      {sidePanelMode.supported && (
+        <>
+          <ToggleItem
+            role='switch'
+            aria-checked={sidePanelMode.enabled}
+            onClick={(): void => sidePanelMode.toggle(!sidePanelMode.enabled)}
+          >
+            <div className='left-group'>
+              <Icon name='iconSidePanel' className='icon-left' />
+              <Text type='body1Bold' color='inherit'>
+                Side Panel Mode
+              </Text>
+            </div>
+            <div className='toggle'>
+              <Toggle activated={sidePanelMode.enabled} onToggle={(): void => undefined} />
+            </div>
+          </ToggleItem>
+        </>
+      )}
       <FullButtonRightIcon
         title='Lock Wallet'
         leftIcon='iconLock'
@@ -97,26 +116,6 @@ export const Settings = (): JSX.Element => {
           onClick={(): void => navigate(v.navigatePath)}
         />
       ))}
-      {sidePanelMode.supported && (
-        <>
-          <Divider />
-          <ToggleItem
-            role='switch'
-            aria-checked={sidePanelMode.enabled}
-            onClick={(): void => sidePanelMode.toggle(!sidePanelMode.enabled)}
-          >
-            <div className='left-group'>
-              <Icon name='iconSidePanel' className='icon-left' />
-              <Text type='body1Bold' color='inherit'>
-                Open in Side Panel
-              </Text>
-            </div>
-            <div className='toggle'>
-              <Toggle activated={sidePanelMode.enabled} onToggle={(): void => undefined} />
-            </div>
-          </ToggleItem>
-        </>
-      )}
       <BottomFixedButton text='Close' onClick={goBack} />
     </Wrapper>
   );
@@ -145,6 +144,8 @@ const ToggleItem = styled.div`
   flex-shrink: 0;
   width: 100%;
   height: 54px;
+  /* Same spacing as between the setting buttons below. */
+  margin-bottom: 12px;
   padding: 0px 20px;
   border-radius: 18px;
   background-color: ${getTheme('neutral', '_7')};

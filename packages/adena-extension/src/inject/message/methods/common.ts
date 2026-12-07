@@ -6,6 +6,7 @@ import {
   cancelSidePanelApprovals,
   hasSidePanelApprovals,
   openApprovalInSidePanel,
+  SidePanelApproval,
 } from '@inject/side-panel/side-panel-host';
 
 import { InjectionMessage, InjectionMessageInstance } from '../message';
@@ -85,6 +86,7 @@ export const createPopup = async (
   closeMessage: InjectionMessage,
   sendResponse: (response: any) => void,
   onWindowCreated?: (windowId: number) => void,
+  onSidePanelApproval?: (approval: SidePanelApproval) => void,
 ): Promise<void> => {
   if (!isSafeRequestKey(message.key)) {
     sendResponse(
@@ -100,23 +102,23 @@ export const createPopup = async (
       + `&protocol=${message.protocol}`
       + `&data=${encodeParameter(message)}`;
 
-  // Agent approvals stay in popup windows: their answer must come from the window they opened.
-  if (
-    message.protocol !== AGENT_REQUEST_PROTOCOL
-    && openApprovalInSidePanel({
-      key: message.key,
-      path: routePath,
-      closeMessage,
-      cancelMessage: InjectionMessageInstance.failure(
-        WalletResponseFailureType.UNEXPECTED_ERROR,
-        {},
-        message.key,
-      ),
-      isResponseSender: sender =>
-        isPopupResponseSender(sender, chrome.runtime.getURL(''), undefined, false),
-      sendResponse,
-    })
-  ) {
+  const isAgent = message.protocol === AGENT_REQUEST_PROTOCOL;
+  const panelApproval = await openApprovalInSidePanel({
+    key: message.key,
+    path: routePath,
+    closeMessage,
+    cancelMessage: InjectionMessageInstance.failure(
+      WalletResponseFailureType.UNEXPECTED_ERROR,
+      {},
+      message.key,
+    ),
+    isResponseSender: sender =>
+      isPopupResponseSender(sender, chrome.runtime.getURL(''), undefined, false),
+    sendResponse,
+    agent: isAgent,
+  });
+  if (panelApproval) {
+    onSidePanelApproval?.(panelApproval);
     return;
   }
 

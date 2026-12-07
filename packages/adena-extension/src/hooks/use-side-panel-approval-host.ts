@@ -10,7 +10,7 @@ import { RoutePath } from '@types';
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-const RECONNECT_DELAY_MS = 1_000;
+const RECONNECT_DELAY_MS = 250;
 
 /**
  * Registers this side panel with the background so dApp approvals from its

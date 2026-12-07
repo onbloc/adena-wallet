@@ -17,6 +17,35 @@ export type SidePanelHostMessage
   = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; key: string; path: string }
     | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string };
 
+// Background → dApp tab → background round trip that carries the page's click
+// gesture, so a closed side panel can be opened for a dApp request.
+export const SIDE_PANEL_REQUEST_OPEN = 'ADENA_REQUEST_OPEN_SIDE_PANEL';
+export const SIDE_PANEL_OPEN = 'ADENA_OPEN_SIDE_PANEL';
+
+export type SidePanelOpenMessage = { type: typeof SIDE_PANEL_OPEN | typeof SIDE_PANEL_REQUEST_OPEN; nonce: string };
+
+const isOpenMessage = (message: unknown, type: string): message is SidePanelOpenMessage =>
+  typeof message === 'object'
+  && message !== null
+  && (message as SidePanelOpenMessage).type === type
+  && typeof (message as SidePanelOpenMessage).nonce === 'string';
+
+export const isSidePanelRequestOpenMessage = (message: unknown): message is SidePanelOpenMessage =>
+  isOpenMessage(message, SIDE_PANEL_REQUEST_OPEN);
+
+export const isSidePanelOpenMessage = (message: unknown): message is SidePanelOpenMessage =>
+  isOpenMessage(message, SIDE_PANEL_OPEN);
+
+export const SIDE_PANEL_OPEN_QUERY = 'SIDE_PANEL_OPEN_QUERY';
+
+export type SidePanelOpenQuery = { type: typeof SIDE_PANEL_OPEN_QUERY; windowId: number };
+
+export const isSidePanelOpenQuery = (message: unknown): message is SidePanelOpenQuery =>
+  typeof message === 'object'
+  && message !== null
+  && (message as SidePanelOpenQuery).type === SIDE_PANEL_OPEN_QUERY
+  && typeof (message as SidePanelOpenQuery).windowId === 'number';
+
 /** Every dApp approval screen, including its login and loading steps, lives under /approve. */
 export const isApprovalPathname = (pathname: string): boolean => pathname.startsWith('/approve/');
 
@@ -83,9 +112,9 @@ export const applySidePanelMode = async (enabled: boolean): Promise<void> => {
     .catch(() => undefined);
 };
 
+// The background applies the stored mode; it also knows whether a panel is open.
 export const setSidePanelMode = async (enabled: boolean): Promise<void> => {
   await chrome.storage.local.set({ [SIDE_PANEL_MODE_STORAGE_KEY]: enabled });
-  await applySidePanelMode(enabled);
 };
 
 export const restoreSidePanelMode = async (): Promise<void> => {
@@ -108,6 +137,19 @@ export const openSidePanel = (windowId: number | undefined): Promise<void> => {
     return sidePanel.open({ windowId });
   }
 
+  return Promise.reject(new Error('Side panel is not available'));
+};
+
+/** Opens the panel beside a tab; call it synchronously while a forwarded gesture is live. */
+export const openSidePanelForTab = (tabId: number): Promise<void> => {
+  const sidebarAction = getSidebarAction();
+  if (sidebarAction?.open) {
+    return sidebarAction.open();
+  }
+  const sidePanel = getChromeSidePanel();
+  if (sidePanel?.open) {
+    return sidePanel.open({ tabId });
+  }
   return Promise.reject(new Error('Side panel is not available'));
 };
 

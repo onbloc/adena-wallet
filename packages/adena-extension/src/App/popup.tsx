@@ -5,6 +5,7 @@ import {
   isSidePanelSurface,
 } from '@common/utils/side-panel';
 import { Button, Spinner, Text } from '@components/atoms';
+import { useClosePopupBesideSidePanel } from '@hooks/use-close-popup-beside-side-panel';
 import { useInitWallet } from '@hooks/use-init-wallet';
 import useLink from '@hooks/use-link';
 import { useSidePanelApprovalHost } from '@hooks/use-side-panel-approval-host';
@@ -45,6 +46,7 @@ const StyledSetupPrompt = styled.div`
 const RunApp = (): ReactElement => {
   useApp();
   useInitWallet();
+  useClosePopupBesideSidePanel();
   useSidePanelSync(isSidePanelSurface());
   useSidePanelApprovalHost(isSidePanelSurface());
   const { pathname, search } = useLocation();

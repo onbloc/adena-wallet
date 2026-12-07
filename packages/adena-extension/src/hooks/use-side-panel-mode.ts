@@ -37,20 +37,27 @@ export const useSidePanelMode = (): UseSidePanelModeReturn => {
     if (shouldOpen && !isFirefox() && windowIdRef.current === undefined) {
       return;
     }
-    const opening = shouldOpen ? openSidePanel(windowIdRef.current) : null;
 
-    setEnabled(next);
-    const saving = setSidePanelMode(next);
-
-    if (!opening) {
-      saving.catch(console.warn);
+    if (shouldOpen) {
+      // Like MetaMask: keep the preference only once the panel really opened,
+      // then hand off from the popup to the panel.
+      openSidePanel(windowIdRef.current)
+        .then(() => setSidePanelMode(true))
+        .then(() => {
+          setEnabled(true);
+          if (isToolbarPanel()) {
+            window.close();
+          }
+        })
+        .catch(console.warn);
       return;
     }
 
-    // Hand off from the toolbar popup to the panel, as other wallets do.
-    Promise.all([opening, saving])
+    setEnabled(next);
+    setSidePanelMode(next)
       .then(() => {
-        if (isToolbarPanel()) {
+        // Switching back to the popup from inside the panel closes the panel.
+        if (!next && isSidePanelSurface()) {
           window.close();
         }
       })
