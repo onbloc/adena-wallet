@@ -2,19 +2,33 @@ import { getApps } from '@react-native-firebase/app';
 import {
   AuthorizationStatus,
   deleteToken,
+  getInitialNotification,
   getMessaging,
   getToken,
   hasPermission,
   isAutoInitEnabled,
   onMessage,
+  onNotificationOpenedApp,
   onTokenRefresh,
+  RemoteMessage,
   requestPermission,
   setAutoInitEnabled,
 } from '@react-native-firebase/messaging';
 import { PermissionsAndroid, Platform } from 'react-native';
 
 import { NotificationPermission } from '../../domain/notification';
-import { PushMessaging, UNAVAILABLE_PUSH_MESSAGING } from '../../services/notification.service';
+import { PushMessage, PushMessaging, UNAVAILABLE_PUSH_MESSAGING } from '../../services/notification.service';
+
+const toPushMessage = (message: RemoteMessage): PushMessage => {
+  const data: Record<string, string> = {};
+
+  Object.entries(message.data ?? {}).forEach(([key, value]) => {
+    if (typeof value === 'string') {
+      data[key] = value;
+    }
+  });
+  return { title: message.notification?.title, body: message.notification?.body, data };
+};
 
 const fromAuthorization = (status: number): NotificationPermission => {
   switch (status) {
@@ -67,15 +81,12 @@ export const createFirebasePushMessaging = (): PushMessaging => {
       await setAutoInitEnabled(messaging, false);
     },
     onTokenRefresh: listener => onTokenRefresh(messaging, listener),
-    onForegroundMessage: (listener): (() => void) => onMessage(messaging, (message) => {
-      const data: Record<string, string> = {};
+    onForegroundMessage: listener => onMessage(messaging, message => listener(toPushMessage(message))),
+    onNotificationOpened: listener => onNotificationOpenedApp(messaging, message => listener(toPushMessage(message))),
+    getInitialNotification: async (): Promise<PushMessage | null> => {
+      const message = await getInitialNotification(messaging);
 
-      Object.entries(message.data ?? {}).forEach(([key, value]) => {
-        if (typeof value === 'string') {
-          data[key] = value;
-        }
-      });
-      listener({ title: message.notification?.title, body: message.notification?.body, data });
-    }),
+      return message ? toPushMessage(message) : null;
+    },
   };
 };

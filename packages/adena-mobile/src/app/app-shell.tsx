@@ -68,7 +68,7 @@ export const AppShell = (): ReactElement => {
   const recordActivity = useAutoLock();
 
   useDeepLinkHandler(navigationReady);
-  useNotificationSync();
+  useNotificationSync(navigationReady);
 
   const retryBootstrap = (): void => {
     bootstrap.refetch();

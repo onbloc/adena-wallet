@@ -29,6 +29,8 @@ const createMessaging = (initial: NotificationPermission = NotificationPermissio
       return () => undefined;
     },
     onForegroundMessage: () => () => undefined,
+    onNotificationOpened: () => () => undefined,
+    getInitialNotification: async () => null,
   };
 
   return { messaging, setPermission: (next: NotificationPermission) => (permission = next), refresh: (token: string) => refresh?.(token) };
@@ -166,6 +168,24 @@ describe('NotificationService', () => {
     expect(registrations[0].identity.installationId).not.toBe(rejected?.installationId);
     expect(registrations[0].identity.deviceSecret).not.toBe(rejected?.deviceSecret);
     expect(registrations[0].registration.subscriptions).toHaveLength(1);
+  });
+
+  it('saves the choice without registering when asked not to sync', async () => {
+    const { service, api } = await setup();
+
+    await expect(service.setEnabled(true, { sync: false })).resolves.toBe(NotificationPermission.GRANTED);
+    expect(service.getSettings().enabled).toBe(true);
+    expect(api.register).not.toHaveBeenCalled();
+  });
+
+  it('registers no address on a chain the push server does not follow', async () => {
+    const { service, registrations, container } = await setup();
+    const unsupported = container.networkService.getNetworks().find(network => network.chainId === 'dev.gnoswap');
+
+    container.networkService.selectNetwork(unsupported!.id);
+    await service.setEnabled(true);
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0].registration.subscriptions).toEqual([]);
   });
 
   it('stays off when the OS refuses the permission', async () => {

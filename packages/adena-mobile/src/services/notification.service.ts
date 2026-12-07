@@ -6,6 +6,7 @@ import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
   enabledTopics,
+  isPushSupportedChain,
   MAX_PUSH_SUBSCRIPTIONS,
   NotificationPermission,
   NotificationSettings,
@@ -36,6 +37,10 @@ export interface PushMessaging {
   onTokenRefresh(listener: (token: string) => void): () => void;
   // Messages received while the app is in the foreground (the OS does not show them).
   onForegroundMessage(listener: (message: PushMessage) => void): () => void;
+  // A notification the user tapped while the app was in the background.
+  onNotificationOpened(listener: (message: PushMessage) => void): () => void;
+  // The notification that launched the app from a quit state, if any.
+  getInitialNotification(): Promise<PushMessage | null>;
 }
 
 export const UNAVAILABLE_PUSH_MESSAGING: PushMessaging = {
@@ -48,6 +53,8 @@ export const UNAVAILABLE_PUSH_MESSAGING: PushMessaging = {
   deleteToken: async () => undefined,
   onTokenRefresh: () => () => undefined,
   onForegroundMessage: () => () => undefined,
+  onNotificationOpened: () => () => undefined,
+  getInitialNotification: async () => null,
 };
 
 export type NotificationListener = () => void;
@@ -90,7 +97,8 @@ export class NotificationService {
   }
 
   // Turning on asks for OS permission first; the switch stays off unless it is granted.
-  async setEnabled(enabled: boolean): Promise<NotificationPermission> {
+  // `sync: false` only saves the choice; the next sync (e.g. once a wallet exists) registers it.
+  async setEnabled(enabled: boolean, { sync = true }: { sync?: boolean } = {}): Promise<NotificationPermission> {
     const permission = enabled ? await this.messaging.requestPermission() : await this.messaging.getPermission();
 
     if (enabled && permission !== NotificationPermission.GRANTED) {
@@ -98,7 +106,11 @@ export class NotificationService {
     }
 
     this.update({ enabled });
-    await this.sync();
+
+    if (sync) {
+      await this.sync();
+    }
+
     return permission;
   }
 
@@ -132,6 +144,14 @@ export class NotificationService {
 
   onForegroundMessage(listener: (message: PushMessage) => void): () => void {
     return this.messaging.onForegroundMessage(listener);
+  }
+
+  onNotificationOpened(listener: (message: PushMessage) => void): () => void {
+    return this.messaging.onNotificationOpened(listener);
+  }
+
+  getInitialNotification(): Promise<PushMessage | null> {
+    return this.messaging.getInitialNotification();
   }
 
   // The fingerprint includes the token, so a refreshed token re-registers on its own.
@@ -224,6 +244,12 @@ export class NotificationService {
   // addresses with a stored proof are sent; the sync on unlock adds the rest.
   private async buildSubscriptions(identity: DeviceIdentity): Promise<DeviceSubscription[]> {
     const network = this.networkService.getCurrentNetwork();
+
+    // The server rejects the whole registration for a chain it does not follow.
+    if (!isPushSupportedChain(network.chainId)) {
+      return [];
+    }
+
     const hash = secretHash(identity.deviceSecret);
     const subscriptions = new Map<string, DeviceSubscription>();
 

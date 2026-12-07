@@ -51,6 +51,13 @@ describe('StoragePreferenceRepository', () => {
     expect(repository.get()).toEqual(DEFAULT_PREFERENCES);
   });
 
+  it('drops the notification topics that moved to the notification settings', () => {
+    store.setString(StorageKey.PREFERENCES, JSON.stringify({ hapticsEnabled: false, notifyTransactions: true, notifyDappRequests: true, notifySecurityAlerts: false }));
+    expect(repository.get()).toEqual({ ...DEFAULT_PREFERENCES, hapticsEnabled: false });
+    repository.update({});
+    expect(JSON.parse(store.getString(StorageKey.PREFERENCES)!)).toEqual({ ...DEFAULT_PREFERENCES, hapticsEnabled: false });
+  });
+
   it('persists currency, language, theme and balance filters', () => {
     repository.update({ currency: CurrencyCode.USD, language: LanguageCode.EN, theme: ThemePreference.DARK, hideSmallBalances: false, hideUnknownTokens: false });
     expect(new StoragePreferenceRepository(store).get())

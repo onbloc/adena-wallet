@@ -16,7 +16,7 @@ describe('PushNotificationsScreen', () => {
     expect(screen.getByText('You received 100 GNOT')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Enable' }));
 
-    expect(setEnabled).toHaveBeenCalledWith(true);
+    expect(setEnabled).toHaveBeenCalledWith(true, { sync: false });
     await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet'));
   });
 
@@ -27,7 +27,7 @@ describe('PushNotificationsScreen', () => {
 
     await fireEvent.press(screen.getByTestId('notifications-skip'));
 
-    expect(setEnabled).toHaveBeenCalledWith(false);
+    expect(setEnabled).toHaveBeenCalledWith(false, { sync: false });
     expect(env.container.notificationService.getSettings().enabled).toBe(false);
     expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
   });

@@ -29,8 +29,13 @@ export const DEFAULT_PREFERENCES: Preferences = {
 };
 
 // Values no longer supported (or corrupt) fall back to the defaults.
+// Topics replaced by the notification settings repository.
+const LEGACY_KEYS = ['notifyTransactions', 'notifyDappRequests', 'notifySecurityAlerts'];
+
 const sanitize = (stored: Partial<Preferences> | null | undefined): Preferences => {
   const merged = { ...DEFAULT_PREFERENCES, ...stored };
+
+  LEGACY_KEYS.forEach(key => delete (merged as Record<string, unknown>)[key]);
 
   return {
     ...merged,

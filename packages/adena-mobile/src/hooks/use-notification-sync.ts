@@ -1,17 +1,23 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { useContainer } from '../di/container-provider';
+import { navigationRef } from '../navigation/navigation-ref';
+import { PushMessage } from '../services/notification.service';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
 
 // Re-registers the device with the push server whenever the watched accounts or network may have
-// changed (unlock, revision bump, foreground, token refresh), and shows foreground pushes as toasts.
-export const useNotificationSync = (): void => {
-  const { notificationService } = useContainer();
+// changed (unlock, revision bump, foreground, token refresh), shows foreground pushes as toasts, and
+// opens the account's activity when a push is tapped.
+export const useNotificationSync = (navigationReady: boolean): void => {
+  const { notificationService, accountService, networkService } = useContainer();
   const status = useSessionStore(state => state.status);
   const revision = useSessionStore(state => state.revision);
   const hasWallet = status === SessionStatus.LOCKED || status === SessionStatus.UNLOCKED;
+  const unlocked = status === SessionStatus.UNLOCKED;
+  const [opened, setOpened] = useState<PushMessage | null>(null);
+  const handledRef = useRef<PushMessage | null>(null);
 
   useEffect(() => {
     if (!hasWallet) {
@@ -36,11 +42,42 @@ export const useNotificationSync = (): void => {
     };
   }, [hasWallet, notificationService, revision]);
 
-  useEffect(() => notificationService.onForegroundMessage((message) => {
-    const text = [message.title, message.body].filter(Boolean).join('\n');
-
-    if (text) {
-      useToastStore.getState().show(text, 'info');
+  // Balances and addresses stay hidden behind the lock screen.
+  useEffect(() => {
+    if (!unlocked) {
+      return undefined;
     }
-  }), [notificationService]);
+
+    return notificationService.onForegroundMessage((message) => {
+      const text = [message.title, message.body].filter(Boolean).join('\n');
+
+      if (text) {
+        useToastStore.getState().show(text, 'info');
+      }
+    });
+  }, [notificationService, unlocked]);
+
+  useEffect(() => {
+    notificationService.getInitialNotification().then(message => message && setOpened(message), () => undefined);
+    return notificationService.onNotificationOpened(setOpened);
+  }, [notificationService]);
+
+  // A tapped push waits for unlock, then switches to its account when it is on the current network.
+  useEffect(() => {
+    if (!opened || opened === handledRef.current || !unlocked || !navigationReady || !navigationRef.isReady()) {
+      return;
+    }
+
+    handledRef.current = opened;
+    const network = networkService.getCurrentNetwork();
+    const { address, chainId } = opened.data;
+    const account = address && chainId === network.chainId ? accountService.findByAddress(address, network) : undefined;
+
+    if (account && accountService.getCurrentAccount()?.id !== account.id) {
+      accountService.selectAccount(account.id);
+      useSessionStore.getState().bumpRevision();
+    }
+
+    navigationRef.navigate('Main', { screen: 'Activity' });
+  }, [accountService, navigationReady, networkService, opened, unlocked]);
 };
