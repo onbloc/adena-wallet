@@ -83,7 +83,7 @@ export const CreatePassword = (): JSX.Element => {
             error={confirmPwdState.error}
           />
           {errorMessage && <ErrorText text={errorMessage} />}
-          <CapsLockWarning margin={0} />
+          <CapsLockWarning />
         </FormBox>
       </StyledContentWrapper>
 
