@@ -138,7 +138,6 @@ Settings → *Notifications* opens a screen with *Allow notifications* and one s
 * **Scope**: only the current network is subscribed, and only on chains the server follows (`PUSH_SUPPORTED_CHAIN_IDS`: `gnoland-1`; development builds also allow `onyx-1` and `dev.gnoswap`). Switching networks replaces the subscriptions, so pushes for the previous network stop. On other networks the device stays registered with no addresses.
 * **Taps**: tapping a push opens *Activity* after unlock, switching to the account it was sent for when that account is on the current network. Foreground pushes are shown as a toast only while unlocked.
 * **App Check**: requests carry `X-Firebase-AppCheck` (Play Integrity on Android, App Attest with DeviceCheck fallback on iOS, the debug provider in `__DEV__` builds). App Check starts on the first registration, so devices that never turn notifications on never attest.
-* **Foreground**: a push received while the app is open is shown as a toast.
 * `REMOTE_RESOURCES.notificationApiBase` (`src/config/endpoints.ts`) is empty until the server is live; registration is a no-op meanwhile.
 
 One-time setup outside the repository:
