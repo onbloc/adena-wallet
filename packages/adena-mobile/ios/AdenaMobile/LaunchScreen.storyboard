@@ -17,10 +17,10 @@
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
                             <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchLogo" translatesAutoresizingMaskIntoConstraints="NO" id="Lgo-Ad-001">
-                                <rect key="frame" x="123.5" y="269.5" width="128" height="128"/>
+                                <rect key="frame" x="-12.5" y="133.5" width="400" height="400"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="128" id="Lgo-Wd-001"/>
-                                    <constraint firstAttribute="height" constant="128" id="Lgo-Ht-001"/>
+                                    <constraint firstAttribute="width" constant="400" id="Lgo-Wd-001"/>
+                                    <constraint firstAttribute="height" constant="400" id="Lgo-Ht-001"/>
                                 </constraints>
                             </imageView>
                         </subviews>
@@ -38,9 +38,9 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchLogo" width="128" height="128"/>
+        <image name="LaunchLogo" width="400" height="400"/>
         <namedColor name="LaunchBackground">
-            <color red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+            <color red="0.070588235294117646" green="0.070588235294117646" blue="0.070588235294117646" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </namedColor>
     </resources>
 </document>
