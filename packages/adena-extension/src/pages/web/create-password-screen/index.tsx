@@ -12,9 +12,11 @@ import {
   WebMain,
   WebText,
 } from '@components/atoms';
+import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
 import { TermsCheckbox, WebTitleWithDescription } from '@components/molecules';
 import { WebMainHeader } from '@components/pages/web/main-header';
 import useAppNavigate from '@hooks/use-app-navigate';
+import { useCapsLock } from '@hooks/use-caps-lock';
 import useLink from '@hooks/use-link';
 import { useCreatePasswordScreen } from '@hooks/web/common/use-create-password-screen';
 import { RoutePath } from '@types';
@@ -52,6 +54,7 @@ const StyledLink = styled(Pressable)`
 `;
 
 const CreatePasswordScreen = (): JSX.Element => {
+  const { capsLockOn, capsLockHandlers } = useCapsLock();
   const { openLink } = useLink();
   const {
     indicatorInfo,
@@ -103,6 +106,7 @@ const CreatePasswordScreen = (): JSX.Element => {
           <StyledInputBox>
             <StyledInputWrapper>
               <WebInput
+                {...capsLockHandlers}
                 type='password'
                 name='password'
                 placeholder='Password'
@@ -123,6 +127,7 @@ const CreatePasswordScreen = (): JSX.Element => {
           <StyledInputBox>
             <StyledInputWrapper>
               <WebInput
+                {...capsLockHandlers}
                 type='password'
                 name='confirmPassword'
                 placeholder='Confirm Password'
@@ -134,6 +139,7 @@ const CreatePasswordScreen = (): JSX.Element => {
               />
             </StyledInputWrapper>
             {errorMessage && <WebErrorText text={errorMessage} />}
+            <CapsLockWarning active={capsLockOn} />
           </StyledInputBox>
         </StyledInputContainer>
 

@@ -2,7 +2,9 @@ import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { PasswordValidationError } from '@common/errors';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
 import { validateEmptyPassword } from '@common/validation';
-import { Button, DefaultInput, Text } from '@components/atoms';
+import { Button, DefaultInput, ErrorText, Text } from '@components/atoms';
+import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
+import { useCapsLock } from '@hooks/use-caps-lock';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
@@ -28,6 +30,7 @@ const Wrapper = styled.main`
 `;
 
 export const ApproveLogin = (): JSX.Element => {
+  const { capsLockOn, capsLockHandlers } = useCapsLock();
   const theme = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -99,6 +102,7 @@ export const ApproveLogin = (): JSX.Element => {
         await initWallet();
         setPassword('');
         setState('FINISH');
+        return;
       }
     }
     catch (error) {
@@ -190,14 +194,18 @@ export const ApproveLogin = (): JSX.Element => {
             <Wrapper>
               <Title>{text}</Title>
               <DefaultInput
+                {...capsLockHandlers}
                 type='password'
                 placeholder='Password'
                 value={password}
                 onChange={onChange}
                 onKeyDown={onKeyDown}
                 error={error !== null}
+                margin={error !== null ? '0 0 12px' : undefined}
                 ref={inputRef}
               />
+              {error && <ErrorText text={error.message} />}
+              <CapsLockWarning active={capsLockOn} />
               <ForgetPwd onClick={onClickForgotButton}>
                 <Text type='body2Reg' color={theme.neutral.a}>
                   Forgot Password?

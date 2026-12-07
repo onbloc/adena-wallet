@@ -1,6 +1,9 @@
+import { PasswordValidationError } from '@common/errors';
 import { validateEmptyPassword } from '@common/validation';
-import { Button, DefaultInput, Text } from '@components/atoms';
+import { Button, DefaultInput, ErrorText, Text } from '@components/atoms';
+import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
 import useAppNavigate from '@hooks/use-app-navigate';
+import { useCapsLock } from '@hooks/use-caps-lock';
 import { useAdenaContext } from '@hooks/use-context';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
 import { usePreventHistoryBack } from '@hooks/use-prevent-history-back';
@@ -12,6 +15,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router';
 import styled, { useTheme } from 'styled-components';
 
+const invalidPasswordMessage = new PasswordValidationError('INVALID_PASSWORD').message;
 const text = 'Enter\nYour Password';
 
 const Wrapper = styled.main`
@@ -33,6 +37,7 @@ export const ForgetPwd = styled.button`
 `;
 
 export const Login = (): JSX.Element => {
+  const { capsLockOn, capsLockHandlers } = useCapsLock();
   usePreventHistoryBack();
 
   const theme = useTheme();
@@ -123,13 +128,17 @@ export const Login = (): JSX.Element => {
           <Title>{text}</Title>
           <DefaultInput
             value={password}
+            {...capsLockHandlers}
             type='password'
             placeholder='Password'
             onChange={onChangePasswordInput}
             onKeyDown={onKeyEventUnLockButton}
             error={!validateState}
+            margin={!validateState ? '0 0 12px' : undefined}
             ref={inputRef}
           />
+          {!validateState && <ErrorText text={invalidPasswordMessage} />}
+          <CapsLockWarning active={capsLockOn} />
           <ForgetPwd onClick={onClickForgotButton}>
             <Text type='body2Reg' color={theme.neutral.a}>
               Forgot Password?

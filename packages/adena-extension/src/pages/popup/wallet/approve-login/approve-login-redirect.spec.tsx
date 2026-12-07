@@ -32,7 +32,9 @@ vi.mock('@hooks/use-load-accounts', () => ({
 }));
 
 vi.mock('@hooks/use-context', () => ({
-  useAdenaContext: (): { walletService: object } => ({ walletService: {} }),
+  useAdenaContext: (): { walletService: object } => ({
+    walletService: { equalsPassword: vi.fn().mockResolvedValue(false) },
+  }),
   useWalletContext: (): { initWallet: Mock } => ({ initWallet: vi.fn() }),
 }));
 
@@ -51,7 +53,7 @@ vi.mock('./loading-approve-transaction', () => ({ default: (): null => null }));
 
 import { encodeParameter } from '@common/utils/client-utils';
 import theme from '@styles/theme';
-import { render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { RoutePath } from '@types';
 import type { JSX } from 'react';
 import React from 'react';
@@ -85,6 +87,30 @@ function renderThenUnlock(type: string): void {
 describe('ApproveLogin redirect', () => {
   beforeEach(() => {
     mockNavigate.mockClear();
+  });
+
+  it('shows Caps Lock and rejected-password feedback independently', async () => {
+    mockState = 'LOGIN';
+    mockSearch = searchFor('SIGN_AMINO');
+    render(
+      <ThemeProvider theme={theme}>
+        <ApproveLogin />
+      </ThemeProvider>,
+    );
+    const input = screen.getByPlaceholderText('Password');
+    fireEvent.change(input, { target: { value: 'incorrect' } });
+    fireEvent.keyDown(input, { key: 'Enter', modifierCapsLock: true });
+    expect(screen.getByText('Caps Lock is on')).toBeTruthy();
+    expect(await screen.findByText('Invalid password')).toBeTruthy();
+
+    fireEvent.keyUp(input, { key: 'CapsLock', modifierCapsLock: false });
+    expect(screen.queryByText('Caps Lock is on')).toBeNull();
+    fireEvent.keyUp(input, { key: 'CapsLock', modifierCapsLock: true });
+    expect(screen.getByText('Caps Lock is on')).toBeTruthy();
+    fireEvent.blur(input);
+    expect(screen.queryByText('Caps Lock is on')).toBeNull();
+    fireEvent.change(input, { target: { value: 'retry' } });
+    expect(screen.queryByText('Invalid password')).toBeNull();
   });
 
   // Without this case the request reaches `default`, which answers with no key.
