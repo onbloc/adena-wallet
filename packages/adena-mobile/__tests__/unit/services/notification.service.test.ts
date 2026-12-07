@@ -262,54 +262,95 @@ describe('NotificationService', () => {
     expect(registrations).toHaveLength(1);
   });
 
-  it('releases the registration captured before a wallet reset', async () => {
+  it('releases the registration after a wallet reset and leaves storage empty', async () => {
     const { service, api, push, registrations, store } = await setup();
 
     await service.setEnabled(true);
-    const release = service.prepareReset();
-
-    store.clearAll();
-    await release();
+    await service.reset(async () => store.clearAll());
+    await service.sync();
 
     expect(api.unregister).toHaveBeenCalledWith(registrations[0].identity);
     expect(push.messaging.deleteToken).toHaveBeenCalled();
+    expect(store.getString('notifications')).toBeUndefined();
+  });
+
+  it('waits for a first registration still in flight before wiping, then releases it', async () => {
+    const { service, api, push, registrations, store } = await setup(NotificationPermission.GRANTED);
+    let finish: () => void = () => undefined;
+    let sent: () => void = () => undefined;
+    const putSent = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+
+    (api.register as jest.Mock).mockImplementationOnce(async (identity: DeviceIdentity, registration: DeviceRegistration) => {
+      sent();
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      registrations.push({ id: identity.installationId, identity, registration });
+    });
+    const enabling = service.setEnabled(true);
+
+    await putSent;
+    const wipe = jest.fn(async () => store.clearAll());
+    const resetting = service.reset(wipe);
+
+    await Promise.resolve();
+    expect(wipe).not.toHaveBeenCalled();
+    finish();
+    await enabling;
+    await resetting;
+    await service.sync();
+
+    expect(api.unregister).toHaveBeenCalledWith(registrations[0].identity);
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+    expect(store.getString('notifications')).toBeUndefined();
   });
 
   it('drops the token on reset even when the server cannot be reached', async () => {
-    const { service, api, push } = await setup();
+    const { service, api, push, store } = await setup();
 
     await service.setEnabled(true);
     api.unregister.mockRejectedValueOnce(new Error('offline'));
 
-    await expect(service.prepareReset()()).rejects.toThrow('offline');
+    await service.reset(async () => store.clearAll());
+    await service.sync();
     expect(push.messaging.deleteToken).toHaveBeenCalled();
   });
 
-  it('runs the reset release after a sync already in flight', async () => {
-    const { service, api } = await setup(NotificationPermission.GRANTED);
-    const order: string[] = [];
+  it('keeps the registration when the reset fails', async () => {
+    const { service, api, push } = await setup();
 
-    (api.register as jest.Mock).mockImplementation(async () => {
-      order.push('register');
-    });
-    api.unregister.mockImplementation(async () => {
-      order.push('unregister');
-    });
     await service.setEnabled(true);
-    order.length = 0;
-    const syncing = service.setTopic('sent', false);
-    const release = service.prepareReset()();
+    await expect(service.reset(async () => {
+      throw new Error('Keychain locked');
+    })).rejects.toThrow('Keychain locked');
+    await service.sync();
 
-    await Promise.all([syncing, release]);
-    expect(order).toEqual(['register', 'unregister']);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(push.messaging.deleteToken).not.toHaveBeenCalled();
+    expect(service.getSettings().enabled).toBe(true);
   });
 
   it('does not call the server on reset when the device was never registered', async () => {
-    const { service, api, push } = await setup();
+    const { service, api, push, store } = await setup();
 
-    await service.prepareReset()();
+    await service.reset(async () => store.clearAll());
+    await service.sync();
     expect(api.unregister).not.toHaveBeenCalled();
     expect(push.messaging.deleteToken).toHaveBeenCalled();
+  });
+
+  it('unregisters when turned off after a registration whose response was lost', async () => {
+    const { service, api } = await setup();
+
+    (api.register as jest.Mock).mockRejectedValueOnce(new Error('timeout'));
+    await expect(service.setEnabled(true)).rejects.toThrow('timeout');
+
+    await service.setEnabled(false);
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+    await service.sync();
+    expect(api.unregister).toHaveBeenCalledTimes(1);
   });
 
   it('still unregisters after a token refresh whose re-registration failed', async () => {

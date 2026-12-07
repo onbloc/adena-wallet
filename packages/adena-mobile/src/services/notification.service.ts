@@ -124,21 +124,34 @@ export class NotificationService {
     return this.enqueue(() => this.syncNow());
   }
 
-  // Factory reset wipes local storage, so the registration is captured before and released after it.
-  // The returned step queues behind any in-flight sync and always drops the FCM token, even offline.
-  prepareReset(): () => Promise<void> {
-    const identity = this.repository.getIdentity();
-    const registered = this.repository.getSyncedFingerprint() !== null;
+  // Factory reset runs inside the sync queue, so no sync can be mid-flight while storage is wiped or write
+  // back afterwards. Resolves once `wipe` is done; the server release and token removal follow in the queue.
+  reset(wipe: () => Promise<void>): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.enqueue(async () => {
+        const identity = this.repository.getIdentity();
+        const registered = this.repository.mayBeRegistered();
 
-    return () => this.enqueue(async () => {
-      try {
-        if (identity && registered) {
-          await this.api.unregister(identity);
+        try {
+          await wipe();
         }
-      }
-      finally {
-        await this.messaging.deleteToken().catch(() => undefined);
-      }
+        catch (error) {
+          // The wallet is kept, and so is its registration.
+          reject(error);
+          return;
+        }
+
+        resolve();
+
+        try {
+          if (identity && registered) {
+            await this.api.unregister(identity);
+          }
+        }
+        finally {
+          await this.messaging.deleteToken().catch(() => undefined);
+        }
+      }).catch(() => undefined);
     });
   }
 
@@ -193,13 +206,14 @@ export class NotificationService {
     const synced = this.repository.getSyncedFingerprint();
 
     if (!active) {
-      // Nothing was registered, or a previous unregister already went through.
-      if (synced === null) {
+      // Nothing was sent, or a previous unregister already went through.
+      if (!this.repository.mayBeRegistered()) {
         return;
       }
 
       await this.api.unregister(this.identity());
       this.repository.setSyncedFingerprint(null);
+      this.repository.setMayBeRegistered(false);
       return;
     }
 
@@ -226,6 +240,7 @@ export class NotificationService {
       return;
     }
 
+    this.repository.setMayBeRegistered(true);
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }

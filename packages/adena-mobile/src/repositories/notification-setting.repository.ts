@@ -13,6 +13,8 @@ interface StoredNotificationState {
   proofs?: Record<string, SubscriptionProof>;
   // Fingerprint of the last registration the server accepted; skips redundant syncs.
   syncedFingerprint?: string | null;
+  // Set before a PUT is sent and cleared after a DELETE succeeds: a lost response may still have registered.
+  mayBeRegistered?: boolean;
 }
 
 const sanitizeTopics = (stored: Partial<NotificationTopics> | undefined): NotificationTopics => {
@@ -46,6 +48,8 @@ export interface NotificationSettingRepository {
   setProof(key: string, proof: SubscriptionProof): void;
   getSyncedFingerprint(): string | null;
   setSyncedFingerprint(fingerprint: string | null): void;
+  mayBeRegistered(): boolean;
+  setMayBeRegistered(value: boolean): void;
 }
 
 export class StorageNotificationSettingRepository implements NotificationSettingRepository {
@@ -83,7 +87,7 @@ export class StorageNotificationSettingRepository implements NotificationSetting
   }
 
   setIdentity(identity: DeviceIdentity): void {
-    this.write({ ...identity, proofs: {} });
+    this.write({ ...identity, proofs: {}, syncedFingerprint: null, mayBeRegistered: false });
   }
 
   getProof(key: string): SubscriptionProof | undefined {
@@ -102,5 +106,15 @@ export class StorageNotificationSettingRepository implements NotificationSetting
 
   setSyncedFingerprint(fingerprint: string | null): void {
     this.write({ syncedFingerprint: fingerprint });
+  }
+
+  mayBeRegistered(): boolean {
+    const { mayBeRegistered, syncedFingerprint } = this.read();
+
+    return typeof mayBeRegistered === 'boolean' ? mayBeRegistered : typeof syncedFingerprint === 'string';
+  }
+
+  setMayBeRegistered(value: boolean): void {
+    this.write({ mayBeRegistered: value });
   }
 }

@@ -16,10 +16,9 @@ export const useFactoryReset = (): (() => Promise<void>) => {
   return useCallback(async () => {
     const statusBefore = useSessionStore.getState().status;
 
-    const releasePushRegistration = notificationService.prepareReset();
-
     try {
-      await appResetService.resetAll();
+      // Waits for any push sync in flight; the push server is released afterwards without blocking the reset.
+      await notificationService.reset(() => appResetService.resetAll());
     }
     catch (error) {
       // The session is already closed and data may be half removed: follow what is actually stored.
@@ -36,8 +35,6 @@ export const useFactoryReset = (): (() => Promise<void>) => {
       throw error;
     }
 
-    // Best effort, after the reset succeeded: an unreachable push server must not block it.
-    releasePushRegistration().catch(() => undefined);
     queryClient.clear();
     useDappRequestStore.setState({ queue: [], active: null, inFlight: false });
     useOnboardingStore.getState().clear();
