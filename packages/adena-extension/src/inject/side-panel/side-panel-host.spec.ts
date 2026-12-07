@@ -74,7 +74,8 @@ const setup = (
   const connectPanel = (
     windowId: number,
     url = `${ORIGIN}sidepanel.html#/wallet`,
-    documentId: string | null = `doc-${windowId}`,
+    // Chrome sets documentId only for tab senders, so a side panel has none.
+    documentId: string | null = null,
   ) => {
     const portMessage = createEvent<[unknown]>();
     const disconnect = createEvent<[]>();
@@ -458,25 +459,34 @@ describe('side panel host', () => {
       expect(focused.posted).toContainEqual(expect.objectContaining({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'a1' }));
     });
 
-    it('accepts the answer only from the panel document that shows it', async () => {
+    it('accepts the answer only from a side panel, not a tab or popup page', async () => {
       const { connectPanel, onMessage, focusedWindow } = setup(true);
       connectPanel(1);
       focusedWindow.id = 1;
       const { sendResponse } = await openAgent('a1');
 
-      onMessage.emit({ key: 'a1', status: 'success' }, { url: `${ORIGIN}popup.html`, documentId: 'other' } as chrome.runtime.MessageSender);
+      onMessage.emit({ key: 'a1', status: 'success' }, { url: `${ORIGIN}popup.html` } as chrome.runtime.MessageSender);
+      onMessage.emit(
+        { key: 'a1', status: 'success' },
+        { url: `${ORIGIN}sidepanel.html`, tab: { windowId: 1 } } as chrome.runtime.MessageSender,
+      );
+      expect(sendResponse).not.toHaveBeenCalled();
+
+      onMessage.emit({ key: 'a1', status: 'success' }, { url: `${ORIGIN}sidepanel.html#/approve` } as chrome.runtime.MessageSender);
+      expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'a1', status: 'success' });
+    });
+
+    it('compares documentId when the browser reports one for both sides', async () => {
+      const { connectPanel, onMessage, focusedWindow } = setup(true);
+      connectPanel(1, `${ORIGIN}sidepanel.html`, 'doc-1');
+      focusedWindow.id = 1;
+      const { sendResponse } = await openAgent('a1');
+
+      onMessage.emit({ key: 'a1', status: 'success' }, { url: `${ORIGIN}sidepanel.html`, documentId: 'other' } as chrome.runtime.MessageSender);
       expect(sendResponse).not.toHaveBeenCalled();
 
       onMessage.emit({ key: 'a1', status: 'success' }, { url: `${ORIGIN}sidepanel.html`, documentId: 'doc-1' } as chrome.runtime.MessageSender);
       expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'a1', status: 'success' });
-    });
-
-    it('uses a popup window when the panel cannot be identified by document', async () => {
-      const { connectPanel, focusedWindow } = setup(true);
-      connectPanel(1, `${ORIGIN}sidepanel.html`, null);
-      focusedWindow.id = 1;
-
-      expect((await openAgent('a1')).approval).toBeNull();
     });
 
     it('is not replaced or cancelled by dApp requests', async () => {
