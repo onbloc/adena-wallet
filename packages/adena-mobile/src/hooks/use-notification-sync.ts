@@ -42,19 +42,34 @@ export const useNotificationSync = (navigationReady: boolean): void => {
     };
   }, [hasWallet, notificationService, revision]);
 
-  // Balances and addresses stay hidden behind the lock screen.
+  // Balances and addresses stay hidden behind the lock screen: a push toast is dismissed on lock.
   useEffect(() => {
     if (!unlocked) {
       return undefined;
     }
 
-    return notificationService.onForegroundMessage((message) => {
+    const shown = new Set<number>();
+    const stop = notificationService.onForegroundMessage((message) => {
       const text = [message.title, message.body].filter(Boolean).join('\n');
 
       if (text) {
         useToastStore.getState().show(text, 'info');
+        const id = useToastStore.getState().toast?.id;
+
+        if (id !== undefined) {
+          shown.add(id);
+        }
       }
     });
+
+    return (): void => {
+      stop();
+      const { toast, dismiss } = useToastStore.getState();
+
+      if (toast && shown.has(toast.id)) {
+        dismiss();
+      }
+    };
   }, [notificationService, unlocked]);
 
   useEffect(() => {
