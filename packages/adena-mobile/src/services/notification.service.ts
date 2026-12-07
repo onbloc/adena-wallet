@@ -21,6 +21,8 @@ import { NetworkService } from './network.service';
 import { NO_SUBSCRIPTION_SIGNER, SubscriptionSigner } from './subscription-signer';
 
 export interface PushMessage {
+  // FCM message id; the same tap can arrive through more than one path.
+  messageId?: string;
   title?: string;
   body?: string;
   data: Record<string, string>;

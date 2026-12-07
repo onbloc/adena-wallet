@@ -113,6 +113,7 @@
     "ios": {
       "modulesProvider": {
         "AdenaCloudBackup": "AdenaCloudBackup",
+        "AdenaLaunchNotification": "AdenaLaunchNotification",
         "AdenaQrImageScanner": "AdenaQrImageScanner",
         "AdenaSecureClipboard": "AdenaSecureClipboard"
       }

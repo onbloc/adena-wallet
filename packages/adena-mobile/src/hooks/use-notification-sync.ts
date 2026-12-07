@@ -83,7 +83,15 @@ export const useNotificationSync = (navigationReady: boolean): void => {
       return;
     }
 
+    // The same tap can come from the launch read and the opened listener.
+    const sameTap = opened.messageId !== undefined && opened.messageId === handledRef.current?.messageId;
+
     handledRef.current = opened;
+
+    if (sameTap) {
+      return;
+    }
+
     const network = networkService.getCurrentNetwork();
     const { address, chainId } = opened.data;
     const account = address && chainId === network.chainId ? accountService.findByAddress(address, network) : undefined;

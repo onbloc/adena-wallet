@@ -2,6 +2,7 @@ import React
 import React_RCTAppDelegate
 import ReactAppDependencyProvider
 import UIKit
+import UserNotifications
 
 class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate {
   var window: UIWindow?
@@ -20,6 +21,8 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
       return
     }
 
+    // A cold start from a notification tap only reports it here; JS reads it through AdenaLaunchNotification.
+    AdenaLaunchNotificationStore.capture(connectionOptions.notificationResponse)
     dependencyProvider = RCTAppDependencyProvider()
     reactNativeFactory = RCTReactNativeFactory(delegate: self)
     window = UIWindow(windowScene: windowScene)
@@ -144,5 +147,40 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     #else
     Bundle.main.url(forResource: "main", withExtension: "jsbundle")
     #endif
+  }
+}
+
+// The notification tap that launched the scene, kept until JS takes it.
+@objc(AdenaLaunchNotificationStore)
+public final class AdenaLaunchNotificationStore: NSObject {
+  private static let lock = NSLock()
+  private static var payload: String?
+
+  static func capture(_ response: UNNotificationResponse?) {
+    guard let content = response?.notification.request.content else {
+      return
+    }
+    var data: [String: String] = [:]
+    for case let (key as String, value as String) in content.userInfo {
+      data[key] = value
+    }
+    var message: [String: Any] = ["data": data]
+    message["messageId"] = content.userInfo["gcm.message_id"] as? String
+    message["title"] = content.title.isEmpty ? nil : content.title
+    message["body"] = content.body.isEmpty ? nil : content.body
+    guard let json = try? JSONSerialization.data(withJSONObject: message) else {
+      return
+    }
+    lock.lock()
+    payload = String(data: json, encoding: .utf8)
+    lock.unlock()
+  }
+
+  @objc public static func take() -> String {
+    lock.lock()
+    defer { lock.unlock() }
+    let taken = payload ?? ""
+    payload = nil
+    return taken
   }
 }

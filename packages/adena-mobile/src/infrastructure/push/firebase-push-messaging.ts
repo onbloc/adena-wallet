@@ -17,6 +17,7 @@ import {
 import { PermissionsAndroid, Platform } from 'react-native';
 
 import { NotificationPermission } from '../../domain/notification';
+import NativeAdenaLaunchNotification from '../../native/NativeAdenaLaunchNotification';
 import { PushMessage, PushMessaging, UNAVAILABLE_PUSH_MESSAGING } from '../../services/notification.service';
 
 const toPushMessage = (message: RemoteMessage): PushMessage => {
@@ -27,7 +28,38 @@ const toPushMessage = (message: RemoteMessage): PushMessage => {
       data[key] = value;
     }
   });
-  return { title: message.notification?.title, body: message.notification?.body, data };
+  return { messageId: message.messageId, title: message.notification?.title, body: message.notification?.body, data };
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
+
+// iOS cold start from a tap: the scene's connection options carry it, not React Native Firebase.
+const takeSceneLaunchNotification = async (): Promise<PushMessage | null> => {
+  const raw = await NativeAdenaLaunchNotification?.takeLaunchNotification().catch(() => '');
+  let parsed: unknown;
+
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  }
+  catch {
+    return null;
+  }
+
+  if (!isRecord(parsed) || !isRecord(parsed.data)) {
+    return null;
+  }
+
+  const data: Record<string, string> = {};
+
+  Object.entries(parsed.data).forEach(([key, value]) => {
+    if (typeof value === 'string') {
+      data[key] = value;
+    }
+  });
+
+  const text = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
+
+  return { messageId: text(parsed.messageId), title: text(parsed.title), body: text(parsed.body), data };
 };
 
 const fromAuthorization = (status: number): NotificationPermission => {
@@ -90,8 +122,10 @@ export const createFirebasePushMessaging = (): PushMessaging => {
     onNotificationOpened: listener => onNotificationOpenedApp(messaging, message => listener(toPushMessage(message))),
     getInitialNotification: async (): Promise<PushMessage | null> => {
       const message = await getInitialNotification(messaging);
+      // Taken either way, so a later read cannot replay it.
+      const fromScene = Platform.OS === 'ios' ? await takeSceneLaunchNotification() : null;
 
-      return message ? toPushMessage(message) : null;
+      return message ? toPushMessage(message) : fromScene;
     },
   };
 };

@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react-native';
 
 import { useNotificationSync } from '../../../src/hooks/use-notification-sync';
+import { navigationRef } from '../../../src/navigation/navigation-ref';
 import { PushMessage } from '../../../src/services/notification.service';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
@@ -8,6 +9,8 @@ import { createWrapper } from '../../helpers/query-wrapper';
 
 describe('useNotificationSync', () => {
   let deliver: (message: PushMessage) => void = () => undefined;
+  let open: (message: PushMessage) => void = () => undefined;
+  let initial: PushMessage | null = null;
   const notificationService = {
     sync: jest.fn(async () => undefined),
     onTokenRefresh: jest.fn(() => () => undefined),
@@ -17,18 +20,24 @@ describe('useNotificationSync', () => {
         deliver = () => undefined;
       };
     }),
-    onNotificationOpened: jest.fn(() => () => undefined),
-    getInitialNotification: jest.fn(async () => null),
+    onNotificationOpened: jest.fn((listener: (message: PushMessage) => void) => {
+      open = listener;
+      return () => undefined;
+    }),
+    getInitialNotification: jest.fn(async () => initial),
   };
+  const accountService = { findByAddress: jest.fn(() => undefined), getCurrentAccount: jest.fn(() => null), selectAccount: jest.fn() };
+  const networkService = { getCurrentNetwork: jest.fn(() => ({ chainId: 'gnoland-1' })) };
 
-  const render = () => {
-    const { Wrapper } = createWrapper({ notificationService });
+  const render = (navigationReady = false) => {
+    const { Wrapper } = createWrapper({ notificationService, accountService, networkService });
 
-    return renderHook(() => useNotificationSync(false), { wrapper: Wrapper });
+    return renderHook(() => useNotificationSync(navigationReady), { wrapper: Wrapper });
   };
 
   beforeEach(() => {
     jest.clearAllMocks();
+    initial = null;
     useToastStore.getState().dismiss();
     useSessionStore.setState({ status: SessionStatus.UNLOCKED, revision: 0 });
   });
@@ -52,5 +61,20 @@ describe('useNotificationSync', () => {
     await act(async () => useToastStore.getState().show('Copied'));
     await act(async () => useSessionStore.setState({ status: SessionStatus.LOCKED }));
     expect(useToastStore.getState().toast?.message).toBe('Copied');
+  });
+
+  it('opens Activity once for a launch tap that also arrives through the opened listener', async () => {
+    const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
+
+    jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
+    initial = { messageId: 'm1', data: { chainId: 'gnoland-1', address: 'g1abc' } };
+    await render(true);
+    await act(async () => open({ messageId: 'm1', data: { chainId: 'gnoland-1', address: 'g1abc' } }));
+
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+
+    await act(async () => open({ messageId: 'm2', data: {} }));
+    expect(navigate).toHaveBeenCalledTimes(2);
   });
 });
