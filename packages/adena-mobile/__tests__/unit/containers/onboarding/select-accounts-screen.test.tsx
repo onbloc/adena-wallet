@@ -64,7 +64,7 @@ describe('SelectAccountsScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(useOnboardingStore.getState().hdIndexes).toEqual([5, 7]);
-    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
+    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
   });
 
   it('holds Import until every listed balance has loaded', async () => {

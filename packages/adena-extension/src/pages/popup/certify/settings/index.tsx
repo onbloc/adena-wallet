@@ -16,12 +16,18 @@ const menuMakerInfo: {
   title: string;
   leftIcon: IconName;
   navigatePath:
+    | RoutePath.SettingAgentConnection
     | RoutePath.ConnectedApps
     | RoutePath.AddressBook
     | RoutePath.ChangeNetwork
     | RoutePath.SecurityPrivacy
     | RoutePath.AboutAdena;
 }[] = [
+  {
+    title: 'AI Agent Connection',
+    leftIcon: 'iconWebLink',
+    navigatePath: RoutePath.SettingAgentConnection,
+  },
   {
     title: 'Connected Apps',
     leftIcon: 'iconGlobe',

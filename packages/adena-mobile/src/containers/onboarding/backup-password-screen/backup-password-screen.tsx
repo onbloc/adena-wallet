@@ -3,6 +3,7 @@ import React, { ReactElement, useState } from 'react';
 
 import { BackupPasswordPage, BackupPasswordStep } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
+import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
 import { BACKUP_PASSWORD_ISSUE_MESSAGE, BackupPasswordStrength, evaluateBackupPassword, findBackupPasswordIssue, PasswordIssue } from '../../../security/password-policy';
@@ -54,7 +55,7 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
 
     setBackupPassword(password);
-    navigation.navigate('PushNotifications');
+    navigation.navigate(AFTER_WALLET_SETUP);
   };
 
   // Back from the confirm step returns to choosing the password.

@@ -50,7 +50,7 @@ const steppedSlippage = (current: number, direction: 1 | -1): string => {
   return String(next);
 };
 
-const parsePercentLabel = (label: string): number => Number(label.replace('%', '').replace(',', '.')) || 0;
+const parsePercentLabel = (label: string): number => Number(label.replace(/%/g, '').replace(',', '.')) || 0;
 
 interface SettingRowProps {
   label: string;

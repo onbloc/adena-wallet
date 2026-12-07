@@ -73,6 +73,8 @@ export interface WalletHomePageProps {
   onManageTokens: () => void;
   // Buy is shown disabled when omitted.
   onBuy?: () => void;
+  // Fills the Buy slot while no on-ramp is wired.
+  onSwap?: () => void;
   onSend: () => void;
   onReceive: () => void;
   // Shown until a new wallet's recovery phrase was viewed or its cloud backup confirmed.
@@ -278,7 +280,10 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         {!props.viewOnly && (
           <ActionGrid
             items={[
-              { key: 'buy', label: 'Buy', icon: 'wallet', onPress: props.onBuy, testID: 'home-buy' },
+              // Buy shows only once an on-ramp is wired; until then Swap takes its slot when available.
+              ...(props.onBuy
+                ? [{ key: 'buy', label: 'Buy', icon: 'wallet' as const, onPress: props.onBuy, testID: 'home-buy' }]
+                : props.onSwap ? [{ key: 'swap', label: 'Swap', icon: 'swap' as const, onPress: props.onSwap, testID: 'home-swap' }] : []),
               { key: 'send', label: 'Send', icon: 'send', onPress: props.onSend, testID: 'home-send' },
               { key: 'receive', label: 'Receive', icon: 'receive', onPress: props.onReceive, testID: 'home-receive' },
               { key: 'scan', label: 'Scan', icon: 'scan', onPress: props.onScan, testID: 'home-scan' },

@@ -10,7 +10,7 @@ React Native (CLI, New Architecture, Hermes) wallet for iOS and Android. Both pl
 | --- | --- |
 | Node.js | 26 (`.nvmrc` at the repo root; `engines` requires >= 22.11) |
 | pnpm | 11.28.11 (`corepack enable` picks it up from the root `packageManager`) |
-| iOS | macOS with Xcode (deployment target iOS 15.1), Ruby + Bundler for CocoaPods (`Gemfile`) |
+| iOS | macOS with Xcode (deployment target iOS 15.5), Ruby + Bundler for CocoaPods (`Gemfile`) |
 | Android | Android Studio, JDK 17, SDK Platform 37 + Build-Tools 37.0.0, NDK 27.1.12297006, `ANDROID_HOME` set |
 
 ### Install and run
@@ -137,7 +137,14 @@ One-time setup outside the repository:
 
 ### Release builds (Android)
 
-Release signing is read from Gradle properties and never committed. Put these in `~/.gradle/gradle.properties` (or pass `ORG_GRADLE_PROJECT_<name>` in CI):
+Release signing is read from Gradle properties and never committed. Create the upload key once and keep it (and its passwords) out of the repository:
+
+```sh
+keytool -genkeypair -v -storetype PKCS12 -keystore upload.keystore -alias upload -keyalg RSA -keysize 2048 -validity 10000
+keytool -list -v -keystore upload.keystore -alias upload   # SHA-1 for the Google Cloud OAuth client
+```
+
+With Play App Signing, Google holds the app signing key and the first bundle uploaded to the Play Console registers this key as the upload key. Put these in `~/.gradle/gradle.properties` (or pass `ORG_GRADLE_PROJECT_<name>` in CI):
 
 ```properties
 ADENA_UPLOAD_STORE_FILE=/absolute/path/to/upload.keystore

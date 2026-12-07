@@ -5,6 +5,11 @@ import { AlarmKey, SCHEDULE_ALARMS } from '@common/constants/alarm-key.constant'
 import { TransactionEventStore } from '@common/event-store';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { AUTO_LOCK_TRIGGERED_MESSAGE } from '@common/utils/auto-lock-timer';
+import {
+  initAgentHostBridge,
+  isAgentHostReconnectRequest,
+  syncAgentHostConnection,
+} from '@inject/agent-host/agent-host-bridge';
 import { CommandHandler } from '@inject/message/command-handler';
 import {
   CommandMessage,
@@ -31,6 +36,7 @@ import { InjectionMessage, MessageHandler } from './inject/message';
 
 const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
+initAgentHostBridge(inMemoryProvider);
 
 const transactionEventStore = new TransactionEventStore();
 
@@ -383,6 +389,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Handle ping from content script for connection check
   if (message?.type === 'ping') {
     sendResponse({ status: 'pong' });
+    return true;
+  }
+
+  if (isAgentHostReconnectRequest(message, sender)) {
+    syncAgentHostConnection(inMemoryProvider).then(() => sendResponse({ success: true }));
     return true;
   }
 
