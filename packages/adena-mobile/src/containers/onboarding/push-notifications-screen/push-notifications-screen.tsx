@@ -6,7 +6,7 @@ import { useContainer } from '../../../di/container-provider';
 import { OnboardingStackParamList } from '../../../navigation/types';
 
 // Enable shows the OS prompt; a refusal leaves notifications off (Settings > Notifications).
-// No wallet exists yet, so the device registers on the first sync after one is created.
+// The device registers on the sync that runs once onboarding finishes and the session unlocks.
 export const PushNotificationsScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'PushNotifications'>): ReactElement => {
   const { notificationService } = useContainer();
 

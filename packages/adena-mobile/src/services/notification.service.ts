@@ -97,7 +97,7 @@ export class NotificationService {
   }
 
   // Turning on asks for OS permission first; the switch stays off unless it is granted.
-  // `sync: false` only saves the choice; the next sync (e.g. once a wallet exists) registers it.
+  // `sync: false` only saves the choice; the next sync registers it.
   async setEnabled(enabled: boolean, { sync = true }: { sync?: boolean } = {}): Promise<NotificationPermission> {
     const permission = enabled ? await this.messaging.requestPermission() : await this.messaging.getPermission();
 
