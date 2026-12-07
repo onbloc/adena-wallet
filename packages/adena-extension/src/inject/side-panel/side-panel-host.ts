@@ -320,17 +320,26 @@ export const openApprovalInSidePanel = async (options: {
   }
 
   const current = pendingByPanel.get(port);
-  // An agent approval must be answered by the panel document it was shown in,
-  // as one in a popup window must come from that window.
-  const panelDocumentId = (port.sender as { documentId?: string } | undefined)?.documentId;
-  if ((agent && (current || !panelDocumentId)) || current?.agent) {
+  if ((agent && current) || current?.agent) {
     return null;
   }
 
+  // An agent approval must be answered from a side panel, whose key only this
+  // panel received. Chrome sets documentId only for tab senders, so compare it
+  // only when both sides have one.
+  const panelDocumentId = (port.sender as { documentId?: string } | undefined)?.documentId;
+  const isSidePanelSender = (sender: chrome.runtime.MessageSender): boolean => {
+    const documentId = (sender as { documentId?: string }).documentId;
+    return (
+      !sender.tab
+      && (sender.url ?? '').startsWith(chrome.runtime.getURL(SIDE_PANEL_PAGE))
+      && (!panelDocumentId || !documentId || documentId === panelDocumentId)
+    );
+  };
+
   let settled = false;
   const isResponseSender = (sender: chrome.runtime.MessageSender): boolean =>
-    options.isResponseSender(sender)
-    && (!agent || (sender as { documentId?: string }).documentId === panelDocumentId);
+    options.isResponseSender(sender) && (!agent || isSidePanelSender(sender));
   const onMessage = (message: { key?: string } | undefined, sender: chrome.runtime.MessageSender): void => {
     if (message?.key !== options.key || !isResponseSender(sender)) {
       return;

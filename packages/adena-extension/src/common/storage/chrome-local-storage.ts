@@ -1,4 +1,5 @@
 import { CommonError } from '@common/errors/common';
+import { isSidePanelSurface } from '@common/utils/side-panel';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
 import { Storage } from '.';
@@ -59,6 +60,8 @@ function isStorageKey(key: string): key is StorageKeyTypes {
 
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
+// Only the side panel compares change events against its own writes.
+const tracksOwnWrites = (): boolean => isSidePanelSurface();
 
 /** Whether this document wrote the given ADENA_DATA value itself. */
 export const isOwnLocalStorageWrite = (value: unknown): boolean =>
@@ -169,9 +172,11 @@ export class ChromeLocalStorage implements Storage {
   private write = async (data: unknown): Promise<void> => {
     const serialized = JSON.stringify(data);
     this.lastWritten = serialized;
-    ownWrites.push(serialized);
-    if (ownWrites.length > OWN_WRITES_LIMIT) {
-      ownWrites.shift();
+    if (tracksOwnWrites()) {
+      ownWrites.push(serialized);
+      if (ownWrites.length > OWN_WRITES_LIMIT) {
+        ownWrites.shift();
+      }
     }
     await this.storage.set({ [ChromeLocalStorage.StorageKey]: serialized });
   };
