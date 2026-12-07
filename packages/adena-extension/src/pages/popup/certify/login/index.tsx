@@ -42,6 +42,7 @@ export const Login = (): JSX.Element => {
   const { walletService } = useAdenaContext();
   const location = useLocation();
   const [password, setPassword] = useState('');
+  const latestPasswordRef = useRef(password);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [validateState, setValidateState] = useState(true);
   const { loadAccounts } = useLoadAccounts();
@@ -68,6 +69,7 @@ export const Login = (): JSX.Element => {
   }, [existWallet]);
 
   useEffect(() => {
+    latestPasswordRef.current = password;
     setValidateState(true);
   }, [password]);
 
@@ -86,7 +88,7 @@ export const Login = (): JSX.Element => {
       if (validateEmptyPassword(password)) {
         const result = await walletService.equalsPassword(password);
         if (!result) {
-          setValidateState(false);
+          if (latestPasswordRef.current === password) setValidateState(false);
           return;
         }
         await walletService.updatePassword(password);
@@ -97,7 +99,7 @@ export const Login = (): JSX.Element => {
       }
     }
     catch (e) {
-      setValidateState(false);
+      if (latestPasswordRef.current === password) setValidateState(false);
       console.log(e);
     }
   };

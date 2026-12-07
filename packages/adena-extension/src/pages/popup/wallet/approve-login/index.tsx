@@ -37,6 +37,7 @@ export const ApproveLogin = (): JSX.Element => {
   const { state, loadAccounts } = useLoadAccounts();
   const { currentAccount } = useCurrentAccount();
   const [password, setPassword] = useState('');
+  const latestPasswordRef = useRef(password);
   const [error, setError] = useState<PasswordValidationError | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [requestData, setRequestData] = useState<{ [key in string]: any } | undefined>(undefined);
@@ -75,6 +76,7 @@ export const ApproveLogin = (): JSX.Element => {
   }, [state]);
 
   useEffect(() => {
+    latestPasswordRef.current = password;
     setError(null);
   }, [password]);
 
@@ -110,7 +112,7 @@ export const ApproveLogin = (): JSX.Element => {
     if (currentError === null) {
       currentError = new PasswordValidationError('INVALID_PASSWORD');
     }
-    setError(currentError);
+    if (latestPasswordRef.current === password) setError(currentError);
   };
 
   const redirect = (): void => {

@@ -55,7 +55,7 @@ vi.mock('./loading-approve-transaction', () => ({ default: (): null => null }));
 
 import { encodeParameter } from '@common/utils/client-utils';
 import theme from '@styles/theme';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RoutePath } from '@types';
 import type { JSX } from 'react';
 import React from 'react';
@@ -109,13 +109,38 @@ describe('ApproveLogin redirect', () => {
     fireEvent.keyUp(input, { key: 'CapsLock', modifierCapsLock: false });
     expect(screen.queryByText('Caps Lock is on')).toBeNull();
     fireEvent.mouseDown(input, { modifierCapsLock: true });
-    const nextPassword = document.createElement('input');
-    nextPassword.type = 'password';
-    fireEvent.focusOut(input, { relatedTarget: nextPassword });
+    const forgotPassword = screen.getByRole('button', { name: 'Forgot Password?' });
+    fireEvent.mouseDown(forgotPassword);
+    fireEvent.focusOut(input, { relatedTarget: forgotPassword });
     expect(screen.getByText('Caps Lock is on')).toBeTruthy();
-    fireEvent.focusOut(input);
+    fireEvent.keyUp(forgotPassword, { key: 'Tab', modifierCapsLock: true });
     expect(screen.queryByText('Caps Lock is on')).toBeNull();
     fireEvent.change(input, { target: { value: 'retry' } });
+    expect(screen.queryByText('Invalid password')).toBeNull();
+  });
+
+  it('ignores a rejected password after the input changes', async () => {
+    mockState = 'LOGIN';
+    mockSearch = searchFor('SIGN_AMINO');
+    let resolvePassword!: (result: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => {
+      resolvePassword = resolve;
+    });
+    mockEqualsPassword.mockReturnValueOnce(pending);
+    render(
+      <ThemeProvider theme={theme}>
+        <ApproveLogin />
+      </ThemeProvider>,
+    );
+    const input = screen.getByPlaceholderText('Password');
+    fireEvent.change(input, { target: { value: 'incorrect' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mockEqualsPassword).toHaveBeenLastCalledWith('incorrect');
+    fireEvent.change(input, { target: { value: 'retry' } });
+    await act(async () => {
+      resolvePassword(false);
+      await pending;
+    });
     expect(screen.queryByText('Invalid password')).toBeNull();
   });
 
