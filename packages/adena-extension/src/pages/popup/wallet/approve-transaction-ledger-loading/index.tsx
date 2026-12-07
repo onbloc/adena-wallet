@@ -11,13 +11,13 @@ import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { useNetwork } from '@hooks/use-network';
-import { InjectionMessageInstance } from '@inject/message';
+import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { RoutePath } from '@types';
 import { Account, AdenaLedgerConnector, isLedgerAccount, LedgerError } from 'adena-module';
 import React, { useEffect, useMemo, useState } from 'react';
 
 const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
-  const { params } = useAppNavigate<RoutePath.ApproveTransactionLoading>();
+  const { params, navigate } = useAppNavigate<RoutePath.ApproveTransactionLoading>();
   const { wallet } = useWalletContext();
   const { transactionService } = useAdenaContext();
   const { document, requestData } = params;
@@ -30,6 +30,16 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     return typeof value === 'string' && value.length > 0 ? value : null;
   }, [requestData?.data?.signerAccountId]);
   const shouldBroadcastCommit = requestData?.data?.commit === true;
+  // Like the non-Ledger approval: show the result first, answer the dApp when
+  // the user leaves it, unless the dApp asked to skip the result.
+  const showResult = requestData?.data?.isVisibleResult !== false;
+  const respondWithResult = (response: InjectionMessage): void => {
+    if (showResult) {
+      navigate(RoutePath.ApproveTransactionResult, { state: { response }, replace: true });
+      return;
+    }
+    chrome.runtime.sendMessage(response);
+  };
   const signingAccount = useMemo<Account | null>(() => {
     if (requestedSignerAccountId) {
       return wallet?.accounts.find(account => account.id === requestedSignerAccountId) ?? null;
@@ -92,7 +102,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
           });
 
         if (!response) {
-          chrome.runtime.sendMessage(
+          respondWithResult(
             InjectionMessageInstance.failure(
               WalletResponseFailureType.TRANSACTION_FAILED,
               {
@@ -106,7 +116,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
           return true;
         }
         if (response instanceof TM2Error || response instanceof Error) {
-          chrome.runtime.sendMessage(
+          respondWithResult(
             InjectionMessageInstance.failure(
               WalletResponseFailureType.TRANSACTION_FAILED,
               {
@@ -120,7 +130,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
           return true;
         }
 
-        chrome.runtime.sendMessage(
+        respondWithResult(
           InjectionMessageInstance.success(
             WalletResponseSuccessType.TRANSACTION_SUCCESS,
             response,

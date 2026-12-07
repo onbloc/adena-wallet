@@ -43,6 +43,14 @@ const ApproveTransactionResult: React.FC = () => {
     closeApprovalSurface(response?.key);
   }, [response, navigate, isSuccess]);
 
+  // Answer first: closing can sever the message channel mid-flight.
+  const onClickClose = useCallback(async () => {
+    if (response) {
+      await chrome.runtime.sendMessage(response).catch(() => undefined);
+    }
+    closeApprovalSurface(response?.key);
+  }, [response]);
+
   const onClickViewGnoscan = useCallback(() => {
     if (!response || response.status !== 'success') {
       return;
@@ -67,7 +75,7 @@ const ApproveTransactionResult: React.FC = () => {
       errorMessage={failureErrorMessage}
       onClickViewHistory={onClickViewHistory}
       onClickViewGnoscan={onClickViewGnoscan}
-      onClickClose={onClickViewHistory}
+      onClickClose={onClickClose}
     />
   );
 };
