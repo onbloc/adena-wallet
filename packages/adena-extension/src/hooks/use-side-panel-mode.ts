@@ -39,17 +39,22 @@ export const useSidePanelMode = (): UseSidePanelModeReturn => {
     }
 
     if (shouldOpen) {
-      // Like MetaMask: keep the preference only once the panel really opened,
-      // then hand off from the popup to the panel.
-      openSidePanel(windowIdRef.current)
-        .then(() => setSidePanelMode(true))
+      // Opening the panel closes this popup at once, so the preference is saved
+      // in the same click rather than after the panel opened; undone if it fails.
+      const opening = openSidePanel(windowIdRef.current);
+      const saving = setSidePanelMode(true);
+      setEnabled(true);
+      Promise.all([opening, saving])
         .then(() => {
-          setEnabled(true);
           if (isToolbarPanel()) {
             window.close();
           }
         })
-        .catch(console.warn);
+        .catch((error) => {
+          console.warn(error);
+          setEnabled(false);
+          setSidePanelMode(false).catch(console.warn);
+        });
       return;
     }
 

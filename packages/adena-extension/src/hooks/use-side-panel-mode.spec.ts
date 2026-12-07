@@ -34,7 +34,9 @@ describe('useSidePanelMode', () => {
     window.history.replaceState(null, '', '/');
   });
 
-  it('opens the panel first, then saves the preference and closes the popup', async () => {
+  // Chrome closes the toolbar popup as soon as the panel opens, so anything left
+  // for after open() resolved would never run.
+  it('saves the preference in the same click that opens the panel, then closes the popup', async () => {
     window.history.replaceState(null, '', '/popup.html');
     const { set, open } = mockChrome({ toolbarPopup: true });
     const { result } = await renderReady();
@@ -42,19 +44,19 @@ describe('useSidePanelMode', () => {
     act(() => result.current.toggle(true));
 
     expect(open).toHaveBeenCalledWith({ windowId: 5 });
-    await waitFor(() => expect(window.close).toHaveBeenCalled());
     expect(set).toHaveBeenCalledWith({ ADENA_SIDE_PANEL_MODE: true });
+    await waitFor(() => expect(window.close).toHaveBeenCalled());
     expect(result.current.enabled).toBe(true);
   });
 
-  it('keeps the popup and the preference when the panel did not open', async () => {
+  it('undoes the preference and keeps the popup when the panel did not open', async () => {
     window.history.replaceState(null, '', '/popup.html');
     const { set } = mockChrome({ toolbarPopup: true, openFails: true });
     const { result } = await renderReady();
 
     await act(async () => result.current.toggle(true));
 
-    expect(set).not.toHaveBeenCalled();
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith({ ADENA_SIDE_PANEL_MODE: false }));
     expect(window.close).not.toHaveBeenCalled();
     expect(result.current.enabled).toBe(false);
   });
