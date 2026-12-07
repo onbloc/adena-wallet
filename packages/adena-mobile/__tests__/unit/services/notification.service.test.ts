@@ -178,14 +178,26 @@ describe('NotificationService', () => {
     expect(api.register).not.toHaveBeenCalled();
   });
 
-  it('registers no address on a chain the push server does not follow', async () => {
-    const { service, registrations, container } = await setup();
-    const unsupported = container.networkService.getNetworks().find(network => network.chainId === 'dev.gnoswap');
+  describe('in a release build', () => {
+    const globals = globalThis as { __DEV__?: boolean };
+    const dev = globals.__DEV__;
 
-    container.networkService.selectNetwork(unsupported!.id);
-    await service.setEnabled(true);
-    expect(registrations).toHaveLength(1);
-    expect(registrations[0].registration.subscriptions).toEqual([]);
+    beforeEach(() => {
+      globals.__DEV__ = false;
+    });
+    afterEach(() => {
+      globals.__DEV__ = dev;
+    });
+
+    it('registers no address on a chain the push server does not follow', async () => {
+      const { service, registrations, container } = await setup();
+      const testnet = container.networkService.getNetworks().find(network => network.chainId === 'onyx-1');
+
+      container.networkService.selectNetwork(testnet!.id);
+      await service.setEnabled(true);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0].registration.subscriptions).toEqual([]);
+    });
   });
 
   it('stays off when the OS refuses the permission', async () => {

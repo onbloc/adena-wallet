@@ -49,9 +49,13 @@ export const enabledTopics = (topics: NotificationTopics): NotificationTopic[] =
   NOTIFICATION_TOPIC_OPTIONS.map(option => option.topic).filter(topic => topics[topic]);
 
 // Chains the push server follows; must match `chains` in the server config.
-export const PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1', 'onyx-1'];
+export const PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1'];
 
-export const isPushSupportedChain = (chainId: string): boolean => PUSH_SUPPORTED_CHAIN_IDS.includes(chainId);
+// Development builds also cover the test networks.
+export const DEV_PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1', 'onyx-1', 'dev.gnoswap'];
+
+export const isPushSupportedChain = (chainId: string, dev: boolean = __DEV__): boolean =>
+  (dev ? DEV_PUSH_SUPPORTED_CHAIN_IDS : PUSH_SUPPORTED_CHAIN_IDS).includes(chainId);
 
 // The server rejects larger registrations; accounts past the cap get no pushes.
 export const MAX_PUSH_SUBSCRIPTIONS = 20;
