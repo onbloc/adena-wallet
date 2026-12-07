@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { builtinModules } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 import { crx, type ManifestV3Export } from '@crxjs/vite-plugin';
@@ -69,6 +69,8 @@ export const alias = {
 const NODE_BUILTINS = new Set(builtinModules);
 const POLYFILL_PREFIX = '\0polyfill-node.';
 const SOURCE_DIR = resolve(root, 'src') + '/';
+// The plugin's buffer-es6 throws on `readUInt8()` without an offset, which breaks Ledger.
+const BUFFER_PATH = createRequire(import.meta.url).resolve('buffer/');
 
 /**
  * Node built-in polyfills, resolved before Vite externalizes the built-ins.
@@ -91,6 +93,7 @@ const polyfills = (): Plugin => {
       if (name === 'crypto' && importer?.startsWith(SOURCE_DIR)) {
         throw new Error(`${importer} imports Node's crypto, which bundles as an empty module; use globalThis.crypto`);
       }
+      if (name === 'buffer' || importee === `${POLYFILL_PREFIX}buffer`) return BUFFER_PATH;
       const isInternal = importee.startsWith('\0') || !!importer?.startsWith(POLYFILL_PREFIX);
       if (!isInternal && !NODE_BUILTINS.has(name)) return null;
       return resolveId.call(this, importee, importer, ...rest);

@@ -1,6 +1,6 @@
 {
   "name": "adena-extension",
-  "version": "1.23.0",
+  "version": "1.23.1",
   "private": true,
   "description": "Adena is a friendly browser extension wallet for the Gno.land blockchain.",
   "type": "module",
@@ -68,6 +68,7 @@
     "adena-module": "workspace:*",
     "axios": "1.21.0",
     "bignumber.js": "11.1.5",
+    "buffer": "6.0.3",
     "cosmjs-types": "0.11.0",
     "dayjs": "1.11.23",
     "jotai": "3.0.2",
