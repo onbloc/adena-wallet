@@ -1,10 +1,8 @@
-import { Button, DefaultInput, ErrorText, Text, View } from '@components/atoms';
-import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
+import { Button, CapsLockWarning, DefaultInput, ErrorText, Text, View } from '@components/atoms';
 import { PasswordInput } from '@components/atoms/password-input';
 import { TermsCheckbox, TitleWithDesc } from '@components/molecules';
 import { useCreatePassword } from '@hooks/certify/use-create-password';
 import useAppNavigate from '@hooks/use-app-navigate';
-import { useCapsLock } from '@hooks/use-caps-lock';
 import useLink from '@hooks/use-link';
 import mixins from '@styles/mixins';
 import { RoutePath } from '@types';
@@ -53,7 +51,6 @@ const FormBox = styled.div`
 `;
 
 export const CreatePassword = (): JSX.Element => {
-  const { capsLockOn, capsLockHandlers } = useCapsLock();
   const { openLink } = useLink();
   const { pwdState, confirmPwdState, termsState, errorMessage, buttonState, onKeyDown }
     = useCreatePassword();
@@ -66,7 +63,6 @@ export const CreatePassword = (): JSX.Element => {
         <TitleWithDesc title={text.title} desc={text.desc} />
         <FormBox>
           <PasswordInput
-            {...capsLockHandlers}
             type='password'
             name='pwd'
             placeholder='Password'
@@ -78,7 +74,6 @@ export const CreatePassword = (): JSX.Element => {
             ref={pwdState.ref}
           />
           <DefaultInput
-            {...capsLockHandlers}
             type='password'
             name='confirmPwd'
             placeholder='Confirm Password'
@@ -88,7 +83,7 @@ export const CreatePassword = (): JSX.Element => {
             error={confirmPwdState.error}
           />
           {errorMessage && <ErrorText text={errorMessage} />}
-          <CapsLockWarning active={capsLockOn} />
+          <CapsLockWarning margin={0} />
         </FormBox>
       </StyledContentWrapper>
 

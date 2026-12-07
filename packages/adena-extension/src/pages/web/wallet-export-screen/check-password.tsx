@@ -1,8 +1,6 @@
 import IconWarning from '@assets/web/warning.svg';
-import { Row, View, WebButton, WebErrorText, WebImg, WebInput, WebText } from '@components/atoms';
-import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
+import { CapsLockWarning, Row, View, WebButton, WebErrorText, WebImg, WebInput, WebText } from '@components/atoms';
 import { TermsCheckbox } from '@components/molecules';
-import { useCapsLock } from '@hooks/use-caps-lock';
 import { ExportType } from '@hooks/web/wallet-export/use-wallet-export-screen';
 import { getTheme } from '@styles/theme';
 import React, { useCallback, useMemo, useState } from 'react';
@@ -50,7 +48,6 @@ const WalletExportCheckPassword: React.FC<WalletExportCheckPasswordProps> = ({
   checkPassword,
   moveExport,
 }) => {
-  const { capsLockOn, capsLockHandlers } = useCapsLock();
   const theme = useTheme();
 
   const [password, setPassword] = useState('');
@@ -134,7 +131,6 @@ const WalletExportCheckPassword: React.FC<WalletExportCheckPasswordProps> = ({
 
       <StyledInputBox>
         <WebInput
-          {...capsLockHandlers}
           type='password'
           name='password'
           width='100%'
@@ -144,7 +140,7 @@ const WalletExportCheckPassword: React.FC<WalletExportCheckPasswordProps> = ({
           error={hasError}
         />
         {errorMessage && <WebErrorText text={errorMessage} />}
-        <CapsLockWarning active={capsLockOn} />
+        <CapsLockWarning web />
       </StyledInputBox>
 
       <StyledTermsBox>

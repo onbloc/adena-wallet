@@ -111,9 +111,9 @@ describe('ApproveLogin redirect', () => {
     fireEvent.mouseDown(input, { modifierCapsLock: true });
     const nextPassword = document.createElement('input');
     nextPassword.type = 'password';
-    fireEvent.blur(input, { relatedTarget: nextPassword });
+    fireEvent.focusOut(input, { relatedTarget: nextPassword });
     expect(screen.getByText('Caps Lock is on')).toBeTruthy();
-    fireEvent.blur(input);
+    fireEvent.focusOut(input);
     expect(screen.queryByText('Caps Lock is on')).toBeNull();
     fireEvent.change(input, { target: { value: 'retry' } });
     expect(screen.queryByText('Invalid password')).toBeNull();

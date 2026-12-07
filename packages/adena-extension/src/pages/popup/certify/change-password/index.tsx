@@ -1,9 +1,7 @@
-import { DefaultInput, ErrorText, Text } from '@components/atoms';
-import { CapsLockWarning } from '@components/atoms/caps-lock-warning';
+import { CapsLockWarning, DefaultInput, ErrorText, Text } from '@components/atoms';
 import { PasswordInput } from '@components/atoms/password-input';
 import { CancelAndConfirmButton } from '@components/molecules';
 import { useChangePassword } from '@hooks/certify/use-change-password';
-import { useCapsLock } from '@hooks/use-caps-lock';
 import mixins from '@styles/mixins';
 import type { JSX } from 'react';
 import styled from 'styled-components';
@@ -19,10 +17,6 @@ const StyledFormWrapper = styled.div`
   ${mixins.flex({ align: 'flex-start', justify: 'flex-start' })};
   width: 100%;
   margin-top: 12px;
-
-  & > [role='status'] {
-    margin-top: 12px;
-  }
 `;
 
 const FormBox = styled.div`
@@ -39,7 +33,6 @@ const FormBox = styled.div`
 `;
 
 export const ChangePassword = (): JSX.Element => {
-  const { capsLockOn, capsLockHandlers } = useCapsLock();
   const { currPwdState, newPwdState, confirmPwdState, errorMessage, buttonState, onKeyDown }
     = useChangePassword();
 
@@ -49,7 +42,6 @@ export const ChangePassword = (): JSX.Element => {
       <StyledFormWrapper>
         <FormBox>
           <DefaultInput
-            {...capsLockHandlers}
             type='password'
             name='currPwd'
             placeholder='Current Password'
@@ -60,7 +52,6 @@ export const ChangePassword = (): JSX.Element => {
             ref={currPwdState.ref}
           />
           <PasswordInput
-            {...capsLockHandlers}
             type='password'
             name='newPwd'
             placeholder='New Password'
@@ -71,7 +62,6 @@ export const ChangePassword = (): JSX.Element => {
             evaluationResult={newPwdState.evaluationResult}
           />
           <DefaultInput
-            {...capsLockHandlers}
             type='password'
             name='confirmPwd'
             placeholder='Confirm New Password'
@@ -82,7 +72,7 @@ export const ChangePassword = (): JSX.Element => {
           />
         </FormBox>
         {Boolean(errorMessage) && <ErrorText text={errorMessage} />}
-        <CapsLockWarning active={capsLockOn} />
+        <CapsLockWarning />
       </StyledFormWrapper>
       <CancelAndConfirmButton
         cancelButtonProps={{ onClick: buttonState.onClick.cancel }}
