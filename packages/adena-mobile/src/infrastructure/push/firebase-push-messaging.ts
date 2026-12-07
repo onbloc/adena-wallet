@@ -47,7 +47,7 @@ const ANDROID_RUNTIME_PERMISSION_API = 33;
 
 // Android 13+ needs POST_NOTIFICATIONS at runtime; FCM's requestPermission does not prompt there.
 const requestAndroidPermission = async (): Promise<void> => {
-  if (Platform.OS === 'android' && Number(Platform.Version) >= ANDROID_RUNTIME_PERMISSION_API) {
+  if (Number(Platform.Version) >= ANDROID_RUNTIME_PERMISSION_API) {
     await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
   }
 };
@@ -64,8 +64,13 @@ export const createFirebasePushMessaging = (): PushMessaging => {
   return {
     platform: Platform.OS === 'android' ? 'android' : 'ios',
     getPermission: async () => fromAuthorization(await hasPermission(messaging)),
+    // Firebase's requestPermission always reports AUTHORIZED on Android, so read the result back there.
     requestPermission: async (): Promise<NotificationPermission> => {
-      await requestAndroidPermission();
+      if (Platform.OS === 'android') {
+        await requestAndroidPermission();
+        return fromAuthorization(await hasPermission(messaging));
+      }
+
       return fromAuthorization(await requestPermission(messaging));
     },
     // Auto-init is off in firebase.json, so no FCM id is created before the user opts in.
