@@ -201,7 +201,7 @@ export const ApproveLogin = (): JSX.Element => {
                 onChange={onChange}
                 onKeyDown={onKeyDown}
                 error={error !== null}
-                margin={error !== null ? '0 0 12px' : undefined}
+                margin={error !== null || capsLockOn ? '0 0 12px' : undefined}
                 ref={inputRef}
               />
               {error && <ErrorText text={error.message} />}

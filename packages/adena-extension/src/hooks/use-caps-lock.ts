@@ -1,13 +1,16 @@
-import type { DOMAttributes, KeyboardEvent } from 'react';
+import type { DOMAttributes, KeyboardEvent, MouseEvent } from 'react';
 import { useState } from 'react';
 
 export function useCapsLock(): {
   capsLockOn: boolean;
-  capsLockHandlers: Pick<DOMAttributes<HTMLInputElement>, 'onKeyDownCapture' | 'onKeyUp' | 'onBlur'>;
+  capsLockHandlers: Pick<
+    DOMAttributes<HTMLInputElement>,
+    'onKeyDownCapture' | 'onKeyUp' | 'onMouseDown' | 'onBlur'
+  >;
 } {
   const [capsLockOn, setCapsLockOn] = useState(false);
 
-  const updateCapsLock = (event: KeyboardEvent<HTMLInputElement>): void => {
+  const updateCapsLock = (event: KeyboardEvent<HTMLInputElement> | MouseEvent<HTMLInputElement>): void => {
     setCapsLockOn(event.getModifierState('CapsLock'));
   };
 
@@ -16,7 +19,11 @@ export function useCapsLock(): {
     capsLockHandlers: {
       onKeyDownCapture: updateCapsLock,
       onKeyUp: updateCapsLock,
-      onBlur: (): void => setCapsLockOn(false),
+      onMouseDown: updateCapsLock,
+      onBlur: ({ relatedTarget }): void => {
+        if (relatedTarget instanceof HTMLInputElement && relatedTarget.type === 'password') return;
+        setCapsLockOn(false);
+      },
     },
   };
 }

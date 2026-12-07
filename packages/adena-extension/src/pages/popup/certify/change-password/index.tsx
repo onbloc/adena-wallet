@@ -19,6 +19,10 @@ const StyledFormWrapper = styled.div`
   ${mixins.flex({ align: 'flex-start', justify: 'flex-start' })};
   width: 100%;
   margin-top: 12px;
+
+  & > [role='status'] {
+    margin-top: 12px;
+  }
 `;
 
 const FormBox = styled.div`

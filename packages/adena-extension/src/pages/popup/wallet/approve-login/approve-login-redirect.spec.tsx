@@ -31,9 +31,11 @@ vi.mock('@hooks/use-load-accounts', () => ({
   }),
 }));
 
+const mockEqualsPassword = vi.fn().mockResolvedValue(false);
+const mockSetState = vi.fn();
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): { walletService: object } => ({
-    walletService: { equalsPassword: vi.fn().mockResolvedValue(false) },
+    walletService: { equalsPassword: mockEqualsPassword, updatePassword: vi.fn() },
   }),
   useWalletContext: (): { initWallet: Mock } => ({ initWallet: vi.fn() }),
 }));
@@ -45,7 +47,7 @@ vi.mock('@hooks/use-current-account', () => ({
 // Keep the real module: `@states` builds atoms at import time.
 vi.mock('jotai', async () => ({
   ...(await vi.importActual<typeof import('jotai')>('jotai')),
-  useAtom: (): [undefined, Mock] => [undefined, vi.fn()],
+  useAtom: (): [undefined, Mock] => [undefined, mockSetState],
 }));
 
 // The FINISH branch renders this; its contents are irrelevant to routing.
@@ -53,7 +55,7 @@ vi.mock('./loading-approve-transaction', () => ({ default: (): null => null }));
 
 import { encodeParameter } from '@common/utils/client-utils';
 import theme from '@styles/theme';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RoutePath } from '@types';
 import type { JSX } from 'react';
 import React from 'react';
@@ -87,6 +89,7 @@ function renderThenUnlock(type: string): void {
 describe('ApproveLogin redirect', () => {
   beforeEach(() => {
     mockNavigate.mockClear();
+    mockSetState.mockClear();
   });
 
   it('shows Caps Lock and rejected-password feedback independently', async () => {
@@ -105,12 +108,36 @@ describe('ApproveLogin redirect', () => {
 
     fireEvent.keyUp(input, { key: 'CapsLock', modifierCapsLock: false });
     expect(screen.queryByText('Caps Lock is on')).toBeNull();
-    fireEvent.keyUp(input, { key: 'CapsLock', modifierCapsLock: true });
+    fireEvent.mouseDown(input, { modifierCapsLock: true });
+    const nextPassword = document.createElement('input');
+    nextPassword.type = 'password';
+    fireEvent.blur(input, { relatedTarget: nextPassword });
     expect(screen.getByText('Caps Lock is on')).toBeTruthy();
     fireEvent.blur(input);
     expect(screen.queryByText('Caps Lock is on')).toBeNull();
     fireEvent.change(input, { target: { value: 'retry' } });
     expect(screen.queryByText('Invalid password')).toBeNull();
+  });
+
+  it('finishes a successful unlock without rendering Invalid password', async () => {
+    mockState = 'LOGIN';
+    mockSearch = searchFor('SIGN_AMINO');
+    mockEqualsPassword.mockResolvedValueOnce(true);
+    // Clearing the password clears errors in an effect. Check every committed render.
+    const onRender = vi.fn(() => Boolean(screen.queryByText('Invalid password')));
+    render(
+      <ThemeProvider theme={theme}>
+        <React.Profiler id='approve-login' onRender={onRender}>
+          <ApproveLogin />
+        </React.Profiler>
+      </ThemeProvider>,
+    );
+    const input = screen.getByPlaceholderText('Password');
+    fireEvent.change(input, { target: { value: 'correct' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    await waitFor(() => expect(mockSetState).toHaveBeenCalledWith('FINISH'));
+    expect(onRender).not.toHaveReturnedWith(true);
   });
 
   // Without this case the request reaches `default`, which answers with no key.

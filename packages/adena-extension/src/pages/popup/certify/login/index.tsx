@@ -134,7 +134,7 @@ export const Login = (): JSX.Element => {
             onChange={onChangePasswordInput}
             onKeyDown={onKeyEventUnLockButton}
             error={!validateState}
-            margin={!validateState ? '0 0 12px' : undefined}
+            margin={!validateState || capsLockOn ? '0 0 12px' : undefined}
             ref={inputRef}
           />
           {!validateState && <ErrorText text={invalidPasswordMessage} />}
