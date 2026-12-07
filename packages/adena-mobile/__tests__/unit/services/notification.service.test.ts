@@ -332,6 +332,22 @@ describe('NotificationService', () => {
     expect(service.getSettings().enabled).toBe(true);
   });
 
+  it('still wipes and settles when the push state cannot be read', async () => {
+    const { service, api, push, store } = await setup();
+
+    await service.setEnabled(true);
+    jest.spyOn(store, 'getString').mockImplementation(() => {
+      throw new Error('Storage unreadable');
+    });
+    const wipe = jest.fn(async () => undefined);
+
+    await expect(service.reset(wipe)).resolves.toBeUndefined();
+    await service.sync().catch(() => undefined);
+    expect(wipe).toHaveBeenCalledTimes(1);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+  });
+
   it('does not call the server on reset when the device was never registered', async () => {
     const { service, api, push, store } = await setup();
 

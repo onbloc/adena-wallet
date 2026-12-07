@@ -129,8 +129,17 @@ export class NotificationService {
   reset(wipe: () => Promise<void>): Promise<void> {
     return new Promise((resolve, reject) => {
       this.enqueue(async () => {
-        const identity = this.repository.getIdentity();
-        const registered = this.repository.mayBeRegistered();
+        let identity: DeviceIdentity | undefined;
+        let registered = false;
+
+        // Best effort: unreadable push state must not block the wipe.
+        try {
+          identity = this.repository.getIdentity();
+          registered = this.repository.mayBeRegistered();
+        }
+        catch {
+          identity = undefined;
+        }
 
         try {
           await wipe();
@@ -151,7 +160,7 @@ export class NotificationService {
         finally {
           await this.messaging.deleteToken().catch(() => undefined);
         }
-      }).catch(() => undefined);
+      }).catch(reject);
     });
   }
 
