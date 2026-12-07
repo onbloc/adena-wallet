@@ -8,7 +8,7 @@ describe('isPushSupportedChain', () => {
   });
 
   it('also accepts the test networks in development builds', () => {
-    ['gnoland-1', 'onyx-1', 'dev.gnoswap'].forEach(chainId => expect(isPushSupportedChain(chainId, true)).toBe(true));
-    expect(isPushSupportedChain('custom-1', true)).toBe(false);
+    ['gnoland-1', 'onyx-1'].forEach(chainId => expect(isPushSupportedChain(chainId, true)).toBe(true));
+    expect(isPushSupportedChain('dev.gnoswap', true)).toBe(false);
   });
 });

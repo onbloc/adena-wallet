@@ -52,7 +52,7 @@ export const enabledTopics = (topics: NotificationTopics): NotificationTopic[] =
 export const PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1'];
 
 // Development builds also cover the test networks.
-export const DEV_PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1', 'onyx-1', 'dev.gnoswap'];
+export const DEV_PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1', 'onyx-1'];
 
 export const isPushSupportedChain = (chainId: string, dev: boolean = __DEV__): boolean =>
   (dev ? DEV_PUSH_SUPPORTED_CHAIN_IDS : PUSH_SUPPORTED_CHAIN_IDS).includes(chainId);
