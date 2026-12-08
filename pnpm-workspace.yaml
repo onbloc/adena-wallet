@@ -24,7 +24,7 @@ overrides:
   ws: 8.23.0
   # Keep a single copy of the chain clients and their codecs.
   '@bufbuild/protobuf': 2.17.0
-  '@gnolang/tm2-js-client': 3.3.0
+  '@gnolang/tm2-js-client': 4.0.0
   '@gnolang/tm2-rpc': 2.0.2
   '@cosmjs/amino': 0.39.0
   '@cosmjs/crypto': 0.39.0

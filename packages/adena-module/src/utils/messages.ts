@@ -332,7 +332,8 @@ function encodeMessageValue(message: { type: string; value: any }) {
         caller: value.caller,
         send: value.send || null,
         package: value.package ? createMemPackage(value.package) : undefined,
-        max_deposit: value?.max_deposit || ''
+        max_deposit: value?.max_deposit || '',
+        max_send: value?.max_send || ''
       });
       return Any.create({
         type_url: MsgEndpoint.MSG_RUN,
@@ -587,6 +588,7 @@ export interface RawVmRunMessage {
   caller: string;
   send: string;
   max_deposit: string;
+  max_send?: string;
   package: RawMemPackage;
 }
 

@@ -56,7 +56,7 @@ describe('Transaction Sign', () => {
   let mockProvider: Provider;
 
   beforeEach(() => {
-    mockProvider = new JSONRPCProvider('');
+    mockProvider = new JSONRPCProvider({} as ConstructorParameters<typeof JSONRPCProvider>[0]);
     mockProvider.getStatus = vi.fn().mockResolvedValue({
       node_info: {
         network: 'dev'

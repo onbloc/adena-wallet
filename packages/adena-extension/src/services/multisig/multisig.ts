@@ -767,6 +767,7 @@ function mapRawTransactionMessage(message: ContractMessage): RawTxMessageType {
         caller: runMessage.caller,
         send: runMessage.send,
         max_deposit: runMessage.max_deposit,
+        max_send: runMessage.max_send,
         package: mapRawMemPackage(runMessage.package),
       };
     }

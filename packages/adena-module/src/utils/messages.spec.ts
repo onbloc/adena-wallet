@@ -247,3 +247,40 @@ describe('session messages', () => {
     expect(decoded[0]).not.toHaveProperty('spend_period');
   });
 });
+
+describe('run messages', () => {
+  function makeRunDocument(maxSend?: string): Document {
+    const document = makeDocument();
+    document.msgs = [
+      {
+        type: MsgEndpoint.MSG_RUN,
+        value: {
+          caller: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5',
+          send: '',
+          max_deposit: '',
+          ...(maxSend === undefined ? {} : { max_send: maxSend }),
+          package: {
+            name: 'main',
+            path: '',
+            files: [{ name: 'main.gno', body: 'package main' }]
+          }
+        }
+      } as unknown as Document['msgs'][number]
+    ];
+    return document;
+  }
+
+  // The signed document is rebuilt from the encoded tx, so a dropped max_send
+  // would sign different bytes than the dApp asked for.
+  it('keeps max_send through documentToTx and decodeTxMessages', () => {
+    const tx = documentToTx(makeRunDocument('1000ugnot'));
+
+    expect(decodeTxMessages(tx.messages)[0].max_send).toBe('1000ugnot');
+  });
+
+  it('encodes an omitted max_send as empty', () => {
+    const tx = documentToTx(makeRunDocument());
+
+    expect(decodeTxMessages(tx.messages)[0].max_send).toBe('');
+  });
+});
