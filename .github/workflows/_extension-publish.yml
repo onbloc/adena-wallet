@@ -267,6 +267,7 @@ jobs:
           paths: |
             packages/adena-extension/
             packages/adena-module/
+            packages/sdk/
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
