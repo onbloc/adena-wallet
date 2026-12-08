@@ -473,10 +473,9 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - Secrets and where they live:
   - Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa,
     and of the `npm-release` environment for rc and release.
-  - `RELEASE_APP_PRIVATE_KEY` is a secret of `npm-release` and
-    `version-bump` only, never at repository or organization level. Only the
-    rc pin job, rc/release publishing and the version bump use it.
-    `version-bump` is limited to `main` and shared with the extension's bump.
+  - `RELEASE_APP_PRIVATE_KEY` is an organization secret and `RELEASE_APP_ID`
+    an organization variable. Only the rc pin job, rc/release publishing and
+    the version bump use them; the bump runs from `main` only.
   - qa pushes its tags and the promotion lock with the workflow token.
 - A qa run builds a branch, workflow included, so the environments carry the
   protection:
