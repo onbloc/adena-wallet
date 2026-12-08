@@ -60,7 +60,7 @@ export class LedgerKeyring implements Keyring {
     if (!isSamePublicKey(devicePublicKey, publicKey)) {
       throw new LedgerError(
         'AccountMismatch',
-        'Connected Ledger device does not match the signing account'
+        'Connected Ledger device does not match the signing account',
       );
     }
   }
@@ -68,7 +68,7 @@ export class LedgerKeyring implements Keyring {
   toData() {
     return {
       id: this.id,
-      type: this.type
+      type: this.type,
     };
   }
 
@@ -106,7 +106,7 @@ export class LedgerKeyring implements Keyring {
     const signedTx = await makeSignedTx(wallet, document);
     return {
       signed: signedTx,
-      signature: signedTx.signatures
+      signature: signedTx.signatures,
     };
   }
 
@@ -116,7 +116,7 @@ export class LedgerKeyring implements Keyring {
     }
     // Broadcasting an already-signed tx does not derive a key; accountIndex is inert.
     const wallet = Tm2Wallet.fromLedger(this.connector, {
-      accountIndex: getAddressIndex(hdPath)
+      accountIndex: getAddressIndex(hdPath),
     });
     wallet.connect(provider);
     return wallet.sendTransaction(signedTx, TransactionEndpoint.BROADCAST_TX_SYNC);
@@ -127,7 +127,7 @@ export class LedgerKeyring implements Keyring {
       throw new Error('Ledger connector does not found');
     }
     const wallet = Tm2Wallet.fromLedger(this.connector, {
-      accountIndex: getAddressIndex(hdPath)
+      accountIndex: getAddressIndex(hdPath),
     });
     wallet.connect(provider);
     return wallet.sendTransaction(signedTx, TransactionEndpoint.BROADCAST_TX_COMMIT);

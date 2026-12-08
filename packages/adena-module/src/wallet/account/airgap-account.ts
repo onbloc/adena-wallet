@@ -58,7 +58,7 @@ export class AirgapAccount implements Account {
       publicKey: Array.from(this.publicKey),
       addressBytes: Array.from(this.addressBytes),
       name: this._name,
-      hdPath: undefined
+      hdPath: undefined,
     };
   }
 
@@ -74,7 +74,7 @@ export class AirgapAccount implements Account {
       type,
       publicKey: [],
       addressBytes: Array.from(addressBytes),
-      name
+      name,
     });
   }
 
@@ -86,7 +86,7 @@ export class AirgapAccount implements Account {
       keyringId: accountInfo.keyringId,
       publicKey: accountInfo.publicKey,
       name: accountInfo.name,
-      addressBytes: accountInfo.addressBytes
+      addressBytes: accountInfo.addressBytes,
     });
   }
 }

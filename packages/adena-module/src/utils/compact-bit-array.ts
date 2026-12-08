@@ -7,14 +7,14 @@ export function createCompactBitArray(bitCount: number): CompactBitArray {
 
   return {
     extra_bits_stored: bitCount % 8,
-    elems: new Uint8Array(Math.ceil(bitCount / 8))
+    elems: new Uint8Array(Math.ceil(bitCount / 8)),
   };
 }
 
 export function compactBitArraySetIndex(
   bitArray: CompactBitArray,
   index: number,
-  value: boolean
+  value: boolean,
 ): void {
   const totalBits = bitArray.elems.length * 8 - ((8 - bitArray.extra_bits_stored) % 8);
   if (!Number.isInteger(index) || index < 0 || index >= totalBits) {

@@ -23,7 +23,7 @@ class RejectingTransport extends Transport {
         Buffer.from([version.length]),
         version,
         Buffer.from([1, 0]),
-        OK
+        OK,
       ]);
     }
     if (cla === 0x55 && ins === 0x00) {
