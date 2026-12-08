@@ -364,19 +364,31 @@ Chromium, Firefox) before a release.
 
 ## Releasing to npm
 
-The **Release adena-mcp** workflow (`.github/workflows/adena-mcp-npm.yml`) is
-run by hand from the Actions tab, or for qa by pushing a request tag (below). Each run plans the version from the
-`adena-wallet/mcp-v*` tags, builds the platform packages (in parallel; tests,
-vet and lint run in the `adena-mcp CI` workflow, not here) and the
-`@adena-wallet/mcp` launcher on macOS (signing the macOS binaries with the
-hardened runtime), tags the commit (reserving the version for it) and
-publishes them to npm. Without any release tag, versions start at `0.0.1`.
+Three workflows, run by hand from the Actions tab:
 
-| Channel | Version | npm dist-tag | Branch | Inputs |
-|---|---|---|---|---|
-| `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any | none. X.Y.Z is always the patch after the latest release; builds differ by their timestamp |
-| `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` | `version`: X.Y.Z, or `bump` (patch, minor, major) applied to the latest release |
-| `release` | `X.Y.Z` of an rc | `latest` | `main` | `rc_tag` (required), e.g. `adena-wallet/mcp-v0.2.0-rc.1796117400`. The rc's commit is rebuilt |
+| Workflow | Inputs | Does |
+|---|---|---|
+| **adena-mcp Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `npm/mcp/package.json` on `main` |
+| **adena-mcp QA/RC Build** (`mcp-tag.yml`) | `channel` (qa, rc) | Publishes a qa or rc build of that version; qa also runs on a pushed request tag (below) |
+| **adena-mcp Release** (`mcp-release.yml`) | `rc_tag` | Publishes an rc's X.Y.Z as the release |
+
+The last two plan the version from `npm/mcp/package.json` and the
+`adena-wallet/mcp-v*` tags, then `_mcp-publish.yml` builds the platform
+packages (in parallel; tests, vet and lint run in the `adena-mcp CI` workflow,
+not here) and the `@adena-wallet/mcp` launcher on macOS (signing the macOS
+binaries with the hardened runtime), tags the commit (reserving the version for
+it) and publishes them to npm.
+
+| Channel | Version | npm dist-tag | Branch |
+|---|---|---|---|
+| `qa` | `X.Y.Z-qa.<unix seconds>` | `qa` | any |
+| `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` |
+| `release` | `X.Y.Z` of an rc, e.g. `adena-wallet/mcp-v0.2.0-rc.1796117400`; the rc's commit is rebuilt | `latest` | `main` |
+
+X.Y.Z is the version in `npm/mcp/package.json`. It must be above the latest
+release, so a cycle starts with a bump (patch by default; bump again to minor
+or major before the rc if the changes call for it). The build stamps the
+version on every npm package; the plugin files are pinned separately (below).
 
 **Tags.** All adena-mcp tags start with `adena-wallet/mcp-`, so they never
 match the extension's `v*.*.*` release tags.
@@ -439,7 +451,7 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   release are skipped. A release whose tag already exists is accepted only
   from the same rc commit.
 - While `main` pins a version that is not released yet (the initial pin), an
-  rc plans at least that version, since `main`'s pin only moves forward.
+  rc must be at least that version, since `main`'s pin only moves forward.
 - Runs are not queued against each other, so none is ever cancelled. Each
   publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
   points the channel's dist-tag at the newest published build of that channel,
@@ -455,13 +467,16 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   known to have stopped.
 - `release` takes the rc to release by name, so re-running it releases the
   same rc even if a newer one appeared meanwhile.
-- rc and release runs also create a GitHub release for the tag.
+- rc and release runs also create a GitHub release for the tag (an rc as a
+  prerelease, never marked Latest), with the npm install line and the PRs that
+  touched `misc/adena-mcp/` since the previous release.
 - Secrets and where they live:
   - Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa,
     and of the `npm-release` environment for rc and release.
-  - `RELEASE_APP_PRIVATE_KEY` is a secret of `npm-release` only, never at
-    repository or organization level. Only the rc pin job and rc/release
-    publishing use it.
+  - `RELEASE_APP_PRIVATE_KEY` is a secret of `npm-release` and
+    `version-bump` only, never at repository or organization level. Only the
+    rc pin job, rc/release publishing and the version bump use it.
+    `version-bump` is limited to `main` and shared with the extension's bump.
   - qa pushes its tags and the promotion lock with the workflow token.
 - A qa run builds a branch, workflow included, so the environments carry the
   protection:

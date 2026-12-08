@@ -1,0 +1,117 @@
+name: adena-mcp Release
+
+# Promotes an rc: publishes the X.Y.Z of the named rc tag, rebuilt from its
+# commit, as dist-tag latest, then pins main to the newest release. The rc's
+# commit must be on main, or be its rc pin commit, and the rc must be on npm.
+# See misc/adena-mcp/README.md for the full release flow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rc_tag:
+        description: "rc tag to release, e.g. adena-wallet/mcp-v0.2.0-rc.1796117400"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "release runs from main only" >&2
+            exit 1
+          fi
+
+      # Dispatch inputs reach the shell only through env. shell: bash adds
+      # pipefail, so a failed plan stops here instead of passing empty outputs.
+      - name: Plan the version
+        id: plan
+        shell: bash
+        env:
+          RC_TAG: ${{ inputs.rc_tag }}
+        run: node misc/adena-mcp/npm/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Resolve the commit
+        id: ref
+        env:
+          FROM_TAG: ${{ steps.plan.outputs.from_tag }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          RETRY: ${{ steps.plan.outputs.retry }}
+        run: |
+          ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
+          # Anyone with push access can make a tag; release only commits on main,
+          # or an rc pin commit: one parent on main, changing only the pin files.
+          # Fully qualified: a tag named origin/main would win over the branch.
+          if ! git merge-base --is-ancestor "$ref" refs/remotes/origin/main; then
+            parents=$(git rev-list --parents -n 1 "$ref" | wc -w)
+            changed=$(git diff --name-only "$ref^" "$ref" | paste -sd, -)
+            if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$ref^" refs/remotes/origin/main \
+              || ! node misc/adena-mcp/npm/release.mjs pin-commit --files "$changed"; then
+              echo "::error::$FROM_TAG points at $ref, which is neither on main nor an rc pin commit on top of it"
+              exit 1
+            fi
+          fi
+          # An rc is tagged before it is uploaded, so its tag alone does not mean
+          # testers got it: release only an rc that is on npm.
+          rc_version="${FROM_TAG#adena-wallet/mcp-v}"
+          if [ -z "$(npm view "@adena-wallet/mcp@$rc_version" version --prefer-online 2> /dev/null)" ]; then
+            echo "::error::$FROM_TAG was tagged but @adena-wallet/mcp@$rc_version is not on npm; re-run that rc first"
+            exit 1
+          fi
+          # A release that is already tagged is a retry only from the same rc commit.
+          if [ "$RETRY" = "true" ] && [ "$(git rev-list -n 1 "refs/tags/$TAG")" != "$ref" ]; then
+            echo "::error::$TAG is already released from another commit"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      # A release must ship plugin files that pin it, and its rc was built from
+      # the version file, so the rc commit must hold X.Y.Z in both.
+      - name: Check the versions
+        env:
+          CORE: ${{ steps.plan.outputs.core }}
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          git checkout --quiet "$REF"
+          if ! node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+            echo "::error::the rc commit does not pin $CORE"
+            exit 1
+          fi
+          if [ "$(jq -r .version misc/adena-mcp/npm/mcp/package.json)" != "$CORE" ]; then
+            echo "::error::misc/adena-mcp/npm/mcp/package.json at the rc commit is not $CORE"
+            exit 1
+          fi
+
+  publish:
+    needs: plan
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_mcp-publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      npm_tag: ${{ needs.plan.outputs.npm_tag }}
+      ref: ${{ needs.plan.outputs.ref }}
+    secrets: inherit
