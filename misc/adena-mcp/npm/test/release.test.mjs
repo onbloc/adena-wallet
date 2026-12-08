@@ -5,7 +5,6 @@ import path from 'node:path';
 import { test } from 'node:test';
 
 import {
-  bumpVersion,
   compareVersions,
   highestForChannel,
   latestRelease,
@@ -38,16 +37,13 @@ test('orders versions by semver precedence', () => {
   assert.equal(compareVersions('0.1.0', '0.1.0'), 0);
 });
 
-test('bumps and stamps versions', () => {
-  assert.equal(bumpVersion('1.2.3', 'patch'), '1.2.4');
-  assert.equal(bumpVersion('1.2.3', 'minor'), '1.3.0');
-  assert.equal(bumpVersion('1.2.3', 'major'), '2.0.0');
+test('stamps versions', () => {
   assert.equal(unixTimestamp(new Date('2026-12-01T09:30:00.123Z')), TS);
 });
 
-test('starts from 0.0.1 without tags', () => {
+test('builds the version file without tags', () => {
   assert.equal(latestRelease([]), null);
-  assert.deepEqual(planRelease({ channel: 'qa', tags: [], timestamp: TS }), {
+  assert.deepEqual(planRelease({ channel: 'qa', tags: [], next: '0.0.1', timestamp: TS }), {
     version: `0.0.1-qa.${TS}`,
     core: '0.0.1',
     tag: tag(`0.0.1-qa.${TS}`),
@@ -55,23 +51,25 @@ test('starts from 0.0.1 without tags', () => {
     fromTag: '',
     retry: false,
   });
-  assert.equal(planRelease({ channel: 'rc', tags: [], bump: 'minor', timestamp: TS }).version, `0.1.0-rc.${TS}`);
+  assert.equal(planRelease({ channel: 'rc', tags: [], next: '0.1.0', timestamp: TS }).version, `0.1.0-rc.${TS}`);
 });
 
-test('builds qa and rc above the latest release', () => {
+test('builds qa and rc of the version file above the latest release', () => {
   const tags = [tag('0.1.0'), tag('0.1.1-qa.1795996800'), tag('0.2.0-rc.1795996800'), 'v1.22.5'];
   assert.equal(latestRelease(tags), '0.1.0');
-  assert.equal(planRelease({ channel: 'qa', tags, timestamp: TS }).version, `0.1.1-qa.${TS}`);
-  // qa ignores a requested version: its X.Y.Z always follows the latest release.
-  assert.equal(planRelease({ channel: 'qa', tags, version: '0.3.0', timestamp: TS }).version, `0.1.1-qa.${TS}`);
-  assert.equal(planRelease({ channel: 'rc', tags, version: '0.3.0', timestamp: TS }).version, `0.3.0-rc.${TS}`);
+  assert.equal(planRelease({ channel: 'qa', tags, next: '0.1.1', timestamp: TS }).version, `0.1.1-qa.${TS}`);
+  assert.equal(planRelease({ channel: 'qa', tags, next: '0.3.0', timestamp: TS }).version, `0.3.0-qa.${TS}`);
 
-  const rc = planRelease({ channel: 'rc', tags, bump: 'minor', timestamp: TS });
+  const rc = planRelease({ channel: 'rc', tags, next: '0.2.0', timestamp: TS });
   assert.equal(rc.version, `0.2.0-rc.${TS}`);
   assert.equal(rc.npmTag, 'rc');
 
-  assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.1.0' }), /above the latest release/);
-  assert.throws(() => planRelease({ channel: 'rc', tags, version: '0.2.0-rc.1' }), /must be X.Y.Z/);
+  // A released version starts the next cycle with a bump.
+  for (const channel of ['qa', 'rc']) {
+    assert.throws(() => planRelease({ channel, tags, next: '0.1.0', timestamp: TS }), /bump the version first/);
+  }
+  assert.throws(() => planRelease({ channel: 'rc', tags, next: '0.2.0-rc.1', timestamp: TS }), /must be X.Y.Z/);
+  assert.throws(() => planRelease({ channel: 'qa', tags, timestamp: TS }), /must be X.Y.Z/);
 });
 
 test('releases the core of a named rc', () => {
@@ -132,10 +130,10 @@ test('pins the plugin files without touching other content', () => {
 
 test('re-plans the same qa or rc version from the same timestamp', () => {
   const tags = [tag('0.1.0')];
-  const first = planRelease({ channel: 'qa', tags, timestamp: '1796117400' });
-  const again = planRelease({ channel: 'qa', tags: [...tags, first.tag], timestamp: '1796117400' });
+  const first = planRelease({ channel: 'qa', tags, next: '0.1.1', timestamp: '1796117400' });
+  const again = planRelease({ channel: 'qa', tags: [...tags, first.tag], next: '0.1.1', timestamp: '1796117400' });
   assert.equal(again.version, first.version);
-  assert.throws(() => planRelease({ channel: 'qa', tags, timestamp: '2026-12-01' }), /timestamp must be digits/);
+  assert.throws(() => planRelease({ channel: 'qa', tags, next: '0.1.1', timestamp: '2026-12-01' }), /timestamp must be digits/);
 });
 
 test('points each dist-tag at the newest build of its channel', () => {
@@ -161,22 +159,22 @@ test('a pin commit may change only the pin files', () => {
   assert.ok(onlyPinFiles(PIN_PATHS));
   assert.ok(!onlyPinFiles([]));
   assert.ok(!onlyPinFiles(['misc/adena-mcp/plugin/.mcp.json', 'misc/adena-mcp/npm/release.mjs']));
-  assert.ok(!onlyPinFiles(['.github/workflows/adena-mcp-npm.yml']));
+  assert.ok(!onlyPinFiles(['.github/workflows/mcp-tag.yml']));
 });
 
 test('an rc reaches the version main pins but has not released', () => {
   // The initial pin, before any release.
-  assert.equal(planRelease({ channel: 'rc', tags: [], timestamp: TS, pinned: '0.1.0' }).core, '0.1.0');
-  assert.equal(planRelease({ channel: 'rc', tags: [], bump: 'major', timestamp: TS, pinned: '0.1.0' }).core, '1.0.0');
+  assert.equal(planRelease({ channel: 'rc', tags: [], next: '0.1.0', timestamp: TS, pinned: '0.1.0' }).core, '0.1.0');
+  assert.equal(planRelease({ channel: 'rc', tags: [], next: '1.0.0', timestamp: TS, pinned: '0.1.0' }).core, '1.0.0');
   assert.throws(
-    () => planRelease({ channel: 'rc', tags: [], version: '0.0.5', timestamp: TS, pinned: '0.1.0' }),
+    () => planRelease({ channel: 'rc', tags: [], next: '0.0.5', timestamp: TS, pinned: '0.1.0' }),
     /pin 0.1.0, which is not released yet/,
   );
   // A released pin, the normal state, changes nothing.
   const tags = [tag('0.1.0'), tag('0.1.0-rc.1796083200')];
-  assert.equal(planRelease({ channel: 'rc', tags, timestamp: TS, pinned: '0.1.0' }).core, '0.1.1');
-  // qa keeps following the latest release.
-  assert.equal(planRelease({ channel: 'qa', tags: [], timestamp: TS, pinned: '0.1.0' }).core, '0.0.1');
+  assert.equal(planRelease({ channel: 'rc', tags, next: '0.1.1', timestamp: TS, pinned: '0.1.0' }).core, '0.1.1');
+  // qa only tests a build, so the pin does not bound it.
+  assert.equal(planRelease({ channel: 'qa', tags: [], next: '0.0.1', timestamp: TS, pinned: '0.1.0' }).core, '0.0.1');
 });
 
 test('main\'s pin only moves forward', () => {
@@ -189,17 +187,19 @@ test('main\'s pin only moves forward', () => {
 });
 
 test('a re-run finishes the version its first attempt reserved', () => {
-  const first = planRelease({ channel: 'qa', tags: [tag('0.1.0')], timestamp: TS });
+  const next = '0.1.1';
+  const first = planRelease({ channel: 'qa', tags: [tag('0.1.0')], next, timestamp: TS });
   assert.equal(first.version, `0.1.1-qa.${TS}`);
-  assert.equal(planRelease({ channel: 'qa', tags: [tag('0.1.0'), first.tag], timestamp: TS }).version, first.version);
-  const rc = planRelease({ channel: 'rc', tags: [tag('0.1.0')], timestamp: TS });
-  assert.equal(planRelease({ channel: 'rc', tags: [tag('0.1.0'), rc.tag, first.tag], timestamp: TS }).version, rc.version);
+  assert.equal(planRelease({ channel: 'qa', tags: [tag('0.1.0'), first.tag], next, timestamp: TS }).version, first.version);
+  const rc = planRelease({ channel: 'rc', tags: [tag('0.1.0')], next, timestamp: TS });
+  assert.equal(planRelease({ channel: 'rc', tags: [tag('0.1.0'), rc.tag, first.tag], next, timestamp: TS }).version, rc.version);
   // A release landed between the attempts: the reserved version is no longer
-  // above it, so a new one is planned, and reused by a further re-run.
+  // above it, so the run plans anew and needs a bump.
   const tags = [tag('0.1.0'), tag('0.2.0'), first.tag];
-  const second = planRelease({ channel: 'qa', tags, timestamp: TS });
+  assert.throws(() => planRelease({ channel: 'qa', tags, next, timestamp: TS }), /bump the version first/);
+  const second = planRelease({ channel: 'qa', tags, next: '0.2.1', timestamp: TS });
   assert.equal(second.version, `0.2.1-qa.${TS}`);
-  assert.equal(planRelease({ channel: 'qa', tags: [...tags, second.tag], timestamp: TS }).version, second.version);
+  assert.equal(planRelease({ channel: 'qa', tags: [...tags, second.tag], next: '0.2.1', timestamp: TS }).version, second.version);
   // Another run's timestamp is not reused.
-  assert.equal(planRelease({ channel: 'qa', tags, timestamp: '1796117401' }).version, '0.2.1-qa.1796117401');
+  assert.equal(planRelease({ channel: 'qa', tags, next: '0.2.1', timestamp: '1796117401' }).version, '0.2.1-qa.1796117401');
 });

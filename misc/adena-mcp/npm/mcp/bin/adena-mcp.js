@@ -110,9 +110,12 @@ function installHost(args) {
   run(packagedHost(), ['install', '-copy', ...hostInstallArgs(args)]);
 }
 
+// Empty for the unbuilt source, whose version is only the next release's and
+// which lists no platform packages.
 function packageVersion() {
   try {
-    return require('../package.json').version;
+    const pkg = require('../package.json');
+    return Object.keys(pkg.optionalDependencies ?? {}).length > 0 ? pkg.version : '';
   } catch {
     return '';
   }

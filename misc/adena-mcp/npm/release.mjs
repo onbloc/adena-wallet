@@ -1,7 +1,7 @@
 // Plans adena-mcp releases from the git tags and keeps the plugin files pinned.
 //
-//   node npm/release.mjs plan --channel qa|rc|release [--version X.Y.Z] [--bump patch|minor|major] [--rc-tag TAG]
-//     (--version and --bump apply to rc only)
+//   node npm/release.mjs plan --channel qa|rc|release [--rc-tag TAG]
+//     qa and rc build the version in npm/mcp/package.json
 //   node npm/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
 //     prints the newest published version of a channel, for its dist-tag
 //   node npm/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
@@ -11,7 +11,8 @@
 //   node npm/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
 //
 // Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
-// seconds> and X.Y.Z-rc.<unix seconds>; a release is the core of an rc.
+// seconds> and X.Y.Z-rc.<unix seconds>, X.Y.Z from npm/mcp/package.json; a
+// release is the core of an rc.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +34,8 @@ export const PLUGIN_MANIFESTS = [
   'plugin/gemini-extension.json',
 ];
 const MARKETPLACE = path.join(repoRoot, '.claude-plugin', 'marketplace.json');
+// The version the next release will have; bumped by scripts/bump-version.mjs.
+const LAUNCHER_PACKAGE = path.join(npmDir, 'mcp', 'package.json');
 
 // The version the plugin files pin, or undefined when they cannot be read.
 export function pinnedVersion(files = pluginFiles()) {
@@ -99,14 +102,6 @@ export function compareVersions(a, b) {
   return l.length - r.length;
 }
 
-export function bumpVersion(version, part) {
-  const [major, minor, patch] = parseVersion(version).core;
-  if (part === 'major') return `${major + 1}.0.0`;
-  if (part === 'minor') return `${major}.${minor + 1}.0`;
-  if (part === 'patch') return `${major}.${minor}.${patch + 1}`;
-  throw new Error(`unknown bump ${part}; use patch, minor or major`);
-}
-
 // Ten digits until 2286, so builds also sort as plain numbers.
 export function unixTimestamp(date = new Date()) {
   return String(Math.floor(date.getTime() / 1000));
@@ -136,16 +131,16 @@ function isRunVersion(version, channel, timestamp) {
   return Boolean(parsed) && parsed.pre === `${channel}.${timestamp}`;
 }
 
-// Decides the version, tag and npm dist-tags for a run. A qa build is told
-// apart by its timestamp alone; its X.Y.Z is always the patch after the latest
-// release, which keeps qa and rc above it so npx and the host upgrade treat
-// them as newer.
+// Decides the version, tag and npm dist-tags for a run. qa and rc build next,
+// the version in npm/mcp/package.json, stamped with the run's timestamp. next
+// must be above the latest release, so npx and the host upgrade treat the
+// build as newer; once it is released, the next cycle starts with a bump.
 //
 // pinned is the version the plugin files on the run's commit pin. main moves
 // its pin only forward, so while it pins a version not released yet, an rc
 // must be at least that version, or its release would leave main's pin on an
 // unpublished version.
-export function planRelease({ channel, tags, version, bump = 'patch', rcTag, timestamp = unixTimestamp(), pinned }) {
+export function planRelease({ channel, tags, next, rcTag, timestamp = unixTimestamp(), pinned }) {
   const released = latestRelease(tags);
 
   if (channel === 'qa' || channel === 'rc') {
@@ -163,17 +158,13 @@ export function planRelease({ channel, tags, version, bump = 'patch', rcTag, tim
       const core = parseVersion(reserved).core.join('.');
       return { version: reserved, core, tag: `${TAG_PREFIX}${reserved}`, npmTag: channel, fromTag: '', retry: true };
     }
-    let core =
-      channel === 'rc' && version ? requireCore(version, 'version') : bumpVersion(released ?? '0.0.0', channel === 'qa' ? 'patch' : bump);
+    const core = requireCore(next, 'the npm/mcp/package.json version');
     if (released && compareVersions(core, released) <= 0) {
-      throw new Error(`${core} must be above the latest release ${released}`);
+      throw new Error(`${core} is not above the latest release ${released}; bump the version first`);
     }
     const awaited = parseVersion(pinned) && !parseVersion(pinned).pre && (!released || compareVersions(pinned, released) > 0);
     if (channel === 'rc' && awaited && compareVersions(core, pinned) < 0) {
-      if (version) {
-        throw new Error(`the plugin files pin ${pinned}, which is not released yet; an rc must be ${pinned} or above`);
-      }
-      core = pinned;
+      throw new Error(`the plugin files pin ${pinned}, which is not released yet; an rc must be ${pinned} or above`);
     }
     const full = `${core}-${channel}.${timestamp}`;
     return { version: full, core, tag: `${TAG_PREFIX}${full}`, npmTag: channel, fromTag: '', retry: false };
@@ -277,8 +268,7 @@ function main([command, ...rest]) {
     const plan = planRelease({
       channel: flags.channel,
       tags: gitTags(),
-      version: flags.version || undefined,
-      bump: flags.bump || undefined,
+      next: JSON.parse(read(LAUNCHER_PACKAGE)).version,
       rcTag: flags['rc-tag'] || undefined,
       timestamp: flags.timestamp || undefined,
       pinned: pinnedVersion(),
