@@ -88,6 +88,10 @@ export const decodeTxMessages = (messages: Any[]): any[] => {
       case MsgEndpoint.MSG_RUN: {
         const decodedMessage = MsgRun.decode(m.value);
         const messageJson = MsgRun.toJSON(decodedMessage) as any;
+        // gno signs max_send with omitempty: an empty cap is not in the sign bytes.
+        if (!messageJson.max_send) {
+          delete messageJson.max_send;
+        }
         return {
           '@type': m.type_url,
           ...messageJson
@@ -332,7 +336,8 @@ function encodeMessageValue(message: { type: string; value: any }) {
         caller: value.caller,
         send: value.send || null,
         package: value.package ? createMemPackage(value.package) : undefined,
-        max_deposit: value?.max_deposit || ''
+        max_deposit: value?.max_deposit || '',
+        max_send: value?.max_send || ''
       });
       return Any.create({
         type_url: MsgEndpoint.MSG_RUN,
@@ -587,6 +592,7 @@ export interface RawVmRunMessage {
   caller: string;
   send: string;
   max_deposit: string;
+  max_send?: string;
   package: RawMemPackage;
 }
 

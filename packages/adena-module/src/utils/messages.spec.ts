@@ -1,6 +1,6 @@
 import { Secp256k1 } from '@cosmjs/crypto';
-import { MsgEndpoint } from '@gnolang/gno-js-client';
-import { PubKeySecp256k1, Tx } from '@gnolang/tm2-js-client';
+import { MsgEndpoint, MsgRun } from '@gnolang/gno-js-client';
+import { PubKeySecp256k1, sortedJsonStringify, Tx } from '@gnolang/tm2-js-client';
 import { Any } from '@gnolang/tm2-js-client';
 
 import { MsgCreateSession } from '../proto';
@@ -245,5 +245,66 @@ describe('session messages', () => {
     });
     expect(decoded[0]).not.toHaveProperty('spend_limit');
     expect(decoded[0]).not.toHaveProperty('spend_period');
+  });
+});
+
+describe('run messages', () => {
+  // MsgRun sign bytes from gno.land/pkg/sdk/vm/msgs_test.go (TestMsgRun_ValidateBasic,
+  // gnolang/gno@296f29ac). MaxSend is `json:"max_send,omitempty"`, so an empty cap is
+  // left out and a non-empty one sits between max_deposit and package.
+  const GNO_RUN_SIGN_BYTES
+    = '{"caller":"g14ch5q26mhx3jk5cxl88t278nper264ces4m8nt","max_deposit":"",'
+    + '"package":{"files":[{"body":"package main\\n\\t\\tfunc Echo() string {return \\"hello world\\"}","name":"main.gno"}],"name":"main","path":""},'
+    + '"send":"1000ugnot"}';
+  const GNO_RUN_SIGN_BYTES_WITH_CAP = GNO_RUN_SIGN_BYTES.replace(
+    '"max_deposit":"",',
+    '"max_deposit":"","max_send":"1000ugnot",'
+  );
+
+  function makeRunDocument(maxSend?: string): Document {
+    const document = makeDocument();
+    document.msgs = [
+      {
+        type: MsgEndpoint.MSG_RUN,
+        value: {
+          caller: 'g14ch5q26mhx3jk5cxl88t278nper264ces4m8nt',
+          send: '1000ugnot',
+          max_deposit: '',
+          ...(maxSend === undefined ? {} : { max_send: maxSend }),
+          package: {
+            name: 'main',
+            path: '',
+            files: [{ name: 'main.gno', body: 'package main\n\t\tfunc Echo() string {return "hello world"}' }]
+          }
+        }
+      } as unknown as Document['msgs'][number]
+    ];
+    return document;
+  }
+
+  // The msgs entry of the sign payload signGnoDocument builds from the encoded tx.
+  function runSignBytes(maxSend?: string): string {
+    const tx = documentToTx(makeRunDocument(maxSend));
+    const { '@type': type, ...message } = decodeTxMessages(tx.messages)[0];
+    expect(type).toBe(MsgEndpoint.MSG_RUN);
+    return sortedJsonStringify(message);
+  }
+
+  it('leaves an omitted max_send out of the sign bytes', () => {
+    expect(runSignBytes()).toBe(GNO_RUN_SIGN_BYTES);
+  });
+
+  it('leaves an empty max_send out of the sign bytes', () => {
+    expect(runSignBytes('')).toBe(GNO_RUN_SIGN_BYTES);
+  });
+
+  it('signs a non-empty max_send', () => {
+    expect(runSignBytes('1000ugnot')).toBe(GNO_RUN_SIGN_BYTES_WITH_CAP);
+  });
+
+  it('keeps a non-empty max_send in the encoded tx', () => {
+    const tx = documentToTx(makeRunDocument('1000ugnot'));
+
+    expect(MsgRun.decode(tx.messages[0].value).max_send).toBe('1000ugnot');
   });
 });
