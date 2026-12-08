@@ -1,9 +1,14 @@
 import { WalletResponseFailureType, WalletResponseRejectType } from '@adena-wallet/sdk';
 import { GNO_CHAIN } from '@common/utils/chain-utils';
-import { validateSignArbitraryParams } from '@common/validation';
+import { getSignArbitraryParamsError } from '@common/validation';
 import { validateInjectionData } from '@common/validation/validation-transaction';
-import { SignArbitraryParams } from '@inject/types';
+import {
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SignArbitraryParams,
+  SignArbitraryPopupData,
+} from '@inject/types';
 import { RoutePath } from '@types';
+import { validateArbitraryOrigin } from 'adena-module';
 
 import { HandlerMethod } from '..';
 import { InjectionMessage, InjectionMessageInstance } from '../message';
@@ -27,23 +32,44 @@ export const signAmino = async (
   );
 };
 
+// The page writes its own `hostname`/`protocol`, so the origin a proof binds is
+// taken from the sender, which only the browser sets.
+export const getSenderOrigin = (sender: chrome.runtime.MessageSender): string | null => {
+  if (sender.origin) {
+    return sender.origin;
+  }
+  try {
+    return sender.url ? new URL(sender.url).origin : null;
+  }
+  catch {
+    return null;
+  }
+};
+
 export const signArbitrary = async (
   core: InjectCore,
   requestData: InjectionMessage,
+  sender: chrome.runtime.MessageSender,
   sendResponse: (message: any) => void,
 ): Promise<void> => {
-  if (!validateSignArbitraryParams(requestData.data)) {
+  const origin = getSenderOrigin(sender);
+  const error
+    = getSignArbitraryParamsError(requestData.data)
+      ?? (origin === null || origin === 'null'
+        ? 'The requesting page has no origin (e.g. file:// or a sandboxed frame), so the proof cannot be bound to a site'
+        : validateArbitraryOrigin(origin));
+  if (error || origin === null) {
     sendResponse(
       InjectionMessageInstance.failure(
         WalletResponseFailureType.INVALID_FORMAT,
-        {},
+        { error },
         requestData.key,
       ),
     );
     return;
   }
 
-  const { signer, data } = requestData.data as SignArbitraryParams;
+  const { signer, data, purpose } = requestData.data as SignArbitraryParams;
 
   // Refuse a signer the user does not hold before opening anything. A window
   // that says signing proves you control this address, while showing one you
@@ -59,7 +85,7 @@ export const signArbitrary = async (
       sendResponse(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.ACCOUNT_MISMATCH,
-          {},
+          { error: SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR },
           requestData.key,
         ),
       );
@@ -78,7 +104,7 @@ export const signArbitrary = async (
     hostname: requestData.hostname,
     protocol: requestData.protocol,
     withNotification: requestData.withNotification,
-    data: { signer, data },
+    data: { signer, data, purpose, origin } satisfies SignArbitraryPopupData,
   };
 
   HandlerMethod.createPopup(

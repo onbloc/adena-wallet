@@ -3,6 +3,7 @@ export type LedgerErrorKind
     | 'AppNotOpen'
     | 'UserRejected'
     | 'AccountMismatch'
+    | 'DataRejected'
     | 'Timeout'
     | 'TransportFailed'
     | 'Unknown';
@@ -30,6 +31,9 @@ const STATUS_TO_KIND: Record<number, LedgerErrorKind> = {
   0x6e01: 'AppNotOpen',
   0x6985: 'UserRejected',
   0x6986: 'UserRejected',
+  // The app refused to parse or buffer the payload; the same bytes never succeed.
+  0x6984: 'DataRejected',
+  0x6988: 'DataRejected',
   0x6804: 'Timeout'
 };
 

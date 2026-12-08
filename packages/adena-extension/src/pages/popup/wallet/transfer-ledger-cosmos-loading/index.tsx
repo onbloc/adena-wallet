@@ -66,6 +66,10 @@ const LEDGER_ERROR_COPY: Record<LedgerErrorKind, RejectScreenCopy> = {
     title: 'Wrong Ledger Device',
     desc: 'The connected Ledger device does not\nmatch this account. Connect the device\nthis account was added with and try\nagain.',
   },
+  DataRejected: {
+    title: 'Ledger Cannot Sign',
+    desc: 'Your Ledger app could not process this\ntransaction. It may be too large, or\nthe Cosmos app may need an update.',
+  },
   Timeout: {
     title: 'Ledger Timed Out',
     desc: 'No response from your Ledger device.\nPlease try the transaction again.',
