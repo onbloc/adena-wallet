@@ -14,8 +14,8 @@ const PRODUCTS = {
     'packages/adena-extension/manifest.json',
     'packages/adena-module/package.json',
   ],
-  // The launcher package; the build stamps its version on every npm package.
-  mcp: ['packages/adena-mcp/npm/mcp/package.json'],
+  // The build stamps this version on every npm package.
+  mcp: ['packages/adena-mcp/package.json'],
 };
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 

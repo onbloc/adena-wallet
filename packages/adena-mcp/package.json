@@ -1,0 +1,15 @@
+{
+  "name": "adena-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server that lets AI agents act on gno.land as an Adena user through session accounts",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "build": "make build-all",
+    "test": "go test -race ./... && node --test npm/test/",
+    "test:ci": "go test -race ./... && node --test npm/test/",
+    "lint": "go vet ./... && golangci-lint run --config .golangci.yaml ./...",
+    "lint:fix": "golangci-lint run --config .golangci.yaml --fix ./...",
+    "npm:build": "node npm/build.mjs"
+  }
+}

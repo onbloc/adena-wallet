@@ -97,8 +97,8 @@ jobs:
             echo "::error::the rc commit does not pin $CORE"
             exit 1
           fi
-          if [ "$(jq -r .version packages/adena-mcp/npm/mcp/package.json)" != "$CORE" ]; then
-            echo "::error::packages/adena-mcp/npm/mcp/package.json at the rc commit is not $CORE"
+          if [ "$(jq -r .version packages/adena-mcp/package.json)" != "$CORE" ]; then
+            echo "::error::packages/adena-mcp/package.json at the rc commit is not $CORE"
             exit 1
           fi
 

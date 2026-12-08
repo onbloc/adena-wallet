@@ -1,7 +1,7 @@
 name: adena-mcp QA/RC Build
 
 # Publishes the run's commit as X.Y.Z-qa.<unix seconds> or X.Y.Z-rc.<unix
-# seconds>, X.Y.Z from packages/adena-mcp/npm/mcp/package.json, which must be above
+# seconds>, X.Y.Z from packages/adena-mcp/package.json, which must be above
 # the latest release (start each cycle with adena-mcp Version Bump). qa runs
 # from any branch; rc runs from main only and is also a GitHub prerelease.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:

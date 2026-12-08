@@ -335,7 +335,12 @@ Environment variables (`ADENA_AGENT_HOME`, `ADENA_MCP_APPROVAL_TIMEOUT`,
 
 ## Development
 
+adena-mcp is a pnpm workspace package, so the root `pnpm test` and `pnpm lint`
+include it (they need Go and golangci-lint).
+
 ```sh
+pnpm --filter adena-mcp test                # go test -race, then the npm script tests
+pnpm --filter adena-mcp lint                # go vet and golangci-lint with .golangci.yaml
 make test                                   # go test -race ./...
 make lint                                   # golangci-lint with .golangci.yaml
 make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/dist
@@ -368,11 +373,11 @@ Three workflows, run by hand from the Actions tab:
 
 | Workflow | Inputs | Does |
 |---|---|---|
-| **adena-mcp Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `npm/mcp/package.json` on `main` |
+| **adena-mcp Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `package.json` on `main` |
 | **adena-mcp QA/RC Build** (`mcp-tag.yml`) | `channel` (qa, rc) | Publishes a qa or rc build of that version; qa also runs on a pushed request tag (below) |
 | **adena-mcp Release** (`mcp-release.yml`) | `rc_tag` | Publishes an rc's X.Y.Z as the release |
 
-The last two plan the version from `npm/mcp/package.json` and the
+The last two plan the version from `package.json` and the
 `adena-wallet/mcp-v*` tags, then `_mcp-publish.yml` builds the platform
 packages (in parallel; tests, vet and lint run in the `adena-mcp CI` workflow,
 not here) and the `@adena-wallet/mcp` launcher on macOS (signing the macOS
@@ -385,7 +390,7 @@ it) and publishes them to npm.
 | `rc` | `X.Y.Z-rc.<unix seconds>` | `rc` | `main` |
 | `release` | `X.Y.Z` of an rc, e.g. `adena-wallet/mcp-v0.2.0-rc.1796117400`; the rc's commit is rebuilt | `latest` | `main` |
 
-X.Y.Z is the version in `npm/mcp/package.json`. It must be above the latest
+X.Y.Z is the version in `package.json`. It must be above the latest
 release, so a cycle starts with a bump (patch by default; bump again to minor
 or major before the rc if the changes call for it). The build stamps the
 version on every npm package; the plugin files are pinned separately (below).

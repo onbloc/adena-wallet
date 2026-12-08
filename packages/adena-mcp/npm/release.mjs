@@ -1,7 +1,7 @@
 // Plans adena-mcp releases from the git tags and keeps the plugin files pinned.
 //
 //   node npm/release.mjs plan --channel qa|rc|release [--rc-tag TAG]
-//     qa and rc build the version in npm/mcp/package.json
+//     qa and rc build the version in package.json
 //   node npm/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
 //     prints the newest published version of a channel, for its dist-tag
 //   node npm/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
@@ -11,7 +11,7 @@
 //   node npm/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
 //
 // Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
-// seconds> and X.Y.Z-rc.<unix seconds>, X.Y.Z from npm/mcp/package.json; a
+// seconds> and X.Y.Z-rc.<unix seconds>, X.Y.Z from package.json; a
 // release is the core of an rc.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -35,7 +35,7 @@ export const PLUGIN_MANIFESTS = [
 ];
 const MARKETPLACE = path.join(repoRoot, '.claude-plugin', 'marketplace.json');
 // The version the next release will have; bumped by scripts/bump-version.mjs.
-const LAUNCHER_PACKAGE = path.join(npmDir, 'mcp', 'package.json');
+const VERSION_FILE = path.join(moduleDir, 'package.json');
 
 // The version the plugin files pin, or undefined when they cannot be read.
 export function pinnedVersion(files = pluginFiles()) {
@@ -133,7 +133,7 @@ function isRunVersion(version, channel, timestamp) {
 }
 
 // Decides the version, tag and npm dist-tags for a run. qa and rc build next,
-// the version in npm/mcp/package.json, stamped with the run's timestamp. next
+// the version in package.json, stamped with the run's timestamp. next
 // must be above the latest release, so npx and the host upgrade treat the
 // build as newer; once it is released, the next cycle starts with a bump.
 //
@@ -159,7 +159,7 @@ export function planRelease({ channel, tags, next, rcTag, timestamp = unixTimest
       const core = parseVersion(reserved).core.join('.');
       return { version: reserved, core, tag: `${TAG_PREFIX}${reserved}`, npmTag: channel, fromTag: '', retry: true };
     }
-    const core = requireCore(next, 'the npm/mcp/package.json version');
+    const core = requireCore(next, 'the package.json version');
     if (released && compareVersions(core, released) <= 0) {
       throw new Error(`${core} is not above the latest release ${released}; bump the version first`);
     }
@@ -269,7 +269,7 @@ function main([command, ...rest]) {
     const plan = planRelease({
       channel: flags.channel,
       tags: gitTags(),
-      next: JSON.parse(read(LAUNCHER_PACKAGE)).version,
+      next: JSON.parse(read(VERSION_FILE)).version,
       rcTag: flags['rc-tag'] || undefined,
       timestamp: flags.timestamp || undefined,
       pinned: pinnedVersion(),

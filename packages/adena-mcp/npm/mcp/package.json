@@ -1,6 +1,6 @@
 {
   "name": "@adena-wallet/mcp",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "MCP server that lets AI agents act on gno.land as an Adena user through session accounts",
   "license": "GPL-3.0-or-later",
   "author": "Onbloc Co., Ltd. <info@adena.app>",
