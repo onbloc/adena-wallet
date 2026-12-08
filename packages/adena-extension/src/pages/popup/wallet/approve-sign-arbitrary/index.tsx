@@ -19,7 +19,12 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { createSessionAccountUnsupportedResponse } from '@inject/message/session-account-response';
-import { SignArbitraryExecuteType, SignArbitraryParams } from '@inject/types';
+import {
+  SIGN_ARBITRARY_MULTISIG_ERROR,
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SignArbitraryExecuteType,
+  SignArbitraryPopupData,
+} from '@inject/types';
 import mixins from '@styles/mixins';
 import { fonts, getTheme } from '@styles/theme';
 import { RoutePath } from '@types';
@@ -28,6 +33,7 @@ import {
   isLedgerAccount,
   isMultisigAccount,
   isSessionAccount,
+  validateLedgerArbitraryMessage,
 } from 'adena-module';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -58,6 +64,21 @@ function createSignArbitraryResponse(
 const NOTICE_MESSAGE
   = 'This signature proves you own this address. \nIt isn’t a transaction and won’t move funds.';
 
+// Bidirectional controls, shown as code points so they cannot reorder the text.
+const BIDI_CONTROL = /([\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069])/;
+
+function renderVisibleBidi(text: string): React.ReactNode[] {
+  return text.split(BIDI_CONTROL).map((part, index) =>
+    index % 2 === 1
+      ? (
+          <span key={index} className='bidi-control'>
+            {`[U+${part.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}]`}
+          </span>
+        )
+      : part,
+  );
+}
+
 const ApproveSignArbitraryContainer: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -72,6 +93,8 @@ const ApproveSignArbitraryContainer: React.FC = () => {
   const [favicon, setFavicon] = useState<string | null>(null);
   const [signer, setSigner] = useState<string>('');
   const [message, setMessage] = useState<string>('');
+  const [origin, setOrigin] = useState<string>('');
+  const [purpose, setPurpose] = useState<string>('');
   const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
@@ -110,7 +133,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isMultisigAccount(currentAccount)) {
       chrome.runtime.sendMessage(
-        InjectionMessageInstance.failure(WalletResponseFailureType.UNSUPPORTED_TYPE, {}, key),
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.UNSUPPORTED_TYPE,
+          { error: SIGN_ARBITRARY_MULTISIG_ERROR },
+          key,
+        ),
       );
       window.close();
     }
@@ -127,7 +154,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     currentAccount.getAddress(chain.bech32Prefix).then((address) => {
       if (cancelled || address === signer) return;
       chrome.runtime.sendMessage(
-        InjectionMessageInstance.failure(WalletResponseFailureType.ACCOUNT_MISMATCH, {}, key),
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.ACCOUNT_MISMATCH,
+          { error: SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR },
+          key,
+        ),
       );
       window.close();
     });
@@ -146,9 +177,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       if (params.data) {
         const requestData = decodeParameter(params.data) as InjectionMessage | null;
         if (!requestData) return;
-        const data = (requestData.data ?? {}) as SignArbitraryParams;
+        const data = (requestData.data ?? {}) as SignArbitraryPopupData;
         setSigner(data.signer);
         setMessage(data.data);
+        setOrigin(data.origin);
+        setPurpose(data.purpose);
       }
     }
     catch (error) {
@@ -172,8 +205,24 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     window.close();
   }, [key]);
 
+  const ledgerUnsupported = useMemo(() => {
+    if (!currentAccount || !isLedgerAccount(currentAccount) || !currentNetwork || !signer) {
+      return null;
+    }
+    if (!message || !origin || !purpose) {
+      return null;
+    }
+    return validateLedgerArbitraryMessage({
+      chainId: currentNetwork.networkId,
+      signer,
+      data: message,
+      origin,
+      purpose,
+    });
+  }, [currentAccount, currentNetwork, signer, message, origin, purpose]);
+
   const onClickApprove = useCallback(async () => {
-    if (!currentAccount || !currentNetwork || !signer || !message) {
+    if (!currentAccount || !currentNetwork || !signer || !message || !origin || !purpose) {
       chrome.runtime.sendMessage(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.UNEXPECTED_ERROR,
@@ -186,11 +235,24 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     }
 
     if (isLedgerAccount(currentAccount)) {
+      if (ledgerUnsupported) {
+        chrome.runtime.sendMessage(
+          InjectionMessageInstance.failure(
+            WalletResponseFailureType.UNSUPPORTED_TYPE,
+            { error: ledgerUnsupported },
+            key,
+          ),
+        );
+        window.close();
+        return;
+      }
       navigate(RoutePath.ApproveSignArbitraryLedgerLoading, {
         state: {
           chainId: currentNetwork.networkId,
           signer,
           data: message,
+          origin,
+          purpose,
           responseKey: key,
         },
       });
@@ -199,12 +261,13 @@ const ApproveSignArbitraryContainer: React.FC = () => {
 
     setProcessing(true);
     try {
-      const response = await transactionService.signArbitraryDoc(
-        currentAccount.id,
-        currentNetwork.networkId,
+      const response = await transactionService.signArbitraryDoc(currentAccount.id, {
+        chainId: currentNetwork.networkId,
         signer,
-        message,
-      );
+        data: message,
+        origin,
+        purpose,
+      });
       chrome.runtime.sendMessage(createSignArbitraryResponse('success', key, { ...response }));
       window.close();
     }
@@ -219,9 +282,22 @@ const ApproveSignArbitraryContainer: React.FC = () => {
         ),
       );
     }
-  }, [currentAccount, currentNetwork, chain, signer, message, transactionService, key, navigate]);
+  }, [
+    currentAccount,
+    currentNetwork,
+    chain,
+    signer,
+    message,
+    origin,
+    purpose,
+    transactionService,
+    key,
+    navigate,
+    ledgerUnsupported,
+  ]);
 
-  const approveDisabled = processing || !currentAccount || !currentNetwork || !message;
+  const approveDisabled
+    = processing || !currentAccount || !currentNetwork || !message || !origin || !purpose;
 
   return (
     <Wrapper>
@@ -232,6 +308,16 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       <div className='domain-wrapper'>
         <img className='logo' src={favicon || UnknownLogo} alt='logo img' />
         <span>{siteName || hostname}</span>
+      </div>
+
+      <div className='row'>
+        <span className='key'>Origin</span>
+        <span className='value full'>{origin || '—'}</span>
+      </div>
+
+      <div className='row'>
+        <span className='key'>Purpose</span>
+        <span className='value full'>{purpose || '—'}</span>
       </div>
 
       <div className='row'>
@@ -252,10 +338,11 @@ const ApproveSignArbitraryContainer: React.FC = () => {
       <div className='message-wrapper'>
         <span className='message-title'>Message</span>
         <div className='message-box'>
-          <pre className='message'>{message}</pre>
+          <pre className='message'>{renderVisibleBidi(message)}</pre>
         </div>
       </div>
 
+      {ledgerUnsupported && <span className='notice warning'>{ledgerUnsupported}</span>}
       <span className='notice'>{NOTICE_MESSAGE}</span>
 
       <BottomFixedLoadingButtonGroup
@@ -334,6 +421,13 @@ const Wrapper = styled.div`
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+
+    /* Signed values: show them whole rather than cut a host suffix or port. */
+    .value.full {
+      overflow: visible;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   .message-wrapper {
@@ -363,6 +457,10 @@ const Wrapper = styled.div`
       white-space: pre-wrap;
       word-break: break-word;
     }
+
+    .bidi-control {
+      color: ${getTheme('red', '_5')};
+    }
   }
 
   .notice {
@@ -372,5 +470,9 @@ const Wrapper = styled.div`
     ${fonts.body2Reg};
     color: ${getTheme('neutral', 'a')};
     white-space: pre-wrap;
+
+    &.warning {
+      color: ${getTheme('red', '_5')};
+    }
   }
 `;

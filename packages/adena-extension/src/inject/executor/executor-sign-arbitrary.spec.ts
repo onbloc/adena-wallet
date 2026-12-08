@@ -19,6 +19,7 @@ import { MAX_ARBITRARY_MESSAGE_BYTES } from '@inject/types';
 import { AdenaExecutor } from './executor';
 
 const SIGNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+const PURPOSE = 'auth/SignIn';
 
 interface CapturedMessage {
   type: string;
@@ -60,12 +61,12 @@ describe('AdenaExecutor - signArbitrary', () => {
   });
 
   it('posts a SIGN_ARBITRARY request carrying the signer and the message', () => {
-    new AdenaExecutor().signArbitrary({ signer: SIGNER, data: 'hello' });
+    new AdenaExecutor().signArbitrary({ signer: SIGNER, data: 'hello', purpose: PURPOSE });
 
     const posted = spy.getLast();
     expect(posted.type).toBe('SIGN_ARBITRARY');
     expect(posted.status).toBe('request');
-    expect(posted.data).toEqual({ signer: SIGNER, data: 'hello' });
+    expect(posted.data).toEqual({ signer: SIGNER, data: 'hello', purpose: PURPOSE });
   });
 
   // `createPopup` puts the request in the popup URL, so anything forwarded here
@@ -75,24 +76,34 @@ describe('AdenaExecutor - signArbitrary', () => {
     new AdenaExecutor().signArbitrary({
       signer: SIGNER,
       data: 'hello',
+      purpose: PURPOSE,
+      origin: 'https://evil.example',
       padding: 'x'.repeat(100_000),
       first: 1,
     } as never);
 
-    expect(Object.keys(spy.getLast().data).sort()).toEqual(['data', 'signer']);
+    expect(Object.keys(spy.getLast().data).sort()).toEqual(['data', 'purpose', 'signer']);
   });
 
   it.each([
-    ['an empty message', { signer: SIGNER, data: '' }],
-    ['an address that is not bech32', { signer: 'nope', data: 'hello' }],
+    ['an empty message', { signer: SIGNER, data: '', purpose: PURPOSE }],
+    ['an address that is not bech32', { signer: 'nope', data: 'hello', purpose: PURPOSE }],
+    ['a missing purpose', { signer: SIGNER, data: 'hello' }],
     [
       'a message over the size cap',
-      { signer: SIGNER, data: 'x'.repeat(MAX_ARBITRARY_MESSAGE_BYTES + 1) },
+      { signer: SIGNER, data: 'x'.repeat(MAX_ARBITRARY_MESSAGE_BYTES + 1), purpose: PURPOSE },
     ],
   ])('rejects %s without posting a request', (_label, params) => {
     new AdenaExecutor().signArbitrary(params as never);
 
     expect(spy.getLast().type).toBe('INVALID_FORMAT');
     expect(spy.getLast().status).toBe('failure');
+    expect(spy.getLast().data).toEqual({ error: expect.any(String) });
+  });
+
+  it('tells a dApp written for the earlier SignArbitrary that purpose is now required', () => {
+    new AdenaExecutor().signArbitrary({ signer: SIGNER, data: 'hello' } as never);
+
+    expect(spy.getLast().data).toEqual({ error: expect.stringContaining('purpose is required') });
   });
 });
