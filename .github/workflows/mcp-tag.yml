@@ -84,8 +84,8 @@ jobs:
           echo "pin_needed=true" >> "$GITHUB_OUTPUT"
 
   # Makes the plugin pin commit for rc on top of the run's commit and keeps it
-  # under a tag, off main. The release app key lives only in the npm-release
-  # environment, which is limited to main; no other job can read it.
+  # under a tag, off main. The release app key is an organization secret, so
+  # the npm-release environment does not keep other jobs from reading it.
   pin:
     needs: plan
     if: needs.plan.outputs.pin_needed == 'true'
@@ -168,7 +168,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      # A git push of the full ref, not an API path: a tag name may hold
+      # characters such as # that would cut the URL short and hit another ref.
       - name: Delete the qa request tag
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$GITHUB_REF_NAME"
+          PUSH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet "$RUNNER_TEMP/request-tag"
+          cd "$RUNNER_TEMP/request-tag"
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          git push "https://github.com/$GITHUB_REPOSITORY.git" ":$GITHUB_REF"
