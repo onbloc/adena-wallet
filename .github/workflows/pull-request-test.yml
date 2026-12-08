@@ -16,7 +16,8 @@ jobs:
       - run: |
           pnpm install --frozen-lockfile
           pnpm build:module
-      - run: pnpm run test
+      # adena-mcp (Go) has its own CI on three platforms.
+      - run: pnpm -r --filter '!@adena-wallet/mcp' run test:ci
 
   build-tests:
     runs-on: ubuntu-latest

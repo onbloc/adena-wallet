@@ -1,0 +1,33 @@
+{
+  "name": "@adena-wallet/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server that lets AI agents act on gno.land as an Adena user through session accounts",
+  "license": "GPL-3.0-or-later",
+  "author": "Onbloc Co., Ltd. <info@adena.app>",
+  "homepage": "https://github.com/onbloc/adena-wallet/tree/main/packages/mcp#readme",
+  "bugs": {
+    "url": "https://github.com/onbloc/adena-wallet/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/onbloc/adena-wallet.git",
+    "directory": "packages/mcp"
+  },
+  "keywords": [
+    "mcp",
+    "adena",
+    "gno",
+    "gno.land",
+    "wallet",
+    "ai-agent"
+  ],
+  "scripts": {
+    "build": "make build-all",
+    "test": "go test -race ./... && node --test scripts/*.test.mjs launcher/*.test.mjs",
+    "test:ci": "go test -race ./... && node --test scripts/*.test.mjs launcher/*.test.mjs",
+    "lint": "go vet ./... && golangci-lint run --config .golangci.yaml ./...",
+    "lint:fix": "golangci-lint run --config .golangci.yaml --fix ./...",
+    "npm:build": "node scripts/build-npm.mjs"
+  }
+}
