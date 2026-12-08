@@ -30,7 +30,48 @@ permissions:
   contents: read
 
 jobs:
+  # Builds only a commit in the history of the dispatched branch, or an rc pin
+  # commit on top of one, so no other code runs with that branch's cache and
+  # tokens. Later jobs check out this job's output, not the input.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the commit
+        id: ref
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! sha=$(git rev-parse --verify --quiet "$REF^{commit}"); then
+            echo "::error::$REF is not a commit"
+            exit 1
+          fi
+          # An rc pin commit: one parent in the history, changing only the pin files.
+          if ! git merge-base --is-ancestor "$sha" HEAD; then
+            parents=$(git rev-list --parents -n 1 "$sha" | wc -w)
+            changed=$(git diff --name-only "$sha^" "$sha" | paste -sd, -)
+            if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$sha^" HEAD \
+              || ! node misc/adena-mcp/npm/release.mjs pin-commit --files "$changed"; then
+              echo "::error::$REF is neither in the history of $GITHUB_REF nor an rc pin commit on top of it"
+              exit 1
+            fi
+          fi
+          echo "ref=$sha" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
     # macOS, so the darwin binaries can be signed with the hardened runtime.
     runs-on: macos-latest
     defaults:
@@ -40,7 +81,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
 
       - name: Setup Go
@@ -71,7 +112,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: build
+    needs: [resolve, build]
     runs-on: ubuntu-latest
     # qa runs from any branch, so it publishes from its own environment;
     # restrict npm-release to main and require reviewers on both.
@@ -84,7 +125,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       TAG: ${{ inputs.tag }}
       NPM_TAG: ${{ inputs.npm_tag }}
-      REF: ${{ inputs.ref }}
+      REF: ${{ needs.resolve.outputs.ref }}
     steps:
       # rc and release tag main with the release app; qa uses the workflow
       # token, so the app key never reaches a branch build.
@@ -100,7 +141,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.resolve.outputs.ref }}
           # Full history and tags, for the release notes.
           fetch-depth: 0
           # The push token is given only to the steps that push.
