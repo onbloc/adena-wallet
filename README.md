@@ -88,7 +88,8 @@ pnpm develop            # Chrome  -> packages/adena-extension/dist
 pnpm develop:firefox    # Firefox -> packages/adena-extension/dist-firefox
 ```
 
-This builds `adena-module` once, then watches it and the extension. Development
+This builds `adena-module` and the SDK (`packages/sdk`) once, then watches them and
+the extension. Development
 builds use React's development runtime, are not minified and include source maps.
 They do not type-check; run `pnpm typecheck` for that.
 
@@ -128,6 +129,13 @@ Check out our official documentation page for guides and brand assets.
 - [Resources](https://docs.adena.app/resources/)
   ​
   ​
+
+## License
+
+The repository is licensed under the GPL-3.0-or-later ([LICENSE](LICENSE)), except
+`packages/sdk` (`@adena-wallet/sdk`), which is MIT
+([packages/sdk/LICENSE](packages/sdk/LICENSE)). The SDK does not import the GPL
+packages; its lint config enforces this.
 
 ## Author
 
