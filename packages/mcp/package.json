@@ -24,8 +24,8 @@
   ],
   "scripts": {
     "build": "make build-all",
-    "test": "go test -race ./... && node --test scripts/ launcher/",
-    "test:ci": "go test -race ./... && node --test scripts/ launcher/",
+    "test": "go test -race ./... && node --test scripts/*.test.mjs launcher/*.test.mjs",
+    "test:ci": "go test -race ./... && node --test scripts/*.test.mjs launcher/*.test.mjs",
     "lint": "go vet ./... && golangci-lint run --config .golangci.yaml ./...",
     "lint:fix": "golangci-lint run --config .golangci.yaml --fix ./...",
     "npm:build": "node scripts/build-npm.mjs"

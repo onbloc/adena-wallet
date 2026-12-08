@@ -57,9 +57,12 @@ jobs:
         with:
           node-version: 20
 
-      # The npm launcher, client registration and release planning.
+      # The npm launcher, client registration and release planning. Files, not
+      # directories: Node 22 and 24 do not search a directory argument. bash
+      # expands the globs on Windows too.
       - name: Test npm scripts
-        run: node --test scripts/ launcher/
+        shell: bash
+        run: node --test scripts/*.test.mjs launcher/*.test.mjs
 
   lint:
     runs-on: ubuntu-latest
