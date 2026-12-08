@@ -281,11 +281,17 @@ jobs:
           NOTES: ${{ steps.notes.outputs.notes-file }}
         run: |
           assets=("$BUILDS"/extension-chrome/deploy/*.zip "$BUILDS"/extension-firefox/deploy-firefox/*.xpi)
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "${assets[@]}" --clobber
-            exit 0
-          fi
           flag=--prerelease
           [ "$CHANNEL" != "release" ] || flag=--latest
+          # gh creates a release with assets as a draft and publishes it after the
+          # uploads, so an interrupted attempt can leave a draft: a re-run
+          # uploads again and publishes it.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            if [ "$draft" = "true" ]; then
+              gh release edit "$TAG" --draft=false "$flag"
+            fi
+            exit 0
+          fi
           gh release create "$TAG" --verify-tag --title "Adena Extension ${TAG#adena-wallet/extension-}" \
             --notes-file "$NOTES" "$flag" "${assets[@]}"
