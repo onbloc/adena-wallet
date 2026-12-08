@@ -1,8 +1,10 @@
 name: Extension Version Bump
 
 # Commits the next extension and module version to main. The commit is pushed by
-# the onbloc-release app, which may bypass main's required pull requests. Its ID
-# and key are organization-level, so runs are limited to main by the branch check.
+# the onbloc-release app, which may bypass main's required pull requests. The
+# branch check only stops a run from another branch by mistake: the app's key is
+# an organization secret that any workflow in this repository can read, so it is
+# not limited to main until it moves into an environment restricted to main.
 
 on:
   workflow_dispatch:
