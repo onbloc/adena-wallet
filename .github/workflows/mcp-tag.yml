@@ -157,7 +157,8 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       tag: ${{ needs.plan.outputs.tag }}
       npm_tag: ${{ needs.plan.outputs.npm_tag }}
-      ref: ${{ needs.pin.outputs.ref || needs.plan.outputs.ref }}
+      # Empty unless an rc needed a pin commit: the run's own commit is built.
+      ref: ${{ needs.pin.outputs.ref }}
     secrets: inherit
 
   # Pushed request tags are always qa, so the workflow token deletes them.

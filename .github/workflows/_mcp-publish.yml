@@ -1,8 +1,8 @@
 name: adena-mcp Build And Publish
 
 # Called by mcp-tag.yml (qa, rc) and mcp-release.yml (release) with a planned
-# version. Builds the npm packages on macOS, tags `ref` (reserving the version
-# for it), publishes to npm, moves the channel's dist-tag and, for rc and
+# version. Builds the npm packages on macOS from the run's own commit, or from
+# the rc pin commit in `ref`, tags it (reserving the version for it), publishes to npm, moves the channel's dist-tag and, for rc and
 # release, makes the GitHub release. A release also pins main to the newest
 # release here, in the same job, so npm-release is approved once per run.
 
@@ -22,9 +22,10 @@ on:
         type: string
         required: true
       ref:
-        description: Commit to build and tag
+        description: rc pin commit to build instead of the run's own commit (empty otherwise)
         type: string
-        required: true
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -54,7 +55,7 @@ jobs:
         env:
           REF: ${{ inputs.ref }}
         run: |
-          if ! sha=$(git rev-parse --verify --quiet "$REF^{commit}"); then
+          if ! sha=$(git rev-parse --verify --quiet "${REF:-HEAD}^{commit}"); then
             echo "::error::$REF is not a commit"
             exit 1
           fi

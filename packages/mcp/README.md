@@ -375,7 +375,7 @@ Three workflows, run by hand from the Actions tab:
 |---|---|---|
 | **adena-mcp Version Bump** (`mcp-bump.yml`) | `bump` (patch, minor, major) or `version` (X.Y.Z) | Commits the next version to `package.json` on `main` |
 | **adena-mcp QA/RC Build** (`mcp-tag.yml`) | `channel` (qa, rc) | Publishes a qa or rc build of that version; qa also runs on a pushed request tag (below) |
-| **adena-mcp Release** (`mcp-release.yml`) | `rc_tag` | Publishes an rc's X.Y.Z as the release |
+| **adena-mcp Release** (`mcp-release.yml`) | none: run it from the rc tag ("Use workflow from", or `gh workflow run mcp-release.yml --ref <rc tag>`) | Publishes an rc's X.Y.Z as the release |
 
 The last two plan the version from `package.json` and the
 `adena-wallet/mcp-v*` tags, then `_mcp-publish.yml` builds the platform
@@ -470,8 +470,8 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   `rc` or `latest` on the newer build. If a run waits 15 minutes for a lock
   whose run cannot be found, it fails; delete the tag by hand once that run is
   known to have stopped.
-- `release` takes the rc to release by name, so re-running it releases the
-  same rc even if a newer one appeared meanwhile.
+- `release` runs from the rc tag, so re-running it releases the same rc even
+  if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag (an rc as a
   prerelease, never marked Latest), with the npm install line and the PRs that
   touched `packages/mcp/` since the previous release.
