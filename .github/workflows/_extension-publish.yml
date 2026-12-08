@@ -1,18 +1,16 @@
 name: Extension Build And Publish
 
 # Called by extension-tag.yml (qa, rc) and extension-release.yml (release).
-# Tests and builds both browsers at `ref`, then tags it, uploads to S3, posts to
-# Slack and, for rc and release, makes the GitHub release with both binaries.
+# Tests and builds both browsers at the run's own commit, then tags it, uploads
+# to S3, posts to Slack and, for rc and release, makes the GitHub release with
+# both binaries. It never checks out another commit, so no code from outside the
+# dispatched branch or tag runs with its cache and tokens.
 
 on:
   workflow_call:
     inputs:
       tag:
         description: Full tag, e.g. adena-wallet/extension-v1.24.0-rc.1
-        type: string
-        required: true
-      ref:
-        description: Commit to build and tag
         type: string
         required: true
       channel:
@@ -24,39 +22,12 @@ permissions:
   contents: read
 
 jobs:
-  # Builds only a commit in the history of the dispatched branch, so no code from
-  # outside it runs with that branch's cache and tokens. Later jobs check out
-  # this job's output, not the input.
-  resolve:
-    runs-on: ubuntu-latest
-    outputs:
-      ref: ${{ steps.ref.outputs.ref }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Check the commit
-        id: ref
-        env:
-          REF: ${{ inputs.ref }}
-        run: |
-          if ! sha=$(git rev-parse --verify --quiet "$REF^{commit}") || ! git merge-base --is-ancestor "$sha" HEAD; then
-            echo "::error::$REF is not in the history of $GITHUB_REF"
-            exit 1
-          fi
-          echo "ref=$sha" >> "$GITHUB_OUTPUT"
-
   test:
-    needs: resolve
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
 
       - name: Setup
@@ -69,7 +40,7 @@ jobs:
           pnpm test
 
   build:
-    needs: [resolve, test]
+    needs: test
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -86,7 +57,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
 
       - name: Setup
@@ -151,7 +121,7 @@ jobs:
 
   # Tagged only after both builds pass, so a tag always has binaries.
   tag:
-    needs: [resolve, build]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -161,7 +131,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
-          REF: ${{ needs.resolve.outputs.ref }}
+          REF: ${{ github.sha }}
         run: |
           # A re-run accepts the tag its first attempt made.
           if existing=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
@@ -180,7 +150,7 @@ jobs:
           echo "tagged $REF as $TAG"
 
   publish:
-    needs: [resolve, tag]
+    needs: tag
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -202,7 +172,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
 
       - name: Download build
@@ -240,7 +209,7 @@ jobs:
 
   # Last, so a prerelease means its rc reached S3 and Slack too.
   github-release:
-    needs: [resolve, publish]
+    needs: publish
     if: inputs.channel != 'qa'
     runs-on: ubuntu-latest
     permissions:
@@ -250,7 +219,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
 

@@ -75,6 +75,5 @@ jobs:
     uses: ./.github/workflows/_extension-publish.yml
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      ref: ${{ github.sha }}
       channel: ${{ inputs.type }}
     secrets: inherit

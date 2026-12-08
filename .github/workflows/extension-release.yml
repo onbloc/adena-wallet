@@ -1,15 +1,14 @@
 name: Extension Release
 
-# Promotes an rc to a release: builds the rc's commit as
-# adena-wallet/extension-v<X.Y.Z> and publishes a GitHub release with the
-# Chrome zip, the Firefox XPI and generated notes.
+# Promotes an rc: builds the rc's commit as adena-wallet/extension-v<X.Y.Z> and
+# publishes a GitHub release with the Chrome zip, the Firefox XPI and generated
+# notes. Run it from the rc tag, not a branch: in the Actions tab choose the tag
+# under "Use workflow from", or
+#   gh workflow run extension-release.yml --ref adena-wallet/extension-v1.24.0-rc.1
+# so the build is the run's own commit and runs in the tag's scope.
 
 on:
   workflow_dispatch:
-    inputs:
-      rc_tag:
-        description: rc tag to release (e.g. adena-wallet/extension-v1.24.0-rc.1)
-        required: true
 
 permissions:
   contents: read
@@ -23,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
-      ref: ${{ steps.plan.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,51 +29,42 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Resolve the rc
+      - name: Check the rc
         id: plan
         env:
-          RC_TAG: ${{ inputs.rc_tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::error::releases run from main only"
-            exit 1
-          fi
-          if ! [[ "$RC_TAG" =~ ^adena-wallet/extension-v([0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9A-Za-z.-]+$ ]]; then
-            echo "::error::$RC_TAG is not an rc tag (adena-wallet/extension-vX.Y.Z-rc.<label>)"
+          if ! [[ "$GITHUB_REF" =~ ^refs/tags/adena-wallet/extension-v([0-9]+\.[0-9]+\.[0-9]+)-rc\.[0-9A-Za-z.-]+$ ]]; then
+            echo "::error::run this from an rc tag (adena-wallet/extension-vX.Y.Z-rc.<label>), not $GITHUB_REF"
             exit 1
           fi
           version="${BASH_REMATCH[1]}"
+          rc_tag="${GITHUB_REF#refs/tags/}"
           tag="adena-wallet/extension-v$version"
 
-          if ! ref=$(git rev-parse -q --verify "refs/tags/$RC_TAG^{commit}"); then
-            echo "::error::tag $RC_TAG does not exist"
-            exit 1
-          fi
           # Fully qualified: a tag named origin/main would win over the branch.
-          if ! git merge-base --is-ancestor "$ref" refs/remotes/origin/main; then
-            echo "::error::$RC_TAG points at $ref, which is not on main"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::$rc_tag points at $GITHUB_SHA, which is not on main"
             exit 1
           fi
-          if [ "$(git show "$ref:package.json" | jq -r .version)" != "$version" ]; then
-            echo "::error::package.json at $RC_TAG is not $version"
+          if [ "$(jq -r .version package.json)" != "$version" ]; then
+            echo "::error::package.json at $rc_tag is not $version"
             exit 1
           fi
           # Its prerelease is made last, so testers got this rc.
-          if ! gh release view "$RC_TAG" > /dev/null 2>&1; then
-            echo "::error::$RC_TAG has no GitHub prerelease; re-run its build first"
+          if ! gh release view "$rc_tag" > /dev/null 2>&1; then
+            echo "::error::$rc_tag has no GitHub prerelease; re-run its build first"
             exit 1
           fi
           # A re-run may finish a release of the same commit.
           existing=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
-          if [ -n "$existing" ] && [ "$existing" != "$ref" ]; then
+          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
             echo "::error::$tag is already released from $existing"
             exit 1
           fi
 
-          echo "$RC_TAG ($ref) -> $tag"
+          echo "$rc_tag ($GITHUB_SHA) -> $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
 
   release:
     needs: plan
@@ -84,6 +73,5 @@ jobs:
     uses: ./.github/workflows/_extension-publish.yml
     with:
       tag: ${{ needs.plan.outputs.tag }}
-      ref: ${{ needs.plan.outputs.ref }}
       channel: release
     secrets: inherit
