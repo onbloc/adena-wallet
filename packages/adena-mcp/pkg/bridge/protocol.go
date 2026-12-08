@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/nativemsg"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/nativemsg"
 )
 
 // MaxLineSize bounds one request line on the host socket.

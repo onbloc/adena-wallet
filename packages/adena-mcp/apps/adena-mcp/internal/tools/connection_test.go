@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
 )
 
 func TestSessionSigningPausesWhenTheAgentIsDisconnected(t *testing.T) {

@@ -21,7 +21,7 @@ import (
 	"github.com/gnolang/gno/tm2/pkg/sdk/bank"
 	"github.com/gnolang/gno/tm2/pkg/std"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/sessionkey"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/sessionkey"
 )
 
 // fakeNode answers the queries Execute makes and records every simulation.

@@ -6,7 +6,7 @@
     "name": "Onbloc",
     "url": "https://github.com/onbloc"
   },
-  "homepage": "https://github.com/onbloc/adena-wallet/tree/main/misc/adena-mcp",
+  "homepage": "https://github.com/onbloc/adena-wallet/tree/main/packages/adena-mcp",
   "repository": "https://github.com/onbloc/adena-wallet",
   "keywords": ["adena", "gno", "gno.land", "wallet", "mcp", "session-accounts"],
   "skills": "./skills/",

@@ -54,8 +54,9 @@ export function movesPinForward(target, current) {
 }
 
 // Repository paths a pin commit may change.
+const moduleRepoPath = path.relative(repoRoot, moduleDir).split(path.sep).join('/');
 export const PIN_PATHS = [
-  ...new Set([...PLUGIN_LAUNCHERS, ...PLUGIN_MANIFESTS].map((f) => `misc/adena-mcp/${f}`)),
+  ...new Set([...PLUGIN_LAUNCHERS, ...PLUGIN_MANIFESTS].map((f) => `${moduleRepoPath}/${f}`)),
   '.claude-plugin/marketplace.json',
 ];
 

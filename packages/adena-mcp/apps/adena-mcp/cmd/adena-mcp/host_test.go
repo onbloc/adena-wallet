@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
 )
 
 func TestVerifyHostAcceptsOnlyTheManagedHost(t *testing.T) {

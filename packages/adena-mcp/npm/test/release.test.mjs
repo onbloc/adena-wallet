@@ -155,10 +155,10 @@ test('refuses a channel outside the allowlist', () => {
 });
 
 test('a pin commit may change only the pin files', () => {
-  assert.ok(onlyPinFiles(['misc/adena-mcp/plugin/.mcp.json', '.claude-plugin/marketplace.json']));
+  assert.ok(onlyPinFiles(['packages/adena-mcp/plugin/.mcp.json', '.claude-plugin/marketplace.json']));
   assert.ok(onlyPinFiles(PIN_PATHS));
   assert.ok(!onlyPinFiles([]));
-  assert.ok(!onlyPinFiles(['misc/adena-mcp/plugin/.mcp.json', 'misc/adena-mcp/npm/release.mjs']));
+  assert.ok(!onlyPinFiles(['packages/adena-mcp/plugin/.mcp.json', 'packages/adena-mcp/npm/release.mjs']));
   assert.ok(!onlyPinFiles(['.github/workflows/mcp-tag.yml']));
 });
 

@@ -45,7 +45,7 @@ claude plugin install adena@adena
 
 `npx -y @adena-wallet/mcp uninstall-host` removes the host.
 
-`npx -y @adena-wallet/mcp guide` prints the [setup guide](https://github.com/onbloc/adena-wallet/blob/main/misc/adena-mcp/docs/setup-guide.md):
+`npx -y @adena-wallet/mcp guide` prints the [setup guide](https://github.com/onbloc/adena-wallet/blob/main/packages/adena-mcp/docs/setup-guide.md):
 other MCP clients, browser paths and what to do in each `get_status` state.
 
 ## Tools
@@ -69,5 +69,5 @@ transaction in Adena instead.
 
 Supported platforms: macOS, Linux and Windows 10 (1803) or later, on arm64 and x64.
 
-See [misc/adena-mcp](https://github.com/onbloc/adena-wallet/tree/main/misc/adena-mcp)
+See [packages/adena-mcp](https://github.com/onbloc/adena-wallet/tree/main/packages/adena-mcp)
 for tools, the safety model and configuration.

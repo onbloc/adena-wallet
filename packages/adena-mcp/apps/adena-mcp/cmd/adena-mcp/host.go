@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/semver"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/tools"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/semver"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/tools"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
 )
 
 // hostBinEnv points at the adena-agent-host binary when it is not next to

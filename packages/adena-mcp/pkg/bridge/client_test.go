@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
 )
 
 // serveOnce answers the first request on a fresh socket with respond.

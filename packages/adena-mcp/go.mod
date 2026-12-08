@@ -1,4 +1,4 @@
-module github.com/onbloc/adena-wallet/misc/adena-mcp
+module github.com/onbloc/adena-wallet/packages/adena-mcp
 
 go 1.26.0
 

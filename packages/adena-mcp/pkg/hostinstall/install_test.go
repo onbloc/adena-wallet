@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
 )
 
 func TestInstallWritesManifestsForInstalledBrowsers(t *testing.T) {

@@ -18,11 +18,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-agent-host/internal/relay"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/nativemsg"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-agent-host/internal/relay"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/nativemsg"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

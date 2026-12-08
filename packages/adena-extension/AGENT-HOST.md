@@ -1,6 +1,6 @@
 # AI agent connection
 
-Adena's side of [adena-mcp](../../misc/adena-mcp/README.md): AI agents on
+Adena's side of [adena-mcp](../../packages/adena-mcp/README.md): AI agents on
 the user's computer reach Adena through a native messaging host
 (`xyz.onbloc.adena_agent`), ask the user to connect, to authorize session
 accounts, and, if the user allows it, to sign with the master account. Adena
@@ -9,7 +9,7 @@ and the user approves each signature in a popup. The master key never leaves
 Adena.
 
 The MCP server, the host and their protocol are documented in
-[misc/adena-mcp/docs](../../misc/adena-mcp/docs): how it works, security and
+[packages/adena-mcp/docs](../../packages/adena-mcp/docs): how it works, security and
 the API.
 
 - [Code map](#code-map)
@@ -281,7 +281,7 @@ construction as the vault.
 What Adena cannot see: whether the host binary or adena-mcp was replaced by
 another process of the user. The popup and the policy are the defense that
 holds in that case; see
-[Limits](../../misc/adena-mcp/docs/security.md#limits).
+[Limits](../../packages/adena-mcp/docs/security.md#limits).
 
 ## Request methods
 
@@ -298,7 +298,7 @@ holds in that case; see
 | `cancel` | host only | closes it | none |
 
 Parameters are listed in
-[misc/adena-mcp/docs/api.md](../../misc/adena-mcp/docs/api.md#adena-request-methods).
+[packages/adena-mcp/docs/api.md](../../packages/adena-mcp/docs/api.md#adena-request-methods).
 
 ## Errors
 

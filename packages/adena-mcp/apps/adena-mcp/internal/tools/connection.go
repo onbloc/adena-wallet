@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
 )
 
 // requireLiveConnection asks Adena, before each session signature, whether

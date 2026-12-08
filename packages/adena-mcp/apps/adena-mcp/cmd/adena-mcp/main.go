@@ -15,16 +15,16 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/chain"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/config"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/hardening"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/session"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/sessionkey"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/tools"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/chain"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/config"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/hardening"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/session"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/sessionkey"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/tools"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/update"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".

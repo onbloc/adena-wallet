@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
 )
 
 // ExtensionsFile, in the agent home, lists the extension ids besides the

@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/server"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/apps/adena-mcp/internal/update"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/bridge"
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/update"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
 )
 
 // Setup states reported by get_status, in the order a user resolves them.

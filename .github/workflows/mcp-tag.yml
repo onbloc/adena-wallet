@@ -1,13 +1,13 @@
 name: adena-mcp QA/RC Build
 
 # Publishes the run's commit as X.Y.Z-qa.<unix seconds> or X.Y.Z-rc.<unix
-# seconds>, X.Y.Z from misc/adena-mcp/npm/mcp/package.json, which must be above
+# seconds>, X.Y.Z from packages/adena-mcp/npm/mcp/package.json, which must be above
 # the latest release (start each cycle with adena-mcp Version Bump). qa runs
 # from any branch; rc runs from main only and is also a GitHub prerelease.
 # Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
 # workflow_dispatch needs this file on the default branch, a pushed tag does
 # not. <label> is any name; the request tag is deleted after a successful run.
-# See misc/adena-mcp/README.md for the full release flow.
+# See packages/adena-mcp/README.md for the full release flow.
 
 on:
   push:
@@ -69,7 +69,7 @@ jobs:
           # The run's creation time survives re-runs, so they plan the same version.
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           timestamp=$(date -u -d "$created" +%s)
-          node misc/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
+          node packages/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
 
       # qa builds follow their dist-tag. An rc must ship plugin files that pin
       # X.Y.Z; one that needs a new pin gets it in the pin job.
@@ -78,7 +78,7 @@ jobs:
         env:
           CORE: ${{ steps.plan.outputs.core }}
         run: |
-          if [ "$CHANNEL" = "qa" ] || node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+          if [ "$CHANNEL" = "qa" ] || node packages/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
             exit 0
           fi
           echo "pin_needed=true" >> "$GITHUB_OUTPUT"
@@ -126,7 +126,7 @@ jobs:
           existing=$(git rev-parse -q --verify "refs/tags/$PIN_TAG^{commit}" || true)
           if [ -n "$existing" ]; then
             git checkout --quiet "$existing"
-            if [ "$(git rev-parse HEAD^)" != "$REF" ] || ! node misc/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+            if [ "$(git rev-parse HEAD^)" != "$REF" ] || ! node packages/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
               echo "::error::$PIN_TAG points at $existing, which is not a pin of $CORE on top of $REF"
               exit 1
             fi
@@ -137,7 +137,7 @@ jobs:
           git checkout --quiet "$REF"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
-          node misc/adena-mcp/npm/release.mjs pin --version "$CORE"
+          node packages/adena-mcp/npm/release.mjs pin --version "$CORE"
           git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
           git tag "$PIN_TAG"
           git push origin "refs/tags/$PIN_TAG"

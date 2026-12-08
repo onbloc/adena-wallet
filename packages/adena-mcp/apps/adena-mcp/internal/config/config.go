@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/onbloc/adena-wallet/misc/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
 )
 
 // Environment variables.
