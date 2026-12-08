@@ -220,50 +220,48 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Full history and tags, for the release notes.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: extension-*
-          path: builds
+          path: ${{ runner.temp }}/builds
+
+      # Only the PRs that touched the extension; legacy vX.Y.Z releases count as previous ones.
+      - name: Write the release notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          tag: ${{ inputs.tag }}
+          release-tags: '^(adena-wallet/extension-)?v[0-9]+\.[0-9]+\.[0-9]+$'
+          paths: |
+            packages/
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
 
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.tag }}
           CHANNEL: ${{ inputs.channel }}
+          BUILDS: ${{ runner.temp }}/builds
+          NOTES: ${{ steps.notes.outputs.notes-file }}
         run: |
-          assets=(builds/extension-chrome/deploy/*.zip builds/extension-firefox/deploy-firefox/*.xpi)
+          assets=("$BUILDS"/extension-chrome/deploy/*.zip "$BUILDS"/extension-firefox/deploy-firefox/*.xpi)
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
             exit 0
           fi
-
-          # Notes start at the release below this version, legacy vX.Y.Z tags included.
-          version="${TAG#adena-wallet/extension-v}"
-          version="${version%%-*}"
-          prev=""
-          prev_version=""
-          while read -r tag; do
-            v="${tag##*v}"
-            [ "$v" != "$version" ] || continue
-            [ "$(printf '%s\n' "$v" "$version" | sort -V | head -1)" = "$v" ] || continue
-            if [ -z "$prev_version" ] || [ "$(printf '%s\n' "$v" "$prev_version" | sort -V | tail -1)" = "$v" ]; then
-              prev="$tag"
-              prev_version="$v"
-            fi
-          done < <(
-            { gh api "repos/$GH_REPO/git/matching-refs/tags/adena-wallet/extension-v" --paginate --jq '.[].ref'
-              gh api "repos/$GH_REPO/git/matching-refs/tags/v" --paginate --jq '.[].ref'
-            } | sed 's#^refs/tags/##' | grep -E '^(adena-wallet/extension-)?v[0-9]+\.[0-9]+\.[0-9]+$'
-          )
-
-          flags=(--generate-notes)
-          [ -z "$prev" ] || flags+=(--notes-start-tag "$prev")
-          if [ "$CHANNEL" = "release" ]; then
-            flags+=(--latest)
-          else
-            flags+=(--prerelease)
-          fi
+          flag=--prerelease
+          [ "$CHANNEL" != "release" ] || flag=--latest
           gh release create "$TAG" --verify-tag --title "Adena Extension ${TAG#adena-wallet/extension-}" \
-            "${flags[@]}" "${assets[@]}"
+            --notes-file "$NOTES" "$flag" "${assets[@]}"

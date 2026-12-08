@@ -33,7 +33,7 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 ## Releasing
 
-`.github/workflows/_extension-release.yml`, run by `extension-tag.yml` (qa, rc) and
+`.github/workflows/_extension-publish.yml`, run by `extension-tag.yml` (qa, rc) and
 `extension-release.yml` (release), builds Chrome and Firefox side by side:
 
 1. builds the Firefox bundle (`pnpm build:firefox`);

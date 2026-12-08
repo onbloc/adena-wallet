@@ -72,7 +72,7 @@ jobs:
     needs: plan
     permissions:
       contents: write
-    uses: ./.github/workflows/_extension-release.yml
+    uses: ./.github/workflows/_extension-publish.yml
     with:
       tag: ${{ needs.plan.outputs.tag }}
       ref: ${{ github.sha }}
