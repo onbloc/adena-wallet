@@ -1,5 +1,5 @@
 {
-  "name": "adena-mcp",
+  "name": "@adena-wallet/mcp",
   "version": "0.1.0",
   "private": true,
   "description": "MCP server that lets AI agents act on gno.land as an Adena user through session accounts",

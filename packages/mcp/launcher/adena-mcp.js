@@ -110,12 +110,12 @@ function installHost(args) {
   run(packagedHost(), ['install', '-copy', ...hostInstallArgs(args)]);
 }
 
-// Empty for the unbuilt source, where ../package.json is the workspace package
-// and its version is only the next release's.
+// Empty for the unbuilt source, where ../package.json is the private workspace
+// package (same name) and its version is only the next release's.
 function packageVersion() {
   try {
     const pkg = require('../package.json');
-    return pkg.name === '@adena-wallet/mcp' ? pkg.version : '';
+    return pkg.private ? '' : pkg.version;
   } catch {
     return '';
   }

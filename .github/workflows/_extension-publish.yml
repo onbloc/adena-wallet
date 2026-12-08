@@ -37,7 +37,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build:module
-          pnpm -r --filter '!adena-mcp' run test:ci
+          pnpm -r --filter '!@adena-wallet/mcp' run test:ci
 
   build:
     needs: test

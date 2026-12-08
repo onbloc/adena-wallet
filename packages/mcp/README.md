@@ -339,8 +339,8 @@ adena-mcp is a pnpm workspace package, so the root `pnpm test` and `pnpm lint`
 include it (they need Go and golangci-lint).
 
 ```sh
-pnpm --filter adena-mcp test                # go test -race, then the npm script tests
-pnpm --filter adena-mcp lint                # go vet and golangci-lint with .golangci.yaml
+pnpm --filter @adena-wallet/mcp test                # go test -race, then the npm script tests
+pnpm --filter @adena-wallet/mcp lint                # go vet and golangci-lint with .golangci.yaml
 make test                                   # go test -race ./...
 make lint                                   # golangci-lint with .golangci.yaml
 make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in dist/

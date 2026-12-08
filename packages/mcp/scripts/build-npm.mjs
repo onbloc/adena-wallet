@@ -135,7 +135,7 @@ function writePlatformPackage(platform, version, launcher) {
 function launcherManifest(version) {
   const pkg = JSON.parse(fs.readFileSync(path.join(moduleDir, 'package.json'), 'utf8'));
   return {
-    name: '@adena-wallet/mcp',
+    name: pkg.name,
     version,
     description: pkg.description,
     license: pkg.license,
