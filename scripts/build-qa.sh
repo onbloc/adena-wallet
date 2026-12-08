@@ -2,8 +2,10 @@
 # setup arguments
 version=$(awk -F'"' '/"version": ".+"/{ print $4; exit; }' package.json)
 tag_name=$1
+# qa and rc pass their channel, so their latest copy never shares the release's key.
+latest_suffix=${2:+-$2}
 file_name=adena-extension-${tag_name}.zip
-latest_file_name=adena-extension-v${version}.zip
+latest_file_name=adena-extension-v${version}${latest_suffix}.zip
 
 echo "package version: ${version}"
 echo "filename: $file_name"

@@ -40,7 +40,8 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 2. packages it into an XPI with `scripts/build-firefox-xpi.sh` (the Firefox
    counterpart of `build-qa.sh`), producing
    `deploy-firefox/adena-extension-firefox-<name>.xpi` plus a version-named copy in
-   `deploy-firefox-latest/`, where `<name>` is the tag without `adena-wallet/extension-`;
+   `deploy-firefox-latest/` (`-qa`/`-rc` appended for prereleases), where `<name>` is
+   the tag without `adena-wallet/extension-`;
 3. uploads both to S3 and posts to Slack, and for rc and release tags attaches the XPI
    next to the Chrome zip on the GitHub release.
 

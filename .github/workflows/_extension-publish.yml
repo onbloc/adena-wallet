@@ -49,10 +49,14 @@ jobs:
             script: build
             dist: dist
             deploy: deploy
+            file: adena-extension
+            ext: zip
           - browser: firefox
             script: build:firefox
             dist: dist-firefox
             deploy: deploy-firefox
+            file: adena-extension-firefox
+            ext: xpi
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,18 +99,43 @@ jobs:
           DIST: ${{ matrix.dist }}
         run: node packages/adena-extension/scripts/smoke-bundle.mjs "$DIST"
 
-      # File names keep the legacy pattern: the tag without its prefix.
+      # File names keep the legacy pattern: the tag without its prefix. The
+      # version-named latest copy is the release's alone; qa and rc get their
+      # own (vX.Y.Z-qa, vX.Y.Z-rc), so a late prerelease never replaces it.
       - name: Package
         env:
           BROWSER: ${{ matrix.browser }}
           TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           name="${TAG#adena-wallet/extension-}"
+          suffix=""
+          [ "$CHANNEL" = "release" ] || suffix="$CHANNEL"
           if [ "$BROWSER" = "chrome" ]; then
-            bash scripts/build-qa.sh "$name"
+            bash scripts/build-qa.sh "$name" "$suffix"
           else
-            sh scripts/build-firefox-xpi.sh "$name"
+            sh scripts/build-firefox-xpi.sh "$name" "$suffix"
           fi
+
+      # The packaging scripts do not stop on a failed write, so check the
+      # archives themselves before anything is tagged or uploaded.
+      - name: Check the archives
+        env:
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          DEPLOY: ${{ matrix.deploy }}
+          FILE: ${{ matrix.file }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          name="${TAG#adena-wallet/extension-}"
+          latest="v$(jq -r .version package.json)"
+          [ "$CHANNEL" = "release" ] || latest="$latest-$CHANNEL"
+          for archive in "$DEPLOY/$FILE-$name.$EXT" "$DEPLOY-latest/$FILE-$latest.$EXT"; do
+            if [ ! -s "$archive" ] || ! unzip -tq "$archive" > /dev/null; then
+              echo "::error::$archive is missing or not a valid archive"
+              exit 1
+            fi
+          done
 
       - name: Upload build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

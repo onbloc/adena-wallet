@@ -2,14 +2,16 @@
 # Package the Firefox build as an XPI. This is the Firefox counterpart of
 # scripts/build-qa.sh (which packages the Chrome build).
 #
-# Usage: sh scripts/build-firefox-xpi.sh <name>
+# Usage: sh scripts/build-firefox-xpi.sh <name> [<channel>]
 #   <name> is the tag without adena-wallet/extension-, e.g. v1.24.0-qa.sidepanel
+#   <channel> is qa or rc for prerelease builds, empty for a release
 #
 # Outputs:
 #   deploy-firefox/adena-extension-firefox-<tag-name>.xpi
-#   deploy-firefox-latest/adena-extension-firefox-v<version>.xpi
+#   deploy-firefox-latest/adena-extension-firefox-v<version>[-<channel>].xpi
 
 tag_name=$1
+latest_suffix=${2:+-$2}
 if [ -z "$tag_name" ]; then
   echo "usage: sh scripts/build-firefox-xpi.sh <tag-name>" >&2
   exit 1
@@ -17,7 +19,7 @@ fi
 
 version=$(awk -F'"' '/"version": ".+"/{ print $4; exit; }' package.json)
 file_name=adena-extension-firefox-${tag_name}.xpi
-latest_file_name=adena-extension-firefox-v${version}.xpi
+latest_file_name=adena-extension-firefox-v${version}${latest_suffix}.xpi
 
 echo "package version: ${version}"
 echo "filename: $file_name"
