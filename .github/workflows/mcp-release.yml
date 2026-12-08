@@ -1,15 +1,18 @@
 name: adena-mcp Release
 
-# Promotes an rc: publishes the X.Y.Z of the rc tag, rebuilt from its commit,
-# as dist-tag latest, then pins main to the newest release. The rc's commit must
-# be on main, or be its rc pin commit, and the rc must be on npm. Run it from
-# the rc tag, not a branch: in the Actions tab choose the tag under "Use
-# workflow from", or
-#   gh workflow run mcp-release.yml --ref adena-wallet/mcp-v0.2.0-rc.1796117400
-# so the build is the run's own commit. See packages/mcp/README.md.
+# Promotes an rc: publishes the X.Y.Z of the named rc tag, rebuilt from its
+# commit, as dist-tag latest, then pins main to the newest release. The rc's
+# commit must be on main, or be its rc pin commit, and the rc must be on npm.
+# It runs from main, not from the rc tag, so npm-release can stay limited to
+# main; the rc commit is passed to _mcp-publish.yml, which checks it again.
+# See packages/mcp/README.md for the full release flow.
 
 on:
   workflow_dispatch:
+    inputs:
+      rc_tag:
+        description: "rc tag to release, e.g. adena-wallet/mcp-v0.2.0-rc.1796117400"
+        required: true
 
 permissions:
   contents: read
@@ -21,6 +24,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      ref: ${{ steps.ref.outputs.ref }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -33,19 +37,21 @@ jobs:
         with:
           node-version: 20
 
-      - name: Check the tag
+      - name: Check the branch
         run: |
-          if [[ "$GITHUB_REF" != refs/tags/adena-wallet/mcp-v* ]]; then
-            echo "::error::run this from an rc tag (adena-wallet/mcp-vX.Y.Z-rc.<n>), not $GITHUB_REF"
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "release runs from main only" >&2
             exit 1
           fi
 
-      # shell: bash adds pipefail, so a failed plan stops here instead of
-      # passing empty outputs. The plan refuses a tag that is not an rc.
+      # Dispatch inputs reach the shell only through env. shell: bash adds
+      # pipefail, so a failed plan stops here instead of passing empty outputs.
       - name: Plan the version
         id: plan
         shell: bash
-        run: node packages/mcp/scripts/release.mjs plan --channel release --rc-tag "${GITHUB_REF#refs/tags/}" | tee -a "$GITHUB_OUTPUT"
+        env:
+          RC_TAG: ${{ inputs.rc_tag }}
+        run: node packages/mcp/scripts/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
 
       - name: Resolve the commit
         id: ref
@@ -109,4 +115,5 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       tag: ${{ needs.plan.outputs.tag }}
       npm_tag: ${{ needs.plan.outputs.npm_tag }}
+      ref: ${{ needs.plan.outputs.ref }}
     secrets: inherit
