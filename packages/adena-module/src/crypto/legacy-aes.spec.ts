@@ -17,7 +17,7 @@ const SAMPLES = [
   '한글 지갑 🔐 émoji',
   `${String.fromCharCode(0xfeff)}leading byte order mark`,
   'x'.repeat(16),
-  JSON.stringify({ mnemonic: 'abandon '.repeat(23) + 'art', nested: { list: [1, 2, 3] } })
+  JSON.stringify({ mnemonic: 'abandon '.repeat(23) + 'art', nested: { list: [1, 2, 3] } }),
 ];
 
 const cryptoJsDecrypt = (encrypted: string, passphrase: string): string =>
@@ -46,7 +46,7 @@ describe('legacy AES (CryptoJS format)', () => {
     vi.spyOn(Random, 'getBytes').mockReturnValue(salt);
 
     const expected = CryptoJS.AES.encrypt(text, PASSPHRASE, {
-      salt: CryptoJS.enc.Hex.parse(toHex(salt))
+      salt: CryptoJS.enc.Hex.parse(toHex(salt)),
     } as unknown as CryptoJS.lib.CipherCfg).toString();
 
     expect(legacyAesEncrypt(text, PASSPHRASE)).toBe(expected);
@@ -70,7 +70,7 @@ describe('legacy AES (CryptoJS format)', () => {
     for (let attempt = 0; attempt < 3000; attempt += 1) {
       const wrong = toHex(Random.getBytes(32));
       expect(outcome(() => legacyAesDecrypt(encrypted, wrong))).toBe(
-        outcome(() => cryptoJsDecrypt(encrypted, wrong))
+        outcome(() => cryptoJsDecrypt(encrypted, wrong)),
       );
     }
   });

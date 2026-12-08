@@ -14,7 +14,7 @@ import {
   validateArbitraryData,
   validateArbitraryOrigin,
   validateArbitraryPurpose,
-  validateLedgerArbitraryMessage
+  validateLedgerArbitraryMessage,
 } from './sign-arbitrary';
 
 const MNEMONIC
@@ -31,7 +31,7 @@ const content = (data: string): ArbitraryMessageContent => ({
   signer: SIGNER,
   data,
   origin: ORIGIN,
-  purpose: PURPOSE
+  purpose: PURPOSE,
 });
 
 // Vectors pinned by tm2 `std` (gnolang/gno#6322), signed by @cosmjs/amino.
@@ -42,7 +42,7 @@ const VECTORS = [
       '{"account_number":"0","chain_id":"gnoland-1","fee":{"amount":[],"gas":"0"},"memo":"",'
       + '"msgs":[{"type":"sign/MsgSignData","value":{"data":"hello","origin":"https://gno.land",'
       + '"purpose":"auth/SignIn","signer":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}],"sequence":"0"}',
-    signature: '/MurcSWJpSzxdBDx+lwL4Ldo/n2J7NQ7vywYD1/qj7MSZ0Ms5QJ1E/xami0mU/EETYdC5BQDGJCUf/EhHJSAdw=='
+    signature: '/MurcSWJpSzxdBDx+lwL4Ldo/n2J7NQ7vywYD1/qj7MSZ0Ms5QJ1E/xami0mU/EETYdC5BQDGJCUf/EhHJSAdw==',
   },
   {
     data: 'Sign in to Gnoland · 서명 · 🔑',
@@ -50,7 +50,7 @@ const VECTORS = [
       '{"account_number":"0","chain_id":"gnoland-1","fee":{"amount":[],"gas":"0"},"memo":"",'
       + '"msgs":[{"type":"sign/MsgSignData","value":{"data":"Sign in to Gnoland · 서명 · 🔑",'
       + '"origin":"https://gno.land","purpose":"auth/SignIn","signer":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}],"sequence":"0"}',
-    signature: 'qU9OIY0id/n22g621wUo3iyrrBtrgk28AGFii7jQrUU+/YwPWcajzX12ZuyL2CUmY62606/1cT7Gs4K+tnx/Ug=='
+    signature: 'qU9OIY0id/n22g621wUo3iyrrBtrgk28AGFii7jQrUU+/YwPWcajzX12ZuyL2CUmY62606/1cT7Gs4K+tnx/Ug==',
   },
   {
     data: 'Sign in to <gno.land> & "Gnoland"\npath: C:\\gno\nnonce: 9UQVko4o',
@@ -58,8 +58,8 @@ const VECTORS = [
       '{"account_number":"0","chain_id":"gnoland-1","fee":{"amount":[],"gas":"0"},"memo":"",'
       + '"msgs":[{"type":"sign/MsgSignData","value":{"data":"Sign in to \\u003cgno.land\\u003e \\u0026 \\"Gnoland\\"\\npath: C:\\\\gno\\nnonce: 9UQVko4o",'
       + '"origin":"https://gno.land","purpose":"auth/SignIn","signer":"g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"}}],"sequence":"0"}',
-    signature: 'hcquZkFbTSN9W0whGiNUA5ZRBVbpkYa+BmEUN08dpvdo7atfbCagVaNCZvZ9595xmtuM3fCntIwg+aAGBvTXFw=='
-  }
+    signature: 'hcquZkFbTSN9W0whGiNUA5ZRBVbpkYa+BmEUN08dpvdo7atfbCagVaNCZvZ9595xmtuM3fCntIwg+aAGBvTXFw==',
+  },
 ];
 
 describe('makeArbitraryMessageDoc', () => {
@@ -77,8 +77,8 @@ describe('makeArbitraryMessageDoc', () => {
     expect(doc.msgs).toEqual([
       {
         type: ARBITRARY_MSG_TYPE,
-        value: { signer: SIGNER, data: 'hello', origin: ORIGIN, purpose: PURPOSE }
-      }
+        value: { signer: SIGNER, data: 'hello', origin: ORIGIN, purpose: PURPOSE },
+      },
     ]);
   });
 });
@@ -86,7 +86,7 @@ describe('makeArbitraryMessageDoc', () => {
 describe('getArbitraryMessageSignBytes', () => {
   it.each(VECTORS)('matches the tm2 payload for $data', ({ data, payload }) => {
     expect(fromUtf8(getArbitraryMessageSignBytes(makeArbitraryMessageDoc(content(data))))).toBe(
-      payload
+      payload,
     );
   });
 
@@ -94,7 +94,7 @@ describe('getArbitraryMessageSignBytes', () => {
     for (const { data } of VECTORS) {
       const doc = makeArbitraryMessageDoc(content(data));
       expect(getArbitraryMessageSignBytes(doc)).toEqual(
-        serializeSignDoc(doc as unknown as StdSignDoc)
+        serializeSignDoc(doc as unknown as StdSignDoc),
       );
     }
   });
@@ -115,7 +115,7 @@ describe('validateArbitraryData', () => {
     ['U+2028', 'a\u2028b'],
     ['U+2029', 'a\u2029b'],
     ['a lone high surrogate', 'a\ud83db'],
-    ['a lone low surrogate', 'a\udd11b']
+    ['a lone low surrogate', 'a\udd11b'],
   ])('rejects %s', (_label, data) => {
     expect(validateArbitraryData(data)).not.toBeNull();
   });
@@ -128,7 +128,7 @@ describe('validation messages', () => {
 
   it('names the rejected origin and why', () => {
     expect(validateArbitraryOrigin('https://gno.land:443')).toBe(
-      'Arbitrary message origin "https://gno.land:443" is not scheme://host[:port]: the scheme\'s default port is left out'
+      'Arbitrary message origin "https://gno.land:443" is not scheme://host[:port]: the scheme\'s default port is left out',
     );
     expect(validateArbitraryOrigin('https://gno.land/')).toContain('no path, query or fragment');
   });
@@ -151,7 +151,7 @@ describe('validateArbitraryOrigin', () => {
     'com.example.game://callback',
     'wss://gno.land',
     'ws://localhost:8080',
-    'https://a.0xg'
+    'https://a.0xg',
   ])('accepts %s', (origin) => {
     expect(validateArbitraryOrigin(origin)).toBeNull();
   });
@@ -185,7 +185,7 @@ describe('validateArbitraryOrigin', () => {
     'https://[::ffff:0:0]',
     'https://[2001:DB8::1]',
     'https://[2001:db8:0:0:0:0:0:1]',
-    'https://[fe80::1%25en0]'
+    'https://[fe80::1%25en0]',
   ])('rejects %j', (origin) => {
     expect(validateArbitraryOrigin(origin)).not.toBeNull();
   });
@@ -213,8 +213,8 @@ describe('signArbitraryMessage', () => {
       Secp256k1.verifySignature(
         Secp256k1Signature.fromFixedLength(result.signature),
         sha256(getArbitraryMessageSignBytes(result.doc)),
-        compressPubkeyIfNeeded(publicKey)
-      )
+        compressPubkeyIfNeeded(publicKey),
+      ),
     ).toBe(true);
   });
 
@@ -227,8 +227,8 @@ describe('signArbitraryMessage', () => {
         keyring,
         publicKey,
         ...content('hello'),
-        signer: 'g1vcq3xd966wryuk9pmgfy7r2c8r02sm957zv9en'
-      })
+        signer: 'g1vcq3xd966wryuk9pmgfy7r2c8r02sm957zv9en',
+      }),
     ).rejects.toThrow('Signer does not match the signing key');
   });
 
@@ -236,13 +236,13 @@ describe('signArbitraryMessage', () => {
     ['an empty chain id', { chainId: '' }, 'requires a chain id'],
     ['an empty message', { data: '' }, 'non-empty message'],
     ['an invalid origin', { origin: 'https://gno.land/' }, 'origin'],
-    ['an empty purpose', { purpose: '' }, 'requires a purpose']
+    ['an empty purpose', { purpose: '' }, 'requires a purpose'],
   ])('rejects %s', async (_label, change, error) => {
     const keyring = await HDWalletKeyring.fromMnemonic(MNEMONIC);
     const publicKey = await keyring.getPublicKey(0);
 
     await expect(
-      signArbitraryMessage({ keyring, publicKey, ...content('hello'), ...change })
+      signArbitraryMessage({ keyring, publicKey, ...content('hello'), ...change }),
     ).rejects.toThrow(error);
   });
 });
