@@ -519,14 +519,12 @@ const isValid = await verifyArbitrarySignature(response.data, {
 
 ## Development Setup
 
-The Node.js version is 24.13.0.  
-We recommend using [nvm](https://github.com/nvm-sh/nvm).
+The SDK lives in the [adena-wallet](https://github.com/onbloc/adena-wallet) monorepo at `packages/sdk`. Set up Node.js and pnpm as described in its [Local Setup](https://github.com/onbloc/adena-wallet#local-setup), then run from the repository root:
 
 ```bash
-# If you don't have that version installed,
-# $ nvm install
-
-$ nvm use
+pnpm build:sdk
+pnpm --filter @adena-wallet/sdk test
+pnpm --filter @adena-wallet/sdk lint
 ```
 
 ## License
