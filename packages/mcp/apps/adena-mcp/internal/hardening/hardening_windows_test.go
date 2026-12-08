@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/peercred"
 )
 
 const (

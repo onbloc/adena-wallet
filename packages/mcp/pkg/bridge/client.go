@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/peercred"
 )
 
 // Client calls the extension through the agent host socket. Each call uses

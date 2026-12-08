@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/server"
 )
 
 // allowUnhardenedEnv lets the user accept session keys in a process whose

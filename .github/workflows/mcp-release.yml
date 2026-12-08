@@ -3,7 +3,7 @@ name: adena-mcp Release
 # Promotes an rc: publishes the X.Y.Z of the named rc tag, rebuilt from its
 # commit, as dist-tag latest, then pins main to the newest release. The rc's
 # commit must be on main, or be its rc pin commit, and the rc must be on npm.
-# See packages/adena-mcp/README.md for the full release flow.
+# See packages/mcp/README.md for the full release flow.
 
 on:
   workflow_dispatch:
@@ -49,7 +49,7 @@ jobs:
         shell: bash
         env:
           RC_TAG: ${{ inputs.rc_tag }}
-        run: node packages/adena-mcp/scripts/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+        run: node packages/mcp/scripts/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
 
       - name: Resolve the commit
         id: ref
@@ -66,7 +66,7 @@ jobs:
             parents=$(git rev-list --parents -n 1 "$ref" | wc -w)
             changed=$(git diff --name-only "$ref^" "$ref" | paste -sd, -)
             if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$ref^" refs/remotes/origin/main \
-              || ! node packages/adena-mcp/scripts/release.mjs pin-commit --files "$changed"; then
+              || ! node packages/mcp/scripts/release.mjs pin-commit --files "$changed"; then
               echo "::error::$FROM_TAG points at $ref, which is neither on main nor an rc pin commit on top of it"
               exit 1
             fi
@@ -93,12 +93,12 @@ jobs:
           REF: ${{ steps.ref.outputs.ref }}
         run: |
           git checkout --quiet "$REF"
-          if ! node packages/adena-mcp/scripts/release.mjs pinned --version "$CORE"; then
+          if ! node packages/mcp/scripts/release.mjs pinned --version "$CORE"; then
             echo "::error::the rc commit does not pin $CORE"
             exit 1
           fi
-          if [ "$(jq -r .version packages/adena-mcp/package.json)" != "$CORE" ]; then
-            echo "::error::packages/adena-mcp/package.json at the rc commit is not $CORE"
+          if [ "$(jq -r .version packages/mcp/package.json)" != "$CORE" ]; then
+            echo "::error::packages/mcp/package.json at the rc commit is not $CORE"
             exit 1
           fi
 

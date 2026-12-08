@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/config"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/hardening"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/session"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/sessionkey"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/config"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/hardening"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/session"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/sessionkey"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/bridge"
 )
 
 // newProtectionEnv is newEnv with a given hardening report.

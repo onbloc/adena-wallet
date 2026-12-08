@@ -17,10 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/nativemsg"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/nativemsg"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/peercred"
 )
 
 const (

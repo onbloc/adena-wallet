@@ -13,10 +13,10 @@ import (
 
 	"github.com/gnolang/gno/tm2/pkg/std"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/chain"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/server"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/session"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/chain"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/server"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/session"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/hostinstall"
 )
 
 const (

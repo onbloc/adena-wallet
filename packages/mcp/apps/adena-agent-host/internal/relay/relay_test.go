@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/bridge"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/nativemsg"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/bridge"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/nativemsg"
 )
 
 type harness struct {

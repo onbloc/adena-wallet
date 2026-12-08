@@ -3,7 +3,7 @@ name: adena-mcp CI
 on:
   pull_request:
     paths:
-      - packages/adena-mcp/**
+      - packages/mcp/**
       - .github/workflows/adena-mcp-ci.yml
       - .github/workflows/mcp-*.yml
       - .github/workflows/_mcp-publish.yml
@@ -11,7 +11,7 @@ on:
     branches:
       - main
     paths:
-      - packages/adena-mcp/**
+      - packages/mcp/**
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: packages/adena-mcp
+        working-directory: packages/mcp
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -33,8 +33,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: packages/adena-mcp/go.mod
-          cache-dependency-path: packages/adena-mcp/go.sum
+          go-version-file: packages/mcp/go.mod
+          cache-dependency-path: packages/mcp/go.sum
 
       - name: Vet
         run: go vet ./...
@@ -70,8 +70,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: packages/adena-mcp/go.mod
-          cache-dependency-path: packages/adena-mcp/go.sum
+          go-version-file: packages/mcp/go.mod
+          cache-dependency-path: packages/mcp/go.sum
 
       # Built from source so it matches the module's Go version; release
       # binaries can lag behind the go directive in go.mod.
@@ -80,5 +80,5 @@ jobs:
         with:
           version: v2.6.1
           install-mode: goinstall
-          working-directory: packages/adena-mcp
+          working-directory: packages/mcp
           args: --config .golangci.yaml

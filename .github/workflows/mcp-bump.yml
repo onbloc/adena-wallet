@@ -1,6 +1,6 @@
 name: adena-mcp Version Bump
 
-# Commits the next adena-mcp version (packages/adena-mcp/package.json) to
+# Commits the next adena-mcp version (packages/mcp/package.json) to
 # main; qa and rc build it. The plugin pin files are left alone: they name only
 # released versions. The commit is pushed by the onbloc-release app, which may
 # bypass main's required pull requests. Its ID and key are organization-level,

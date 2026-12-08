@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/agentpath"
 )
 
 const goosWindows = "windows"

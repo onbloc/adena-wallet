@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/hostinstall"
 )
 
 func TestRefuseStoreImpostor(t *testing.T) {

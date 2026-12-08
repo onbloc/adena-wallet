@@ -126,7 +126,7 @@ repository. Needs Node.js with pnpm, Go 1.26 and `make`.
    the server to Claude Code (run from the repository root):
 
    ```sh
-   cd packages/adena-mcp
+   cd packages/mcp
    make build-all
    ./bin/adena-agent-host install -detect=false -extension-path ../../packages/adena-extension/dist
    claude mcp add adena -- "$PWD/bin/adena-mcp"
@@ -474,7 +474,7 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
   same rc even if a newer one appeared meanwhile.
 - rc and release runs also create a GitHub release for the tag (an rc as a
   prerelease, never marked Latest), with the npm install line and the PRs that
-  touched `packages/adena-mcp/` since the previous release.
+  touched `packages/mcp/` since the previous release.
 - Secrets and where they live:
   - Publishing uses the `NPM_TOKEN` secret of the `npm-qa` environment for qa,
     and of the `npm-release` environment for rc and release.

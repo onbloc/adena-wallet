@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/peercred"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/peercred"
 )
 
 // callerExtensionID reads the extension that started the host from the

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/apps/adena-mcp/internal/semver"
+	"github.com/onbloc/adena-wallet/packages/mcp/apps/adena-mcp/internal/semver"
 )
 
 const (

@@ -14,8 +14,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/agentpath"
-	"github.com/onbloc/adena-wallet/packages/adena-mcp/pkg/hostinstall"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/agentpath"
+	"github.com/onbloc/adena-wallet/packages/mcp/pkg/hostinstall"
 )
 
 // extensionSetup edits the allowed extension list of the agent home.

@@ -63,7 +63,7 @@ jobs:
             parents=$(git rev-list --parents -n 1 "$sha" | wc -w)
             changed=$(git diff --name-only "$sha^" "$sha" | paste -sd, -)
             if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$sha^" HEAD \
-              || ! node packages/adena-mcp/scripts/release.mjs pin-commit --files "$changed"; then
+              || ! node packages/mcp/scripts/release.mjs pin-commit --files "$changed"; then
               echo "::error::$REF is neither in the history of $GITHUB_REF nor an rc pin commit on top of it"
               exit 1
             fi
@@ -76,7 +76,7 @@ jobs:
     runs-on: macos-latest
     defaults:
       run:
-        working-directory: packages/adena-mcp
+        working-directory: packages/mcp
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -87,8 +87,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: packages/adena-mcp/go.mod
-          cache-dependency-path: packages/adena-mcp/go.sum
+          go-version-file: packages/mcp/go.mod
+          cache-dependency-path: packages/mcp/go.sum
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -108,7 +108,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: npm-dist
-          path: packages/adena-mcp/npm-dist.tgz
+          path: packages/mcp/npm-dist.tgz
           retention-days: 7
 
   publish:
@@ -224,7 +224,7 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          bash packages/adena-mcp/scripts/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
+          bash packages/mcp/scripts/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       # Only the PRs that touched adena-mcp, since the previous release.
       - name: Write the release notes
@@ -236,7 +236,7 @@ jobs:
           release-tags: '^adena-wallet/mcp-v[0-9]+\.[0-9]+\.[0-9]+$'
           # misc/adena-mcp/ covers the commits from before the move.
           paths: |
-            packages/adena-mcp/
+            packages/mcp/
             misc/adena-mcp/
           token: ${{ steps.app.outputs.token }}
 
@@ -277,7 +277,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
-          release=packages/adena-mcp/scripts/release.mjs
+          release=packages/mcp/scripts/release.mjs
           for attempt in 1 2 3; do
             # Read through this run's version, which resolves without latest.
             versions=$(npm view "@adena-wallet/mcp@$VERSION" versions --json --prefer-online)
