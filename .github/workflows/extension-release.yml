@@ -56,11 +56,21 @@ jobs:
             echo "::error::$rc_tag has no GitHub prerelease; re-run its build first"
             exit 1
           fi
-          # A re-run may finish a release of the same commit.
+          # A re-run may finish a release of the same commit. Otherwise the
+          # version must be above every release, legacy vX.Y.Z included, so an
+          # older rc never becomes Latest.
           existing=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
-          if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
-            echo "::error::$tag is already released from $existing"
-            exit 1
+          if [ -n "$existing" ]; then
+            if [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag is already released from $existing"
+              exit 1
+            fi
+          else
+            latest=$(git tag -l | sed -nE 's#^(adena-wallet/extension-)?v([0-9]+\.[0-9]+\.[0-9]+)$#\2#p' | sort -V | tail -1)
+            if [ -n "$latest" ] && [ "$(printf '%s\n' "$latest" "$version" | sort -V | tail -1)" = "$latest" ]; then
+              echo "::error::$version is not above the latest release $latest"
+              exit 1
+            fi
           fi
 
           echo "$rc_tag ($GITHUB_SHA) -> $tag"
