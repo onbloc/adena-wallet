@@ -15,6 +15,8 @@ vi.mock('adena-module', () => ({
   },
   isLedgerAccount: (): boolean => true,
   LedgerError: class LedgerError extends Error {},
+  // The test message is one the device accepts.
+  validateLedgerArbitraryMessage: (): null => null,
 }));
 
 const mockAccount = { id: 'ledger-account' };
@@ -23,6 +25,8 @@ const mockParams = {
   chainId: 'cosmoshub-4',
   signer: 'cosmos1signer',
   data: 'aGk=',
+  origin: 'https://example.com',
+  purpose: 'auth/SignIn',
   signDoc: { chain_id: 'cosmoshub-4' },
   responseKey: 'k1',
   document: { msgs: [] },

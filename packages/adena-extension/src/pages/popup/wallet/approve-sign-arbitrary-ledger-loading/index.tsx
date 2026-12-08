@@ -12,8 +12,14 @@ import { useLedgerRetryLifecycle } from '@hooks/use-ledger-retry-lifecycle';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { SignArbitraryExecuteType } from '@inject/types';
 import { RoutePath } from '@types';
-import { AdenaLedgerConnector, isLedgerAccount, LedgerError } from 'adena-module';
+import {
+  AdenaLedgerConnector,
+  isLedgerAccount,
+  validateLedgerArbitraryMessage,
+} from 'adena-module';
 import React, { useEffect, useRef, useState } from 'react';
+
+import { toTerminalLedgerFailure } from './ledger-sign-failure';
 
 // Only the success response needs this, for the same reason as
 // approve-sign-arbitrary/index.tsx: the SDK's `WalletMessageInfo` has no
@@ -39,7 +45,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   const { params } = useAppNavigate<RoutePath.ApproveSignArbitraryLedgerLoading>();
   const { transactionService } = useAdenaContext();
   const { currentAccount } = useCurrentAccount();
-  const { chainId, signer, data, responseKey } = params;
+  const { chainId, signer, data, origin, purpose, responseKey } = params;
 
   const [completed, setCompleted] = useState(false);
   // Stops the retry loop firing a second request at the device while one is
@@ -74,11 +80,26 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
   };
 
   const signWithLedger = async (): Promise<boolean> => {
-    if (!currentAccount || !chainId || !signer || !data) {
+    if (!currentAccount) {
       return false;
     }
-    if (!isLedgerAccount(currentAccount)) {
-      return false;
+    // Retrying cannot supply missing request state or turn the account into a Ledger one.
+    if (!chainId || !signer || !data || !origin || !purpose || !isLedgerAccount(currentAccount)) {
+      chrome.runtime.sendMessage(
+        InjectionMessageInstance.failure(
+          WalletResponseFailureType.UNEXPECTED_ERROR,
+          { error: 'Sign state not ready' },
+          responseKey,
+        ),
+      );
+      closeApprovalSurface(responseKey);
+      return true;
+    }
+    // Content the device always refuses would otherwise retry forever.
+    const unsupported = validateLedgerArbitraryMessage({ chainId, signer, data, origin, purpose });
+    if (unsupported) {
+      answerUnsupported(unsupported);
+      return true;
     }
 
     const connected = await AdenaLedgerConnector.openConnected();
@@ -94,9 +115,7 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         const response = await transactionService.signArbitraryDocWithLedger(
           ledgerConnector,
           currentAccount,
-          chainId,
-          signer,
-          data,
+          { chainId, signer, data, origin, purpose },
         );
         chrome.runtime.sendMessage(
           createSignArbitraryResponse('success', responseKey, { ...response }),
@@ -105,33 +124,29 @@ const ApproveSignArbitraryLedgerLoadingContainer: React.FC = () => {
         return true;
       }
       catch (error) {
-        const message = (error as Error)?.message ?? String(error);
-        if (error instanceof LedgerError && error.kind === 'UserRejected') {
-          chrome.runtime.sendMessage(
-            InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, responseKey),
-          );
-          closeApprovalSurface(responseKey);
-          return true;
+        const failure = toTerminalLedgerFailure(error, responseKey);
+        if (!failure) {
+          return false;
         }
-        // A device holding a different seed never succeeds on retry, so answer
-        // the request rather than re-prompting it every second.
-        if (error instanceof LedgerError && error.kind === 'AccountMismatch') {
-          chrome.runtime.sendMessage(
-            InjectionMessageInstance.failure(
-              WalletResponseFailureType.ACCOUNT_MISMATCH,
-              { error: message },
-              responseKey,
-            ),
-          );
-          closeApprovalSurface(responseKey);
-          return true;
-        }
-        return false;
+        chrome.runtime.sendMessage(failure);
+        closeApprovalSurface(responseKey);
+        return true;
       }
     }
     finally {
       await connected?.close().catch(() => undefined);
     }
+  };
+
+  const answerUnsupported = (error: string): void => {
+    chrome.runtime.sendMessage(
+      InjectionMessageInstance.failure(
+        WalletResponseFailureType.UNSUPPORTED_TYPE,
+        { error },
+        responseKey,
+      ),
+    );
+    closeApprovalSurface(responseKey);
   };
 
   const onClickCancel = (): void => {

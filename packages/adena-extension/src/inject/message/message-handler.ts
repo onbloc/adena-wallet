@@ -191,7 +191,7 @@ export class MessageHandler {
         }
         HandlerMethod.checkEstablished(core, message, sendResponse).then((isEstablished) => {
           if (isEstablished) {
-            HandlerMethod.signArbitrary(core, message, sendResponse);
+            HandlerMethod.signArbitrary(core, message, sender, sendResponse);
           }
         });
         break;
