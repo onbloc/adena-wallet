@@ -19,7 +19,7 @@
     "build:storybook": "storybook build"
   },
   "keywords": [],
-  "license": "ISC",
+  "license": "GPL-3.0-or-later",
   "devDependencies": {
     "@crxjs/vite-plugin": "3.0.0",
     "@eslint-react/eslint-plugin": "5.28.8",
