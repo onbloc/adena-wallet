@@ -242,7 +242,8 @@ jobs:
           tag: ${{ inputs.tag }}
           release-tags: '^(adena-wallet/extension-)?v[0-9]+\.[0-9]+\.[0-9]+$'
           paths: |
-            packages/
+            packages/adena-extension/
+            packages/adena-module/
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
