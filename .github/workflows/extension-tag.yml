@@ -2,7 +2,8 @@ name: Extension QA/RC Build
 
 # Builds the run's commit as adena-wallet/extension-v<version>-<type>.<label>,
 # with <version> from package.json. qa runs from any branch; rc runs from main
-# only and is also published as a GitHub prerelease.
+# only and is also published as a GitHub prerelease. A released version is
+# refused, so each cycle starts with Extension Version Bump.
 
 on:
   workflow_dispatch:
@@ -52,6 +53,13 @@ jobs:
             exit 1
           fi
           version=$(jq -r .version package.json)
+          # Legacy vX.Y.Z tags count too; v1.23.1 was released before the rename.
+          for released in "adena-wallet/extension-v$version" "v$version"; do
+            if gh api "repos/$REPO/git/ref/tags/$released" > /dev/null 2>&1; then
+              echo "::error::$version is already released as $released; run Extension Version Bump first (patch by default)"
+              exit 1
+            fi
+          done
           tag="adena-wallet/extension-v$version-$TYPE.$LABEL"
           if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
             echo "::error::$tag already exists; use another label"
