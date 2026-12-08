@@ -1,8 +1,8 @@
-// Builds the npm packages for @adena-wallet/mcp into npm/dist:
+// Builds the npm packages for @adena-wallet/mcp into dist/:
 //   dist/mcp               the launcher package
 //   dist/mcp-<os>-<arch>   one package per platform with the Go binaries
 //
-// Usage: node npm/build.mjs --version 0.1.0 [--platforms darwin-arm64,linux-x64] [--release]
+// Usage: node scripts/build-npm.mjs --version 0.1.0 [--platforms darwin-arm64,linux-x64] [--release]
 //
 // --release signs the macOS binaries with the hardened runtime, which needs
 // macOS, and for a release (not a qa or rc build) checks that the plugin
@@ -15,10 +15,11 @@ import { fileURLToPath } from 'node:url';
 
 import { pinProblems } from './release.mjs';
 
-const npmDir = path.dirname(fileURLToPath(import.meta.url));
-const moduleDir = path.dirname(npmDir);
+const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+const moduleDir = path.dirname(scriptsDir);
+const launcherDir = path.join(moduleDir, 'launcher');
 const repoRoot = path.resolve(moduleDir, '..', '..');
-const distDir = path.join(npmDir, 'dist');
+const distDir = path.join(moduleDir, 'dist');
 
 const TARGETS = {
   'darwin-arm64': { goos: 'darwin', goarch: 'arm64', os: 'darwin', cpu: 'arm64' },
@@ -30,6 +31,8 @@ const TARGETS = {
 };
 
 const BINARIES = ['adena-mcp', 'adena-agent-host'];
+// The launcher's code, shipped in bin/ of @adena-wallet/mcp.
+const LAUNCHER_FILES = ['adena-mcp.js', 'clients.js'];
 
 function parseArgs(argv) {
   const args = { platforms: Object.keys(TARGETS), release: false };
@@ -149,9 +152,12 @@ function launcherManifest(version) {
 
 function buildLauncher(version, platforms, launcher) {
   const dir = path.join(distDir, 'mcp');
-  fs.cpSync(path.join(npmDir, 'mcp'), dir, { recursive: true });
-  fs.copyFileSync(path.join(npmDir, 'README.md'), path.join(dir, 'README.md'));
-  fs.copyFileSync(path.join(npmDir, '..', 'docs', 'setup-guide.md'), path.join(dir, 'GUIDE.md'));
+  fs.mkdirSync(path.join(dir, 'bin'), { recursive: true });
+  for (const file of LAUNCHER_FILES) {
+    fs.copyFileSync(path.join(launcherDir, file), path.join(dir, 'bin', file));
+  }
+  fs.copyFileSync(path.join(launcherDir, 'README.md'), path.join(dir, 'README.md'));
+  fs.copyFileSync(path.join(moduleDir, 'docs', 'setup-guide.md'), path.join(dir, 'GUIDE.md'));
   fs.copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(dir, 'LICENSE'));
 
   writeJSON(path.join(dir, 'package.json'), {

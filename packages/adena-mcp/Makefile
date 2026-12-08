@@ -47,15 +47,15 @@ fmt:
 lint:
 	golangci-lint run --config .golangci.yaml ./...
 
-# npm packages for @adena-wallet/mcp, written to npm/dist.
+# npm packages for @adena-wallet/mcp, written to dist/.
 # NPM_PLATFORMS limits the build, e.g. NPM_PLATFORMS=darwin-arm64.
 NPM_VERSION ?=
 NPM_PLATFORMS ?=
 
 npm:
 	@test -n "$(NPM_VERSION)" || { echo "usage: make npm NPM_VERSION=0.1.0"; exit 2; }
-	node npm/build.mjs --version $(NPM_VERSION) $(if $(NPM_PLATFORMS),--platforms $(NPM_PLATFORMS))
+	node scripts/build-npm.mjs --version $(NPM_VERSION) $(if $(NPM_PLATFORMS),--platforms $(NPM_PLATFORMS))
 
 # Packs every built package into a tarball for local installs.
 npm-pack: npm
-	cd npm/dist && for dir in */; do (cd $$dir && npm pack --pack-destination ..); done
+	cd dist && for dir in */; do (cd $$dir && npm pack --pack-destination ..); done

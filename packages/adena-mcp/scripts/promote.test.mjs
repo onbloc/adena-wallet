@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const promote = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'promote.sh');
+const promote = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'promote.sh');
 const LOCK = 'refs/tags/adena-wallet/mcp-promote-lock';
 const PACKAGES = ['@adena-wallet/mcp-darwin-arm64', '@adena-wallet/mcp'];
 

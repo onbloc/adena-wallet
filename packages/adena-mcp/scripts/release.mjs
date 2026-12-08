@@ -1,14 +1,14 @@
 // Plans adena-mcp releases from the git tags and keeps the plugin files pinned.
 //
-//   node npm/release.mjs plan --channel qa|rc|release [--rc-tag TAG]
+//   node scripts/release.mjs plan --channel qa|rc|release [--rc-tag TAG]
 //     qa and rc build the version in package.json
-//   node npm/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
+//   node scripts/release.mjs highest --channel qa|rc|latest --versions '<json array>' [--include X]
 //     prints the newest published version of a channel, for its dist-tag
-//   node npm/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
-//   node npm/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
-//   node npm/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
-//   node npm/release.mjs pin-commit --files a,b   exits 1 unless the repo paths are pin files only
-//   node npm/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
+//   node scripts/release.mjs newer --version A --than B   exits 0 if A is above B (or B is empty)
+//   node scripts/release.mjs pinned --version X.Y.Z   exits 1 unless the plugin files pin X.Y.Z
+//   node scripts/release.mjs pin --version X.Y.Z      pins the plugin files to X.Y.Z
+//   node scripts/release.mjs pin-commit --files a,b   exits 1 unless the repo paths are pin files only
+//   node scripts/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
 //
 // Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
 // seconds> and X.Y.Z-rc.<unix seconds>, X.Y.Z from package.json; a
@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url';
 export const TAG_PREFIX = 'adena-wallet/mcp-v';
 const PRERELEASE_CHANNELS = ['qa', 'rc'];
 
-const npmDir = path.dirname(fileURLToPath(import.meta.url));
-const moduleDir = path.dirname(npmDir);
+const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
+const moduleDir = path.dirname(scriptsDir);
 const repoRoot = path.resolve(moduleDir, '..', '..');
 
 // Files that launch the server, and manifests whose version is the plugin's.

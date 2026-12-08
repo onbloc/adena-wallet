@@ -69,7 +69,7 @@ jobs:
           # The run's creation time survives re-runs, so they plan the same version.
           created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           timestamp=$(date -u -d "$created" +%s)
-          node packages/adena-mcp/npm/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
+          node packages/adena-mcp/scripts/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
 
       # qa builds follow their dist-tag. An rc must ship plugin files that pin
       # X.Y.Z; one that needs a new pin gets it in the pin job.
@@ -78,7 +78,7 @@ jobs:
         env:
           CORE: ${{ steps.plan.outputs.core }}
         run: |
-          if [ "$CHANNEL" = "qa" ] || node packages/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+          if [ "$CHANNEL" = "qa" ] || node packages/adena-mcp/scripts/release.mjs pinned --version "$CORE"; then
             exit 0
           fi
           echo "pin_needed=true" >> "$GITHUB_OUTPUT"
@@ -126,7 +126,7 @@ jobs:
           existing=$(git rev-parse -q --verify "refs/tags/$PIN_TAG^{commit}" || true)
           if [ -n "$existing" ]; then
             git checkout --quiet "$existing"
-            if [ "$(git rev-parse HEAD^)" != "$REF" ] || ! node packages/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+            if [ "$(git rev-parse HEAD^)" != "$REF" ] || ! node packages/adena-mcp/scripts/release.mjs pinned --version "$CORE"; then
               echo "::error::$PIN_TAG points at $existing, which is not a pin of $CORE on top of $REF"
               exit 1
             fi
@@ -137,7 +137,7 @@ jobs:
           git checkout --quiet "$REF"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
-          node packages/adena-mcp/npm/release.mjs pin --version "$CORE"
+          node packages/adena-mcp/scripts/release.mjs pin --version "$CORE"
           git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
           git tag "$PIN_TAG"
           git push origin "refs/tags/$PIN_TAG"

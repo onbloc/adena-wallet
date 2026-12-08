@@ -59,7 +59,7 @@ jobs:
 
       # The npm launcher, client registration and release planning.
       - name: Test npm scripts
-        run: node --test npm/test/
+        run: node --test scripts/ launcher/
 
   lint:
     runs-on: ubuntu-latest

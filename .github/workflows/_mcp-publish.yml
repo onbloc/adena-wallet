@@ -63,7 +63,7 @@ jobs:
             parents=$(git rev-list --parents -n 1 "$sha" | wc -w)
             changed=$(git diff --name-only "$sha^" "$sha" | paste -sd, -)
             if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$sha^" HEAD \
-              || ! node packages/adena-mcp/npm/release.mjs pin-commit --files "$changed"; then
+              || ! node packages/adena-mcp/scripts/release.mjs pin-commit --files "$changed"; then
               echo "::error::$REF is neither in the history of $GITHUB_REF nor an rc pin commit on top of it"
               exit 1
             fi
@@ -98,11 +98,11 @@ jobs:
       - name: Build packages
         env:
           VERSION: ${{ inputs.version }}
-        run: node npm/build.mjs --version "$VERSION" --release
+        run: node scripts/build-npm.mjs --version "$VERSION" --release
 
       # Tarred, because artifacts drop the executable bit of the binaries.
       - name: Pack packages
-        run: tar -czf npm-dist.tgz -C npm dist
+        run: tar -czf npm-dist.tgz dist
 
       - name: Upload packages
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -224,7 +224,7 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          bash packages/adena-mcp/npm/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
+          bash packages/adena-mcp/scripts/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       # Only the PRs that touched adena-mcp, since the previous release.
       - name: Write the release notes
@@ -277,7 +277,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
-          release=packages/adena-mcp/npm/release.mjs
+          release=packages/adena-mcp/scripts/release.mjs
           for attempt in 1 2 3; do
             # Read through this run's version, which resolves without latest.
             versions=$(npm view "@adena-wallet/mcp@$VERSION" versions --json --prefer-online)

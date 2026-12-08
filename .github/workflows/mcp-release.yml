@@ -49,7 +49,7 @@ jobs:
         shell: bash
         env:
           RC_TAG: ${{ inputs.rc_tag }}
-        run: node packages/adena-mcp/npm/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+        run: node packages/adena-mcp/scripts/release.mjs plan --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
 
       - name: Resolve the commit
         id: ref
@@ -66,7 +66,7 @@ jobs:
             parents=$(git rev-list --parents -n 1 "$ref" | wc -w)
             changed=$(git diff --name-only "$ref^" "$ref" | paste -sd, -)
             if [ "$parents" != 2 ] || ! git merge-base --is-ancestor "$ref^" refs/remotes/origin/main \
-              || ! node packages/adena-mcp/npm/release.mjs pin-commit --files "$changed"; then
+              || ! node packages/adena-mcp/scripts/release.mjs pin-commit --files "$changed"; then
               echo "::error::$FROM_TAG points at $ref, which is neither on main nor an rc pin commit on top of it"
               exit 1
             fi
@@ -93,7 +93,7 @@ jobs:
           REF: ${{ steps.ref.outputs.ref }}
         run: |
           git checkout --quiet "$REF"
-          if ! node packages/adena-mcp/npm/release.mjs pinned --version "$CORE"; then
+          if ! node packages/adena-mcp/scripts/release.mjs pinned --version "$CORE"; then
             echo "::error::the rc commit does not pin $CORE"
             exit 1
           fi

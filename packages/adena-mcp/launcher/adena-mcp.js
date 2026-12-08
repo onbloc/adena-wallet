@@ -110,10 +110,12 @@ function installHost(args) {
   run(packagedHost(), ['install', '-copy', ...hostInstallArgs(args)]);
 }
 
-// Empty for the unbuilt source, which has no package.json; the build writes it.
+// Empty for the unbuilt source, where ../package.json is the workspace package
+// and its version is only the next release's.
 function packageVersion() {
   try {
-    return require('../package.json').version;
+    const pkg = require('../package.json');
+    return pkg.name === '@adena-wallet/mcp' ? pkg.version : '';
   } catch {
     return '';
   }
@@ -194,10 +196,7 @@ function packageSpec(version) {
 
 // The setup guide ships in the package; a checkout reads it from docs/.
 function printGuide() {
-  const files = [path.join(__dirname, '..', 'GUIDE.md')];
-  if (path.basename(path.join(__dirname, '..', '..')) === 'npm') {
-    files.push(path.join(__dirname, '..', '..', '..', 'docs', 'setup-guide.md'));
-  }
+  const files = [path.join(__dirname, '..', 'GUIDE.md'), path.join(__dirname, '..', 'docs', 'setup-guide.md')];
   for (const file of files) {
     if (fs.existsSync(file)) {
       process.stdout.write(fs.readFileSync(file, 'utf8'));

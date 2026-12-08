@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { cliClient, jsonClient, prereleaseChannel, serverCommand } = require('../mcp/bin/clients.js');
+const { cliClient, jsonClient, prereleaseChannel, serverCommand } = require('./clients.js');
 
 const specOf = (version) => serverCommand(version).args.at(-1);
 

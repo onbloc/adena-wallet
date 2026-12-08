@@ -16,7 +16,7 @@ import {
   planRelease,
   TAG_PREFIX,
   unixTimestamp,
-} from '../release.mjs';
+} from './release.mjs';
 
 const tag = (v) => `${TAG_PREFIX}${v}`;
 const TS = '1796117400';
@@ -158,7 +158,7 @@ test('a pin commit may change only the pin files', () => {
   assert.ok(onlyPinFiles(['packages/adena-mcp/plugin/.mcp.json', '.claude-plugin/marketplace.json']));
   assert.ok(onlyPinFiles(PIN_PATHS));
   assert.ok(!onlyPinFiles([]));
-  assert.ok(!onlyPinFiles(['packages/adena-mcp/plugin/.mcp.json', 'packages/adena-mcp/npm/release.mjs']));
+  assert.ok(!onlyPinFiles(['packages/adena-mcp/plugin/.mcp.json', 'packages/adena-mcp/scripts/release.mjs']));
   assert.ok(!onlyPinFiles(['.github/workflows/mcp-tag.yml']));
 });
 

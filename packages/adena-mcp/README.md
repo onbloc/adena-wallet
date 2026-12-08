@@ -343,7 +343,7 @@ pnpm --filter adena-mcp test                # go test -race, then the npm script
 pnpm --filter adena-mcp lint                # go vet and golangci-lint with .golangci.yaml
 make test                                   # go test -race ./...
 make lint                                   # golangci-lint with .golangci.yaml
-make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/dist
+make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in dist/
 ```
 
 ### What is verified
@@ -360,7 +360,7 @@ make npm-pack NPM_VERSION=0.0.0-local       # npm packages and tarballs in npm/d
 | Tools against a fake Adena and chain | Unit tests | `internal/tools` |
 | Adena: request parsing, policy, encrypted storage, popups, setup page | vitest (jsdom), Linux | `Pull Request Test` workflow |
 | Adena bundle loads (every entry, including `agent-setup.html`) | Smoke test, Linux | `Pull Request Test` workflow |
-| npm release build | macOS, with `-race` | `Release adena-mcp` workflow |
+| npm release build | macOS, with `-race` | `_mcp-publish.yml`, called by `adena-mcp QA/RC Build` and `adena-mcp Release` |
 
 Not automated: the end-to-end flow in a real browser (installing the host,
 the permission prompt, the restart, approving popups, signing on a network).
@@ -458,7 +458,7 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - While `main` pins a version that is not released yet (the initial pin), an
   rc must be at least that version, since `main`'s pin only moves forward.
 - Runs are not queued against each other, so none is ever cancelled. Each
-  publishes under a holding dist-tag (`ci-pending`), then `npm/promote.sh`
+  publishes under a holding dist-tag (`ci-pending`), then `scripts/promote.sh`
   points the channel's dist-tag at the newest published build of that channel,
   never lower than where it is. It holds the tag `adena-wallet/mcp-promote-lock`
   while it reads, compares and writes. A run that finds the lock taken waits;
@@ -525,6 +525,6 @@ resolves to the new build, and that build upgrades the host in
 `chrome://extensions` when its zip changes; extracting each zip to the same
 directory keeps its extension id, so it stays allowed.
 
-Local checks: `node --test npm/test/` (launcher, client registration and
-release planning) and `node npm/release.mjs plan --channel qa` to see what a
+Local checks: `node --test scripts/ launcher/` (launcher, client registration and
+release planning) and `node scripts/release.mjs plan --channel qa` to see what a
 run would publish.
