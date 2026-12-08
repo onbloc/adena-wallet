@@ -177,6 +177,14 @@ describe('mcpChannelOfBuildTag', () => {
     expect(mcpChannelOfBuildTag('v.1.23.0-feat.adena-mcp-qa.2')).toBe('qa');
     expect(mcpChannelOfBuildTag('')).toBe('qa');
   });
+
+  it('reads the channel from adena-wallet/extension tags', () => {
+    expect(mcpChannelOfBuildTag('adena-wallet/extension-v1.24.0')).toBe('latest');
+    expect(mcpChannelOfBuildTag('adena-wallet/extension-v1.24.0-rc.1')).toBe('rc');
+    expect(mcpChannelOfBuildTag('adena-wallet/extension-v1.24.0-qa.sidepanel')).toBe('qa');
+    expect(mcpChannelOfBuildTag('adena-wallet/extension-v1.24.0-qa.fix-rc.1')).toBe('qa');
+    expect(mcpChannelOfBuildTag('adena-wallet/extension-v1.24.0-other')).toBe('qa');
+  });
 });
 
 describe('agentHostInstallGuideOf', () => {

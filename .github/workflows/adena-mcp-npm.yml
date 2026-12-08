@@ -388,7 +388,8 @@ jobs:
           fi
           flags=""
           [ "$NPM_TAG" = "latest" ] || flags="--prerelease"
-          gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" $flags \
+          # The extension release keeps the Latest badge.
+          gh release create "$TAG" --target "$REF" --title "adena-mcp $VERSION" --latest=false $flags \
             --notes "npm: \`@adena-wallet/mcp@$VERSION\` (dist-tag \`$NPM_TAG\`). Install: \`npx -y @adena-wallet/mcp@$NPM_TAG setup\`"
 
       # The marketplace installs from main, so main is pinned only to a release

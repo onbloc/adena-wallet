@@ -1,6 +1,7 @@
 {
   "name": "adena-module",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "version": "1.23.1",
   "description": "Adena's Wallet",
   "main": "./dist/index.js",
