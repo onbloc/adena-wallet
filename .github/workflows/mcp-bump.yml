@@ -3,8 +3,10 @@ name: adena-mcp Version Bump
 # Commits the next adena-mcp version (packages/mcp/package.json) to
 # main; qa and rc build it. The plugin pin files are left alone: they name only
 # released versions. The commit is pushed by the onbloc-release app, which may
-# bypass main's required pull requests. Its ID and key are organization-level,
-# so runs are limited to main by the branch check.
+# bypass main's required pull requests. The branch check only stops a run from
+# another branch by mistake: the app's key is an organization secret that any
+# workflow in this repository can read, so it is not limited to main until it
+# moves into an environment restricted to main.
 
 on:
   workflow_dispatch:
