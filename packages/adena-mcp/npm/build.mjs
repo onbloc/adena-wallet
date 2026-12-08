@@ -128,6 +128,25 @@ function writePlatformPackage(platform, version, launcher) {
   fs.copyFileSync(path.join(repoRoot, 'LICENSE'), path.join(dir, 'LICENSE'));
 }
 
+// The workspace package.json holds the metadata; the rest is the launcher's own.
+function launcherManifest(version) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(moduleDir, 'package.json'), 'utf8'));
+  return {
+    name: '@adena-wallet/mcp',
+    version,
+    description: pkg.description,
+    license: pkg.license,
+    author: pkg.author,
+    homepage: pkg.homepage,
+    bugs: pkg.bugs,
+    repository: pkg.repository,
+    keywords: pkg.keywords,
+    bin: { 'adena-mcp': 'bin/adena-mcp.js' },
+    files: ['bin', 'README.md', 'GUIDE.md', 'LICENSE'],
+    engines: { node: '>=18' },
+  };
+}
+
 function buildLauncher(version, platforms, launcher) {
   const dir = path.join(distDir, 'mcp');
   fs.cpSync(path.join(npmDir, 'mcp'), dir, { recursive: true });
@@ -137,7 +156,6 @@ function buildLauncher(version, platforms, launcher) {
 
   writeJSON(path.join(dir, 'package.json'), {
     ...launcher,
-    version,
     optionalDependencies: Object.fromEntries(
       platforms.map((platform) => [`@adena-wallet/mcp-${platform}`, version]),
     ),
@@ -152,7 +170,7 @@ if (release) {
   // qa and rc builds follow their dist-tag; the plugin pins releases only.
   if (!version.includes('-')) checkPluginVersion(version);
 }
-const launcher = JSON.parse(fs.readFileSync(path.join(npmDir, 'mcp', 'package.json'), 'utf8'));
+const launcher = launcherManifest(version);
 
 fs.rmSync(distDir, { recursive: true, force: true });
 await buildBinaries(platforms, version, release);
