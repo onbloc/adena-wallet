@@ -13,7 +13,9 @@ core() {
   [[ $1 =~ v([0-9]+\.[0-9]+\.[0-9]+) ]] && echo "${BASH_REMATCH[1]}"
 }
 
-# The previous release is the highest release tag below this tag's version.
+# The previous release is the highest published (not draft, not prerelease)
+# release below this tag's version. A bare tag does not count: a failed run can
+# leave one without a release, and starting there would hide unshipped PRs.
 version=$(core "$tag")
 prev=""
 prev_version=""
@@ -25,7 +27,11 @@ while read -r candidate; do
     prev="$candidate"
     prev_version="$v"
   fi
-done < <(git tag -l | grep -E "$release_tags" || true)
+done < <(
+  gh api "repos/$GH_REPO/releases" --paginate --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' \
+    | grep -E "$release_tags" \
+    | while read -r t; do git rev-parse -q --verify "refs/tags/$t" > /dev/null && echo "$t"; done
+)
 
 # main is squash-merged, so each first-parent commit is one PR ending in (#N).
 range="$tag"
