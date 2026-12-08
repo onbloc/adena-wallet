@@ -2,8 +2,8 @@
 # Package the Firefox build as an XPI. This is the Firefox counterpart of
 # scripts/build-qa.sh (which packages the Chrome build).
 #
-# Usage: sh scripts/build-firefox-xpi.sh <tag-name>
-#   e.g. sh scripts/build-firefox-xpi.sh v1.21.2
+# Usage: sh scripts/build-firefox-xpi.sh <name>
+#   <name> is the tag without adena-wallet/extension-, e.g. v1.24.0-qa.sidepanel
 #
 # Outputs:
 #   deploy-firefox/adena-extension-firefox-<tag-name>.xpi

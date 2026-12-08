@@ -33,16 +33,16 @@ pnpm build:firefox    # firefox dist -> packages/adena-extension/dist-firefox
 
 ## Releasing
 
-`.github/workflows/build-firefox-xpi.yml` runs on `v*.*.*` tags (the same trigger as
-the Chrome build and deploy in `build-deploy.yml`) and:
+`.github/workflows/_extension-release.yml`, run by `extension-tag.yml` (qa, rc) and
+`extension-release.yml` (release), builds Chrome and Firefox side by side:
 
 1. builds the Firefox bundle (`pnpm build:firefox`);
 2. packages it into an XPI with `scripts/build-firefox-xpi.sh` (the Firefox
    counterpart of `build-qa.sh`), producing
-   `deploy-firefox/adena-extension-firefox-<tag>.xpi` plus a version-named copy in
-   `deploy-firefox-latest/`;
-3. uploads the XPI as a workflow artifact and attaches it to the GitHub release for
-   the tag (creating the release if it does not exist yet).
+   `deploy-firefox/adena-extension-firefox-<name>.xpi` plus a version-named copy in
+   `deploy-firefox-latest/`, where `<name>` is the tag without `adena-wallet/extension-`;
+3. uploads both to S3 and posts to Slack, and for rc and release tags attaches the XPI
+   next to the Chrome zip on the GitHub release.
 
 The XPI is not signed. AMO accepts a version number only once per add-on, so the
 release version is only uploaded by the listed submission in
