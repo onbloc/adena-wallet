@@ -1,16 +1,20 @@
 #!/usr/bin/env node
-// Moves the extension and module versions together.
-// Usage: node scripts/bump-version.mjs <patch|minor|major|X.Y.Z>
+// Bumps a product's version in all of its files.
+// Usage: node scripts/bump-version.mjs <product> <patch|minor|major|X.Y.Z>
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const FILES = [
-  'package.json',
-  'packages/adena-extension/package.json',
-  'packages/adena-extension/manifest.json',
-  'packages/adena-module/package.json',
-];
+// The first file holds the current version; the others must match it.
+const PRODUCTS = {
+  // The extension and module move together.
+  extension: [
+    'package.json',
+    'packages/adena-extension/package.json',
+    'packages/adena-extension/manifest.json',
+    'packages/adena-module/package.json',
+  ],
+};
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 const fail = message => {
@@ -37,7 +41,11 @@ const nextVersion = (current, target) => {
   return target;
 };
 
-const target = process.argv[2] ?? fail('usage: node scripts/bump-version.mjs <patch|minor|major|X.Y.Z>');
+const [product, target] = process.argv.slice(2);
+const FILES = PRODUCTS[product];
+if (!FILES || !target) {
+  fail(`usage: node scripts/bump-version.mjs <${Object.keys(PRODUCTS).join('|')}> <patch|minor|major|X.Y.Z>`);
+}
 const current = JSON.parse(readFileSync(resolve(ROOT, FILES[0]), 'utf8')).version;
 const next = nextVersion(current, target);
 

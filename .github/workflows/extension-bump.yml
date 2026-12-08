@@ -2,7 +2,8 @@ name: Extension Version Bump
 
 # Commits the next extension and module version to main. The commit is pushed by
 # the onbloc-release app, which may bypass main's required pull requests; its key
-# lives only in the extension-release environment, limited to main.
+# lives in the version-bump environment, limited to main and shared by the
+# products' bump workflows.
 
 on:
   workflow_dispatch:
@@ -26,7 +27,7 @@ concurrency:
 jobs:
   bump:
     runs-on: ubuntu-latest
-    environment: extension-release
+    environment: version-bump
     steps:
       - name: Check the branch
         run: |
@@ -57,7 +58,7 @@ jobs:
         env:
           TARGET: ${{ inputs.version || inputs.bump }}
         run: |
-          version=$(node scripts/bump-version.mjs "$TARGET")
+          version=$(node scripts/bump-version.mjs extension "$TARGET")
           git config user.name "onbloc-release[bot]"
           git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
           git commit --quiet -am "chore: bump package version to v$version"
