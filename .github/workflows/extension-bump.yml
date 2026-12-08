@@ -1,9 +1,8 @@
 name: Extension Version Bump
 
 # Commits the next extension and module version to main. The commit is pushed by
-# the onbloc-release app, which may bypass main's required pull requests; its key
-# lives in the version-bump environment, limited to main and shared by the
-# products' bump workflows.
+# the onbloc-release app, which may bypass main's required pull requests. Its ID
+# and key are organization-level, so runs are limited to main by the branch check.
 
 on:
   workflow_dispatch:
@@ -27,7 +26,6 @@ concurrency:
 jobs:
   bump:
     runs-on: ubuntu-latest
-    environment: version-bump
     steps:
       - name: Check the branch
         run: |
