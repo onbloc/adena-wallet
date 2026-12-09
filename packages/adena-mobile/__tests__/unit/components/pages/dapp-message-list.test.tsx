@@ -59,6 +59,16 @@ describe('DappMessageList calls', () => {
 
     expect(screen.queryByText('0 GNOT')).toBeNull();
   });
+
+  it('keeps a mixed coin list and a storage deposit cap visible', async () => {
+    const [message] = call('0 GNOT, 5foo');
+
+    await render(<DappMessageList messages={[{ ...message, details: [...message.details, { label: 'Max deposit', value: '2 GNOT' }] }]} />);
+
+    expect(screen.getByText('0 GNOT, 5foo')).toBeTruthy();
+    expect(screen.getByText('Max deposit')).toBeTruthy();
+    expect(screen.getByText('2 GNOT')).toBeTruthy();
+  });
 });
 
 describe('DappMessageList sending', () => {
@@ -78,16 +88,22 @@ describe('DappMessageList sending', () => {
     expect(screen.getByText('G')).toBeTruthy();
   });
 
-  it('shows the recipient shortened, with the full address for accessibility, while details stay collapsed', async () => {
+  it('shows the full recipient while details stay collapsed', async () => {
     const recipient = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
     await render(<DappMessageList messages={[{ ...transfer, recipient }, { title: 'Call', details: [{ label: 'Function', value: 'Transfer' }], recipient }]} />);
 
-    expect(screen.getByTestId('dapp-recipient-0')).toHaveTextContent('To g1jg8m...fvsqf5');
-    expect(screen.getByTestId('dapp-recipient-0').props.accessibilityLabel).toBe(`To ${recipient}`);
+    expect(screen.getByTestId('dapp-recipient-0')).toHaveTextContent(`To ${recipient}`);
     // An unpriced token transfer keeps its recipient too.
-    expect(screen.getByTestId('dapp-recipient-1')).toHaveTextContent('To g1jg8m...fvsqf5');
-    expect(screen.queryByText(recipient)).toBeNull();
+    expect(screen.getByTestId('dapp-recipient-1')).toHaveTextContent(`To ${recipient}`);
+  });
+
+  it('headlines an unlisted token transfer with its raw amount and path, without a token image', async () => {
+    await render(<DappMessageList messages={[{ title: 'Call', details: [], sending: { amount: '1500', tokenPath: 'gno.land/r/demo/bar20' } }]} />);
+
+    expect(screen.getByText('Sending')).toBeTruthy();
+    expect(screen.getByText('1500')).toBeTruthy();
+    expect(screen.getByText('gno.land/r/demo/bar20 · raw amount')).toBeTruthy();
   });
 
   it('shows no recipient line for messages without one', async () => {

@@ -193,8 +193,13 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   const messages: DappMessageView[] = summaries.map((summary, index) => {
     const token = transferTokens[index];
 
-    if (!summary.transfer || !token) {
+    if (!summary.transfer) {
       return summary;
+    }
+
+    // Unlisted token: no decimals to scale by, so the raw amount and the token path are shown as-is.
+    if (!token) {
+      return { ...summary, sending: { amount: summary.transfer.amount, tokenPath: summary.transfer.tokenPath ?? summary.transfer.denom } };
     }
 
     const usd = PriceService.valueOf(summary.transfer.amount, token, prices.data?.[tokenPriceKey(token.id, token.networkId)]);

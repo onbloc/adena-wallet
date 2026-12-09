@@ -390,8 +390,8 @@ describe('useDappRequestFlow', () => {
     expect(result.current.messages.map(message => message.sending)).toEqual([
       { amount: `1.5 ${gnot.symbol}`, usd: '$3.00', token: { symbol: gnot.symbol, imageUrl: gnot.imageUrl, localIcon: gnot.localIcon } },
       { amount: '25 FOO', token: { symbol: 'FOO', imageUrl: foo.imageUrl, localIcon: undefined } },
-      // Unknown tokens stay plain calls.
-      undefined,
+      // An unlisted token shows its raw amount and path.
+      { amount: '1', tokenPath: 'gno.land/r/demo/bar20' },
     ]);
     expect(tokenService.getCachedTokenList).toHaveBeenCalledWith(context.account, network);
     expect(priceService.getPrices).toHaveBeenCalledWith([gnot, foo], network);

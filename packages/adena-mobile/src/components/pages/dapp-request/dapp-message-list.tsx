@@ -3,7 +3,6 @@ import { Pressable, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
-import { formatAddress } from '../../../utils/address';
 import { Button, Icon, Text } from '../../atoms';
 import { InlineAlert, KeyValueRow, TokenImage } from '../../molecules';
 import { TOKEN_ICON_SIZE, useStyles } from './dapp-message-list.styles';
@@ -13,12 +12,13 @@ export interface DappMessageView {
   details: { label: string; value: string }[];
   code?: { name: string; body: string }[];
   warning?: string;
-  // A value transfer of a known token, headlined as "Sending".
+  // A value transfer, headlined as "Sending". An unlisted token has no `token`: its raw amount and path are shown.
   sending?: {
     amount: string;
     // Formatted USD value, when priced.
     usd?: string;
-    token: { symbol: string; imageUrl?: string; localIcon?: LocalTokenIcon };
+    token?: { symbol: string; imageUrl?: string; localIcon?: LocalTokenIcon };
+    tokenPath?: string;
   };
   // Receiving address of a send or token transfer, shown outside the collapsed details.
   recipient?: string;
@@ -35,11 +35,15 @@ export interface DappMessageListProps {
 }
 
 const HEADLINE_LABELS = ['Function', 'Amount'];
-// The target realm and any attached funds stay visible while the other details are collapsed.
-const PINNED_LABELS = ['Package', 'Send'];
+// The target realm and anything that can move funds stay visible while the other details are collapsed.
+const PINNED_LABELS = ['Package', 'Send', 'Max deposit'];
+const COIN_LABELS = ['Send', 'Max deposit'];
+
+// "0 GNOT, 5foo" still attaches 5foo, so a coin list is zero only when every coin is.
+const isZeroCoins = (value: string): boolean => value.split(',').every(coin => /^0(\.0+)?(\s|$)/.test(coin.trim()));
 
 const isPinned = (detail: { label: string; value: string }): boolean =>
-  PINNED_LABELS.includes(detail.label) && !(detail.label === 'Send' && /^0(\.0+)?(\s|$)/.test(detail.value.trim()));
+  PINNED_LABELS.includes(detail.label) && !(COIN_LABELS.includes(detail.label) && isZeroCoins(detail.value));
 
 const lineCount = (body: string): number => body.split('\n').length;
 
@@ -73,15 +77,19 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                     <View style={styles.amount}>
                       <Text variant='section' numberOfLines={2} tabular>{sending.amount}</Text>
                       {sending.usd ? <Text variant='body' color='secondary' style={styles.label} tabular>{`(${sending.usd})`}</Text> : null}
+                      {sending.tokenPath ? <Text variant='meta' color='secondary' selectable>{`${sending.tokenPath} · raw amount`}</Text> : null}
                     </View>
-                    <TokenImage symbol={sending.token.symbol} imageUrl={sending.token.imageUrl} localIcon={sending.token.localIcon} size={TOKEN_ICON_SIZE} />
+                    {sending.token
+                      ? <TokenImage symbol={sending.token.symbol} imageUrl={sending.token.imageUrl} localIcon={sending.token.localIcon} size={TOKEN_ICON_SIZE} />
+                      : null}
                   </View>
                 )
               : headline ? <Text variant='section' numberOfLines={2}>{headline}</Text> : null}
             {message.recipient
               ? (
-                  <Text variant='body' color='secondary' style={styles.label} accessibilityLabel={`To ${message.recipient}`} testID={`dapp-recipient-${message.position}`}>
-                    {`To ${formatAddress(message.recipient)}`}
+                  // In full: a shortened address is cheap to imitate with a look-alike.
+                  <Text variant='body' color='secondary' style={styles.label} selectable tabular testID={`dapp-recipient-${message.position}`}>
+                    {`To ${message.recipient}`}
                   </Text>
                 )
               : null}
