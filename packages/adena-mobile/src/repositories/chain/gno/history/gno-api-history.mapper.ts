@@ -13,6 +13,13 @@ const MESSAGE = {
   PACKAGE_APPROVAL: ['/vm.m_enable_package', '/vm.m_reject_package'],
 } as const;
 
+// GnoSwap router realm, unversioned or under a version segment (gno.land/r/gnoswap/v1/router).
+const GNOSWAP_ROUTER_PATH = /^gno\.land\/r\/gnoswap\/(?:v\d+\/)?router$/;
+
+// ExactInSwapRoute / ExactOutSwapRoute (and older SwapRoute) calls; an unnamed router call counts too.
+const isGnoSwapSwap = (item: TransactionHistoryItem): boolean =>
+  (item.func ?? []).some(func => GNOSWAP_ROUTER_PATH.test(func.pkgPath ?? '') && (!func.funcType || /SwapRoute$/i.test(func.funcType)));
+
 // Older API deployments return base64 hashes.
 export const toHexHash = (hash: string): string => {
   if (/^[0-9a-fA-F]{64}$/.test(hash)) {
@@ -42,6 +49,8 @@ const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = '')
     ? { value: amount.value || '0', denom: stripTokenSequence(amount.denom || fallbackDenom) }
     : undefined;
 
+const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.denom && /^\d+$/.test(amount.value) && /[1-9]/.test(amount.value));
+
 // Mirrors the extension's TransactionHistoryMapper rule order.
 export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string): Activity => {
   const message = item.func?.[0];
@@ -57,6 +66,22 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
     to: item.toAddress || undefined,
     timestamp: item.timestamp,
   } as const;
+
+  // Swaps span several messages (wrap, approve, route, unwrap), so they are matched before the multi-message rule.
+  if (isGnoSwapSwap(item)) {
+    const sent = toAmount(item.amountOut);
+    const swapReceived = toAmount(item.amountIn);
+
+    return {
+      ...base,
+      type: ActivityType.SWAP,
+      typeName: 'Swap',
+      title: 'Swapped',
+      direction: ActivityDirection.NONE,
+      amount: isPositive(sent) ? sent : undefined,
+      swap: isPositive(sent) && isPositive(swapReceived) ? { sent, received: swapReceived } : undefined,
+    };
+  }
 
   if (item.messageCount > 1) {
     return {

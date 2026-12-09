@@ -43,7 +43,7 @@ export interface ActivityItemView {
   tone: AmountTone;
   failed: boolean;
   extraInfo?: string;
-  icon: 'swap' | 'activity' | 'plus' | 'link' | 'send' | 'receive';
+  icon: 'swap' | 'tokenSwap' | 'activity' | 'plus' | 'link' | 'send' | 'receive';
   // Subtitle with the amount, replacing `description` and the trailing amount.
   summary?: string;
   timeLabel?: string;

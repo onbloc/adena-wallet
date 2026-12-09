@@ -11,7 +11,9 @@ import {
   formatActivityAmount,
   formatDateTime,
   formatLongDateTime,
+  formatShortDateTime,
   groupActivities,
+  previousTransfersLabel,
   toActivitySectionViews,
   toActivityView,
 } from '../../../src/presenters/activity.presenter';
@@ -254,5 +256,58 @@ describe('toActivitySectionViews', () => {
 
   it('maps empty input', () => {
     expect(toActivitySectionViews([])).toEqual([]);
+  });
+});
+
+describe('swaps', () => {
+  const swap = (overrides: Partial<Activity> = {}): Activity => activity({
+    type: ActivityType.SWAP,
+    typeName: 'Swap',
+    title: 'Swapped',
+    direction: ActivityDirection.NONE,
+    swap: { sent: { value: '1500000', denom: 'ugnot' }, received: { value: '12345', denom: 'gno.land/r/demo/foo.FOO' } },
+    ...overrides,
+  });
+
+  it('summarizes both sides with the swap glyph and no trailing amount', () => {
+    const view = toActivityView(swap(), TOKENS);
+
+    expect(view).toMatchObject({ title: 'Swapped', summary: '1.5 GNOT → 1.2345 FOO', tone: AmountTone.DEFAULT });
+    expect(view.amountLabel).toBeUndefined();
+    expect(activityIcon(swap())).toBe('tokenSwap');
+    expect(toActivitySectionViews(groupActivities([swap()], TOKENS))[0].items[0]).toMatchObject({ icon: 'tokenSwap', summary: '1.5 GNOT → 1.2345 FOO' });
+  });
+
+  it('falls back to the type name without amounts and mutes a failed swap', () => {
+    expect(toActivityView(swap({ swap: undefined }), TOKENS)).toMatchObject({ summary: undefined, description: 'Swap' });
+    expect(toActivityView(swap({ status: ActivityStatus.FAIL }), TOKENS)).toMatchObject({ tone: AmountTone.MUTED, statusLabel: 'Failed' });
+  });
+});
+
+describe('formatShortDateTime', () => {
+  it('uses the short month with a 12-hour clock', () => {
+    expect(formatShortDateTime(local(2026, 9, 18, 14, 29))).toBe('Sep 18, 2026 2:29 PM');
+    expect(formatShortDateTime(local(2026, 1, 2, 0, 5))).toBe('Jan 2, 2026 12:05 AM');
+    expect(formatShortDateTime('nope')).toBeUndefined();
+  });
+});
+
+describe('previousTransfersLabel', () => {
+  const page = (items: Activity[], hasNext = false) => ({ items, cursor: null, hasNext });
+  const to = activity().to as string;
+
+  it('counts successful outgoing transfers to the address', () => {
+    const items = [activity(), activity({ hash: 'h2' }), activity({ hash: 'h3', status: ActivityStatus.FAIL }), activity({ hash: 'h4', to: 'g1other' }), activity({ hash: 'h5', direction: ActivityDirection.IN })];
+
+    expect(previousTransfersLabel([page(items)], to)).toBe('2 previous transfers');
+    expect(previousTransfersLabel([page([activity()])], to)).toBe('1 previous transfer');
+    expect(previousTransfersLabel([page([])], to)).toBe('0 previous transfers');
+  });
+
+  it('marks a partial history and hides an empty partial count or a missing cache', () => {
+    expect(previousTransfersLabel([page([activity()], true)], to)).toBe('1+ previous transfers');
+    expect(previousTransfersLabel([page([], true)], to)).toBeUndefined();
+    expect(previousTransfersLabel(undefined, to)).toBeUndefined();
+    expect(previousTransfersLabel([], to)).toBeUndefined();
   });
 });

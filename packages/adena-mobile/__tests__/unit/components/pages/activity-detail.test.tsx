@@ -19,7 +19,7 @@ const props = (overrides: Partial<ActivityDetailPageProps> = {}): ActivityDetail
   dateLabel: 'November 8, 2024 1:42 PM',
   rows: [
     { label: 'To', value: 'g1jg8m...fvsqf5', onCopy: onCopyAddress, copyLabel: 'Copy to address' },
-    { label: 'Network cost', value: '0.0001 GNOT' },
+    { label: 'Network fee', value: '0.0001 GNOT' },
     { label: 'Transaction', value: 'A1B2C3...DDEEFF', onOpen: onOpenHash, openLabel: 'View on Gnoscan' },
   ],
   moreRows: [{ label: 'Block', value: '42' }],
@@ -96,5 +96,30 @@ describe('ActivityDetailPage', () => {
 
     await fireEvent.press(screen.getByTestId('activity-menu'));
     expect(screen.getByText('View on Mintscan')).toBeTruthy();
+  });
+
+  it('shows the USD value and the token image of a transfer and offers help', async () => {
+    const page = props({ amountFiatLabel: '$5.00', token: { symbol: 'GNOT' }, onGetHelp: jest.fn() });
+
+    await renderPage(<ActivityDetailPage {...page} />);
+
+    expect(screen.getByText('$5.00')).toBeTruthy();
+    expect(screen.getByText('G')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    await fireEvent.press(screen.getByTestId('activity-get-help'));
+    expect(page.onGetHelp).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a swap with both sides and keeps the rows below Show more', async () => {
+    const swap = { sent: { label: 'Gno.land', amountLabel: '1 GNOT', fiatLabel: '$2.00' }, received: { label: 'Gnoswap', amountLabel: '4.55 GNS' } };
+
+    await renderPage(<ActivityDetailPage {...props({ title: 'Swapped', icon: 'tokenSwap', swap, amountFiatLabel: '$9.99' })} />);
+
+    expect(screen.getByRole('header', { name: 'Transaction details' })).toBeTruthy();
+    expect(screen.getByText('1 GNOT')).toBeTruthy();
+    expect(screen.getByText('$2.00')).toBeTruthy();
+    expect(screen.getByText('4.55 GNS')).toBeTruthy();
+    expect(screen.queryByText('$9.99')).toBeNull();
+    expect(screen.getByText('A1B2C3...DDEEFF')).toBeTruthy();
   });
 });

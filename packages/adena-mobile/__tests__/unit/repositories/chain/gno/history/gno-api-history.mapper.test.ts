@@ -128,4 +128,55 @@ describe('mapApiHistoryItem', () => {
     expect(mapApiHistoryItem(item({ func: [] }), ME)).toMatchObject({ type: 'CONTRACT_CALL', title: 'Contract Interaction' });
     expect(mapApiHistoryItem(item({ func: undefined as never }), ME)).toMatchObject({ type: 'CONTRACT_CALL', title: 'Contract Interaction' });
   });
+
+  describe('GnoSwap swaps', () => {
+    const GNS = 'gno.land/r/gnoswap/gns.GNS';
+    const swapItem = (overrides: Partial<TransactionHistoryItem> = {}): TransactionHistoryItem => item({
+      messageCount: 4,
+      fromAddress: ME,
+      toAddress: '',
+      func: [
+        { funcType: 'Deposit', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+        { funcType: 'Approve', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+        { funcType: 'ExactInSwapRoute', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/router' },
+        { funcType: 'Approve', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+      ],
+      amountOut: { denom: 'ugnot', value: '1000000' },
+      amountIn: { denom: `${GNS}.0000000`, value: '4550753' },
+      ...overrides,
+    });
+
+    it('maps a multi-message router swap with both amounts', () => {
+      expect(mapApiHistoryItem(swapItem(), ME)).toMatchObject({
+        type: 'SWAP',
+        typeName: 'Swap',
+        title: 'Swapped',
+        direction: 'none',
+        amount: { value: '1000000', denom: 'ugnot' },
+        swap: { sent: { value: '1000000', denom: 'ugnot' }, received: { value: '4550753', denom: GNS } },
+      });
+      expect(mapApiHistoryItem(swapItem(), ME).extraInfo).toBeUndefined();
+    });
+
+    it.each([
+      ['an exact-out route on a versioned router', { funcType: 'ExactOutSwapRoute', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/v1/router' }],
+      ['an unnamed router call', { funcType: '', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/router' }],
+    ])('detects %s', (_name, func) => {
+      expect(mapApiHistoryItem(swapItem({ messageCount: 1, func: [func] }), ME).type).toBe('SWAP');
+    });
+
+    it('omits the swap sides when an amount is missing or zero', () => {
+      expect(mapApiHistoryItem(swapItem({ amountIn: { denom: '', value: '' } }), ME)).toMatchObject({ type: 'SWAP', amount: { value: '1000000' }, swap: undefined });
+      expect(mapApiHistoryItem(swapItem({ amountOut: { denom: 'ugnot', value: '0' } }), ME)).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
+    });
+
+    it('leaves other GnoSwap realms and look-alike paths as contract calls', () => {
+      const call = (pkgPath: string, funcType = 'ExactInSwapRoute') => mapApiHistoryItem(item({ func: [{ funcType, messageType: '/vm.m_call', pkgPath }] }), ME).type;
+
+      expect(call('gno.land/r/gnoswap/pool', 'CreatePool')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/gnoswap/router', 'SetSwapFee')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/evil/gnoswap/router')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/gnoswap/routerx')).toBe('CONTRACT_CALL');
+    });
+  });
 });

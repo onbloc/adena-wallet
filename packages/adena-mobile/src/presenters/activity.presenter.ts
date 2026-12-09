@@ -1,6 +1,7 @@
 import { ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
 import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
 import { Network } from '../domain/network';
+import { Page } from '../domain/nft';
 import { Token, TokenType } from '../domain/token';
 import { formatAddress } from '../utils/address';
 import { formatTokenAmount } from '../utils/amount';
@@ -97,8 +98,7 @@ export const dateSectionTitle = (iso: string | undefined, now: Date = new Date()
   return date.getFullYear() === now.getFullYear() ? month : `${month} ${date.getFullYear()}`;
 };
 
-// "November 8, 2024 1:42 PM", as on the transaction detail.
-export const formatLongDateTime = (iso?: string): string | undefined => {
+const monthDayYearTime = (iso: string | undefined, month: (date: Date) => string): string | undefined => {
   const date = parseDate(iso);
 
   if (!date) {
@@ -107,8 +107,14 @@ export const formatLongDateTime = (iso?: string): string | undefined => {
 
   const hours = date.getHours() % 12 || 12;
 
-  return `${MONTHS[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()} ${hours}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
+  return `${month(date)} ${date.getDate()}, ${date.getFullYear()} ${hours}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
 };
+
+// "November 8, 2024 1:42 PM", as on the transaction detail.
+export const formatLongDateTime = (iso?: string): string | undefined => monthDayYearTime(iso, date => MONTHS[date.getMonth()]);
+
+// "Sep 18, 2026 2:29 PM", the detail's "Submitted on" row.
+export const formatShortDateTime = (iso?: string): string | undefined => monthDayYearTime(iso, date => MONTHS[date.getMonth()].slice(0, 3));
 
 export const activityTimeLabel = (iso: string | undefined, now: Date = new Date()): string | undefined => {
   const date = parseDate(iso);
@@ -128,6 +134,10 @@ export const activityTimeLabel = (iso: string | undefined, now: Date = new Date(
   return `${MONTHS[date.getMonth()].slice(0, 3)} ${date.getDate()}`;
 };
 
+// "1.5 GNOT → 7.39 GNS".
+export const swapSummary = (swap: NonNullable<Activity['swap']>, tokens: Token[]): string =>
+  `${formatActivityAmount(swap.sent, tokens)} → ${formatActivityAmount(swap.received, tokens)}`;
+
 export const toActivityView = (activity: Activity, tokens: Token[], now: Date = new Date()): ActivityView => {
   const counterparty = activity.direction === ActivityDirection.IN ? activity.from : activity.to;
   const hasAmount = activity.amount && activity.amount.value !== '' && activity.amount.value !== '0';
@@ -136,6 +146,21 @@ export const toActivityView = (activity: Activity, tokens: Token[], now: Date = 
     ? `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${amount}`
     : undefined;
   const isTransfer = activity.type === ActivityType.TRANSFER || activity.type === ActivityType.TRANSFER_GRC721;
+  const isSwap = activity.type === ActivityType.SWAP;
+
+  if (isSwap) {
+    return {
+      key: activity.hash,
+      title: activity.title,
+      description: activity.typeName,
+      tone: activity.status === ActivityStatus.FAIL ? AmountTone.MUTED : AmountTone.DEFAULT,
+      statusLabel: activity.status === ActivityStatus.SUCCESS ? 'Confirmed' : 'Failed',
+      dateLabel: formatDateTime(activity.timestamp),
+      summary: activity.swap ? swapSummary(activity.swap, tokens) : undefined,
+      timeLabel: activityTimeLabel(activity.timestamp, now),
+      activity,
+    };
+  }
 
   return {
     key: activity.hash,
@@ -175,6 +200,26 @@ export const groupActivities = (activities: Activity[], tokens: Token[], now?: D
   return sections;
 };
 
+// "2 previous transfers" from already loaded history pages; "n+" while older pages are not loaded,
+// and nothing when no history is cached or a partial history has none.
+export const previousTransfersLabel = (pages: Page<Activity>[] | undefined, toAddress: string): string | undefined => {
+  if (!pages || pages.length === 0) {
+    return undefined;
+  }
+
+  const complete = !pages[pages.length - 1].hasNext;
+  const count = pages
+    .flatMap(page => page.items)
+    .filter(item => item.type === ActivityType.TRANSFER && item.direction === ActivityDirection.OUT && item.status === ActivityStatus.SUCCESS && item.to === toAddress)
+    .length;
+
+  if (!complete && count === 0) {
+    return undefined;
+  }
+
+  return `${count}${complete ? '' : '+'} previous transfer${count === 1 && complete ? '' : 's'}`;
+};
+
 export const activityNetworkLabel = (network: Network): string => `${network.chainName} ${network.networkName}`;
 
 const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
@@ -183,6 +228,7 @@ const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
   ADD_PACKAGE: 'plus',
   CONTRACT_CALL: 'link',
   MULTI_CONTRACT_CALL: 'link',
+  SWAP: 'tokenSwap',
 };
 
 // Transfers show their direction; everything else its type.

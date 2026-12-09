@@ -24,7 +24,7 @@ export const ActivityPage = ({ refreshing, onRefresh, ...list }: ActivityPagePro
         keyboardShouldPersistTaps='handled'
         refreshControl={<RefreshControl {...refreshColors} refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        <ActivityList {...list} />
+        <ActivityList {...list} timeline />
       </ScrollView>
     </SafeAreaView>
   );

@@ -2,25 +2,40 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement } from 'react';
 import { Linking } from 'react-native';
 
-import { ActivityDetailPage, ActivityDetailRow } from '../../../components/pages';
-import { ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
+import { ActivityDetailPage, ActivityDetailRow, ActivityDetailSwapSide } from '../../../components/pages';
+import { ADENA_LINKS } from '../../../config/endpoints';
+import { ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
+import { tokenPriceKey } from '../../../domain/token';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
-import { activityIcon, formatActivityAmount, formatDateTime, formatLongDateTime } from '../../../presenters/activity.presenter';
+import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatShortDateTime } from '../../../presenters/activity.presenter';
+import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatAddress, formatHash } from '../../../utils/address';
 import { explorerName, transactionExplorerUrl } from '../../../utils/explorer';
+import { formatUSD } from '../../../utils/price';
+
+const hasValue = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.value !== '' && amount.value !== '0');
 
 export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ActivityDetail'>): ReactElement => {
   const { activity } = route.params;
-  const { allTokens, network } = useWalletAssets();
+  const { allTokens, network, prices } = useWalletAssets();
   const copy = useCopyToClipboard();
   const showToast = useToastStore(state => state.show);
   const explorerUrl = transactionExplorerUrl(network, activity.hash);
   const explorer = explorerName(network);
   const failed = activity.status === ActivityStatus.FAIL;
-  const hasAmount = activity.amount && activity.amount.value !== '' && activity.amount.value !== '0';
+  const isSwap = activity.type === ActivityType.SWAP;
+  const isNft = activity.type === ActivityType.TRANSFER_GRC721;
+
+  // USD of a history amount when its token and price are known.
+  const fiatOf = (amount: ActivityAmount): string | undefined => {
+    const token = findActivityToken(amount.denom, allTokens);
+    const usd = token ? PriceService.valueOf(amount.value, token, prices?.[tokenPriceKey(token.id, token.networkId)]) : null;
+
+    return usd === null ? undefined : formatUSD(usd);
+  };
 
   const addressRow = (label: string, address: string): ActivityDetailRow => ({
     label,
@@ -31,11 +46,11 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
 
   const handleCopyHash = (): void => copy(activity.hash, 'Transaction hash copied');
 
-  const handleOpenExplorer = (url: string): void => {
-    Linking.openURL(url).catch(() => showToast(`Couldn’t open ${explorer}`, 'error'));
+  const openLink = (url: string, failure: string) => (): void => {
+    Linking.openURL(url).catch(() => showToast(failure, 'error'));
   };
 
-  const openExplorer = explorerUrl ? (): void => handleOpenExplorer(explorerUrl) : undefined;
+  const openExplorer = explorerUrl ? openLink(explorerUrl, `Couldn’t open ${explorer}`) : undefined;
 
   // The counterparty leads; the sender of an outgoing transfer is the user, so it waits under "Show more".
   const incoming = activity.direction === ActivityDirection.IN;
@@ -46,35 +61,53 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
     ? activity.to && addressRow('To', activity.to)
     : activity.from && addressRow('From', activity.from);
 
-  const rows: ActivityDetailRow[] = [
-    ...(counterparty ? [counterparty] : []),
-    ...(activity.networkFee ? [{ label: 'Network cost', value: formatActivityAmount(activity.networkFee, allTokens) }] : []),
-    openExplorer
-      ? { label: 'Transaction', value: formatHash(activity.hash), onOpen: openExplorer, openLabel: `View on ${explorer}` }
-      : { label: 'Transaction', value: formatHash(activity.hash), onCopy: handleCopyHash, copyLabel: 'Copy transaction hash' },
-  ];
+  const feeRow: ActivityDetailRow[] = activity.networkFee
+    ? [{ label: 'Network fee', value: fiatOf(activity.networkFee) ?? formatActivityAmount(activity.networkFee, allTokens) }]
+    : [];
+  const transactionRow: ActivityDetailRow = openExplorer
+    ? { label: 'Transaction', value: formatHash(activity.hash), onOpen: openExplorer, openLabel: `View on ${explorer}` }
+    : { label: 'Transaction', value: formatHash(activity.hash), onCopy: handleCopyHash, copyLabel: 'Copy transaction hash' };
+  const submittedRow: ActivityDetailRow = { label: 'Submitted on', value: formatShortDateTime(activity.timestamp) ?? '-' };
+
+  // Swaps keep Network fee, Transaction and Submitted on visible below "Show more", as in the design.
+  const rows: ActivityDetailRow[] = isSwap
+    ? [...feeRow, transactionRow, submittedRow]
+    : [...(counterparty ? [counterparty] : []), ...feeRow, transactionRow];
 
   const moreRows: ActivityDetailRow[] = [
     { label: 'Type', value: activity.typeName ?? activity.title },
-    ...(otherSide ? [otherSide] : []),
+    ...(!isSwap && otherSide ? [otherSide] : []),
     { label: 'Network', value: network.networkName },
     ...(activity.height ? [{ label: 'Block', value: String(activity.height) }] : []),
-    { label: 'Submitted on', value: formatDateTime(activity.timestamp) ?? '-' },
+    ...(isSwap ? [] : [submittedRow]),
   ];
+
+  const swapSide = (amount: ActivityAmount): ActivityDetailSwapSide => ({
+    label: findActivityToken(amount.denom, allTokens)?.name,
+    amountLabel: formatActivityAmount(amount, allTokens),
+    fiatLabel: fiatOf(amount),
+  });
+
+  const amount = hasValue(activity.amount) ? activity.amount : undefined;
+  const transferToken = activity.type === ActivityType.TRANSFER && amount ? findActivityToken(amount.denom, allTokens) : undefined;
 
   return (
     <ActivityDetailPage
       title={activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title}
-      amountLabel={hasAmount && activity.amount ? formatActivityAmount(activity.amount, allTokens, activity.type === ActivityType.TRANSFER_GRC721) : undefined}
+      amountLabel={amount && !isSwap ? formatActivityAmount(amount, allTokens, isNft) : undefined}
       amountColor={failed ? 'disabled' : 'primary'}
+      amountFiatLabel={amount && !isNft && !isSwap ? fiatOf(amount) : undefined}
       status={failed ? 'Failed' : 'Confirmed'}
       icon={activityIcon(activity)}
+      token={transferToken ? { symbol: transferToken.symbol, localIcon: transferToken.localIcon, imageUrl: transferToken.imageUrl } : undefined}
+      swap={activity.swap ? { sent: swapSide(activity.swap.sent), received: swapSide(activity.swap.received) } : undefined}
       dateLabel={formatLongDateTime(activity.timestamp)}
       rows={rows}
       moreRows={moreRows}
       onCopyHash={handleCopyHash}
       onOpenExplorer={openExplorer}
       explorerName={explorer}
+      onGetHelp={openLink(ADENA_LINKS.help, 'Couldn’t open the link')}
       onBack={navigation.goBack}
     />
   );

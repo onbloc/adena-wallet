@@ -7,7 +7,7 @@ import { ActivityRow } from '../activity-row';
 import { EmptyState } from '../empty-state';
 import { InlineAlert } from '../inline-alert';
 import { SectionLabel } from '../section-label';
-import { styles } from './activity-list.styles';
+import { useStyles } from './activity-list.styles';
 
 export interface ActivityListProps {
   sections: ActivitySectionView[];
@@ -18,10 +18,14 @@ export interface ActivityListProps {
   loadingMore: boolean;
   onLoadMore: () => void;
   onOpen: (key: string) => void;
+  // Draws the timeline line beside the sections (Activity tab).
+  timeline?: boolean;
 }
 
 // Page section shared by the activity and token detail pages.
-export const ActivityList = ({ sections, loading, error, supported, hasMore, loadingMore, onLoadMore, onOpen }: ActivityListProps): ReactElement => {
+export const ActivityList = ({ sections, loading, error, supported, hasMore, loadingMore, onLoadMore, onOpen, timeline = false }: ActivityListProps): ReactElement => {
+  const styles = useStyles();
+
   if (!supported) {
     return <EmptyState title='History is not available' description='This network does not provide transaction history.' />;
   }
@@ -40,30 +44,32 @@ export const ActivityList = ({ sections, loading, error, supported, hasMore, loa
 
   return (
     <View style={styles.list}>
-      {sections.map(section => (
-        <View key={section.title} style={styles.section}>
-          <SectionLabel label={section.title} />
-          {section.items.map((item) => {
-            const handlePress = (): void => onOpen(item.key);
+      <View style={[styles.list, timeline && styles.timeline]} testID={timeline ? 'activity-timeline' : undefined}>
+        {sections.map(section => (
+          <View key={section.title} style={styles.section}>
+            <SectionLabel label={section.title} />
+            {section.items.map((item) => {
+              const handlePress = (): void => onOpen(item.key);
 
-            return (
-              <ActivityRow
-                key={item.key}
-                title={item.title}
-                description={item.description}
-                amountLabel={item.amountLabel}
-                tone={item.tone}
-                failed={item.failed}
-                extraInfo={item.extraInfo}
-                icon={item.icon}
-                summary={item.summary}
-                timeLabel={item.timeLabel}
-                onPress={handlePress}
-              />
-            );
-          })}
-        </View>
-      ))}
+              return (
+                <ActivityRow
+                  key={item.key}
+                  title={item.title}
+                  description={item.description}
+                  amountLabel={item.amountLabel}
+                  tone={item.tone}
+                  failed={item.failed}
+                  extraInfo={item.extraInfo}
+                  icon={item.icon}
+                  summary={item.summary}
+                  timeLabel={item.timeLabel}
+                  onPress={handlePress}
+                />
+              );
+            })}
+          </View>
+        ))}
+      </View>
       {hasMore && <Button label='Load more' tone='secondary' size='compact' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} />}
     </View>
   );
