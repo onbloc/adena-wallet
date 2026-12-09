@@ -34,10 +34,10 @@ describe('InjectSheetPage', () => {
 
     expect(screen.getByText('Approve transaction')).toBeTruthy();
     expect(screen.getAllByText('Call')).toHaveLength(2);
-    // Details start collapsed.
-    expect(screen.queryByText('gno.land/r/gnoswap/v1/router')).toBeNull();
-    await fireEvent.press(screen.getByTestId('dapp-details-toggle-1'));
+    // Details start collapsed, but the target realm stays visible.
     expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-1'));
+    expect(screen.getAllByText('gno.land/r/gnoswap/v1/router')).toHaveLength(1);
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
     expect(screen.getByText('Network fee')).toBeTruthy();
     expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
