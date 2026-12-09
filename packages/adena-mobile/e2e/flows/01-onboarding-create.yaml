@@ -49,12 +49,12 @@ tags: [onboarding, smoke]
     id: verify-word-0-label
 - tapOn:
     id: verify-word-0
-- inputText: ${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}
+- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
 - copyTextFrom:
     id: verify-word-1-label
 - tapOn:
     id: verify-word-1
-- inputText: ${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}
+- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: verify-phrase-continue
