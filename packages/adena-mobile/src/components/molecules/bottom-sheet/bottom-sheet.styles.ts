@@ -29,4 +29,7 @@ export const useStyles = makeStyles(colors => ({
     backgroundColor: colors.background.subtle,
   },
   content: { marginTop: spacing.space8, gap: spacing.space12 },
+  // iOS JS sheet: lets the content give way under the keyboard height cap, so a list inside it scrolls instead
+  // of being clipped.
+  shrinkable: { flexShrink: 1, minHeight: 0 },
 }));

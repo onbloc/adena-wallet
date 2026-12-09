@@ -35,7 +35,10 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
   const scrim = useRef(new Animated.Value(0)).current;
   // Lifts the sheet above the keyboard with a transform, so the layout does not change while both animate.
   const keyboard = useRef(new Animated.Value(0)).current;
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  // Keyboard height taken off the height cap. It shrinks before the sheet lifts and grows back only once the
+  // sheet is down, so a tall sheet never rises past the safe area.
+  const [keyboardCap, setKeyboardCap] = useState(0);
+  const keyboardCapRef = useRef(0);
   const shownRef = useRef(false);
   const leavingRef = useRef(false);
   const latestRef = useRef({ dismissible, onDismiss, sheetHeight });
@@ -43,9 +46,20 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
   latestRef.current = { dismissible, onDismiss, sheetHeight };
 
   useEffect(() => {
+    const applyCap = (height: number): void => {
+      keyboardCapRef.current = height;
+      setKeyboardCap(height);
+    };
     const follow = (height: number, duration: number): void => {
-      setKeyboardHeight(height);
-      Animated.timing(keyboard, { toValue: height, duration: duration || EXIT_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+      if (height > keyboardCapRef.current) {
+        applyCap(height);
+      }
+
+      Animated.timing(keyboard, { toValue: height, duration: duration || EXIT_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+        if (finished) {
+          applyCap(height);
+        }
+      });
     };
     const subscriptions = [
       Keyboard.addListener('keyboardWillShow', event => follow(event.endCoordinates.height, event.duration)),
@@ -119,7 +133,7 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
             styles.sheet,
             {
               backgroundColor: colors.background.surface,
-              maxHeight: windowHeight - top - spacing.space12 - keyboardHeight,
+              maxHeight: windowHeight - top - spacing.space12 - keyboardCap,
               transform: [{ translateY: Animated.subtract(offset, keyboard) }],
             },
           ]}

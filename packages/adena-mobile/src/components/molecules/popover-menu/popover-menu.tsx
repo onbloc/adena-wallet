@@ -1,5 +1,5 @@
 import React, { ReactElement, ReactNode, useRef, useState } from 'react';
-import { Modal, Pressable, useWindowDimensions, View } from 'react-native';
+import { LayoutChangeEvent, Modal, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
 import { Icon, IconButton, IconName, Text } from '../../atoms';
@@ -25,6 +25,7 @@ export interface PopoverMenuProps {
 interface Anchor { top: number; right: number }
 
 const MENU_ITEM_HEIGHT = 48;
+const EDGE_MARGIN = 8;
 
 // "More" button that opens a small menu anchored under it.
 export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID, renderTrigger }: PopoverMenuProps): ReactElement => {
@@ -33,6 +34,7 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
   const { width, height } = useWindowDimensions();
   const triggerRef = useRef<React.ComponentRef<typeof View>>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [menuWidth, setMenuWidth] = useState(0);
 
   const open = (): void => {
     const trigger = triggerRef.current;
@@ -47,7 +49,13 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
       right: Math.max(0, width - (x + w)),
     }));
   };
-  const close = (): void => setAnchor(null);
+  const close = (): void => {
+    setAnchor(null);
+    setMenuWidth(0);
+  };
+  // Right-aligned to the trigger, but kept on screen when the trigger sits near the left edge.
+  const menuRight = anchor ? Math.min(anchor.right, Math.max(EDGE_MARGIN, width - menuWidth - EDGE_MARGIN)) : 0;
+  const handleMenuLayout = (event: LayoutChangeEvent): void => setMenuWidth(event.nativeEvent.layout.width);
 
   return (
     <>
@@ -59,7 +67,12 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
       <Modal transparent visible={anchor !== null} animationType='fade' onRequestClose={close}>
         <Pressable accessibilityLabel='Close menu' style={[styles.backdrop, renderTrigger && styles.dimmed]} onPress={close}>
           {anchor && (
-            <View accessibilityRole='menu' style={[styles.menu, { top: anchor.top, right: anchor.right }]}>
+            <View
+              accessibilityRole='menu'
+              testID='popover-menu'
+              onLayout={handleMenuLayout}
+              style={[styles.menu, { top: anchor.top, right: menuRight }]}
+            >
               {items.map((item, index) => {
                 const tint = item.destructive ? colors.status.error : colors.text.primary;
                 const handlePress = (): void => {

@@ -35,6 +35,7 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
       collapsable={false}
       style={[
         styles.sheet,
+        JS_SHEET && styles.shrinkable,
         { paddingBottom: bottomInset + spacing.space20 },
       ]}
     >
@@ -51,7 +52,7 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
         </View>
       </View>
       {description && <Text variant='meta' color='secondary'>{description}</Text>}
-      <View collapsable={false} style={styles.content}>{children}</View>
+      <View collapsable={false} style={[styles.content, JS_SHEET && styles.shrinkable]}>{children}</View>
     </View>
   );
 };
