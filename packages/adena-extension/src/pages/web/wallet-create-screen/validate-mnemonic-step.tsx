@@ -3,7 +3,7 @@ import { View, WebButton, WebText } from '@components/atoms';
 import { WebSeedValidateInputItem } from '@components/atoms/web-seed-validate-input-item';
 import { WebTitleWithDescription } from '@components/molecules';
 import { UseWalletCreateReturn } from '@hooks/web/use-wallet-create-screen';
-import { ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactElement, useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
 
 const StyledContainer = styled(View)`
@@ -26,6 +26,8 @@ export const pickTwoDistinctIndexes = (total: number): number[] => {
   return [first, second].sort((a, b) => a - b);
 };
 
+const seedWords = (seeds: string): string[] => stringFromBase64(seeds).trim().split(/\s+/);
+
 const ValidateMnemonicStep = ({
   useWalletCreateScreenReturn,
 }: {
@@ -38,7 +40,14 @@ const ValidateMnemonicStep = ({
   const [firstSeedError, setFirstSeedError] = useState(false);
   const [secondSeedError, setSecondSeedError] = useState(false);
 
-  const [validateSeedIndexes, setValidateSeedIndexes] = useState<number[]>([]);
+  // Picked once across the whole phrase (12 or 24 words).
+  const [validateSeedIndexes] = useState<number[]>(() => {
+    const words = seedWords(seeds);
+    const indexes = words.length >= 2 ? pickTwoDistinctIndexes(words.length) : [];
+
+    words.fill('');
+    return indexes;
+  });
 
   const availableToNext = useMemo(() => {
     return firstSeed.length > 0 && secondSeed.length > 0;
@@ -53,16 +62,12 @@ const ValidateMnemonicStep = ({
       return;
     }
 
-    let currentSeeds = stringFromBase64(seeds);
+    // Compared at the asked positions, so a word that repeats elsewhere in the phrase still counts.
+    const words = seedWords(seeds);
+    const isValidateFirstSeed = words[validateSeedIndexes[0]] === firstSeed.trim();
+    const isValidateSecondSeed = words[validateSeedIndexes[1]] === secondSeed.trim();
 
-    const currentSeedsArray = currentSeeds.split(' ');
-    const firstSeedIndex = currentSeedsArray.findIndex(word => word === firstSeed);
-    const secondSeedIndex = currentSeedsArray.findIndex(word => word === secondSeed);
-
-    currentSeeds = '';
-
-    const isValidateFirstSeed = firstSeedIndex === validateSeedIndexes[0];
-    const isValidateSecondSeed = secondSeedIndex === validateSeedIndexes[1];
+    words.fill('');
 
     if (!isValidateFirstSeed) {
       setFirstSeedError(true);
@@ -84,9 +89,6 @@ const ValidateMnemonicStep = ({
   const onChangeSecondSeed = useCallback((value: string) => {
     setSecondSeed(value);
     setSecondSeedError(false);
-  }, []);
-  useEffect(() => {
-    setValidateSeedIndexes(pickTwoDistinctIndexes(12));
   }, []);
 
   return (
