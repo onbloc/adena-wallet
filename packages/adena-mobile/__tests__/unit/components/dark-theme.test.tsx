@@ -4,7 +4,7 @@ import { StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Button, Switch, Text } from '../../../src/components/atoms';
-import { BottomSheet, Screen, SearchField, TextField } from '../../../src/components/molecules';
+import { BalanceCard, BottomSheet, Screen, SearchField, TextField } from '../../../src/components/molecules';
 import { ColorScheme } from '../../../src/domain/preferences';
 import { darkColors, lightColors, themeColors } from '../../../src/theme';
 import { withScheme } from '../../helpers/theme';
@@ -20,6 +20,14 @@ describe.each<ColorScheme>(['light', 'dark'])('%s scheme', (scheme) => {
     await render(withScheme(scheme, <Button label='Continue' />));
     expect(flat(screen.getByRole('button'))).toMatchObject({ backgroundColor: colors.action.primary });
     expect(screen.getByText('Continue')).toHaveStyle({ color: colors.text.inverse });
+  });
+
+  it('tints the balance change with the opposite scheme so it reads on the inverted card', async () => {
+    const inverse = themeColors[scheme === 'light' ? 'dark' : 'light'];
+
+    await render(withScheme(scheme, <BalanceCard value='$1.00' caption='▲ $0.10 (1.00%)' captionColor='success' />));
+    expect(flat(screen.getByTestId('balance-card'))).toMatchObject({ backgroundColor: colors.action.primary });
+    expect(screen.getByText('▲ $0.10 (1.00%)')).toHaveStyle({ color: inverse.status.success });
   });
 
   it('paints the screen with the canvas', async () => {

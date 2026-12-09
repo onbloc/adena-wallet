@@ -78,4 +78,34 @@ describe('ImportAccountScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(navigation.goBack).toHaveBeenCalled();
   });
+
+  it('lets the user pick a recovery phrase or a private key when opened without a mode', async () => {
+    const { env } = await setupWallet();
+    const { navigation } = await renderScreen(ImportAccountScreen, { env });
+
+    expect(screen.getByText('Import wallet')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Recovery phrase' }).props.accessibilityState).toMatchObject({ selected: true });
+    await fill('Recovery phrase', 'some words');
+
+    // Tapping the selected method again keeps the input.
+    await fireEvent.press(screen.getByRole('tab', { name: 'Recovery phrase' }));
+    expect(screen.getByLabelText('Recovery phrase').props.value).toBe('some words');
+
+    // Switching clears the field so a phrase never lands in the key field.
+    await fireEvent.press(screen.getByRole('tab', { name: 'Private key' }));
+    expect(screen.getByLabelText('Private key').props.value).toBe('');
+    await fill('Private key', PRIVATE_KEY);
+    await fireEvent.press(screen.getByRole('button', { name: 'Import' }));
+
+    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    await settle();
+    expect(env.container.accountService.getKeyAccounts().some(item => item.keyringType === KeyringType.PRIVATE_KEY)).toBe(true);
+  });
+
+  it('hides the method switch for a fixed mode', async () => {
+    const { env } = await setupWallet();
+
+    await renderScreen(ImportAccountScreen, { env, params: { mode: SecretImportMode.MNEMONIC } });
+    expect(screen.queryByRole('tab', { name: 'Private key' })).toBeNull();
+  });
 });

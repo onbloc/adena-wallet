@@ -25,6 +25,18 @@ describe('NftCard', () => {
     expect(screen.getByText('Punk')).toBeTruthy();
   });
 
+  it('keeps only the artwork when image-only, labelled by the title', async () => {
+    await render(<NftCard imageOnly title='Gnopher' subtitle='3 owned' imageUri='https://x.io/a.png' />);
+    expect(screen.getByRole('button', { name: 'Gnopher' })).toBeTruthy();
+    expect(screen.queryByText('Gnopher')).toBeNull();
+    expect(screen.queryByText('3 owned')).toBeNull();
+  });
+
+  it('names an image-only card that has no artwork', async () => {
+    await render(<NftCard imageOnly title='Gnopher' />);
+    expect(screen.getByText('Gnopher')).toBeTruthy();
+  });
+
   it('shows a loading image without subtitle', async () => {
     await render(<NftCard title='Loading' imageLoading />);
     expect(screen.getAllByLabelText('Loading').length).toBeGreaterThan(0);

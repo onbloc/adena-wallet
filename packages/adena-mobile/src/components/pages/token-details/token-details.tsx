@@ -1,40 +1,25 @@
-import React, { ReactElement, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import React, { ReactElement } from 'react';
+import { RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useRefreshControlColors } from '../../../theme';
 import { Button, Skeleton, Spinner, Text, TextColor } from '../../atoms';
-import {
-  ActivityList,
-  ActivityListProps,
-  EmptyState,
-  KeyValueRow,
-  ListRow,
-  PopoverMenu,
-  PopoverMenuItem,
-  PriceChart,
-  RangeSelector,
-  SectionLabel,
-  TokenImage,
-  TopBar,
-} from '../../molecules';
+import { EmptyState, PopoverMenu, PopoverMenuItem, PriceChart, RangeSelector, TokenImage, TopBar } from '../../molecules';
 import { AssetItemView, Trend } from '../../view-models';
 import { useStyles } from './token-details.styles';
 
 export interface TokenMarketView {
   priceLabel?: string;
+  // The period's change, e.g. "+0.41%", tinted by `changeColor`.
   changeLabel?: string;
   changeColor: TextColor;
   chart: number[];
-  // First load: price, change, chart and the sections below appear together.
+  // First load: price, change, chart and About appear together.
   loading: boolean;
   // A range switch is loading; the previous values stay dimmed.
   updating?: boolean;
   // Shown in place of the chart when there is no price history.
   emptyLabel?: string;
-  stats: { label: string; value: string }[];
-  // `host` is shown under the label so the destination is visible before opening.
-  links: { label: string; url: string; host?: string }[];
 }
 
 export interface TokenDetailsPageProps<R extends string> {
@@ -45,7 +30,6 @@ export interface TokenDetailsPageProps<R extends string> {
   range: R;
   onRangeChange: (range: R) => void;
   balanceValueLabel?: string;
-  activity: ActivityListProps;
   refreshing: boolean;
   onRefresh: () => void;
   // Send and Receive are hidden for tokens the wallet does not list.
@@ -56,28 +40,27 @@ export interface TokenDetailsPageProps<R extends string> {
   // Offered for registry tokens the wallet does not list yet.
   onAdd?: () => void;
   adding?: boolean;
+  // "…" menu Share item; omitted when the app has no link for the token.
+  onShare?: () => void;
   // "…" menu: Hide token while listed, Unhide token once hidden; omitted for tokens that cannot be hidden.
   hidden?: boolean;
   onToggleHidden?: () => void;
-  onOpenLink: (url: string) => void;
   onBack: () => void;
 }
 
-const ABOUT_PREVIEW_LINES = 3;
 const PRICE_LINE_HEIGHT = 44;
 const CHANGE_LINE_HEIGHT = 18;
 const IDENTITY_ICON_SIZE = 32;
 
-// Name, price, balance, change, chart and ranges, About, then Stats, Links and activity.
+// Name, price, balance, change, chart and ranges, then the full About text.
 export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<R>): ReactElement => {
   const refreshColors = useRefreshControlColors();
   const styles = useStyles();
-  const [aboutExpanded, setAboutExpanded] = useState(false);
   const { asset, market } = props;
 
-  const handlePressablePress = (): void => setAboutExpanded(value => !value);
   const menuItems: PopoverMenuItem[] = [
-    ...(props.onSend ? [{ key: 'send', label: 'Send', icon: 'send' as const, onPress: props.onSend, testID: 'token-menu-send' }] : []),
+    ...(props.onSend ? [{ key: 'send', label: 'Send', onPress: props.onSend, testID: 'token-menu-send' }] : []),
+    ...(props.onShare ? [{ key: 'share', label: 'Share', onPress: props.onShare, testID: 'token-menu-share' }] : []),
     ...(props.onToggleHidden
       ? [props.hidden
           ? { key: 'unhide', label: 'Unhide token', icon: 'eye' as const, onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
@@ -125,39 +108,9 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
         {props.about && (
           <View style={styles.section}>
             <Text variant='meta' color='secondary'>{`About ${asset.name}`}</Text>
-            <Text variant='body' numberOfLines={aboutExpanded ? undefined : ABOUT_PREVIEW_LINES}>{props.about}</Text>
-            <Pressable accessibilityRole='button' onPress={handlePressablePress} style={styles.readMore}>
-              <Text variant='button'>{aboutExpanded ? 'Show less' : 'Read more'}</Text>
-            </Pressable>
+            <Text variant='body'>{props.about}</Text>
           </View>
         )}
-
-        {market.stats.length > 0 && (
-          <View style={styles.section}>
-            <SectionLabel label='Stats' />
-            <View style={styles.rows}>
-              {market.stats.map(stat => <KeyValueRow key={stat.label} label={stat.label} value={stat.value} emphasis />)}
-            </View>
-          </View>
-        )}
-
-        {market.links.length > 0 && (
-          <View style={styles.section}>
-            <SectionLabel label='Links' />
-            {market.links.map((link) => {
-              const handlePress = (): void => props.onOpenLink(link.url);
-
-              return (
-                <ListRow key={link.url} label={link.label} description={link.host} leadingIcon='link' onPress={handlePress} />
-              );
-            })}
-          </View>
-        )}
-
-        <View style={styles.section}>
-          <SectionLabel label='Activity' />
-          <ActivityList {...props.activity} />
-        </View>
       </ScrollView>
       {(props.onSend || props.onReceive || props.onBuy || props.onAdd) && (
         <View style={styles.footer}>

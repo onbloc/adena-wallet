@@ -1,5 +1,5 @@
 import { ChainFamily, Network } from '../../../src/domain/network';
-import { accountExplorerUrl, explorerName, tokenExplorerUrl, transactionExplorerUrl } from '../../../src/utils/explorer';
+import { accountExplorerUrl, explorerName, realmExplorerUrl, tokenExplorerUrl, transactionExplorerUrl } from '../../../src/utils/explorer';
 
 const token = { id: 'ugnot', symbol: 'GNOT', denom: 'ugnot', decimals: 6 };
 
@@ -52,6 +52,13 @@ describe('tokenExplorerUrl', () => {
   it('only links gno tokens', () => {
     expect(tokenExplorerUrl(network({ apiUrl: 'https://api' }), 'gno.land/r/foo')).toBe('https://gnoscan.io/tokens/gno.land/r/foo?chainId=test%2013');
     expect(tokenExplorerUrl(network({ family: ChainFamily.COSMOS, linkUrl: 'https://x' }), 'uatone')).toBeNull();
+  });
+});
+
+describe('realmExplorerUrl', () => {
+  it('links a realm page on Gnoscan for gno networks only', () => {
+    expect(realmExplorerUrl(network({ apiUrl: 'https://api' }), 'gno.land/r/demo/nft')).toBe('https://gnoscan.io/realms/details?chainId=test%2013&path=gno.land%2Fr%2Fdemo%2Fnft');
+    expect(realmExplorerUrl(network({ family: ChainFamily.COSMOS, linkUrl: 'https://x' }), 'gno.land/r/demo/nft')).toBeNull();
   });
 });
 

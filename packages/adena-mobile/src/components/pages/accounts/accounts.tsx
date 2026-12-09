@@ -29,6 +29,7 @@ export interface AccountsPageProps {
 
 // The rows scroll once they would push the sheet past this share of the window.
 const MAX_LIST_RATIO = 0.4;
+const ROW_HEIGHT = 76;
 
 // "Switch wallet" sheet: the current wallet centered, the others as rows, then Add wallet.
 export const AccountsPage = ({ current, accounts, onSelect, onAddWallet, onOpenWalletSettings }: AccountsPageProps): ReactElement => {
@@ -56,13 +57,14 @@ export const AccountsPage = ({ current, accounts, onSelect, onAddWallet, onOpenW
               label={account.name}
               description={formatAddress(account.address)}
               value={account.balance}
+              minHeight={ROW_HEIGHT}
               onPress={handlePress}
             />
           );
         })}
-        <SheetMenuRow icon='plus' label='Add wallet' onPress={onAddWallet} testID='accounts-add' />
+        <SheetMenuRow icon='plusCircle' label='Add wallet' minHeight={ROW_HEIGHT} onPress={onAddWallet} testID='accounts-add' />
       </ScrollView>
-      <Button label='Wallet settings' onPress={onOpenWalletSettings} style={styles.settings} testID='accounts-settings' />
+      <Button label='Wallet settings' tone='secondary' onPress={onOpenWalletSettings} style={styles.settings} testID='accounts-settings' />
     </SheetFrame>
   );
 };

@@ -8,6 +8,9 @@ type Styles = Record<string, ViewStyle | TextStyle | ImageStyle>;
 
 export const useThemeColors = (): ThemeColors => themeColors[useAppTheme().scheme];
 
+// The opposite scheme's colors, for content on inverted surfaces such as the balance card.
+export const useInverseThemeColors = (): ThemeColors => themeColors[useAppTheme().scheme === 'light' ? 'dark' : 'light'];
+
 // Builds a style sheet once per scheme and returns a hook that picks the active one.
 export const makeStyles = <S extends Styles>(factory: (colors: ThemeColors) => S & Styles): () => Readonly<S> => {
   const cache: Partial<Record<ColorScheme, Readonly<S>>> = {};

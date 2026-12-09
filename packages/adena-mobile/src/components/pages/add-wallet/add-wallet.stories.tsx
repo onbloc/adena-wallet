@@ -9,7 +9,7 @@ const meta = {
   component: AddWalletPage,
   parameters: { layout: 'fullscreen' },
   decorators: [sheetDecorator],
-  args: { onCreate: fn(), onAddViewOnly: fn(), onImportPhrase: fn(), onImportPrivateKey: fn(), onClose: fn() },
+  args: { onCreate: fn(), onAddViewOnly: fn(), onImport: fn(), onClose: fn() },
 } satisfies Meta<typeof AddWalletPage>;
 
 export default meta;

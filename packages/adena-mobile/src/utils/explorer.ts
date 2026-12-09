@@ -29,6 +29,10 @@ export const accountExplorerUrl = (network: Network, address: string): string | 
 export const tokenExplorerUrl = (network: Network, tokenId: string): string | null =>
   network.family === ChainFamily.GNO ? gnoscanUrl(network, `/tokens/${tokenId}`) : null;
 
+// Realm page on Gnoscan, e.g. an NFT collection's package (same path as the extension's collection link).
+export const realmExplorerUrl = (network: Network, packagePath: string): string | null =>
+  network.family === ChainFamily.GNO ? gnoscanUrl(network, '/realms/details', { path: packagePath }) : null;
+
 // Button copy such as "View on Mintscan"; unknown Cosmos explorers get a generic name.
 export const explorerName = (network: Network): string => {
   if (network.family === ChainFamily.GNO) {

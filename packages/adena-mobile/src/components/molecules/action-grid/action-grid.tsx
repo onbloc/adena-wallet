@@ -20,7 +20,7 @@ export interface ActionGridProps {
   items: ActionGridItem[];
 }
 
-// Two-column tiles, e.g. Buy / Send / Receive / Scan on the wallet home.
+// Two-column tiles, e.g. Send / Receive on the wallet home.
 export const ActionGrid = ({ items }: ActionGridProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();

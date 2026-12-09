@@ -60,17 +60,15 @@ export const AddWalletScreen = ({ navigation }: NativeStackScreenProps<MainStack
 
   const handleAddViewOnly = (): void => navigation.replace('AddWatchAccount');
 
-  const handleImportPhrase = (): void => navigation.replace('ImportAccount', { mode: SecretImportMode.MNEMONIC });
-
-  const handleImportPrivateKey = (): void => navigation.replace('ImportAccount', { mode: SecretImportMode.PRIVATE_KEY });
+  // No mode: the import page offers both a recovery phrase and a private key.
+  const handleImport = (): void => navigation.replace('ImportAccount');
 
   const page = (
     <AddWalletPage
       onCreate={handleCreate}
       creating={creating}
       onAddViewOnly={handleAddViewOnly}
-      onImportPhrase={handleImportPhrase}
-      onImportPrivateKey={handleImportPrivateKey}
+      onImport={handleImport}
       onClose={navigation.goBack}
     />
   );

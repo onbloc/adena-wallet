@@ -15,11 +15,13 @@ export interface NftCardProps {
   imageRetryKey?: string | number;
   // Dense grids lead with a small subtitle label above an emphasized title.
   compact?: boolean;
+  // Artwork only, as on the wallet home grid; the title stays the accessibility label and labels a missing image.
+  imageOnly?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
 }
 
-export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey, compact = false, onPress, onLongPress }: NftCardProps): ReactElement => {
+export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey, compact = false, imageOnly = false, onPress, onLongPress }: NftCardProps): ReactElement => {
   const playHaptic = useHaptics();
 
   // A long press opens a menu, so it gets the tap that confirms the hold.
@@ -36,8 +38,8 @@ export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey
       onLongPress={handleLongPress}
       style={styles.card}
     >
-      <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} />
-      {compact
+      <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} placeholderLabel={imageOnly ? title : undefined} />
+      {!imageOnly && (compact
         ? (
             <View style={styles.texts}>
               {subtitle && <Text variant='meta' numberOfLines={1}>{subtitle}</Text>}
@@ -49,7 +51,7 @@ export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey
               <Text variant='row' numberOfLines={1}>{title}</Text>
               {subtitle && <Text variant='meta' color='secondary' numberOfLines={1}>{subtitle}</Text>}
             </View>
-          )}
+          ))}
     </Pressable>
   );
 };

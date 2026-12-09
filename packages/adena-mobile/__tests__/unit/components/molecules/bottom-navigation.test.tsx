@@ -57,7 +57,7 @@ describe('floating navigation layout', () => {
   it('keeps every destination at least a 44pt touch target', async () => {
     await render(<BottomNavigation items={[{ key: 'a', icon: 'home', label: 'Home' }]} selected='a' onSelect={jest.fn()} />);
 
-    expect(screen.getByRole('button', { name: 'Home' })).toHaveStyle({ width: sizes.bottomNavigation - spacing.space8 });
-    expect(sizes.bottomNavigation - spacing.space8).toBeGreaterThanOrEqual(sizes.touchTarget);
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveStyle({ width: sizes.bottomNavigation, height: sizes.bottomNavigation });
+    expect(sizes.bottomNavigation).toBeGreaterThanOrEqual(sizes.touchTarget);
   });
 });

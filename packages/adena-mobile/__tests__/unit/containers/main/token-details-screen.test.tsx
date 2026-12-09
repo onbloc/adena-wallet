@@ -1,12 +1,11 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
-import { Linking } from 'react-native';
+import { Share } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { TokenDetailsScreen } from '../../../../src/containers/main/token-details-screen';
 import { ManagedToken, Token, TokenSource, TokenType } from '../../../../src/domain/token';
-import { useActivityList } from '../../../../src/hooks/use-activity-list';
 import { UnlistedToken, useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../../src/queries/market.queries';
@@ -16,7 +15,6 @@ import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createTestQueryClient, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
-jest.mock('../../../../src/hooks/use-activity-list', () => ({ useActivityList: jest.fn() }));
 jest.mock('../../../../src/hooks/use-unlisted-token', () => ({ useUnlistedToken: jest.fn() }));
 jest.mock('../../../../src/queries/market.queries', () => ({ useMarketDataQuery: jest.fn(), useTokenInfoQuery: jest.fn() }));
 jest.mock('../../../../src/queries/token.queries', () => ({ useTokenBalancesQuery: jest.fn(), useTokenPricesQuery: jest.fn() }));
@@ -30,7 +28,7 @@ const setup = async ({
   tokens = [GNOT],
   tokensLoading = false,
   market = query({ chart: [] }),
-  info = query({ stats: {}, links: [{ label: 'Website', url: 'https://good.example@evil.example/path' }] }),
+  info = query({ stats: {}, links: [{ label: 'Website', url: 'https://site.example' }], about: 'About text' }),
   unlisted = { loading: false, adding: false } as UnlistedToken,
   tokenId = 'ugnot',
   account = null as typeof ACCOUNT | null,
@@ -38,11 +36,6 @@ const setup = async ({
 } = {}) => {
   jest.mocked(useUnlistedToken).mockReturnValue(unlisted);
   jest.mocked(useWalletAssets).mockReturnValue({ account, network: NETWORK, allTokens: tokens, tokensLoading } as unknown as ReturnType<typeof useWalletAssets>);
-  jest.mocked(useActivityList).mockReturnValue({
-    listProps: { sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: jest.fn(), onOpen: jest.fn() },
-    refreshing: false,
-    refetch: jest.fn(),
-  } as unknown as ReturnType<typeof useActivityList>);
   jest.mocked(useTokenBalancesQuery).mockReturnValue(query({}) as unknown as ReturnType<typeof useTokenBalancesQuery>);
   jest.mocked(useTokenPricesQuery).mockReturnValue(query({}) as unknown as ReturnType<typeof useTokenPricesQuery>);
   jest.mocked(useMarketDataQuery).mockReturnValue(market as unknown as ReturnType<typeof useMarketDataQuery>);
@@ -113,30 +106,40 @@ describe('TokenDetailsScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the link host and reports a link that cannot be opened', async () => {
-    jest.spyOn(Linking, 'openURL').mockRejectedValue(new Error('no browser'));
+  it('reports a share sheet that cannot be opened', async () => {
+    jest.spyOn(Share, 'share').mockRejectedValue(new Error('no share sheet'));
     useToastStore.setState({ toast: null });
 
     await setup();
-    expect(screen.getByText('evil.example')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Website, evil.example' }));
+    anchorPopovers();
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
 
-    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Couldn’t open the link', tone: 'error' }));
+    expect(Share.share).toHaveBeenCalledWith({ message: 'https://site.example' });
+    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Couldn’t open the share sheet', tone: 'error' }));
   });
 
-  it('loads the price, change, chart and info sections together', async () => {
+  it('offers no Share for a native coin without any link', async () => {
+    await setup({ info: query({ stats: {}, links: [] }) });
+
+    anchorPopovers();
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+    expect(screen.queryByRole('menuitem', { name: 'Share' })).toBeNull();
+  });
+
+  it('loads the price, change, chart and About together', async () => {
     const { rerender } = await setup({ market: query(CHART), info: query(undefined, { isPending: true }) });
 
     expect(screen.queryByText('$2.00')).toBeNull();
-    expect(screen.queryByText('evil.example')).toBeNull();
+    expect(screen.queryByText('About text')).toBeNull();
     expect(screen.getAllByLabelText('Loading').length).toBeGreaterThanOrEqual(3);
 
-    jest.mocked(useTokenInfoQuery).mockReturnValue(query({ stats: { marketCapUsd: 1000 }, links: [{ label: 'Website', url: 'https://site.example' }] }) as unknown as ReturnType<typeof useTokenInfoQuery>);
+    jest.mocked(useTokenInfoQuery).mockReturnValue(query({ stats: { marketCapUsd: 1000 }, links: [], about: 'About text' }) as unknown as ReturnType<typeof useTokenInfoQuery>);
     await rerender();
     expect(screen.getByText('$2.00')).toBeTruthy();
-    expect(screen.getByText(/^\+5\.00% · /)).toBeTruthy();
-    expect(screen.getByText('Market cap')).toBeTruthy();
-    expect(screen.getByText('site.example')).toBeTruthy();
+    expect(screen.getByText('+5.00%')).toBeTruthy();
+    expect(screen.getByText('About text')).toBeTruthy();
+    expect(screen.queryByText('Market cap')).toBeNull();
     expect(screen.queryByLabelText('Loading')).toBeNull();
   });
 
