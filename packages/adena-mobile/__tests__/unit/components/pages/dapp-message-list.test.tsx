@@ -32,6 +32,35 @@ describe('DappMessageList', () => {
   });
 });
 
+describe('DappMessageList calls', () => {
+  const call = (send: string) => [{
+    title: 'Call',
+    details: [
+      { label: 'Package', value: 'gno.land/r/demo/counter' },
+      { label: 'Function', value: 'Increment' },
+      { label: 'Arguments', value: '1. "a"' },
+      { label: 'Send', value: send },
+    ],
+  }];
+
+  it('keeps the target realm and attached funds visible while the other details are collapsed', async () => {
+    await render(<DappMessageList messages={call('5 GNOT')} />);
+
+    expect(screen.getByText('gno.land/r/demo/counter')).toBeTruthy();
+    expect(screen.getByText('5 GNOT')).toBeTruthy();
+    expect(screen.queryByText('1. "a"')).toBeNull();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    expect(screen.getByText('1. "a"')).toBeTruthy();
+    expect(screen.getAllByText('gno.land/r/demo/counter')).toHaveLength(1);
+  });
+
+  it('leaves a zero attachment in the collapsed details', async () => {
+    await render(<DappMessageList messages={call('0 GNOT')} />);
+
+    expect(screen.queryByText('0 GNOT')).toBeNull();
+  });
+});
+
 describe('DappMessageList sending', () => {
   const transfer = {
     title: 'Transfer',

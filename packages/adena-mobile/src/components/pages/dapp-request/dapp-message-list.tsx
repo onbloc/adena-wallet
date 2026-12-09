@@ -35,13 +35,18 @@ export interface DappMessageListProps {
 }
 
 const HEADLINE_LABELS = ['Function', 'Amount'];
+// The target realm and any attached funds stay visible while the other details are collapsed.
+const PINNED_LABELS = ['Package', 'Send'];
+
+const isPinned = (detail: { label: string; value: string }): boolean =>
+  PINNED_LABELS.includes(detail.label) && !(detail.label === 'Send' && /^0(\.0+)?(\s|$)/.test(detail.value.trim()));
 
 const lineCount = (body: string): number => body.split('\n').length;
 
 const headlineOf = (message: DappMessageView): string | undefined =>
   message.details.find(detail => HEADLINE_LABELS.includes(detail.label))?.value;
 
-// Shared by the in-app request screen and the Android sheet; details start collapsed (the recipient stays visible) and code is shown in full.
+// Shared by the in-app request screen and the Android sheet; details start collapsed (recipient, realm and attached funds stay visible) and code is shown in full.
 export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, codeReviewPending, danger }: DappMessageListProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
@@ -80,6 +85,9 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                   </Text>
                 )
               : null}
+            {message.details.filter(isPinned).map(detail => (
+              <KeyValueRow key={detail.label} label={detail.label} value={detail.value} multiline={detail.value.length > 28} />
+            ))}
             {message.warning ? <InlineAlert tone='warning' title={message.warning} /> : null}
             <Pressable
               accessibilityRole='button'
@@ -92,7 +100,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
               <Text variant='body' color='secondary' style={[styles.label, styles.toggleLabel]}>{open ? 'Hide details' : 'View details'}</Text>
               <Icon name={open ? 'chevronUp' : 'chevronDown'} size={20} color={colors.icon.primary} />
             </Pressable>
-            {open && message.details.map(detail => (
+            {open && message.details.filter(detail => !isPinned(detail)).map(detail => (
               <KeyValueRow
                 key={detail.label}
                 label={detail.label}

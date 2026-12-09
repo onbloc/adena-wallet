@@ -51,10 +51,10 @@ describe('DappRequestPage', () => {
     expect(screen.queryByText('App permissions')).toBeNull();
     expect(screen.getByText('Use Testnet for this action.')).toBeTruthy();
 
-    // Details start collapsed.
-    expect(screen.queryByText('gno.land/r/gnoswap/v1/router')).toBeNull();
-    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    // Details start collapsed, but the target realm stays visible.
     expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    expect(screen.getAllByText('gno.land/r/gnoswap/v1/router')).toHaveLength(1);
 
     await fireEvent.press(screen.getByTestId('dapp-reject'));
     await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
