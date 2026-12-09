@@ -1,9 +1,9 @@
-import { Activity, ActivityFilter, ActivityFilterKind } from '../../../../domain/activity';
+import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap } from '../../../../domain/activity';
 import { ChainFamily, Network } from '../../../../domain/network';
 import { Page } from '../../../../domain/nft';
 import { HistoryScope, OnblocApiClient } from '../../../../infrastructure/http/onbloc-api.client';
 import { HistoryRepository } from '../../history-repository';
-import { mapApiHistoryItem } from './gno-api-history.mapper';
+import { mapApiHistoryItem, swapFromActions } from './gno-api-history.mapper';
 
 const toScope = (filter: ActivityFilter): HistoryScope => {
   switch (filter.kind) {
@@ -38,5 +38,9 @@ export class GnoHistoryRepository implements HistoryRepository {
       cursor: page.cursor ?? null,
       hasNext: page.hasNext,
     };
+  }
+
+  async getSwap(hash: string, network: Network): Promise<ActivitySwap | null> {
+    return network.apiUrl ? swapFromActions(await this.api.getTransactionActions(network.apiUrl, hash)) : null;
   }
 }

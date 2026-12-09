@@ -2,7 +2,7 @@ import React, { ReactElement, ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { Button, IconButton, Spinner, Text } from '../../atoms';
-import { EmptyState, InlineAlert, Screen, TopBar } from '../../molecules';
+import { EmptyState, InlineAlert, PopoverMenu, PopoverMenuItem, Screen, TopBar } from '../../molecules';
 import { styles, useStyles } from './qr-scanner.styles';
 
 export type QrScannerStatus = 'requesting' | 'scanning' | 'denied' | 'no-device';
@@ -36,9 +36,16 @@ export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onF
     onFromPhotos?.();
   };
 
+  // The design has no back arrow; Close lives in the menu next to Android back and the iOS swipe.
+  const menuItems: PopoverMenuItem[] = [
+    ...(onFromPhotos ? [{ key: 'photos', label: 'Choose from photos', icon: 'image' as const, onPress: handleFromPhotos, testID: 'qr-scanner-photos' }] : []),
+    { key: 'close', label: 'Close', icon: 'close', onPress: onClose, testID: 'qr-scanner-close' },
+  ];
+
   return (
     <Screen
-      header={<TopBar onBack={onClose} />}
+      testID='qr-scanner-screen'
+      header={<TopBar trailing={<PopoverMenu items={menuItems} testID='qr-scanner-menu' />} />}
       footer={onShowMyQr && <Button label='Show my QR code' tone='secondary' onPress={onShowMyQr} />}
     >
       <Text variant='title' align='center' accessibilityRole='header'>Scan a QR code</Text>

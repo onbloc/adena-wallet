@@ -14,5 +14,6 @@ export const useStyles = makeStyles(colors => ({
     backgroundColor: colors.background.surface,
     ...elevation.overlay,
   },
+  banner: { minHeight: 64, paddingHorizontal: spacing.space20, gap: spacing.space16 },
   message: { flex: 1 },
 }));

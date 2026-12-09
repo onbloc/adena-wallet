@@ -3,7 +3,7 @@ import { Tx } from '@gnolang/tm2-js-client';
 
 import { isAppError } from '../src/core/errors';
 import { decodeBase64Url } from '../src/deeplink/base64url';
-import { buildDappRequestUrl, DappRequestPayload, getCallbackOrigin, parseDappRequestUrl } from '../src/deeplink/dapp-protocol';
+import { buildDappRequestUrl, DappRequestPayload, getCallbackOrigin, isDappRequestUrl, parseDappRequestUrl } from '../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../src/domain/dapp';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
 
@@ -35,6 +35,15 @@ const expectAppError = (run: () => unknown, code: Parameters<typeof isAppError>[
 };
 
 describe('dapp protocol', () => {
+  it('matches only the exact request scheme and host', () => {
+    expect(isDappRequestUrl('adena://request?payload=x')).toBe(true);
+    expect(isDappRequestUrl('ADENA://request/?payload=x')).toBe(true);
+    expect(isDappRequestUrl('adena://request')).toBe(true);
+    expect(isDappRequestUrl('adena://requests?payload=x')).toBe(false);
+    expect(isDappRequestUrl('adena://request.evil.com?payload=x')).toBe(false);
+    expect(() => parseDappRequestUrl(buildDappRequestUrl(basePayload()).replace('://request', '://requestx'))).toThrow();
+  });
+
   it('parses a connect request and derives the callback origin', () => {
     const request = parseDappRequestUrl(buildDappRequestUrl(basePayload()), 1000);
 

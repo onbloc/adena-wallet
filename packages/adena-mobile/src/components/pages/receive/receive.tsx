@@ -52,7 +52,7 @@ export const ReceivePage = ({
   const styleNetwork = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.network, pressed && styles.pressed];
 
   return (
-    <SheetFrame title='Receive' description={`Only send ${networkName} assets to this address.`} onClose={onClose}>
+    <SheetFrame title='Receive' description={`Only send ${networkName} assets to this address.`} hideClose onClose={onClose}>
       <View style={styles.body}>
         <View style={[styles.qr, compact && styles.qrCompact]}>
           <QrCode value={address} size={compact ? 150 : 208} />

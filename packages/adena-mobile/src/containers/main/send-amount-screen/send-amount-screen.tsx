@@ -1,23 +1,28 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useCallback, useMemo, useRef, useState } from 'react';
+import { InfiniteData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
 import { SendAmountPage, TransferReview } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
+import { TransactionPendingError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
-import { FeeEstimate } from '../../../domain/fee';
+import { Activity, ActivityFilterKind } from '../../../domain/activity';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
+import { Page } from '../../../domain/nft';
 import { Token, tokenPriceKey } from '../../../domain/token';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
-import { queryKeys } from '../../../queries/query-keys';
+import { previousTransfersLabel } from '../../../presenters/activity.presenter';
+import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
+import { formatAddress } from '../../../utils/address';
 import { addAmount, compareAmount, formatTokenAmount, isPositiveAmount, parseCoin, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
 
@@ -33,6 +38,9 @@ interface PreparedTransfer {
   // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   replacesPending?: boolean;
 }
+
+// Total fee in the fee token's smallest unit: the gas fee plus any Gno storage deposit.
+const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
 
 export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
   const { toAddress } = route.params;
@@ -50,14 +58,24 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const [amount, setAmount] = useState('');
   const [prepared, setPrepared] = useState<PreparedTransfer | null>(null);
   const sendingRef = useRef(false);
+  // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
+  const reviewingRef = useRef(false);
+  // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
+  // The banner names the transfer only when the committed hash is the one this send broadcast.
+  const sentRef = useRef<{ label: string; hash?: string } | null>(null);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
   const { prices } = wallet;
 
-  const fiatOf = useCallback((value: string, of: Token): string | undefined => {
+  const fiatOf = useCallback((value: string, of: Pick<Token, 'id' | 'networkId' | 'decimals'>): string | undefined => {
     const usd = PriceService.valueOf(value, of, prices?.[tokenPriceKey(of.id, of.networkId)]);
 
-    return usd === null ? undefined : `≈ ${formatUSD(usd)}`;
+    return usd === null ? undefined : formatUSD(usd);
   }, [prices]);
+
+  // USD when the fee token is priced, otherwise the fee token amount.
+  const feeLabelOf = useCallback((amount: string, feeNetwork: Network): string => (
+    fiatOf(amount, { ...feeNetwork.feeToken, networkId: feeNetwork.id }) ?? `${formatTokenAmount(amount, feeNetwork.feeToken.decimals)} ${feeNetwork.feeToken.symbol}`
+  ), [fiatOf]);
 
   // A requested token that is not listed (e.g. hidden) is reported instead of silently sending the native coin.
   const asset = wallet.assets.find(item => item.token.id === tokenId)
@@ -70,6 +88,21 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const exceedsBalance = balance !== undefined && compareAmount(baseAmount, balance) > 0;
   const recipientName = addressBookService.findByAddress(toAddress)?.name
     ?? accountService.getAccounts().find(item => accountService.getAddress(item, network) === toAddress)?.name;
+
+  // Read from the activity cache only, so opening Send never fetches history.
+  const history = queryClient.getQueryData<InfiniteData<Page<Activity>>>(queryKeys.activities(network.id, account?.id ?? NO_ID_KEY, ActivityFilterKind.ALL));
+  const recipientCaption = previousTransfersLabel(history?.pages, toAddress);
+
+  const feePreview = useQuery({
+    queryKey: queryKeys.transferFee(network.id, account?.id ?? NO_ID_KEY, token?.id ?? NO_ID_KEY, toAddress),
+    queryFn: () => transactionService.estimateTransferFee({ account: account as Account, network, token: token as Token, toAddress }),
+    enabled: Boolean(account && token),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const previewFee = feePreview.data
+    ? feeLabelOf(totalFee(computeFee(feePreview.data, DEFAULT_FEE_SELECTION).gasFee, feePreview.data.storageDeposit), network)
+    : undefined;
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
@@ -99,12 +132,16 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     },
   });
 
-  const handleCommitted = useCallback((): void => {
+  const handleCommitted = useCallback((hash: string): void => {
+    const sent = sentRef.current;
+
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
-    showToast('Transaction confirmed', 'success');
+    showToast(sent?.hash === hash ? sent.label : 'Transaction confirmed', 'success', { placement: 'top' });
+    sentRef.current = null;
+    reviewingRef.current = false;
     setPrepared(null);
-    navigation.popToTop();
+    navigation.popTo('Main', { screen: 'Activity' });
   }, [navigation, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
@@ -129,11 +166,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     }
 
     const { token: sent, amount: sentAmount, network: sentNetwork } = prepared;
-    const feeToken = sentNetwork.feeToken;
-    const fee = addAmount(parseCoin(feeSelection.fee.gasFee)?.amount ?? '0', prepared.estimate.storageDeposit ?? '0');
-
-    // A total only makes sense when the amount and the fee are the same coin.
-    const total = sent.denom === feeToken.denom ? addAmount(sentAmount, fee) : undefined;
+    const fee = totalFee(feeSelection.fee.gasFee, prepared.estimate.storageDeposit);
 
     return {
       amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
@@ -142,13 +175,35 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       recipientName,
       recipientAddress: toAddress,
       fromName: prepared.account.name,
-      networkName: sentNetwork.networkName,
       memo: prepared.memo,
-      totalLabel: total !== undefined ? `${formatTokenAmount(total, feeToken.decimals)} ${feeToken.symbol}` : undefined,
-      totalFiatLabel: total !== undefined ? fiatOf(total, sent) : undefined,
+      feeLabel: feeLabelOf(fee, sentNetwork),
       fee: feeSelection.selectorProps,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, prepared, toAddress, recipientName, fiatOf]);
+  }, [feeSelection.fee, feeSelection.selectorProps, prepared, toAddress, recipientName, fiatOf, feeLabelOf]);
+
+  const reviewing = prepared !== null;
+
+  useEffect(() => {
+    reviewingRef.current = reviewing;
+    // The iOS swipe would pop the whole screen; the review's back arrow and Android back close the review instead.
+    navigation.setOptions({ gestureEnabled: !reviewing });
+  }, [navigation, reviewing]);
+
+  const resetSend = send.reset;
+
+  // Only GO_BACK (Android back) is intercepted; a native dismissal of the whole flow cannot be undone and passes.
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    if (!reviewingRef.current || event.data.action.type !== 'GO_BACK') {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (!sendingRef.current) {
+      resetSend();
+      setPrepared(null);
+    }
+  }), [navigation, resetSend]);
 
   const handleKeyPress = (key: KeypadKey): void => {
     prepare.reset();
@@ -182,11 +237,16 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     const { account: sender, network: sentNetwork } = prepared;
 
+    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientName ?? formatAddress(toAddress)}` };
+
+    sentRef.current = sent;
     sendingRef.current = true;
     send.mutateAsync()
       .then((result) => {
+        sent.hash = result.hash;
+
         if (result.committed) {
-          handleCommitted();
+          handleCommitted(result.hash);
           return;
         }
 
@@ -195,6 +255,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         send.reset();
         setPrepared(null);
       }, (error) => {
+        if (error instanceof TransactionPendingError) {
+          sent.hash = error.hash;
+        }
+
         // Unknown outcome: close the review so the same draft cannot be confirmed again.
         if (pendingBroadcast.track(error, sender, sentNetwork)) {
           send.reset();
@@ -242,6 +306,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       available={balance !== undefined ? formatTokenAmount(balance, decimals) : undefined}
       recipientAddress={toAddress}
       recipientLabel={recipientName ?? 'Recipient'}
+      recipientCaption={recipientCaption}
+      feeLabel={previewFee}
       onChangeRecipient={navigation.goBack}
       error={tokenUnavailable
         ? 'This token isn’t in your token list. Turn it on in Manage tokens or pick another token.'

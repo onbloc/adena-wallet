@@ -21,6 +21,8 @@ export const queryKeys = {
   swapTokens: (networkId: string) => [...queryKeys.all, 'swap-tokens', networkId] as const,
   swapQuote: (networkId: string, inputTokenId: string, outputTokenId: string, amountIn: string) =>
     [...queryKeys.all, 'swap-quote', networkId, inputTokenId, outputTokenId, amountIn] as const,
+  transferFee: (networkId: string, accountId: string, tokenId: string, toAddress: string) =>
+    [...queryKeys.all, 'transfer-fee', networkId, accountId, tokenId, toAddress] as const,
   tokenList: (networkId: string, accountId: string) => [...queryKeys.all, 'token-list', networkId, accountId] as const,
   tokenSearch: (networkId: string) => [...queryKeys.all, 'token-search', networkId] as const,
   tokenLookup: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-lookup', networkId, tokenId] as const,
@@ -44,6 +46,7 @@ export const queryKeys = {
   addressNftCollections: (networkId: string, address: string) => [...queryKeys.all, 'address-nft-collections', networkId, address] as const,
   addressNftItems: (networkId: string, address: string, collectionId: string) =>
     [...queryKeys.all, 'address-nft-items', networkId, address, collectionId] as const,
+  activitySwap: (networkId: string, hash: string) => [...queryKeys.all, 'activity-swap', networkId, hash] as const,
   addressActivities: (networkId: string, address: string) => [...queryKeys.all, 'address-activities', networkId, address] as const,
   activities: (networkId: string, accountId: string, filterKey: string) =>
     [...queryKeys.all, 'activities', networkId, accountId, filterKey] as const,

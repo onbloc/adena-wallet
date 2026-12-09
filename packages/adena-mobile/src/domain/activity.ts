@@ -4,6 +4,8 @@ export const ActivityType = {
   ADD_PACKAGE: 'ADD_PACKAGE',
   CONTRACT_CALL: 'CONTRACT_CALL',
   MULTI_CONTRACT_CALL: 'MULTI_CONTRACT_CALL',
+  // A GnoSwap router swap; `swap` carries both sides when the history reports them.
+  SWAP: 'SWAP',
 } as const;
 
 export type ActivityType = (typeof ActivityType)[keyof typeof ActivityType];
@@ -38,6 +40,11 @@ export interface ActivityAmount {
   denom: string;
 }
 
+export interface ActivitySwap {
+  sent: ActivityAmount;
+  received: ActivityAmount;
+}
+
 export interface Activity {
   hash: string;
   height?: number;
@@ -47,6 +54,7 @@ export interface Activity {
   status: ActivityStatus;
   direction: ActivityDirection;
   amount?: ActivityAmount;
+  swap?: ActivitySwap;
   networkFee?: ActivityAmount;
   extraInfo?: string;
   from?: string;

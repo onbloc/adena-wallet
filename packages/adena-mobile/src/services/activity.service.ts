@@ -1,5 +1,5 @@
 import { Account } from '../domain/account';
-import { Activity, ActivityFilter } from '../domain/activity';
+import { Activity, ActivityFilter, ActivitySwap } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Page } from '../domain/nft';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
@@ -18,5 +18,9 @@ export class ActivityService {
 
   getActivitiesOf(address: string, network: Network, filter: ActivityFilter, cursor?: string | null): Promise<Page<Activity>> {
     return this.chainRegistry.history(network).getActivities(address, network, filter, cursor);
+  }
+
+  async getSwap(hash: string, network: Network): Promise<ActivitySwap | null> {
+    return (await this.chainRegistry.history(network).getSwap?.(hash, network)) ?? null;
   }
 }

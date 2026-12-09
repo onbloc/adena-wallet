@@ -1,10 +1,10 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useState } from 'react';
-import { Linking } from 'react-native';
+import React, { ReactElement, useEffect, useRef, useState } from 'react';
 
 import { ErrorBoundary } from '../../../app/error-boundary';
 import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
+import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
 import { DappMethod } from '../../../domain/dapp';
@@ -56,9 +56,26 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
     }
 
     if (callbackUrl) {
-      await Linking.openURL(callbackUrl).catch(() => undefined);
+      await openDappCallback(callbackUrl);
     }
   };
+
+  const rejectRef = useRef<() => Promise<void>>(async () => undefined);
+
+  // Android back answers like Cancel, and waits while an approval signs; a reset (e.g. on lock) passes.
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    const { active, inFlight } = useDappRequestStore.getState();
+
+    if (!active || event.data.action.type !== 'GO_BACK') {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (!inFlight) {
+      void rejectRef.current();
+    }
+  }), [navigation]);
 
   if (!request) {
     return null;
@@ -71,6 +88,8 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       await finish(flow.rejectionUrl());
     }
   };
+
+  rejectRef.current = reject;
 
   const handleApprove = async (): Promise<void> => {
     if (useDappRequestStore.getState().inFlight) {
@@ -171,7 +190,7 @@ export const DappRequestScreen = (props: Props): ReactElement => {
     const callbackUrl = dappService.failUnexpected(active.request);
 
     if (callbackUrl) {
-      Linking.openURL(callbackUrl).catch(() => undefined);
+      void openDappCallback(callbackUrl);
     }
   };
 

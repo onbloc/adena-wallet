@@ -23,6 +23,15 @@ const props = (overrides: Partial<ActivityListProps> = {}): ActivityListProps =>
 });
 
 describe('ActivityList', () => {
+  it('draws the timeline line only when asked', async () => {
+    const { rerender } = await render(<ActivityList {...props()} />);
+
+    expect(screen.queryByTestId('activity-timeline')).toBeNull();
+    await rerender(<ActivityList {...props({ timeline: true })} />);
+    expect(screen.getByTestId('activity-timeline')).toHaveStyle({ borderLeftWidth: 1 });
+    expect(screen.getByText('Today')).toBeTruthy();
+  });
+
   it('shows an unsupported notice first', async () => {
     await render(<ActivityList {...props({ supported: false, loading: true, error: 'x' })} />);
     expect(screen.getByText('History is not available')).toBeTruthy();

@@ -49,7 +49,8 @@ let nextRound = 1;
 export const usePendingBroadcast = (
   account: Account | null,
   network: Network,
-  onCommitted: () => void,
+  // Gets the committed hash, which may be another hash of the same record (e.g. the original, not its replacement).
+  onCommitted: (hash: string) => void,
   onSettled?: (status: SettledPending['status']) => void,
 ): PendingBroadcastGuard => {
   const { transactionService, pendingBroadcastRepository: repository } = useContainer();
@@ -126,6 +127,7 @@ export const usePendingBroadcast = (
       }
 
       let ownSettled: SettledPending['status'] | null = null;
+      let ownCommittedHash = '';
 
       // Each settled record is reported once, by the reconcile that removed it.
       for (const item of result.settled) {
@@ -138,6 +140,7 @@ export const usePendingBroadcast = (
 
         if (own) {
           ownSettled = item.status;
+          ownCommittedHash = item.status === 'committed' ? item.hash : '';
         }
 
         if (!own || item.status !== 'committed') {
@@ -152,7 +155,7 @@ export const usePendingBroadcast = (
       }
 
       if (ownSettled === 'committed') {
-        onCommittedRef.current();
+        onCommittedRef.current(ownCommittedHash);
       }
 
       if (ownSettled) {

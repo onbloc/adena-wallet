@@ -1,6 +1,8 @@
 import { OnblocApiClient, TransactionHistoryItem } from '../../../../../../src/infrastructure/http/onbloc-api.client';
 import { GnoHistoryRepository } from '../../../../../../src/repositories/chain/gno/history/gno-history.repository';
 import { BUILT_IN_NETWORKS } from '../../../../../../src/resources';
+import swapDetail from '../../../../../fixtures/gnoswap/tx-detail-swap.gnoland-1.json';
+import swapListItem from '../../../../../fixtures/gnoswap/tx-list-swap.gnoland-1.json';
 import { FakeHttpClient } from '../../../../../helpers/fake-http';
 
 const network = BUILT_IN_NETWORKS[0];
@@ -73,5 +75,39 @@ describe('GnoHistoryRepository', () => {
 
   it('propagates API failures', async () => {
     await expect(setup().repository.getActivities(ME, network, { kind: 'all' })).rejects.toThrow('404');
+  });
+
+  describe('swap amounts (mainnet responses)', () => {
+    const SWAP_HASH = swapListItem.txHash;
+    const SWAPPER = swapListItem.fromAddress;
+
+    it('maps the list item as a swap without amounts, as the list reports 0 for both sides', async () => {
+      const { http, repository } = setup();
+
+      http.on(`${API}/v1/accounts/${SWAPPER}/transactions`, { data: { items: [swapListItem], page: { hasNext: false } } });
+      const { items } = await repository.getActivities(SWAPPER, network, { kind: 'all' } as never);
+
+      expect(items[0]).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
+    });
+
+    it('reads the executed amounts from the transaction detail', async () => {
+      const { http, repository } = setup();
+
+      http.on(`${API}/v1/transactions/${SWAP_HASH}`, swapDetail);
+
+      expect(await repository.getSwap(SWAP_HASH, network)).toEqual({
+        sent: { value: '62000000', denom: 'gno.land/r/gnoland/wugnot.wugnot' },
+        received: { value: '252169066', denom: 'gno.land/r/gnoswap/gns.GNS' },
+      });
+    });
+
+    it('returns nothing for a transaction without a swap action or without an API', async () => {
+      const { http, repository } = setup();
+
+      http.on(`${API}/v1/transactions/${SWAP_HASH}`, { data: { data: { summary: { actions: [] } } } });
+
+      expect(await repository.getSwap(SWAP_HASH, network)).toBeNull();
+      expect(await repository.getSwap(SWAP_HASH, { ...network, apiUrl: undefined })).toBeNull();
+    });
   });
 });

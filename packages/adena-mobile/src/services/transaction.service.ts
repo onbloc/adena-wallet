@@ -153,6 +153,14 @@ export class TransactionService {
     return this.applyFee(draft, await this.estimateFee(draft, account, network, options), selection);
   }
 
+  // Fee preview shown before an amount is entered: a one-unit transfer is simulated, as gas barely depends on the amount.
+  // Advisory only, so it never signs; code-bearing transfers fall back to the static gas estimate.
+  async estimateTransferFee(input: Omit<TransferInput, 'amount' | 'memo'>): Promise<FeeEstimate> {
+    const draft = await this.createTransferDraft({ ...input, amount: '1' });
+
+    return this.estimateFee(draft, input.account, input.network, { signing: false });
+  }
+
   // Largest amount of `token` that still leaves room for the network fee and the storage
   // deposit when both are paid in the same coin. Mirrors the extension's MAX: the fee is
   // simulated for ~90% of the balance and padded by MAX_FEE_SAFETY_MARGIN.

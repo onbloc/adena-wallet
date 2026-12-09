@@ -58,6 +58,15 @@ export interface TransactionHistoryItem {
   txHash: string;
 }
 
+// `summary.actions` of the transaction detail; a GnoSwap swap is `{ tag: 'gnoswap', type: 'swap' }`
+// with `amountIn` / `amountOut` assets.
+export interface TransactionAction {
+  tag?: string;
+  realm?: string;
+  type?: string;
+  assets?: { assetType?: string; key?: string; value?: string }[];
+}
+
 export interface AssetPriceItem {
   assetId: string;
   provider: string;
@@ -172,6 +181,12 @@ export class OnblocApiClient {
     );
 
     return { items: data?.items ?? [], page: data?.page ?? { hasNext: false } };
+  }
+
+  async getTransactionActions(apiUrl: string, hash: string): Promise<TransactionAction[]> {
+    const data = await this.get<{ summary?: { actions?: TransactionAction[] } }>(apiUrl, `/v1/transactions/${encodeURIComponent(hash)}`);
+
+    return data?.summary?.actions ?? [];
   }
 
   async getTokenSummary(apiUrl: string): Promise<TokenSummary> {

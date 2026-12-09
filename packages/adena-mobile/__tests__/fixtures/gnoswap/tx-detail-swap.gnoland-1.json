@@ -1,0 +1,103 @@
+{
+  "data": {
+    "data": {
+      "txHash": "1aad3fdade4e8aa27c932f26f9931514a0888fe1ea133191d6ca8c75cc08eae4",
+      "network": "gnoland-1",
+      "timestamp": "2026-12-09T05:48:32Z",
+      "success": true,
+      "blockHeight": 2149867,
+      "transactionFee": {
+        "value": "193667",
+        "denom": "ugnot"
+      },
+      "summary": {
+        "types": [
+          "Approve",
+          "Deposit",
+          "ExactInSwapRoute"
+        ],
+        "actions": [
+          {
+            "tag": "grc20",
+            "realm": "gno.land/p/nt/grc20/v0",
+            "type": "approve",
+            "assets": [
+              {
+                "assetType": "gno.land/r/gnoland/wugnot.wugnot.0000000",
+                "key": "amount",
+                "value": "62000000"
+              },
+              {
+                "assetType": "grc20-approval",
+                "key": "spender",
+                "value": "g1vc883gshu5z7ytk5cdynhc8c2dh67pdp4cszkp",
+                "label": "gno.land/r/gnoswap/router",
+                "labelType": "realm"
+              }
+            ]
+          },
+          {
+            "tag": "grc20",
+            "realm": "gno.land/p/nt/grc20/v0",
+            "type": "mint",
+            "assets": [
+              {
+                "assetType": "gno.land/r/gnoland/wugnot.wugnot.0000000",
+                "key": "amount",
+                "value": "62000000"
+              }
+            ]
+          },
+          {
+            "tag": "grc20",
+            "realm": "gno.land/p/nt/grc20/v0",
+            "type": "mint",
+            "assets": [
+              {
+                "assetType": "gno.land/r/gnoswap/gns.GNS.0000000",
+                "key": "amount",
+                "value": "137079048739"
+              }
+            ]
+          },
+          {
+            "tag": "grc20",
+            "realm": "gno.land/p/nt/grc20/v0",
+            "type": "approve",
+            "assets": [
+              {
+                "assetType": "gno.land/r/gnoswap/gns.GNS.0000000",
+                "key": "amount",
+                "value": "378821"
+              },
+              {
+                "assetType": "grc20-approval",
+                "key": "spender",
+                "value": "g1r340tuven27z8wq50u8d20eqrsj470082682tp",
+                "label": "gno.land/r/gnoswap/protocol_fee",
+                "labelType": "realm"
+              }
+            ]
+          },
+          {
+            "tag": "gnoswap",
+            "realm": "gno.land/r/gnoswap/router/v2",
+            "type": "swap",
+            "assets": [
+              {
+                "assetType": "gno.land/r/gnoland/wugnot.wugnot",
+                "key": "amountIn",
+                "value": "62000000"
+              },
+              {
+                "assetType": "gno.land/r/gnoswap/gns.GNS",
+                "key": "amountOut",
+                "value": "252169066"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

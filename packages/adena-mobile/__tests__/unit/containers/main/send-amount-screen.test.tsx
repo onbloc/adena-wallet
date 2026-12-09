@@ -1,10 +1,13 @@
+import { InfiniteData, QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendAmountScreen } from '../../../../src/containers/main/send-amount-screen';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
+import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../../src/domain/activity';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
+import { Page } from '../../../../src/domain/nft';
 import { Token, TokenType } from '../../../../src/domain/token';
 import { BroadcastResult, SignedTransaction, SignerSequence, TransactionDraft, TransactionLookup } from '../../../../src/domain/transaction';
 import {
@@ -17,6 +20,7 @@ import {
 } from '../../../../src/hooks/use-pending-broadcast';
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { StorageKey } from '../../../../src/migration/storage-keys';
+import { queryKeys } from '../../../../src/queries/query-keys';
 import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
@@ -26,7 +30,7 @@ import { writeJson } from '../../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
-import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { ACCOUNT, createTestQueryClient, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -61,12 +65,13 @@ const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   refetch: jest.fn(),
 } as unknown as ReturnType<typeof useWalletAssets>);
 
-const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}) => {
+const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}, client?: QueryClient) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
   const transactionService = {
     createTransferDraft: jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
       { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo })),
     estimateFee: jest.fn(async () => ESTIMATE),
+    estimateTransferFee: jest.fn(async (..._args: unknown[]) => ESTIMATE),
     maxTransferAmount: jest.fn(),
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
@@ -77,8 +82,8 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
     accountService: { getAccounts: () => [], getAddress: () => 'g1self' },
     addressBookService: { findByAddress: () => undefined },
-  });
-  const navigation = { goBack: jest.fn(), popToTop: jest.fn() };
+  }, client);
+  const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
   const Screen = SendAmountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -154,16 +159,17 @@ describe('SendAmountScreen', () => {
   it('shows fiat estimates from the cached prices and goes back to change the recipient', async () => {
     const { navigation } = await setup({ 'ugnot:gno-test': { tokenId: 'ugnot', networkId: NETWORK.id, usd: 2, change24h: null } });
 
-    expect(screen.getByText('≈ $0.00')).toBeTruthy();
+    expect(screen.getByText('$0.00')).toBeTruthy();
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '3' }));
-    expect(screen.getByText('≈ $6.00')).toBeTruthy();
+    expect(screen.getByText('$6.00')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Recipient, g1jg8m...fvsqf5' }));
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
 
     await fireEvent.press(screen.getByTestId('send-review'));
     expect(await screen.findByRole('button', { name: 'Send 3 GNOT' })).toBeTruthy();
-    expect(screen.getAllByText('≈ $6.00').length).toBeGreaterThan(1);
-    expect(screen.getByText(/including network fee$/)).toBeTruthy();
+    expect(screen.getByText('$6.00')).toBeTruthy();
+    // The fee is priced in USD too.
+    expect(screen.getByText('<$0.01')).toBeTruthy();
   });
 
   it('broadcasts once when confirm is pressed twice before a re-render', async () => {
@@ -180,7 +186,78 @@ describe('SendAmountScreen', () => {
     await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', tone: 'success', placement: 'top' });
+  });
+
+  it('shows the estimated network fee above the keypad in USD when priced', async () => {
+    const { transactionService } = await setup({ 'ugnot:gno-test': { tokenId: 'ugnot', networkId: NETWORK.id, usd: 2, change24h: null } });
+
+    expect(await screen.findByText('<$0.01')).toBeTruthy();
+    expect(screen.getByText('Network fee')).toBeTruthy();
+    expect(transactionService.estimateTransferFee).toHaveBeenCalledWith({ account: ACCOUNT, network: NETWORK, token: GNOT, toAddress: RECIPIENT });
+  });
+
+  it('shows the estimated network fee in GNOT without a price, without simulating the review', async () => {
+    const { transactionService } = await setup();
+
+    expect(await screen.findByText('0.00011 GNOT')).toBeTruthy();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+  });
+
+  it('counts previous transfers to the recipient from the cached history', async () => {
+    const client = createTestQueryClient();
+    const sent = (hash: string, to: string, status: ActivityStatus = ActivityStatus.SUCCESS): Activity => (
+      { hash, type: ActivityType.TRANSFER, title: 'Sent', status, direction: ActivityDirection.OUT, to });
+    const history: InfiniteData<Page<Activity>> = {
+      pages: [{ items: [sent('a', RECIPIENT), sent('b', 'g1other'), sent('c', RECIPIENT), sent('d', RECIPIENT, ActivityStatus.FAIL)], cursor: null, hasNext: false }],
+      pageParams: [null],
+    };
+
+    client.setQueryData(queryKeys.activities(NETWORK.id, ACCOUNT.id, 'all'), history);
+    await setup(undefined, {}, client);
+
+    expect(screen.getByText('2 previous transfers')).toBeTruthy();
+    expect(screen.queryByText('g1jg8m...fvsqf5')).toBeNull();
+  });
+
+  it('keeps the short address when no history is cached', async () => {
+    await setup();
+
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    expect(screen.queryByText(/previous transfer/)).toBeNull();
+  });
+
+  it('closes the review instead of the screen on Android back and turns off the iOS swipe while reviewing', async () => {
+    type BeforeRemove = (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
+    const { navigation } = await setup();
+    const beforeRemove = (): BeforeRemove => (navigation.addListener.mock.calls as unknown as [string, BeforeRemove][])
+      .filter(([event]) => event === 'beforeRemove').at(-1)![1];
+
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByTestId('review-confirm');
+    expect(navigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: false });
+
+    // A native dismissal of the whole flow is not intercepted.
+    const dismiss = jest.fn();
+
+    beforeRemove()({ data: { action: { type: 'POP' } }, preventDefault: dismiss });
+    expect(dismiss).not.toHaveBeenCalled();
+
+    const preventDefault = jest.fn();
+
+    await act(async () => beforeRemove()({ data: { action: { type: 'GO_BACK' } }, preventDefault }));
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(screen.getByTestId('send-review')).toBeTruthy();
+    expect(navigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: true });
+
+    const leave = jest.fn();
+
+    beforeRemove()({ data: { action: { type: 'GO_BACK' } }, preventDefault: leave });
+    expect(leave).not.toHaveBeenCalled();
   });
 
   const confirmOnce = async (transactionService: Awaited<ReturnType<typeof setup>>['transactionService'], error: unknown): Promise<void> => {
@@ -209,7 +286,7 @@ describe('SendAmountScreen', () => {
 
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
     });
 
     it('allows a retry once the tx is found failed', async () => {
@@ -262,7 +339,7 @@ describe('SendAmountScreen', () => {
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(usePendingBroadcastStore.getState().entries).toEqual({});
       // This screen did not send it, so it only reports the outcome.
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
       await fireEvent.press(screen.getByTestId('send-review'));
       expect(await screen.findByTestId('review-confirm')).toBeTruthy();
@@ -311,7 +388,7 @@ describe('SendAmountScreen', () => {
 
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(repository.list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
       await fireEvent.press(screen.getByTestId('send-review'));
       expect(await screen.findByTestId('review-confirm')).toBeTruthy();
@@ -353,7 +430,7 @@ describe('SendAmountScreen', () => {
 
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       await fireEvent.press(screen.getByTestId('send-review'));
       expect(await screen.findByTestId('review-confirm')).toBeTruthy();
 
@@ -490,8 +567,23 @@ describe('SendAmountScreen', () => {
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
       expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
+    });
+
+    it('shows a generic banner when another hash of the same record commits', async () => {
+      const { transactionService, navigation } = await setup();
+
+      // The replacement was broadcast, but the original it shares a record with lands first.
+      transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'SYNC', height: '0', committed: false });
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'ORIGINAL' }] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(useToastStore.getState().toast).toMatchObject({ message: 'Transaction confirmed', placement: 'top' });
     });
 
     it('waits for a tx the node only accepted into the mempool instead of reporting it confirmed', async () => {
@@ -502,7 +594,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
       expect(screen.queryByTestId('review-confirm')).toBeNull();
       expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
@@ -511,8 +603,9 @@ describe('SendAmountScreen', () => {
       transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'SYNC' }] });
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
-      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
-      expect(useToastStore.getState().toast?.message).toBe('Transaction confirmed');
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      // The confirmation arrives after the review closed but still names what was sent.
+      expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', placement: 'top' });
     });
 
     it('is blocked by a record of the previous version written for another network of the same chain', async () => {

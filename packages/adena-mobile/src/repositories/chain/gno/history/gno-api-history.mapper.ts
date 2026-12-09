@@ -1,7 +1,7 @@
 import { fromBase64, toHex } from '@cosmjs/encoding';
 
-import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../../../../domain/activity';
-import { TransactionHistoryItem } from '../../../../infrastructure/http/onbloc-api.client';
+import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivitySwap, ActivityType } from '../../../../domain/activity';
+import { TransactionAction, TransactionHistoryItem } from '../../../../infrastructure/http/onbloc-api.client';
 import { stripTokenSequence } from '../gno-token-key';
 
 const MESSAGE = {
@@ -12,6 +12,13 @@ const MESSAGE = {
   SESSIONS: ['/auth.m_create_session', '/auth.m_revoke_session', '/auth.m_revoke_all_sessions'],
   PACKAGE_APPROVAL: ['/vm.m_enable_package', '/vm.m_reject_package'],
 } as const;
+
+// GnoSwap router realm, unversioned or under a version segment (gno.land/r/gnoswap/v1/router).
+const GNOSWAP_ROUTER_PATH = /^gno\.land\/r\/gnoswap\/(?:v\d+\/)?router$/;
+
+// ExactInSwapRoute / ExactOutSwapRoute (and older SwapRoute) calls; an unnamed router call counts too.
+const isGnoSwapSwap = (item: TransactionHistoryItem): boolean =>
+  (item.func ?? []).some(func => GNOSWAP_ROUTER_PATH.test(func.pkgPath ?? '') && (!func.funcType || /SwapRoute$/i.test(func.funcType)));
 
 // Older API deployments return base64 hashes.
 export const toHexHash = (hash: string): string => {
@@ -42,6 +49,40 @@ const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = '')
     ? { value: amount.value || '0', denom: stripTokenSequence(amount.denom || fallbackDenom) }
     : undefined;
 
+const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.denom && /^\d+$/.test(amount.value) && /[1-9]/.test(amount.value));
+
+// Executed amounts of a GnoSwap swap from the transaction detail (the account list reports 0 for swaps).
+// Several swap actions (split routes) are summed per side.
+export const swapFromActions = (actions: TransactionAction[]): ActivitySwap | null => {
+  const totals: Record<'amountIn' | 'amountOut', ActivityAmount | null> = { amountIn: null, amountOut: null };
+
+  for (const action of actions) {
+    if (action.tag !== 'gnoswap' || action.type !== 'swap') {
+      continue;
+    }
+
+    for (const asset of action.assets ?? []) {
+      if ((asset.key !== 'amountIn' && asset.key !== 'amountOut') || !asset.assetType || !/^\d+$/.test(asset.value ?? '')) {
+        continue;
+      }
+
+      const denom = stripTokenSequence(asset.assetType);
+      const current = totals[asset.key];
+
+      if (current && current.denom !== denom) {
+        return null;
+      }
+
+      totals[asset.key] = { denom, value: (BigInt(current?.value ?? '0') + BigInt(asset.value as string)).toString() };
+    }
+  }
+
+  const sent = totals.amountIn ?? undefined;
+  const received = totals.amountOut ?? undefined;
+
+  return isPositive(sent) && isPositive(received) ? { sent, received } : null;
+};
+
 // Mirrors the extension's TransactionHistoryMapper rule order.
 export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string): Activity => {
   const message = item.func?.[0];
@@ -57,6 +98,22 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
     to: item.toAddress || undefined,
     timestamp: item.timestamp,
   } as const;
+
+  // Swaps span several messages (wrap, approve, route, unwrap), so they are matched before the multi-message rule.
+  if (isGnoSwapSwap(item)) {
+    const sent = toAmount(item.amountOut);
+    const swapReceived = toAmount(item.amountIn);
+
+    return {
+      ...base,
+      type: ActivityType.SWAP,
+      typeName: 'Swap',
+      title: 'Swapped',
+      direction: ActivityDirection.NONE,
+      amount: isPositive(sent) ? sent : undefined,
+      swap: isPositive(sent) && isPositive(swapReceived) ? { sent, received: swapReceived } : undefined,
+    };
+  }
 
   if (item.messageCount > 1) {
     return {

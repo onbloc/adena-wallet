@@ -22,8 +22,8 @@ describe('ReceiveScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Share' }));
     expect(share).toHaveBeenCalledWith({ message: address });
-
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
-    expect(navigation.goBack).toHaveBeenCalled();
+    // The sheet closes by drag or back; it has no X.
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(navigation.goBack).not.toHaveBeenCalled();
   });
 });

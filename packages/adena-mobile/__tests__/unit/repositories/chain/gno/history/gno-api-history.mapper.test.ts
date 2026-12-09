@@ -1,7 +1,7 @@
 import { toBase64 } from '@cosmjs/encoding';
 
 import { TransactionHistoryItem } from '../../../../../../src/infrastructure/http/onbloc-api.client';
-import { mapApiHistoryItem, titleFromMessageType, toHexHash } from '../../../../../../src/repositories/chain/gno/history/gno-api-history.mapper';
+import { mapApiHistoryItem, swapFromActions, titleFromMessageType, toHexHash } from '../../../../../../src/repositories/chain/gno/history/gno-api-history.mapper';
 
 const ME = 'g1me';
 const HASH = 'ab'.repeat(32);
@@ -127,5 +127,78 @@ describe('mapApiHistoryItem', () => {
     expect(withMessage('/foo.m_bar_baz')).toMatchObject({ type: 'CONTRACT_CALL', typeName: 'Contract Interaction', title: 'Bar Baz' });
     expect(mapApiHistoryItem(item({ func: [] }), ME)).toMatchObject({ type: 'CONTRACT_CALL', title: 'Contract Interaction' });
     expect(mapApiHistoryItem(item({ func: undefined as never }), ME)).toMatchObject({ type: 'CONTRACT_CALL', title: 'Contract Interaction' });
+  });
+
+  describe('GnoSwap swaps', () => {
+    const GNS = 'gno.land/r/gnoswap/gns.GNS';
+    const swapItem = (overrides: Partial<TransactionHistoryItem> = {}): TransactionHistoryItem => item({
+      messageCount: 4,
+      fromAddress: ME,
+      toAddress: '',
+      func: [
+        { funcType: 'Deposit', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+        { funcType: 'Approve', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+        { funcType: 'ExactInSwapRoute', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/router' },
+        { funcType: 'Approve', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoland/wugnot' },
+      ],
+      amountOut: { denom: 'ugnot', value: '1000000' },
+      amountIn: { denom: `${GNS}.0000000`, value: '4550753' },
+      ...overrides,
+    });
+
+    it('maps a multi-message router swap with both amounts', () => {
+      expect(mapApiHistoryItem(swapItem(), ME)).toMatchObject({
+        type: 'SWAP',
+        typeName: 'Swap',
+        title: 'Swapped',
+        direction: 'none',
+        amount: { value: '1000000', denom: 'ugnot' },
+        swap: { sent: { value: '1000000', denom: 'ugnot' }, received: { value: '4550753', denom: GNS } },
+      });
+      expect(mapApiHistoryItem(swapItem(), ME).extraInfo).toBeUndefined();
+    });
+
+    it.each([
+      ['an exact-out route on a versioned router', { funcType: 'ExactOutSwapRoute', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/v1/router' }],
+      ['an unnamed router call', { funcType: '', messageType: '/vm.m_call', pkgPath: 'gno.land/r/gnoswap/router' }],
+    ])('detects %s', (_name, func) => {
+      expect(mapApiHistoryItem(swapItem({ messageCount: 1, func: [func] }), ME).type).toBe('SWAP');
+    });
+
+    it('omits the swap sides when an amount is missing or zero', () => {
+      expect(mapApiHistoryItem(swapItem({ amountIn: { denom: '', value: '' } }), ME)).toMatchObject({ type: 'SWAP', amount: { value: '1000000' }, swap: undefined });
+      expect(mapApiHistoryItem(swapItem({ amountOut: { denom: 'ugnot', value: '0' } }), ME)).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
+    });
+
+    it('leaves other GnoSwap realms and look-alike paths as contract calls', () => {
+      const call = (pkgPath: string, funcType = 'ExactInSwapRoute') => mapApiHistoryItem(item({ func: [{ funcType, messageType: '/vm.m_call', pkgPath }] }), ME).type;
+
+      expect(call('gno.land/r/gnoswap/pool', 'CreatePool')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/gnoswap/router', 'SetSwapFee')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/evil/gnoswap/router')).toBe('CONTRACT_CALL');
+      expect(call('gno.land/r/gnoswap/routerx')).toBe('CONTRACT_CALL');
+    });
+  });
+});
+
+describe('swapFromActions', () => {
+  const swap = (amountIn: [string, string], amountOut: [string, string]) => ({
+    tag: 'gnoswap',
+    type: 'swap',
+    assets: [{ assetType: amountIn[0], key: 'amountIn', value: amountIn[1] }, { assetType: amountOut[0], key: 'amountOut', value: amountOut[1] }],
+  });
+
+  it('sums split routes and strips token sequences', () => {
+    expect(swapFromActions([
+      { tag: 'grc20', type: 'approve', assets: [{ assetType: 'x', key: 'amount', value: '1' }] },
+      swap(['gno.land/r/gnoland/wugnot.wugnot.0000000', '10'], ['gno.land/r/gnoswap/gns.GNS', '30']),
+      swap(['gno.land/r/gnoland/wugnot.wugnot', '5'], ['gno.land/r/gnoswap/gns.GNS', '12']),
+    ])).toEqual({ sent: { value: '15', denom: 'gno.land/r/gnoland/wugnot.wugnot' }, received: { value: '42', denom: 'gno.land/r/gnoswap/gns.GNS' } });
+  });
+
+  it('gives up on mixed tokens on one side or a missing amount', () => {
+    expect(swapFromActions([swap(['a.A', '1'], ['b.B', '2']), swap(['c.C', '1'], ['b.B', '2'])])).toBeNull();
+    expect(swapFromActions([swap(['a.A', '0'], ['b.B', '2'])])).toBeNull();
+    expect(swapFromActions([])).toBeNull();
   });
 });

@@ -18,10 +18,12 @@ const meta = {
     amount: '1',
     symbol: 'GNOT',
     tokenLocalIcon: 'gnot',
-    fiatLabel: '≈ $0.42',
+    fiatLabel: '$0.42',
     available: '11,301.850689',
     recipientAddress: SAMPLE_RECIPIENT,
     recipientLabel: '123123123',
+    recipientCaption: '2 previous transfers',
+    feeLabel: '<$0.01',
     onChangeRecipient: fn(),
     canReview: true,
     preparing: false,
@@ -66,15 +68,29 @@ export const Review: Story = {
       amountLabel: '1 GNOT',
       amountValue: '1',
       fromName: 'Account 1',
-      amountFiatLabel: '≈ $0.42',
+      amountFiatLabel: '$0.42',
       recipientName: '123123123',
       recipientAddress: SAMPLE_RECIPIENT,
-      networkName: 'Gno.land Mainnet',
-      totalLabel: '1.010554 GNOT',
-      totalFiatLabel: '≈ $0.43',
+      feeLabel: '<$0.01',
       fee: { options: feeOptions, selected: 'AVERAGE', onSelect: fn(), customAdjustment: '1', onChangeCustomAdjustment: fn(), tooLow: false },
     },
   },
 };
+
+export const ReviewWithMemo: Story = {
+  args: {
+    review: {
+      amountLabel: '25 GNOT',
+      amountValue: '25',
+      fromName: 'Account 1',
+      recipientAddress: SAMPLE_RECIPIENT,
+      memo: '104832',
+      feeLabel: '0.010554 GNOT',
+      fee: { options: feeOptions, selected: 'AVERAGE', onSelect: fn(), customAdjustment: '1', onChangeCustomAdjustment: fn(), tooLow: false },
+    },
+  },
+};
+
+export const NoHistory: Story = { args: { recipientCaption: undefined, feeLabel: undefined } };
 
 export const TokenPicker: Story = { args: { tokenPickerVisible: true } };

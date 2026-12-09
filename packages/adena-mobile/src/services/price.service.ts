@@ -23,7 +23,7 @@ export class PriceService {
     return Object.fromEntries(prices.map(price => [tokenPriceKey(price.tokenId, price.networkId), price]));
   }
 
-  static valueOf(amount: string, token: Token, price?: TokenPrice): number | null {
+  static valueOf(amount: string, token: Pick<Token, 'decimals'>, price?: TokenPrice): number | null {
     if (!price) {
       return null;
     }

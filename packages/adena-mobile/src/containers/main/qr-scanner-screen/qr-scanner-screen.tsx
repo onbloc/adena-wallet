@@ -7,6 +7,7 @@ import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera
 import { Dialog } from '../../../components/molecules';
 import { QrScannerPage, QrScannerStatus } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
+import { isDappRequestUrl, parseDappRequestUrl } from '../../../deeplink/dapp-protocol';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
 import { HapticKind } from '../../../domain/haptics';
@@ -15,9 +16,20 @@ import { useHaptics } from '../../../hooks/use-haptics';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { scanQrFromPhotos } from '../../../infrastructure/media/qr-image-scanner';
 import { MainStackParamList } from '../../../navigation/types';
+import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { parseRecipientQr } from '../../../utils/recipient-qr';
 import { ScannerCamera } from './qr-scanner-camera';
+
+const isValidRequestUrl = (url: string): boolean => {
+  try {
+    parseDappRequestUrl(url);
+    return true;
+  }
+  catch {
+    return false;
+  }
+};
 
 export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'QrScanner'>): ReactElement => {
   const returnKey = route.params?.returnKey;
@@ -66,24 +78,43 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
   const normalizeAddress = (address: string): string | null => chainRegistry.forNetwork(network).normalizeAddress(address, network);
 
+  const finish = (): void => {
+    doneRef.current = true;
+    setDone(true);
+    playHaptic(HapticKind.SUCCESS);
+  };
+
   // Codes keep arriving every frame; only the first valid one is used.
   const handlePayloads = (payloads: string[]): void => {
     if (doneRef.current || payloads.length === 0) {
       return;
     }
 
+    // Valid Adena request links join the OS deep link queue; a scan for a recipient (returnKey) only takes addresses.
+    const requestUrls = returnKey ? [] : payloads.map(payload => payload.trim()).filter(isDappRequestUrl);
+    const requestUrl = requestUrls.find(isValidRequestUrl);
+
+    if (requestUrl) {
+      finish();
+
+      if (!useDappRequestStore.getState().enqueue(requestUrl)) {
+        showToast('Too many pending requests. Try again later.', 'error');
+      }
+
+      navigation.goBack();
+      return;
+    }
+
     const result = payloads.map(payload => parseRecipientQr(payload, network, normalizeAddress)).find(Boolean);
 
     if (!result) {
-      setError(`Not a valid ${network.chainName} address`);
+      setError(requestUrls.length > 0 ? 'This Adena request is invalid or has expired.' : `Not a valid ${network.chainName} address`);
       return;
     }
 
     const { address } = result;
 
-    doneRef.current = true;
-    setDone(true);
-    playHaptic(HapticKind.SUCCESS);
+    finish();
 
     if (result.ignoredParams) {
       showToast('Only the address from this QR code was used.', 'info');

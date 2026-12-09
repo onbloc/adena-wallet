@@ -48,7 +48,7 @@ describe('ActivityDetailScreen', () => {
     expect(screen.getByRole('header', { name: '1500000 ugnot (raw)' })).toBeTruthy();
     expect(screen.getByText('From')).toBeTruthy();
     expect(screen.getByText('g1from')).toBeTruthy();
-    expect(screen.getByText('Network cost')).toBeTruthy();
+    expect(screen.getByText('Network fee')).toBeTruthy();
     expect(screen.queryByText('42')).toBeNull();
 
     await fireEvent.press(screen.getByText('Show more'));
@@ -80,7 +80,7 @@ describe('ActivityDetailScreen', () => {
     expect(screen.getByText('-')).toBeTruthy();
     expect(screen.queryByText('From')).toBeNull();
     expect(screen.queryByText('To')).toBeNull();
-    expect(screen.queryByText('Network cost')).toBeNull();
+    expect(screen.queryByText('Network fee')).toBeNull();
     expect(screen.queryByText('Block')).toBeNull();
     await settle();
   });
