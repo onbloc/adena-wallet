@@ -1,5 +1,5 @@
 import React, { createContext, PropsWithChildren, ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, GestureResponderHandlers, KeyboardAvoidingView, LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, GestureResponderHandlers, Keyboard, LayoutChangeEvent, PanResponder, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { radius, spacing, useThemeColors } from '../../../theme';
@@ -33,11 +33,41 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
   const [sheetHeight, setSheetHeight] = useState(0);
   const offset = useRef(new Animated.Value(windowHeight)).current;
   const scrim = useRef(new Animated.Value(0)).current;
+  // Lifts the sheet above the keyboard with a transform, so the layout does not change while both animate.
+  const keyboard = useRef(new Animated.Value(0)).current;
+  // Keyboard height taken off the height cap. It shrinks before the sheet lifts and grows back only once the
+  // sheet is down, so a tall sheet never rises past the safe area.
+  const [keyboardCap, setKeyboardCap] = useState(0);
+  const keyboardCapRef = useRef(0);
   const shownRef = useRef(false);
   const leavingRef = useRef(false);
   const latestRef = useRef({ dismissible, onDismiss, sheetHeight });
 
   latestRef.current = { dismissible, onDismiss, sheetHeight };
+
+  useEffect(() => {
+    const applyCap = (height: number): void => {
+      keyboardCapRef.current = height;
+      setKeyboardCap(height);
+    };
+    const follow = (height: number, duration: number): void => {
+      if (height > keyboardCapRef.current) {
+        applyCap(height);
+      }
+
+      Animated.timing(keyboard, { toValue: height, duration: duration || EXIT_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start(({ finished }) => {
+        if (finished) {
+          applyCap(height);
+        }
+      });
+    };
+    const subscriptions = [
+      Keyboard.addListener('keyboardWillShow', event => follow(event.endCoordinates.height, event.duration)),
+      Keyboard.addListener('keyboardWillHide', event => follow(0, event.duration)),
+    ];
+
+    return (): void => subscriptions.forEach(subscription => subscription.remove());
+  }, [keyboard]);
 
   // Slides up once the content has been measured.
   useEffect(() => {
@@ -94,20 +124,24 @@ export const SheetPresentation = ({ dismissible, onDismiss, children }: PropsWit
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.overlay.scrim, opacity: scrim }]}>
         <Pressable style={StyleSheet.absoluteFill} onPress={handleScrimPress} accessible={false} testID='sheet-scrim' />
       </Animated.View>
-      <KeyboardAvoidingView behavior='padding' style={styles.anchor} pointerEvents='box-none'>
+      <View style={styles.anchor} pointerEvents='box-none'>
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={dismissible ? pan.leave : undefined}
           onLayout={handleLayout}
           style={[
             styles.sheet,
-            { backgroundColor: colors.background.surface, maxHeight: windowHeight - top - spacing.space12, transform: [{ translateY: offset }] },
+            {
+              backgroundColor: colors.background.surface,
+              maxHeight: windowHeight - top - spacing.space12 - keyboardCap,
+              transform: [{ translateY: Animated.subtract(offset, keyboard) }],
+            },
           ]}
           testID='sheet-presentation'
         >
           <SheetDragContext value={pan.responder.panHandlers}>{children}</SheetDragContext>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </View>
   );
 };

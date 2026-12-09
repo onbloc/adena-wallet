@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Dimensions, ScrollView, StyleSheet } from 'react-native';
+import { Dimensions, Keyboard, KeyboardEvent, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Text } from '../../../../src/components/atoms';
@@ -66,5 +66,27 @@ describe('SheetPresentation', () => {
     expect(screen.getByTestId('sheet-drag-area').props.onMoveShouldSetResponder).toEqual(expect.any(Function));
     expect(screen.getByTestId('sheet-presentation').props.onMoveShouldSetResponder).toBeUndefined();
     expect(screen.getByTestId('sheet-content').props.onMoveShouldSetResponder).toBeUndefined();
+  });
+
+  it('keeps the keyboard height cap until the sheet is back down', async () => {
+    const handlers: Record<string, (event: KeyboardEvent) => void> = {};
+    const spy = jest.spyOn(Keyboard, 'addListener').mockImplementation((name, handler) => {
+      handlers[name] = handler as (event: KeyboardEvent) => void;
+      return { remove: jest.fn() } as unknown as ReturnType<typeof Keyboard.addListener>;
+    });
+    const fullHeight = Dimensions.get('window').height - 47 - 12;
+    const maxHeight = (): number => StyleSheet.flatten(screen.getByTestId('sheet-presentation').props.style).maxHeight;
+    const keyboardEvent = (height: number) => ({ duration: 250, endCoordinates: { height } }) as KeyboardEvent;
+
+    await renderSheet(true);
+    await act(async () => handlers.keyboardWillShow(keyboardEvent(290)));
+    expect(maxHeight()).toBe(fullHeight - 290);
+
+    await act(async () => handlers.keyboardWillHide(keyboardEvent(0)));
+    expect(maxHeight()).toBe(fullHeight - 290);
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(maxHeight()).toBe(fullHeight);
+
+    spy.mockRestore();
   });
 });

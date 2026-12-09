@@ -6,8 +6,8 @@ export const useStyles = makeStyles(colors => ({
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.space12 },
   title: { flex: 1 },
   iconTile: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.input,
     alignItems: 'center',
     justifyContent: 'center',

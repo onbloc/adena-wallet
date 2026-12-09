@@ -7,6 +7,7 @@ export interface SheetContent {
   title: string;
   description?: string;
   icon?: IconName;
+  hideClose?: boolean;
   dismissible: boolean;
   onClose: () => void;
   children?: ReactNode;

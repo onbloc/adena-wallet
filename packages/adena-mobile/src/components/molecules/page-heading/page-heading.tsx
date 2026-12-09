@@ -25,7 +25,7 @@ export const PageHeading = ({ eyebrow, title, description, icon }: PageHeadingPr
         <Text variant='largeTitle' accessibilityRole='header' style={styles.title}>{title}</Text>
         {icon && (
           <View style={styles.iconTile}>
-            <Icon name={icon} size={20} color={colors.icon.primary} />
+            <Icon name={icon} size={24} color={colors.icon.primary} />
           </View>
         )}
       </View>
