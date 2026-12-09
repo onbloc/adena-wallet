@@ -60,7 +60,8 @@ export type MainStackParamList = {
   Accounts: undefined;
   AddWallet: undefined;
   AddWatchAccount: undefined;
-  ImportAccount: { mode: SecretImportMode };
+  // Without a mode the page lets the user pick a recovery phrase or a private key.
+  ImportAccount: { mode?: SecretImportMode } | undefined;
   AccountSettings: { accountId: string };
   EditProfile: { accountId: string };
   SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;

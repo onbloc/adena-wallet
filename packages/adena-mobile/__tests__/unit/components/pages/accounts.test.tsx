@@ -2,6 +2,7 @@ import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { AccountsPage, AccountsPageProps } from '../../../../src/components/pages';
+import { lightColors } from '../../../../src/theme';
 import { renderPage } from './render-page';
 
 const props = (overrides: Partial<AccountsPageProps> = {}): AccountsPageProps => ({
@@ -38,6 +39,14 @@ describe('AccountsPage', () => {
     expect(page.onSelect).toHaveBeenNthCalledWith(2, 'w1');
     expect(page.onAddWallet).toHaveBeenCalledTimes(1);
     expect(page.onOpenWalletSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws 76pt rows and a secondary Wallet settings button', async () => {
+    await renderPage(<AccountsPage {...props()} />);
+
+    expect(screen.getByTestId('account-a2')).toHaveStyle({ minHeight: 76 });
+    expect(screen.getByTestId('accounts-add')).toHaveStyle({ minHeight: 76 });
+    expect(screen.getByTestId('accounts-settings')).toHaveStyle({ backgroundColor: lightColors.action.secondary });
   });
 
   it('shows an eye for a view-only current wallet and handles a single wallet', async () => {

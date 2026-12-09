@@ -3,12 +3,14 @@ import { TextInputInstance, View } from 'react-native';
 
 import { SecretImportMode } from '../../../domain/account';
 import { Button, Text } from '../../atoms';
-import { Screen, TextField, TopBar } from '../../molecules';
+import { Screen, Tabs, TextField, TopBar } from '../../molecules';
 import { useStyles } from './import-wallet.styles';
 
 export interface ImportWalletPageProps {
   title?: string;
   mode: SecretImportMode;
+  // Shows a Recovery phrase / Private key switch above the field.
+  onChangeMode?: (mode: SecretImportMode) => void;
   secret: string;
   onChangeSecret: (value: string) => void;
   // Masked after the app left the foreground, so the app-switcher snapshot holds no secret.
@@ -26,6 +28,7 @@ export interface ImportWalletPageProps {
 export const ImportWalletPage = ({
   title = 'Import wallet',
   mode,
+  onChangeMode,
   secret,
   onChangeSecret,
   hidden = false,
@@ -62,6 +65,14 @@ export const ImportWalletPage = ({
       header={<TopBar title={title} onBack={onBack} />}
       footer={<Button label={submitLabel} disabled={!secret.trim()} loading={submitting} onPress={onSubmit} testID='import-submit' />}
     >
+      {onChangeMode && (
+        <Tabs
+          fill
+          items={[{ key: SecretImportMode.MNEMONIC, label: 'Recovery phrase' }, { key: SecretImportMode.PRIVATE_KEY, label: 'Private key' }]}
+          selected={mode}
+          onSelect={onChangeMode}
+        />
+      )}
       <Text variant='body' color='secondary'>
         {mode === SecretImportMode.MNEMONIC ? 'Enter your 12 or 24 word recovery phrase, separated by spaces.' : 'Enter the 64 character hex private key.'}
       </Text>

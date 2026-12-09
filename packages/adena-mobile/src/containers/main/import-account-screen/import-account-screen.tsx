@@ -13,7 +13,9 @@ import { useToastStore } from '../../../stores/toast.store';
 
 // The wallet is unlocked here, so the vault is updated with the session key and no password is asked.
 export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ImportAccount'>): ReactElement => {
-  const { mode } = route.params;
+  // A fixed mode (e.g. the recovery phrase a new HD account needs) hides the method switch.
+  const fixedMode = route.params?.mode;
+  const [mode, setMode] = useState(fixedMode ?? SecretImportMode.MNEMONIC);
   const { walletService } = useContainer();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const showToast = useToastStore(state => state.show);
@@ -57,10 +59,22 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
     setError(undefined);
   };
 
+  // A phrase is never carried into the private key field, or the other way round.
+  const handleChangeMode = (next: SecretImportMode): void => {
+    setMode(next);
+    setSecret('');
+    setError(undefined);
+  };
+
+  const title = fixedMode === undefined
+    ? 'Import wallet'
+    : mode === SecretImportMode.MNEMONIC ? 'Import recovery phrase' : 'Import private key';
+
   return (
     <ImportWalletPage
-      title={mode === SecretImportMode.MNEMONIC ? 'Import recovery phrase' : 'Import private key'}
+      title={title}
       mode={mode}
+      onChangeMode={fixedMode === undefined ? handleChangeMode : undefined}
       secret={secret}
       onChangeSecret={handleChangeSecret}
       hidden={hidden}

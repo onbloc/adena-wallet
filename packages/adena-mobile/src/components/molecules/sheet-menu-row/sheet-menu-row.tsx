@@ -15,16 +15,18 @@ export interface SheetMenuRowProps {
   loading?: boolean;
   disabled?: boolean;
   destructive?: boolean;
+  // Taller rows for sheets drawn on a looser rhythm (Switch wallet, Add wallet).
+  minHeight?: number;
   onPress: () => void;
   testID?: string;
 }
 
 // Flat sheet row with a hairline below, as in the wallet switcher and the Add wallet menu.
-export const SheetMenuRow = ({ label, description, icon, leading, value, loading = false, disabled = false, destructive = false, onPress, testID }: SheetMenuRowProps): ReactElement => {
+export const SheetMenuRow = ({ label, description, icon, leading, value, loading = false, disabled = false, destructive = false, minHeight, onPress, testID }: SheetMenuRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const tint = disabled ? colors.text.disabled : destructive ? colors.status.error : colors.icon.primary;
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, pressed && styles.pressed];
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, minHeight !== undefined && { minHeight }, pressed && styles.pressed];
 
   return (
     <Pressable

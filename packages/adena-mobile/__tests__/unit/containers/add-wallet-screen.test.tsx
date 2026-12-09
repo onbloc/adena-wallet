@@ -72,9 +72,8 @@ describe('AddWalletScreen', () => {
     await fireEvent.press(screen.getByTestId('add-wallet-view-only'));
     expect(navigation.replace).toHaveBeenCalledWith('AddWatchAccount');
     await fireEvent.press(screen.getByTestId('add-wallet-import'));
-    expect(navigation.replace).toHaveBeenCalledWith('ImportAccount', { mode: SecretImportMode.MNEMONIC });
-    await fireEvent.press(screen.getByTestId('add-wallet-import-key'));
-    expect(navigation.replace).toHaveBeenCalledWith('ImportAccount', { mode: SecretImportMode.PRIVATE_KEY });
+    // No mode: the import page offers both a recovery phrase and a private key.
+    expect(navigation.replace).toHaveBeenLastCalledWith('ImportAccount');
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(navigation.goBack).toHaveBeenCalled();
   });

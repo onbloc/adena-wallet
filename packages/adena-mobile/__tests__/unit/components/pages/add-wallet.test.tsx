@@ -7,14 +7,13 @@ import { renderPage } from './render-page';
 const props = (overrides: Partial<AddWalletPageProps> = {}): AddWalletPageProps => ({
   onCreate: jest.fn(),
   onAddViewOnly: jest.fn(),
-  onImportPhrase: jest.fn(),
-  onImportPrivateKey: jest.fn(),
+  onImport: jest.fn(),
   onClose: jest.fn(),
   ...overrides,
 });
 
 describe('AddWalletPage', () => {
-  it('offers create, view-only and import', async () => {
+  it('offers create, view-only and import as three 72pt rows without descriptions', async () => {
     const page = props();
 
     await renderPage(<AddWalletPage {...page} />);
@@ -22,14 +21,17 @@ describe('AddWalletPage', () => {
     await fireEvent.press(screen.getByTestId('add-wallet-create'));
     await fireEvent.press(screen.getByTestId('add-wallet-view-only'));
     await fireEvent.press(screen.getByTestId('add-wallet-import'));
-    await fireEvent.press(screen.getByTestId('add-wallet-import-key'));
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
 
-    expect(screen.getByText('Add a view-only wallet')).toBeTruthy();
+    for (const label of ['Create a new wallet', 'Add a view-only wallet', 'Import a new wallet']) {
+      expect(screen.getByRole('button', { name: label })).toHaveStyle({ minHeight: 72 });
+    }
+
+    expect(screen.queryByText('Recovery phrase')).toBeNull();
+    expect(screen.queryByTestId('add-wallet-import-key')).toBeNull();
     expect(page.onCreate).toHaveBeenCalledTimes(1);
     expect(page.onAddViewOnly).toHaveBeenCalledTimes(1);
-    expect(page.onImportPhrase).toHaveBeenCalledTimes(1);
-    expect(page.onImportPrivateKey).toHaveBeenCalledTimes(1);
+    expect(page.onImport).toHaveBeenCalledTimes(1);
     expect(page.onClose).toHaveBeenCalledTimes(1);
   });
 
