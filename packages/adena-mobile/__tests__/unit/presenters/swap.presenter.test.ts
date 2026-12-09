@@ -1,6 +1,7 @@
 import { SwapQuote, SwapToken } from '../../../src/domain/swap';
 import {
   buildRouteViews,
+  formatNetworkFee,
   formatPriceImpact,
   formatSwapAmount,
   formatSwapRate,
@@ -83,5 +84,19 @@ describe('swap formatting', () => {
     const views = buildRouteViews(quote, [GNS_TOKEN, GNOT, token(WUGNOT, 'wugnot'), fromApi]);
 
     expect(views[1].steps.map(step => step.symbol)).toEqual(['wugnot', 'GNS']);
+  });
+});
+
+describe('formatNetworkFee', () => {
+  const ugnot = { symbol: 'GNOT', decimals: 6 };
+
+  it('shows the fee in USD with a floor of one cent when the fee coin has a price', () => {
+    expect(formatNetworkFee('10554', ugnot, 0.0524)).toBe('<$0.01 · 0.010554 GNOT');
+    expect(formatNetworkFee('1000000', ugnot, 0.0524)).toBe('$0.05 · 1 GNOT');
+    expect(formatNetworkFee('0', ugnot, 0.0524)).toBe('$0.00 · 0 GNOT');
+  });
+
+  it('falls back to the fee coin without a price', () => {
+    expect(formatNetworkFee('10554', ugnot)).toBe('0.010554 GNOT');
   });
 });

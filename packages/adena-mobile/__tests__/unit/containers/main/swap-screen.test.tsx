@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
@@ -13,6 +14,22 @@ import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
+// Records each sheet's latest props so a test can dismiss it the way a drag or scrim tap does.
+const mockSheetProps = new Map<string, { onClose: () => void }>();
+
+jest.mock('../../../../src/components/molecules/bottom-sheet/bottom-sheet', () => {
+  const actual = jest.requireActual('../../../../src/components/molecules/bottom-sheet/bottom-sheet');
+
+  return {
+    ...actual,
+    BottomSheet: (props: { title: string; onClose: () => void }) => {
+      mockSheetProps.set(props.title, props);
+
+      return actual.BottomSheet(props);
+    },
+  };
+});
+
 const LOOKUP = { timeout: 3000 };
 
 const press = async (label: string): Promise<void> => {
@@ -23,6 +40,11 @@ const typeAmount = async (digits: string): Promise<void> => {
   for (const digit of digits) {
     await fireEvent.press(screen.getByRole('keyboardkey', { name: digit === '.' ? 'Decimal point' : digit }));
   }
+};
+
+// The fee line under the cards runs its own prepare; a test mocking the review's prepare waits for it first.
+const feeShown = async (): Promise<void> => {
+  await within(screen.getByTestId('swap-network-fee')).findByText('Network fee', undefined, LOOKUP);
 };
 
 type Wallet = Awaited<ReturnType<typeof setupWallet>>;
@@ -45,8 +67,12 @@ const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, befor
   return { ...wallet, ...fakes, ...rendered };
 };
 
+// Balances move held tokens to the top of the list, so the row is picked once they load.
 const pickGns = async (): Promise<void> => {
-  await fireEvent.press(await screen.findByRole('button', { name: 'Buy GNS' }, LOOKUP));
+  await screen.findByTestId('swap-sell-balance', undefined, LOOKUP);
+  await fireEvent.press(screen.getByTestId('swap-select-buy'));
+  await fireEvent.press(await screen.findByTestId(`swap-token-${GNS}`, undefined, LOOKUP));
+  await screen.findByRole('button', { name: 'Token to buy, GNS' }, LOOKUP);
 };
 
 describe('SwapScreen', () => {
@@ -56,14 +82,15 @@ describe('SwapScreen', () => {
     setTimeout(done, 0);
   })));
 
-  it('docks three equal-width percentage chips above the keypad and Max in the sell card', async () => {
-    await setup();
-    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
-    const labels = ['25%', '50%', '75%'];
+  it('offers Max in the sell card, with no percentage chips, close button or buy suggestions', async () => {
+    const { navigation } = await setup();
 
-    [...labels, 'Max'].forEach(label => expect(screen.getByRole('button', { name: label }).props.accessibilityState).toMatchObject({ disabled: false }));
-    expect(new Set(labels.map(label => JSON.stringify(screen.getByRole('button', { name: label }).props.style)))).toHaveProperty('size', 1);
-    expect(within(screen.getByTestId('swap-sell')).getByRole('button', { name: 'Max' })).toBeTruthy();
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+
+    expect(within(screen.getByTestId('swap-sell')).getByRole('button', { name: 'Max' }).props.accessibilityState).toMatchObject({ disabled: false });
+    ['25%', '50%', '75%', 'Close', 'Buy GNS'].forEach(label => expect(screen.queryByRole('button', { name: label })).toBeNull());
+    // Swipe-down closes the modal instead; only a broadcast turns it off.
+    expect(navigation.setOptions).toHaveBeenLastCalledWith({ gestureEnabled: true });
   });
 
   it('starts with GNOT to sell and asks for a token to buy', async () => {
@@ -84,7 +111,43 @@ describe('SwapScreen', () => {
     expect(await screen.findByText('4.15136', undefined, LOOKUP)).toBeTruthy();
     expect(screen.getByText('Review')).toBeTruthy();
     expect(dryExpressions).toHaveLength(1);
-    expect(screen.getByText(/^1 GNOT = 4\.15136 GNS/)).toBeTruthy();
+    expect(screen.queryByText(/^1 GNOT = /)).toBeNull();
+  });
+
+  it('shows the quoted swap\'s network fee under the cards, in USD when GNOT has a price', async () => {
+    const { env } = await setup();
+
+    jest.spyOn(env.container.transactionService, 'estimateFee')
+      .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY });
+    await pickGns();
+    expect(within(screen.getByTestId('swap-network-fee')).queryByText('Network fee')).toBeNull();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    // 1,100 ugnot at the Average tier is far below a cent; the GNOT amount follows the USD value.
+    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01 · 0.0011 GNOT', undefined, LOOKUP)).toBeTruthy();
+    expect(within(screen.getByTestId('swap-network-fee')).getByText('Network fee')).toBeTruthy();
+  });
+
+  it('estimates the fee line without signing and drops it once the amount exceeds the balance', async () => {
+    const { env } = await setup();
+    const estimate = jest.spyOn(env.container.transactionService, 'estimateFee')
+      .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY });
+
+    await pickGns();
+    await typeAmount('1');
+    await feeShown();
+    expect(estimate.mock.calls.every(call => call[3]?.signing === false)).toBe(true);
+
+    await typeAmount('000');
+    expect(await screen.findByText('Not enough GNOT', undefined, LOOKUP)).toBeTruthy();
+    expect(within(screen.getByTestId('swap-network-fee')).queryByText('Network fee')).toBeNull();
+  });
+
+  it('greys an empty estimate but keeps the typed card dark', async () => {
+    await setup();
+
+    await pickGns();
+    expect(StyleSheet.flatten(within(screen.getByRole('button', { name: 'Sell amount' })).getByText('0').props.style).color).not.toBe(StyleSheet.flatten(within(screen.getByRole('button', { name: 'Buy amount' })).getByText('0').props.style).color);
   });
 
   it('announces each amount field value and marks the estimated one busy while quoting', async () => {
@@ -112,9 +175,6 @@ describe('SwapScreen', () => {
     await setup();
     await screen.findByLabelText('Balance 100', undefined, LOOKUP);
 
-    await press('50%');
-    expect(await screen.findByText('50', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.queryByText(/amount is approximate/)).toBeNull();
     await press('Max');
     // 100 GNOT minus the 1 GNOT fallback reserve from dex-apis.json.
     expect(await screen.findByText('99', undefined, LOOKUP)).toBeTruthy();
@@ -123,18 +183,20 @@ describe('SwapScreen', () => {
 
   it('sizes the native Max from the simulated swap fee and storage deposit', async () => {
     const { env } = await setup();
-    const estimateFee = jest.spyOn(env.container.transactionService, 'estimateFee')
+
+    jest.spyOn(env.container.transactionService, 'estimateFee')
       .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, storageDeposit: '2500000' });
+    const maxInputAmount = jest.spyOn(env.container.swapService, 'maxInputAmount');
 
     await pickGns();
     await press('Max');
     // 100 GNOT - 1,320 ugnot (fee x1.2) - 2.5 GNOT deposit.
     expect(await screen.findByText('97.49868', undefined, LOOKUP)).toBeTruthy();
-    expect(estimateFee).toHaveBeenCalledTimes(1);
-    // A lower share stays below the cap and reuses the cached estimate.
-    await press('25%');
-    expect(screen.getByText('25')).toBeTruthy();
-    expect(estimateFee).toHaveBeenCalledTimes(1);
+    // A second Max reuses the cached estimate.
+    await typeAmount('1');
+    await press('Max');
+    expect(within(screen.getByTestId('swap-sell')).getByText('97.49868')).toBeTruthy();
+    expect(maxInputAmount).toHaveBeenCalledTimes(1);
   });
 
   it('shows the fee message when the fee exceeds the balance', async () => {
@@ -191,13 +253,16 @@ describe('SwapScreen', () => {
     expect(await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP)).toBeTruthy();
     expect(routeBodies.at(-1)).toEqual({ inputTokenPath: 'gno.land/r/gnoland/wugnot.wugnot', outputTokenPath: GNS, exactType: 'EXACT_OUT', amount: '4000000' });
     expect(dryExpressions.at(-1)).toContain('"4000000", "EXACT_OUT"');
-    await fireEvent.press(screen.getByTestId('swap-details-toggle'));
-    expect(screen.getByText('Max. sent')).toBeTruthy();
 
     await press('Review');
     expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
-    expect(screen.getByText('You pay (max)')).toBeTruthy();
-    expect(screen.getByText('You receive (exact)')).toBeTruthy();
+    // The captions are read out with the amounts; only their qualifier is drawn, and the limit row stays visible.
+    expect(screen.queryByText('You pay (max)')).toBeNull();
+    expect(screen.getByLabelText(/^You pay \(max\), 0\.967744 GNOT/)).toBeTruthy();
+    expect(screen.getByLabelText(/^You receive \(exact\), 4 GNS/)).toBeTruthy();
+    expect(screen.getByText(/Max$/)).toBeTruthy();
+    expect(screen.getByText(/Exact$/)).toBeTruthy();
+    expect(screen.getByText('Max. sent')).toBeTruthy();
     // ceil(962,929 x 1.005) = 967,744.
     expect(screen.getAllByText('0.967744 GNOT').length).toBeGreaterThan(0);
     expect(screen.getByText(/is wrapped for the swap; what it doesn’t use stays in your wallet as wugnot/)).toBeTruthy();
@@ -227,7 +292,7 @@ describe('SwapScreen', () => {
     expect(await screen.findByText('Not enough GNOT', undefined, LOOKUP)).toBeTruthy();
   });
 
-  it('switches back to an exact input when a percentage chip is used', async () => {
+  it('switches back to an exact input when Max is used', async () => {
     await setup();
 
     await pickGns();
@@ -351,6 +416,14 @@ describe('SwapScreen', () => {
     await screen.findByText('4.15136', undefined, LOOKUP);
     await press('Review');
     expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
+    // The network fee and the minimum received show without Show more; the other rows wait for it.
+    expect(within(screen.getByTestId('swap-review-network-fee')).getByText('Network fee')).toBeTruthy();
+    expect(screen.queryByText('Network cost')).toBeNull();
+    expect(screen.getByText('Min. received')).toBeTruthy();
+    expect(screen.getByText(/Estimated$/)).toBeTruthy();
+    expect(screen.queryByText('Max. slippage')).toBeNull();
+    await fireEvent.press(screen.getByTestId('swap-review-more'));
+    expect(screen.getByText('Max. slippage')).toBeTruthy();
     // Auto 0.5% of 4,151,365.
     expect(screen.getByText('4.130608 GNS')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-confirm'));
@@ -362,10 +435,11 @@ describe('SwapScreen', () => {
     const { env, dryExpressions } = await setup();
     const message = 'The quote is inconsistent. Fetch a new one.';
 
-    jest.spyOn(env.container.swapService, 'prepare').mockRejectedValueOnce(new AppError(AppErrorCode.SWAP_PRICE_MOVED, message));
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
+    await feeShown();
+    jest.spyOn(env.container.swapService, 'prepare').mockRejectedValueOnce(new AppError(AppErrorCode.SWAP_PRICE_MOVED, message));
     await press('Review');
 
     await waitFor(() => expect(dryExpressions).toHaveLength(2), LOOKUP);
@@ -379,11 +453,12 @@ describe('SwapScreen', () => {
       testEnv.container.pendingBroadcastRepository.add({ hashes: ['OLD'], accountId: sender.id, chainId: current.chainId, createdAt: Date.now(), sequence: '3', accountNumber: '7' });
     });
 
-    jest.spyOn(env.container.swapService, 'prepare').mockRejectedValueOnce(new Error('Simulation failed'));
     await screen.findByText(REPLACEABLE_NOTICE, undefined, { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
+    await feeShown();
+    jest.spyOn(env.container.swapService, 'prepare').mockRejectedValueOnce(new Error('Simulation failed'));
     await press('Review');
 
     expect(await screen.findByText('Simulation failed', undefined, LOOKUP)).toBeTruthy();
@@ -610,25 +685,32 @@ describe('SwapScreen', () => {
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    await fireEvent.press(screen.getByTestId('swap-details-toggle'));
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('swap-review-more'));
     // 4,151,365 x 0.99 = 4,109,851, shown in full.
     expect(screen.getByText('4.109851 GNS')).toBeTruthy();
     expect(screen.getByText('1%')).toBeTruthy();
   });
 
-  it('discards edits when the sheet closes without saving', async () => {
+  it('drops unsaved edits when the sheet is dismissed and reopens from the saved values', async () => {
     const { env } = await setup();
 
     await fireEvent.press(screen.getByTestId('swap-settings'));
+    // The sheet closes by drag or scrim only.
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings-deadline-row'));
     await fireEvent.changeText(screen.getByTestId('swap-settings-deadline'), '45');
     await fireEvent.press(screen.getByTestId('swap-settings-back'));
     expect(screen.getByRole('button', { name: 'Swap deadline, 45 minutes' })).toBeTruthy();
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
     expect(env.container.preferenceService.get().swapDeadlineMinutes).toBe(10);
 
+    // The inline test sheet has no scrim or drag; dismiss through the same onClose they call.
+    await act(async () => mockSheetProps.get('Swap settings')?.onClose());
+    expect(screen.queryByText('Swap settings')).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings'));
     expect(screen.getByRole('button', { name: 'Swap deadline, 10 minutes' })).toBeTruthy();
+    expect(env.container.preferenceService.get().swapDeadlineMinutes).toBe(10);
   });
 
   it('explains that swap is unavailable on networks without GnoSwap', async () => {
@@ -636,6 +718,28 @@ describe('SwapScreen', () => {
 
     expect(screen.getByText('Swap isn’t available here')).toBeTruthy();
     expect(screen.queryByTestId('swap-action')).toBeNull();
+  });
+
+  it('offers a close button and the escape gesture only to screen reader users', async () => {
+    const { navigation } = await setup();
+
+    expect(screen.queryByTestId('swap-close')).toBeNull();
+    await fireEvent(screen.getByTestId('swap-screen'), 'accessibilityEscape');
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the close button while a screen reader is running', async () => {
+    const screenReader = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+
+    try {
+      const { navigation } = await setup();
+
+      await fireEvent.press(await screen.findByTestId('swap-close'));
+      expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      screenReader.mockRestore();
+    }
   });
 });
 
@@ -666,7 +770,7 @@ describe('SwapScreen wrap', () => {
     await press('Token to sell, GNOT');
     await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
     await fireEvent.press(screen.getByTestId('swap-select-buy'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Buy GNOT' }, LOOKUP));
+    await fireEvent.press(await screen.findByTestId('swap-token-ugnot', undefined, LOOKUP));
     await typeAmount('1');
     await screen.findByText('Review unwrap', undefined, LOOKUP);
     await press('Review unwrap');
@@ -684,7 +788,7 @@ describe('SwapScreen review', () => {
   it.each([
     ['2500000', '2.5 GNOT'],
     ['0', null],
-  ])('discloses a storage deposit of %s ugnot in the fee token only when positive', async (storageDeposit, label) => {
+  ])('discloses a storage deposit of %s ugnot in the fee token without Show more, only when positive', async (storageDeposit, label) => {
     const { env } = await setup();
 
     jest.spyOn(env.container.transactionService, 'estimateFee')
@@ -694,7 +798,6 @@ describe('SwapScreen review', () => {
     await screen.findByText('4.15136', undefined, LOOKUP);
     await press('Review');
     await screen.findByText('You’re swapping', undefined, LOOKUP);
-    await fireEvent.press(screen.getByTestId('swap-review-more'));
 
     if (label) {
       expect(screen.getByText('Storage deposit')).toBeTruthy();
@@ -781,6 +884,8 @@ describe('SwapScreen Max estimate', () => {
   it('estimates again on Max after an approximate result once estimation recovers', async () => {
     const { env } = await setup();
     const estimateFee = jest.spyOn(env.container.transactionService, 'estimateFee').mockRejectedValueOnce(new Error('timeout'));
+    // The network fee line estimates too, so Max estimates are counted on the service.
+    const maxInputAmount = jest.spyOn(env.container.swapService, 'maxInputAmount');
 
     await pickGns();
     await press('Max');
@@ -791,21 +896,23 @@ describe('SwapScreen Max estimate', () => {
     await press('Max');
     expect(await screen.findByText('97.49868', undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByText(/The amount is approximate\./)).toBeNull();
-    expect(estimateFee).toHaveBeenCalledTimes(2);
+    expect(maxInputAmount).toHaveBeenCalledTimes(2);
   });
 
   it('estimates again when the swap settings that build the draft change', async () => {
     const { env } = await setup();
-    const estimateFee = jest.spyOn(env.container.transactionService, 'estimateFee').mockResolvedValue(estimate);
+
+    jest.spyOn(env.container.transactionService, 'estimateFee').mockResolvedValue(estimate);
+    const maxInputAmount = jest.spyOn(env.container.swapService, 'maxInputAmount');
 
     await pickGns();
     await press('Max');
     expect(await screen.findByText('97.49868', undefined, LOOKUP)).toBeTruthy();
-    expect(estimateFee).toHaveBeenCalledTimes(1);
+    expect(maxInputAmount).toHaveBeenCalledTimes(1);
 
     await act(async () => env.container.preferenceService.update({ swapSlippage: 1 }));
     await press('Max');
-    await waitFor(() => expect(estimateFee).toHaveBeenCalledTimes(2), LOOKUP);
+    await waitFor(() => expect(maxInputAmount).toHaveBeenCalledTimes(2), LOOKUP);
   });
 });
 

@@ -44,6 +44,11 @@ describe('BottomSheet without a sheet navigator', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('does not announce a blank title kept only for its row height', async () => {
+    await render(renderSheet({ title: ' ' }));
+    expect(screen.queryByRole('header')).toBeNull();
+  });
+
   it('keeps the sheet and its content views unflattened so a ScrollView stays nested', async () => {
     await render(renderSheet());
     const sheet = screen.getByTestId('sheet-drag-area').parent;

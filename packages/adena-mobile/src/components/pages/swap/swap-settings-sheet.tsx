@@ -102,6 +102,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
   const back = (): void => setView('main');
 
   const autoValue = parsePercentLabel(props.autoSlippageLabel);
+  const slippageShown = props.autoSlippage ? autoValue.toFixed(2) : props.slippageText;
 
   // Typing over Auto switches to a custom value.
   const changeSlippage = (value: string): void => {
@@ -119,8 +120,8 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
   };
 
   return (
-    // Editors replace the sheet title with their own "← Title" row.
-    <BottomSheet visible={props.visible} title={view === 'main' ? TITLES.main : ''} onClose={props.onClose}>
+    // Editors replace the sheet title with their own "← Title" row; a blank line keeps the title row's height.
+    <BottomSheet visible={props.visible} title={view === 'main' ? TITLES.main : ' '} hideClose onClose={props.onClose}>
       {view !== 'main' && (
         <View style={styles.settingsHeader}>
           <IconButton icon='arrowLeft' accessibilityLabel='Back' onPress={back} testID='swap-settings-back' />
@@ -158,16 +159,16 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
                 accessibilityLabel='Auto slippage'
                 accessibilityState={{ selected: props.autoSlippage }}
                 onPress={props.onSelectAuto}
-                style={({ pressed }) => [styles.autoPill, props.autoSlippage ? styles.autoPillSelected : pressed && styles.autoPillPressed]}
+                style={({ pressed }) => [styles.autoToggle, pressed && styles.autoTogglePressed]}
                 testID='swap-settings-auto'
               >
-                <Text variant='meta' style={props.autoSlippage ? styles.autoBadgeText : undefined} color={props.autoSlippage ? undefined : 'secondary'}>Auto</Text>
+                <Text variant='body' color={props.autoSlippage ? 'primary' : 'secondary'}>Auto</Text>
               </Pressable>
               <View style={styles.stepperValue}>
                 <TextInput
                   ref={slippageRef}
                   accessibilityLabel='Slippage (%)'
-                  value={props.autoSlippage ? autoValue.toFixed(2) : props.slippageText}
+                  value={slippageShown}
                   onChangeText={changeSlippage}
                   onFocus={props.autoSlippage ? props.onSelectCustom : undefined}
                   placeholder={autoValue.toFixed(2)}
@@ -176,12 +177,12 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
                   returnKeyType='done'
                   submitBehavior='blurAndSubmit'
                   onSubmitEditing={props.slippageValid ? back : undefined}
-                  style={styles.stepperInput}
+                  style={[styles.stepperInput, slippageShown.length > 4 && styles.stepperInputLong]}
                   testID='swap-settings-slippage'
                 />
                 <Text variant='body' color='secondary'>%</Text>
               </View>
-              <IconButton icon='plus' accessibilityLabel='Increase slippage' onPress={() => step(1)} testID='swap-settings-slippage-increase' />
+              <IconButton icon='plusCircle' accessibilityLabel='Increase slippage' onPress={() => step(1)} testID='swap-settings-slippage-increase' />
             </View>
             {props.slippageError
               ? <Text variant='meta' color='error'>{props.slippageError}</Text>
