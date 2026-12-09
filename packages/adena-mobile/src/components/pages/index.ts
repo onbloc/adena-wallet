@@ -48,6 +48,7 @@ export * from './splash';
 export * from './swap';
 export * from './token-details';
 export * from './unlock';
+export * from './verify-phrase';
 export * from './view-only-notice';
 export * from './wallet-home';
 export * from './welcome';

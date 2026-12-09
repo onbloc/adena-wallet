@@ -48,6 +48,7 @@ import { ProtectWalletScreen } from '../containers/onboarding/protect-wallet-scr
 import { PushNotificationsScreen } from '../containers/onboarding/push-notifications-screen';
 import { RestoreBackupScreen } from '../containers/onboarding/restore-backup-screen';
 import { SelectAccountsScreen } from '../containers/onboarding/select-accounts-screen';
+import { VerifyPhraseScreen } from '../containers/onboarding/verify-phrase-screen';
 import { WelcomeScreen } from '../containers/onboarding/welcome-screen';
 import { ResetWalletScreen } from '../containers/reset-wallet-screen';
 import { SplashScreen } from '../containers/splash-screen';
@@ -84,6 +85,7 @@ const OnboardingNavigator = (): ReactElement => {
       <OnboardingStack.Screen name='Welcome' component={WelcomeScreen} />
       <OnboardingStack.Screen name='BackupMethod' component={BackupMethodScreen} />
       <OnboardingStack.Screen name='BackupPhrase' component={BackupPhraseScreen} />
+      <OnboardingStack.Screen name='VerifyPhrase' component={VerifyPhraseScreen} />
       <OnboardingStack.Screen name='BackupPassword' component={BackupPasswordScreen} />
       <OnboardingStack.Screen name='ImportMethod' component={ImportMethodScreen} />
       <OnboardingStack.Screen name='ImportWallet' component={ImportWalletScreen} />

@@ -3,7 +3,6 @@ import { View } from 'react-native';
 
 import { Button } from '../../atoms';
 import { OptionCard, PageHeading, Screen, TopBar, TopBarTextButton } from '../../molecules';
-import { styles } from './push-notifications.styles';
 
 export interface PushNotificationsPageProps {
   onEnable: () => void;
@@ -29,7 +28,7 @@ export const PushNotificationsPage = ({ onEnable, onSkip }: PushNotificationsPag
       icon='bell'
       description='Get notified when tokens arrive and when your transfers and swaps are confirmed.'
     />
-    <View style={styles.samples} accessibilityLabel='Sample notifications'>
+    <View accessibilityLabel='Sample notifications'>
       {SAMPLES.map(sample => (
         <OptionCard key={sample.key} variant='row' icon='bell' title={sample.title} description={sample.description} trailingLabel={sample.time} />
       ))}

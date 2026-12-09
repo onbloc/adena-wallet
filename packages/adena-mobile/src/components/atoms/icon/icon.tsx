@@ -43,6 +43,7 @@ import {
   Settings,
   Share2,
   Shield,
+  SquarePen,
   Trash2,
   TriangleAlert,
   User,
@@ -105,6 +106,7 @@ const ICONS = {
   externalLink: ExternalLink,
   help: CircleHelp,
   document: FileText,
+  edit: SquarePen,
 } satisfies Record<string, LucideIcon | ((props: GlyphProps) => ReactElement)>;
 
 export type IconName = keyof typeof ICONS;

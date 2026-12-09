@@ -12,7 +12,6 @@ export type CloudBackupPageState
     | { kind: 'none' }
     | {
       kind: 'backedUp';
-      backedUpAt: string;
       outdated: boolean;
       items: string[];
       remoteChange?: { title: string; description: string };
@@ -234,7 +233,6 @@ const BackedUpContent = ({ providerName, state }: { providerName: string; state:
           ? `Your backup is saved on this device and is not in ${providerName} yet. Keep Adena installed until the upload finishes.`
           : `By having your recovery phrase backed up to ${providerName}, you can recover your wallet just by being logged into your ${providerName} account on any device.`}
       </Text>
-      <Text variant='meta' color='secondary'>{`Last backup: ${state.backedUpAt}`}</Text>
     </>
   );
 };
@@ -278,7 +276,7 @@ const Footer = ({ props }: { props: CloudBackupPageProps }): ReactElement | null
         <View style={styles.footer}>
           {state.upload && <Button label='Check again' tone='secondary' onPress={props.onRetry} testID='cloud-backup-check-upload' />}
           {(state.outdated || state.remoteChange) && <Button label='Back up again' onPress={props.onBackUp} testID='cloud-backup-update' />}
-          <Button label='Delete backup' tone='destructiveSecondary' onPress={props.onDelete} testID='cloud-backup-delete' />
+          <Button label='Delete backup' tone='destructiveTint' onPress={props.onDelete} testID='cloud-backup-delete' />
         </View>
       );
   }
@@ -321,7 +319,7 @@ export const CloudBackupPage = (props: CloudBackupPageProps): ReactElement => {
           <Button label='Close' tone='secondary' fullWidth={false} style={styles.sheetAction} disabled={props.deleting} onPress={props.onCancelDelete} testID='cloud-backup-delete-cancel' />
           <Button
             label='Delete'
-            tone='destructiveSecondary'
+            tone='destructiveTint'
             fullWidth={false}
             style={styles.sheetAction}
             loading={props.deleting}

@@ -29,11 +29,11 @@ type Story = StoryObj<typeof meta>;
 export const NotBackedUp: Story = {};
 
 export const Ready: Story = {
-  args: { state: { kind: 'backedUp', backedUpAt: '2026-11-24 09:05', outdated: false, items: ['Recovery phrase'] } },
+  args: { state: { kind: 'backedUp', outdated: false, items: ['Recovery phrase'] } },
 };
 
 export const Outdated: Story = {
-  args: { state: { kind: 'backedUp', backedUpAt: '2026-11-24 09:05', outdated: true, items: ['Recovery phrase', 'Private key'] } },
+  args: { state: { kind: 'backedUp', outdated: true, items: ['Recovery phrase', 'Private key'] } },
 };
 
 export const BackupPassword: Story = {
@@ -51,7 +51,7 @@ export const BackupPassword: Story = {
 };
 
 export const ConfirmDelete: Story = {
-  args: { state: { kind: 'backedUp', backedUpAt: '2026-11-24 09:05', outdated: false, items: ['Recovery phrase'] }, deleteDialogVisible: true },
+  args: { state: { kind: 'backedUp', outdated: false, items: ['Recovery phrase'] }, deleteDialogVisible: true },
 };
 
 export const GoogleDriveSignedOut: Story = {

@@ -294,7 +294,6 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
       ? { kind: 'none' }
       : {
           kind: 'backedUp',
-          backedUpAt: formatBackupTime(status.backedUpAt),
           outdated: status.outdated,
           items: backedUpItemLabels(status),
           ...(status.remoteChange && { remoteChange: describeRemoteChange(status.remoteChange, provider) }),

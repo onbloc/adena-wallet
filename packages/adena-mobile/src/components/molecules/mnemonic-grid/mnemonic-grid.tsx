@@ -34,12 +34,14 @@ export const MnemonicGrid = ({ words, masked = false, cellTone = 'subtle', varia
 
     return (
       <View style={styles.columns} accessibilityLabel={label}>
-        {[cells.slice(0, half), cells.slice(half)].map(column => (
-          <View key={column[0]?.number ?? 0} style={styles.column}>
+        {([['left', cells.slice(0, half)], ['right', cells.slice(half)]] as const).map(([side, column]) => (
+          <View key={side} style={styles.column}>
             {column.map(cell => (
               <View key={cell.number} style={styles.plainCell}>
                 <Text variant='meta' color='secondary' tabular style={styles.plainIndex}>{cell.number}</Text>
-                <Text variant='body' selectable={false} numberOfLines={1} style={styles.plainWord}>{masked ? MASK : cell.word}</Text>
+                <Text variant='body' selectable={false} numberOfLines={1} style={styles.plainWord} testID={masked ? undefined : `mnemonic-word-${cell.number}`}>
+                  {masked ? MASK : cell.word}
+                </Text>
               </View>
             ))}
           </View>
@@ -53,7 +55,7 @@ export const MnemonicGrid = ({ words, masked = false, cellTone = 'subtle', varia
       {cells.map(cell => (
         <View key={cell.number} style={[styles.cell, cellTone === 'surface' && styles.surfaceCell]}>
           <Text variant='meta' color='secondary' tabular style={styles.index}>{cell.number}</Text>
-          <Text variant='row' selectable={false}>{masked ? MASK : cell.word}</Text>
+          <Text variant='row' selectable={false} testID={masked ? undefined : `mnemonic-word-${cell.number}`}>{masked ? MASK : cell.word}</Text>
         </View>
       ))}
     </View>

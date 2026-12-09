@@ -20,7 +20,7 @@ tags: [onboarding, smoke]
 - assertVisible:
     id: backup-continue
     enabled: false
-# A 24-word grid pushes Reveal below the fold.
+# Reveal can sit below the fold on small screens.
 - scrollUntilVisible:
     element:
       id: backup-reveal
@@ -28,8 +28,36 @@ tags: [onboarding, smoke]
     centerElement: true
 - tapOn:
     id: backup-reveal
+# Keep the 12 words for the verification step.
+- evalScript: ${output.n = 1}
+- evalScript: ${output.phrase = ''}
+- repeat:
+    times: 12
+    commands:
+      - copyTextFrom:
+          id: mnemonic-word-${String(output.n)}
+      - evalScript: ${output.phrase = output.phrase + ' ' + maestro.copiedText}
+      - evalScript: ${output.n = output.n + 1}
 - tapOn:
     id: backup-continue
+- assertVisible: Verify your recovery phrase
+- assertVisible:
+    id: verify-phrase-continue
+    enabled: false
+# Each field label reads "Word #N"; type the N-th word.
+- copyTextFrom:
+    id: verify-word-0-label
+- tapOn:
+    id: verify-word-0
+- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
+- copyTextFrom:
+    id: verify-word-1-label
+- tapOn:
+    id: verify-word-1
+- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: verify-phrase-continue
 - runFlow: ../subflows/skip-protect.yaml
 - assertVisible:
     id: password-input
