@@ -128,6 +128,19 @@ describe('TransactionService', () => {
       expect(await service.estimateTransferFee({ account, network, token: gnot, toAddress: RECIPIENT })).toEqual(estimate());
       expect(draftSpy).toHaveBeenCalledWith({ account, network, token: gnot, toAddress: RECIPIENT, amount: '1' });
     });
+
+    it('never hands the key to the simulation, even while unlocked', async () => {
+      const { container, service, account, network, gnot } = await setup();
+      const spy = jest.spyOn(container.chainRegistry.forNetwork(network), 'estimateFee').mockResolvedValue(estimate());
+
+      const draft = await service.createTransferDraft({ account, network, token: gnot, toAddress: RECIPIENT, amount: '1' });
+
+      // A review estimate on the same unlocked wallet gets the key; the preview does not.
+      await service.estimateFee(draft, account, network);
+      await service.estimateTransferFee({ account, network, token: gnot, toAddress: RECIPIENT });
+      expect(spy.mock.calls[0][1].withKey).toEqual(expect.any(Function));
+      expect(spy.mock.calls[1][1].withKey).toBeUndefined();
+    });
   });
 
   describe('maxTransferAmount', () => {

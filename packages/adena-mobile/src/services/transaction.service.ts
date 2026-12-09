@@ -154,10 +154,11 @@ export class TransactionService {
   }
 
   // Fee preview shown before an amount is entered: a one-unit transfer is simulated, as gas barely depends on the amount.
+  // Advisory only, so it never signs; code-bearing transfers fall back to the static gas estimate.
   async estimateTransferFee(input: Omit<TransferInput, 'amount' | 'memo'>): Promise<FeeEstimate> {
     const draft = await this.createTransferDraft({ ...input, amount: '1' });
 
-    return this.estimateFee(draft, input.account, input.network);
+    return this.estimateFee(draft, input.account, input.network, { signing: false });
   }
 
   // Largest amount of `token` that still leaves room for the network fee and the storage
