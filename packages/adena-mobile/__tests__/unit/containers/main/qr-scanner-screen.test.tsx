@@ -6,6 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useCameraDevice, useCameraPermission, useObjectOutput } from 'react-native-vision-camera';
 
 import { QrScannerScreen } from '../../../../src/containers/main/qr-scanner-screen';
+import { buildDappRequestUrl } from '../../../../src/deeplink/dapp-protocol';
 import { HapticKind } from '../../../../src/domain/haptics';
 import { HapticsContext } from '../../../../src/hooks/use-haptics';
 import NativeAdenaQrImageScanner from '../../../../src/native/NativeAdenaQrImageScanner';
@@ -20,7 +21,7 @@ jest.mock('../../../../src/native/NativeAdenaQrImageScanner', () => ({ __esModul
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
-const REQUEST_URL = 'adena://request?payload=abc';
+const REQUEST_URL = buildDappRequestUrl({ version: 1, id: 'req-1', method: 'connect', callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' } });
 
 type ScannerOptions = { types: string[]; onObjectsScanned: (objects: { type: string; value?: string }[]) => void };
 
@@ -162,10 +163,29 @@ describe('QrScannerScreen', () => {
   it('prefers a request link over an address in the same frame', async () => {
     const { navigation } = await setup({});
 
-    await scan(ADDRESS, 'ADENA://request?payload=abc');
+    await scan(ADDRESS, REQUEST_URL.replace('adena://', 'ADENA://'));
 
-    expect(useDappRequestStore.getState().queue).toEqual(['ADENA://request?payload=abc']);
+    expect(useDappRequestStore.getState().queue).toEqual([REQUEST_URL.replace('adena://', 'ADENA://')]);
     expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it('falls back to an address when a request link in the same frame does not parse', async () => {
+    const { navigation } = await setup({});
+
+    await scan('adena://request?payload=abc', ADDRESS);
+
+    expect(useDappRequestStore.getState().queue).toEqual([]);
+    expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', { scannedAddress: ADDRESS });
+  });
+
+  it('keeps scanning after an invalid request link', async () => {
+    const { navigation } = await setup({});
+
+    await scan('adena://request?payload=abc');
+
+    expect(screen.getByText('This Adena request is invalid or has expired.')).toBeTruthy();
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState().queue).toEqual([]);
   });
 
   it('reports a full request queue', async () => {

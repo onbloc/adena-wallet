@@ -243,7 +243,10 @@ const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: Se
   const styles = useStyles();
   const colors = useThemeColors();
   const [feeSheetVisible, setFeeSheetVisible] = useState(false);
+  // The card shows a shortened address; a tap reveals the full one to verify before sending.
+  const [fullAddressShown, setFullAddressShown] = useState(false);
   const shortAddress = formatAddress(review.recipientAddress);
+  const shownAddress = fullAddressShown ? review.recipientAddress : shortAddress;
   const styleFee = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.reviewRow, pressed && styles.pressed];
 
   // Leaving mid-broadcast would let the same draft be confirmed again.
@@ -254,6 +257,8 @@ const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: Se
   };
 
   const openFeeSheet = (): void => setFeeSheetVisible(true);
+
+  const toggleFullAddress = (): void => setFullAddressShown(shown => !shown);
 
   const closeFeeSheet = (): void => setFeeSheetVisible(false);
 
@@ -284,11 +289,19 @@ const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: Se
           : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{review.amountLabel}</Text>}
         {review.amountFiatLabel ? <Text variant='body' color='secondary' tabular>{review.amountFiatLabel}</Text> : null}
       </View>
-      <View style={styles.reviewRecipient} accessible accessibilityLabel={['To', review.recipientName, review.recipientAddress].filter(Boolean).join(', ')}>
+      <Pressable
+        accessibilityRole='button'
+        accessibilityLabel={['To', review.recipientName, review.recipientAddress].filter(Boolean).join(', ')}
+        accessibilityHint={fullAddressShown ? 'Shortens the address' : 'Shows the full address'}
+        accessibilityState={{ expanded: fullAddressShown }}
+        onPress={toggleFullAddress}
+        style={styles.reviewRecipient}
+        testID='review-recipient'
+      >
         <Text variant='meta' style={[styles.caps, styles.inverseMuted]}>To</Text>
-        <Text variant='section' color='inverse' tabular={!review.recipientName} numberOfLines={1}>{review.recipientName ?? shortAddress}</Text>
-        {review.recipientName ? <Text variant='meta' color='inverse' tabular style={styles.inverseMuted}>{shortAddress}</Text> : null}
-      </View>
+        <Text variant='section' color='inverse' tabular={!review.recipientName} numberOfLines={fullAddressShown && !review.recipientName ? undefined : 1}>{review.recipientName ?? shownAddress}</Text>
+        {review.recipientName ? <Text variant='meta' color='inverse' tabular style={styles.inverseMuted}>{shownAddress}</Text> : null}
+      </Pressable>
       <View>
         {review.fromName && (
           <>

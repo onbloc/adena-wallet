@@ -7,7 +7,7 @@ import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera
 import { Dialog } from '../../../components/molecules';
 import { QrScannerPage, QrScannerStatus } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { isDappRequestUrl } from '../../../deeplink/dapp-protocol';
+import { isDappRequestUrl, parseDappRequestUrl } from '../../../deeplink/dapp-protocol';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
 import { HapticKind } from '../../../domain/haptics';
@@ -20,6 +20,16 @@ import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { parseRecipientQr } from '../../../utils/recipient-qr';
 import { ScannerCamera } from './qr-scanner-camera';
+
+const isValidRequestUrl = (url: string): boolean => {
+  try {
+    parseDappRequestUrl(url);
+    return true;
+  }
+  catch {
+    return false;
+  }
+};
 
 export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'QrScanner'>): ReactElement => {
   const returnKey = route.params?.returnKey;
@@ -80,8 +90,9 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       return;
     }
 
-    // Adena request links join the OS deep link queue; a scan for a recipient (returnKey) only takes addresses.
-    const requestUrl = returnKey ? undefined : payloads.map(payload => payload.trim()).find(isDappRequestUrl);
+    // Valid Adena request links join the OS deep link queue; a scan for a recipient (returnKey) only takes addresses.
+    const requestUrls = returnKey ? [] : payloads.map(payload => payload.trim()).filter(isDappRequestUrl);
+    const requestUrl = requestUrls.find(isValidRequestUrl);
 
     if (requestUrl) {
       finish();
@@ -97,7 +108,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     const result = payloads.map(payload => parseRecipientQr(payload, network, normalizeAddress)).find(Boolean);
 
     if (!result) {
-      setError(`Not a valid ${network.chainName} address`);
+      setError(requestUrls.length > 0 ? 'This Adena request is invalid or has expired.' : `Not a valid ${network.chainName} address`);
       return;
     }
 

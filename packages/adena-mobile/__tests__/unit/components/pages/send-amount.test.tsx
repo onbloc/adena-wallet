@@ -144,6 +144,18 @@ describe('SendAmountPage', () => {
     expect(screen.getAllByText('g1jg8m...fvsqf5')).toHaveLength(1);
   });
 
+  it('reveals the full recipient address from its card and shortens it again', async () => {
+    await renderPage(<SendAmountPage {...props({ review: review({ recipientName: 'Alice' }) })} />);
+
+    await fireEvent.press(screen.getByTestId('review-recipient'));
+    expect(screen.getByText(recipient)).toBeTruthy();
+    expect(screen.getByTestId('review-recipient').props.accessibilityState).toMatchObject({ expanded: true });
+
+    await fireEvent.press(screen.getByTestId('review-recipient'));
+    expect(screen.queryByText(recipient)).toBeNull();
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+  });
+
   it('shows placeholders, the error and blocks review while unavailable', async () => {
     const page = props({ amount: '', available: undefined, canReview: false, error: 'Insufficient balance' });
 
