@@ -141,7 +141,8 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='SendRecipient' component={GatedSendRecipientScreen} options={{ presentation: 'modal' }} />
       <MainStack.Screen name='SendAmount' component={GatedSendAmountScreen} />
       <MainStack.Screen name='Receive' component={ReceiveScreen} options={sheetOptions} />
-      <MainStack.Screen name='QrScanner' component={QrScannerScreen} options={{ presentation: 'fullScreenModal' }} />
+      {/* A pushed card: the scanner has no back arrow, so the iOS edge swipe and Android back dismiss it. */}
+      <MainStack.Screen name='QrScanner' component={QrScannerScreen} />
       <MainStack.Screen name='Settings' component={SettingsScreen} />
       <MainStack.Screen name='RecoveryPhrase' component={RecoveryPhraseScreen} />
       <MainStack.Screen name='ChangePassword' component={ChangePasswordScreen} />

@@ -9,8 +9,10 @@ import { QrScannerScreen } from '../../../../src/containers/main/qr-scanner-scre
 import { HapticKind } from '../../../../src/domain/haptics';
 import { HapticsContext } from '../../../../src/hooks/use-haptics';
 import NativeAdenaQrImageScanner from '../../../../src/native/NativeAdenaQrImageScanner';
+import { MAX_QUEUED_DAPP_REQUESTS, useDappRequestStore } from '../../../../src/stores/dapp-request.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
+import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 jest.mock('@react-navigation/native', () => ({ ...jest.requireActual('@react-navigation/native'), useIsFocused: () => true }));
@@ -18,6 +20,7 @@ jest.mock('../../../../src/native/NativeAdenaQrImageScanner', () => ({ __esModul
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+const REQUEST_URL = 'adena://request?payload=abc';
 
 type ScannerOptions = { types: string[]; onObjectsScanned: (objects: { type: string; value?: string }[]) => void };
 
@@ -68,6 +71,8 @@ describe('QrScannerScreen', () => {
     deviceMock.mockReturnValue({ id: 'back' });
     outputMock.mockClear();
     playHaptic.mockClear();
+    useDappRequestStore.setState({ queue: [], active: null, inFlight: false });
+    useToastStore.setState({ toast: null });
   });
 
   it('returns the first valid address to the opening route once', async () => {
@@ -127,15 +132,61 @@ describe('QrScannerScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
   });
 
-  it('shows the receive sheet and closes from the back action', async () => {
+  it('shows the receive sheet and closes from the menu instead of a back arrow', async () => {
+    anchorPopovers();
     const { navigation } = await setup();
 
     expect(screen.getByText('Gno.land wallet address')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Show my QR code' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await fireEvent.press(screen.getByTestId('qr-scanner-menu'));
+    await fireEvent.press(screen.getByTestId('qr-scanner-close'));
 
     expect(navigation.replace).toHaveBeenCalledWith('Receive');
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands an Adena request link to the deep link queue and closes', async () => {
+    const { navigation } = await setup({});
+
+    await scan(` ${REQUEST_URL} `);
+    await scan(ADDRESS);
+
+    expect(useDappRequestStore.getState().queue).toEqual([REQUEST_URL]);
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(playHaptic).toHaveBeenCalledWith(HapticKind.SUCCESS);
+    expect(useToastStore.getState().toast).toBeNull();
+  });
+
+  it('prefers a request link over an address in the same frame', async () => {
+    const { navigation } = await setup({});
+
+    await scan(ADDRESS, 'ADENA://request?payload=abc');
+
+    expect(useDappRequestStore.getState().queue).toEqual(['ADENA://request?payload=abc']);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it('reports a full request queue', async () => {
+    useDappRequestStore.setState({ queue: Array.from({ length: MAX_QUEUED_DAPP_REQUESTS }, (_, index) => `adena://request?payload=${index}`) });
+    const { navigation } = await setup({});
+
+    await scan(REQUEST_URL);
+
+    expect(useDappRequestStore.getState().queue).not.toContain(REQUEST_URL);
+    expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Too many pending requests. Try again later.' });
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('only accepts addresses when scanning for a recipient', async () => {
+    const { navigation } = await setup();
+
+    await scan(REQUEST_URL);
+
+    expect(screen.getByText('Not a valid Gno.land address')).toBeTruthy();
+    expect(useDappRequestStore.getState().queue).toEqual([]);
+    expect(navigation.goBack).not.toHaveBeenCalled();
   });
 
   it('shows an error for an invalid code and keeps scanning', async () => {
