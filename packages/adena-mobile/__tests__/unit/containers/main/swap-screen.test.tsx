@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
@@ -13,6 +13,22 @@ import { useSessionStore } from '../../../../src/stores/session.store';
 import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
+
+// Records each sheet's latest props so a test can dismiss it the way a drag or scrim tap does.
+const mockSheetProps = new Map<string, { onClose: () => void }>();
+
+jest.mock('../../../../src/components/molecules/bottom-sheet/bottom-sheet', () => {
+  const actual = jest.requireActual('../../../../src/components/molecules/bottom-sheet/bottom-sheet');
+
+  return {
+    ...actual,
+    BottomSheet: (props: { title: string; onClose: () => void }) => {
+      mockSheetProps.set(props.title, props);
+
+      return actual.BottomSheet(props);
+    },
+  };
+});
 
 const LOOKUP = { timeout: 3000 };
 
@@ -107,8 +123,8 @@ describe('SwapScreen', () => {
     expect(within(screen.getByTestId('swap-network-fee')).queryByText('Network fee')).toBeNull();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    // 1,100 ugnot at the Average tier is far below a cent.
-    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01', undefined, LOOKUP)).toBeTruthy();
+    // 1,100 ugnot at the Average tier is far below a cent; the GNOT amount follows the USD value.
+    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01 · 0.0011 GNOT', undefined, LOOKUP)).toBeTruthy();
     expect(within(screen.getByTestId('swap-network-fee')).getByText('Network fee')).toBeTruthy();
   });
 
@@ -677,7 +693,7 @@ describe('SwapScreen', () => {
     expect(screen.getByText('1%')).toBeTruthy();
   });
 
-  it('keeps unsaved edits out of the preferences and starts the next open from the saved values', async () => {
+  it('drops unsaved edits when the sheet is dismissed and reopens from the saved values', async () => {
     const { env } = await setup();
 
     await fireEvent.press(screen.getByTestId('swap-settings'));
@@ -689,9 +705,12 @@ describe('SwapScreen', () => {
     expect(screen.getByRole('button', { name: 'Swap deadline, 45 minutes' })).toBeTruthy();
     expect(env.container.preferenceService.get().swapDeadlineMinutes).toBe(10);
 
-    // The inline test sheet has no scrim; opening again runs the same reset as after a close.
+    // The inline test sheet has no scrim or drag; dismiss through the same onClose they call.
+    await act(async () => mockSheetProps.get('Swap settings')?.onClose());
+    expect(screen.queryByText('Swap settings')).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings'));
     expect(screen.getByRole('button', { name: 'Swap deadline, 10 minutes' })).toBeTruthy();
+    expect(env.container.preferenceService.get().swapDeadlineMinutes).toBe(10);
   });
 
   it('explains that swap is unavailable on networks without GnoSwap', async () => {
@@ -699,6 +718,28 @@ describe('SwapScreen', () => {
 
     expect(screen.getByText('Swap isn’t available here')).toBeTruthy();
     expect(screen.queryByTestId('swap-action')).toBeNull();
+  });
+
+  it('offers a close button and the escape gesture only to screen reader users', async () => {
+    const { navigation } = await setup();
+
+    expect(screen.queryByTestId('swap-close')).toBeNull();
+    await fireEvent(screen.getByTestId('swap-screen'), 'accessibilityEscape');
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the close button while a screen reader is running', async () => {
+    const screenReader = jest.spyOn(AccessibilityInfo, 'isScreenReaderEnabled').mockResolvedValue(true);
+
+    try {
+      const { navigation } = await setup();
+
+      await fireEvent.press(await screen.findByTestId('swap-close'));
+      expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      screenReader.mockRestore();
+    }
   });
 });
 
@@ -747,7 +788,7 @@ describe('SwapScreen review', () => {
   it.each([
     ['2500000', '2.5 GNOT'],
     ['0', null],
-  ])('discloses a storage deposit of %s ugnot in the fee token only when positive', async (storageDeposit, label) => {
+  ])('discloses a storage deposit of %s ugnot in the fee token without Show more, only when positive', async (storageDeposit, label) => {
     const { env } = await setup();
 
     jest.spyOn(env.container.transactionService, 'estimateFee')
@@ -757,7 +798,6 @@ describe('SwapScreen review', () => {
     await screen.findByText('4.15136', undefined, LOOKUP);
     await press('Review');
     await screen.findByText('You’re swapping', undefined, LOOKUP);
-    await fireEvent.press(screen.getByTestId('swap-review-more'));
 
     if (label) {
       expect(screen.getByText('Storage deposit')).toBeTruthy();

@@ -157,13 +157,15 @@ export const isHighPriceImpact = (percent: number | null): boolean => percent !=
 
 export const formatPercent = (value: number): string => `${Number(value.toFixed(2))}%`;
 
-// A raw fee-token amount in USD ("<$0.01", "$0.02") when the token has a price, else in the token ("0.0105 GNOT").
+// A raw fee-token amount in the token, led by USD when the token has a price ("<$0.01 · 0.0105 GNOT").
 export const formatNetworkFee = (raw: string, feeToken: { symbol: string; decimals: number }, priceUsd?: number): string => {
+  const inToken = `${formatTokenAmount(raw, feeToken.decimals)} ${feeToken.symbol}`;
+
   if (!priceUsd) {
-    return `${formatTokenAmount(raw, feeToken.decimals)} ${feeToken.symbol}`;
+    return inToken;
   }
 
-  return formatUSD(new BN(raw || '0').shiftedBy(-feeToken.decimals).multipliedBy(priceUsd).toNumber());
+  return `${formatUSD(new BN(raw || '0').shiftedBy(-feeToken.decimals).multipliedBy(priceUsd).toNumber())} · ${inToken}`;
 };
 
 export interface SwapRouteView {
