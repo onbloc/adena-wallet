@@ -1,4 +1,4 @@
-import { makeStyles, radius, spacing } from '../../../theme';
+import { fontFamily, makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   sheet: {
@@ -18,9 +18,11 @@ export const useStyles = makeStyles(colors => ({
   dragArea: { gap: spacing.space8, paddingTop: spacing.space8 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space12 },
   title: { flex: 1 },
+  // Decision sheets (with an icon tile) use a smaller title than plain sheets.
+  decisionTitle: { fontFamily: fontFamily.semiBold, fontSize: 28, lineHeight: 34, letterSpacing: -0.4 },
   iconTile: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: radius.input,
     alignItems: 'center',
     justifyContent: 'center',

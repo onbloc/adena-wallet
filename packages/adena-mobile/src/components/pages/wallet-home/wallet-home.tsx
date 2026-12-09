@@ -117,7 +117,7 @@ const NftGrid = ({ collections, imageRetryKey, onOpen, onHide }: NftGridProps): 
         return (
           <View key={collection.key} style={styles.gridCell}>
             {onHide
-              ? <PopoverMenu items={[{ key: 'hide', label: 'Hide collection', icon: 'eyeOff', destructive: true, onPress: handleHide }]} renderTrigger={renderCard} />
+              ? <PopoverMenu items={[{ key: 'hide', label: 'Hide collection', icon: 'eye', destructive: true, onPress: handleHide }]} renderTrigger={renderCard} />
               : renderCard()}
           </View>
         );

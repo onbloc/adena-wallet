@@ -81,7 +81,7 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
     ...(props.onToggleHidden
       ? [props.hidden
           ? { key: 'unhide', label: 'Unhide token', icon: 'eye' as const, onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
-          : { key: 'hide', label: 'Hide token', icon: 'eyeOff' as const, destructive: true, onPress: props.onToggleHidden, testID: 'token-menu-hide' }]
+          : { key: 'hide', label: 'Hide token', icon: 'eye' as const, destructive: true, onPress: props.onToggleHidden, testID: 'token-menu-hide' }]
       : []),
   ];
 

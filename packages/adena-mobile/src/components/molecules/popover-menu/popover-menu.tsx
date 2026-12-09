@@ -24,7 +24,7 @@ export interface PopoverMenuProps {
 
 interface Anchor { top: number; right: number }
 
-const MENU_ITEM_HEIGHT = 44;
+const MENU_ITEM_HEIGHT = 48;
 
 // "More" button that opens a small menu anchored under it.
 export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID, renderTrigger }: PopoverMenuProps): ReactElement => {
@@ -57,10 +57,10 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
           : <IconButton icon='more' accessibilityLabel={accessibilityLabel} onPress={open} testID={testID} />}
       </View>
       <Modal transparent visible={anchor !== null} animationType='fade' onRequestClose={close}>
-        <Pressable accessibilityLabel='Close menu' style={styles.backdrop} onPress={close}>
+        <Pressable accessibilityLabel='Close menu' style={[styles.backdrop, renderTrigger && styles.dimmed]} onPress={close}>
           {anchor && (
             <View accessibilityRole='menu' style={[styles.menu, { top: anchor.top, right: anchor.right }]}>
-              {items.map((item) => {
+              {items.map((item, index) => {
                 const tint = item.destructive ? colors.status.error : colors.text.primary;
                 const handlePress = (): void => {
                   close();
@@ -68,16 +68,18 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
                 };
 
                 return (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole='menuitem'
-                    onPress={handlePress}
-                    testID={item.testID}
-                    style={({ pressed }) => [styles.item, pressed && styles.pressed]}
-                  >
-                    {item.icon && <Icon name={item.icon} size={18} color={tint} />}
-                    <Text variant='meta' style={[styles.label, { color: tint }]}>{item.label}</Text>
-                  </Pressable>
+                  <React.Fragment key={item.key}>
+                    {index > 0 && <View style={styles.divider} />}
+                    <Pressable
+                      accessibilityRole='menuitem'
+                      onPress={handlePress}
+                      testID={item.testID}
+                      style={({ pressed }) => [styles.item, pressed && styles.pressed]}
+                    >
+                      {item.icon && <Icon name={item.icon} size={24} color={colors.icon.primary} />}
+                      <Text variant='row' style={[styles.label, { color: tint }]}>{item.label}</Text>
+                    </Pressable>
+                  </React.Fragment>
                 );
               })}
             </View>

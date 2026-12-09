@@ -2,11 +2,13 @@ import { elevation, fontFamily, makeStyles, radius, spacing } from '../../../the
 
 export const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1 },
+  // Dims the screen behind a menu opened from a pressed card.
+  dimmed: { backgroundColor: colors.overlay.scrim },
   menu: {
     position: 'absolute',
-    minWidth: 180,
-    paddingVertical: spacing.space4,
-    borderRadius: radius.input,
+    minWidth: 200,
+    paddingHorizontal: spacing.space4,
+    borderRadius: radius.surface,
     borderWidth: 1,
     borderColor: colors.border.subtle,
     backgroundColor: colors.background.surface,
@@ -15,10 +17,11 @@ export const useStyles = makeStyles(colors => ({
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.space8,
+    gap: spacing.space12,
+    minHeight: 47,
     paddingHorizontal: spacing.space12,
-    paddingVertical: spacing.space12,
   },
+  divider: { height: 1, backgroundColor: colors.border.subtle },
   pressed: { backgroundColor: colors.background.pressed },
-  label: { fontFamily: fontFamily.medium, fontSize: 14 },
+  label: { fontFamily: fontFamily.semiBold, fontSize: 16, lineHeight: 22 },
 }));

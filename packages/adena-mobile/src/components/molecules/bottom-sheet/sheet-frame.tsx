@@ -13,13 +13,14 @@ export interface SheetFrameProps {
   description?: string;
   // Glyph tile above the title; replaces the close button.
   icon?: IconName;
+  hideClose?: boolean;
   // Shows the close button; omitted while the sheet cannot be dismissed.
   onClose?: () => void;
 }
 
 // Sheet chrome: grabber, title, close button, description and a 24px inset. The sheet runs under the home
 // indicator or navigation bar, so the bottom inset is kept clear, except above the iOS keyboard.
-export const SheetFrame = ({ title, description, icon, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
+export const SheetFrame = ({ title, description, icon, hideClose, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -41,12 +42,12 @@ export const SheetFrame = ({ title, description, icon, onClose, children }: Prop
         <View style={styles.handle} />
         {icon && (
           <View style={styles.iconTile}>
-            <Icon name={icon} size={20} color={colors.icon.primary} />
+            <Icon name={icon} size={24} color={colors.icon.primary} />
           </View>
         )}
         <View style={styles.header}>
-          <Text variant='largeTitle' style={styles.title} accessibilityRole='header'>{title}</Text>
-          {onClose && !icon && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
+          <Text variant='largeTitle' style={[styles.title, icon && styles.decisionTitle]} accessibilityRole='header'>{title}</Text>
+          {onClose && !icon && !hideClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
         </View>
       </View>
       {description && <Text variant='meta' color='secondary'>{description}</Text>}
