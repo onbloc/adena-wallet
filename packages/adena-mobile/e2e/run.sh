@@ -164,6 +164,7 @@ exec "$MAESTRO_BIN" test \
   -e RECIPIENT="$RECIPIENT" \
   -e ADDRESS_HEAD="${ADDRESS:0:6}" \
   -e DAPP_ORIGIN=https://example.com \
+  -e DAPP_HOST=example.com \
   -e DAPP_CONNECT_URL="$DAPP_CONNECT_URL" \
   -e DAPP_TX_URL="$DAPP_TX_URL" \
   -e DAPP_TX_URL_2="$DAPP_TX_URL_2" \

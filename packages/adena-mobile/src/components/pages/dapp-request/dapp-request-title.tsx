@@ -1,13 +1,12 @@
 import React, { ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { spacing, useThemeColors } from '../../../theme';
+import { fontFamily, spacing, useThemeColors } from '../../../theme';
 import { Icon, Text } from '../../atoms';
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.space12 },
-  title: { flex: 1 },
-  icon: { paddingTop: spacing.space4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
+  title: { flex: 1, fontFamily: fontFamily.bold, fontSize: 28, lineHeight: 34, letterSpacing: -0.4 },
 });
 
 // Sheet title with the globe glyph at its right, shared with the Android overlay.
@@ -17,9 +16,7 @@ export const DappRequestTitle = ({ title }: { title: string }): ReactElement => 
   return (
     <View style={styles.row}>
       <Text variant='title' accessibilityRole='header' style={styles.title}>{title}</Text>
-      <View style={styles.icon}>
-        <Icon name='globe' size={24} color={colors.icon.primary} />
-      </View>
+      <Icon name='globe' size={24} color={colors.icon.primary} />
     </View>
   );
 };

@@ -56,7 +56,6 @@ const InjectSheetRoot = ({ requestUrl, sheetToken, callerPackage }: InjectSheetA
         <SystemThemeProvider>
           <InjectSheetPage
             title=''
-            rows={[]}
             messages={[]}
             loading={false}
             unavailable={{ title: 'Adena could not start', description: bootError }}

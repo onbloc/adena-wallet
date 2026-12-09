@@ -44,6 +44,9 @@ const flow = (overrides: object = {}) => ({
   title: 'Confirm transaction',
   approveLabel: 'Approve',
   messages: [],
+  risk: { level: 'unverified', subject: 'contract' },
+  riskAcknowledged: false,
+  acknowledgeRisk: jest.fn(),
   feeLabel: '0.1 GNOT',
   feeWarning: undefined,
   expandedCode: [],
@@ -124,13 +127,9 @@ describe('InjectSheetScreen', () => {
     expect(flowOptions().allowCrossNetwork).toBe(true);
     expect(page()).toMatchObject({
       title: 'Confirm transaction',
-      dappName: 'Example',
       origin: 'exampleapp:',
-      rows: [
-        { label: 'Network', value: 'Gno.land Mainnet' },
-        { label: 'Wallet', value: 'Account 1' },
-        { label: 'Address', value: 'g1abc' },
-      ],
+      accountName: 'Account 1',
+      risk: { level: 'unverified', subject: 'contract' },
       permissions: undefined,
       fee: '0.1 GNOT',
       loading: false,
@@ -172,7 +171,7 @@ describe('InjectSheetScreen', () => {
   it('omits auth and rows for a connect request without context', async () => {
     (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ isTransaction: false, context: undefined, request: null }));
     await renderScreen('adena://request?payload=x');
-    expect(page()).toMatchObject({ auth: undefined, rows: [], dappName: undefined, origin: undefined, canApprove: true });
+    expect(page()).toMatchObject({ auth: undefined, accountName: undefined, origin: undefined, canApprove: true });
   });
 
   it('approves, clears the password and finishes with the callback', async () => {

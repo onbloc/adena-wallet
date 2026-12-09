@@ -10,9 +10,9 @@ export interface DappPermissionView {
   allowed: boolean;
 }
 
-// What approving a connect request grants: the address and public key, and asking for approvals.
+// What approving a connect request grants: the address (so its balance and activity) and asking for approvals.
 export const CONNECT_PERMISSIONS: DappPermissionView[] = [
-  { label: 'View your address and balance', allowed: true },
+  { label: 'View your balance and activity', allowed: true },
   { label: 'Request transaction approvals', allowed: true },
   { label: 'Move funds without permission', allowed: false },
 ];
@@ -34,15 +34,16 @@ export const DappPermissions = ({ permissions }: { permissions: DappPermissionVi
         style={styles.header}
         testID='dapp-permissions-toggle'
       >
-        <Icon name='globe' size={20} color={colors.icon.primary} />
+        <Icon name='globe' size={22} color={colors.icon.primary} />
         <Text variant='body' style={styles.title}>App permissions</Text>
-        <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={20} color={colors.icon.primary} />
+        {/* The design keeps the chevron pointing down whether open or not. */}
+        <Icon name='chevronDown' size={20} color={colors.icon.primary} />
       </Pressable>
       {expanded && permissions.map(permission => (
         <View key={permission.label} style={styles.item}>
           <Icon
             name={permission.allowed ? 'check' : 'close'}
-            size={18}
+            size={20}
             color={permission.allowed ? colors.status.success : colors.status.error}
           />
           <Text variant='body' style={styles.title}>{permission.label}</Text>

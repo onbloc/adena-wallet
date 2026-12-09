@@ -1,16 +1,24 @@
 import React, { ReactElement, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, Text } from '../../atoms';
-import { InlineAlert, KeyValueRow } from '../../molecules';
-import { useStyles } from './dapp-message-list.styles';
+import { InlineAlert, KeyValueRow, TokenImage } from '../../molecules';
+import { TOKEN_ICON_SIZE, useStyles } from './dapp-message-list.styles';
 
 export interface DappMessageView {
   title: string;
   details: { label: string; value: string }[];
   code?: { name: string; body: string }[];
   warning?: string;
+  // A value transfer of a known token, headlined as "Sending".
+  sending?: {
+    amount: string;
+    // Formatted USD value, when priced.
+    usd?: string;
+    token: { symbol: string; imageUrl?: string; localIcon?: LocalTokenIcon };
+  };
 }
 
 export interface DappMessageListProps {
@@ -19,6 +27,8 @@ export interface DappMessageListProps {
   expandedCode?: string[];
   onToggleCode?: (id: string) => void;
   codeReviewPending?: boolean;
+  // Red border on every message, for a request flagged as malicious.
+  danger?: boolean;
 }
 
 const HEADLINE_LABELS = ['Function', 'Amount'];
@@ -28,27 +38,38 @@ const lineCount = (body: string): number => body.split('\n').length;
 const headlineOf = (message: DappMessageView): string | undefined =>
   message.details.find(detail => HEADLINE_LABELS.includes(detail.label))?.value;
 
-// Shared by the in-app request screen and the Android sheet; details start open and code is shown in full, never summarized.
-export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, codeReviewPending }: DappMessageListProps): ReactElement => {
+// Shared by the in-app request screen and the Android sheet; details start collapsed and code is shown in full, never summarized.
+export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, codeReviewPending, danger }: DappMessageListProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const [collapsed, setCollapsed] = useState<number[]>([]);
+  const [opened, setOpened] = useState<number[]>([]);
 
   return (
     <>
       {messages.map((message, position) => ({ ...message, id: `${position}:${message.title}`, position })).map((message) => {
-        const open = !collapsed.includes(message.position);
+        const open = opened.includes(message.position);
         const headline = headlineOf(message);
+        const { sending } = message;
         const handleToggleDetails = (): void =>
-          setCollapsed(current => (open ? [...current, message.position] : current.filter(item => item !== message.position)));
+          setOpened(current => (open ? current.filter(item => item !== message.position) : [...current, message.position]));
 
         return (
-          <View key={message.id} style={styles.message}>
+          <View key={message.id} style={[styles.message, danger && styles.danger]} testID={`dapp-message-${message.position}`}>
             <View style={styles.kind}>
-              <Icon name={message.title === 'Transfer' ? 'send' : 'link'} size={16} color={colors.icon.secondary} />
-              <Text variant='meta' color='secondary'>{message.title}</Text>
+              <Icon name={sending ? 'send' : 'link'} size={16} color={colors.icon.primary} />
+              <Text variant='body' color='secondary' style={styles.label}>{sending ? 'Sending' : message.title}</Text>
             </View>
-            {headline ? <Text variant='section' numberOfLines={2}>{headline}</Text> : null}
+            {sending
+              ? (
+                  <View style={styles.amountRow}>
+                    <View style={styles.amount}>
+                      <Text variant='section' numberOfLines={2} tabular>{sending.amount}</Text>
+                      {sending.usd ? <Text variant='body' color='secondary' style={styles.label} tabular>{`(${sending.usd})`}</Text> : null}
+                    </View>
+                    <TokenImage symbol={sending.token.symbol} imageUrl={sending.token.imageUrl} localIcon={sending.token.localIcon} size={TOKEN_ICON_SIZE} />
+                  </View>
+                )
+              : headline ? <Text variant='section' numberOfLines={2}>{headline}</Text> : null}
             {message.warning ? <InlineAlert tone='warning' title={message.warning} /> : null}
             <Pressable
               accessibilityRole='button'
@@ -57,9 +78,9 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
               style={styles.toggle}
               testID={`dapp-details-toggle-${message.position}`}
             >
-              <Icon name='info' size={18} color={colors.icon.secondary} />
-              <Text variant='meta' color='secondary' style={styles.toggleLabel}>{open ? 'Hide details' : 'View details'}</Text>
-              <Icon name={open ? 'chevronUp' : 'chevronDown'} size={18} color={colors.icon.primary} />
+              <Icon name='info' size={22} color={colors.icon.primary} />
+              <Text variant='body' color='secondary' style={[styles.label, styles.toggleLabel]}>{open ? 'Hide details' : 'View details'}</Text>
+              <Icon name={open ? 'chevronUp' : 'chevronDown'} size={20} color={colors.icon.primary} />
             </Pressable>
             {open && message.details.map(detail => (
               <KeyValueRow
@@ -96,7 +117,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
           </View>
         );
       })}
-      {codeReviewPending ? <Text variant='meta' color='warning'>Open every code file to enable approval.</Text> : null}
+      {codeReviewPending ? <Text variant='meta' color='warning'>Open the details and every code file to enable approval.</Text> : null}
     </>
   );
 };

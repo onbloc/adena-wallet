@@ -1,7 +1,8 @@
-import { makeStyles, radius, spacing } from '../../../theme';
+import { makeStyles, radius, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
-  root: { gap: spacing.space12 },
+  root: { gap: spacing.space8 },
   // Inverted pill, as in the design's URL bar.
-  pill: { borderRadius: radius.input, backgroundColor: colors.action.primary, paddingHorizontal: spacing.space16, paddingVertical: spacing.space12, gap: 2 },
+  pill: { minHeight: sizes.control, justifyContent: 'center', borderRadius: radius.input, backgroundColor: colors.action.primary, paddingHorizontal: spacing.space16 },
+  host: { fontSize: 15, lineHeight: 20 },
 }));

@@ -16,8 +16,12 @@ describe('DappMessageList', () => {
     const view = await render(<DappMessageList messages={messages} onToggleCode={onToggleCode} codeReviewPending />);
 
     expect(screen.getByText('This runs code with your account\'s permissions.')).toBeTruthy();
+    expect(screen.getByText('Open the details and every code file to enable approval.')).toBeTruthy();
+    expect(screen.getByText('View details')).toBeTruthy();
+    expect(screen.queryByText('main.gno · 2 lines')).toBeNull();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    expect(screen.getByText('Hide details')).toBeTruthy();
     expect(screen.getByText('main.gno · 2 lines')).toBeTruthy();
-    expect(screen.getByText('Open every code file to enable approval.')).toBeTruthy();
     expect(screen.queryByTestId('dapp-code-body-0:0')).toBeNull();
     await fireEvent.press(screen.getByTestId('dapp-code-toggle-0:0'));
     expect(onToggleCode).toHaveBeenCalledWith('0:0');
@@ -28,18 +32,42 @@ describe('DappMessageList', () => {
   });
 });
 
-describe('DappRequester', () => {
-  it('labels the self-declared origin as unverified and shows the Android caller', async () => {
-    await render(<DappRequester dappName='Example' origin='https://dapp.example.com' callerPackage='com.android.chrome' />);
+describe('DappMessageList sending', () => {
+  const transfer = {
+    title: 'Transfer',
+    details: [{ label: 'To', value: 'g1recipient' }, { label: 'Amount', value: '2.182 GNOT' }],
+    sending: { amount: '2.182 GNOT', usd: '$6,093.12', token: { symbol: 'GNOT' } },
+  };
 
-    expect(screen.getByTestId('dapp-origin').props.children).toBe('https://dapp.example.com');
-    expect(screen.getByText('Unverified app')).toBeTruthy();
+  it('headlines a value transfer as Sending with its USD value', async () => {
+    await render(<DappMessageList messages={[transfer]} />);
+
+    expect(screen.getByText('Sending')).toBeTruthy();
+    expect(screen.queryByText('Transfer')).toBeNull();
+    expect(screen.getByText('2.182 GNOT')).toBeTruthy();
+    expect(screen.getByText('($6,093.12)')).toBeTruthy();
+    expect(screen.getByText('G')).toBeTruthy();
+  });
+
+  it('leaves the USD line out when the token has no price', async () => {
+    await render(<DappMessageList messages={[{ ...transfer, sending: { ...transfer.sending, usd: undefined } }]} />);
+
+    expect(screen.queryByText(/\(\$/)).toBeNull();
+  });
+});
+
+describe('DappRequester', () => {
+  it('shows the host of the self-declared origin and the Android caller', async () => {
+    await render(<DappRequester origin='https://dapp.example.com:8443/path?q=1' callerPackage='com.android.chrome' />);
+
+    expect(screen.getByTestId('dapp-origin').props.children).toBe('dapp.example.com:8443');
     expect(screen.getByText('Opened by com.android.chrome (reported by Android)')).toBeTruthy();
   });
 
-  it('omits the caller line when Android did not report one', async () => {
-    await render(<DappRequester dappName='Example' origin='exampleapp:' />);
+  it('keeps a scheme-only origin and omits the caller line when Android did not report one', async () => {
+    await render(<DappRequester origin='exampleapp:' />);
 
+    expect(screen.getByTestId('dapp-origin').props.children).toBe('exampleapp:');
     expect(screen.queryByTestId('dapp-caller')).toBeNull();
   });
 });

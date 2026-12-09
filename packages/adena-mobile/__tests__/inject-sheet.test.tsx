@@ -65,7 +65,7 @@ describe('Android overlay inject sheet', () => {
 
     const approve = await screen.findByRole('button', { name: 'Confirm' });
 
-    await waitFor(() => expect(screen.getByText('Network cost')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
     await fireEvent.press(approve);
 
     await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
@@ -91,7 +91,7 @@ describe('Android overlay inject sheet', () => {
       params: { messages: [{ type: '/vm.m_call', value: { caller: env.container.accountService.getAddress(account, network), pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
     }));
 
-    await waitFor(() => expect(screen.getByText('Network cost')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
     expect(await screen.findByText('A previous transaction is not confirmed yet.')).toBeTruthy();
@@ -162,6 +162,8 @@ describe('Android overlay inject sheet', () => {
     expect(await screen.findByText(/runs code with your account's permissions/)).toBeTruthy();
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
     expect(screen.getByRole('button', { name: 'Confirm' }).props.accessibilityState?.disabled).toBe(true);
+    expect(screen.getByText('Unverified smart contract')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
     await fireEvent.press(screen.getByTestId('dapp-code-toggle-0:0'));
     expect(screen.getByTestId('dapp-code-body-0:0').props.children).toBe('package main\n\nfunc main() { drain() }');
     expect(screen.getByRole('button', { name: 'Confirm' }).props.accessibilityState?.disabled).toBe(false);

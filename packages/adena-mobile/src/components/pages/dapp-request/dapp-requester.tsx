@@ -2,11 +2,9 @@ import React, { ReactElement } from 'react';
 import { StyleProp, View, ViewStyle } from 'react-native';
 
 import { Text } from '../../atoms';
-import { InlineAlert } from '../../molecules';
 import { useStyles } from './dapp-requester.styles';
 
 export interface DappRequesterProps {
-  dappName?: string;
   // Callback origin declared by the request itself.
   origin?: string;
   // Android launching package reported by the system.
@@ -14,22 +12,23 @@ export interface DappRequesterProps {
   style?: StyleProp<ViewStyle>;
 }
 
-// Origins are self-declared, so every request carries the unverified notice.
-export const DappRequester = ({ dappName, origin, callerPackage, style }: DappRequesterProps): ReactElement => {
+const HOST = /^[a-z][a-z\d+.-]*:\/\/(?:[^@/?#]*@)?([^/?#]+)/i;
+
+// "https://app.example.com" -> "app.example.com"; scheme-only origins ("exampleapp:") stay as they are.
+export const hostOf = (origin: string): string => HOST.exec(origin)?.[1] ?? origin;
+
+// URL bar with the requesting site's host, and the Android caller when the system reported one.
+export const DappRequester = ({ origin, callerPackage, style }: DappRequesterProps): ReactElement => {
   const styles = useStyles();
 
   return (
     <View style={[styles.root, style]}>
       <View style={styles.pill}>
-        {dappName ? <Text variant='row' color='inverse' numberOfLines={1}>{dappName}</Text> : null}
-        {origin ? <Text variant='meta' color='inverse' numberOfLines={2} testID='dapp-origin'>{origin}</Text> : null}
+        <Text variant='body' color='inverse' numberOfLines={1} style={styles.host} testID='dapp-origin'>
+          {origin ? hostOf(origin) : '-'}
+        </Text>
       </View>
       {callerPackage ? <Text variant='meta' color='secondary' testID='dapp-caller'>{`Opened by ${callerPackage} (reported by Android)`}</Text> : null}
-      <InlineAlert
-        tone='warning'
-        title='Unverified app'
-        description='The name and return address are provided by the app. Make sure you trust it before proceeding.'
-      />
     </View>
   );
 };
