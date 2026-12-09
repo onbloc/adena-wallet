@@ -48,7 +48,7 @@ const createApi = () => {
   return { api, registrations };
 };
 
-const setup = async (permission?: NotificationPermission) => {
+const setup = async (permission?: NotificationPermission, relayTopics: () => string[] = () => []) => {
   const { container } = createTestContainer();
 
   await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
@@ -63,12 +63,52 @@ const setup = async (permission?: NotificationPermission) => {
     container.networkService,
     () => 'en',
     new KeyringSubscriptionSigner(container.keyringSession),
+    relayTopics,
   );
 
   return { container, store, push, api, registrations, service };
 };
 
 describe('NotificationService', () => {
+  describe('relay topics', () => {
+    const TOPIC_A = 'a'.repeat(64);
+    const TOPIC_B = 'b'.repeat(64);
+
+    it('registers connected web app topics with no activity while notifications are off', async () => {
+      let topics = [TOPIC_B, TOPIC_A, TOPIC_B];
+      const { service, registrations, api } = await setup(NotificationPermission.GRANTED, () => topics);
+
+      await service.sync();
+      expect(registrations.at(-1)?.registration).toEqual({
+        token: 'token-1',
+        platform: 'android',
+        subscriptions: [],
+        topics: [],
+        relayTopics: [TOPIC_A, TOPIC_B],
+        locale: 'en',
+      });
+
+      topics = [];
+      await service.sync();
+      expect(api.unregister).toHaveBeenCalledTimes(1);
+    });
+
+    it('adds the topics to an enabled registration', async () => {
+      const { service, registrations } = await setup(undefined, () => [TOPIC_A]);
+
+      await service.setEnabled(true);
+      expect(registrations.at(-1)?.registration).toMatchObject({ topics: ['received', 'sent', 'swap'], relayTopics: [TOPIC_A] });
+      expect(registrations.at(-1)?.registration.subscriptions).toHaveLength(1);
+    });
+
+    it('needs push permission', async () => {
+      const { service, api } = await setup(NotificationPermission.DENIED, () => [TOPIC_A]);
+
+      await service.sync();
+      expect(api.register).not.toHaveBeenCalled();
+    });
+  });
+
   it('starts off and registers nothing', async () => {
     const { service, api } = await setup();
 

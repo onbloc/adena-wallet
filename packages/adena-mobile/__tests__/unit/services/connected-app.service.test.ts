@@ -17,6 +17,23 @@ describe('ConnectedAppService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('notifies listeners when connections are removed, not when added', () => {
+    const removed = jest.fn();
+    const stop = service.onRemoved(removed);
+
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1');
+    expect(removed).not.toHaveBeenCalled();
+
+    service.disconnect(ORIGIN);
+    service.removeAccount('a1');
+    service.clear();
+    expect(removed).toHaveBeenCalledTimes(3);
+
+    stop();
+    service.clear();
+    expect(removed).toHaveBeenCalledTimes(3);
+  });
+
   it('records a new connection', () => {
     expect(service.touch(ORIGIN, { name: 'Example', icon: 'https://dapp.example.com/icon.png' }, 'a', 'net-1')).toEqual({
       origin: ORIGIN, name: 'Example', icon: 'https://dapp.example.com/icon.png', accountId: 'a', networkId: 'net-1', connectedAt: 1000, lastUsedAt: 1000,

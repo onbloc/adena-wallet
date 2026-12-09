@@ -77,4 +77,17 @@ describe('useNotificationSync', () => {
     await act(async () => open({ messageId: 'm2', data: {} }));
     expect(navigate).toHaveBeenCalledTimes(2);
   });
+
+  it('leaves relay request pushes to the relay: no toast and no Activity', async () => {
+    const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
+    const relayPush = { title: 'Adena', body: 'A connected app sent a request. Open Adena to review it.', data: { type: 'relay_request', topic: 'a'.repeat(64) } };
+
+    jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
+    await render(true);
+    await act(async () => deliver(relayPush));
+    await act(async () => open({ messageId: 'm3', ...relayPush }));
+
+    expect(useToastStore.getState().toast).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });

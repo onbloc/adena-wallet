@@ -1,0 +1,344 @@
+import { buildCallbackUrl } from '../../../src/deeplink/dapp-protocol';
+import { DappMethod, DappRequest, DappResponseStatus } from '../../../src/domain/dapp';
+import { RelayClient, RelayInboundMessage, RelayPublishOptions } from '../../../src/infrastructure/relay/relay-client';
+import { createRelayKeyPair, deriveSessionKey, openRelayMessage, relayTopicOf, sealRelayMessage } from '../../../src/relay/relay-crypto';
+import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
+import { StorageConnectedAppRepository } from '../../../src/repositories/connected-app.repository';
+import { MemoryRelaySessionRepository } from '../../../src/repositories/relay-session.repository';
+import { AccountService } from '../../../src/services/account.service';
+import { ConnectedAppService } from '../../../src/services/connected-app.service';
+import { PROPOSAL_WAIT_MS, RelayService } from '../../../src/services/relay.service';
+import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { randomBytes } from '../../../src/utils/id';
+
+const NOW = 1_765_000_000_000;
+const ORIGIN = 'https://gnoswap.io';
+const DAPP = { name: 'GnoSwap', url: 'https://gnoswap.io/swap' };
+
+class FakeRelayClient implements RelayClient {
+  topics: string[] = [];
+  published: { topic: string; message: string; options: RelayPublishOptions }[] = [];
+  acked: string[] = [];
+  started = false;
+  failPublish = false;
+  private listener: ((message: RelayInboundMessage) => void) | null = null;
+
+  history: string[][] = [];
+
+  setTopics(topics: readonly string[]): void {
+    this.topics = [...topics];
+    this.history.push([...topics]);
+  }
+
+  start(): void {
+    this.started = true;
+  }
+
+  stop(): void {
+    this.started = false;
+  }
+
+  async publish(topic: string, message: string, options: RelayPublishOptions): Promise<string> {
+    if (this.failPublish) {
+      throw new Error('offline');
+    }
+
+    this.published.push({ topic, message, options });
+    return `m${this.published.length}`;
+  }
+
+  ack(_topic: string, messageId: string): void {
+    this.acked.push(messageId);
+  }
+
+  onMessage(listener: (message: RelayInboundMessage) => void): () => void {
+    this.listener = listener;
+    return () => undefined;
+  }
+
+  deliver(topic: string, messageId: string, message: string): void {
+    this.listener?.({ topic, messageId, message });
+  }
+
+  lastOn(topic: string, key: Uint8Array): Record<string, unknown> {
+    const last = this.published.filter(item => item.topic === topic).at(-1);
+
+    return openRelayMessage(key, last!.message) as Record<string, unknown>;
+  }
+}
+
+// The web app's side of the protocol.
+const createDapp = () => {
+  const pairingKey = randomBytes(32);
+  const keys = createRelayKeyPair();
+
+  return {
+    pairingKey,
+    keys,
+    pairingTopic: relayTopicOf(pairingKey),
+    url: `adena://pair?v=1&key=${Buffer.from(pairingKey).toString('base64url')}&expiresAt=${NOW + 60_000}`,
+    proposal: (overrides: Record<string, unknown> = {}) => sealRelayMessage(pairingKey, {
+      type: 'pair_proposal',
+      id: 'p1',
+      publicKey: Buffer.from(keys.publicKey).toString('base64url'),
+      dapp: DAPP,
+      chainId: 'test',
+      expiresAt: NOW + 60_000,
+      ...overrides,
+    }),
+  };
+};
+
+describe('RelayService', () => {
+  let client: FakeRelayClient;
+  let connectedApps: ConnectedAppService;
+  let repository: MemoryRelaySessionRepository;
+  let service: RelayService;
+  let received: DappRequest[];
+
+  beforeEach(() => {
+    client = new FakeRelayClient();
+    connectedApps = new ConnectedAppService(new StorageConnectedAppRepository(new MemoryKeyValueStore()));
+    repository = new MemoryRelaySessionRepository();
+    service = new RelayService(repository, client, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+    received = [];
+    service.setRequestHandler((request) => {
+      received.push(request);
+      return true;
+    });
+  });
+
+  // Scans, receives the proposal and approves it like DappService.approveConnect does.
+  const connect = async (dapp = createDapp()) => {
+    const pending = service.pair(dapp.url);
+
+    // Relay message ids are unique per message.
+    client.deliver(dapp.pairingTopic, `proposal-${dapp.pairingTopic}`, dapp.proposal());
+    const request = await pending;
+
+    connectedApps.touch(request.callbackOrigin, request.dapp, 'acc1', 'net1');
+    await service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: request.requestId, status: DappResponseStatus.SUCCESS, data: { address: 'g1me' } }));
+
+    const response = client.lastOn(dapp.pairingTopic, dapp.pairingKey);
+    const sessionKey = deriveSessionKey(dapp.keys.privateKey, Buffer.from(response.publicKey as string, 'base64url'), dapp.pairingKey);
+
+    return { dapp, request, response, sessionKey, sessionTopic: relayTopicOf(sessionKey) };
+  };
+
+  it('turns a proposal into a connect request answered over the pairing topic', async () => {
+    const { request, response, sessionTopic, dapp } = await connect();
+
+    expect(request).toEqual({
+      requestId: 'p1',
+      method: DappMethod.CONNECT,
+      callbackUrl: relayCallbackUrl(dapp.pairingTopic),
+      callbackOrigin: ORIGIN,
+      dapp: DAPP,
+      chainId: 'test',
+      expiresAt: NOW + 60_000,
+      receivedAt: NOW,
+    });
+    expect(response).toMatchObject({
+      type: 'pair_response',
+      id: 'p1',
+      response: { requestId: 'p1', status: 'success', data: { address: 'g1me' } },
+      expiresAt: NOW + 7 * 24 * 60 * 60 * 1000,
+    });
+    expect(service.getTopics()).toEqual([sessionTopic]);
+    expect(client.topics).toEqual([sessionTopic]);
+    expect(repository.getSessions()[0]).toMatchObject({ topic: sessionTopic, origin: ORIGIN, accountId: 'acc1' });
+    expect(client.acked).toContain(`proposal-${dapp.pairingTopic}`);
+  });
+
+  it('never leaves the connection without topics while approving', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal-x', dapp.proposal());
+    const request = await pending;
+    const before = client.history.length;
+
+    connectedApps.touch(request.callbackOrigin, request.dapp, 'acc1', 'net1');
+    await service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.SUCCESS }));
+
+    expect(client.history.slice(before).every(topics => topics.length > 0)).toBe(true);
+  });
+
+  it('queues session requests and sends their answers back encrypted', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm-req', sealRelayMessage(sessionKey, {
+      type: 'request',
+      id: 'r1',
+      method: 'sign-and-broadcast',
+      chainId: 'test',
+      expiresAt: NOW + 60_000,
+      params: { messages: [{ type: '/vm.m_call' }], memo: 'swap' },
+    }));
+
+    expect(received).toEqual([expect.objectContaining({
+      requestId: 'r1',
+      method: DappMethod.SIGN_AND_BROADCAST,
+      callbackUrl: relayCallbackUrl(sessionTopic),
+      callbackOrigin: ORIGIN,
+      dapp: DAPP,
+      chainId: 'test',
+      messages: [{ type: '/vm.m_call' }],
+      memo: 'swap',
+    })]);
+    expect(client.acked).toContain('m-req');
+
+    // A redelivered message is not queued twice.
+    client.deliver(sessionTopic, 'm-req', sealRelayMessage(sessionKey, { type: 'request', id: 'r1' }));
+    expect(received).toHaveLength(1);
+
+    await service.handleCallback(buildCallbackUrl(received[0].callbackUrl!, { requestId: 'r1', status: DappResponseStatus.SUCCESS, data: { hash: 'H' } }));
+    expect(client.lastOn(sessionTopic, sessionKey)).toEqual({
+      type: 'response',
+      id: 'r1',
+      response: { requestId: 'r1', status: 'success', data: { hash: 'H' } },
+    });
+    expect(client.published.at(-1)?.options).toEqual({ ttl: 3600 });
+  });
+
+  it('answers invalid or unsupported session requests with a failure', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method connect' } } });
+
+    client.deliver(sessionTopic, 'm2', sealRelayMessage(sessionKey, { type: 'request', id: 'r2', method: 'sign-transaction', chainId: 'test', params: { messages: [] } }));
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r2', response: { error: { message: 'expiresAt is required for transaction requests' } } });
+    expect(received).toHaveLength(0);
+  });
+
+  it('tells the app when the queue is full, and leaves requests unacked until a handler is set', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const request = (id: string) => sealRelayMessage(sessionKey, {
+      type: 'request', id, method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 1000, params: { messages: [] },
+    });
+
+    service.setRequestHandler(() => false);
+    client.deliver(sessionTopic, 'm1', request('r1'));
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { code: 'REQUEST_IN_PROGRESS' } } });
+
+    service.setRequestHandler(null);
+    client.deliver(sessionTopic, 'm2', request('r2'));
+    expect(client.acked).not.toContain('m2');
+  });
+
+  it('ignores messages it cannot decrypt', async () => {
+    const { sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(randomBytes(32), { type: 'request', id: 'r1' }));
+    expect(received).toHaveLength(0);
+    expect(client.acked).toContain('m1');
+  });
+
+  it('sends a rejection without creating a session', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal());
+    const request = await pending;
+
+    await service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.FAILURE, error: { code: 'USER_REJECTED', message: 'no' } }));
+
+    const response = client.lastOn(dapp.pairingTopic, dapp.pairingKey);
+
+    expect(response).toEqual({ type: 'pair_response', id: 'p1', response: { requestId: 'p1', status: 'failure', error: { code: 'USER_REJECTED', message: 'no' } } });
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.topics).toEqual([]);
+  });
+
+  it('drops the session again when its key cannot be sent', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal());
+    const request = await pending;
+
+    client.failPublish = true;
+    await expect(service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.SUCCESS }))).rejects.toThrow('offline');
+    expect(repository.getSessions()).toEqual([]);
+  });
+
+  it('gives up when the app never sends its proposal', async () => {
+    jest.useFakeTimers();
+
+    try {
+      const dapp = createDapp();
+      const pending = service.pair(dapp.url);
+
+      expect(client.topics).toEqual([dapp.pairingTopic]);
+      jest.advanceTimersByTime(PROPOSAL_WAIT_MS);
+      await expect(pending).rejects.toThrow('The app did not respond');
+      expect(client.topics).toEqual([]);
+    }
+    finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('rejects an invalid proposal', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal({ dapp: { name: 'X', url: 'http://x.io' } }));
+    await expect(pending).rejects.toThrow('dapp.url must be an https URL');
+  });
+
+  it('ends the session when the dApp deletes it', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const changed = jest.fn();
+
+    service.onSessionsChanged(changed);
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, { type: 'session_delete', id: 'd1' }));
+
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.topics).toEqual([]);
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it('tells the dApp when the user disconnects the app', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    connectedApps.disconnect(ORIGIN);
+    await Promise.resolve();
+
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'session_delete' });
+  });
+
+  it('replaces an earlier session of the same app and account', async () => {
+    const first = await connect();
+    const second = await connect();
+
+    expect(service.getTopics()).toEqual([second.sessionTopic]);
+    expect(client.lastOn(first.sessionTopic, first.sessionKey)).toMatchObject({ type: 'session_delete' });
+  });
+
+  it('forgets expired sessions on start', async () => {
+    const { sessionTopic } = await connect();
+    const later = new RelayService(repository, client, connectedApps, {} as AccountService, () => NOW + 8 * 24 * 60 * 60 * 1000);
+
+    expect(later.getTopics()).toEqual([]);
+    later.start();
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.published.some(item => item.topic === sessionTopic && item.options.ttl === 604800)).toBe(false);
+  });
+
+  it('refuses to pair without a relay', async () => {
+    const offline = new RelayService(new MemoryRelaySessionRepository(), null, connectedApps, {} as AccountService, () => NOW);
+
+    expect(offline.isAvailable()).toBe(false);
+    await expect(offline.pair(createDapp().url)).rejects.toThrow('not available');
+  });
+
+  it('keeps one client id per install', () => {
+    const id = service.clientId();
+
+    expect(id).toMatch(/^[0-9a-f]{64}$/);
+    expect(service.clientId()).toBe(id);
+  });
+});

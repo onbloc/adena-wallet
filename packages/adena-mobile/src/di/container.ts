@@ -4,6 +4,7 @@ import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
 import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
+import { RelayClient, WebSocketRelayClient } from '../infrastructure/relay/relay-client';
 import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
@@ -25,6 +26,7 @@ import { PendingBroadcastRepository, StoragePendingBroadcastRepository } from '.
 import { StoragePreferenceRepository } from '../repositories/preference.repository';
 import { ApiPriceRepository, PriceRepository } from '../repositories/price.repository';
 import { StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
+import { StorageRelaySessionRepository } from '../repositories/relay-session.repository';
 import { StorageTokenListRepository } from '../repositories/token-list.repository';
 import { SecureVaultRepository } from '../repositories/vault.repository';
 import { DEX_API_CONFIG, ONRAMP_CONFIG, OnrampConfig } from '../resources';
@@ -54,6 +56,7 @@ import { OnrampService } from '../services/onramp.service';
 import { PasswordAttemptLimiter } from '../services/password-attempt-limiter';
 import { PreferenceService } from '../services/preference.service';
 import { PriceService } from '../services/price.service';
+import { RelayService } from '../services/relay.service';
 import { ResetMarker } from '../services/reset-marker';
 import { RestoreMarker } from '../services/restore-marker';
 import { KeyringSubscriptionSigner } from '../services/subscription-signer';
@@ -96,6 +99,8 @@ export interface Infrastructure {
   notificationApi?: NotificationRegistrationApi;
   // Firebase App Check in the native container; registration requests carry no attestation when omitted.
   appCheckToken?: AppCheckTokenSource;
+  // Web dApp relay; defaults to REMOTE_RESOURCES.relayUrl (null, unavailable, while empty).
+  relayClient?: RelayClient | null;
 }
 
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
@@ -127,6 +132,7 @@ export interface Services {
   cloudBackupService: CloudBackupService;
   backupReminder: BackupReminder;
   notificationService: NotificationService;
+  relayService: RelayService;
 }
 
 export type AppContainer = Services & {
@@ -186,6 +192,16 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     infra.now,
   );
 
+  const relayService: RelayService = overrides.relayService ?? new RelayService(
+    new StorageRelaySessionRepository(keyValueStore),
+    infra.relayClient !== undefined
+      ? infra.relayClient
+      : REMOTE_RESOURCES.relayUrl ? new WebSocketRelayClient(REMOTE_RESOURCES.relayUrl, () => relayService.clientId()) : null,
+    connectedAppService,
+    accountService,
+    infra.now,
+  );
+
   return {
     keyringSession,
     chainRegistry,
@@ -225,6 +241,8 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
       networkService,
       () => preferenceRepository.get().language,
       new KeyringSubscriptionSigner(keyringSession),
+      () => relayService.getTopics(),
     ),
+    relayService,
   };
 };

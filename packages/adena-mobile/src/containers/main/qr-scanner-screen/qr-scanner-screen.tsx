@@ -16,6 +16,7 @@ import { useHaptics } from '../../../hooks/use-haptics';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { scanQrFromPhotos } from '../../../infrastructure/media/qr-image-scanner';
 import { MainStackParamList } from '../../../navigation/types';
+import { isRelayPairingUrl } from '../../../relay/relay-protocol';
 import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { parseRecipientQr } from '../../../utils/recipient-qr';
@@ -33,7 +34,7 @@ const isValidRequestUrl = (url: string): boolean => {
 
 export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'QrScanner'>): ReactElement => {
   const returnKey = route.params?.returnKey;
-  const { chainRegistry } = useContainer();
+  const { chainRegistry, relayService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const copy = useCopyToClipboard();
   const showToast = useToastStore(state => state.show);
@@ -87,6 +88,36 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   // Codes keep arriving every frame; only the first valid one is used.
   const handlePayloads = (payloads: string[]): void => {
     if (doneRef.current || payloads.length === 0) {
+      return;
+    }
+
+    // A web app's pairing QR: the connect request arrives over the relay after the scanner closes.
+    const pairingUrl = returnKey ? undefined : payloads.map(payload => payload.trim()).find(isRelayPairingUrl);
+
+    if (pairingUrl) {
+      if (!relayService.isAvailable()) {
+        setError('Connecting to web apps is not available yet.');
+        return;
+      }
+
+      try {
+        relayService.parsePairing(pairingUrl);
+      }
+      catch (pairingError) {
+        setError(toErrorMessage(pairingError, 'This connection QR code is invalid.'));
+        return;
+      }
+
+      finish();
+      showToast('Connecting to the app…', 'info');
+      relayService.pair(pairingUrl).then((request) => {
+        if (!useDappRequestStore.getState().enqueue(request)) {
+          showToast('Too many pending requests. Try again later.', 'error');
+        }
+      }, (pairingError) => {
+        showToast(toErrorMessage(pairingError, 'Could not connect to the app.'), 'error');
+      });
+      navigation.goBack();
       return;
     }
 

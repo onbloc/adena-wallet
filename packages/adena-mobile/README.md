@@ -124,7 +124,7 @@ Settings → *Notifications* opens a screen with *Allow notifications* and one s
 
 * **Transport**: Firebase Cloud Messaging on both platforms (`@react-native-firebase/messaging`, `src/infrastructure/push/firebase-push-messaging.ts`). `firebase.json` turns FCM auto-init off, so no FCM token exists until the user turns notifications on.
 * **Permission**: turning the switch on asks the OS (iOS prompt / Android 13+ `POST_NOTIFICATIONS`); the switch stays off if it is refused, and the screen links to the system settings. *Enable* on the onboarding *Turn on push notifications* step does the same but only saves the choice; the device registers when onboarding finishes. *Skip* leaves notifications off.
-* **Registration** (`NotificationService`): `PUT {notificationApiBase}/v1/devices/{installationId}` with `{ token, platform, subscriptions: [{ chainId, address, publicKey, signature }], topics, locale }`. Turning notifications off (or revoking the OS permission) sends `DELETE /v1/devices/{installationId}`; a factory reset does the same and drops the FCM token. Syncs run on unlock, account/network changes, app foreground, token refresh and every switch change, and are skipped when nothing changed.
+* **Registration** (`NotificationService`): `PUT {notificationApiBase}/v1/devices/{installationId}` with `{ token, platform, subscriptions: [{ chainId, address, publicKey, signature }], topics, relayTopics?, locale }`. Turning notifications off (or revoking the OS permission) sends `DELETE /v1/devices/{installationId}`, unless a connected web app still needs wake-ups: then the device stays registered with no addresses or topics, only `relayTopics` (see *Web dApps over the relay*); a factory reset does the same and drops the FCM token. Syncs run on unlock, account/network changes, app foreground, token refresh and every switch change, and are skipped when nothing changed.
 * **Device identity**: each install creates a random `installationId` and a 256-bit `deviceSecret`. Both requests send `Authorization: Bearer <deviceSecret>`. On a `409` (the id is bound to another secret) the app creates a new identity and registers again.
 * **Address ownership**: only accounts with a key subscribe (watch-only accounts do not), up to 20 per device (`MAX_PUSH_SUBSCRIPTIONS`). Each subscription carries a secp256k1 signature by the account key over SHA-256 of `buildSubscriptionProofMessage` (`src/domain/notification.ts`):
   ```text
@@ -200,3 +200,22 @@ xcrun simctl openurl booted "adena://request?payload=<base64url JSON>"
 ```
 
 Build the payload with `buildDappRequestUrl` (`src/deeplink/dapp-protocol.ts`) or see the protocol notes at the top of that file.
+
+### Web dApps over the relay
+
+A web app on another device (e.g. GnoSwap on a PC) connects through the Adena relay (`adena-push-service` `apps/relay`; protocol in its `docs/relay.md`).
+
+* **Pairing**: the app shows `adena://pair?v=1&key=<base64url 32 bytes>&expiresAt=<ms>` as a QR code (valid up to 10 minutes). Scanning it in Adena subscribes to `sha256(key)`, waits up to 20 s for the app's encrypted `pair_proposal`, and shows it as a normal connect request for the app's `https` origin. Approving sends the wallet's X25519 key; both sides derive the session key with HKDF-SHA256 (salt = pairing key).
+* **Requests**: `sign-transaction` / `sign-and-broadcast` requests on the session topic go through the same validation and request sheet as deep links; the answer goes back over the relay instead of a callback URL. Sessions last 7 days, are bound to the connected app and account, and end when either side sends `session_delete` or the app is disconnected in *Connected apps*.
+* **Wake-ups**: the relay is connected only while Adena is in the foreground. Session topics are added to the push registration (`relayTopics`), so the server can push "A connected app sent a request" while the app is closed; the device registers for them even when activity notifications are off, as long as the OS permission is granted.
+* **Storage**: the relay client id and session keys live in the encrypted MMKV store (`relay`), wiped by a factory reset.
+* `REMOTE_RESOURCES.relayUrl` (`src/config/endpoints.ts`) is empty until the relay is deployed; pairing codes are refused meanwhile.
+
+`scripts/relay-dapp.mjs` plays the web app against a running relay (Node 22+):
+
+```bash
+node scripts/relay-dapp.mjs --relay ws://127.0.0.1:8082 --chain dev.gnoswap
+node scripts/relay-dapp.mjs --relay ws://127.0.0.1:8082 --chain dev.gnoswap --caller <g1 sender> --send <g1 recipient>:1ugnot
+```
+
+It prints the pairing link (render it with e.g. `qrencode -t ansiutf8 '<link>'`), waits for the approval, sends the transaction request if one is given, prints the answer and ends the session (`--keep` leaves it open).
