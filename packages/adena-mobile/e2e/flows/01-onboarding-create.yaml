@@ -28,12 +28,16 @@ tags: [onboarding, smoke]
     centerElement: true
 - tapOn:
     id: backup-reveal
-# Keep the 12 words for the verification step.
+# Keep the 24 words for the verification step; the lower rows may need a scroll.
 - evalScript: ${output.n = 1}
 - evalScript: ${output.phrase = ''}
 - repeat:
-    times: 12
+    times: 24
     commands:
+      - scrollUntilVisible:
+          element:
+            id: mnemonic-word-${String(output.n)}
+          visibilityPercentage: 100
       - copyTextFrom:
           id: mnemonic-word-${String(output.n)}
       - evalScript: ${output.phrase = output.phrase + ' ' + maestro.copiedText}
