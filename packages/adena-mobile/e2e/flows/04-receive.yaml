@@ -8,6 +8,10 @@ tags: [wallet]
 - assertVisible: Receive
 - assertVisible: ${ADDRESS_HEAD}.*
 - tapOn: Copy address
-- tapOn: Close
+# The sheet has no X; it is dragged down by its handle.
+- swipe:
+    from:
+      id: sheet-drag-area
+    direction: DOWN
 - assertVisible:
     id: home-send

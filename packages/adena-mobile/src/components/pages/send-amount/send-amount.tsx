@@ -8,12 +8,12 @@ import { Avatar, Button, Divider, Icon, Text } from '../../atoms';
 import {
   AssetRow,
   BottomSheet,
+  FeeSelector,
   FeeSelectorProps,
   InlineAlert,
   KeypadKey,
   KeyValueRow,
   NumericKeypad,
-  ReviewSheet,
   Screen,
   SearchField,
   SectionLabel,
@@ -24,7 +24,7 @@ import {
 import { Trend } from '../../view-models';
 import { useStyles } from './send-amount.styles';
 
-// All labels are pre-formatted with their symbols (fees are always in the native token).
+// All labels are pre-formatted with their symbols.
 export interface TransferReview {
   amountLabel: string;
   // Bare number for the "You send" hero; falls back to `amountLabel`.
@@ -34,10 +34,9 @@ export interface TransferReview {
   recipientAddress: string;
   // Sending account's name.
   fromName?: string;
-  networkName: string;
   memo?: string;
-  totalLabel?: string;
-  totalFiatLabel?: string;
+  // Selected tier's fee (plus any storage deposit): USD when priced, otherwise in the fee token.
+  feeLabel: string;
   fee: FeeSelectorProps;
 }
 
@@ -58,11 +57,15 @@ export interface SendAmountPageProps {
   symbol: string;
   tokenLocalIcon?: LocalTokenIcon;
   tokenImageUrl?: string;
-  // Pre-formatted fiat estimate of the amount, e.g. "≈ $12.30".
+  // Pre-formatted fiat value of the amount, e.g. "$12.30".
   fiatLabel?: string;
   available?: string;
   recipientAddress: string;
   recipientLabel: string;
+  // e.g. "2 previous transfers"; the short address is shown without one.
+  recipientCaption?: string;
+  // Estimated network fee above the keypad, e.g. "<$0.01" or "0.0001 GNOT".
+  feeLabel?: string;
   onChangeRecipient?: () => void;
   error?: string;
   // Non-error status, e.g. a previous transfer still awaiting confirmation.
@@ -115,17 +118,18 @@ const TokenSelector = ({ symbol, localIcon, imageUrl, onPress }: TokenSelectorPr
 interface RecipientHeaderProps {
   label: string;
   address: string;
+  caption?: string;
   onPress?: () => void;
 }
 
-const RecipientHeader = ({ label, address, onPress }: RecipientHeaderProps): ReactElement => {
+const RecipientHeader = ({ label, address, caption, onPress }: RecipientHeaderProps): ReactElement => {
   const styles = useStyles();
   const content = (
     <>
-      <Avatar name={label} size={28} />
+      <Avatar name={label} size={24} />
       <View style={styles.recipientTexts}>
         <Text variant='row' numberOfLines={1}>{label}</Text>
-        <Text variant='meta' color='secondary' tabular numberOfLines={1}>{formatAddress(address)}</Text>
+        <Text variant='meta' color='secondary' tabular numberOfLines={1}>{caption ?? formatAddress(address)}</Text>
       </View>
     </>
   );
@@ -196,7 +200,7 @@ const TokenPickerSheet = ({ visible, options, onSelect, onClose }: TokenPickerSh
   const filtered = needle ? options.filter(option => option.name.toLowerCase().includes(needle) || option.symbol.toLowerCase().includes(needle)) : options;
 
   return (
-    <BottomSheet visible={visible} title='Select a token' onClose={onClose}>
+    <BottomSheet visible={visible} title='Select a token' hideClose onClose={onClose}>
       <SearchField value={query} onChangeText={setQuery} placeholder='Search tokens' />
       <SectionLabel label='Your tokens' />
       <ScrollView
@@ -225,6 +229,108 @@ const TokenPickerSheet = ({ visible, options, onSelect, onClose }: TokenPickerSh
   );
 };
 
+interface SendReviewProps {
+  review: TransferReview;
+  symbol: string;
+  confirming: boolean;
+  error?: string;
+  onConfirm: () => void;
+  onBack: () => void;
+}
+
+// Full-page review; the fee tier is picked in a sheet from the Network fee row.
+const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: SendReviewProps): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+  const [feeSheetVisible, setFeeSheetVisible] = useState(false);
+  const shortAddress = formatAddress(review.recipientAddress);
+  const styleFee = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.reviewRow, pressed && styles.pressed];
+
+  // Leaving mid-broadcast would let the same draft be confirmed again.
+  const handleBack = (): void => {
+    if (!confirming) {
+      onBack();
+    }
+  };
+
+  const openFeeSheet = (): void => setFeeSheetVisible(true);
+
+  const closeFeeSheet = (): void => setFeeSheetVisible(false);
+
+  return (
+    <Screen
+      testID='send-review-page'
+      header={<TopBar title='Review send' onBack={handleBack} />}
+      footer={(
+        <Button
+          label={`Send ${review.amountLabel}`}
+          loadingLabel='Broadcasting…'
+          loading={confirming}
+          disabled={review.fee.tooLow}
+          onPress={onConfirm}
+          testID='review-confirm'
+        />
+      )}
+    >
+      <View style={styles.reviewAmount}>
+        <Text variant='meta' color='secondary' style={styles.caps}>You send</Text>
+        {review.amountValue
+          ? (
+              <View style={styles.reviewAmountRow}>
+                <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.reviewAmountLabel}>{review.amountValue}</Text>
+                <Text variant='row'>{symbol}</Text>
+              </View>
+            )
+          : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{review.amountLabel}</Text>}
+        {review.amountFiatLabel ? <Text variant='body' color='secondary' tabular>{review.amountFiatLabel}</Text> : null}
+      </View>
+      <View style={styles.reviewRecipient} accessible accessibilityLabel={['To', review.recipientName, review.recipientAddress].filter(Boolean).join(', ')}>
+        <Text variant='meta' style={[styles.caps, styles.inverseMuted]}>To</Text>
+        <Text variant='section' color='inverse' tabular={!review.recipientName} numberOfLines={1}>{review.recipientName ?? shortAddress}</Text>
+        {review.recipientName ? <Text variant='meta' color='inverse' tabular style={styles.inverseMuted}>{shortAddress}</Text> : null}
+      </View>
+      <View>
+        {review.fromName && (
+          <>
+            <View style={styles.reviewRowWrap}><KeyValueRow label='From wallet' value={review.fromName} emphasis /></View>
+            <Divider />
+          </>
+        )}
+        <Pressable
+          accessibilityRole='button'
+          accessibilityLabel={`Network fee, ${review.feeLabel}`}
+          accessibilityHint='Changes the fee speed'
+          onPress={openFeeSheet}
+          style={styleFee}
+          testID='review-fee'
+        >
+          <Text variant='meta' color='secondary'>Network fee</Text>
+          <View style={styles.reviewRowValue}>
+            <Text variant='row' tabular numberOfLines={1} style={styles.reviewRowText}>{review.feeLabel}</Text>
+            <Icon name='chevronRight' size={16} color={colors.icon.secondary} />
+          </View>
+        </Pressable>
+        <Divider />
+        {review.memo
+          ? (
+              <>
+                <View style={styles.reviewRowWrap}><KeyValueRow label='Memo' value={review.memo} emphasis multiline /></View>
+                <Divider />
+              </>
+            )
+          : null}
+      </View>
+      {/* The fee sheet carries its own warning while open. */}
+      {review.fee.tooLow && !feeSheetVisible && <InlineAlert tone='error' title='Network fee too low' />}
+      {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
+      <BottomSheet visible={feeSheetVisible} title='Network fee' onClose={closeFeeSheet}>
+        <FeeSelector {...review.fee} />
+        <Button label='Done' onPress={closeFeeSheet} />
+      </BottomSheet>
+    </Screen>
+  );
+};
+
 // Below this window height (iPhone SE and mini) the keypad rows shrink so the form and keypad fit.
 const COMPACT_HEIGHT = 820;
 const COMPACT_KEY_HEIGHT = 44;
@@ -235,6 +341,19 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
   const { height } = useWindowDimensions();
   const maxDisabled = props.available === undefined;
   const styleMemo = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.memoRow, pressed && styles.pressed];
+
+  if (props.review) {
+    return (
+      <SendReview
+        review={props.review}
+        symbol={props.symbol}
+        confirming={props.confirming}
+        error={props.reviewError}
+        onConfirm={props.onConfirm}
+        onBack={props.onCloseReview}
+      />
+    );
+  }
 
   return (
     <Screen
@@ -252,7 +371,7 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
       )}
     >
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
-        <RecipientHeader label={props.recipientLabel} address={props.recipientAddress} onPress={props.onChangeRecipient} />
+        <RecipientHeader label={props.recipientLabel} address={props.recipientAddress} caption={props.recipientCaption} onPress={props.onChangeRecipient} />
         <Divider />
         <View style={styles.amountRow}>
           <Text variant='display' tabular numberOfLines={1} adjustsFontSizeToFit style={styles.amount}>
@@ -268,60 +387,26 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
           </Pressable>
         </View>
         <Divider />
+        {/* Memos stay reachable: exchanges need them to credit deposits. */}
         <Pressable accessibilityRole='button' accessibilityLabel={`Memo, ${props.memo || 'Optional'}`} onPress={props.onOpenMemo} style={styleMemo}>
           <Text variant='meta' color='secondary'>Memo</Text>
           <Text variant='meta' color={props.memo ? 'primary' : 'secondary'} numberOfLines={1} style={styles.memoValue}>{props.memo || 'Optional'}</Text>
           <Icon name='chevronRight' size={16} color={colors.icon.secondary} />
         </Pressable>
+        {/* Keeps its height while the estimate loads so the keypad does not jump. */}
+        <View style={styles.feeLine} testID='send-fee-estimate'>
+          {props.feeLabel && (
+            <>
+              <Text variant='meta' color='secondary'>Network fee</Text>
+              <Text variant='meta' color='secondary' tabular>{props.feeLabel}</Text>
+            </>
+          )}
+        </View>
         <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
         {/* Below the keypad so an alert appearing mid-entry never shifts the keys. */}
         {props.error && <InlineAlert tone='error' title={props.error} />}
         {!props.error && props.notice && <InlineAlert tone='warning' title={props.notice} />}
       </ScrollView>
-      {props.review && (
-        <ReviewSheet
-          visible
-          title='Review send'
-          rows={[
-            ...(props.review.fromName ? [{ label: 'From wallet', value: props.review.fromName, emphasis: true }] : []),
-            { label: 'Network', value: props.review.networkName, emphasis: true },
-            ...(props.review.memo ? [{ label: 'Memo', value: props.review.memo, multiline: true }] : []),
-          ]}
-          fee={props.review.fee}
-          totals={props.review.totalLabel !== undefined && (
-            <>
-              <Divider />
-              <KeyValueRow label='Total' value={props.review.totalLabel} emphasis />
-              {props.review.totalFiatLabel && (
-                <Text variant='meta' color='secondary' tabular align='right'>{`${props.review.totalFiatLabel} including network fee`}</Text>
-              )}
-            </>
-          )}
-          error={props.reviewError}
-          confirmLabel={`Send ${props.review.amountLabel}`}
-          confirming={props.confirming}
-          onConfirm={props.onConfirm}
-          onClose={props.onCloseReview}
-        >
-          <View style={styles.reviewAmount}>
-            <Text variant='meta' color='secondary' style={styles.caps}>You send</Text>
-            {props.review.amountValue
-              ? (
-                  <View style={styles.reviewAmountRow}>
-                    <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.reviewAmountLabel}>{props.review.amountValue}</Text>
-                    <Text variant='row'>{props.symbol}</Text>
-                  </View>
-                )
-              : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{props.review.amountLabel}</Text>}
-            {props.review.amountFiatLabel ? <Text variant='body' color='secondary' tabular>{props.review.amountFiatLabel}</Text> : null}
-          </View>
-          <View style={styles.reviewRecipient}>
-            <Text variant='meta' style={[styles.caps, styles.inverseMuted]}>To</Text>
-            {props.review.recipientName ? <Text variant='section' color='inverse'>{props.review.recipientName}</Text> : null}
-            <Text variant='meta' color='inverse' tabular selectable style={styles.inverseMuted}>{props.review.recipientAddress}</Text>
-          </View>
-        </ReviewSheet>
-      )}
       <MemoSheet visible={props.memoSheetVisible} memo={props.memo} onChangeMemo={props.onChangeMemo} onClose={props.onCloseMemo} />
       <TokenPickerSheet visible={props.tokenPickerVisible} options={props.tokenOptions} onSelect={props.onSelectToken} onClose={props.onCloseTokenPicker} />
     </Screen>

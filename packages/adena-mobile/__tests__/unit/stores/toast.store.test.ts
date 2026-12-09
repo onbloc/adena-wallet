@@ -26,6 +26,13 @@ describe('useToastStore', () => {
     expect(useToastStore.getState().toast?.id).not.toBe(id);
   });
 
+  it('places toasts at the bottom unless asked for the top banner', () => {
+    useToastStore.getState().show('Copied');
+    expect(useToastStore.getState().toast?.placement).toBe('bottom');
+    useToastStore.getState().show('Sent', StatusTone.SUCCESS, { placement: 'top' });
+    expect(useToastStore.getState().toast).toMatchObject({ placement: 'top', tone: 'success' });
+  });
+
   it('dismisses', () => {
     useToastStore.getState().show('x');
     useToastStore.getState().dismiss();

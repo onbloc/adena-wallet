@@ -10,8 +10,7 @@ const recipient = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const review = (overrides: Partial<TransferReview> = {}): TransferReview => ({
   amountLabel: '12.5 GNOT',
   recipientAddress: recipient,
-  networkName: 'Gno.land',
-  totalLabel: '12.5001 GNOT',
+  feeLabel: '0.0001 GNOT',
   fee: {
     options: [
       { tier: FeeTier.SLOW, label: 'Slow', feeLabel: '0.00005 GNOT' },
@@ -87,17 +86,28 @@ describe('SendAmountPage', () => {
     expect(screen.queryByText('Send 12.5 GNOT')).toBeNull();
   });
 
-  it('shows the fiat estimate and changes the recipient from its card', async () => {
-    const page = props({ fiatLabel: '≈ $4.20', onChangeRecipient: jest.fn() });
+  it('shows the fiat value, fee estimate and history caption and changes the recipient from its card', async () => {
+    const page = props({ fiatLabel: '$4.20', feeLabel: '<$0.01', recipientCaption: '2 previous transfers', onChangeRecipient: jest.fn() });
 
     await renderPage(<SendAmountPage {...page} />);
 
-    expect(screen.getByText('≈ $4.20')).toBeTruthy();
+    expect(screen.getByText('$4.20')).toBeTruthy();
+    expect(screen.getByText('Network fee')).toBeTruthy();
+    expect(screen.getByText('<$0.01')).toBeTruthy();
+    expect(screen.getByText('2 previous transfers')).toBeTruthy();
+    expect(screen.queryByText('g1jg8m...fvsqf5')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Select token, GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Alice, g1jg8m...fvsqf5' }));
 
     expect(page.onOpenTokenPicker).toHaveBeenCalledTimes(1);
     expect(page.onChangeRecipient).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the fee line empty until an estimate is available', async () => {
+    await renderPage(<SendAmountPage {...props()} />);
+
+    expect(screen.queryByText('Network fee')).toBeNull();
+    expect(screen.getByTestId('send-fee-estimate')).toBeTruthy();
   });
 
   it('keeps the recipient card static without a change handler', async () => {
@@ -107,17 +117,31 @@ describe('SendAmountPage', () => {
     expect(screen.getByText('Alice')).toBeTruthy();
   });
 
-  it('reviews the recipient name, fiat values and the total below the fee', async () => {
-    const transfer = review({ recipientName: 'Alice', amountFiatLabel: '≈ $5.00', totalFiatLabel: '≈ $5.01' });
+  it('reviews on a full page with the recipient name, a short address and the fee', async () => {
+    const transfer = review({ recipientName: 'Alice', amountFiatLabel: '$5.00', fromName: 'Account 1' });
 
     await renderPage(<SendAmountPage {...props({ review: transfer })} />);
 
+    expect(screen.getByText('Review send')).toBeTruthy();
+    expect(screen.getByText('You send')).toBeTruthy();
     expect(screen.getByText('To')).toBeTruthy();
-    expect(screen.getAllByText('Alice')).toHaveLength(2);
-    expect(screen.getByText(recipient)).toBeTruthy();
-    expect(screen.getByText('≈ $5.00')).toBeTruthy();
-    expect(screen.getByText('Total')).toBeTruthy();
-    expect(screen.getByText('≈ $5.01 including network fee')).toBeTruthy();
+    expect(screen.getByText('Alice')).toBeTruthy();
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    expect(screen.queryByText(recipient)).toBeNull();
+    expect(screen.getByText('$5.00')).toBeTruthy();
+    expect(screen.getByText('From wallet')).toBeTruthy();
+    expect(screen.getByText('Account 1')).toBeTruthy();
+    expect(screen.getByText('0.0001 GNOT')).toBeTruthy();
+    expect(screen.queryByText('Total')).toBeNull();
+    expect(screen.queryByText('Network')).toBeNull();
+    // The amount form is replaced, not covered.
+    expect(screen.queryByRole('keyboardkey', { name: '1' })).toBeNull();
+  });
+
+  it('shows the short address as the recipient without a name', async () => {
+    await renderPage(<SendAmountPage {...props({ review: review() })} />);
+
+    expect(screen.getAllByText('g1jg8m...fvsqf5')).toHaveLength(1);
   });
 
   it('shows placeholders, the error and blocks review while unavailable', async () => {
@@ -145,35 +169,38 @@ describe('SendAmountPage', () => {
     expect(page.onReview).not.toHaveBeenCalled();
   });
 
-  it('reviews the transfer with memo and total and reports confirm, fee and close', async () => {
+  it('reviews the memo and reports confirm, the fee sheet and back', async () => {
     const transfer = review({ memo: 'Rent for November' });
     const page = props({ amount: '999999999999.123456', memo: 'Rent for November', review: transfer, reviewError: 'Out of gas' });
 
     await renderPage(<SendAmountPage {...page} />);
 
-    expect(screen.getByText('12.5 GNOT')).toBeTruthy();
-    expect(screen.getAllByText('Rent for November')).toHaveLength(2);
-    expect(screen.getByText('12.5001 GNOT')).toBeTruthy();
+    expect(screen.getByText('Memo')).toBeTruthy();
+    expect(screen.getByText('Rent for November')).toBeTruthy();
     expect(screen.getByText('Out of gas')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Memo, Rent for November' })).toBeTruthy();
+    expect(screen.queryByText('Slow')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Network fee, 0.0001 GNOT' }));
     await fireEvent.press(screen.getByText('Slow'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByText('Slow')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Send 12.5 GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(transfer.fee.onSelect).toHaveBeenCalledWith(FeeTier.SLOW);
     expect(page.onConfirm).toHaveBeenCalledTimes(1);
     expect(page.onCloseReview).toHaveBeenCalledTimes(1);
   });
 
-  it('omits memo and total rows when absent and blocks closing while confirming', async () => {
-    const page = props({ review: review({ totalLabel: undefined }), confirming: true });
+  it('omits the memo row when absent, flags a low fee and ignores back while confirming', async () => {
+    const page = props({ review: review({ fee: { ...review().fee, tooLow: true } }), confirming: true });
 
     await renderPage(<SendAmountPage {...page} />);
 
-    expect(screen.queryByText('Total')).toBeNull();
-    expect(screen.getAllByText('Memo')).toHaveLength(1);
+    expect(screen.queryByText('Memo')).toBeNull();
+    expect(screen.getByText('Network fee too low')).toBeTruthy();
     expect(screen.getByText('Broadcasting…')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    expect(page.onCloseReview).not.toHaveBeenCalled();
   });
 
   it('edits the memo in its sheet', async () => {
@@ -196,11 +223,11 @@ describe('SendAmountPage', () => {
 
     await fireEvent.press(screen.getByText('Gno.land'));
     await fireEvent.press(screen.getByText('Gnoswap'));
-    await fireEvent.press(within(screen.getByText('Select a token').parent!.parent!).getByRole('button', { name: 'Close' }));
 
+    // Closes by drag or scrim only, as in the design.
+    expect(within(screen.getByText('Select a token').parent!.parent!).queryByRole('button', { name: 'Close' })).toBeNull();
     expect(page.onSelectToken).toHaveBeenNthCalledWith(1, 'ugnot');
     expect(page.onSelectToken).toHaveBeenNthCalledWith(2, 'gns');
-    expect(page.onCloseTokenPicker).toHaveBeenCalledTimes(1);
   });
 
   it('renders an empty token picker', async () => {

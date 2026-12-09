@@ -53,6 +53,28 @@ describe('ToastHost', () => {
   });
 });
 
+describe('ToastHost top banner', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    useToastStore.setState({ toast: null });
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it('shows a top banner below the status bar without a dismiss button and still times out', async () => {
+    await render(<SafeAreaProvider initialMetrics={{ ...metrics, insets: { ...metrics.insets, top: 47 } }}><ToastHost /></SafeAreaProvider>);
+    await act(async () => useToastStore.getState().show('Sent 1 GNOT to Alice', 'success', { placement: 'top' }));
+
+    expect(screen.getByText('Sent 1 GNOT to Alice')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
+    expect(screen.getByTestId('toast-banner')).toHaveStyle({ top: 55 });
+    await act(async () => {
+      jest.advanceTimersByTime(3000);
+    });
+    expect(screen.queryByText('Sent 1 GNOT to Alice')).toBeNull();
+  });
+});
+
 describe('ToastHost haptics', () => {
   it('plays success and error haptics for those toasts only', async () => {
     const play = jest.fn();

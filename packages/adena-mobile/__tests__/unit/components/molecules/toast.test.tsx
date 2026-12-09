@@ -23,4 +23,10 @@ describe('Toast', () => {
     expect(screen.getByText('Message')).toHaveStyle({ color });
     expect(screen.queryByRole('button')).toBeNull();
   });
+
+  it('renders the banner with success text and a primary icon', async () => {
+    await render(<Toast message='Sent 1 GNOT to Alice' tone='success' variant='banner' />);
+    expect(screen.getByText('Sent 1 GNOT to Alice')).toHaveStyle({ color: lightColors.status.success });
+    expect(screen.queryByRole('button')).toBeNull();
+  });
 });

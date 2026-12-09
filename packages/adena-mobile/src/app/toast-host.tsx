@@ -39,6 +39,14 @@ export const ToastHost = (): ReactElement | null => {
     return null;
   }
 
+  if (toast.placement === 'top') {
+    return (
+      <View pointerEvents='box-none' style={[styles.host, { top: insets.top + spacing.space8 }]} testID='toast-banner'>
+        <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' />
+      </View>
+    );
+  }
+
   return (
     <View pointerEvents='box-none' style={[styles.host, { bottom: getFloatingNavigationOffset(insets.bottom) + sizes.bottomNavigation + spacing.space8 }]}>
       <Toast key={toast.id} message={toast.message} tone={toast.tone} onDismiss={dismiss} />

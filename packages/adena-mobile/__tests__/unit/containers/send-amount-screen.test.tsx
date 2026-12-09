@@ -104,22 +104,27 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
     expect(screen.getByRole('button', { name: 'Memo, thanks' })).toBeTruthy();
 
+    await waitFor(() => expect(screen.getByText('0.000111 GNOT')).toBeTruthy());
     await press('1');
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
     expect(await screen.findByRole('button', { name: 'Send 1 GNOT' })).toBeTruthy();
-    expect(screen.getByText('1.000111 GNOT')).toBeTruthy();
+    expect(screen.getByText('Review send')).toBeTruthy();
+    expect(screen.getByText('thanks')).toBeTruthy();
+    expect(screen.queryByText('Total')).toBeNull();
 
+    await fireEvent.press(screen.getByRole('button', { name: 'Network fee, 0.000111 GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Custom' }));
     await fireEvent.changeText(screen.getByLabelText('Gas multiplier'), '0.5');
     expect(screen.getByText('Network fee too low')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Send [0-9]/ })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
 
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
-    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Activity' }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
-    expect(toastMessage()).toBe('Transaction confirmed');
+    expect(toastMessage()).toBe('Sent 1 GNOT to Alice');
   });
 
   it('reports a failed broadcast and closes the review', async () => {
@@ -133,10 +138,11 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
     await fireEvent.press(await screen.findByRole('button', { name: /^Send [0-9]/ }));
     expect(await screen.findByText('node rejected the tx')).toBeTruthy();
-    expect(navigation.popToTop).not.toHaveBeenCalled();
+    expect(navigation.popTo).not.toHaveBeenCalled();
 
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(screen.queryByText('node rejected the tx')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Review transfer' })).toBeTruthy();
   });
 
   it('shows preparation errors such as an invalid recipient', async () => {
@@ -157,8 +163,6 @@ describe('SendAmountScreen', () => {
     await render(env);
     await waitForBalance('2.5 GNOT');
     await press('1');
-    await fireEvent.press(screen.getByRole('button', { name: 'Select token, GNOT' }));
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
     await fireEvent.press(screen.getByRole('button', { name: 'Select token, GNOT' }));
     await fireEvent.press(await screen.findByText('Perun'));
 

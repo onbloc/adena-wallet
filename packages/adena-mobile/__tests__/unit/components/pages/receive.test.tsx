@@ -17,7 +17,7 @@ const props = (overrides: Partial<ReceivePageProps> = {}): ReceivePageProps => (
 });
 
 describe('ReceivePage', () => {
-  it('shows the full address and reports copy, share and close', async () => {
+  it('shows the full address, reports copy and share and has no close button', async () => {
     const page = props();
 
     await renderPage(<ReceivePage {...page} />);
@@ -28,11 +28,10 @@ describe('ReceivePage', () => {
     expect(screen.getByText('Only send Gno.land assets to this address.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Share' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
 
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     expect(page.onCopy).toHaveBeenCalledTimes(1);
     expect(page.onShare).toHaveBeenCalledTimes(1);
-    expect(page.onClose).toHaveBeenCalledTimes(1);
   });
 
   it('opens networks and the scanner when provided', async () => {

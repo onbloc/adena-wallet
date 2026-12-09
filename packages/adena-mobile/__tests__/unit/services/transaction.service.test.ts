@@ -119,6 +119,17 @@ describe('TransactionService', () => {
     });
   });
 
+  describe('estimateTransferFee', () => {
+    it('simulates a one-unit transfer to the recipient', async () => {
+      const { service, account, network, gnot } = await setup();
+      const draftSpy = jest.spyOn(service, 'createTransferDraft');
+
+      jest.spyOn(service, 'estimateFee').mockResolvedValue(estimate());
+      expect(await service.estimateTransferFee({ account, network, token: gnot, toAddress: RECIPIENT })).toEqual(estimate());
+      expect(draftSpy).toHaveBeenCalledWith({ account, network, token: gnot, toAddress: RECIPIENT, amount: '1' });
+    });
+  });
+
   describe('maxTransferAmount', () => {
     it('returns the whole balance for tokens that do not pay the fee', async () => {
       const { service, account, network } = await setup();

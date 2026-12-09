@@ -21,6 +21,8 @@ export const queryKeys = {
   swapTokens: (networkId: string) => [...queryKeys.all, 'swap-tokens', networkId] as const,
   swapQuote: (networkId: string, inputTokenId: string, outputTokenId: string, amountIn: string) =>
     [...queryKeys.all, 'swap-quote', networkId, inputTokenId, outputTokenId, amountIn] as const,
+  transferFee: (networkId: string, accountId: string, tokenId: string, toAddress: string) =>
+    [...queryKeys.all, 'transfer-fee', networkId, accountId, tokenId, toAddress] as const,
   tokenList: (networkId: string, accountId: string) => [...queryKeys.all, 'token-list', networkId, accountId] as const,
   tokenSearch: (networkId: string) => [...queryKeys.all, 'token-search', networkId] as const,
   tokenLookup: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-lookup', networkId, tokenId] as const,
