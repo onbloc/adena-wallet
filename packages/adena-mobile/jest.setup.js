@@ -18,3 +18,7 @@ jest.mock('lucide-react-native', () => new Proxy({}, { get: () => () => null }))
 jest.mock('react-native-haptic-feedback', () => ({ trigger: jest.fn() }));
 jest.mock('react-native-image-picker', () => ({ launchImageLibrary: jest.fn(), launchCamera: jest.fn() }));
 jest.mock('react-native-nitro-image', () => ({ loadImage: jest.fn() }));
+// No Firebase app in tests: push resolves to unavailable.
+jest.mock('@react-native-firebase/app', () => ({ getApps: () => [] }));
+jest.mock('@react-native-firebase/app-check', () => ({}));
+jest.mock('@react-native-firebase/messaging', () => ({ AuthorizationStatus: { NOT_DETERMINED: -1, DENIED: 0, AUTHORIZED: 1, PROVISIONAL: 2, EPHEMERAL: 3 } }));

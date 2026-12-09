@@ -1,0 +1,397 @@
+import { ripemd160, Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
+import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
+
+import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
+import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
+import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
+import { DeviceIdentity, StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
+import { NotificationService, PushMessaging } from '../../../src/services/notification.service';
+import { KeyringSubscriptionSigner } from '../../../src/services/subscription-signer';
+import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+const createMessaging = (initial: NotificationPermission = NotificationPermission.NOT_DETERMINED) => {
+  let permission = initial;
+  let refresh: ((token: string) => void) | undefined;
+  const messaging: PushMessaging & { grantOnRequest: NotificationPermission; token: string } = {
+    platform: 'android',
+    grantOnRequest: NotificationPermission.GRANTED,
+    token: 'token-1',
+    getPermission: async () => permission,
+    requestPermission: async () => {
+      permission = messaging.grantOnRequest;
+      return permission;
+    },
+    getToken: async () => messaging.token,
+    deleteToken: jest.fn(async () => undefined),
+    onTokenRefresh: (listener) => {
+      refresh = listener;
+      return () => undefined;
+    },
+    onForegroundMessage: () => () => undefined,
+    onNotificationOpened: () => () => undefined,
+    getInitialNotification: async () => null,
+  };
+
+  return { messaging, setPermission: (next: NotificationPermission) => (permission = next), refresh: (token: string) => refresh?.(token) };
+};
+
+const createApi = () => {
+  const registrations: { id: string; identity: DeviceIdentity; registration: DeviceRegistration }[] = [];
+  const api: NotificationRegistrationApi & { unregister: jest.Mock } = {
+    register: jest.fn(async (identity: DeviceIdentity, registration: DeviceRegistration) => {
+      registrations.push({ id: identity.installationId, identity, registration });
+    }),
+    unregister: jest.fn(async () => undefined),
+  };
+
+  return { api, registrations };
+};
+
+const setup = async (permission?: NotificationPermission) => {
+  const { container } = createTestContainer();
+
+  await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+  const store = new MemoryKeyValueStore();
+  const push = createMessaging(permission);
+  const { api, registrations } = createApi();
+  const service = new NotificationService(
+    new StorageNotificationSettingRepository(store),
+    push.messaging,
+    api,
+    container.accountService,
+    container.networkService,
+    () => 'en',
+    new KeyringSubscriptionSigner(container.keyringSession),
+  );
+
+  return { container, store, push, api, registrations, service };
+};
+
+describe('NotificationService', () => {
+  it('starts off and registers nothing', async () => {
+    const { service, api } = await setup();
+
+    expect(service.getSettings()).toEqual({ enabled: false, topics: { received: true, sent: true, swap: true } });
+    await service.sync();
+    expect(api.register).not.toHaveBeenCalled();
+    expect(api.unregister).not.toHaveBeenCalled();
+  });
+
+  it('asks for permission and registers every account address with a proof and the enabled topics', async () => {
+    const { service, registrations, container } = await setup();
+    const listener = jest.fn();
+
+    service.subscribe(listener);
+    await expect(service.setEnabled(true)).resolves.toBe(NotificationPermission.GRANTED);
+
+    const network = container.networkService.getCurrentNetwork();
+    const address = container.accountService.getAddress(container.accountService.getAccounts()[0], network);
+
+    expect(listener).toHaveBeenCalled();
+    expect(service.getSettings().enabled).toBe(true);
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0].registration).toEqual({
+      token: 'token-1',
+      platform: 'android',
+      subscriptions: [{ chainId: network.chainId, address, publicKey: expect.any(String), signature: expect.any(String) }],
+      topics: ['received', 'sent', 'swap'],
+      locale: 'en',
+    });
+    expect(registrations[0].identity.installationId).toMatch(/^[0-9a-f]{32}$/);
+    expect(registrations[0].identity.deviceSecret).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('signs a proof the server can verify against the address', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const { identity, registration: { subscriptions: [subscription] } } = registrations[0];
+    const publicKey = fromBase64(subscription.publicKey);
+    const message = buildSubscriptionProofMessage({
+      installationId: identity.installationId,
+      secretHash: toHex(sha256(new TextEncoder().encode(identity.deviceSecret))),
+      chainId: subscription.chainId,
+      address: subscription.address,
+    });
+    const signature = Secp256k1Signature.fromFixedLength(fromBase64(subscription.signature));
+
+    expect(toBech32('g', ripemd160(sha256(publicKey)))).toBe(subscription.address);
+    expect(Secp256k1.verifySignature(signature, sha256(new TextEncoder().encode(message)), publicKey)).toBe(true);
+  });
+
+  it('leaves watch-only accounts out', async () => {
+    const { service, registrations, container } = await setup();
+    const network = container.networkService.getCurrentNetwork();
+
+    await container.accountService.addWatchAccount('g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', network);
+    await service.setEnabled(true);
+
+    expect(registrations[0].registration.subscriptions.map(item => item.address)).not.toContain('g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5');
+    expect(registrations[0].registration.subscriptions).toHaveLength(1);
+  });
+
+  it('reuses stored proofs while locked and sends no address without one', async () => {
+    const { service, registrations, container, push } = await setup();
+
+    await service.setEnabled(true);
+    container.walletService.lock();
+    service.onTokenRefresh();
+    push.messaging.token = 'token-2';
+    push.refresh('token-2');
+    await service.sync();
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].registration.subscriptions).toEqual(registrations[0].registration.subscriptions);
+  });
+
+  it('registers no address while locked before any proof exists', async () => {
+    const { service, registrations, container } = await setup();
+
+    container.walletService.lock();
+    await service.setEnabled(true);
+
+    expect(registrations[0].registration.subscriptions).toEqual([]);
+  });
+
+  it('starts over under a new identity when the server reports the id is taken', async () => {
+    const { service, api, registrations } = await setup(NotificationPermission.GRANTED);
+    let rejected: DeviceIdentity | undefined;
+
+    (api.register as jest.Mock).mockImplementationOnce(async (identity: DeviceIdentity) => {
+      rejected = identity;
+      throw new HttpStatusError(409);
+    });
+    await service.setEnabled(true);
+
+    expect(registrations).toHaveLength(1);
+    expect(registrations[0].identity.installationId).not.toBe(rejected?.installationId);
+    expect(registrations[0].identity.deviceSecret).not.toBe(rejected?.deviceSecret);
+    expect(registrations[0].registration.subscriptions).toHaveLength(1);
+  });
+
+  it('saves the choice without registering when asked not to sync', async () => {
+    const { service, api } = await setup();
+
+    await expect(service.setEnabled(true, { sync: false })).resolves.toBe(NotificationPermission.GRANTED);
+    expect(service.getSettings().enabled).toBe(true);
+    expect(api.register).not.toHaveBeenCalled();
+  });
+
+  describe('in a release build', () => {
+    const globals = globalThis as { __DEV__?: boolean };
+    const dev = globals.__DEV__;
+
+    beforeEach(() => {
+      globals.__DEV__ = false;
+    });
+    afterEach(() => {
+      globals.__DEV__ = dev;
+    });
+
+    it('registers no address on a chain the push server does not follow', async () => {
+      const { service, registrations, container } = await setup();
+      const testnet = container.networkService.getNetworks().find(network => network.chainId === 'onyx-1');
+
+      container.networkService.selectNetwork(testnet!.id);
+      await service.setEnabled(true);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0].registration.subscriptions).toEqual([]);
+    });
+  });
+
+  it('stays off when the OS refuses the permission', async () => {
+    const { service, push, api } = await setup();
+
+    push.messaging.grantOnRequest = NotificationPermission.DENIED;
+    await expect(service.setEnabled(true)).resolves.toBe(NotificationPermission.DENIED);
+    expect(service.getSettings().enabled).toBe(false);
+    expect(api.register).not.toHaveBeenCalled();
+  });
+
+  it('re-registers with the filtered topics and keeps the same installation id', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    await service.setTopic('sent', false);
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].registration.topics).toEqual(['received', 'swap']);
+    expect(registrations[1].id).toBe(registrations[0].id);
+  });
+
+  it('skips a sync when nothing changed and re-registers on a token refresh', async () => {
+    const { service, registrations, push } = await setup();
+
+    await service.setEnabled(true);
+    await service.sync();
+    expect(registrations).toHaveLength(1);
+
+    service.onTokenRefresh();
+    push.messaging.token = 'token-2';
+    push.refresh('token-2');
+    await service.sync();
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].registration.token).toBe('token-2');
+  });
+
+  it('unregisters when turned off or when the OS permission is revoked', async () => {
+    const { service, api, push } = await setup();
+
+    await service.setEnabled(true);
+    await service.setEnabled(false);
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+
+    await service.setEnabled(true);
+    push.setPermission(NotificationPermission.DENIED);
+    await service.sync();
+    expect(api.unregister).toHaveBeenCalledTimes(2);
+    // Already unregistered: no repeat call.
+    await service.sync();
+    expect(api.unregister).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a failed registration on the next sync', async () => {
+    const { service, api, registrations } = await setup(NotificationPermission.GRANTED);
+
+    (api.register as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    await expect(service.setEnabled(true)).rejects.toThrow('offline');
+    expect(service.getSettings().enabled).toBe(true);
+
+    await service.sync();
+    expect(registrations).toHaveLength(1);
+  });
+
+  it('releases the registration after a wallet reset and leaves storage empty', async () => {
+    const { service, api, push, registrations, store } = await setup();
+
+    await service.setEnabled(true);
+    await service.reset(async () => store.clearAll());
+    await service.sync();
+
+    expect(api.unregister).toHaveBeenCalledWith(registrations[0].identity);
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+    expect(store.getString('notifications')).toBeUndefined();
+  });
+
+  it('waits for a first registration still in flight before wiping, then releases it', async () => {
+    const { service, api, push, registrations, store } = await setup(NotificationPermission.GRANTED);
+    let finish: () => void = () => undefined;
+    let sent: () => void = () => undefined;
+    const putSent = new Promise<void>((resolve) => {
+      sent = resolve;
+    });
+
+    (api.register as jest.Mock).mockImplementationOnce(async (identity: DeviceIdentity, registration: DeviceRegistration) => {
+      sent();
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      registrations.push({ id: identity.installationId, identity, registration });
+    });
+    const enabling = service.setEnabled(true);
+
+    await putSent;
+    const wipe = jest.fn(async () => store.clearAll());
+    const resetting = service.reset(wipe);
+
+    await Promise.resolve();
+    expect(wipe).not.toHaveBeenCalled();
+    finish();
+    await enabling;
+    await resetting;
+    await service.sync();
+
+    expect(api.unregister).toHaveBeenCalledWith(registrations[0].identity);
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+    expect(store.getString('notifications')).toBeUndefined();
+  });
+
+  it('drops the token on reset even when the server cannot be reached', async () => {
+    const { service, api, push, store } = await setup();
+
+    await service.setEnabled(true);
+    api.unregister.mockRejectedValueOnce(new Error('offline'));
+
+    await service.reset(async () => store.clearAll());
+    await service.sync();
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+  });
+
+  it('keeps the registration when the reset fails', async () => {
+    const { service, api, push } = await setup();
+
+    await service.setEnabled(true);
+    await expect(service.reset(async () => {
+      throw new Error('Keychain locked');
+    })).rejects.toThrow('Keychain locked');
+    await service.sync();
+
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(push.messaging.deleteToken).not.toHaveBeenCalled();
+    expect(service.getSettings().enabled).toBe(true);
+  });
+
+  it('still wipes and settles when the push state cannot be read', async () => {
+    const { service, api, push, store } = await setup();
+
+    await service.setEnabled(true);
+    jest.spyOn(store, 'getString').mockImplementation(() => {
+      throw new Error('Storage unreadable');
+    });
+    const wipe = jest.fn(async () => undefined);
+
+    await expect(service.reset(wipe)).resolves.toBeUndefined();
+    await service.sync().catch(() => undefined);
+    expect(wipe).toHaveBeenCalledTimes(1);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+  });
+
+  it('does not call the server on reset when the device was never registered', async () => {
+    const { service, api, push, store } = await setup();
+
+    await service.reset(async () => store.clearAll());
+    await service.sync();
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(push.messaging.deleteToken).toHaveBeenCalled();
+  });
+
+  it('unregisters when turned off after a registration whose response was lost', async () => {
+    const { service, api } = await setup();
+
+    (api.register as jest.Mock).mockRejectedValueOnce(new Error('timeout'));
+    await expect(service.setEnabled(true)).rejects.toThrow('timeout');
+
+    await service.setEnabled(false);
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+    await service.sync();
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+  });
+
+  it('still unregisters after a token refresh whose re-registration failed', async () => {
+    const { service, api, push } = await setup();
+
+    await service.setEnabled(true);
+    service.onTokenRefresh();
+    push.messaging.token = 'token-2';
+    (api.register as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    push.refresh('token-2');
+    await service.sync().catch(() => undefined);
+
+    await service.setEnabled(false);
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('StorageNotificationSettingRepository', () => {
+  it('falls back to defaults for corrupt or unknown values', () => {
+    const store = new MemoryKeyValueStore();
+
+    store.setString('notifications', JSON.stringify({ settings: { enabled: 'yes', topics: { received: false, sent: 1, bogus: true } } }));
+    expect(new StorageNotificationSettingRepository(store).getSettings()).toEqual({
+      enabled: false,
+      topics: { received: false, sent: true, swap: true },
+    });
+  });
+});

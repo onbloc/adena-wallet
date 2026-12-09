@@ -3,17 +3,23 @@ import React, { ReactElement } from 'react';
 
 import { PushNotificationsPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
-import { allNotifications } from '../../../domain/preferences';
 import { OnboardingStackParamList } from '../../../navigation/types';
 
-// Records the opt-in only; each topic can be changed later in Settings > Notifications.
+// Enable shows the OS prompt; a refusal leaves notifications off (Settings > Notifications).
+// The device registers on the sync that runs once onboarding finishes and the session unlocks.
 export const PushNotificationsScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'PushNotifications'>): ReactElement => {
-  const { preferenceService } = useContainer();
+  const { notificationService } = useContainer();
 
-  const choose = (enabled: boolean): void => {
-    preferenceService.update(allNotifications(enabled));
+  const handleEnable = (): void => {
+    notificationService.setEnabled(true, { sync: false })
+      .catch(() => undefined)
+      .finally(() => navigation.navigate('ProtectWallet'));
+  };
+
+  const handleSkip = (): void => {
+    notificationService.setEnabled(false, { sync: false }).catch(() => undefined);
     navigation.navigate('ProtectWallet');
   };
 
-  return <PushNotificationsPage onEnable={() => choose(true)} onSkip={() => choose(false)} />;
+  return <PushNotificationsPage onEnable={handleEnable} onSkip={handleSkip} />;
 };

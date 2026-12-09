@@ -118,6 +118,44 @@ On-device checks (not covered by Jest):
 * iOS, fresh install with an existing backup: *Restore from iCloud* shows at once; the list fills in (or *Check again* finds it) once iCloud metadata syncs, and a not-downloaded file restores. Back up with the device locked right after: the upload is not held back by file protection.
 * Android: leave the consent sheet open, kill the app's activity (Don't keep activities) and return: the call fails after the timeout instead of hanging; revoke the token mid-session: the next request clears it and retries once.
 
+### Push notifications (FCM)
+
+Settings → *Notifications* opens a screen with *Allow notifications* and one switch per category (*Received*, *Sent*, *Swaps*; `src/domain/notification.ts`). The server sends the pushes; the app only registers the device and its filters.
+
+* **Transport**: Firebase Cloud Messaging on both platforms (`@react-native-firebase/messaging`, `src/infrastructure/push/firebase-push-messaging.ts`). `firebase.json` turns FCM auto-init off, so no FCM token exists until the user turns notifications on.
+* **Permission**: turning the switch on asks the OS (iOS prompt / Android 13+ `POST_NOTIFICATIONS`); the switch stays off if it is refused, and the screen links to the system settings. *Enable* on the onboarding *Turn on push notifications* step does the same but only saves the choice; the device registers when onboarding finishes. *Skip* leaves notifications off.
+* **Registration** (`NotificationService`): `PUT {notificationApiBase}/v1/devices/{installationId}` with `{ token, platform, subscriptions: [{ chainId, address, publicKey, signature }], topics, locale }`. Turning notifications off (or revoking the OS permission) sends `DELETE /v1/devices/{installationId}`; a factory reset does the same and drops the FCM token. Syncs run on unlock, account/network changes, app foreground, token refresh and every switch change, and are skipped when nothing changed.
+* **Device identity**: each install creates a random `installationId` and a 256-bit `deviceSecret`. Both requests send `Authorization: Bearer <deviceSecret>`. On a `409` (the id is bound to another secret) the app creates a new identity and registers again.
+* **Address ownership**: only accounts with a key subscribe (watch-only accounts do not), up to 20 per device (`MAX_PUSH_SUBSCRIPTIONS`). Each subscription carries a secp256k1 signature by the account key over SHA-256 of `buildSubscriptionProofMessage` (`src/domain/notification.ts`):
+  ```text
+  Adena push subscription
+  installation: <installationId>
+  secret: <hex SHA-256 of deviceSecret>
+  chain: <chainId>
+  address: <address>
+  ```
+  `publicKey` is the base64 33-byte compressed key and `signature` the base64 64-byte `r||s`. Proofs are signed while the wallet is unlocked and stored, so syncs while locked reuse them; an address without a proof is left out until the next unlocked sync.
+* **Scope**: only the current network is subscribed, and only on chains the server follows (`PUSH_SUPPORTED_CHAIN_IDS`: `gnoland-1`; development builds also allow `onyx-1`). Switching networks replaces the subscriptions, so pushes for the previous network stop. On other networks the device stays registered with no addresses.
+* **Taps**: tapping a push opens *Activity* after unlock, switching to the account it was sent for when that account is on the current network. Foreground pushes are shown as a toast only while unlocked.
+* **App Check**: requests carry `X-Firebase-AppCheck` (Play Integrity on Android, App Attest with DeviceCheck fallback on iOS, the debug provider in `__DEV__` builds). App Check starts on the first registration, so devices that never turn notifications on never attest.
+* `REMOTE_RESOURCES.notificationApiBase` (`src/config/endpoints.ts`) is empty until the server is live; registration is a no-op meanwhile.
+
+One-time setup outside the repository:
+
+1. **Firebase**: add an Android app (`app.adena`) and an iOS app (`app.adena.Adena`) to the Firebase project, upload the APNs auth key (Project settings → Cloud Messaging).
+2. Put `google-services.json` in `android/app/` and add `GoogleService-Info.plist` to the `AdenaMobile` target in Xcode. Without them the build still succeeds and *Notifications* reports that push is unavailable.
+3. **Apple**: enable *Push Notifications* on the App ID and regenerate the provisioning profiles (the entitlements already carry `aps-environment`).
+4. iOS now builds with dynamic frameworks (React Native Firebase 27 requires them): run `pod install` again after pulling this change.
+5. **App Check**: in the Firebase console register Play Integrity for the Android app (link the Google Play project and add the release SHA-256 certificate fingerprints) and App Attest / DeviceCheck for the iOS app (Team ID and a DeviceCheck key). Enable the *App Attest* capability on the App ID (the entitlements carry `com.apple.developer.devicecheck.appattest-environment = production`) and regenerate the provisioning profiles. Debug builds use the debug provider: register the debug token the SDK logs on first launch (Android: set `FIREBASE_APP_CHECK_DEBUG_TOKEN` at build time to reuse one) under App Check › Manage debug tokens.
+
+The registration server must enforce the following (the app relies on it):
+
+* **App Check**: verify `X-Firebase-AppCheck` with the Firebase Admin SDK and reject requests without a valid token.
+* **Device secret**: store only a hash of `deviceSecret`. The first `PUT` for an id binds it; later `PUT`/`DELETE` with another secret get `409`. Never log the secret.
+* **Proofs**: rebuild the proof message from the path id, the SHA-256 of the presented secret, `chainId` and `address`; verify the signature and that `bech32(prefix, ripemd160(sha256(publicKey)))` equals `address`. Reject the request if any proof fails.
+* **Input limits**: allow-listed `chainId`s with their bech32 prefixes, at most 20 subscriptions, known topics only, bounded token and body sizes, and rate limits per IP and per installation. Delete registrations whose token FCM reports as `UNREGISTERED`.
+* **Secrets**: keep the FCM service account key in a secret manager with messaging-only permissions, readable only by the sender worker; do not expose the database publicly.
+
 ### Release builds (Android)
 
 Release signing is read from Gradle properties and never committed. Create the upload key once and keep it (and its passwords) out of the repository:

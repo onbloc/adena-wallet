@@ -10,9 +10,11 @@ import { createWrapper } from '../../helpers/query-wrapper';
 describe('useFactoryReset', () => {
   const resetAll = jest.fn();
   const getStatus = jest.fn();
+  // Runs the wipe inside the push sync queue, as NotificationService does.
+  const reset = jest.fn((wipe: () => Promise<void>) => wipe());
 
   const setup = () => {
-    const { Wrapper, client } = createWrapper({ appResetService: { resetAll }, walletService: { getStatus } });
+    const { Wrapper, client } = createWrapper({ appResetService: { resetAll }, walletService: { getStatus }, notificationService: { reset } });
 
     client.setQueryData(['secret'], 'cached');
     return { client, hook: renderHook(() => useFactoryReset(), { wrapper: Wrapper }) };
@@ -38,6 +40,8 @@ describe('useFactoryReset', () => {
     expect(useToastStore.getState().toast).toBeNull();
     expect(useDappRequestStore.getState()).toMatchObject({ queue: [], active: null, inFlight: false });
     expect(useSessionStore.getState()).toMatchObject({ status: SessionStatus.EMPTY, revision: 1 });
+    expect(reset).toHaveBeenCalledTimes(1);
+    expect(resetAll).toHaveBeenCalledTimes(1);
   });
 
   it('follows the stored state when the reset fails part way', async () => {

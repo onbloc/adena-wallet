@@ -10,6 +10,8 @@ MIN_IOS_VERSION = '15.5'
 platform :ios, MIN_IOS_VERSION
 prepare_react_native_project!
 
+# React Native Firebase requires dynamic frameworks (Firebase Apple SDK 13+ ships through SPM only).
+ENV['USE_FRAMEWORKS'] ||= 'dynamic'
 linkage = ENV['USE_FRAMEWORKS']
 if linkage != nil
   Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
@@ -40,6 +42,11 @@ target 'AdenaMobile' do
 
         if current.nil? || Gem::Version.new(current) < Gem::Version.new(MIN_IOS_VERSION)
           build_config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = MIN_IOS_VERSION
+        end
+        # Dynamic frameworks link on their own; some pods (clipboard, image picker) use UTType APIs
+        # without declaring MobileCoreServices / UniformTypeIdentifiers.
+        if target.respond_to?(:product_type) && target.product_type == 'com.apple.product-type.framework'
+          build_config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '-framework', 'MobileCoreServices', '-framework', 'UniformTypeIdentifiers']
         end
       end
     end
