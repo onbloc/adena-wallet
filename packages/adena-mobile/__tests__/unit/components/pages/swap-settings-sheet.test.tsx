@@ -95,13 +95,12 @@ describe('SwapSettingsSheet', () => {
     expect(onSelectCustom).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves out the close button and closes the slippage editor with Close', async () => {
+  it('leaves out the close button and leaves the slippage editor with Done', async () => {
     await renderSheet({ receiveAtLeastLabel: 'Receive at least 4.1 GNS' });
 
     expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
-    expect(screen.queryByText('Done')).toBeNull();
-    expect(screen.getByTestId('swap-settings-done').props.accessibilityLabel).toBe('Close');
+    expect(screen.getByTestId('swap-settings-done').props.accessibilityLabel).toBe('Done');
     await fireEvent.press(screen.getByTestId('swap-settings-done'));
     expect(screen.getByText('Swap settings')).toBeTruthy();
   });

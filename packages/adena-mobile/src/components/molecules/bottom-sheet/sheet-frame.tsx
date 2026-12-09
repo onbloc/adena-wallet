@@ -27,6 +27,7 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
   const keyboardUp = useKeyboardHeight() > 0;
   const bottomInset = JS_SHEET && keyboardUp ? 0 : insets.bottom;
   const dragHandlers = use(SheetDragContext);
+  const blankTitle = title.trim() === '';
 
   return (
     // Keeps the children inside this view. Fabric otherwise hoists them into the screen's content wrapper, where
@@ -47,7 +48,16 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
           </View>
         )}
         <View style={styles.header}>
-          <Text variant='largeTitle' style={[styles.title, icon && styles.decisionTitle]} accessibilityRole='header'>{title}</Text>
+          {/* A blank title only keeps the row height (e.g. under an editor's own header), so it is not announced. */}
+          <Text
+            variant='largeTitle'
+            style={[styles.title, icon && styles.decisionTitle]}
+            accessibilityRole={blankTitle ? undefined : 'header'}
+            accessibilityElementsHidden={blankTitle}
+            importantForAccessibility={blankTitle ? 'no-hide-descendants' : undefined}
+          >
+            {title}
+          </Text>
           {onClose && !icon && !hideClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
         </View>
       </View>

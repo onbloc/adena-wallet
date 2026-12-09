@@ -80,7 +80,7 @@ const quoted = {
   providerLabel: 'GnoSwap',
   sell: { token: GNOT, amount: '50', fiatLabel: '≈ $21.00', balanceLabel: '11,301.850689', focused: true },
   buy: { token: GNS, amount: '207.568', fiatLabel: '≈ $20.98', balanceLabel: '49,985.05' },
-  networkFeeLabel: '< $0.01',
+  networkFeeLabel: '<$0.01',
   action: { label: 'Review', action: SwapAction.REVIEW, disabled: false, loading: false },
 } satisfies Partial<SwapPageProps>;
 
@@ -113,7 +113,7 @@ export const Review: Story = {
     review: {
       pay: { caption: 'You pay', token: GNOT, amountLabel: '50 GNOT', fiatLabel: '≈ $21.00' },
       receive: { caption: 'You receive (estimated)', token: GNS, amountLabel: '207.568 GNS', fiatLabel: '≈ $20.98' },
-      networkFeeLabel: '< $0.01',
+      networkFeeLabel: '<$0.01',
       rows: [
         { label: 'Min. received', value: '206.53016 GNS', emphasis: true },
         { label: 'Rate', value: '1 GNOT = 4.15136 GNS (≈$0.42)' },

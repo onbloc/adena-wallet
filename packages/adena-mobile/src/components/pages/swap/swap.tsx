@@ -31,7 +31,7 @@ export interface SwapReviewView {
   receive: { caption: string; token: SwapTokenView; amountLabel: string; fiatLabel?: string };
   // Shown with the fee selector under "Show more".
   rows: { label: string; value: string; multiline?: boolean; emphasis?: boolean }[];
-  // The selected tier's fee, e.g. "< $0.01" or "0.0105 GNOT".
+  // The selected tier's fee, e.g. "<$0.01" or "0.0105 GNOT".
   networkFeeLabel?: string;
   warning?: string;
   fee: FeeSelectorProps;
@@ -51,7 +51,7 @@ export interface SwapPageProps {
   onFocusSell: () => void;
   onFocusBuy: () => void;
   onFlip: () => void;
-  // Estimated fee of the quoted swap, e.g. "< $0.01".
+  // Estimated fee of the quoted swap, e.g. "<$0.01".
   networkFeeLabel?: string;
   onMax: () => void;
   // The native max is being estimated.
@@ -148,7 +148,8 @@ const AmountField = ({ side, label, onFocus, testID }: { side: SwapSideView; lab
         tabular
         numberOfLines={1}
         adjustsFontSizeToFit
-        style={[styles.amount, side.loading && styles.amountLoading]}
+        // The typed card keeps a dark 0 as designed; an empty estimate stays grey so it never reads as "receive 0".
+        style={[styles.amount, (side.loading || (!side.amount && !side.focused)) && styles.amountLoading]}
       >
         {side.amount || '0'}
       </Text>
@@ -205,13 +206,23 @@ const SwapCard = ({ caption, side, label, onSelect, onFocus, testID, selectTestI
   );
 };
 
+// "You pay (max)" → "Max": the qualifier is drawn, as the amount alone would read as exact.
+const captionQualifier = (caption: string): string | undefined => {
+  const qualifier = /\(([^)]+)\)/.exec(caption)?.[1];
+
+  return qualifier ? qualifier.charAt(0).toUpperCase() + qualifier.slice(1) : undefined;
+};
+
 const ReviewSide = ({ side }: { side: SwapReviewView['pay'] }): ReactElement => {
   const styles = useStyles();
+  const qualifier = captionQualifier(side.caption);
 
   return (
     <View style={styles.reviewSide} accessible accessibilityLabel={`${side.caption}, ${side.amountLabel}${side.fiatLabel ? `, ${side.fiatLabel}` : ''}`}>
       <Text variant='display' tabular selectable style={styles.reviewAmount}>{side.amountLabel}</Text>
-      {side.fiatLabel && <Text variant='body' color='secondary' tabular>{side.fiatLabel}</Text>}
+      {(side.fiatLabel || qualifier) && (
+        <Text variant='body' color='secondary' tabular>{[side.fiatLabel, qualifier].filter(Boolean).join(' · ')}</Text>
+      )}
     </View>
   );
 };
@@ -224,11 +235,13 @@ interface SwapReviewProps {
   onBack: () => void;
 }
 
-// "You're swapping": both amounts and the network fee; Show more adds the limits, route and fee tiers.
+// "You're swapping": both amounts, the key limit and the network fee; Show more adds the rest and the fee tiers.
 const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReviewProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const [expanded, setExpanded] = useState(false);
+  // The minimum received / maximum sent protects the swap, so it never hides behind Show more.
+  const shownRows = expanded ? review.rows : review.rows.filter(row => row.emphasis);
   const feeLabel = review.networkFeeLabel ?? review.fee.options.find(option => option.tier === review.fee.selected)?.feeLabel;
 
   useHardwareBack(() => {
@@ -267,14 +280,12 @@ const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReview
         <Text variant='row' style={styles.networkFeeLabel}>Network fee</Text>
         <Text variant='meta' color='secondary' tabular>{feeLabel ?? '—'}</Text>
       </View>
-      {expanded && (
-        <>
-          <View style={styles.details}>
-            {review.rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} emphasis={row.emphasis} />)}
-          </View>
-          <FeeSelector {...review.fee} />
-        </>
+      {shownRows.length > 0 && (
+        <View style={styles.details}>
+          {shownRows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} emphasis={row.emphasis} />)}
+        </View>
       )}
+      {expanded && <FeeSelector {...review.fee} />}
       {review.warning && <InlineAlert tone='warning' title={review.warning} />}
       {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
     </Screen>

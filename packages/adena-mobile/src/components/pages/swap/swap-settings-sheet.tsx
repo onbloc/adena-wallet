@@ -188,7 +188,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
               ? <Text variant='meta' color='error'>{props.slippageError}</Text>
               : <Text variant='body' color='secondary'>{props.receiveAtLeastLabel ?? 'Your swap reverts if the price moves against you by more than this.'}</Text>}
             {props.slippageWarning && !props.slippageError && <InlineAlert tone='warning' title={props.slippageWarning} />}
-            <Button label='Close' tone='secondary' disabled={!props.slippageValid} onPress={back} testID='swap-settings-done' />
+            <Button label='Done' tone='secondary' disabled={!props.slippageValid} onPress={back} testID='swap-settings-done' />
           </>
         )}
         {view === 'deadline' && (
