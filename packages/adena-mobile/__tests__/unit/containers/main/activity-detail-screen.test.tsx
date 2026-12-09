@@ -23,11 +23,11 @@ const GNOT: Token = { id: 'ugnot', networkId: NETWORK.id, family: NETWORK.family
 const GNS: Token = { id: 'gno.land/r/gnoswap/gns.GNS', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'Gnoswap', symbol: 'GNS', decimals: 6, pkgPath: 'gno.land/r/gnoswap/gns', isNative: false };
 const PRICES = { [`ugnot:${NETWORK.id}`]: { tokenId: 'ugnot', networkId: NETWORK.id, usd: 2, change24h: null } };
 
-interface SetupOptions { network?: Network; activity?: Activity; tokens?: Token[]; prices?: Record<string, unknown> }
+interface SetupOptions { network?: Network; activity?: Activity; tokens?: Token[]; prices?: Record<string, unknown>; services?: Record<string, unknown> }
 
-const setup = async ({ network = NETWORK, activity = ACTIVITY, tokens = [], prices }: SetupOptions = {}) => {
+const setup = async ({ network = NETWORK, activity = ACTIVITY, tokens = [], prices, services = {} }: SetupOptions = {}) => {
   jest.mocked(useWalletAssets).mockReturnValue({ allTokens: tokens, network, prices } as unknown as ReturnType<typeof useWalletAssets>);
-  const { Wrapper } = createWrapper({});
+  const { Wrapper } = createWrapper(services);
   const props = { navigation: { goBack: jest.fn() }, route: { key: 'ActivityDetail', name: 'ActivityDetail', params: { activity } } } as unknown as ActivityDetailProps;
 
   await render(wrapPage(<Wrapper><ActivityDetailScreen {...props} /></Wrapper>));
@@ -115,6 +115,17 @@ describe('ActivityDetailScreen', () => {
     await fireEvent.press(screen.getByText('Show more'));
     expect(screen.getByText('42')).toBeTruthy();
     expect(screen.getAllByText('Sep 18, 2026 2:29 PM')).toHaveLength(1);
+  });
+
+  it('loads the executed amounts of a swap the history listed without them', async () => {
+    const getSwap = jest.fn(async () => ({ sent: { value: '1000000', denom: 'ugnot' }, received: { value: '4550753', denom: 'gno.land/r/gnoswap/gns.GNS' } }));
+    const swap: Activity = { hash: 'ABC', type: 'SWAP', typeName: 'Swap', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
+
+    await setup({ tokens: [GNOT, GNS], prices: PRICES, activity: swap, services: { activityService: { getSwap } } });
+
+    expect(await screen.findByText('4.550753 GNS')).toBeTruthy();
+    expect(screen.getByText('1 GNOT')).toBeTruthy();
+    expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK);
   });
 
   it('opens the help page from the menu', async () => {

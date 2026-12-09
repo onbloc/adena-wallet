@@ -40,6 +40,11 @@ export interface ActivityAmount {
   denom: string;
 }
 
+export interface ActivitySwap {
+  sent: ActivityAmount;
+  received: ActivityAmount;
+}
+
 export interface Activity {
   hash: string;
   height?: number;
@@ -49,7 +54,7 @@ export interface Activity {
   status: ActivityStatus;
   direction: ActivityDirection;
   amount?: ActivityAmount;
-  swap?: { sent: ActivityAmount; received: ActivityAmount };
+  swap?: ActivitySwap;
   networkFee?: ActivityAmount;
   extraInfo?: string;
   from?: string;

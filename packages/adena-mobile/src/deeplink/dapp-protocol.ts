@@ -98,8 +98,12 @@ const getQueryParam = (url: string, name: string): string | null => {
   return null;
 };
 
-export const isDappRequestUrl = (url: string): boolean =>
-  url.toLowerCase().startsWith(`${APP_CONFIG.deepLinkScheme}://${REQUEST_HOST}`);
+// Exact scheme and host: `adena://requests…` or `adena://request.evil` are not request links.
+export const isDappRequestUrl = (url: string): boolean => {
+  const prefix = `${APP_CONFIG.deepLinkScheme}://${REQUEST_HOST}`;
+
+  return url.toLowerCase().startsWith(prefix) && (url.length === prefix.length || '/?#'.includes(url[prefix.length]));
+};
 
 export const parseDappRequestUrl = (url: string, now: number = Date.now()): DappRequest => {
   if (!isDappRequestUrl(url)) {

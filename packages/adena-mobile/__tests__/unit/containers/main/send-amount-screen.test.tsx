@@ -571,6 +571,21 @@ describe('SendAmountScreen', () => {
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
     });
 
+    it('shows a generic banner when another hash of the same record commits', async () => {
+      const { transactionService, navigation } = await setup();
+
+      // The replacement was broadcast, but the original it shares a record with lands first.
+      transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'SYNC', height: '0', committed: false });
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'ORIGINAL' }] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(useToastStore.getState().toast).toMatchObject({ message: 'Transaction confirmed', placement: 'top' });
+    });
+
     it('waits for a tx the node only accepted into the mempool instead of reporting it confirmed', async () => {
       const { transactionService, navigation } = await setup();
 

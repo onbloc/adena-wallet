@@ -5,6 +5,7 @@ import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
 import { SendAmountPage, TransferReview } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
+import { TransactionPendingError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
 import { Activity, ActivityFilterKind } from '../../../domain/activity';
@@ -60,7 +61,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
   const reviewingRef = useRef(false);
   // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
-  const sentLabelRef = useRef<string | null>(null);
+  // The banner names the transfer only when the committed hash is the one this send broadcast.
+  const sentRef = useRef<{ label: string; hash?: string } | null>(null);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
   const { prices } = wallet;
 
@@ -130,11 +132,13 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     },
   });
 
-  const handleCommitted = useCallback((): void => {
+  const handleCommitted = useCallback((hash: string): void => {
+    const sent = sentRef.current;
+
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
-    showToast(sentLabelRef.current ?? 'Transaction confirmed', 'success', { placement: 'top' });
-    sentLabelRef.current = null;
+    showToast(sent?.hash === hash ? sent.label : 'Transaction confirmed', 'success', { placement: 'top' });
+    sentRef.current = null;
     reviewingRef.current = false;
     setPrepared(null);
     navigation.popTo('Main', { screen: 'Activity' });
@@ -233,12 +237,16 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     const { account: sender, network: sentNetwork } = prepared;
 
-    sentLabelRef.current = `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientName ?? formatAddress(toAddress)}`;
+    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientName ?? formatAddress(toAddress)}` };
+
+    sentRef.current = sent;
     sendingRef.current = true;
     send.mutateAsync()
       .then((result) => {
+        sent.hash = result.hash;
+
         if (result.committed) {
-          handleCommitted();
+          handleCommitted(result.hash);
           return;
         }
 
@@ -247,6 +255,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         send.reset();
         setPrepared(null);
       }, (error) => {
+        if (error instanceof TransactionPendingError) {
+          sent.hash = error.hash;
+        }
+
         // Unknown outcome: close the review so the same draft cannot be confirmed again.
         if (pendingBroadcast.track(error, sender, sentNetwork)) {
           send.reset();

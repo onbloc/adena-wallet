@@ -1,7 +1,7 @@
 import { fromBase64, toHex } from '@cosmjs/encoding';
 
-import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../../../../domain/activity';
-import { TransactionHistoryItem } from '../../../../infrastructure/http/onbloc-api.client';
+import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivitySwap, ActivityType } from '../../../../domain/activity';
+import { TransactionAction, TransactionHistoryItem } from '../../../../infrastructure/http/onbloc-api.client';
 import { stripTokenSequence } from '../gno-token-key';
 
 const MESSAGE = {
@@ -50,6 +50,38 @@ const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = '')
     : undefined;
 
 const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.denom && /^\d+$/.test(amount.value) && /[1-9]/.test(amount.value));
+
+// Executed amounts of a GnoSwap swap from the transaction detail (the account list reports 0 for swaps).
+// Several swap actions (split routes) are summed per side.
+export const swapFromActions = (actions: TransactionAction[]): ActivitySwap | null => {
+  const totals: Record<'amountIn' | 'amountOut', ActivityAmount | null> = { amountIn: null, amountOut: null };
+
+  for (const action of actions) {
+    if (action.tag !== 'gnoswap' || action.type !== 'swap') {
+      continue;
+    }
+
+    for (const asset of action.assets ?? []) {
+      if ((asset.key !== 'amountIn' && asset.key !== 'amountOut') || !asset.assetType || !/^\d+$/.test(asset.value ?? '')) {
+        continue;
+      }
+
+      const denom = stripTokenSequence(asset.assetType);
+      const current = totals[asset.key];
+
+      if (current && current.denom !== denom) {
+        return null;
+      }
+
+      totals[asset.key] = { denom, value: (BigInt(current?.value ?? '0') + BigInt(asset.value as string)).toString() };
+    }
+  }
+
+  const sent = totals.amountIn ?? undefined;
+  const received = totals.amountOut ?? undefined;
+
+  return isPositive(sent) && isPositive(received) ? { sent, received } : null;
+};
 
 // Mirrors the extension's TransactionHistoryMapper rule order.
 export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string): Activity => {

@@ -3,6 +3,7 @@ import { Linking } from 'react-native';
 
 import { toErrorMessage } from '../core/error-message';
 import { isDappRequestUrl } from '../deeplink/dapp-protocol';
+import { openDappCallback } from '../deeplink/open-dapp-callback';
 import { useContainer } from '../di/container-provider';
 import { navigationRef } from '../navigation/navigation-ref';
 import { useDappRequestStore } from '../stores/dapp-request.store';
@@ -63,7 +64,7 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
           .then(() => {
             const answer = dappService.answerDuplicate(request);
 
-            return answer ? Linking.openURL(answer) : undefined;
+            return answer ? openDappCallback(answer) : undefined;
           })
           .catch(() => undefined);
         return;

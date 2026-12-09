@@ -101,6 +101,43 @@ describe('DappRequestScreen', () => {
     expect(useDappRequestStore.getState().active).toBeNull();
   });
 
+  describe('Android back', () => {
+    type BeforeRemove = (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
+    const beforeRemove = (navigation: ReturnType<typeof createMockNavigation>): BeforeRemove => (navigation.addListener.mock.calls as unknown as [string, BeforeRemove][])
+      .filter(([event]) => event === 'beforeRemove').at(-1)![1];
+
+    it('answers the dApp like Cancel', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+      const preventDefault = jest.fn();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'GO_BACK' } }, preventDefault }));
+
+      expect(preventDefault).toHaveBeenCalled();
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
+      expect(useDappRequestStore.getState().active).toBeNull();
+    });
+
+    it('stays while the approval is in flight and lets a reset pass', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+      const preventDefault = jest.fn();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      useDappRequestStore.getState().setInFlight(true);
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'GO_BACK' } }, preventDefault }));
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'RESET' } }, preventDefault }));
+
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(openURL).not.toHaveBeenCalled();
+      expect(useDappRequestStore.getState().active).not.toBeNull();
+    });
+  });
+
   it('reports NOT_CONNECTED for a transaction from an unknown site', async () => {
     const { env, address } = await setupWallet();
 

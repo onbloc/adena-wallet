@@ -55,6 +55,11 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     }
   }
 
+  override fun openBrowsable(callbackUrl: String) {
+    if (!isAllowedCallback(callbackUrl)) return
+    openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null)
+  }
+
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }

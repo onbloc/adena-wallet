@@ -10,6 +10,7 @@ import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatShortDateTime } from '../../../presenters/activity.presenter';
+import { useActivitySwapQuery } from '../../../queries/activity.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatAddress, formatHash } from '../../../utils/address';
@@ -28,6 +29,8 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   const failed = activity.status === ActivityStatus.FAIL;
   const isSwap = activity.type === ActivityType.SWAP;
   const isNft = activity.type === ActivityType.TRANSFER_GRC721;
+  const swapQuery = useActivitySwapQuery(activity, network);
+  const swap = activity.swap ?? swapQuery.data ?? undefined;
 
   // USD of a history amount when its token and price are known.
   const fiatOf = (amount: ActivityAmount): string | undefined => {
@@ -100,7 +103,7 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
       status={failed ? 'Failed' : 'Confirmed'}
       icon={activityIcon(activity)}
       token={transferToken ? { symbol: transferToken.symbol, localIcon: transferToken.localIcon, imageUrl: transferToken.imageUrl } : undefined}
-      swap={activity.swap ? { sent: swapSide(activity.swap.sent), received: swapSide(activity.swap.received) } : undefined}
+      swap={swap ? { sent: swapSide(swap.sent), received: swapSide(swap.received) } : undefined}
       dateLabel={formatLongDateTime(activity.timestamp)}
       rows={rows}
       moreRows={moreRows}
