@@ -1,6 +1,7 @@
 import { formatFeeTier, HIGH_PRICE_IMPACT_PERCENT, SwapKind, SwapQuote, SwapToken } from '../domain/swap';
+import { formatTokenAmount } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
-import { formatTokenPriceUSD } from '../utils/price';
+import { formatTokenPriceUSD, formatUSD } from '../utils/price';
 
 export const SwapQuoteStatus = {
   IDLE: 'idle',
@@ -155,6 +156,17 @@ export const formatPriceImpact = (percent: number | null): string => {
 export const isHighPriceImpact = (percent: number | null): boolean => percent !== null && percent <= -HIGH_PRICE_IMPACT_PERCENT;
 
 export const formatPercent = (value: number): string => `${Number(value.toFixed(2))}%`;
+
+// A raw fee-token amount in USD ("< $0.01", "$0.02") when the token has a price, else in the token ("0.0105 GNOT").
+export const formatNetworkFee = (raw: string, feeToken: { symbol: string; decimals: number }, priceUsd?: number): string => {
+  if (!priceUsd) {
+    return `${formatTokenAmount(raw, feeToken.decimals)} ${feeToken.symbol}`;
+  }
+
+  const usd = new BN(raw || '0').shiftedBy(-feeToken.decimals).multipliedBy(priceUsd);
+
+  return usd.isGreaterThan(0) && usd.isLessThan(0.01) ? '< $0.01' : formatUSD(usd.toNumber());
+};
 
 export interface SwapRouteView {
   key: string;

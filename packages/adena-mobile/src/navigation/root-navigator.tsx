@@ -155,7 +155,8 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='AccountProfile' component={AccountProfileScreen} />
       <MainStack.Screen name='BuyCrypto' component={GatedBuyCryptoScreen} />
       <MainStack.Screen name='Checkout' component={GatedCheckoutScreen} />
-      <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'fullScreenModal' }} />
+      {/* A page sheet, so swipe-down closes it now that the form has no close button. */}
+      <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'modal' }} />
       <MainStack.Screen
         name='DappRequest'
         component={DappRequestScreen}

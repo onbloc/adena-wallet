@@ -95,6 +95,25 @@ describe('SwapSettingsSheet', () => {
     expect(onSelectCustom).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves out the close button and closes the slippage editor with Close', async () => {
+    await renderSheet({ receiveAtLeastLabel: 'Receive at least 4.1 GNS' });
+
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.queryByText('Done')).toBeNull();
+    expect(screen.getByTestId('swap-settings-done').props.accessibilityLabel).toBe('Close');
+    await fireEvent.press(screen.getByTestId('swap-settings-done'));
+    expect(screen.getByText('Swap settings')).toBeTruthy();
+  });
+
+  it('shows Auto in the stepper as plain text, without the accent pill', async () => {
+    await renderSheet({ initialView: 'slippage' });
+
+    expect(StyleSheet.flatten(screen.getByTestId('swap-settings-auto').props.style).backgroundColor).toBeUndefined();
+    expect(screen.getByText('Auto')).toHaveStyle({ color: themeColors.light.text.primary });
+    expect(screen.getByLabelText('Slippage (%)')).toHaveStyle({ fontSize: 56 });
+  });
+
   it('turns Auto back on from the stepper', async () => {
     const onSelectAuto = jest.fn();
 

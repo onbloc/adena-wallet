@@ -1,18 +1,17 @@
-import { fontFamily, makeStyles, radius, sizes, spacing } from '../../../theme';
+import { fontFamily, makeStyles, radius, sizes, spacing, typography } from '../../../theme';
 
-const FLIP_SIZE = 32;
-const PERCENT_CHIP_HEIGHT = 32;
-const CARD_MIN_HEIGHT = 200;
+const FLIP_SIZE = 40;
+// Visible gap between the stacked cards; the flip button overlaps it.
+const CARD_GAP = spacing.space8;
+// Content height of a card; two stacked 171pt cards would push the keypad off a 390 x 844 screen.
+const CARD_MIN_HEIGHT = 128;
+const NETWORK_FEE_HEIGHT = 32;
 
 export const useStyles = makeStyles(colors => ({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
   body: { flex: 1 },
-  bodyContent: { gap: spacing.space12, paddingBottom: spacing.space8 },
-  captions: { flexDirection: 'row', gap: spacing.space12 },
-  caption: { flex: 1, letterSpacing: 0.2 },
-  cards: { flexDirection: 'row', gap: spacing.space12 },
+  bodyContent: { gap: spacing.space8, paddingBottom: spacing.space8 },
   card: {
-    flex: 1,
     minHeight: CARD_MIN_HEIGHT,
     borderRadius: radius.surface,
     paddingHorizontal: spacing.space16,
@@ -22,68 +21,62 @@ export const useStyles = makeStyles(colors => ({
     borderColor: colors.border.subtle,
     backgroundColor: colors.background.subtle,
   },
+  caption: { letterSpacing: 0.2 },
+  cardMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
   cardFooter: { marginTop: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8, minHeight: 24 },
+  cardBalance: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
   cardMeta: { flexShrink: 1 },
-  amountField: { flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 40 },
-  caret: { width: 2, height: 28, borderRadius: 1, backgroundColor: colors.text.primary },
-  amount: { flexShrink: 1, fontSize: 28, lineHeight: 36, letterSpacing: -0.6 },
-  amountPlaceholder: { color: colors.text.disabled },
+  amountField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 40 },
+  caret: { width: 2, height: 30, borderRadius: 1, backgroundColor: colors.text.primary },
+  amount: { flexShrink: 1, fontSize: 32, lineHeight: 40, letterSpacing: -0.6 },
+  // The estimated side while its quote loads.
+  amountLoading: { color: colors.text.disabled },
   tokenPill: {
-    alignSelf: 'center',
+    flexShrink: 0,
+    maxWidth: '55%',
     minHeight: sizes.touchTarget - spacing.space8,
-    maxWidth: '100%',
     borderRadius: radius.circle,
     paddingHorizontal: spacing.space8,
+    marginRight: -spacing.space8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space4,
   },
   tokenPillPressed: { backgroundColor: colors.background.pressed },
   tokenPillLabel: { flexShrink: 1 },
-  // "Select token" fits a half-width card at 390pt.
-  tokenPillEmpty: { paddingHorizontal: spacing.space4 },
-  tokenPillPlaceholder: { fontSize: 14 },
   max: { minHeight: 24, paddingHorizontal: spacing.space4, borderRadius: radius.smallControl, alignItems: 'center', justifyContent: 'center' },
   maxPressed: { backgroundColor: colors.background.pressed },
-  // Sits on the gap between the two cards, level with the token pills.
-  flipWrap: { position: 'absolute', top: spacing.space16 + 2, left: 0, right: 0, alignItems: 'center', zIndex: 1 },
+  // A FLIP_SIZE row pulled into the gap by negative margins, so the button straddles both cards.
+  flipRow: {
+    height: FLIP_SIZE,
+    marginVertical: -(FLIP_SIZE - CARD_GAP) / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+  },
   flip: {
     width: FLIP_SIZE,
     height: FLIP_SIZE,
-    borderRadius: radius.smallControl,
+    borderRadius: radius.input,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.background.canvas,
+    // The canvas-colored ring cuts the button out of the card edges.
+    borderWidth: 4,
+    borderColor: colors.background.canvas,
+    backgroundColor: colors.background.subtle,
   },
   flipPressed: { backgroundColor: colors.background.pressed },
-  flipIcon: { transform: [{ rotate: '-90deg' }] },
-  suggestions: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
-  suggestion: { borderRadius: radius.circle },
-  suggestionPressed: { opacity: 0.6 },
-  detailsHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space4, minHeight: sizes.touchTarget },
-  detailsRate: { flexShrink: 1 },
+  // Always takes its height, so the fee arriving with the quote does not shift the layout.
+  networkFeeLine: { minHeight: NETWORK_FEE_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space8 },
   details: { gap: spacing.space4 },
-  route: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.space4 },
-  routeStep: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
-  // Alerts, chips and keypad, docked above the footer button.
+  // Alerts and keypad, docked above the footer button.
   dock: { gap: spacing.space12 },
-  chips: { flexDirection: 'row', gap: spacing.space8 },
-  percentChip: {
-    flex: 1,
-    height: PERCENT_CHIP_HEIGHT,
-    borderRadius: radius.circle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.action.secondary,
-  },
-  percentChipPressed: { backgroundColor: colors.action.secondaryPressed },
-  percentChipDisabled: { backgroundColor: colors.action.disabled },
   reviewTitle: { color: colors.text.secondary },
-  reviewAmounts: { gap: spacing.space8 },
+  reviewAmounts: { gap: spacing.space12 },
   reviewSide: { gap: spacing.space4 },
-  reviewAmount: { fontSize: 24, lineHeight: 32 },
+  reviewAmount: { fontSize: 30, lineHeight: 36, letterSpacing: -0.6 },
   showMore: { flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: spacing.space4, minHeight: sizes.touchTarget, paddingHorizontal: spacing.space8 },
-  networkCost: {
+  networkFee: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
@@ -91,16 +84,18 @@ export const useStyles = makeStyles(colors => ({
     borderBottomWidth: 1,
     borderBottomColor: colors.border.subtle,
   },
-  networkCostLabel: { flex: 1 },
+  networkFeeLabel: { flex: 1 },
   pendingIcon: {
-    width: 56,
-    height: 56,
+    width: 64,
+    height: 64,
     borderRadius: radius.circle,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.background.subtle,
   },
-  pendingBody: { gap: spacing.space16 },
+  pendingBody: { gap: spacing.space24 },
+  // About 72pt between the title and the description, as drawn.
+  pendingDescription: { marginTop: 48 },
   sheetListContent: { gap: spacing.space8, paddingBottom: spacing.space8 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   quickTokens: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
@@ -138,22 +133,22 @@ export const useStyles = makeStyles(colors => ({
   // Accent pill marking Auto slippage.
   autoBadge: { borderRadius: radius.circle, paddingHorizontal: spacing.space8, paddingVertical: 2, backgroundColor: colors.action.primary },
   autoBadgeText: { color: colors.text.inverse },
-  // Overlays SheetFrame's blank title row (44pt, 16pt above the content), clear of its close button.
+  // Overlays SheetFrame's blank title row (one largeTitle line, 16pt above the content); the sheet has no close button.
   settingsHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     minHeight: sizes.touchTarget,
-    marginTop: -(sizes.touchTarget + spacing.space16),
+    marginTop: -((typography.largeTitle.lineHeight ?? 0) + spacing.space16),
     marginLeft: -spacing.space8,
-    marginRight: sizes.touchTarget + spacing.space8,
   },
   settingsHeaderTitle: { flexShrink: 1 },
+  // Tight gaps leave the 56pt value room between the buttons.
   stepper: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.space8,
+    gap: spacing.space4,
     minHeight: 104,
-    paddingHorizontal: spacing.space12,
+    paddingHorizontal: spacing.space8,
     borderRadius: radius.surface,
     backgroundColor: colors.background.subtle,
   },
@@ -165,11 +160,13 @@ export const useStyles = makeStyles(colors => ({
     textAlign: 'center',
     color: colors.text.primary,
     fontFamily: fontFamily.bold,
-    fontSize: 40,
-    lineHeight: 48,
-    letterSpacing: -1,
+    fontSize: 56,
+    lineHeight: 64,
+    letterSpacing: -1.5,
   },
-  autoPill: { minHeight: 28, paddingHorizontal: spacing.space8, borderRadius: radius.circle, alignItems: 'center', justifyContent: 'center' },
-  autoPillSelected: { backgroundColor: colors.action.primary },
-  autoPillPressed: { backgroundColor: colors.background.pressed },
+  // Five or more characters, e.g. "12.50", still fit between the buttons.
+  stepperInputLong: { fontSize: 44, lineHeight: 52, letterSpacing: -1 },
+  // Plain-text Auto toggle.
+  autoToggle: { minHeight: sizes.touchTarget, paddingHorizontal: spacing.space4, borderRadius: radius.smallControl, alignItems: 'center', justifyContent: 'center' },
+  autoTogglePressed: { backgroundColor: colors.background.pressed },
 }));

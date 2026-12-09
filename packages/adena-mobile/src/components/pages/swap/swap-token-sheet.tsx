@@ -104,7 +104,7 @@ export const SwapTokenSheet = (props: SwapTokenSheetProps): ReactElement => {
   const others = searching ? props.tokens : props.tokens.filter(token => token.balanceLabel === undefined);
 
   return (
-    <BottomSheet visible={props.visible} title={props.title} onClose={props.onClose}>
+    <BottomSheet visible={props.visible} title={props.title} hideClose onClose={props.onClose}>
       <SearchField
         ref={inputRef}
         value={props.query}

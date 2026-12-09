@@ -55,16 +55,12 @@ const meta = {
     onOpenSettings: fn(),
     sell: { token: GNOT, amount: '', fiatLabel: '$0', balanceLabel: '11,301.850689', focused: true },
     buy: { amount: '' },
-    suggestedTokens: [GNS],
     onSelectSellToken: fn(),
     onSelectBuyToken: fn(),
-    onPickBuyToken: fn(),
     onFocusSell: fn(),
     onFocusBuy: fn(),
     onFlip: fn(),
-    detailsExpanded: false,
-    onToggleDetails: fn(),
-    onPercent: fn(),
+    onMax: fn(),
     onKeyPress: fn(),
     action: { label: 'Select a token', action: SwapAction.NONE, disabled: true, loading: false },
     onAction: fn(),
@@ -84,15 +80,7 @@ const quoted = {
   providerLabel: 'GnoSwap',
   sell: { token: GNOT, amount: '50', fiatLabel: '≈ $21.00', balanceLabel: '11,301.850689', focused: true },
   buy: { token: GNS, amount: '207.568', fiatLabel: '≈ $20.98', balanceLabel: '49,985.05' },
-  details: {
-    rateLabel: '1 GNOT = 4.15136 GNS (≈$0.42)',
-    priceImpactLabel: '0.02%',
-    priceImpactHigh: false,
-    slippageLabel: 'Auto 0.5%',
-    limit: { label: 'Min. received', value: '206.53016 GNS' },
-    routerFeeLabel: '0.15% · 0.311352 GNS',
-    routes: [{ key: 'r1', share: '100%', steps: [{ symbol: 'GNOT' }, { symbol: 'GNS', fee: '0.3%' }] }],
-  },
+  networkFeeLabel: '< $0.01',
   action: { label: 'Review', action: SwapAction.REVIEW, disabled: false, loading: false },
 } satisfies Partial<SwapPageProps>;
 
@@ -105,7 +93,10 @@ export const TokenSheet: Story = { args: { tokenSheet: { ...tokenSheet, visible:
 // 10-06
 export const Quote: Story = { args: quoted };
 
-export const QuoteDetails: Story = { args: { ...quoted, detailsExpanded: true } };
+// Without a GNOT price the fee shows in GNOT.
+export const QuoteFeeInGnot: Story = { args: { ...quoted, networkFeeLabel: '0.010554 GNOT' } };
+
+export const MaxLoading: Story = { args: { maxLoading: true } };
 
 export const Insufficient: Story = {
   args: {
@@ -122,6 +113,7 @@ export const Review: Story = {
     review: {
       pay: { caption: 'You pay', token: GNOT, amountLabel: '50 GNOT', fiatLabel: '≈ $21.00' },
       receive: { caption: 'You receive (estimated)', token: GNS, amountLabel: '207.568 GNS', fiatLabel: '≈ $20.98' },
+      networkFeeLabel: '< $0.01',
       rows: [
         { label: 'Min. received', value: '206.53016 GNS', emphasis: true },
         { label: 'Rate', value: '1 GNOT = 4.15136 GNS (≈$0.42)' },

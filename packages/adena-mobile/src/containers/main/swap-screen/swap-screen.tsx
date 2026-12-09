@@ -3,10 +3,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
-import { SwapDetailsView, SwapPage, SwapPercent, SwapReviewView, SwapTokenView } from '../../../components/pages';
+import { SwapPage, SwapReviewView, SwapTokenView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
 import { HapticKind } from '../../../domain/haptics';
 import { Network } from '../../../domain/network';
 import {
@@ -18,7 +19,6 @@ import {
   isValidSlippage,
   isWrapKind,
   MAX_INT64,
-  routerFeeOf,
   slippageToBps,
   SwapKind,
   swapLimits,
@@ -37,6 +37,7 @@ import { MainStackParamList } from '../../../navigation/types';
 import {
   buildRouteViews,
   displayAmount,
+  formatNetworkFee,
   formatPercent,
   formatPriceImpact,
   formatSwapAmount,
@@ -60,7 +61,6 @@ const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
 const QUOTE_REFRESH_MS = 30_000;
 const TOKENS_STALE_MS = 5 * 60_000;
-const SUGGESTION_COUNT = 4;
 
 const matches = (token: SwapToken, query: string): boolean => {
   const needle = query.trim().toLowerCase();
@@ -170,7 +170,7 @@ const wrapReview = (
 };
 
 // Raw share of the balance, capped at the spendable maximum (the native coin's balance minus fee and deposit).
-export const percentOfBalance = (balance: string, percent: SwapPercent, cap?: string): string => {
+export const percentOfBalance = (balance: string, percent: number, cap?: string): string => {
   const share = (BigInt(balance) * BigInt(percent)) / 100n;
   const limit = cap === undefined ? share : BigInt(cap);
 
@@ -211,6 +211,10 @@ const draftLimitLabel = (quote: SwapQuote | undefined, input: SwapToken | undefi
 
 const parseDeadlineText = (text: string): number | null => (/^\d{1,3}$/.test(text.trim()) ? Number(text) : null);
 
+// A computed gas fee ("12345ugnot") in USD when the fee coin's price is known, else in the fee coin.
+const networkFeeLabelOf = (gasFee: string, estimate: FeeEstimate, network: Network, priceUsd?: number): string =>
+  formatNetworkFee(gasFee.replace(estimate.denom, ''), network.feeToken, priceUsd);
+
 export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Swap'>): ReactElement => {
   const { swapService, preferenceService } = useContainer();
   const { account, network } = useWalletSnapshot();
@@ -234,7 +238,6 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [exactSide, setExactSide] = useState<Side>('sell');
   const [sheetSide, setSheetSide] = useState<Side | null>(null);
   const [query, setQuery] = useState('');
-  const [detailsExpanded, setDetailsExpanded] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [draftAuto, setDraftAuto] = useState(true);
   const [slippageText, setSlippageText] = useState('');
@@ -245,7 +248,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [pendingVerb, setPendingVerb] = useState<string | null>(null);
   // Estimated native max per pair, balance and draft settings; an edit bumps the epoch so a late estimate is dropped.
   const [maxCache, setMaxCache] = useState<{ key: string; result: SwapMaxResult } | null>(null);
-  const [maxPercent, setMaxPercent] = useState<SwapPercent | null>(null);
+  const [maxLoading, setMaxLoading] = useState(false);
   const [maxError, setMaxError] = useState<string>();
   const [maxApproximate, setMaxApproximate] = useState(false);
   const maxEpochRef = useRef(0);
@@ -382,6 +385,26 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     },
   });
 
+  // The quoted swap's fee at the default tier for the line under the cards; the review simulates again.
+  const pairId = `${input?.id ?? ''}>${output?.id ?? ''}`;
+  const feeQuery = useQuery({
+    queryKey: [...quoteKey, 'fee', account?.id ?? NO_ID_KEY, quote?.quotedAt ?? 0, settings.slippage, settings.deadlineMinutes],
+    queryFn: async (): Promise<{ pairId: string; estimate: FeeEstimate }> => {
+      const result = await swapService.prepare({ account: account!, network, input: input!, output: output!, quote: quote!, settings });
+
+      return { pairId, estimate: result.estimate };
+    },
+    enabled: Boolean(account && input && output && quote) && !insufficient && !prepared,
+    staleTime: QUOTE_STALE_MS,
+    retry: false,
+    // A new amount or quote for the same pair keeps the last fee instead of blanking the line.
+    placeholderData: previous => (previous?.pairId === pairId ? previous : undefined),
+  });
+  const nativePriceUsd = tokens.find(token => token.isNative)?.priceUsd;
+  const quotedFeeLabel = quote && feeQuery.data
+    ? networkFeeLabelOf(computeFee(feeQuery.data.estimate, DEFAULT_FEE_SELECTION).gasFee, feeQuery.data.estimate, network, nativePriceUsd)
+    : undefined;
+
   const submit = useMutation({
     mutationFn: async () => {
       if (!prepared || !feeSelection.fee) {
@@ -415,7 +438,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const resetQuoteState = (): void => {
     prepare.reset();
     maxEpochRef.current += 1;
-    setMaxPercent(null);
+    setMaxLoading(false);
     setMaxError(undefined);
     setMaxApproximate(false);
   };
@@ -452,7 +475,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setExactSide(side);
   };
 
-  const handlePercent = (percent: SwapPercent): void => {
+  const handleMax = (): void => {
     if (!input || inputBalance === undefined) {
       return;
     }
@@ -460,7 +483,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     resetQuoteState();
 
     const apply = (result?: SwapMaxResult): void => {
-      const raw = percentOfBalance(inputBalance, percent, result?.amount);
+      const raw = percentOfBalance(inputBalance, 100, result?.amount);
 
       setMaxApproximate(Boolean(result?.approximate) && raw === result?.amount);
       setExactSide('sell');
@@ -484,7 +507,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     const epoch = maxEpochRef.current;
     const key = maxKey;
 
-    setMaxPercent(percent);
+    setMaxLoading(true);
     swapService.maxInputAmount({ account, network, input, output, balance: inputBalance, settings })
       .then((result) => {
         if (epoch !== maxEpochRef.current) {
@@ -505,7 +528,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       })
       .finally(() => {
         if (epoch === maxEpochRef.current) {
-          setMaxPercent(null);
+          setMaxLoading(false);
         }
       });
   };
@@ -616,6 +639,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       });
   };
 
+  // A swipe-down would close the modal mid-broadcast.
+  useEffect(() => {
+    navigation.setOptions({ gestureEnabled: !submit.isPending });
+  }, [navigation, submit.isPending]);
+
   const handleCloseReview = (): void => {
     submit.reset();
     setPrepared(null);
@@ -641,23 +669,6 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setSettingsVisible(false);
   };
 
-  const slippagePercent = effectiveSlippage(settings);
-  const slippageLabel = settings.slippage === null ? `Auto ${formatPercent(AUTO_SLIPPAGE_PERCENT)}` : formatPercent(slippagePercent);
-  const details: SwapDetailsView | undefined = quote && input && output && limits
-    ? {
-        rateLabel: formatSwapRate(quote, input, output),
-        priceImpactLabel: formatPriceImpact(quote.priceImpactPercent),
-        priceImpactHigh: isHighPriceImpact(quote.priceImpactPercent),
-        slippageLabel,
-        limit: quote.exactType === SwapType.EXACT_OUT
-          ? { label: 'Max. sent', value: `${formatTokenAmount(limits.maxAmountIn, input.decimals)} ${input.symbol}` }
-          : { label: 'Min. received', value: `${formatTokenAmount(limits.minAmountOut, output.decimals)} ${output.symbol}` },
-        routerFeeLabel: `${formatPercent(quote.routerFeeBps / 100)} · ${formatSwapAmount(displayAmount(routerFeeOf(quote.amountOut, quote.routerFeeBps), output.decimals))} ${output.symbol}`,
-        routes: buildRouteViews(quote, tokens),
-        wrap: isWrapKind(quote.kind) ? wrapRow(quote.kind, input, output) : undefined,
-      }
-    : undefined;
-
   const review: SwapReviewView | undefined = useMemo(() => {
     if (!prepared || !feeSelection.fee) {
       return undefined;
@@ -665,8 +676,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     const { input: paid, output: received, quote: signed } = prepared;
 
+    // The fee coin's price comes from the current network's list, so a review of another network shows the coin.
+    const networkFeeLabel = networkFeeLabelOf(feeSelection.fee.gasFee, prepared.estimate, prepared.network, prepared.network.id === network.id ? nativePriceUsd : undefined);
+
     if (isWrapKind(signed.kind)) {
-      return wrapReview(prepared, toView, fiatOf, feeSelection.selectorProps);
+      return { ...wrapReview(prepared, toView, fiatOf, feeSelection.selectorProps), networkFeeLabel };
     }
 
     const exactOut = signed.exactType === SwapType.EXACT_OUT;
@@ -696,16 +710,14 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         { label: 'Deadline', value: `${prepared.deadlineMinutes} min` },
         { label: 'Network', value: prepared.network.networkName },
       ],
+      networkFeeLabel,
       warning: reviewWarning(prepared, maxLabel, minLabel),
       fee: feeSelection.selectorProps,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, fiatOf, prepared, toView, tokens]);
+  }, [feeSelection.fee, feeSelection.selectorProps, fiatOf, nativePriceUsd, network.id, prepared, toView, tokens]);
 
   const sortedTokens = useMemo(() => sortSwapTokens(tokens, balances), [balances, tokens]);
   const popular = (swapConfig?.popularTokens ?? []).map(id => tokens.find(token => token.id === id)).filter((token): token is SwapToken => Boolean(token));
-  const suggestions = [...popular, ...sortedTokens]
-    .filter((token, index, list) => token.id !== inputId && list.findIndex(item => item.id === token.id) === index)
-    .slice(0, SUGGESTION_COUNT);
 
   const error = tokensQuery.isError
     ? 'Couldn’t load the token list. Try again later.'
@@ -720,7 +732,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     <SwapPage
       onClose={navigation.goBack}
       onOpenSettings={openSettings}
-      providerLabel={details && !details.wrap ? 'GnoSwap' : undefined}
+      providerLabel={quote && !isWrapKind(quote.kind) ? 'GnoSwap' : undefined}
       unavailable={supported
         ? undefined
         : { title: 'Swap isn’t available here', description: `GnoSwap isn’t available on ${network.networkName}. Switch to a Gno.land network with GnoSwap to swap tokens.` }}
@@ -743,16 +755,12 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       }}
       onFocusSell={() => focusSide('sell')}
       onFocusBuy={() => focusSide('buy')}
-      suggestedTokens={suggestions.map(toView)}
       onSelectSellToken={() => setSheetSide('sell')}
       onSelectBuyToken={() => setSheetSide('buy')}
-      onPickBuyToken={tokenId => selectToken('buy', tokenId)}
       onFlip={handleFlip}
-      details={details}
-      detailsExpanded={detailsExpanded}
-      onToggleDetails={() => setDetailsExpanded(value => !value)}
-      onPercent={handlePercent}
-      percentLoading={maxPercent ?? undefined}
+      networkFeeLabel={quotedFeeLabel}
+      onMax={handleMax}
+      maxLoading={maxLoading}
       onKeyPress={handleKeyPress}
       action={action}
       onAction={handleAction}
