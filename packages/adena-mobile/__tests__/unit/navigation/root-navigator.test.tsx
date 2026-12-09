@@ -45,6 +45,7 @@ jest.mock('../../../src/containers/main/view-only-gate', () => ({ requireSigning
 jest.mock('../../../src/containers/onboarding/backup-phrase-screen', () => ({ BackupPhraseScreen: () => mockScreen('BackupPhraseScreen') }));
 jest.mock('../../../src/containers/onboarding/create-password-screen', () => ({ CreatePasswordScreen: () => mockScreen('CreatePasswordScreen') }));
 jest.mock('../../../src/containers/onboarding/import-wallet-screen', () => ({ ImportWalletScreen: () => mockScreen('ImportWalletScreen') }));
+jest.mock('../../../src/containers/onboarding/verify-phrase-screen', () => ({ VerifyPhraseScreen: () => mockScreen('VerifyPhraseScreen') }));
 jest.mock('../../../src/containers/onboarding/restore-backup-screen', () => ({ RestoreBackupScreen: () => mockScreen('RestoreBackupScreen') }));
 jest.mock('../../../src/containers/onboarding/welcome-screen', () => ({ WelcomeScreen: () => mockScreen('WelcomeScreen') }));
 jest.mock('../../../src/containers/reset-wallet-screen', () => ({ ResetWalletScreen: () => mockScreen('ResetWalletScreen') }));
@@ -74,7 +75,7 @@ describe('RootNavigator', () => {
     await renderRoot();
     expect(screen.getByText('WelcomeScreen')).toBeTruthy();
 
-    for (const [route, name] of [['BackupPhrase', 'BackupPhraseScreen'], ['ImportWallet', 'ImportWalletScreen'], ['CreatePassword', 'CreatePasswordScreen'], ['RestoreBackup', 'RestoreBackupScreen']]) {
+    for (const [route, name] of [['BackupPhrase', 'BackupPhraseScreen'], ['VerifyPhrase', 'VerifyPhraseScreen'], ['ImportWallet', 'ImportWalletScreen'], ['CreatePassword', 'CreatePasswordScreen'], ['RestoreBackup', 'RestoreBackupScreen']]) {
       await act(async () => (navigationRef.navigate as (route: string) => void)(route));
       expect(await screen.findByText(name)).toBeTruthy();
     }

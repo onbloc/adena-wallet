@@ -4,7 +4,7 @@ import React from 'react';
 import { BackupPhrasePage, BackupPhrasePageProps } from '../../../../src/components/pages';
 import { renderPage } from './render-page';
 
-const words = Array.from({ length: 24 }, (_, index) => `word${index + 1}`);
+const words = Array.from({ length: 12 }, (_, index) => `word${index + 1}`);
 
 const props = (overrides: Partial<BackupPhrasePageProps> = {}): BackupPhrasePageProps => ({
   words,
@@ -23,9 +23,9 @@ describe('BackupPhrasePage', () => {
     await renderPage(<BackupPhrasePage {...page} />);
 
     expect(screen.getByText('Write down your recovery phrase')).toBeTruthy();
-    expect(screen.getByText('You\'ll need to enter all 24 of these secret words to recover your wallet.')).toBeTruthy();
+    expect(screen.getByText('You\'ll need to enter all 12 of these secret words to recover your wallet.')).toBeTruthy();
     expect(screen.getByText('word1')).toBeTruthy();
-    expect(screen.getByText('word24')).toBeTruthy();
+    expect(screen.getByText('word12')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));

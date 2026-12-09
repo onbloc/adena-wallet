@@ -4,13 +4,11 @@ import React, { ReactElement, useState } from 'react';
 import { BackupPhrasePage } from '../../../components/pages';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
 import { useSensitiveClipboard } from '../../../hooks/use-sensitive-clipboard';
-import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 
 export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPhrase'>): ReactElement => {
   const mnemonic = useOnboardingStore(state => state.mnemonic);
-  const setPhraseSaved = useOnboardingStore(state => state.setPhraseSaved);
   const [revealed, setRevealed] = useState(false);
   const { hidden, reveal } = useHideWhenInactive();
   const clipboard = useSensitiveClipboard();
@@ -31,10 +29,8 @@ export const BackupPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
     }
   };
 
-  const handleContinue = (): void => {
-    setPhraseSaved(true);
-    navigation.navigate(AFTER_WALLET_SETUP);
-  };
+  // The backup counts as done only after the verification step.
+  const handleContinue = (): void => navigation.navigate('VerifyPhrase');
 
   return (
     <BackupPhrasePage

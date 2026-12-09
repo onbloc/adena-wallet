@@ -6,13 +6,14 @@ import { Activity } from '../domain/activity';
 import { AddressBookEntry } from '../domain/address-book';
 import { NftCollection, NftItem } from '../domain/nft';
 
-// Create: Welcome > BackupMethod > (BackupPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
+// Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
 // Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > PushNotifications? > ProtectWallet > CreatePassword,
 // or ImportMethod > RestoreBackup > PushNotifications? > ProtectWallet > CreatePassword.
 export type OnboardingStackParamList = {
   Welcome: undefined;
   BackupMethod: undefined;
   BackupPhrase: undefined;
+  VerifyPhrase: undefined;
   BackupPassword: undefined;
   ImportMethod: undefined;
   ImportWallet: undefined;

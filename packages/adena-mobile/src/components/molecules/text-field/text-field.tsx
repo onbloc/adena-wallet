@@ -44,6 +44,7 @@ export const TextField = ({
   onFocus,
   onBlur,
   ref,
+  testID,
   ...inputProps
 }: TextFieldProps): ReactElement => {
   const styles = useStyles();
@@ -67,7 +68,8 @@ export const TextField = ({
 
   return (
     <View style={styles.container}>
-      <Text variant='meta' color={disabled ? 'disabled' : 'secondary'}>{label}</Text>
+      {/* `${testID}-label` lets e2e flows read a generated label. */}
+      <Text variant='meta' color={disabled ? 'disabled' : 'secondary'} testID={testID && `${testID}-label`}>{label}</Text>
       <View
         style={[
           styles.field,
@@ -83,6 +85,7 @@ export const TextField = ({
           // Android keyboards do not learn or suggest from a visible-password field; never with masking.
           {...(sensitive && !secure && Platform.OS === 'android' && { keyboardType: 'visible-password' as const })}
           ref={ref}
+          testID={testID}
           accessibilityLabel={label}
           editable={!disabled}
           multiline={multiline}
