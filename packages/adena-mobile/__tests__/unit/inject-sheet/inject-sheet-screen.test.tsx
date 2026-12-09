@@ -40,6 +40,7 @@ const context = {
 const flow = (overrides: object = {}) => ({
   request: { dapp: { name: 'Example' }, callbackOrigin: 'exampleapp:' },
   context,
+  networkLabel: 'Gno.land Mainnet',
   isTransaction: true,
   title: 'Confirm transaction',
   approveLabel: 'Approve',
@@ -128,6 +129,7 @@ describe('InjectSheetScreen', () => {
     expect(page()).toMatchObject({
       title: 'Confirm transaction',
       origin: 'exampleapp:',
+      network: 'Gno.land Mainnet',
       accountName: 'Account 1',
       risk: { level: 'unverified', subject: 'contract' },
       permissions: undefined,

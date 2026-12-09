@@ -12,11 +12,13 @@ import { useStyles } from './dapp-request.styles';
 import { DappRequestRows } from './dapp-request-rows';
 import { DappRequestTitle } from './dapp-request-title';
 import { DappRequester } from './dapp-requester';
-import { DappRiskNotice, DappRiskView } from './dapp-risk-notice';
+import { DappRiskNotice, DappRiskSubject, DappRiskView } from './dapp-risk-notice';
 
 export interface DappRequestBodyProps {
   origin?: string;
   callerPackage?: string;
+  // Network the request signs on.
+  network?: string;
   accountName?: string;
   // Absent while the request is still being classified.
   risk?: DappRiskView;
@@ -38,7 +40,7 @@ export interface DappRequestBodyProps {
 // Review content shared by the in-app sheet and the Android overlay.
 export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: number }): ReactElement => (
   <>
-    <DappRequester origin={props.origin} callerPackage={props.callerPackage} />
+    <DappRequester origin={props.origin} callerPackage={props.callerPackage} identityNotice={props.risk?.subject !== DappRiskSubject.APP} />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.risk && <DappRiskNotice risk={props.risk} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
@@ -51,7 +53,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
       codeReviewPending={props.codeReviewPending}
       danger={props.risk?.level === DappRisk.MALICIOUS}
     />
-    <DappRequestRows memo={props.memo} fee={props.fee} accountName={props.accountName} />
+    <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} accountName={props.accountName} />
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
   </>
 );

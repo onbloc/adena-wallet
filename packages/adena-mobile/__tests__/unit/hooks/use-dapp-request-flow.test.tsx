@@ -12,7 +12,7 @@ import { BUILT_IN_NETWORKS, getNativeTokenFor } from '../../../src/resources';
 
 // A blocked namespace, so the malicious path is reachable with the shipped (empty) block list.
 jest.mock('../../../src/config/realm-policy', () => ({
-  REALM_POLICY: { verified: { namespaces: ['gnoswap'], paths: [] }, blocked: { namespaces: ['evil'], paths: [] } },
+  REALM_POLICY: { verified: { namespaces: ['gnoswap'], paths: [] }, blocked: { namespaces: ['evil'], paths: [] }, networkIds: ['gnoland-1'] },
 }));
 
 const network = BUILT_IN_NETWORKS[0];
@@ -304,6 +304,41 @@ describe('useDappRequestFlow', () => {
     expect(result.current.risk).toBeUndefined();
     await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
     expect(result.current.canApprove).toBe(true);
+  });
+
+  it('marks plain sends as an unverified app', async () => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Transfer', details: [], kind: 'transfer', recipient: 'g1to' }] });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'unverified', subject: 'app' }));
+    expect(result.current.messages[0]).toMatchObject({ recipient: 'g1to' });
+  });
+
+  it('does not trust verified realms on a custom network', async () => {
+    const dapp = createDapp();
+
+    dapp.resolveContext.mockReturnValue({ ...context, network: { ...network, id: 'custom', isCustom: true } });
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'unverified', subject: 'contract' }));
+  });
+
+  it('labels the network signed on, or the requested chain id until it resolves', async () => {
+    const resolved = await setup(createDapp(), request(DappMethod.CONNECT));
+
+    expect(resolved.result.current.networkLabel).toBe(`${network.chainName} ${network.networkName}`);
+
+    const dapp = createDapp();
+
+    dapp.resolveContext.mockImplementation(() => {
+      throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Network test-9 is not configured in Adena');
+    });
+    const { result } = await setup(dapp, { ...request(DappMethod.SIGN_AND_BROADCAST), chainId: 'test-9' } as DappRequest);
+
+    expect(result.current.networkLabel).toBe('test-9');
   });
 
   it('keeps a malicious request blocked until the risk is acknowledged, per request', async () => {

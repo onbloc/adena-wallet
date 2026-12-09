@@ -6,6 +6,7 @@ import { Text } from '../../atoms';
 
 export interface DappRequestRowsProps {
   memo?: string;
+  network?: string;
   fee?: string;
   accountName?: string;
 }
@@ -24,8 +25,8 @@ const Row = ({ label, value }: { label: string; value: string }): ReactElement =
   </View>
 );
 
-// Rows under the request: the memo when set, the network fee for transactions, then the signing wallet.
-export const DappRequestRows = ({ memo, fee, accountName }: DappRequestRowsProps): ReactElement => (
+// Rows under the request: the memo when set, the network signed on, the fee for transactions, then the signing wallet.
+export const DappRequestRows = ({ memo, network, fee, accountName }: DappRequestRowsProps): ReactElement => (
   <View>
     {memo
       ? (
@@ -35,6 +36,7 @@ export const DappRequestRows = ({ memo, fee, accountName }: DappRequestRowsProps
           </View>
         )
       : null}
+    {network ? <Row label='Network' value={network} /> : null}
     {fee ? <Row label='Network fee' value={fee} /> : null}
     {accountName ? <Row label='Wallet' value={accountName} /> : null}
   </View>

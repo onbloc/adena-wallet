@@ -49,6 +49,24 @@ describe('DappMessageList sending', () => {
     expect(screen.getByText('G')).toBeTruthy();
   });
 
+  it('shows the recipient shortened, with the full address for accessibility, while details stay collapsed', async () => {
+    const recipient = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    await render(<DappMessageList messages={[{ ...transfer, recipient }, { title: 'Call', details: [{ label: 'Function', value: 'Transfer' }], recipient }]} />);
+
+    expect(screen.getByTestId('dapp-recipient-0')).toHaveTextContent('To g1jg8m...fvsqf5');
+    expect(screen.getByTestId('dapp-recipient-0').props.accessibilityLabel).toBe(`To ${recipient}`);
+    // An unpriced token transfer keeps its recipient too.
+    expect(screen.getByTestId('dapp-recipient-1')).toHaveTextContent('To g1jg8m...fvsqf5');
+    expect(screen.queryByText(recipient)).toBeNull();
+  });
+
+  it('shows no recipient line for messages without one', async () => {
+    await render(<DappMessageList messages={[{ title: 'Call', details: [{ label: 'Function', value: 'Swap' }] }]} />);
+
+    expect(screen.queryByTestId('dapp-recipient-0')).toBeNull();
+  });
+
   it('leaves the USD line out when the token has no price', async () => {
     await render(<DappMessageList messages={[{ ...transfer, sending: { ...transfer.sending, usd: undefined } }]} />);
 
@@ -69,5 +87,19 @@ describe('DappRequester', () => {
 
     expect(screen.getByTestId('dapp-origin').props.children).toBe('exampleapp:');
     expect(screen.queryByTestId('dapp-caller')).toBeNull();
+  });
+
+  it('truncates a long host at its start so the registrable domain stays visible', async () => {
+    await render(<DappRequester origin='https://gnoswap.io.secure-login-verification-portal.attacker.com' />);
+
+    expect(screen.getByTestId('dapp-origin').props).toMatchObject({ numberOfLines: 1, ellipsizeMode: 'head' });
+  });
+
+  it('notes that the app identity is unverified unless turned off', async () => {
+    const view = await render(<DappRequester origin='https://gnoswap.io' />);
+
+    expect(screen.getByTestId('dapp-identity-notice')).toHaveTextContent(/Unverified app\..*provided by the app/);
+    await view.rerender(<DappRequester origin='https://gnoswap.io' identityNotice={false} />);
+    expect(screen.queryByTestId('dapp-identity-notice')).toBeNull();
   });
 });

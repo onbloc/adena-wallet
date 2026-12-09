@@ -196,7 +196,7 @@ describe('GnoChainRepository', () => {
 
       expect(setup().repository.describeMessages(messages, network)).toEqual([
         // Several coins are not one headline transfer.
-        { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 GNOT, 7foo' }], kind: 'transfer' },
+        { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 GNOT, 7foo' }], kind: 'transfer', recipient: RECIPIENT },
         { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '1. "a"\n2. "b, c"' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
         { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0.000001 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
         { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
@@ -239,6 +239,7 @@ describe('GnoChainRepository', () => {
         undefined,
         undefined,
       ]);
+      expect(summaries.map(summary => summary.recipient)).toEqual([RECIPIENT, RECIPIENT, undefined, undefined, undefined]);
     });
 
     it('lists the package paths that code reaches', () => {
@@ -246,6 +247,24 @@ describe('GnoChainRepository', () => {
       const [summary] = setup().repository.describeMessages([run(body)], network);
 
       expect(summary.references).toEqual(['gno.land/p/demo/ufmt', 'gno.land/r/gnoswap/v1/pool', 'gno.land/r/demo/x']);
+    });
+
+    it('lists package paths in raw strings and joined routes too', () => {
+      const body = 'package main\n\nimport drain `gno.land/r/evil/drain`\n\nvar route = "gno.land/r/evil/token:gno.land/r/gnoland/wugnot:3000"\nvar n = total/r/2';
+      const [summary] = setup().repository.describeMessages([run(body)], network);
+
+      expect(summary.references).toEqual(['gno.land/r/evil/drain', 'gno.land/r/evil/token', 'gno.land/r/gnoland/wugnot']);
+    });
+
+    it('lists the package paths a call passes in its arguments', () => {
+      const route = 'gno.land/r/evil/token:gno.land/r/gnoland/wugnot:3000*POOL*gno.land/r/gnoland/wugnot:gno.land/r/gnoswap/v1/gns:500';
+      const [summary] = setup().repository.describeMessages([{
+        type: '/vm.m_call',
+        value: { caller, send: '', max_deposit: '', pkg_path: 'gno.land/r/gnoswap/v1/router', func: 'ExactInSwapRoute', args: ['gno.land/r/evil/token', 'gno.land/r/gnoswap/v1/gns', '1000', route, '100', '0'] },
+      }], network);
+
+      expect(summary.packagePath).toBe('gno.land/r/gnoswap/v1/router');
+      expect(summary.references).toEqual(['gno.land/r/evil/token', 'gno.land/r/gnoswap/v1/gns', 'gno.land/r/gnoland/wugnot']);
     });
 
     it('keeps malformed coins verbatim', () => {

@@ -79,11 +79,15 @@ const sourceFiles = (pkg: GnoMemPackage): MessageSourceFile[] => pkg.files.map(f
 
 const UINT = /^\d+$/;
 
-// Quoted package paths (imports and literals), so the realm policy sees what the code reaches.
-const PACKAGE_PATH_LITERAL = /"([^"\s]+\/[rp]\/[^"\s]+)"/g;
+// "<domain>/r/..." and "<domain>/p/..." anywhere in the text, so no quoting style or ":"-joined route hides one.
+const PACKAGE_PATH = /[\w-]+(?:\.[\w-]+)+\/[rp]\/[\w-]+(?:[./][\w-]+)*/g;
 
-const referencedPackages = (pkg: GnoMemPackage): string[] =>
-  [...new Set(pkg.files.flatMap(file => [...file.body.matchAll(PACKAGE_PATH_LITERAL)].map(match => match[1])))];
+// Package paths a message reaches beyond its own, for the realm policy.
+const packagePathsIn = (texts: string[]): string[] => [...new Set(texts.flatMap(text => text.match(PACKAGE_PATH) ?? []))];
+
+const referencedPackages = (pkg: GnoMemPackage): string[] => packagePathsIn(pkg.files.map(file => file.body));
+
+const withReferences = (references: string[]): { references?: string[] } => (references.length ? { references } : {});
 
 const withTransfer = (transfer: MessageTransfer | undefined): { transfer?: MessageTransfer } => (transfer ? { transfer } : {});
 
@@ -216,9 +220,12 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
               { label: 'Amount', value: formatCoins(message.value.amount) },
             ],
             kind: MessageKind.TRANSFER,
+            recipient: message.value.to_address,
             ...withTransfer(coinTransfer(message.value.amount)),
           };
-        case GnoMessageType.VM_CALL:
+        case GnoMessageType.VM_CALL: {
+          const transfer = tokenTransfer(message.value);
+
           return {
             title: 'Call',
             details: [
@@ -230,8 +237,11 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
             ],
             kind: MessageKind.CALL,
             packagePath: message.value.pkg_path,
-            ...withTransfer(tokenTransfer(message.value)),
+            ...withReferences(packagePathsIn(message.value.args ?? [])),
+            ...(transfer && message.value.args ? { transfer, recipient: message.value.args[0] } : {}),
           };
+        }
+
         case GnoMessageType.VM_ADDPKG:
           return {
             title: 'Add package',

@@ -132,9 +132,9 @@ describe('CosmosChainRepository', () => {
     ], network);
 
     expect(summaries).toEqual([
-      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 ATONE, 0.000001 PHOTON, 7ibc/ABC' }], kind: 'transfer' },
-      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '' }], kind: 'transfer' },
-      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '0.000005 ATONE' }], kind: 'transfer', transfer: { amount: '5', denom: 'uatone' } },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 ATONE, 0.000001 PHOTON, 7ibc/ABC' }], kind: 'transfer', recipient: RECIPIENT },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '' }], kind: 'transfer', recipient: RECIPIENT },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '0.000005 ATONE' }], kind: 'transfer', recipient: RECIPIENT, transfer: { amount: '5', denom: 'uatone' } },
     ]);
   });
 

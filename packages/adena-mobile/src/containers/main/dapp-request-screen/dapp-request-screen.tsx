@@ -130,6 +130,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
         title={flow.title}
         origin={request.callbackOrigin}
         callerPackage={request.callerPackage}
+        network={flow.networkLabel ?? '-'}
         accountName={context?.account.name ?? '-'}
         risk={flow.risk}
         riskAcknowledged={flow.riskAcknowledged}

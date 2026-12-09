@@ -8,6 +8,7 @@ import { renderPage } from './render-page';
 const props = (overrides: Partial<InjectSheetPageProps> = {}): InjectSheetPageProps => ({
   title: 'Approve transaction',
   origin: 'https://gnoswap.io',
+  network: 'Gno.land Mainnet',
   accountName: 'Account 1',
   risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.CONTRACT },
   messages: [
@@ -39,8 +40,10 @@ describe('InjectSheetPage', () => {
     expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
     expect(screen.getByText('Network fee')).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
     expect(screen.getByText('Account 1')).toBeTruthy();
     expect(screen.getByText('gnoswap.io')).toBeTruthy();
+    expect(screen.getByTestId('dapp-identity-notice')).toBeTruthy();
     expect(screen.getByText('Unverified smart contract')).toBeTruthy();
     expect(screen.queryByText('App permissions')).toBeNull();
 

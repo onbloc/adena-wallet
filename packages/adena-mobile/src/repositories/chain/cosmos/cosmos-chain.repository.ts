@@ -113,6 +113,7 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
         },
       ],
       kind: MessageKind.TRANSFER,
+      recipient: message.value.to_address,
       ...(message.value.amount.length === 1 ? { transfer: { amount: message.value.amount[0].amount, denom: message.value.amount[0].denom } } : {}),
     }));
   }

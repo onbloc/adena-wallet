@@ -10,7 +10,7 @@ import { AppErrorCode, isAppError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
 import { classifyTransaction, DappMethod, DappRequest, DappRisk } from '../domain/dapp';
 import { Token, tokenPriceKey, TokenType } from '../domain/token';
-import { MessageSummary } from '../domain/transaction';
+import { MessageKind, MessageSummary } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
 import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext } from '../services/dapp.service';
 import { PriceService, TokenPriceMap } from '../services/price.service';
@@ -36,12 +36,14 @@ export interface DappRequestFlowOptions {
 export interface DappRequestFlow {
   request: DappRequest | null;
   context: DappRequestContext | undefined;
+  // Network the request signs on; the requested chain id until it resolves.
+  networkLabel: string | undefined;
   needsSwitch: boolean;
   isTransaction: boolean;
   title: string;
   approveLabel: string;
   messages: DappMessageView[];
-  // Connect requests are always unverified; transactions are classified by the realm policy once prepared.
+  // Connect requests and plain sends are about the app; other transactions are classified by the realm policy once prepared.
   risk: DappRiskView | undefined;
   // A malicious request can be approved only after the user acknowledges the risk.
   riskAcknowledged: boolean;
@@ -206,11 +208,25 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       },
     };
   });
-  const risk: DappRiskView | undefined = !request
-    ? undefined
-    : request.method === DappMethod.CONNECT
-      ? { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP }
-      : prepared.data && { level: classifyTransaction(prepared.data.summaries, REALM_POLICY), subject: DappRiskSubject.CONTRACT };
+  const classify = (): DappRiskView | undefined => {
+    if (!request) {
+      return undefined;
+    }
+
+    if (request.method === DappMethod.CONNECT) {
+      return { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP };
+    }
+
+    if (!prepared.data || !network) {
+      return undefined;
+    }
+
+    // Plain sends reach no contract, so only the app itself is left to doubt.
+    const sendsOnly = summaries.every(summary => summary.kind === MessageKind.TRANSFER);
+
+    return { level: classifyTransaction(summaries, REALM_POLICY, network), subject: sendsOnly ? DappRiskSubject.APP : DappRiskSubject.CONTRACT };
+  };
+  const risk = classify();
   const [acknowledgement, setAcknowledgement] = useState<{ key: string; acknowledged: boolean }>({ key: digest, acknowledged: false });
   const riskAcknowledged = acknowledgement.key === digest && acknowledgement.acknowledged;
   const riskBlocks = risk?.level === DappRisk.MALICIOUS && !riskAcknowledged;
@@ -226,6 +242,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   return {
     request,
     context,
+    networkLabel: network ? `${network.chainName} ${network.networkName}` : request?.chainId,
     needsSwitch,
     isTransaction,
     title: request ? TITLES[request.method].title : '',

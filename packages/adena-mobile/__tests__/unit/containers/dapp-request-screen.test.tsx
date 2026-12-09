@@ -194,7 +194,18 @@ describe('DappRequestScreen', () => {
     await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText('No account available')).toBeTruthy();
-    expect(screen.getByText('-')).toBeTruthy();
+    // Network and wallet rows.
+    expect(screen.getAllByText('-')).toHaveLength(2);
+  });
+
+  it('shows the requested chain id when the network is not configured', async () => {
+    const { env, address } = await setupWallet();
+
+    activate(callRequest(address, 'unknown-9'));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('Network unknown-9 is not configured in Adena')).toBeTruthy();
+    expect(screen.getByText('unknown-9')).toBeTruthy();
   });
 
   it('signs and broadcasts a connected transaction', async () => {
@@ -206,6 +217,7 @@ describe('DappRequestScreen', () => {
 
     expect(screen.getByText('hello memo')).toBeTruthy();
     expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
     // gno.land/r/demo/counter is outside the verified namespaces.
     expect(screen.getByText('Unverified smart contract')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));

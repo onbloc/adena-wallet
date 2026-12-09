@@ -13,6 +13,7 @@ const meta = {
   args: {
     title: 'Transaction request',
     origin: 'https://gnoswap.io',
+    network: 'Gno.land Mainnet',
     accountName: '123123123',
     risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: SWAP_MESSAGES,

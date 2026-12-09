@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
+import { formatAddress } from '../../../utils/address';
 import { Button, Icon, Text } from '../../atoms';
 import { InlineAlert, KeyValueRow, TokenImage } from '../../molecules';
 import { TOKEN_ICON_SIZE, useStyles } from './dapp-message-list.styles';
@@ -19,6 +20,8 @@ export interface DappMessageView {
     usd?: string;
     token: { symbol: string; imageUrl?: string; localIcon?: LocalTokenIcon };
   };
+  // Receiving address of a send or token transfer, shown outside the collapsed details.
+  recipient?: string;
 }
 
 export interface DappMessageListProps {
@@ -38,7 +41,7 @@ const lineCount = (body: string): number => body.split('\n').length;
 const headlineOf = (message: DappMessageView): string | undefined =>
   message.details.find(detail => HEADLINE_LABELS.includes(detail.label))?.value;
 
-// Shared by the in-app request screen and the Android sheet; details start collapsed and code is shown in full, never summarized.
+// Shared by the in-app request screen and the Android sheet; details start collapsed (the recipient stays visible) and code is shown in full.
 export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, codeReviewPending, danger }: DappMessageListProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
@@ -70,6 +73,13 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                   </View>
                 )
               : headline ? <Text variant='section' numberOfLines={2}>{headline}</Text> : null}
+            {message.recipient
+              ? (
+                  <Text variant='body' color='secondary' style={styles.label} accessibilityLabel={`To ${message.recipient}`} testID={`dapp-recipient-${message.position}`}>
+                    {`To ${formatAddress(message.recipient)}`}
+                  </Text>
+                )
+              : null}
             {message.warning ? <InlineAlert tone='warning' title={message.warning} /> : null}
             <Pressable
               accessibilityRole='button'

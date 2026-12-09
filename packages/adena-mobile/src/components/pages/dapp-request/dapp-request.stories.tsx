@@ -12,6 +12,7 @@ const SEND_GNOT: DappMessageView = {
   title: 'Transfer',
   details: [{ label: 'To', value: SAMPLE_ADDRESS }, { label: 'Amount', value: '2.182 GNOT' }],
   sending: { amount: '2.182 GNOT', usd: '$6,093.12', token: { symbol: 'GNOT', localIcon: 'gnot' } },
+  recipient: SAMPLE_ADDRESS,
 };
 
 const meta = {
@@ -21,6 +22,7 @@ const meta = {
   args: {
     title: 'Transaction request',
     origin: 'https://gnoswap.io',
+    network: 'Gno.land Mainnet',
     accountName: '123123123',
     risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: SWAP_MESSAGES,
@@ -54,7 +56,9 @@ export const Connect: Story = {
   },
 };
 
-export const VerifiedSend: Story = { args: { messages: [SEND_GNOT], memo: undefined } };
+export const Send: Story = { args: { risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP }, messages: [SEND_GNOT], memo: undefined } };
+
+export const LongHost: Story = { args: { origin: 'https://gnoswap.io.secure-login-verification-portal.attacker.com' } };
 
 export const UnverifiedContract: Story = {
   args: {

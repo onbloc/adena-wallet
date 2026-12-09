@@ -8,6 +8,7 @@ import { renderPage, wrapPage } from './render-page';
 const props = (overrides: Partial<DappRequestPageProps> = {}): DappRequestPageProps => ({
   title: 'Approve transaction',
   origin: 'https://gnoswap.io',
+  network: 'Gno.land Mainnet',
   accountName: 'Account 1',
   risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.CONTRACT },
   messages: [
@@ -43,7 +44,9 @@ describe('DappRequestPage', () => {
     expect(screen.getByText('hello')).toBeTruthy();
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
     expect(screen.getByText('Network fee')).toBeTruthy();
-    expect(screen.queryByText('Network')).toBeNull();
+    expect(screen.getByText('Network')).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    expect(screen.getByTestId('dapp-identity-notice')).toBeTruthy();
     expect(screen.queryByText('Address')).toBeNull();
     expect(screen.queryByText('App permissions')).toBeNull();
     expect(screen.getByText('Use Testnet for this action.')).toBeTruthy();
@@ -64,7 +67,7 @@ describe('DappRequestPage', () => {
     expect(page.networkSwitch?.onCancel).toHaveBeenCalledTimes(1);
   });
 
-  it('shows only the wallet row and the app notice for a connect request', async () => {
+  it('shows the network and wallet rows and only the full app notice for a connect request', async () => {
     await renderPage(
       <DappRequestPage {...props({
         title: 'Connect request',
@@ -79,17 +82,20 @@ describe('DappRequestPage', () => {
     );
 
     expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.queryByTestId('dapp-identity-notice')).toBeNull();
     expect(screen.getByText('View your balance and activity')).toBeTruthy();
+    expect(screen.getByText('Network')).toBeTruthy();
     expect(screen.getByText('Wallet')).toBeTruthy();
     expect(screen.queryByText('Network fee')).toBeNull();
     expect(screen.queryByText('Memo')).toBeNull();
   });
 
-  it('shows no notice for a verified request', async () => {
+  it('shows only the app identity notice for a verified request', async () => {
     await renderPage(<DappRequestPage {...props({ risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT }, networkSwitch: undefined })} />);
 
     expect(screen.queryByTestId('dapp-risk-unverified')).toBeNull();
     expect(screen.queryByTestId('dapp-risk-malicious')).toBeNull();
+    expect(screen.getByTestId('dapp-identity-notice')).toHaveTextContent(/^Unverified app\./);
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
   });
 

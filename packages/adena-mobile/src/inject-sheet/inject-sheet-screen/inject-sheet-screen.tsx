@@ -248,6 +248,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       title={flow.title}
       origin={request?.callbackOrigin}
       callerPackage={request?.callerPackage}
+      network={flow.networkLabel}
       accountName={context?.account.name}
       risk={flow.risk}
       riskAcknowledged={flow.riskAcknowledged}
