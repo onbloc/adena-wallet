@@ -61,6 +61,10 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
 
   // A phrase is never carried into the private key field, or the other way round.
   const handleChangeMode = (next: SecretImportMode): void => {
+    if (next === mode) {
+      return;
+    }
+
     setMode(next);
     setSecret('');
     setError(undefined);

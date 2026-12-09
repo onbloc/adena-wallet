@@ -41,9 +41,11 @@ const scan = (...values: string[]): Promise<void> => act(async () => {
 
 const playHaptic = jest.fn();
 
-const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }) => {
+const WATCH_ACCOUNT = { id: 'watch-1', kind: 'watch', name: 'Watched', address: ADDRESS, createdAt: 0 } as unknown as typeof ACCOUNT;
+
+const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }, account = ACCOUNT) => {
   const { Wrapper } = createWrapper({
-    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1self' },
+    accountService: { getCurrentAccount: () => account, getAccounts: () => [account], getAddress: () => 'g1self' },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
   });
@@ -110,6 +112,19 @@ describe('QrScannerScreen', () => {
 
     expect(navigation.dispatch).not.toHaveBeenCalled();
     expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', { scannedAddress: ADDRESS });
+  });
+
+  it('shows the scanned address instead of starting a send from a view-only wallet', async () => {
+    const { navigation } = await setup({}, WATCH_ACCOUNT);
+
+    await scan(ADDRESS);
+
+    expect(navigation.replace).not.toHaveBeenCalled();
+    expect(screen.getByText('Scanned address')).toBeTruthy();
+    expect(screen.getByText(ADDRESS)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Address copied' });
+    expect(navigation.goBack).toHaveBeenCalled();
   });
 
   it('shows the receive sheet and closes from the back action', async () => {

@@ -4,7 +4,7 @@ import { SvgUri, SvgXml } from 'react-native-svg';
 
 import { assets } from '../../../assets';
 import { ImageSourceKind, resolveImageSource } from '../../../utils/image-source';
-import { Skeleton } from '../../atoms';
+import { Skeleton, Text } from '../../atoms';
 import { useStyles } from './nft-image.styles';
 
 export interface NftImageProps {
@@ -13,10 +13,12 @@ export interface NftImageProps {
   size?: DimensionValue;
   // Changing this (e.g. on pull-to-refresh) retries a source that failed before.
   retryKey?: string | number;
+  // Shown under the placeholder glyph when there is no artwork, so image-only grids stay identifiable.
+  placeholderLabel?: string;
 }
 
 // Square artwork frame; renders SVG (inline or remote) and raster images, with a placeholder on failure.
-export const NftImage = ({ uri, loading = false, size = '100%', retryKey }: NftImageProps): ReactElement => {
+export const NftImage = ({ uri, loading = false, size = '100%', retryKey, placeholderLabel }: NftImageProps): ReactElement => {
   // Failure belongs to one source and retry key; keyed elements remount per URI so an old element cannot report late errors.
   const styles = useStyles();
   const [failure, setFailure] = useState<{ uri?: string | null; retryKey?: string | number } | null>(null);
@@ -40,7 +42,12 @@ export const NftImage = ({ uri, loading = false, size = '100%', retryKey }: NftI
       {source.kind === ImageSourceKind.RASTER && (
         <Image key={source.uri} source={{ uri: source.uri }} style={styles.fill} resizeMode='cover' onError={handleImageError} accessibilityIgnoresInvertColors />
       )}
-      {source.kind === ImageSourceKind.NONE && <View style={styles.placeholder}><assets.emptyImage width={40} height={40} /></View>}
+      {source.kind === ImageSourceKind.NONE && (
+        <View style={styles.placeholder}>
+          <assets.emptyImage width={40} height={40} />
+          {placeholderLabel && <Text variant='meta' color='secondary' numberOfLines={2} style={styles.placeholderLabel}>{placeholderLabel}</Text>}
+        </View>
+      )}
     </View>
   );
 };

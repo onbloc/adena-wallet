@@ -87,6 +87,10 @@ describe('ImportAccountScreen', () => {
     expect(screen.getByRole('tab', { name: 'Recovery phrase' }).props.accessibilityState).toMatchObject({ selected: true });
     await fill('Recovery phrase', 'some words');
 
+    // Tapping the selected method again keeps the input.
+    await fireEvent.press(screen.getByRole('tab', { name: 'Recovery phrase' }));
+    expect(screen.getByLabelText('Recovery phrase').props.value).toBe('some words');
+
     // Switching clears the field so a phrase never lands in the key field.
     await fireEvent.press(screen.getByRole('tab', { name: 'Private key' }));
     expect(screen.getByLabelText('Private key').props.value).toBe('');

@@ -4,10 +4,13 @@ import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { Linking } from 'react-native';
 import { useCameraDevice, useCameraPermission } from 'react-native-vision-camera';
 
+import { Dialog } from '../../../components/molecules';
 import { QrScannerPage, QrScannerStatus } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { isWatchAccount } from '../../../domain/account';
 import { HapticKind } from '../../../domain/haptics';
+import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useHaptics } from '../../../hooks/use-haptics';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { scanQrFromPhotos } from '../../../infrastructure/media/qr-image-scanner';
@@ -19,7 +22,8 @@ import { ScannerCamera } from './qr-scanner-camera';
 export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'QrScanner'>): ReactElement => {
   const returnKey = route.params?.returnKey;
   const { chainRegistry } = useContainer();
-  const { network } = useWalletSnapshot();
+  const { account, network } = useWalletSnapshot();
+  const copy = useCopyToClipboard();
   const showToast = useToastStore(state => state.show);
   const playHaptic = useHaptics();
   const permission = useCameraPermission();
@@ -28,6 +32,8 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   const [declined, setDeclined] = useState(false);
   const [error, setError] = useState<string>();
   const [done, setDone] = useState(false);
+  // A view-only wallet cannot send, so a scanned address is only shown.
+  const [viewOnlyAddress, setViewOnlyAddress] = useState<string>();
   const doneRef = useRef(false);
   // The live camera pauses while a photo is picked and decoded, so it cannot replace the photo's result.
   const [photoPending, setPhotoPending] = useState(false);
@@ -81,6 +87,11 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
     if (result.ignoredParams) {
       showToast('Only the address from this QR code was used.', 'info');
+    }
+
+    if (!returnKey && isWatchAccount(account)) {
+      setViewOnlyAddress(address);
+      return;
     }
 
     if (!returnKey) {
@@ -145,6 +156,14 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
 
   const handleCameraError = (): void => setError('The camera stopped unexpectedly.');
 
+  const handleCopyScannedAddress = (): void => {
+    if (viewOnlyAddress) {
+      copy(viewOnlyAddress);
+    }
+
+    navigation.goBack();
+  };
+
   const handleOpenSettings = (): void => {
     Linking.openSettings().catch(() => undefined);
   };
@@ -153,17 +172,28 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   const status: QrScannerStatus = permission.hasPermission ? (device ? 'scanning' : 'no-device') : denied ? 'denied' : 'requesting';
 
   return (
-    <QrScannerPage
-      status={status}
-      camera={device && permission.hasPermission
-        ? <ScannerCamera device={device} isActive={focused && !done && !photoPending} onCodes={handleCodes} onError={handleCameraError} />
-        : undefined}
-      hint={`${network.chainName} wallet address`}
-      error={error}
-      onOpenSettings={handleOpenSettings}
-      onFromPhotos={handleFromPhotos}
-      onShowMyQr={handleShowMyQr}
-      onClose={navigation.goBack}
-    />
+    <>
+      <QrScannerPage
+        status={status}
+        camera={device && permission.hasPermission
+          ? <ScannerCamera device={device} isActive={focused && !done && !photoPending} onCodes={handleCodes} onError={handleCameraError} />
+          : undefined}
+        hint={`${network.chainName} wallet address`}
+        error={error}
+        onOpenSettings={handleOpenSettings}
+        onFromPhotos={handleFromPhotos}
+        onShowMyQr={handleShowMyQr}
+        onClose={navigation.goBack}
+      />
+      <Dialog
+        visible={viewOnlyAddress !== undefined}
+        title='Scanned address'
+        description={viewOnlyAddress}
+        confirmLabel='Copy address'
+        cancelLabel='Close'
+        onConfirm={handleCopyScannedAddress}
+        onCancel={navigation.goBack}
+      />
+    </>
   );
 };

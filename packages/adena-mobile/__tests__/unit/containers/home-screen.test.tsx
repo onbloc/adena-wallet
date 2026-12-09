@@ -239,7 +239,8 @@ describe('HomeScreen', () => {
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
     const card = await screen.findByRole('button', { name: 'Demo' });
 
-    expect(screen.queryByText('Demo')).toBeNull();
+    // No artwork, so the placeholder carries the name; the owned count stays off the grid.
+    expect(screen.getByText('Demo')).toBeTruthy();
     expect(screen.queryByText('2 owned')).toBeNull();
     anchorPopovers();
     await fireEvent(card, 'longPress');

@@ -32,6 +32,11 @@ describe('NftCard', () => {
     expect(screen.queryByText('3 owned')).toBeNull();
   });
 
+  it('names an image-only card that has no artwork', async () => {
+    await render(<NftCard imageOnly title='Gnopher' />);
+    expect(screen.getByText('Gnopher')).toBeTruthy();
+  });
+
   it('shows a loading image without subtitle', async () => {
     await render(<NftCard title='Loading' imageLoading />);
     expect(screen.getAllByLabelText('Loading').length).toBeGreaterThan(0);

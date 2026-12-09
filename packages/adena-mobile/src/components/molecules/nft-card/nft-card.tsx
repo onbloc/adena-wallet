@@ -15,7 +15,7 @@ export interface NftCardProps {
   imageRetryKey?: string | number;
   // Dense grids lead with a small subtitle label above an emphasized title.
   compact?: boolean;
-  // Artwork only, as on the wallet home grid; the title stays the accessibility label.
+  // Artwork only, as on the wallet home grid; the title stays the accessibility label and labels a missing image.
   imageOnly?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
@@ -38,7 +38,7 @@ export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey
       onLongPress={handleLongPress}
       style={styles.card}
     >
-      <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} />
+      <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} placeholderLabel={imageOnly ? title : undefined} />
       {!imageOnly && (compact
         ? (
             <View style={styles.texts}>
