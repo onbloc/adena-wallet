@@ -35,7 +35,6 @@ const backupForm = (overrides: Partial<NonNullable<CloudBackupPageProps['backupF
 
 const injectProps = (overrides: Partial<InjectSheetPageProps> = {}): InjectSheetPageProps => ({
   title: 'Approve transaction',
-  rows: [],
   messages: [],
   loading: false,
   approveLabel: 'Approve',

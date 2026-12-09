@@ -21,7 +21,8 @@ tags: [dapp]
 - extendedWaitUntil:
     visible: Connect request
     timeout: 30000
-- assertVisible: ${DAPP_ORIGIN}
+# The URL bar shows the host only.
+- assertVisible: ${DAPP_HOST}
 - assertVisible: Unverified app
 - tapOn:
     id: dapp-approve

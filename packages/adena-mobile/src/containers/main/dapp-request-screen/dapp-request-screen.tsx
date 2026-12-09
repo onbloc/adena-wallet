@@ -1,8 +1,9 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import React, { ReactElement, useEffect, useEffectEvent, useState } from 'react';
 
 import { ErrorBoundary } from '../../../app/error-boundary';
+import { SheetPresentation } from '../../../components/molecules';
 import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
@@ -60,27 +61,6 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
     }
   };
 
-  const rejectRef = useRef<() => Promise<void>>(async () => undefined);
-
-  // Android back answers like Cancel, and waits while an approval signs; a reset (e.g. on lock) passes.
-  useEffect(() => navigation.addListener('beforeRemove', (event) => {
-    const { active, inFlight } = useDappRequestStore.getState();
-
-    if (!active || event.data.action.type !== 'GO_BACK') {
-      return;
-    }
-
-    event.preventDefault();
-
-    if (!inFlight) {
-      void rejectRef.current();
-    }
-  }), [navigation]);
-
-  if (!request) {
-    return null;
-  }
-
   const { context } = flow;
   // The store flag is read synchronously: a second tap before the re-render must not sign twice or answer twice.
   const reject = async (): Promise<void> => {
@@ -88,8 +68,24 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       await finish(flow.rejectionUrl());
     }
   };
+  const onRemoveAttempt = useEffectEvent((): void => {
+    reject();
+  });
 
-  rejectRef.current = reject;
+  // The sheet cannot be dismissed: Android back answers the dApp like Cancel, and does nothing while signing.
+  // Other removals (e.g. the reset on lock) pass, so the request is requeued rather than rejected.
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    if (!useDappRequestStore.getState().active || event.data.action.type !== 'GO_BACK') {
+      return;
+    }
+
+    event.preventDefault();
+    onRemoveAttempt();
+  }), [navigation]);
+
+  if (!request) {
+    return null;
+  }
 
   const handleApprove = async (): Promise<void> => {
     if (useDappRequestStore.getState().inFlight) {
@@ -129,44 +125,47 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
   };
 
   return (
-    <DappRequestPage
-      title={flow.title}
-      dappName={request.dapp.name}
-      origin={request.callbackOrigin}
-      callerPackage={request.callerPackage}
-      networkName={context?.network.networkName ?? request.chainId ?? '-'}
-      accountName={context?.account.name ?? '-'}
-      address={context?.address ?? '-'}
-      permissions={request.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
-      messages={flow.messages}
-      memo={request.method !== DappMethod.CONNECT ? request.memo : undefined}
-      fee={flow.feeLabel}
-      feeWarning={flow.feeWarning}
-      expandedCode={flow.expandedCode}
-      onToggleCode={flow.toggleCode}
-      codeReviewPending={flow.codeReviewPending}
-      loading={flow.loading}
-      error={flow.error}
-      approveLabel={flow.approveLabel}
-      approving={flow.approving}
-      canApprove={flow.canApprove}
-      onApprove={handleApprove}
-      onReject={reject}
-      networkSwitch={context && flow.needsSwitch
-        ? {
-            visible: !switchDismissed,
-            networkName: context.network.networkName,
-            onConfirm: (): void => {
-              networkService.selectNetwork(context.network.id);
-              bumpRevision();
-            },
-            onCancel: (): void => {
-              setSwitchDismissed(true);
-              reject();
-            },
-          }
-        : undefined}
-    />
+    <SheetPresentation dismissible={false} onDismiss={navigation.goBack}>
+      <DappRequestPage
+        title={flow.title}
+        origin={request.callbackOrigin}
+        callerPackage={request.callerPackage}
+        network={flow.networkLabel ?? '-'}
+        accountName={context?.account.name ?? '-'}
+        risk={flow.risk}
+        riskAcknowledged={flow.riskAcknowledged}
+        onAcknowledgeRisk={flow.acknowledgeRisk}
+        permissions={request.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
+        messages={flow.messages}
+        memo={request.method !== DappMethod.CONNECT ? request.memo : undefined}
+        fee={flow.feeLabel}
+        feeWarning={flow.feeWarning}
+        expandedCode={flow.expandedCode}
+        onToggleCode={flow.toggleCode}
+        codeReviewPending={flow.codeReviewPending}
+        loading={flow.loading}
+        error={flow.error}
+        approveLabel={flow.approveLabel}
+        approving={flow.approving}
+        canApprove={flow.canApprove}
+        onApprove={handleApprove}
+        onReject={reject}
+        networkSwitch={context && flow.needsSwitch
+          ? {
+              visible: !switchDismissed,
+              networkName: context.network.networkName,
+              onConfirm: (): void => {
+                networkService.selectNetwork(context.network.id);
+                bumpRevision();
+              },
+              onCancel: (): void => {
+                setSwitchDismissed(true);
+                reject();
+              },
+            }
+          : undefined}
+      />
+    </SheetPresentation>
   );
 };
 

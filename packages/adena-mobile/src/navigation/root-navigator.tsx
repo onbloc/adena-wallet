@@ -66,6 +66,15 @@ const GatedBuyCryptoScreen = requireSigningAccount(BuyCryptoScreen);
 const GatedCheckoutScreen = requireSigningAccount(CheckoutScreen);
 const GatedSwapScreen = requireSigningAccount(SwapScreen);
 
+// A transparent modal hosting SheetPresentation on both platforms: Android's native sheet cannot be held up
+// while a request is signing, and the request must never be swiped away unanswered.
+const DAPP_REQUEST_OPTIONS: NativeStackNavigationOptions = {
+  presentation: 'transparentModal',
+  animation: 'fade',
+  gestureEnabled: false,
+  contentStyle: { backgroundColor: 'transparent' },
+};
+
 const OnboardingStack = createNativeStackNavigator<OnboardingStackParamList>();
 const MainStack = createNativeStackNavigator<MainStackParamList>();
 const LockedStack = createNativeStackNavigator<LockedStackParamList>();
@@ -157,11 +166,7 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='Checkout' component={GatedCheckoutScreen} />
       {/* A page sheet, so swipe-down closes it now that the form has no close button. */}
       <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'modal' }} />
-      <MainStack.Screen
-        name='DappRequest'
-        component={DappRequestScreen}
-        options={{ presentation: 'fullScreenModal', gestureEnabled: false }}
-      />
+      <MainStack.Screen name='DappRequest' component={DappRequestScreen} options={DAPP_REQUEST_OPTIONS} />
       {/* Hosts every BottomSheet of this stack (see molecules/bottom-sheet). */}
       <MainStack.Screen name={SHEET_ROUTE} component={SheetScreen} options={sheetOptions} />
     </MainStack.Navigator>

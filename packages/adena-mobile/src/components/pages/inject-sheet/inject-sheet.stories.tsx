@@ -1,8 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
+import { DappRisk } from '../../../domain/dapp';
 import { SWAP_MESSAGES } from '../../../stories/fixtures';
-import { CONNECT_PERMISSIONS } from '../dapp-request';
+import { CONNECT_PERMISSIONS, DappRiskSubject } from '../dapp-request';
 import { InjectSheetPage } from './inject-sheet';
 
 const meta = {
@@ -11,13 +12,10 @@ const meta = {
   parameters: { layout: 'fullscreen' },
   args: {
     title: 'Transaction request',
-    dappName: 'Gnoswap',
     origin: 'https://gnoswap.io',
-    rows: [
-      { label: 'Network', value: 'Gno.land Onyx' },
-      { label: 'Wallet', value: '123123123' },
-      { label: 'Address', value: 'g1jg8m...fvsqf5' },
-    ],
+    network: 'Gno.land Mainnet',
+    accountName: '123123123',
+    risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: SWAP_MESSAGES,
     fee: '0.134336 GNOT',
     loading: false,
@@ -25,6 +23,7 @@ const meta = {
     approveLabel: 'Confirm',
     approving: false,
     canApprove: true,
+    onAcknowledgeRisk: fn(),
     onApprove: fn(),
     onReject: fn(),
   },
@@ -37,12 +36,21 @@ type Story = StoryObj<typeof meta>;
 export const Biometric: Story = {};
 
 export const Connect: Story = {
-  args: { title: 'Connect request', approveLabel: 'Connect', permissions: CONNECT_PERMISSIONS, messages: [], fee: undefined },
+  args: {
+    title: 'Connect request',
+    approveLabel: 'Connect',
+    risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
+    permissions: CONNECT_PERMISSIONS,
+    messages: [],
+    fee: undefined,
+  },
 };
+
+export const Malicious: Story = { args: { risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.CONTRACT }, canApprove: false } };
 
 export const Password: Story = { args: { auth: { mode: 'password', password: '', onChangePassword: fn() }, canApprove: false } };
 
-export const Loading: Story = { args: { loading: true, canApprove: false, fee: undefined } };
+export const Loading: Story = { args: { risk: undefined, messages: [], loading: true, canApprove: false, fee: undefined } };
 
 export const InvalidLink: Story = { args: { unavailable: { title: 'Invalid request', description: 'payload is not valid base64url JSON' } } };
 

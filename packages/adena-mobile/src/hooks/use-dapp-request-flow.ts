@@ -3,14 +3,19 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { DappMessageView } from '../components/pages';
+import { DappMessageView, DappRiskSubject, DappRiskView } from '../components/pages';
+import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
 import { AppErrorCode, isAppError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
-import { DappMethod, DappRequest } from '../domain/dapp';
+import { classifyTransaction, DappMethod, DappRequest, DappRisk } from '../domain/dapp';
+import { Token, tokenPriceKey, TokenType } from '../domain/token';
+import { MessageKind, MessageSummary } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
 import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext } from '../services/dapp.service';
+import { PriceService, TokenPriceMap } from '../services/price.service';
 import { formatTokenAmount, parseCoin } from '../utils/amount';
+import { formatUSD } from '../utils/price';
 
 const TITLES: Record<DappRequest['method'], { title: string; approve: string }> = {
   [DappMethod.CONNECT]: { title: 'Connect request', approve: 'Connect' },
@@ -31,11 +36,18 @@ export interface DappRequestFlowOptions {
 export interface DappRequestFlow {
   request: DappRequest | null;
   context: DappRequestContext | undefined;
+  // Network the request signs on; the requested chain id until it resolves.
+  networkLabel: string | undefined;
   needsSwitch: boolean;
   isTransaction: boolean;
   title: string;
   approveLabel: string;
   messages: DappMessageView[];
+  // Connect requests and plain sends are about the app; other transactions are classified by the realm policy once prepared.
+  risk: DappRiskView | undefined;
+  // A malicious request can be approved only after the user acknowledges the risk.
+  riskAcknowledged: boolean;
+  acknowledgeRisk: (acknowledged: boolean) => void;
   feeLabel: string | undefined;
   // Raw gas fee of the prepared draft, e.g. "1000ugnot".
   draftFee: string | undefined;
@@ -60,8 +72,10 @@ export interface DappRequestFlow {
 const requestDigest = (request: DappRequest | null): string =>
   request ? bytesToHex(sha256(utf8ToBytes(JSON.stringify({ ...request, receivedAt: undefined })))) : '';
 
+const PRICE_STALE_MS = 30_000;
+
 export const useDappRequestFlow = (request: DappRequest | null, options: DappRequestFlowOptions): DappRequestFlow => {
-  const { dappService } = useContainer();
+  const { dappService, tokenService, priceService } = useContainer();
   const queryClient = useQueryClient();
   const digest = useMemo(() => requestDigest(request), [request]);
 
@@ -102,14 +116,29 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash.
   const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST);
 
+  // Tokens moved by value transfers, from the wallet's known list; an unknown token stays a plain call.
+  const transferTokensOf = (summaries: MessageSummary[], { account, network }: DappRequestContext): (Token | undefined)[] => {
+    if (!summaries.some(summary => summary.transfer)) {
+      return [];
+    }
+
+    const known = tokenService.getCachedTokenList(account, network);
+
+    return summaries.map(({ transfer }) => transfer && known.find(token => (transfer.denom
+      ? token.denom === transfer.denom
+      : token.type === TokenType.GRC20 && token.pkgPath === transfer.tokenPath)));
+  };
+
   const prepared = useQuery({
     queryKey: preparedKey,
-    queryFn: () => {
+    queryFn: async () => {
       if (!request || request.method === DappMethod.CONNECT || !context) {
         throw new Error('Nothing to prepare');
       }
 
-      return dappService.prepareTransaction(request, context);
+      const result = await dappService.prepareTransaction(request, context);
+
+      return { ...result, tokens: transferTokensOf(result.summaries, context) };
     },
     enabled: isTransaction && Boolean(context) && !needsSwitch,
     retry: false,
@@ -147,9 +176,65 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     },
   });
 
-  const feeToken = context?.network.feeToken;
+  const network = context?.network;
+  const transferTokens = prepared.data?.tokens ?? [];
+  const pricedTokens = [...new Map(transferTokens.filter((token): token is Token => Boolean(token)).map(token => [token.id, token])).values()];
+  const prices = useQuery<TokenPriceMap>({
+    queryKey: queryKeys.prices(network?.id ?? '', pricedTokens.map(token => token.id)),
+    queryFn: () => (network ? priceService.getPrices(pricedTokens, network) : Promise.resolve({})),
+    // Short-circuits before touching the price service when nothing is sent.
+    enabled: pricedTokens.length > 0 && network !== undefined && priceService.isSupported(network),
+    staleTime: PRICE_STALE_MS,
+  });
+
+  const feeToken = network?.feeToken;
   const fee = prepared.data ? parseCoin(prepared.data.draft.fee.gasFee) : null;
-  const messages: DappMessageView[] = prepared.data?.summaries ?? [];
+  const summaries = prepared.data?.summaries ?? [];
+  const messages: DappMessageView[] = summaries.map((summary, index) => {
+    const token = transferTokens[index];
+
+    if (!summary.transfer) {
+      return summary;
+    }
+
+    // Unlisted token: no decimals to scale by, so the raw amount and the token path are shown as-is.
+    if (!token) {
+      return { ...summary, sending: { amount: summary.transfer.amount, tokenPath: summary.transfer.tokenPath ?? summary.transfer.denom } };
+    }
+
+    const usd = PriceService.valueOf(summary.transfer.amount, token, prices.data?.[tokenPriceKey(token.id, token.networkId)]);
+
+    return {
+      ...summary,
+      sending: {
+        amount: `${formatTokenAmount(summary.transfer.amount, token.decimals)} ${token.symbol}`,
+        ...(usd === null ? {} : { usd: formatUSD(usd) }),
+        token: { symbol: token.symbol, imageUrl: token.imageUrl, localIcon: token.localIcon },
+      },
+    };
+  });
+  const classify = (): DappRiskView | undefined => {
+    if (!request) {
+      return undefined;
+    }
+
+    if (request.method === DappMethod.CONNECT) {
+      return { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP };
+    }
+
+    if (!prepared.data || !network) {
+      return undefined;
+    }
+
+    // Plain sends reach no contract, so only the app itself is left to doubt.
+    const sendsOnly = summaries.every(summary => summary.kind === MessageKind.TRANSFER);
+
+    return { level: classifyTransaction(summaries, REALM_POLICY, network), subject: sendsOnly ? DappRiskSubject.APP : DappRiskSubject.CONTRACT };
+  };
+  const risk = classify();
+  const [acknowledgement, setAcknowledgement] = useState<{ key: string; acknowledged: boolean }>({ key: digest, acknowledged: false });
+  const riskAcknowledged = acknowledgement.key === digest && acknowledgement.acknowledged;
+  const riskBlocks = risk?.level === DappRisk.MALICIOUS && !riskAcknowledged;
   const estimated = prepared.data?.estimatedFee ? parseCoin(prepared.data.estimatedFee.gasFee) : null;
   const codeIds = messages.flatMap((message, position) => (message.code ?? []).map((_, file) => `${position}:${file}`));
   const reviewKey = request?.requestId ?? '';
@@ -162,11 +247,15 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   return {
     request,
     context,
+    networkLabel: network ? `${network.chainName} ${network.networkName}` : request?.chainId,
     needsSwitch,
     isTransaction,
     title: request ? TITLES[request.method].title : '',
     approveLabel: request ? TITLES[request.method].approve : '',
     messages,
+    risk,
+    riskAcknowledged,
+    acknowledgeRisk: (acknowledged: boolean): void => setAcknowledgement({ key: digest, acknowledged }),
     feeLabel: fee ? formatFee(fee.amount) : undefined,
     draftFee: prepared.data?.draft.fee.gasFee,
     feeWarning: estimated
@@ -183,7 +272,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     error: resolveError
       ?? (prepared.error ? toErrorMessage(prepared.error) : undefined)
       ?? (approve.error ? toErrorMessage(approve.error) : undefined),
-    canApprove: Boolean(context) && !needsSwitch && (!isTransaction || Boolean(prepared.data)) && !codeReviewPending && !approve.isPending && !approvalLocked,
+    canApprove: Boolean(context) && !needsSwitch && (!isTransaction || Boolean(prepared.data)) && !codeReviewPending && !riskBlocks && !approve.isPending && !approvalLocked,
     approving: approve.isPending,
     approve: (): Promise<string | null> => approve.mutateAsync(),
     resetApproval: (): void => approve.reset(),

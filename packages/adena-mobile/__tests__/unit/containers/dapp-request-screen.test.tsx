@@ -10,7 +10,6 @@ import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '..
 import { DappRequest } from '../../../src/domain/dapp';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
-import { formatAddress } from '../../../src/utils/address';
 import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
 
 jest.mock('../../../src/components/pages', () => {
@@ -73,7 +72,9 @@ describe('DappRequestScreen', () => {
     const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText('Connect request')).toBeTruthy();
-    expect(screen.getByText(formatAddress(address))).toBeTruthy();
+    expect(screen.getByText('dapp.example.com')).toBeTruthy();
+    expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.getByText(env.container.accountService.getCurrentAccount()!.name)).toBeTruthy();
     expect(screen.getByText('App permissions')).toBeTruthy();
     expect(screen.queryByText('Memo')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
@@ -136,6 +137,39 @@ describe('DappRequestScreen', () => {
       expect(openURL).not.toHaveBeenCalled();
       expect(useDappRequestStore.getState().active).not.toBeNull();
     });
+
+    it('answers Android back like Cancel and keeps the sheet while signing', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      const beforeRemove = navigation.addListener.mock.calls.find(([event]) => event === 'beforeRemove')![1] as unknown as (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
+      const attempt = (): jest.Mock => {
+        const preventDefault = jest.fn();
+
+        beforeRemove({ data: { action: { type: 'GO_BACK' } }, preventDefault });
+        return preventDefault;
+      };
+
+      // The scrim does not dismiss the request sheet.
+      await fireEvent.press(screen.getByTestId('sheet-scrim'));
+      expect(navigation.goBack).not.toHaveBeenCalled();
+
+      useDappRequestStore.getState().setInFlight(true);
+      expect(attempt()).toHaveBeenCalled();
+      expect(openURL).not.toHaveBeenCalled();
+
+      useDappRequestStore.getState().setInFlight(false);
+      await act(async () => {
+        expect(attempt()).toHaveBeenCalled();
+      });
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+      expect(useDappRequestStore.getState().active).toBeNull();
+      // Once answered, leaving is no longer held back.
+      expect(attempt()).not.toHaveBeenCalled();
+    });
   });
 
   it('reports NOT_CONNECTED for a transaction from an unknown site', async () => {
@@ -145,7 +179,6 @@ describe('DappRequestScreen', () => {
     await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText(`${ORIGIN} is not connected to this account. Connect the app first.`)).toBeTruthy();
-    expect(screen.getByText('gnoland-1')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -161,7 +194,18 @@ describe('DappRequestScreen', () => {
     await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText('No account available')).toBeTruthy();
-    expect(screen.getAllByText('-').length).toBeGreaterThanOrEqual(3);
+    // Network and wallet rows.
+    expect(screen.getAllByText('-')).toHaveLength(2);
+  });
+
+  it('shows the requested chain id when the network is not configured', async () => {
+    const { env, address } = await setupWallet();
+
+    activate(callRequest(address, 'unknown-9'));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('Network unknown-9 is not configured in Adena')).toBeTruthy();
+    expect(screen.getByText('unknown-9')).toBeTruthy();
   });
 
   it('signs and broadcasts a connected transaction', async () => {
@@ -172,7 +216,10 @@ describe('DappRequestScreen', () => {
     await renderScreen(DappRequestScreen, { env, client: client() });
 
     expect(screen.getByText('hello memo')).toBeTruthy();
-    expect(await screen.findByText('Network cost', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    // gno.land/r/demo/counter is outside the verified namespaces.
+    expect(screen.getByText('Unverified smart contract')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
@@ -187,7 +234,7 @@ describe('DappRequestScreen', () => {
     activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
     const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
 
-    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
@@ -223,7 +270,7 @@ describe('DappRequestScreen', () => {
     connect(env);
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
-    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
     const { onApprove, onReject } = pageProps();
 
     await act(async () => {
@@ -246,7 +293,7 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
 
-    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
 
     expect(await screen.findByText('broadcast failed')).toBeTruthy();
@@ -263,7 +310,7 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    await screen.findByText('Network cost', {}, { timeout: 10_000 });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(pageProps().canApprove).toBe(false));
     await act(async () => pageProps().onReject());

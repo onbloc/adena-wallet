@@ -1,14 +1,16 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
-import { InjectSheetPage, InjectSheetPageProps, SheetAuthMode } from '../../../../src/components/pages';
+import { DappRiskSubject, InjectSheetPage, InjectSheetPageProps, SheetAuthMode } from '../../../../src/components/pages';
+import { DappRisk } from '../../../../src/domain/dapp';
 import { renderPage } from './render-page';
 
 const props = (overrides: Partial<InjectSheetPageProps> = {}): InjectSheetPageProps => ({
   title: 'Approve transaction',
-  dappName: 'Gnoswap',
   origin: 'https://gnoswap.io',
-  rows: [{ label: 'Account', value: 'Account 1' }, { label: 'Address', value: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', multiline: true }],
+  network: 'Gno.land Mainnet',
+  accountName: 'Account 1',
+  risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.CONTRACT },
   messages: [
     { title: 'Call', details: [{ label: 'Function', value: 'Swap' }] },
     { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/gnoswap/v1/router' }] },
@@ -32,10 +34,17 @@ describe('InjectSheetPage', () => {
 
     expect(screen.getByText('Approve transaction')).toBeTruthy();
     expect(screen.getAllByText('Call')).toHaveLength(2);
+    // Details start collapsed, but the target realm stays visible.
     expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-1'));
+    expect(screen.getAllByText('gno.land/r/gnoswap/v1/router')).toHaveLength(1);
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
-    expect(screen.getByText('Network cost')).toBeTruthy();
-    expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.getByText('Network fee')).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    expect(screen.getByText('Account 1')).toBeTruthy();
+    expect(screen.getByText('gnoswap.io')).toBeTruthy();
+    expect(screen.getByTestId('dapp-identity-notice')).toBeTruthy();
+    expect(screen.getByText('Unverified smart contract')).toBeTruthy();
     expect(screen.queryByText('App permissions')).toBeNull();
 
     await fireEvent.changeText(screen.getByLabelText('Wallet password'), 'secret');
@@ -68,7 +77,7 @@ describe('InjectSheetPage', () => {
     await renderPage(<InjectSheetPage {...page} />);
 
     expect(screen.getByText('Request expired')).toBeTruthy();
-    expect(screen.queryByText('Network cost')).toBeNull();
+    expect(screen.queryByText('Network fee')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
     await fireEvent.press(screen.getByTestId('inject-sheet-approve'));
     expect(page.onReject).not.toHaveBeenCalled();
@@ -84,6 +93,19 @@ describe('InjectSheetPage', () => {
     expect(screen.queryByText('Approve transaction')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(page.onReject).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a malicious request in red and leaves approval to the risk checkbox', async () => {
+    const page = props({ risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.CONTRACT }, onAcknowledgeRisk: jest.fn(), canApprove: false });
+
+    await renderPage(<InjectSheetPage {...page} />);
+
+    expect(screen.getByText('Malicious request detected')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'I understand the risks' }));
+    await fireEvent.press(screen.getByTestId('inject-sheet-reject'));
+    expect(page.onAcknowledgeRisk).toHaveBeenCalledWith(true);
     expect(page.onReject).toHaveBeenCalledTimes(1);
   });
 });

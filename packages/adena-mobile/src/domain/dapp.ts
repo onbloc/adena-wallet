@@ -1,3 +1,6 @@
+import { Network } from './network';
+import { MessageKind, MessageSummary } from './transaction';
+
 export interface DappMetadata {
   name: string;
   url?: string;
@@ -69,3 +72,58 @@ export interface DappResponse {
   data?: Record<string, unknown>;
   error?: { code: string; message: string };
 }
+
+export const DappRisk = {
+  VERIFIED: 'verified',
+  UNVERIFIED: 'unverified',
+  MALICIOUS: 'malicious',
+} as const;
+
+export type DappRisk = (typeof DappRisk)[keyof typeof DappRisk];
+
+// Namespaces are the segment after /r/ or /p/ (any domain); paths are exact package paths.
+export interface RealmList {
+  namespaces: readonly string[];
+  paths: readonly string[];
+}
+
+export interface RealmPolicy {
+  verified: RealmList;
+  blocked: RealmList;
+  // Networks where the verified names are owned; elsewhere anyone can deploy under them.
+  networkIds: readonly string[];
+}
+
+// "gno.land/r/gnoswap/v1/router" -> "gnoswap"; undefined for anything that is not a realm or package path.
+export const realmNamespace = (path: string): string | undefined => {
+  const segments = path.trim().split('/');
+  const index = segments.findIndex((segment, position) => position > 0 && (segment === 'r' || segment === 'p'));
+
+  return index > 0 && segments[index + 1] ? segments[index + 1].toLowerCase() : undefined;
+};
+
+const listed = (path: string, list: RealmList): boolean => {
+  const namespace = realmNamespace(path);
+
+  return list.paths.includes(path.trim()) || (namespace !== undefined && list.namespaces.some(item => item.toLowerCase() === namespace));
+};
+
+// Any blocked package -> malicious; anything but calls into verified realms on a trusted network -> unverified.
+// Plain sends are unverified too: only the self-declared origin vouches for them.
+export const classifyTransaction = (
+  messages: Pick<MessageSummary, 'kind' | 'packagePath' | 'references'>[],
+  policy: RealmPolicy,
+  network: Pick<Network, 'id' | 'isCustom'>,
+): DappRisk => {
+  const touched = messages.flatMap(message => [...(message.packagePath ? [message.packagePath] : []), ...(message.references ?? [])]);
+
+  if (touched.some(path => listed(path, policy.blocked))) {
+    return DappRisk.MALICIOUS;
+  }
+
+  const trustedNetwork = !network.isCustom && policy.networkIds.includes(network.id);
+  const trusted = (message: (typeof messages)[number]): boolean =>
+    message.kind === MessageKind.CALL && message.packagePath !== undefined && listed(message.packagePath, policy.verified);
+
+  return trustedNetwork && messages.length > 0 && messages.every(trusted) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
+};

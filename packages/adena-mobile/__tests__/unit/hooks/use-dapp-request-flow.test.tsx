@@ -6,8 +6,14 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { DappMethod, DappRequest } from '../../../src/domain/dapp';
+import { tokenPriceKey } from '../../../src/domain/token';
 import { DappRequestFlowOptions, useDappRequestFlow } from '../../../src/hooks/use-dapp-request-flow';
-import { BUILT_IN_NETWORKS } from '../../../src/resources';
+import { BUILT_IN_NETWORKS, getNativeTokenFor } from '../../../src/resources';
+
+// A blocked namespace, so the malicious path is reachable with the shipped (empty) block list.
+jest.mock('../../../src/config/realm-policy', () => ({
+  REALM_POLICY: { verified: { namespaces: ['gnoswap'], paths: [] }, blocked: { namespaces: ['evil'], paths: [] }, networkIds: ['gnoland-1'] },
+}));
 
 const network = BUILT_IN_NETWORKS[0];
 const context = { network, account: { id: 'acc', name: 'Account 1' }, address: 'g1abc', requiresNetworkSwitch: false };
@@ -24,8 +30,13 @@ const createDapp = () => ({
   fail: jest.fn(() => 'cb://fail'),
 });
 
-const setup = async (dapp: ReturnType<typeof createDapp>, req: DappRequest | null, options: DappRequestFlowOptions = { allowCrossNetwork: false }) => {
-  const container = { dappService: dapp } as unknown as AppContainer;
+const setup = async (
+  dapp: ReturnType<typeof createDapp>,
+  req: DappRequest | null,
+  options: DappRequestFlowOptions = { allowCrossNetwork: false },
+  services: Partial<Record<'tokenService' | 'priceService', unknown>> = {},
+) => {
+  const container = { dappService: dapp, ...services } as unknown as AppContainer;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
   const wrapper = ({ children }: PropsWithChildren) => (
     <ContainerProvider container={container}><QueryClientProvider client={client}>{children}</QueryClientProvider></ContainerProvider>
@@ -278,5 +289,122 @@ describe('useDappRequestFlow', () => {
     expect(result.current.canApprove).toBe(false);
     expect(result.current.rejectionUrl()).toBe('cb://fail');
     expect(dapp.fail).toHaveBeenLastCalledWith(expect.anything(), pending);
+  });
+
+  it('marks connect requests unverified and classifies transactions once prepared', async () => {
+    const connectFlow = await setup(createDapp(), request(DappMethod.CONNECT));
+
+    expect(connectFlow.result.current.risk).toEqual({ level: 'unverified', subject: 'app' });
+
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    expect(result.current.risk).toBeUndefined();
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
+    expect(result.current.canApprove).toBe(true);
+  });
+
+  it('marks plain sends as an unverified app', async () => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Transfer', details: [], kind: 'transfer', recipient: 'g1to' }] });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'unverified', subject: 'app' }));
+    expect(result.current.messages[0]).toMatchObject({ recipient: 'g1to' });
+  });
+
+  it('does not trust verified realms on a custom network', async () => {
+    const dapp = createDapp();
+
+    dapp.resolveContext.mockReturnValue({ ...context, network: { ...network, id: 'custom', isCustom: true } });
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'unverified', subject: 'contract' }));
+  });
+
+  it('labels the network signed on, or the requested chain id until it resolves', async () => {
+    const resolved = await setup(createDapp(), request(DappMethod.CONNECT));
+
+    expect(resolved.result.current.networkLabel).toBe(`${network.chainName} ${network.networkName}`);
+
+    const dapp = createDapp();
+
+    dapp.resolveContext.mockImplementation(() => {
+      throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Network test-9 is not configured in Adena');
+    });
+    const { result } = await setup(dapp, { ...request(DappMethod.SIGN_AND_BROADCAST), chainId: 'test-9' } as DappRequest);
+
+    expect(result.current.networkLabel).toBe('test-9');
+  });
+
+  it('keeps a malicious request blocked until the risk is acknowledged, per request', async () => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/evil/drain' }] });
+    const container = { dappService: dapp } as unknown as AppContainer;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <ContainerProvider container={container}><QueryClientProvider client={client}>{children}</QueryClientProvider></ContainerProvider>
+    );
+    const { result, rerender } = await renderHook(
+      ({ req }: { req: DappRequest }) => useDappRequestFlow(req, { allowCrossNetwork: false }),
+      { wrapper, initialProps: { req: request(DappMethod.SIGN_AND_BROADCAST, 'evil') } },
+    );
+
+    await waitFor(() => expect(result.current.risk).toEqual({ level: 'malicious', subject: 'contract' }));
+    expect(result.current).toMatchObject({ riskAcknowledged: false, canApprove: false });
+
+    await act(async () => result.current.acknowledgeRisk(true));
+    expect(result.current).toMatchObject({ riskAcknowledged: true, canApprove: true });
+    await act(async () => result.current.acknowledgeRisk(false));
+    expect(result.current.canApprove).toBe(false);
+
+    await act(async () => result.current.acknowledgeRisk(true));
+    await rerender({ req: request(DappMethod.SIGN_AND_BROADCAST, 'evil-2') });
+    await waitFor(() => expect(result.current.risk?.level).toBe('malicious'));
+    expect(result.current).toMatchObject({ riskAcknowledged: false, canApprove: false });
+  });
+
+  it('headlines transfers of known tokens as Sending, with the USD value when priced', async () => {
+    const gnot = getNativeTokenFor(network);
+    const foo = { ...gnot, id: 'gno.land/r/demo/foo20.FOO', type: 'grc20', isNative: false, denom: undefined, localIcon: undefined, pkgPath: 'gno.land/r/demo/foo20', symbol: 'FOO', decimals: 2, imageUrl: 'https://example.com/foo.png' };
+    const tokenService = { getCachedTokenList: jest.fn(() => [gnot, foo]) };
+    const priceService = { isSupported: jest.fn(() => true), getPrices: jest.fn().mockResolvedValue({ [tokenPriceKey(gnot.id, gnot.networkId)]: { tokenId: gnot.id, networkId: gnot.networkId, usd: 2, change24h: null } }) };
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({
+      ...prepared,
+      summaries: [
+        { title: 'Transfer', details: [], kind: 'transfer', transfer: { amount: '1500000', denom: 'ugnot' } },
+        { title: 'Call', details: [], kind: 'call', packagePath: foo.pkgPath, transfer: { amount: '2500', tokenPath: foo.pkgPath } },
+        { title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/demo/bar20', transfer: { amount: '1', tokenPath: 'gno.land/r/demo/bar20' } },
+      ],
+    });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false }, { tokenService, priceService });
+
+    await waitFor(() => expect(result.current.messages[0].sending?.usd).toBe('$3.00'));
+    expect(result.current.messages.map(message => message.sending)).toEqual([
+      { amount: `1.5 ${gnot.symbol}`, usd: '$3.00', token: { symbol: gnot.symbol, imageUrl: gnot.imageUrl, localIcon: gnot.localIcon } },
+      { amount: '25 FOO', token: { symbol: 'FOO', imageUrl: foo.imageUrl, localIcon: undefined } },
+      // An unlisted token shows its raw amount and path.
+      { amount: '1', tokenPath: 'gno.land/r/demo/bar20' },
+    ]);
+    expect(tokenService.getCachedTokenList).toHaveBeenCalledWith(context.account, network);
+    expect(priceService.getPrices).toHaveBeenCalledWith([gnot, foo], network);
+  });
+
+  it('skips token and price lookups when nothing is sent', async () => {
+    const tokenService = { getCachedTokenList: jest.fn() };
+    const priceService = { isSupported: jest.fn(() => true), getPrices: jest.fn() };
+    const { result } = await setup(createDapp(), request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false }, { tokenService, priceService });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.messages[0].sending).toBeUndefined();
+    expect(tokenService.getCachedTokenList).not.toHaveBeenCalled();
+    expect(priceService.getPrices).not.toHaveBeenCalled();
   });
 });

@@ -13,7 +13,6 @@ import NativeAdenaInjectSheet from '../../native/NativeAdenaInjectSheet';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery, useWalletStatusQuery } from '../../queries/wallet.queries';
 import { WalletStatus } from '../../services/wallet.service';
-import { formatAddress } from '../../utils/address';
 import { getBiometryLabel } from '../../utils/biometry';
 
 // Per-sheet state: several sheets can be mounted at once and share the JS runtime.
@@ -247,16 +246,13 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   return (
     <InjectSheetPage
       title={flow.title}
-      dappName={request?.dapp.name}
       origin={request?.callbackOrigin}
       callerPackage={request?.callerPackage}
-      rows={context
-        ? [
-            { label: 'Network', value: `${context.network.chainName} ${context.network.networkName}` },
-            { label: 'Wallet', value: context.account.name },
-            { label: 'Address', value: formatAddress(context.address) },
-          ]
-        : []}
+      network={flow.networkLabel}
+      accountName={context?.account.name}
+      risk={flow.risk}
+      riskAcknowledged={flow.riskAcknowledged}
+      onAcknowledgeRisk={flow.acknowledgeRisk}
       permissions={request?.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
       messages={flow.messages}
       memo={request && request.method !== DappMethod.CONNECT ? request.memo : undefined}

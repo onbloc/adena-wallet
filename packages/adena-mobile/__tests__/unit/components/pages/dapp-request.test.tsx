@@ -1,18 +1,16 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
-import { DappRequestPage, DappRequestPageProps } from '../../../../src/components/pages';
-import { renderPage } from './render-page';
-
-const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+import { CONNECT_PERMISSIONS, DappRequestPage, DappRequestPageProps, DappRiskSubject } from '../../../../src/components/pages';
+import { DappRisk } from '../../../../src/domain/dapp';
+import { renderPage, wrapPage } from './render-page';
 
 const props = (overrides: Partial<DappRequestPageProps> = {}): DappRequestPageProps => ({
   title: 'Approve transaction',
-  dappName: 'Gnoswap',
   origin: 'https://gnoswap.io',
-  networkName: 'Mainnet',
+  network: 'Gno.land Mainnet',
   accountName: 'Account 1',
-  address,
+  risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.CONTRACT },
   messages: [
     { title: 'Call', details: [{ label: 'Function', value: 'Swap' }, { label: 'Package', value: 'gno.land/r/gnoswap/v1/router' }] },
     { title: 'Call', details: [{ label: 'Function', value: 'Approve' }] },
@@ -36,19 +34,27 @@ describe('DappRequestPage', () => {
 
     await renderPage(<DappRequestPage {...page} />);
 
-    expect(screen.getByText('Gnoswap')).toBeTruthy();
-    expect(screen.getByText('https://gnoswap.io')).toBeTruthy();
-    expect(screen.getByText('Unverified app')).toBeTruthy();
+    // The URL bar shows the host only.
+    expect(screen.getByTestId('dapp-origin').props.children).toBe('gnoswap.io');
+    expect(screen.getByText('Unverified smart contract')).toBeTruthy();
+    expect(screen.getByText('Make sure you trust this site before proceeding.')).toBeTruthy();
     expect(screen.getByText('Account 1')).toBeTruthy();
-    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
     expect(screen.getAllByText('Call')).toHaveLength(2);
     expect(screen.getByText('Send')).toBeTruthy();
-    expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
     expect(screen.getByText('hello')).toBeTruthy();
     expect(screen.getByText('0.001 GNOT')).toBeTruthy();
-    expect(screen.getByText('Network cost')).toBeTruthy();
+    expect(screen.getByText('Network fee')).toBeTruthy();
+    expect(screen.getByText('Network')).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    expect(screen.getByTestId('dapp-identity-notice')).toBeTruthy();
+    expect(screen.queryByText('Address')).toBeNull();
     expect(screen.queryByText('App permissions')).toBeNull();
     expect(screen.getByText('Use Testnet for this action.')).toBeTruthy();
+
+    // Details start collapsed, but the target realm stays visible.
+    expect(screen.getByText('gno.land/r/gnoswap/v1/router')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('dapp-details-toggle-0'));
+    expect(screen.getAllByText('gno.land/r/gnoswap/v1/router')).toHaveLength(1);
 
     await fireEvent.press(screen.getByTestId('dapp-reject'));
     await fireEvent.press(screen.getByRole('button', { name: 'Approve' }));
@@ -61,14 +67,70 @@ describe('DappRequestPage', () => {
     expect(page.networkSwitch?.onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the network and wallet rows and only the full app notice for a connect request', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Connect request',
+        risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
+        permissions: CONNECT_PERMISSIONS,
+        messages: [],
+        fee: undefined,
+        memo: undefined,
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.queryByTestId('dapp-identity-notice')).toBeNull();
+    expect(screen.getByText('View your balance and activity')).toBeTruthy();
+    expect(screen.getByText('Network')).toBeTruthy();
+    expect(screen.getByText('Wallet')).toBeTruthy();
+    expect(screen.queryByText('Network fee')).toBeNull();
+    expect(screen.queryByText('Memo')).toBeNull();
+  });
+
+  it('shows only the app identity notice for a verified request', async () => {
+    await renderPage(<DappRequestPage {...props({ risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT }, networkSwitch: undefined })} />);
+
+    expect(screen.queryByTestId('dapp-risk-unverified')).toBeNull();
+    expect(screen.queryByTestId('dapp-risk-malicious')).toBeNull();
+    expect(screen.getByTestId('dapp-identity-notice')).toHaveTextContent(/^Unverified app\./);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+  });
+
+  it('flags a malicious request and reports the risk acknowledgement', async () => {
+    const onAcknowledgeRisk = jest.fn();
+    const page = props({ risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.CONTRACT }, onAcknowledgeRisk, canApprove: false, networkSwitch: undefined });
+
+    const view = await renderPage(<DappRequestPage {...page} />);
+
+    expect(screen.getByText('Malicious request detected')).toBeTruthy();
+    expect(screen.getByText('Signing messages or transactions from this app could result in the loss of funds.')).toBeTruthy();
+    expect(screen.getByTestId('dapp-message-0')).toHaveStyle({ borderColor: '#B42318' });
+    expect(screen.getByTestId('dapp-reject')).toHaveTextContent('Reject');
+    expect(screen.getByTestId('dapp-approve')).toBeDisabled();
+
+    const checkbox = screen.getByRole('checkbox', { name: 'I understand the risks' });
+
+    expect(checkbox).not.toBeChecked();
+    await fireEvent.press(checkbox);
+    expect(onAcknowledgeRisk).toHaveBeenCalledWith(true);
+
+    await view.rerender(wrapPage(<DappRequestPage {...page} riskAcknowledged canApprove />));
+    expect(screen.getByRole('checkbox', { name: 'I understand the risks' })).toBeChecked();
+    await fireEvent.press(screen.getByTestId('dapp-approve'));
+    expect(page.onApprove).toHaveBeenCalledTimes(1);
+  });
+
   it('shows loading and error states and blocks approval', async () => {
-    const page = props({ messages: [], fee: undefined, memo: '', loading: true, error: 'Insufficient balance', canApprove: false, networkSwitch: undefined });
+    const page = props({ risk: undefined, messages: [], fee: undefined, memo: '', loading: true, error: 'Insufficient balance', canApprove: false, networkSwitch: undefined });
 
     await renderPage(<DappRequestPage {...page} />);
 
     expect(screen.getByText('Insufficient balance')).toBeTruthy();
     expect(screen.queryByText('Memo')).toBeNull();
-    expect(screen.queryByText('Network cost')).toBeNull();
+    expect(screen.queryByText('Network fee')).toBeNull();
     expect(screen.queryByText('Switch network?')).toBeNull();
     await fireEvent.press(screen.getByTestId('dapp-approve'));
     expect(page.onApprove).not.toHaveBeenCalled();
