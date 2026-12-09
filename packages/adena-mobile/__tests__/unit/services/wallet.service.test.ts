@@ -47,11 +47,11 @@ describe('WalletService', () => {
     });
   });
 
-  it('generates valid 12 word mnemonics', () => {
+  it('generates valid 24 word mnemonics', () => {
     const { container } = createTestContainer();
     const mnemonic = container.walletService.generateMnemonic();
 
-    expect(mnemonic.split(' ')).toHaveLength(12);
+    expect(mnemonic.split(' ')).toHaveLength(24);
     expect(isValidMnemonic(mnemonic)).toBe(true);
     expect(container.walletService.generateMnemonic()).not.toBe(mnemonic);
   });
