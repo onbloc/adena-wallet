@@ -385,23 +385,24 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     },
   });
 
-  // The quoted swap's fee at the default tier for the line under the cards; the review simulates again.
-  const pairId = `${input?.id ?? ''}>${output?.id ?? ''}`;
+  // Advisory fee at the default tier for the line under the cards: never signs, follows the amount rather than
+  // each quote refresh, and waits while the review runs its own signed estimate.
+  const pairId = `${network.id}|${account?.id ?? ''}|${input?.id ?? ''}>${output?.id ?? ''}`;
   const feeQuery = useQuery({
-    queryKey: [...quoteKey, 'fee', account?.id ?? NO_ID_KEY, quote?.quotedAt ?? 0, settings.slippage, settings.deadlineMinutes],
+    queryKey: [...quoteKey, 'fee', account?.id ?? NO_ID_KEY, settings.slippage, settings.deadlineMinutes],
     queryFn: async (): Promise<{ pairId: string; estimate: FeeEstimate }> => {
-      const result = await swapService.prepare({ account: account!, network, input: input!, output: output!, quote: quote!, settings });
+      const result = await swapService.prepare({ account: account!, network, input: input!, output: output!, quote: quote!, settings }, { signing: false });
 
       return { pairId, estimate: result.estimate };
     },
-    enabled: Boolean(account && input && output && quote) && !insufficient && !prepared,
+    enabled: Boolean(account && input && output && quote) && !insufficient && !prepared && !prepare.isPending,
     staleTime: QUOTE_STALE_MS,
     retry: false,
-    // A new amount or quote for the same pair keeps the last fee instead of blanking the line.
+    // A new amount for the same pair, account and network keeps the last fee instead of blanking the line.
     placeholderData: previous => (previous?.pairId === pairId ? previous : undefined),
   });
   const nativePriceUsd = tokens.find(token => token.isNative)?.priceUsd;
-  const quotedFeeLabel = quote && feeQuery.data
+  const quotedFeeLabel = quote && !insufficient && feeQuery.data
     ? networkFeeLabelOf(computeFee(feeQuery.data.estimate, DEFAULT_FEE_SELECTION).gasFee, feeQuery.data.estimate, network, nativePriceUsd)
     : undefined;
 

@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
@@ -107,8 +108,30 @@ describe('SwapScreen', () => {
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
     // 1,100 ugnot at the Average tier is far below a cent.
-    expect(await within(screen.getByTestId('swap-network-fee')).findByText('< $0.01', undefined, LOOKUP)).toBeTruthy();
+    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01', undefined, LOOKUP)).toBeTruthy();
     expect(within(screen.getByTestId('swap-network-fee')).getByText('Network fee')).toBeTruthy();
+  });
+
+  it('estimates the fee line without signing and drops it once the amount exceeds the balance', async () => {
+    const { env } = await setup();
+    const estimate = jest.spyOn(env.container.transactionService, 'estimateFee')
+      .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY });
+
+    await pickGns();
+    await typeAmount('1');
+    await feeShown();
+    expect(estimate.mock.calls.every(call => call[3]?.signing === false)).toBe(true);
+
+    await typeAmount('000');
+    expect(await screen.findByText('Not enough GNOT', undefined, LOOKUP)).toBeTruthy();
+    expect(within(screen.getByTestId('swap-network-fee')).queryByText('Network fee')).toBeNull();
+  });
+
+  it('greys an empty estimate but keeps the typed card dark', async () => {
+    await setup();
+
+    await pickGns();
+    expect(StyleSheet.flatten(within(screen.getByRole('button', { name: 'Sell amount' })).getByText('0').props.style).color).not.toBe(StyleSheet.flatten(within(screen.getByRole('button', { name: 'Buy amount' })).getByText('0').props.style).color);
   });
 
   it('announces each amount field value and marks the estimated one busy while quoting', async () => {
@@ -217,12 +240,12 @@ describe('SwapScreen', () => {
 
     await press('Review');
     expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
-    // The captions are not drawn but still read out with the amounts.
+    // The captions are read out with the amounts; only their qualifier is drawn, and the limit row stays visible.
     expect(screen.queryByText('You pay (max)')).toBeNull();
     expect(screen.getByLabelText(/^You pay \(max\), 0\.967744 GNOT/)).toBeTruthy();
     expect(screen.getByLabelText(/^You receive \(exact\), 4 GNS/)).toBeTruthy();
-    expect(screen.queryByText('Max. sent')).toBeNull();
-    await fireEvent.press(screen.getByTestId('swap-review-more'));
+    expect(screen.getByText(/Max$/)).toBeTruthy();
+    expect(screen.getByText(/Exact$/)).toBeTruthy();
     expect(screen.getByText('Max. sent')).toBeTruthy();
     // ceil(962,929 x 1.005) = 967,744.
     expect(screen.getAllByText('0.967744 GNOT').length).toBeGreaterThan(0);
@@ -377,12 +400,14 @@ describe('SwapScreen', () => {
     await screen.findByText('4.15136', undefined, LOOKUP);
     await press('Review');
     expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
-    // Only the network fee shows until Show more.
+    // The network fee and the minimum received show without Show more; the other rows wait for it.
     expect(within(screen.getByTestId('swap-review-network-fee')).getByText('Network fee')).toBeTruthy();
     expect(screen.queryByText('Network cost')).toBeNull();
-    expect(screen.queryByText('Min. received')).toBeNull();
-    await fireEvent.press(screen.getByTestId('swap-review-more'));
     expect(screen.getByText('Min. received')).toBeTruthy();
+    expect(screen.getByText(/Estimated$/)).toBeTruthy();
+    expect(screen.queryByText('Max. slippage')).toBeNull();
+    await fireEvent.press(screen.getByTestId('swap-review-more'));
+    expect(screen.getByText('Max. slippage')).toBeTruthy();
     // Auto 0.5% of 4,151,365.
     expect(screen.getByText('4.130608 GNS')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-confirm'));

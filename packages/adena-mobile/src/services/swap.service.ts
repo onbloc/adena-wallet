@@ -29,7 +29,7 @@ import { SwapDataError } from '../repositories/chain/gno/gno-swap-parsers';
 import { SwapRepository } from '../repositories/chain/swap-repository';
 import { DEX_API_CONFIG, DexApiConfig, DexApiConfigMap, DexSwapConfig, isTokenPath } from '../resources';
 import { AccountService } from './account.service';
-import { maxFeeReserve, SignAndBroadcastOptions, TransactionService } from './transaction.service';
+import { EstimateFeeOptions, maxFeeReserve, SignAndBroadcastOptions, TransactionService } from './transaction.service';
 
 // A quote older than this is fetched again before it can be reviewed.
 export const SWAP_QUOTE_TTL_MS = 60_000;
@@ -373,7 +373,7 @@ export class SwapService {
     return { networkId: network.id, chainId: network.chainId, messages, fee, memo: '' };
   }
 
-  async prepare({ account, network, input: listedInput, output: listedOutput, quote, settings }: PrepareSwapInput): Promise<PreparedSwap> {
+  async prepare({ account, network, input: listedInput, output: listedOutput, quote, settings }: PrepareSwapInput, feeOptions?: EstimateFeeOptions): Promise<PreparedSwap> {
     const { config, repository } = this.require(network);
 
     if (quote.networkId !== network.id || quote.inputTokenId !== listedInput.id || quote.outputTokenId !== listedOutput.id
@@ -413,7 +413,7 @@ export class SwapService {
     const approveRoute = isWrapKind(quote.kind) ? null : await repository.getApproveRoute(network, input);
     const base = { account, network, input, output, quote, slippageBps, ...limits, deadlineMinutes: settings.deadlineMinutes, approveRoute };
     const draft = await this.buildDraft(base, { gasWanted: '0', gasFee: '' });
-    const estimate = await this.transactionService.estimateFee(draft, account, network);
+    const estimate = await this.transactionService.estimateFee(draft, account, network, feeOptions);
 
     return { ...base, draft, estimate, preparedAt: this.now() };
   }
