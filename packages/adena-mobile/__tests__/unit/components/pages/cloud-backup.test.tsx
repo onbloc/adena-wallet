@@ -45,20 +45,20 @@ describe('CloudBackupPage', () => {
   });
 
   it('shows a ready backup like the design', async () => {
-    const page = props({ state: { kind: 'backedUp', backedUpAt: '2026-11-24 09:05', outdated: false, items: ['Recovery phrase'] } });
+    const page = props({ state: { kind: 'backedUp', outdated: false, items: ['Recovery phrase'] } });
 
     await renderPage(<CloudBackupPage {...page} />);
 
     expect(screen.getByText(/^By having your recovery phrase backed up to iCloud/)).toBeTruthy();
     expect(screen.getByLabelText('Recovery phrase, Backed up')).toBeTruthy();
-    expect(screen.getByText('Last backup: 2026-11-24 09:05')).toBeTruthy();
+    expect(screen.queryByText(/^Last backup/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Back up again' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Delete backup' }));
     expect(page.onDelete).toHaveBeenCalledTimes(1);
   });
 
   it('asks to back up again when outdated', async () => {
-    const page = props({ providerName: 'Google Drive', state: { kind: 'backedUp', backedUpAt: '-', outdated: true, items: ['Recovery phrase', 'Private key'] } });
+    const page = props({ providerName: 'Google Drive', state: { kind: 'backedUp', outdated: true, items: ['Recovery phrase', 'Private key'] } });
 
     await renderPage(<CloudBackupPage {...page} />);
 
@@ -108,7 +108,7 @@ describe('CloudBackupPage', () => {
   });
 
   it('confirms deletion in a dialog', async () => {
-    const page = props({ state: { kind: 'backedUp', backedUpAt: '-', outdated: false, items: [] }, deleteDialogVisible: true });
+    const page = props({ state: { kind: 'backedUp', outdated: false, items: [] }, deleteDialogVisible: true });
 
     await renderPage(<CloudBackupPage {...page} />);
     expect(screen.getByText('Are you sure?')).toBeTruthy();
@@ -120,7 +120,7 @@ describe('CloudBackupPage', () => {
 
   it('warns about a cloud copy changed elsewhere and offers to back up again', async () => {
     const page = props({
-      state: { kind: 'backedUp', backedUpAt: '-', outdated: false, items: [], remoteChange: { title: 'Updated on another device', description: 'Changed elsewhere.' } },
+      state: { kind: 'backedUp', outdated: false, items: [], remoteChange: { title: 'Updated on another device', description: 'Changed elsewhere.' } },
     });
 
     await renderPage(<CloudBackupPage {...page} />);
@@ -131,7 +131,7 @@ describe('CloudBackupPage', () => {
 
   it('lists every backup with a delete action each', async () => {
     const page = props({
-      state: { kind: 'backedUp', backedUpAt: '-', outdated: false, items: [] },
+      state: { kind: 'backedUp', outdated: false, items: [] },
       backups: [{ id: 'mine', label: 'Backup from A', current: true }, { id: 'other', label: 'Backup from B', current: false }],
       onDeleteBackup: jest.fn(),
     });

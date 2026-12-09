@@ -44,7 +44,7 @@ const AccountOptionRow = ({ option, onToggle }: { option: SelectAccountOption; o
       style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
       testID={`select-account-${option.hdIndex}`}
     >
-      <Avatar name={option.name} size={40} />
+      <Avatar name={option.name} size={40} labelVariant='row' />
       <View style={styles.texts}>
         <Text variant='row' numberOfLines={1}>{option.name}</Text>
         <Text variant='meta' color='secondary' numberOfLines={1} style={styles.address}>{formatAddress(option.address)}</Text>

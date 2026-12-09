@@ -1,7 +1,7 @@
 import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
-  list: { gap: spacing.space12, marginTop: spacing.space8 },
+  list: { gap: spacing.space8, marginTop: spacing.space8 },
   row: {
     minHeight: 80,
     flexDirection: 'row',
@@ -9,7 +9,7 @@ export const useStyles = makeStyles(colors => ({
     gap: spacing.space12,
     paddingHorizontal: spacing.space16,
     paddingVertical: spacing.space16,
-    borderRadius: radius.surface,
+    borderRadius: radius.input,
     backgroundColor: colors.background.subtle,
   },
   rowPressed: { backgroundColor: colors.background.pressed },

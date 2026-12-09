@@ -18,7 +18,7 @@ export const useStyles = makeStyles(colors => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
-    minHeight: 72,
+    minHeight: 88,
     paddingHorizontal: spacing.space16,
     borderRadius: radius.surface,
     backgroundColor: colors.background.subtle,

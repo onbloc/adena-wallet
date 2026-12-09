@@ -95,7 +95,7 @@ export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBac
         )}
         <OptionCard
           variant='row'
-          icon='copy'
+          icon='edit'
           title='Write down recovery phrase'
           description={`Record your ${wordCount} secret words on a piece of paper and store it in a safe place.`}
           onPress={() => setNoticeVisible(true)}
