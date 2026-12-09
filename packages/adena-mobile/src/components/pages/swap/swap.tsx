@@ -1,6 +1,7 @@
 import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { BackHandler, Pressable, PressableStateCallbackType, ScrollView, StyleProp, useWindowDimensions, View, ViewStyle } from 'react-native';
 
+import { useScreenReaderEnabled } from '../../../hooks/use-screen-reader-enabled';
 import { SwapAction, SwapActionState } from '../../../presenters/swap.presenter';
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, IconButton, Spinner, Text } from '../../atoms';
@@ -321,17 +322,20 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   const { height } = useWindowDimensions();
   const colors = useThemeColors();
   const flipStyle = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
-  // No close button: the modal closes by swipe-down or the system back.
+  // The modal closes by swipe-down or the system back; screen reader users also get a close button and the escape gesture.
+  const screenReader = useScreenReaderEnabled();
+  const closeButton = screenReader && <IconButton icon='close' accessibilityLabel='Close' onPress={props.onClose} testID='swap-close' />;
   const header = (
     <TopBar
       title='Swap'
       variant='large'
       trailing={props.unavailable
-        ? undefined
+        ? closeButton || undefined
         : (
             <View style={styles.headerActions}>
               {props.providerLabel && <Text variant='meta' color='secondary' testID='swap-provider'>{props.providerLabel}</Text>}
               <IconButton icon='settings' accessibilityLabel='Swap settings' onPress={props.onOpenSettings} testID='swap-settings' />
+              {closeButton}
             </View>
           )}
     />
@@ -339,9 +343,11 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
 
   if (props.unavailable) {
     return (
-      <Screen header={header}>
-        <EmptyState title={props.unavailable.title} description={props.unavailable.description} actionLabel='Close' onAction={props.onClose} />
-      </Screen>
+      <View style={styles.escapeRoot} onAccessibilityEscape={props.onClose} testID='swap-screen'>
+        <Screen header={header}>
+          <EmptyState title={props.unavailable.title} description={props.unavailable.description} actionLabel='Close' onAction={props.onClose} />
+        </Screen>
+      </View>
     );
   }
 
@@ -354,64 +360,66 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   }
 
   return (
-    <Screen
-      scrollable={false}
-      header={header}
-      footer={(
-        <Button
-          label={props.action.label}
-          loadingLabel={props.action.action === SwapAction.REVIEW ? 'Preparing…' : props.action.label}
-          disabled={props.action.disabled}
-          loading={props.action.loading}
-          onPress={props.onAction}
-          testID='swap-action'
-        />
-      )}
-    >
-      <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
-        <View>
-          <SwapCard
-            caption='YOU PAY'
-            side={props.sell}
-            label='Sell'
-            onSelect={props.onSelectSellToken}
-            onFocus={props.onFocusSell}
-            testID='swap-sell'
-            max={{ loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
+    <View style={styles.escapeRoot} onAccessibilityEscape={props.onClose} testID='swap-screen'>
+      <Screen
+        scrollable={false}
+        header={header}
+        footer={(
+          <Button
+            label={props.action.label}
+            loadingLabel={props.action.action === SwapAction.REVIEW ? 'Preparing…' : props.action.label}
+            disabled={props.action.disabled}
+            loading={props.action.loading}
+            onPress={props.onAction}
+            testID='swap-action'
           />
-          {/* Tall enough to hold the whole button, so Android still takes touches on its overlapping half. */}
-          <View style={styles.flipRow} pointerEvents='box-none'>
-            <Pressable accessibilityRole='button' accessibilityLabel='Switch tokens' onPress={props.onFlip} style={flipStyle} testID='swap-flip'>
-              <Icon name='arrowDown' size={20} color={colors.icon.primary} />
-            </Pressable>
+        )}
+      >
+        <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
+          <View>
+            <SwapCard
+              caption='YOU PAY'
+              side={props.sell}
+              label='Sell'
+              onSelect={props.onSelectSellToken}
+              onFocus={props.onFocusSell}
+              testID='swap-sell'
+              max={{ loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
+            />
+            {/* Tall enough to hold the whole button, so Android still takes touches on its overlapping half. */}
+            <View style={styles.flipRow} pointerEvents='box-none'>
+              <Pressable accessibilityRole='button' accessibilityLabel='Switch tokens' onPress={props.onFlip} style={flipStyle} testID='swap-flip'>
+                <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+              </Pressable>
+            </View>
+            <SwapCard
+              caption='YOU RECEIVE'
+              side={props.buy}
+              label='Buy'
+              onSelect={props.onSelectBuyToken}
+              onFocus={props.onFocusBuy}
+              testID='swap-buy'
+              selectTestID='swap-select-buy'
+            />
           </View>
-          <SwapCard
-            caption='YOU RECEIVE'
-            side={props.buy}
-            label='Buy'
-            onSelect={props.onSelectBuyToken}
-            onFocus={props.onFocusBuy}
-            testID='swap-buy'
-            selectTestID='swap-select-buy'
-          />
+          <View style={styles.networkFeeLine} testID='swap-network-fee'>
+            {props.networkFeeLabel && (
+              <>
+                <Text variant='meta' color='secondary'>Network fee</Text>
+                <Text variant='meta' color='secondary' tabular>{props.networkFeeLabel}</Text>
+              </>
+            )}
+          </View>
+        </ScrollView>
+        <View style={styles.dock}>
+          {/* Kept out of the scrolling body, which a long pair can fill, so a failure is never hidden. */}
+          {props.error && <InlineAlert tone='error' title={props.error} />}
+          {props.notice && <InlineAlert tone='warning' title={props.notice} />}
+          <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
         </View>
-        <View style={styles.networkFeeLine} testID='swap-network-fee'>
-          {props.networkFeeLabel && (
-            <>
-              <Text variant='meta' color='secondary'>Network fee</Text>
-              <Text variant='meta' color='secondary' tabular>{props.networkFeeLabel}</Text>
-            </>
-          )}
-        </View>
-      </ScrollView>
-      <View style={styles.dock}>
-        {/* Kept out of the scrolling body, which a long pair can fill, so a failure is never hidden. */}
-        {props.error && <InlineAlert tone='error' title={props.error} />}
-        {props.notice && <InlineAlert tone='warning' title={props.notice} />}
-        <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
-      </View>
-      <SwapTokenSheet {...props.tokenSheet} />
-      <SwapSettingsSheet {...props.settingsSheet} />
-    </Screen>
+        <SwapTokenSheet {...props.tokenSheet} />
+        <SwapSettingsSheet {...props.settingsSheet} />
+      </Screen>
+    </View>
   );
 };

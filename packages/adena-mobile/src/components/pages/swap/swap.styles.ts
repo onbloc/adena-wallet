@@ -8,6 +8,7 @@ const CARD_MIN_HEIGHT = 128;
 const NETWORK_FEE_HEIGHT = 32;
 
 export const useStyles = makeStyles(colors => ({
+  escapeRoot: { flex: 1 },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
   body: { flex: 1 },
   bodyContent: { gap: spacing.space8, paddingBottom: spacing.space8 },

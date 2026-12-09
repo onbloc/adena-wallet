@@ -77,11 +77,13 @@ export const sortSwapTokens = (tokens: SwapToken[], balances?: Record<string, st
 
 export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[] => tokens.filter(token => matches(token, query));
 
-// Locked in the reviewed network's fee token on top of the gas fee, which the fee selector shows alone.
-const storageDepositRows = ({ estimate, network }: PreparedSwap): { label: string; value: string }[] => {
+// Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
+const storageDepositRows = ({ estimate, network }: PreparedSwap): { label: string; value: string; emphasis: true }[] => {
   const deposit = estimate.storageDeposit ?? '0';
 
-  return compareAmount(deposit, '0') > 0 ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}` }] : [];
+  return compareAmount(deposit, '0') > 0
+    ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}`, emphasis: true }]
+    : [];
 };
 
 const reviewWarning = ({ input, output, quote }: PreparedSwap, maxLabel: string, minLabel: string): string | undefined => {

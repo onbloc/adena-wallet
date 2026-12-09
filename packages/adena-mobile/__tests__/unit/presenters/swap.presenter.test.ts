@@ -91,9 +91,9 @@ describe('formatNetworkFee', () => {
   const ugnot = { symbol: 'GNOT', decimals: 6 };
 
   it('shows the fee in USD with a floor of one cent when the fee coin has a price', () => {
-    expect(formatNetworkFee('10554', ugnot, 0.0524)).toBe('<$0.01');
-    expect(formatNetworkFee('1000000', ugnot, 0.0524)).toBe('$0.05');
-    expect(formatNetworkFee('0', ugnot, 0.0524)).toBe('$0.00');
+    expect(formatNetworkFee('10554', ugnot, 0.0524)).toBe('<$0.01 · 0.010554 GNOT');
+    expect(formatNetworkFee('1000000', ugnot, 0.0524)).toBe('$0.05 · 1 GNOT');
+    expect(formatNetworkFee('0', ugnot, 0.0524)).toBe('$0.00 · 0 GNOT');
   });
 
   it('falls back to the fee coin without a price', () => {
