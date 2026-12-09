@@ -8,8 +8,10 @@ import { FeeEstimate, GNO_FEE_POLICY } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
 import {
   BroadcastResult,
+  MessageKind,
   MessageSourceFile,
   MessageSummary,
+  MessageTransfer,
   SignedTransaction,
   SignerSequence,
   TransactionDraft,
@@ -22,7 +24,7 @@ import { formatTokenAmount, parseCoin } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
 import { ChainRepository, SigningKey, SimulationSigner } from '../chain-repository';
 import { parseGnoMessages } from './gno-message-parser';
-import { GnoMemPackage, GnoMessage, GnoMessageType } from './gno-messages';
+import { GnoMemPackage, GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
 import { GnoProvider, GnoProviderFactory } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
@@ -75,13 +77,31 @@ const formatArgs = (args: string[] | null): string =>
 
 const sourceFiles = (pkg: GnoMemPackage): MessageSourceFile[] => pkg.files.map(file => ({ name: file.name, body: file.body }));
 
+const UINT = /^\d+$/;
+
+// Quoted package paths (imports and literals), so the realm policy sees what the code reaches.
+const PACKAGE_PATH_LITERAL = /"([^"\s]+\/[rp]\/[^"\s]+)"/g;
+
+const referencedPackages = (pkg: GnoMemPackage): string[] =>
+  [...new Set(pkg.files.flatMap(file => [...file.body.matchAll(PACKAGE_PATH_LITERAL)].map(match => match[1])))];
+
+const withTransfer = (transfer: MessageTransfer | undefined): { transfer?: MessageTransfer } => (transfer ? { transfer } : {});
+
+const coinTransfer = (coins: string): MessageTransfer | undefined => {
+  const coin = coins.includes(',') ? null : parseCoin(coins);
+
+  return coin ? { amount: coin.amount, denom: coin.denom } : undefined;
+};
+
+// GRC20-style Transfer(to, amount) without attached coins; the token itself is resolved by the caller.
+const tokenTransfer = ({ func, args, send, pkg_path }: VmCallValue): MessageTransfer | undefined =>
+  (func === 'Transfer' && !send && args?.length === 2 && UINT.test(args[1]) ? { amount: args[1], tokenPath: pkg_path } : undefined);
+
 const toNetworkError = (error: unknown): AppError =>
   error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message, { cause: error });
 
 // tm2 NoTxResultForHashError, relayed by the RPC client inside the JSON-RPC error text.
 const isTxNotFound = (error: unknown): boolean => /could not find tx result for hash/i.test((error as Error)?.message ?? '');
-
-const UINT = /^\d+$/;
 
 // Canonical name<->address store of gno.land usernames, deployed on every Gno network.
 export const GNO_USERS_REALM = 'gno.land/r/sys/users';
@@ -195,6 +215,8 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
               { label: 'To', value: message.value.to_address },
               { label: 'Amount', value: formatCoins(message.value.amount) },
             ],
+            kind: MessageKind.TRANSFER,
+            ...withTransfer(coinTransfer(message.value.amount)),
           };
         case GnoMessageType.VM_CALL:
           return {
@@ -206,6 +228,9 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
               { label: 'Send', value: formatCoins(message.value.send) },
               ...maxDeposit(message.value.max_deposit),
             ],
+            kind: MessageKind.CALL,
+            packagePath: message.value.pkg_path,
+            ...withTransfer(tokenTransfer(message.value)),
           };
         case GnoMessageType.VM_ADDPKG:
           return {
@@ -218,6 +243,9 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
             ],
             code: sourceFiles(message.value.package),
             warning: 'This publishes the code below on chain under your address. Review every file.',
+            kind: MessageKind.ADD_PACKAGE,
+            packagePath: message.value.package.path,
+            references: referencedPackages(message.value.package),
           };
         case GnoMessageType.VM_RUN:
           return {
@@ -229,6 +257,9 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
             ],
             code: sourceFiles(message.value.package),
             warning: 'This runs code with your account\'s permissions. It can move your funds and act as you. Review every file.',
+            kind: MessageKind.RUN,
+            ...(message.value.package.path ? { packagePath: message.value.package.path } : {}),
+            references: referencedPackages(message.value.package),
           };
       }
     });

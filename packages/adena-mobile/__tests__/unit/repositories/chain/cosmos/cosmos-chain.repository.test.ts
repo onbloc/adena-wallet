@@ -128,11 +128,13 @@ describe('CosmosChainRepository', () => {
     const summaries = setup().repository.describeMessages([
       send([{ denom: 'uatone', amount: '1500000' }, { denom: 'uphoton', amount: '1' }, { denom: 'ibc/ABC', amount: '7' }]),
       send([]),
+      send([{ denom: 'uatone', amount: '5' }]),
     ], network);
 
     expect(summaries).toEqual([
-      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 ATONE, 0.000001 PHOTON, 7ibc/ABC' }] },
-      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '' }] },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 ATONE, 0.000001 PHOTON, 7ibc/ABC' }], kind: 'transfer' },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '' }], kind: 'transfer' },
+      { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '0.000005 ATONE' }], kind: 'transfer', transfer: { amount: '5', denom: 'uatone' } },
     ]);
   });
 

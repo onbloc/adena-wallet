@@ -1,3 +1,5 @@
+import { MessageKind, MessageSummary } from './transaction';
+
 export interface DappMetadata {
   name: string;
   url?: string;
@@ -69,3 +71,58 @@ export interface DappResponse {
   data?: Record<string, unknown>;
   error?: { code: string; message: string };
 }
+
+export const DappRisk = {
+  VERIFIED: 'verified',
+  UNVERIFIED: 'unverified',
+  MALICIOUS: 'malicious',
+} as const;
+
+export type DappRisk = (typeof DappRisk)[keyof typeof DappRisk];
+
+// Namespaces are the segment after /r/ or /p/ (any domain); paths are exact package paths.
+export interface RealmList {
+  namespaces: readonly string[];
+  paths: readonly string[];
+}
+
+export interface RealmPolicy {
+  verified: RealmList;
+  blocked: RealmList;
+}
+
+// "gno.land/r/gnoswap/v1/router" -> "gnoswap"; undefined for anything that is not a realm or package path.
+export const realmNamespace = (path: string): string | undefined => {
+  const segments = path.trim().split('/');
+  const index = segments.findIndex((segment, position) => position > 0 && (segment === 'r' || segment === 'p'));
+
+  return index > 0 && segments[index + 1] ? segments[index + 1].toLowerCase() : undefined;
+};
+
+const listed = (path: string, list: RealmList): boolean => {
+  const namespace = realmNamespace(path);
+
+  return list.paths.includes(path.trim()) || (namespace !== undefined && list.namespaces.some(item => item.toLowerCase() === namespace));
+};
+
+// Any blocked package -> malicious; any unverified realm, code (run/addpkg) or unknown message -> unverified.
+export const classifyTransaction = (messages: Pick<MessageSummary, 'kind' | 'packagePath' | 'references'>[], policy: RealmPolicy): DappRisk => {
+  const touched = messages.flatMap(message => [...(message.packagePath ? [message.packagePath] : []), ...(message.references ?? [])]);
+
+  if (touched.some(path => listed(path, policy.blocked))) {
+    return DappRisk.MALICIOUS;
+  }
+
+  const trusted = (message: (typeof messages)[number]): boolean => {
+    switch (message.kind) {
+      case MessageKind.TRANSFER:
+        return true;
+      case MessageKind.CALL:
+        return message.packagePath !== undefined && listed(message.packagePath, policy.verified);
+      default:
+        return false;
+    }
+  };
+
+  return messages.length > 0 && messages.every(trusted) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
+};

@@ -7,6 +7,7 @@ import { COSMOS_FEE_POLICY, FeeEstimate } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
 import {
   BroadcastResult,
+  MessageKind,
   MessageSummary,
   SignedTransaction,
   SignerSequence,
@@ -111,6 +112,8 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
           }).join(', '),
         },
       ],
+      kind: MessageKind.TRANSFER,
+      ...(message.value.amount.length === 1 ? { transfer: { amount: message.value.amount[0].amount, denom: message.value.amount[0].denom } } : {}),
     }));
   }
 

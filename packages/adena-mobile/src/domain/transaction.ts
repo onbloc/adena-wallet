@@ -49,10 +49,31 @@ export interface MessageSourceFile {
   body: string;
 }
 
+export const MessageKind = {
+  TRANSFER: 'transfer',
+  CALL: 'call',
+  ADD_PACKAGE: 'add-package',
+  RUN: 'run',
+} as const;
+
+export type MessageKind = (typeof MessageKind)[keyof typeof MessageKind];
+
+// Value moved by a message: a coin (denom) or a GRC20 token (tokenPath), as a raw integer amount.
+export interface MessageTransfer {
+  amount: string;
+  denom?: string;
+  tokenPath?: string;
+}
+
 export interface MessageSummary {
   title: string;
   details: { label: string; value: string }[];
   // Source executed or published by the message; the review must show all of it.
   code?: MessageSourceFile[];
   warning?: string;
+  kind?: MessageKind;
+  // Package called or published (MsgRun: its own path), and the package paths its source references.
+  packagePath?: string;
+  references?: string[];
+  transfer?: MessageTransfer;
 }

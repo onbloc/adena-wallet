@@ -195,15 +195,19 @@ describe('GnoChainRepository', () => {
       ];
 
       expect(setup().repository.describeMessages(messages, network)).toEqual([
-        { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 GNOT, 7foo' }] },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '1. "a"\n2. "b, c"' }, { label: 'Send', value: '0 GNOT' }] },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0.000001 GNOT' }] },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0 GNOT' }] },
+        // Several coins are not one headline transfer.
+        { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 GNOT, 7foo' }], kind: 'transfer' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '1. "a"\n2. "b, c"' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0.000001 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
         {
           title: 'Add package',
           details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Files', value: '1' }, { label: 'Send', value: '100,000,000,000,000 GNOT' }],
           code: [{ name: 'x.gno', body: 'package x' }],
           warning: expect.stringContaining('publishes the code'),
+          kind: 'add-package',
+          packagePath: 'gno.land/r/demo/x',
+          references: [],
         },
         {
           title: 'Run',
@@ -211,8 +215,37 @@ describe('GnoChainRepository', () => {
           // The full source is part of the review, not just the file names.
           code: [{ name: 'a.gno', body: 'package main' }, { name: 'b.gno', body: '' }],
           warning: expect.stringContaining('runs code with your account\'s permissions'),
+          kind: 'run',
+          references: [],
         },
       ]);
+    });
+
+    it('marks single-coin sends and GRC20 transfers as value transfers', () => {
+      const transfer = (func: string, args: string[] | null, send = ''): GnoMessage =>
+        ({ type: '/vm.m_call', value: { caller, send, max_deposit: '', pkg_path: 'gno.land/r/demo/foo20', func, args } });
+      const summaries = setup().repository.describeMessages([
+        { type: '/bank.MsgSend', value: { from_address: caller, to_address: RECIPIENT, amount: '1500000ugnot' } },
+        transfer('Transfer', [RECIPIENT, '2500']),
+        transfer('Transfer', [RECIPIENT, '-1']),
+        transfer('Transfer', [RECIPIENT, '1'], '1ugnot'),
+        transfer('Approve', [RECIPIENT, '2500']),
+      ], network);
+
+      expect(summaries.map(summary => summary.transfer)).toEqual([
+        { amount: '1500000', denom: 'ugnot' },
+        { amount: '2500', tokenPath: 'gno.land/r/demo/foo20' },
+        undefined,
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it('lists the package paths that code reaches', () => {
+      const body = 'package main\n\nimport (\n\t"gno.land/p/demo/ufmt"\n\tpool "gno.land/r/gnoswap/v1/pool"\n\t"strings"\n)\n\nvar x = "gno.land/r/demo/x"\nvar y = "gno.land/r/demo/x"';
+      const [summary] = setup().repository.describeMessages([run(body)], network);
+
+      expect(summary.references).toEqual(['gno.land/p/demo/ufmt', 'gno.land/r/gnoswap/v1/pool', 'gno.land/r/demo/x']);
     });
 
     it('keeps malformed coins verbatim', () => {
