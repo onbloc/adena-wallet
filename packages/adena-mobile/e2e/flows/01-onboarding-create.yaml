@@ -28,11 +28,17 @@ tags: [onboarding, smoke]
     centerElement: true
 - tapOn:
     id: backup-reveal
-# Keep the 24 words for the verification step; the lower rows may need a scroll.
+# Keep the 24 words by position for the verification step. The grid numbers down each column (1-12 left,
+# 13-24 right), so after Reveal it rewinds to the top and reads row by row: word N, then word N+12 beside it.
+- scrollUntilVisible:
+    element:
+      id: mnemonic-word-1
+    direction: UP
+    visibilityPercentage: 100
 - evalScript: ${output.n = 1}
-- evalScript: ${output.phrase = ''}
+- evalScript: ${output.words = []}
 - repeat:
-    times: 24
+    times: 12
     commands:
       - scrollUntilVisible:
           element:
@@ -40,7 +46,14 @@ tags: [onboarding, smoke]
           visibilityPercentage: 100
       - copyTextFrom:
           id: mnemonic-word-${String(output.n)}
-      - evalScript: ${output.phrase = output.phrase + ' ' + maestro.copiedText}
+      - evalScript: ${output.words[output.n - 1] = maestro.copiedText}
+      - scrollUntilVisible:
+          element:
+            id: mnemonic-word-${String(output.n + 12)}
+          visibilityPercentage: 100
+      - copyTextFrom:
+          id: mnemonic-word-${String(output.n + 12)}
+      - evalScript: ${output.words[output.n + 11] = maestro.copiedText}
       - evalScript: ${output.n = output.n + 1}
 - tapOn:
     id: backup-continue
@@ -53,12 +66,12 @@ tags: [onboarding, smoke]
     id: verify-word-0-label
 - tapOn:
     id: verify-word-0
-- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
+- inputText: "${output.words[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
 - copyTextFrom:
     id: verify-word-1-label
 - tapOn:
     id: verify-word-1
-- inputText: "${output.phrase.trim().split(' ')[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
+- inputText: "${output.words[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
 - runFlow: ../subflows/dismiss-keyboard.yaml
 - tapOn:
     id: verify-phrase-continue
