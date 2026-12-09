@@ -4,7 +4,7 @@ import React from 'react';
 import { IconButton, IconButtonVariant } from '../../../../src/components/atoms';
 
 describe('IconButton', () => {
-  it.each<IconButtonVariant>(['plain', 'surface', 'primary'])('presses the %s variant', async (variant) => {
+  it.each<IconButtonVariant>(['plain', 'subtle', 'surface', 'primary'])('presses the %s variant', async (variant) => {
     const onPress = jest.fn();
 
     await render(<IconButton icon='copy' accessibilityLabel='Copy' variant={variant} onPress={onPress} testID='ib' />);

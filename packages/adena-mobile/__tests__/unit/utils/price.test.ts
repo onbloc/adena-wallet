@@ -1,10 +1,9 @@
 import {
   changeTrend,
+  formatBalanceChange,
   formatChangeRate,
-  formatCompactUSD,
   formatTokenPriceUSD,
   formatUSD,
-  formatUSDChange,
   Trend,
 } from '../../../src/utils/price';
 
@@ -34,21 +33,15 @@ describe('formatUSD', () => {
   });
 });
 
-describe('formatUSDChange', () => {
-  it('signs the change', () => {
-    expect(formatUSDChange(12.345)).toBe('+$12.34');
-    expect(formatUSDChange(-12.345)).toBe('-$12.34');
+describe('formatBalanceChange', () => {
+  it('leads with a direction triangle and keeps the figures unsigned', () => {
+    expect(formatBalanceChange(52.279, 2.6)).toBe('▲ $52.27 (2.60%)');
+    expect(formatBalanceChange(-9.555, -2.429)).toBe('▼ $9.55 (2.42%)');
   });
 
-  it('formats zero and tiny changes', () => {
-    expect(formatUSDChange(0)).toBe('$0.00');
-    expect(formatUSDChange(0.001)).toBe('+<$0.01');
-    expect(formatUSDChange(-0.001)).toBe('-<$0.01');
-  });
-
-  it('returns - for non-finite values', () => {
-    expect(formatUSDChange(NaN)).toBe('-');
-    expect(formatUSDChange(-Infinity)).toBe('-');
+  it('drops the triangle for a flat change and floors tiny amounts', () => {
+    expect(formatBalanceChange(0, 0)).toBe('$0.00 (0.00%)');
+    expect(formatBalanceChange(0.001, 0.004)).toBe('<$0.01 (0.00%)');
   });
 });
 
@@ -80,29 +73,6 @@ describe('changeTrend', () => {
   });
 
   it.todo('NaN rate should be NEUTRAL (currently NEGATIVE)');
-});
-
-describe('formatCompactUSD', () => {
-  it('uses compact units', () => {
-    expect(formatCompactUSD(452.4e12)).toBe('$452.4T');
-    expect(formatCompactUSD(18.29e9)).toBe('$18.2B');
-    expect(formatCompactUSD(3.19e6)).toBe('$3.1M');
-    expect(formatCompactUSD(12_599)).toBe('$12.5K');
-    expect(formatCompactUSD(1000)).toBe('$1.0K');
-  });
-
-  it('falls back to formatUSD below one thousand', () => {
-    expect(formatCompactUSD(999.999)).toBe('$999.99');
-    expect(formatCompactUSD(0)).toBe('$0.00');
-  });
-
-  it('returns - for missing or non-finite values', () => {
-    expect(formatCompactUSD()).toBe('-');
-    expect(formatCompactUSD(NaN)).toBe('-');
-    expect(formatCompactUSD(Infinity)).toBe('-');
-  });
-
-  it.todo('negative values should be formatted consistently (-1500 -> "$-1.5K" but -500 -> "$500.00")');
 });
 
 describe('formatTokenPriceUSD', () => {

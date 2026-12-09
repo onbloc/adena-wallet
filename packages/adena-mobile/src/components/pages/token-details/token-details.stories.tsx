@@ -15,25 +15,22 @@ const meta = {
     about: 'Gnoswap is the first concentrated liquidity AMM on Gno.land, built for capital-efficient trading.',
     market: {
       priceLabel: '$0.0162',
-      changeLabel: '+0.41% · Today',
+      changeLabel: '+0.41%',
       changeColor: 'success',
       chart: CHART,
       loading: false,
-      stats: [{ label: 'Market cap', value: '$16.2M' }, { label: '24h volume', value: '$310K' }],
-      links: [{ label: 'Website', url: 'https://gnoswap.io', host: 'gnoswap.io' }],
     },
     ranges: ['1H', '1D', '1W', '1M', '1Y'],
     range: '1D',
     onRangeChange: fn(),
     balanceValueLabel: '$812.04',
-    activity: { sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: fn(), onOpen: fn() },
     refreshing: false,
     onRefresh: fn(),
     onSend: fn(),
     onReceive: fn(),
+    onShare: fn(),
     hidden: false,
     onToggleHidden: fn(),
-    onOpenLink: fn(),
     onBack: fn(),
   },
 } satisfies Meta<typeof TokenDetailsPage<string>>;
@@ -46,4 +43,4 @@ export const Default: Story = {};
 
 export const Loading: Story = { args: { market: { ...meta.args.market, loading: true } } };
 
-export const Unlisted: Story = { args: { onSend: undefined, onReceive: undefined, onToggleHidden: undefined, onAdd: fn() } };
+export const Unlisted: Story = { args: { onSend: undefined, onReceive: undefined, onShare: undefined, onToggleHidden: undefined, onAdd: fn() } };

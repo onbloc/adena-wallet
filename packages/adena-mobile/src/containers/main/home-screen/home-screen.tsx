@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useMemo, useState } from 'react';
+import { Linking, Share } from 'react-native';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
-import { FEATURES } from '../../../config/features';
+import { ADENA_LINKS } from '../../../config/endpoints';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
@@ -19,8 +20,10 @@ import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queri
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
+import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount } from '../../../utils/amount';
-import { formatUSD, formatUSDChange } from '../../../utils/price';
+import { realmExplorerUrl } from '../../../utils/explorer';
+import { changeTrend, formatBalanceChange, formatUSD, Trend } from '../../../utils/price';
 
 const MAX_PLACEHOLDER_ROWS = 6;
 
@@ -29,7 +32,8 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const wallet = useWalletAssets();
   const hideSmallBalances = usePreference('hideSmallBalances');
   const hideUnknownTokens = usePreference('hideUnknownTokens');
-  const { nftService, accountPhotoService, backupReminder, cloudBackupService, accountService, swapService } = useContainer();
+  const { nftService, accountPhotoService, backupReminder, cloudBackupService, accountService } = useContainer();
+  const showToast = useToastStore(state => state.show);
 
   useSessionStore(state => state.revision);
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -95,16 +99,12 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   const changeAmount = portfolio && portfolio.change24h !== null
     ? portfolio.usd - portfolio.usd / (1 + portfolio.change24h / 100)
     : null;
+  const changeRate = portfolio?.change24h ?? null;
+  const headlineTrend = changeTrend(changeRate);
 
   // Settled with every visible balance known and zero.
   const emptyWallet = wallet.status === 'ready' && !wallet.error
     && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
-
-  const ownedTotal = (collections.data ?? []).reduce((sum, collection) => sum + collection.ownedCount, 0);
-  const collectionCount = collections.data?.length ?? 0;
-  const nftSummary = collectionCount > 0
-    ? `${ownedTotal} ${ownedTotal === 1 ? 'collectible' : 'collectibles'} · ${collectionCount} ${collectionCount === 1 ? 'collection' : 'collections'}`
-    : undefined;
 
   const handleCopyAddress = (): void => copy(address);
 
@@ -136,6 +136,15 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleToggleHidden = (): void => setHiddenExpanded(value => !value);
 
+  const handleShareCollection = (collectionId: string): void => {
+    const collection = collections.data?.find(item => item.id === collectionId);
+    const url = collection ? realmExplorerUrl(network, collection.packagePath) : null;
+
+    if (url) {
+      Share.share({ message: url }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
+    }
+  };
+
   const handleHideCollection = (collectionId: string): void => {
     const collection = collections.data?.find(item => item.id === collectionId);
 
@@ -149,9 +158,9 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleReceive = (): void => navigation.navigate('Receive');
 
-  const handleBuy = (): void => navigation.navigate('BuyCrypto');
-
-  const handleSwap = (): void => navigation.navigate('Swap');
+  const handleGetStarted = (): void => {
+    Linking.openURL(ADENA_LINKS.help).catch(() => showToast('Couldn’t open the link', 'error'));
+  };
 
   const handleRetryNfts = (): void => {
     collectionsQuery.refetch();
@@ -166,10 +175,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       networkName={`${network.chainName} ${network.networkName}`}
       isTestnet={!network.isMainnet}
       headline={portfolio ? formatUSD(portfolio.usd) : native?.quantityLabel}
-      headlineCaption={portfolio && changeAmount !== null && portfolio.change24h !== null
-        ? `${formatUSDChange(changeAmount)} (${portfolio.change24h >= 0 ? '+' : ''}${portfolio.change24h.toFixed(2)}%) today`
+      headlineCaption={changeAmount !== null && changeRate !== null
+        ? formatBalanceChange(changeAmount, changeRate)
         : portfolio?.usd === 0 ? '0.00%' : undefined}
-      headlineCaptionColor={changeAmount === null ? 'secondary' : changeAmount >= 0 ? 'success' : 'error'}
+      headlineCaptionColor={headlineTrend === Trend.POSITIVE ? 'success' : headlineTrend === Trend.NEGATIVE ? 'error' : undefined}
       headlineLoading={headlineLoading}
       error={wallet.error ? toErrorMessage(wallet.error) : undefined}
       assetsLoading={assetsLoading}
@@ -180,14 +189,13 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       hiddenExpanded={hiddenExpanded}
       onToggleHidden={handleToggleHidden}
       emptyGuide={emptyWallet}
+      onGetStarted={handleGetStarted}
       collections={(collections.data ?? []).map(collection => ({
         key: collection.id,
         title: collection.name,
-        subtitle: `${collection.ownedCount} owned`,
         imageUri: thumbnails[collection.id]?.uri,
         imageLoading: thumbnails[collection.id]?.loading ?? false,
       }))}
-      nftSummary={nftSummary}
       nftSupported={Boolean(network.apiUrl)}
       nftLoading={collections.isPending && collections.fetchStatus !== 'idle'}
       nftError={collectionsQuery.error ? toErrorMessage(collectionsQuery.error) : undefined}
@@ -205,11 +213,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onOpenCollection={handleOpenCollection}
       onManageTokens={handleManageTokens}
       onManageNfts={(collectionsQuery.data?.length ?? 0) > 0 ? handleManageNfts : undefined}
+      onShareCollection={handleShareCollection}
       onHideCollection={handleHideCollection}
       onSend={handleSend}
       onReceive={handleReceive}
-      onBuy={FEATURES.buy ? handleBuy : undefined}
-      onSwap={swapService.isSupported(network) ? handleSwap : undefined}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}
       viewOnly={isWatchAccount(account)}
     />

@@ -6,7 +6,7 @@ import { HapticKind } from '../../../domain/haptics';
 import { useHaptics } from '../../../hooks/use-haptics';
 import { sizes, spacing } from '../../../theme';
 import { IconButton, IconName } from '../../atoms';
-import { ITEM_SIZE, useStyles } from './bottom-navigation.styles';
+import { useStyles } from './bottom-navigation.styles';
 
 export interface BottomNavigationItem<T extends string> {
   key: T;
@@ -21,6 +21,8 @@ export interface BottomNavigationProps<T extends string> {
   onSelect: (key: T) => void;
   primaryAction?: { icon: IconName; label: string; onPress: () => void };
 }
+
+const DESTINATION_ICON_SIZE = 22;
 
 // Distance from the screen bottom to the floating navigation; keeps a gap on devices without a home indicator.
 export const getFloatingNavigationOffset = (bottomInset: number): number => Math.max(bottomInset, spacing.space16);
@@ -58,8 +60,9 @@ export const BottomNavigation = <T extends string>({ items, selected, onSelect, 
                 key={item.key}
                 icon={item.icon}
                 accessibilityLabel={item.label}
-                variant={item.key === selected ? 'surface' : 'plain'}
-                size={ITEM_SIZE}
+                variant={item.key === selected ? 'subtle' : 'plain'}
+                size={sizes.bottomNavigation}
+                iconSize={DESTINATION_ICON_SIZE}
                 disabled={item.disabled}
                 onPress={handlePress}
               />

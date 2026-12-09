@@ -8,10 +8,8 @@ const meta = {
   component: ActionGrid,
   args: {
     items: [
-      { key: 'buy', label: 'Buy', icon: 'wallet' },
       { key: 'send', label: 'Send', icon: 'send', onPress: fn() },
       { key: 'receive', label: 'Receive', icon: 'receive', onPress: fn() },
-      { key: 'scan', label: 'Scan', icon: 'scan', onPress: fn() },
     ],
   },
 } satisfies Meta<typeof ActionGrid>;

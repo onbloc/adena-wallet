@@ -5,7 +5,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { TokenDetailsPage } from '../src/components/pages';
 import { CHART_RANGES } from '../src/domain/market';
 import { BUILT_IN_NETWORKS, getNativeTokenFor } from '../src/resources';
-import { formatCompactUSD, formatTokenPriceUSD } from '../src/utils/price';
+import { formatTokenPriceUSD } from '../src/utils/price';
 import { createTestContainer } from './helpers/test-container';
 
 const network = BUILT_IN_NETWORKS[0];
@@ -36,17 +36,14 @@ describe('MarketDataService with the bundled DEX config', () => {
 });
 
 describe('price formatting', () => {
-  it('formats compact stats and sub-dollar prices', () => {
-    expect(formatCompactUSD(452_400_000_000_000)).toBe('$452.4T');
-    expect(formatCompactUSD(18_250_000_000)).toBe('$18.2B');
-    expect(formatCompactUSD(undefined)).toBe('-');
+  it('formats sub-dollar prices', () => {
     expect(formatTokenPriceUSD(0.050902104)).toBe('$0.0509');
     expect(formatTokenPriceUSD(3770.129)).toBe('$3,770.12');
   });
 });
 
 describe('TokenDetailsPage', () => {
-  it('shows stats and switches ranges', async () => {
+  it('shows About and switches ranges', async () => {
     const onRangeChange = jest.fn();
     const onBuy = jest.fn();
 
@@ -57,29 +54,25 @@ describe('TokenDetailsPage', () => {
           about='Gno.land is a platform for smart contracts.'
           market={{
             priceLabel: '$0.0509',
-            changeLabel: '+0.71% · Today',
+            changeLabel: '+0.71%',
             changeColor: 'success',
             chart: [1, 2, 3],
             loading: false,
-            stats: [{ label: 'Market cap', value: '$10.0M' }],
-            links: [{ label: 'Website', url: 'https://gno.land' }],
           }}
           ranges={CHART_RANGES}
           range='1D'
           onRangeChange={onRangeChange}
-          activity={{ sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: jest.fn(), onOpen: jest.fn() }}
           refreshing={false}
           onRefresh={jest.fn()}
           onSend={jest.fn()}
           onReceive={jest.fn()}
           onBuy={onBuy}
-          onOpenLink={jest.fn()}
           onBack={jest.fn()}
         />
       </SafeAreaProvider>,
     );
     expect(screen.getByText('About Gno.land')).toBeTruthy();
-    expect(screen.getByText('$10.0M')).toBeTruthy();
+    expect(screen.getByText('+0.71%')).toBeTruthy();
     await fireEvent.press(screen.getByRole('tab', { name: '1W' }));
     expect(onRangeChange).toHaveBeenCalledWith('1W');
     await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));

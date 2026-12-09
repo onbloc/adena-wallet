@@ -1,6 +1,8 @@
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { Linking, Share } from 'react-native';
 
+import { ADENA_LINKS } from '../../../src/config/endpoints';
 import { HomeScreen } from '../../../src/containers/main/home-screen';
 import { NftCollection } from '../../../src/domain/nft';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
@@ -59,8 +61,8 @@ describe('HomeScreen', () => {
     jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
     const { navigation } = await renderScreen(HomeScreen, { env });
 
-    expect(await screen.findByText(/\+\d+\.\d+%\) today/)).toBeTruthy();
-    expect(screen.getByText('(+10.00%) today', { exact: false })).toBeTruthy();
+    expect(await screen.findByText(/^▲ \$\d+\.\d+ \(10\.00%\)$/)).toBeTruthy();
+    expect(screen.queryByText(/today/)).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
     expect(Clipboard.setString).toHaveBeenCalledWith(address);
@@ -119,7 +121,7 @@ describe('HomeScreen', () => {
 
     stubAssets(env, { price: { usd: 2, change24h: -5 } });
     await renderScreen(HomeScreen, { env });
-    expect(await screen.findByText('(-5.00%) today', { exact: false })).toBeTruthy();
+    expect(await screen.findByText(/^▼ \$\d+\.\d+ \(5\.00%\)$/)).toBeTruthy();
   });
 
   it('omits the caption when the change is unknown', async () => {
@@ -129,9 +131,14 @@ describe('HomeScreen', () => {
     await renderScreen(HomeScreen, { env });
     expect(await screen.findAllByText('$0.00')).not.toHaveLength(0);
     expect(screen.queryByText(/today/)).toBeNull();
-    // An empty wallet shows a flat caption and the receive guide.
+    // An empty wallet shows a flat caption and the getting-started guide.
     expect(screen.getByText('0.00%')).toBeTruthy();
     expect(screen.getByTestId('home-guide-receive')).toBeTruthy();
+
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    await fireEvent.press(screen.getByTestId('home-guide-get-started'));
+    expect(openURL).toHaveBeenCalledWith(ADENA_LINKS.help);
   });
 
   it('falls back to the native balance without prices and reports balance errors', async () => {
@@ -220,6 +227,28 @@ describe('HomeScreen', () => {
     expect(screen.queryByText('Bar Token')).toBeNull();
   });
 
+  it('shares the Gnoscan realm page of a collection from its long-press menu', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env);
+    jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
+
+    await renderScreen(HomeScreen, { env });
+
+    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    const card = await screen.findByRole('button', { name: 'Demo' });
+
+    expect(screen.queryByText('Demo')).toBeNull();
+    expect(screen.queryByText('2 owned')).toBeNull();
+    anchorPopovers();
+    await fireEvent(card, 'longPress');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
+
+    expect(share).toHaveBeenCalledWith({ message: expect.stringContaining('/realms/details?') });
+    expect(share.mock.calls[0][0]).toEqual({ message: expect.stringContaining(`path=${encodeURIComponent(collection().packagePath)}`) });
+  });
+
   it('hides a collection from its long-press menu', async () => {
     const { env, account, network } = await setupWallet();
 
@@ -270,5 +299,7 @@ describe('HomeScreen', () => {
     expect(screen.queryByTestId('home-send')).toBeNull();
     expect(screen.queryByTestId('home-receive')).toBeNull();
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Manage tokens' })).toBeNull();
+    expect(screen.getByTestId('home-scan')).toBeTruthy();
   });
 });

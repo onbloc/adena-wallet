@@ -3,6 +3,8 @@ import React from 'react';
 
 import { WalletHomePage, WalletHomePageProps } from '../../../../src/components/pages';
 import { Trend } from '../../../../src/components/view-models';
+import { darkColors } from '../../../../src/theme';
+import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage, wrapPage } from './render-page';
 
 type Node = { parent: Node | null; props: { refreshControl?: { props: { onRefresh: () => void } } } };
@@ -25,7 +27,8 @@ const props = (overrides: Partial<WalletHomePageProps> = {}): WalletHomePageProp
   networkName: 'Mainnet',
   isTestnet: false,
   headline: '$1,234.50',
-  headlineCaption: '+$12.00 (+0.98%) today',
+  headlineCaption: '▲ $12.00 (0.98%)',
+  headlineCaptionColor: 'success',
   headlineLoading: false,
   assets: [
     { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', quantity: '1,234.5 GNOT', value: '$1,234.50', change: '+1.2%', trend: Trend.POSITIVE, loading: false },
@@ -49,7 +52,6 @@ const props = (overrides: Partial<WalletHomePageProps> = {}): WalletHomePageProp
   onOpenCollection: jest.fn(),
   onManageTokens: jest.fn(),
   onManageNfts: jest.fn(),
-  onBuy: jest.fn(),
   onSend: jest.fn(),
   onReceive: jest.fn(),
   ...overrides,
@@ -69,7 +71,6 @@ describe('WalletHomePage', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Scan' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Settings' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Receive' }));
     await fireEvent.press(screen.getByText('Gno.land'));
@@ -82,7 +83,6 @@ describe('WalletHomePage', () => {
     expect(page.onScan).toHaveBeenCalledTimes(1);
     expect(page.onOpenSettings).toHaveBeenCalledTimes(1);
     expect(page.onCopyAddress).toHaveBeenCalledTimes(1);
-    expect(page.onBuy).toHaveBeenCalledTimes(1);
     expect(page.onSend).toHaveBeenCalledTimes(1);
     expect(page.onReceive).toHaveBeenCalledTimes(1);
     expect(page.onOpenToken).toHaveBeenNthCalledWith(1, 'ugnot');
@@ -93,31 +93,23 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
 
-  it('shows Swap in the Buy slot while no buy action is wired', async () => {
-    const onSwap = jest.fn();
+  it('keeps only Send and Receive in the action grid, with Scan in the header', async () => {
+    await renderPage(<WalletHomePage {...props()} />);
 
-    await renderPage(<WalletHomePage {...props({ onBuy: undefined, onSwap })} />);
-
-    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Swap' }));
-    expect(onSwap).toHaveBeenCalledTimes(1);
-  });
-
-  it('prefers Buy over Swap once a buy action is wired', async () => {
-    await renderPage(<WalletHomePage {...props({ onSwap: jest.fn() })} />);
-
-    expect(screen.getByRole('button', { name: 'Buy' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Swap' })).toBeNull();
-  });
-
-  it('hides Buy when no buy action is wired', async () => {
-    await renderPage(<WalletHomePage {...props({ onBuy: undefined })} />);
-
-    expect(screen.queryByRole('button', { name: 'Buy' })).toBeNull();
-
-    for (const name of ['Send', 'Receive', 'Scan']) {
-      expect(screen.getByRole('button', { name })).toBeTruthy();
+    for (const name of ['Buy', 'Swap']) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
     }
+
+    expect(screen.getByTestId('home-scan')).toBeTruthy();
+    expect(screen.getByTestId('home-send')).toBeTruthy();
+    expect(screen.getByTestId('home-receive')).toBeTruthy();
+  });
+
+  it('tints the balance change caption', async () => {
+    await renderPage(<WalletHomePage {...props()} />);
+
+    expect(screen.getByTestId('balance-card-caption')).toHaveTextContent('▲ $12.00 (0.98%)');
+    expect(screen.getByTestId('balance-card-caption')).toHaveStyle({ color: darkColors.status.success });
   });
 
   it('toggles the hidden tokens section and opens a hidden token', async () => {
@@ -152,14 +144,17 @@ describe('WalletHomePage', () => {
     expect(onBackUpPhrase).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('This is a view-only wallet')).toBeNull();
 
-    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true })} />));
+    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true, hiddenCount: 2, onToggleHidden: jest.fn() })} />));
     expect(screen.getByText('This is a view-only wallet')).toBeTruthy();
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
 
-    for (const name of ['Buy', 'Send', 'Receive', 'Scan']) {
+    for (const name of ['Send', 'Receive', 'Manage tokens']) {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
 
+    // The header Scan stays; the hidden tokens line drops its chevron.
+    expect(screen.getByTestId('home-scan')).toBeTruthy();
+    expect(screen.getByText('Hidden tokens (2)')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy address' })).toBeTruthy();
   });
@@ -196,13 +191,17 @@ describe('WalletHomePage', () => {
     expect(screen.getByText('0 GNS')).toBeTruthy();
   });
 
-  it('replaces the token list with the receive guide for an empty wallet', async () => {
+  it('replaces the token list with the getting-started guide for an empty wallet', async () => {
     const onReceive = jest.fn();
-    const { rerender } = await renderPage(<WalletHomePage {...props({ emptyGuide: true, onReceive })} />);
+    const onGetStarted = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ emptyGuide: true, onReceive, onGetStarted })} />);
 
     expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
     await fireEvent.press(screen.getByTestId('home-guide-receive'));
     expect(onReceive).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Explore and learn the essentials of your new wallet.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Get started with ADENA' }));
+    expect(onGetStarted).toHaveBeenCalledTimes(1);
 
     await rerender(wrapPage(<WalletHomePage {...props({ emptyGuide: true, viewOnly: true })} />));
     expect(screen.queryByTestId('home-empty-guide')).toBeNull();
@@ -216,14 +215,14 @@ describe('WalletHomePage', () => {
     expect(screen.getByRole('button', { name: 'Manage tokens' })).toBeTruthy();
   });
 
-  it('lists collections on the NFTs tab and opens them', async () => {
-    const page = props({ tab: 'nfts', nftSummary: '4 collectibles · 2 collections' });
+  it('lists image-only collection cards on the NFTs tab and opens them', async () => {
+    const page = props({ tab: 'nfts' });
 
     await renderPage(<WalletHomePage {...page} />);
 
     expect(screen.queryByRole('button', { name: 'Manage tokens' })).toBeNull();
-    expect(screen.getByText('4 collectibles · 2 collections')).toBeTruthy();
-    expect(screen.getByText('3 items')).toBeTruthy();
+    expect(screen.queryByText('Gnopher')).toBeNull();
+    expect(screen.queryByText('3 items')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Gnopher' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Untitled' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Manage NFTs' }));
@@ -233,6 +232,21 @@ describe('WalletHomePage', () => {
     expect(page.onOpenCollection).toHaveBeenNthCalledWith(2, 'col-2');
     expect(page.onManageNfts).toHaveBeenCalledTimes(1);
     expect(page.onTabChange).toHaveBeenCalledWith('tokens');
+  });
+
+  it('offers Share and Hide collection on a long-pressed card', async () => {
+    const onShareCollection = jest.fn();
+    const onHideCollection = jest.fn();
+
+    await renderPage(<WalletHomePage {...props({ tab: 'nfts', onShareCollection, onHideCollection })} />);
+    anchorPopovers();
+    await fireEvent(screen.getByRole('button', { name: 'Gnopher' }), 'longPress');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
+    expect(onShareCollection).toHaveBeenCalledWith('col-1');
+
+    await fireEvent(screen.getByRole('button', { name: 'Untitled' }), 'longPress');
+    await fireEvent.press(screen.getByRole('menuitem', { name: 'Hide collection' }));
+    expect(onHideCollection).toHaveBeenCalledWith('col-2');
   });
 
   it('shows loading and empty collectible states', async () => {

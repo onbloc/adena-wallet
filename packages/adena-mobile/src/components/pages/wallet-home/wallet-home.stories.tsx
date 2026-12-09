@@ -14,7 +14,7 @@ const meta = {
     networkName: 'Gno.land Mainnet',
     isTestnet: false,
     headline: '$2,055.24',
-    headlineCaption: '+$41.20 (2.04%) today',
+    headlineCaption: '▲ $41.20 (2.04%)',
     headlineCaptionColor: 'success',
     headlineLoading: false,
     assets: SAMPLE_ASSETS,
@@ -23,7 +23,6 @@ const meta = {
     hiddenExpanded: false,
     onToggleHidden: fn(),
     collections: SAMPLE_COLLECTIONS,
-    nftSummary: '4 collectibles · 2 collections',
     nftSupported: true,
     nftLoading: false,
     tab: 'tokens',
@@ -40,6 +39,7 @@ const meta = {
     onSend: fn(),
     onReceive: fn(),
     onManageNfts: fn(),
+    onShareCollection: fn(),
     onHideCollection: fn(),
   },
 } satisfies Meta<typeof WalletHomePage>;
@@ -58,12 +58,11 @@ export const Loading: Story = { args: { headlineLoading: true, assetsLoading: tr
 
 export const PricesLoading: Story = { args: { headlineLoading: true, assets: SAMPLE_ASSETS.map(asset => ({ ...asset, valueLoading: true })) } };
 
-export const Empty: Story = { args: { headline: '$0.00', headlineCaption: '0.00%', assets: [], hiddenCount: 0, emptyGuide: true, collections: [] } };
+export const Empty: Story = { args: { headline: '$0.00', headlineCaption: '0.00%', headlineCaptionColor: undefined, assets: [], hiddenCount: 0, emptyGuide: true, onGetStarted: fn(), collections: [] } };
+
+export const NegativeChange: Story = { args: { headlineCaption: '▼ $9.55 (2.42%)', headlineCaptionColor: 'error' } };
 
 export const Error: Story = { args: { error: 'Network request failed' } };
-
-// Buy stays disabled until an on-ramp provider is available.
-export const BuyEnabled: Story = { args: { onBuy: fn() } };
 
 export const BackupReminder: Story = { args: { onBackUpPhrase: fn(), headline: '$0.00', headlineCaption: undefined } };
 

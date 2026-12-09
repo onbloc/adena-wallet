@@ -2,7 +2,7 @@ import { StyleSheet } from 'react-native';
 
 import { spacing } from '../../../theme';
 
-export const CHART_HEIGHT = 120;
+export const CHART_HEIGHT = 170;
 export const CHART_PADDING = 6;
 
 export const styles = StyleSheet.create({

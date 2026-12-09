@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { PriceChart } from '../../../../src/components/molecules';
+import { CHART_HEIGHT } from '../../../../src/components/molecules/price-chart/price-chart.styles';
 import { Trend } from '../../../../src/components/view-models';
 import { lightColors } from '../../../../src/theme';
 
@@ -63,6 +64,6 @@ describe('PriceChart', () => {
     await render(<PriceChart values={[5, 5, 5]} accessibilityLabel='flat' />);
     await fireEvent(screen.getByLabelText('flat'), 'layout', layout(100));
     expect(screen.getByTestId('path').props.d).not.toContain('NaN');
-    expect(screen.getByTestId('circle').props.cy).toBe(60);
+    expect(screen.getByTestId('circle').props.cy).toBe(CHART_HEIGHT / 2);
   });
 });

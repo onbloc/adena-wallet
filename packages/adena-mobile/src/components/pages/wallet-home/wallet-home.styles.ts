@@ -1,25 +1,31 @@
 import { makeStyles, radius, sizes, spacing } from '../../../theme';
 
+export const VIEW_ONLY_ICON_SIZE = 22;
+// Clears the pinned eye on both sides so the label stays optically centered.
+const VIEW_ONLY_TEXT_INSET = spacing.space20 + VIEW_ONLY_ICON_SIZE + spacing.space8;
+
 export const useStyles = makeStyles(colors => ({
   root: { flex: 1, backgroundColor: colors.background.canvas },
   topBar: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.space8, paddingHorizontal: sizes.screenInset },
   identity: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   identityTexts: { flex: 1, alignItems: 'flex-start' },
   identityName: { maxWidth: '100%' },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   address: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4, borderRadius: radius.smallControl },
   pressed: { opacity: 0.6 },
-  viewOnlyAvatar: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: sizes.screenInset, paddingTop: spacing.space12, gap: spacing.space16 },
   network: { flexDirection: 'row' },
   reminder: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
-    paddingVertical: spacing.space12,
+    paddingVertical: spacing.space16,
     borderBottomWidth: 1,
     borderBottomColor: colors.border.subtle,
   },
-  reminderTexts: { flex: 1, gap: 2 },
+  reminderTexts: { flex: 1, gap: spacing.space4 },
+  // The design sets guide descriptions a step above the 13pt meta text.
+  reminderDescription: { fontSize: 15, lineHeight: 20 },
   assetList: { gap: spacing.space8 },
   hiddenToggle: {
     flexDirection: 'row',
@@ -39,15 +45,16 @@ export const useStyles = makeStyles(colors => ({
     minHeight: sizes.touchTarget,
     paddingHorizontal: spacing.space12,
   },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space16 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: spacing.space12 },
   gridCell: { width: '48%' },
   loading: { paddingVertical: spacing.space32 },
   viewOnlyFooter: {
-    flexDirection: 'row',
+    minHeight: sizes.controlCompact,
     alignItems: 'center',
-    gap: spacing.space12,
-    paddingVertical: spacing.space16,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border.subtle,
+    justifyContent: 'center',
+    paddingHorizontal: VIEW_ONLY_TEXT_INSET,
+    borderRadius: radius.circle,
+    backgroundColor: colors.action.secondary,
   },
+  viewOnlyIcon: { position: 'absolute', left: spacing.space20, top: 0, bottom: 0, justifyContent: 'center' },
 }));

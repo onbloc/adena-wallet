@@ -5,7 +5,7 @@ import { sizes, ThemeColors, useThemeColors } from '../../../theme';
 import { Icon, IconName } from '../icon';
 import { styles } from './icon-button.styles';
 
-export type IconButtonVariant = 'plain' | 'surface' | 'primary';
+export type IconButtonVariant = 'plain' | 'subtle' | 'surface' | 'primary';
 
 export interface IconButtonProps {
   icon: IconName;
@@ -14,11 +14,14 @@ export interface IconButtonProps {
   variant?: IconButtonVariant;
   disabled?: boolean;
   size?: number;
+  // Defaults to 24, or 20 below the 44pt target.
+  iconSize?: number;
   testID?: string;
 }
 
 const variants = (colors: ThemeColors): Record<IconButtonVariant, { background: string; pressed: string; icon: string }> => ({
   plain: { background: 'transparent', pressed: colors.background.pressed, icon: colors.icon.primary },
+  subtle: { background: colors.background.subtle, pressed: colors.background.pressed, icon: colors.icon.primary },
   surface: { background: colors.action.secondary, pressed: colors.action.secondaryPressed, icon: colors.icon.primary },
   primary: { background: colors.action.primary, pressed: colors.action.primaryPressed, icon: colors.text.inverse },
 });
@@ -31,6 +34,7 @@ export const IconButton = ({
   variant = 'plain',
   disabled = false,
   size = sizes.touchTarget,
+  iconSize = size < sizes.touchTarget ? 20 : sizes.icon,
   testID,
 }: IconButtonProps): ReactElement => {
   const colors = useThemeColors();
@@ -57,7 +61,7 @@ export const IconButton = ({
       onPress={onPress}
       style={stylePressable}
     >
-      <Icon name={icon} size={size < sizes.touchTarget ? 20 : sizes.icon} color={disabled ? colors.text.disabled : palette.icon} />
+      <Icon name={icon} size={iconSize} color={disabled ? colors.text.disabled : palette.icon} />
     </Pressable>
   );
 };
