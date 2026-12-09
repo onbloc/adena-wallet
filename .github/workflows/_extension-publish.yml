@@ -1,0 +1,304 @@
+name: Extension Build And Publish
+
+# Called by extension-tag.yml (qa, rc) and extension-release.yml (release).
+# Tests and builds both browsers at the run's own commit, then tags it, uploads
+# to S3, posts to Slack and, for rc and release, makes the GitHub release with
+# both binaries. It never checks out another commit, so no code from outside the
+# dispatched branch or tag runs with its cache and tokens.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Full tag, e.g. adena-wallet/extension-v1.24.0-rc.1
+        type: string
+        required: true
+      channel:
+        description: qa, rc or release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Test
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:module
+          pnpm -r --filter '!@adena-wallet/mcp' run test:ci
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - browser: chrome
+            script: build
+            dist: dist
+            deploy: deploy
+            file: adena-extension
+            ext: zip
+          - browser: firefox
+            script: build:firefox
+            dist: dist-firefox
+            deploy: deploy-firefox
+            file: adena-extension-firefox
+            ext: xpi
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build project
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm "$SCRIPT"
+        # Web3Auth verifier values are substituted into the bundle at build time.
+        env:
+          SCRIPT: ${{ matrix.script }}
+          # Picks the adena-mcp channel (qa, rc or latest) the AI agent setup page shows.
+          ADENA_BUILD_TAG: ${{ inputs.tag }}
+          WEB3_AUTH_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_LEGACY_CLIENT_ID }}
+          GOOGLE_LEGACY_VERIFIER: ${{ secrets.GOOGLE_LEGACY_VERIFIER }}
+          GOOGLE_LEGACY_CLIENT_ID: ${{ secrets.GOOGLE_LEGACY_CLIENT_ID }}
+          WEB3_AUTH_PRODUCTION_CLIENT_ID: ${{ secrets.WEB3_AUTH_PRODUCTION_CLIENT_ID }}
+          GOOGLE_PRODUCTION_VERIFIER: ${{ secrets.GOOGLE_PRODUCTION_VERIFIER }}
+          GOOGLE_PRODUCTION_CLIENT_ID: ${{ secrets.GOOGLE_PRODUCTION_CLIENT_ID }}
+          WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_LEGACY_CLIENT_ID }}
+          EMAIL_LEGACY_VERIFIER_NAME: ${{ secrets.EMAIL_LEGACY_VERIFIER_NAME }}
+          WEB3_AUTH_EMAIL_CLIENT_ID: ${{ secrets.WEB3_AUTH_EMAIL_CLIENT_ID }}
+          EMAIL_VERIFIER_NAME: ${{ secrets.EMAIL_VERIFIER_NAME }}
+          WEB3_AUTH_X_LEGACY_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_LEGACY_CLIENT_ID }}
+          X_LEGACY_VERIFIER_NAME: ${{ secrets.X_LEGACY_VERIFIER_NAME }}
+          X_LEGACY_CLIENT_ID: ${{ secrets.X_LEGACY_CLIENT_ID }}
+          X_LEGACY_AUTH0_DOMAIN: ${{ secrets.X_LEGACY_AUTH0_DOMAIN }}
+          WEB3_AUTH_X_CLIENT_ID: ${{ secrets.WEB3_AUTH_X_CLIENT_ID }}
+          X_VERIFIER_NAME: ${{ secrets.X_VERIFIER_NAME }}
+          X_CLIENT_ID: ${{ secrets.X_CLIENT_ID }}
+          X_AUTH0_DOMAIN: ${{ secrets.X_AUTH0_DOMAIN }}
+
+      - name: Smoke test the bundle
+        env:
+          DIST: ${{ matrix.dist }}
+        run: node packages/adena-extension/scripts/smoke-bundle.mjs "$DIST"
+
+      # File names keep the legacy pattern: the tag without its prefix. The
+      # version-named latest copy is the release's alone; qa and rc get their
+      # own (vX.Y.Z-qa, vX.Y.Z-rc), so a late prerelease never replaces it.
+      - name: Package
+        env:
+          BROWSER: ${{ matrix.browser }}
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          name="${TAG#adena-wallet/extension-}"
+          suffix=""
+          [ "$CHANNEL" = "release" ] || suffix="$CHANNEL"
+          if [ "$BROWSER" = "chrome" ]; then
+            bash scripts/build-qa.sh "$name" "$suffix"
+          else
+            sh scripts/build-firefox-xpi.sh "$name" "$suffix"
+          fi
+
+      # The packaging scripts do not stop on a failed write, so check the
+      # archives themselves before anything is tagged or uploaded.
+      - name: Check the archives
+        env:
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          DEPLOY: ${{ matrix.deploy }}
+          FILE: ${{ matrix.file }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          name="${TAG#adena-wallet/extension-}"
+          latest="v$(jq -r .version package.json)"
+          [ "$CHANNEL" = "release" ] || latest="$latest-$CHANNEL"
+          for archive in "$DEPLOY/$FILE-$name.$EXT" "$DEPLOY-latest/$FILE-$latest.$EXT"; do
+            if [ ! -s "$archive" ] || ! unzip -tq "$archive" > /dev/null; then
+              echo "::error::$archive is missing or not a valid archive"
+              exit 1
+            fi
+          done
+
+      - name: Upload build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-${{ matrix.browser }}
+          path: |
+            ${{ matrix.deploy }}/
+            ${{ matrix.deploy }}-latest/
+            scripts/result.info
+          if-no-files-found: error
+          retention-days: 30
+
+  # Tagged only after both builds pass, so a tag always has binaries.
+  tag:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          REF: ${{ github.sha }}
+        run: |
+          # A re-run accepts the tag its first attempt made.
+          if existing=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha' 2>/dev/null); then
+            read -r type sha <<< "$existing"
+            if [ "$type" = "tag" ]; then
+              sha=$(gh api "repos/$REPO/git/tags/$sha" --jq .object.sha)
+            fi
+            if [ "$sha" != "$REF" ]; then
+              echo "::error::$TAG already points at $sha, not $REF"
+              exit 1
+            fi
+            echo "$TAG already exists"
+            exit 0
+          fi
+          gh api "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$REF" > /dev/null
+          echo "tagged $REF as $TAG"
+
+  publish:
+    needs: tag
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chrome
+            name: Chrome
+            deploy: deploy
+            note: ''
+          - browser: firefox
+            name: Firefox
+            deploy: deploy-firefox
+            note: '*Unsigned — load via about:debugging, or set xpinstall.signatures.required=false.*'
+    env:
+      # Absent in forks, where the S3 and Slack steps are skipped.
+      AWS_KEY_ID: ${{ secrets.AWS_KEY_ID }}
+      HOOK_URI: ${{ secrets.HOOK_URI }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-${{ matrix.browser }}
+
+      - name: Deploy AWS S3 (QA)
+        if: env.AWS_KEY_ID != ''
+        uses: shallwefootball/s3-upload-action@0d261a6f15b3b2e209dfebdecace4b100c04f95b # master
+        with:
+          aws_key_id: ${{ secrets.AWS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws_bucket: ${{ secrets.AWS_BUCKET }}
+          source_dir: ${{ matrix.deploy }}
+          destination_dir: '.'
+
+      - name: Deploy AWS S3 (Latest)
+        if: env.AWS_KEY_ID != ''
+        uses: shallwefootball/s3-upload-action@0d261a6f15b3b2e209dfebdecace4b100c04f95b # master
+        with:
+          aws_key_id: ${{ secrets.AWS_KEY_ID }}
+          aws_secret_access_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws_bucket: ${{ secrets.AWS_BUCKET }}
+          source_dir: ${{ matrix.deploy }}-latest
+          destination_dir: '.'
+
+      - name: Run notification scripts
+        if: env.HOOK_URI != ''
+        env:
+          RESOURCE_URI: ${{ secrets.RESOURCE_URI }}
+          NAME: ${{ matrix.name }}
+          NOTE: ${{ matrix.note }}
+        run: bash scripts/notification-success.sh "$RESOURCE_URI" "$HOOK_URI" "$NAME" "$NOTE"
+
+  # Last, so a prerelease means its rc reached S3 and Slack too.
+  github-release:
+    needs: publish
+    if: inputs.channel != 'qa'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Full history and tags, for the release notes.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download builds
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: extension-*
+          path: ${{ runner.temp }}/builds
+
+      # Only the PRs that touched the extension; legacy vX.Y.Z releases count as previous ones.
+      - name: Write the release notes
+        id: notes
+        uses: ./.github/actions/release-notes
+        with:
+          tag: ${{ inputs.tag }}
+          release-tags: '^(adena-wallet/extension-)?v[0-9]+\.[0-9]+\.[0-9]+$'
+          paths: |
+            packages/adena-extension/
+            packages/adena-module/
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .nvmrc
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          CHANNEL: ${{ inputs.channel }}
+          BUILDS: ${{ runner.temp }}/builds
+          NOTES: ${{ steps.notes.outputs.notes-file }}
+        run: |
+          assets=("$BUILDS"/extension-chrome/deploy/*.zip "$BUILDS"/extension-firefox/deploy-firefox/*.xpi)
+          # Latest only for the highest release, legacy vX.Y.Z included, so
+          # finishing an older release never moves Latest back.
+          flag=--prerelease
+          if [ "$CHANNEL" = "release" ]; then
+            version="${TAG#adena-wallet/extension-v}"
+            highest=$(git tag -l | sed -nE 's#^(adena-wallet/extension-)?v([0-9]+\.[0-9]+\.[0-9]+)$#\2#p' | sort -V | tail -1)
+            flag=--latest=false
+            [ "$highest" != "$version" ] || flag=--latest
+          fi
+          # gh creates a release with assets as a draft and publishes it after the
+          # uploads, so an interrupted attempt can leave a draft: a re-run
+          # uploads again and publishes it.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            if [ "$draft" = "true" ]; then
+              gh release edit "$TAG" --draft=false "$flag"
+            fi
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "Adena Extension ${TAG#adena-wallet/extension-}" \
+            --notes-file "$NOTES" "$flag" "${assets[@]}"

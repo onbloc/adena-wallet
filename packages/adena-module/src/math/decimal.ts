@@ -114,13 +114,13 @@ export class Decimal {
   private constructor(atomics: string, fractionalDigits: number) {
     if (!atomics.match(/^[0-9]+$/)) {
       throw new Error(
-        'Invalid string format. Only non-negative integers in decimal representation supported.'
+        'Invalid string format. Only non-negative integers in decimal representation supported.',
       );
     }
 
     this.data = {
       atomics: new BN(atomics),
-      fractionalDigits: fractionalDigits
+      fractionalDigits: fractionalDigits,
     };
   }
 

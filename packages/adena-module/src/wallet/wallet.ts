@@ -5,7 +5,7 @@ import {
   BroadcastTxSyncResult,
   Provider,
   Tx,
-  TxSignature
+  TxSignature,
 } from '@gnolang/tm2-js-client';
 
 import { CosmosSignMode } from '../chain-registry/types';
@@ -16,7 +16,7 @@ import {
   CosmosTxBroadcastResponse,
   estimateCosmosFee,
   signCosmos,
-  SignedCosmosTx
+  SignedCosmosTx,
 } from '../cosmos';
 import { Bip39, Random } from '../crypto';
 import { fromBech32 } from '../encoding';
@@ -34,7 +34,7 @@ import {
   LedgerAccount,
   makeAccount,
   SeedAccount,
-  SingleAccount
+  SingleAccount,
 } from './account';
 import {
   AddressKeyring,
@@ -48,7 +48,7 @@ import {
   LedgerKeyring,
   makeKeyring,
   Web3AuthKeyring,
-  Web3AuthKeyringType
+  Web3AuthKeyringType,
 } from './keyring';
 import { decryptXChacha20, EncryptedData, encryptXChacha20 } from './wallet-crypto-util';
 
@@ -81,7 +81,7 @@ export interface Wallet {
   hasPrivateKey: (privateKey: Uint8Array) => boolean;
   sign: (
     provider: Provider,
-    document: Document
+    document: Document,
   ) => Promise<{
     signed: Tx;
     signature: TxSignature[];
@@ -89,7 +89,7 @@ export interface Wallet {
   signByAccountId: (
     provider: Provider,
     accountId: string,
-    document: Document
+    document: Document,
   ) => Promise<{
     signed: Tx;
     signature: TxSignature[];
@@ -97,12 +97,12 @@ export interface Wallet {
   broadcastTxSync: (
     provider: Provider,
     accountId: string,
-    tx: Tx
+    tx: Tx,
   ) => Promise<BroadcastTxSyncResult>;
   broadcastTxCommit: (
     provider: Provider,
     accountId: string,
-    tx: Tx
+    tx: Tx,
   ) => Promise<BroadcastTxCommitResult>;
   // Cosmos AMINO (Phase 3) — kept as dedicated methods so the Gno path
   // (sign / signByAccountId / broadcastTx*) stays strictly untouched. The
@@ -112,18 +112,18 @@ export interface Wallet {
     accountId: string,
     document: CosmosDocument,
     cosmosProvider: CosmosProvider,
-    signMode: CosmosSignMode
+    signMode: CosmosSignMode,
   ) => Promise<SignedCosmosTx>;
   estimateCosmosFeeByAccountId: (
     accountId: string,
     document: CosmosDocument,
     cosmosProvider: CosmosProvider,
     simulateFee: StdFee,
-    feeDenom: string
+    feeDenom: string,
   ) => Promise<CosmosFeeEstimate>;
   broadcastCosmosTx: (
     signedTx: SignedCosmosTx,
-    cosmosProvider: CosmosProvider
+    cosmosProvider: CosmosProvider,
   ) => Promise<CosmosTxBroadcastResponse>;
   serialize: (password: string, salt: Uint8Array) => Promise<string>;
   destroy: () => void;
@@ -137,7 +137,7 @@ export interface WalletData {
 
 const defaultWalletData: WalletData = {
   accounts: [] as AccountInfo[],
-  keyrings: [] as KeyringData[]
+  keyrings: [] as KeyringData[],
 };
 
 /**
@@ -220,7 +220,7 @@ export class AdenaWallet implements Wallet {
     const indices = this.accounts
       .filter(
         account =>
-          !isLedgerAccount(account) && !isMultisigAccount(account) && !isSessionAccount(account)
+          !isLedgerAccount(account) && !isMultisigAccount(account) && !isSessionAccount(account),
       )
       .map(account => account.index);
     return Math.max(0, ...indices);
@@ -326,7 +326,7 @@ export class AdenaWallet implements Wallet {
     }
 
     const lastHdPath = seedAccounts.reduce((account1, account2) =>
-      account1.hdPath > account2.hdPath ? account1 : account2
+      account1.hdPath > account2.hdPath ? account1 : account2,
     ).hdPath;
 
     for (let index = 0; index < lastHdPath; index += 1) {
@@ -350,7 +350,7 @@ export class AdenaWallet implements Wallet {
 
     const removedKeyringId = removedAccount.keyringId;
     const keyringUsedCount = filteredAccounts.filter(
-      account => account.keyringId === removedKeyringId
+      account => account.keyringId === removedKeyringId,
     ).length;
     if (keyringUsedCount === 0) {
       const filteredKeyrings = this._keyrings.filter(keyring => keyring.id !== removedKeyringId);
@@ -438,7 +438,7 @@ export class AdenaWallet implements Wallet {
     accountId: string,
     document: CosmosDocument,
     cosmosProvider: CosmosProvider,
-    signMode: CosmosSignMode
+    signMode: CosmosSignMode,
   ): Promise<SignedCosmosTx> {
     const account = this._accounts.find(a => a.id === accountId);
     if (!account) {
@@ -454,7 +454,7 @@ export class AdenaWallet implements Wallet {
       keyring,
       cosmosProvider,
       hdPath,
-      signMode
+      signMode,
     });
   }
 
@@ -463,7 +463,7 @@ export class AdenaWallet implements Wallet {
     document: CosmosDocument,
     cosmosProvider: CosmosProvider,
     simulateFee: StdFee,
-    feeDenom: string
+    feeDenom: string,
   ): Promise<CosmosFeeEstimate> {
     const account = this._accounts.find(a => a.id === accountId);
     if (!account) {
@@ -481,13 +481,13 @@ export class AdenaWallet implements Wallet {
       cosmosProvider,
       hdPath,
       simulateFee,
-      feeDenom
+      feeDenom,
     });
   }
 
   async broadcastCosmosTx(
     signedTx: SignedCosmosTx,
-    cosmosProvider: CosmosProvider
+    cosmosProvider: CosmosProvider,
   ): Promise<CosmosTxBroadcastResponse> {
     return cosmosProvider.broadcastTx(signedTx.txBytes, 'BROADCAST_MODE_SYNC');
   }
@@ -496,7 +496,7 @@ export class AdenaWallet implements Wallet {
     const plain: WalletData = {
       currentAccountId: this._currentAccountId,
       accounts: this._accounts.map(account => account.toData()),
-      keyrings: this._keyrings.map(keyring => keyring.toData())
+      keyrings: this._keyrings.map(keyring => keyring.toData()),
     };
     const serialized = JSON.stringify(plain);
     const encrypted = await encryptXChacha20(serialized, password, salt);
@@ -511,7 +511,7 @@ export class AdenaWallet implements Wallet {
   async hasAddress(address: string): Promise<boolean> {
     const { prefix } = fromBech32(address);
     const addresses = await Promise.all(
-      this._accounts.map(account => account.getAddress(prefix))
+      this._accounts.map(account => account.getAddress(prefix)),
     );
     return addresses.includes(address);
   }
@@ -529,7 +529,7 @@ export class AdenaWallet implements Wallet {
     const plain: WalletData = {
       currentAccountId: this._currentAccountId,
       accounts: this._accounts.map(account => account.toData()),
-      keyrings: this._keyrings.map(keyring => keyring.toData())
+      keyrings: this._keyrings.map(keyring => keyring.toData()),
     };
     return JSON.stringify(plain);
   }
@@ -543,7 +543,7 @@ export class AdenaWallet implements Wallet {
     return new AdenaWallet({
       accounts: this._accounts.map(account => account.toData()),
       keyrings: this._keyrings.map(keyring => keyring.toData()),
-      currentAccountId: this._currentAccountId
+      currentAccountId: this._currentAccountId,
     });
   }
 
@@ -580,7 +580,7 @@ export class AdenaWallet implements Wallet {
 
   public static async createByWeb3Auth(
     privateKeyStr: string,
-    type: Web3AuthKeyringType = 'WEB3_AUTH'
+    type: Web3AuthKeyringType = 'WEB3_AUTH',
   ) {
     const privateKey = hexToArray(privateKeyStr);
     const wallet = new AdenaWallet();

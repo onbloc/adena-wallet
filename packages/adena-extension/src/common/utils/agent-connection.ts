@@ -48,9 +48,13 @@ export const agentClientOf = (id: AgentClientId): AgentClient =>
 // The npm dist-tag of adena-mcp that matches this Adena build.
 export type AgentMcpChannel = 'latest' | 'rc' | 'qa';
 
-// QA builds are made from tags such as v1.22.4-rc.0 or v1.23.0-feat.x-qa.1;
-// a build without a tag pairs with the newest qa package.
+// Builds are made from tags such as adena-wallet/extension-v1.24.0-rc.1 (legacy:
+// v1.22.4-rc.0); a build without a tag pairs with the newest qa package.
 export const mcpChannelOfBuildTag = (tag: string): AgentMcpChannel => {
+  const extension = /^adena-wallet\/extension-v\d+\.\d+\.\d+(?:$|-(qa|rc)\.)/.exec(tag);
+  if (extension) {
+    return (extension[1] as AgentMcpChannel | undefined) ?? 'latest';
+  }
   if (/-rc\./.test(tag)) {
     return 'rc';
   }

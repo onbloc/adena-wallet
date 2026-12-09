@@ -42,7 +42,7 @@ export async function signCosmosAmino(params: SignCosmosAminoParams): Promise<Si
     sequence,
     msgs: document.msgs,
     fee: document.fee,
-    memo: document.memo
+    memo: document.memo,
   });
 
   const signBytes = serializeSignDoc(signDoc);
@@ -57,12 +57,12 @@ export async function signCosmosAmino(params: SignCosmosAminoParams): Promise<Si
     sequence,
     publicKey,
     signature,
-    signMode: SignMode.SIGN_MODE_LEGACY_AMINO_JSON
+    signMode: SignMode.SIGN_MODE_LEGACY_AMINO_JSON,
   });
 
   return {
     txBytes,
     txHashHex: toHex(sha256(txBytes)).toUpperCase(),
-    signDoc
+    signDoc,
   };
 }

@@ -1,0 +1,79 @@
+name: Extension QA/RC Build
+
+# Builds the run's commit as adena-wallet/extension-v<version>-<type>.<label>,
+# with <version> from package.json. qa runs from any branch; rc runs from main
+# only and is also published as a GitHub prerelease. A released version is
+# refused, so each cycle starts with Extension Version Bump.
+
+on:
+  workflow_dispatch:
+    inputs:
+      type:
+        description: Build type
+        type: choice
+        options: [qa, rc]
+        default: qa
+      label:
+        description: "Text after <type>. in the tag: letters, digits, '.' and '-' (e.g. sidepanel, 1)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extension-tag-${{ inputs.type }}-${{ inputs.label }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Dispatch inputs reach the shell only through env.
+      - name: Plan the tag
+        id: plan
+        env:
+          TYPE: ${{ inputs.type }}
+          LABEL: ${{ inputs.label }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$TYPE" = "rc" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::rc runs from main only"
+            exit 1
+          fi
+          if ! [[ "$LABEL" =~ ^[0-9A-Za-z]([0-9A-Za-z.-]*[0-9A-Za-z])?$ ]] || [[ "$LABEL" == *..* ]]; then
+            echo "::error::label '$LABEL' may hold only letters, digits, '.' and '-', and must start and end with a letter or digit"
+            exit 1
+          fi
+          version=$(jq -r .version package.json)
+          # Legacy vX.Y.Z tags count too; v1.23.1 was released before the rename.
+          for released in "adena-wallet/extension-v$version" "v$version"; do
+            if gh api "repos/$REPO/git/ref/tags/$released" > /dev/null 2>&1; then
+              echo "::error::$version is already released as $released; run Extension Version Bump first (patch by default)"
+              exit 1
+            fi
+          done
+          tag="adena-wallet/extension-v$version-$TYPE.$LABEL"
+          if gh api "repos/$REPO/git/ref/tags/$tag" > /dev/null 2>&1; then
+            echo "::error::$tag already exists; use another label"
+            exit 1
+          fi
+          echo "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: plan
+    permissions:
+      contents: write
+    uses: ./.github/workflows/_extension-publish.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      channel: ${{ inputs.type }}
+    secrets: inherit

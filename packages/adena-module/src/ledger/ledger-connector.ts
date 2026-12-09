@@ -55,7 +55,7 @@ export class AdenaLedgerConnector extends AminoLedgerConnector {
       await transport?.close();
       return true;
     }
-    catch (e) {
+    catch {
       return false;
     }
   }

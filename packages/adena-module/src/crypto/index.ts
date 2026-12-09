@@ -8,7 +8,7 @@ export {
   Ed25519Keypair,
   isArgon2idOptions,
   xchacha20NonceLength,
-  Xchacha20poly1305Ietf
+  Xchacha20poly1305Ietf,
 } from './libsodium';
 export { Random } from './random';
 export { Ripemd160, ripemd160 } from './ripemd160';
