@@ -5,10 +5,10 @@ go 1.26.0
 require (
 	github.com/awnumar/memguard v0.23.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
-	github.com/gnolang/gno v1.8.0
-	github.com/google/jsonschema-go v0.4.3
-	github.com/modelcontextprotocol/go-sdk v1.6.1
-	golang.org/x/sys v0.50.0
+	github.com/gnolang/gno v1.8.1
+	github.com/google/jsonschema-go v0.4.4
+	github.com/modelcontextprotocol/go-sdk v1.9.1
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -65,6 +65,7 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
+	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.48.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20260803160001-6ac0973c030d // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260803160001-6ac0973c030d // indirect
