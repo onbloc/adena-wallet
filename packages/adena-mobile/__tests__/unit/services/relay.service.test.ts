@@ -314,17 +314,59 @@ describe('RelayService', () => {
     expect(client.topics).toEqual([]);
   });
 
-  it('drops the session again when its key cannot be sent, keeping the one it would replace', async () => {
+  it('drops the session again when its key cannot be sent, never touching the one it would replace', async () => {
     const first = await connect();
     const dapp = createDapp();
     const pending = service.pair(dapp.url);
 
     client.deliver(dapp.pairingTopic, 'proposal-2', dapp.proposal());
     const request = await pending;
+    const before = client.history.length;
 
     client.failPublish = true;
     await expect(service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.SUCCESS }))).rejects.toThrow('offline');
     expect(service.getTopics()).toEqual([first.sessionTopic]);
+    expect(client.history.slice(before).every(topics => topics.includes(first.sessionTopic))).toBe(true);
+  });
+
+  describe('assertActive', () => {
+    const requestOn = (topic: string, accountId?: string): DappRequest => ({
+      requestId: 'r1',
+      method: DappMethod.SIGN_TRANSACTION,
+      callbackUrl: relayCallbackUrl(topic),
+      callbackOrigin: ORIGIN,
+      dapp: DAPP,
+      chainId: 'test',
+      messages: [],
+      memo: '',
+      receivedAt: NOW,
+      ...(accountId ? { accountId } : {}),
+    });
+
+    it('accepts a live session on its account and a pending pairing', async () => {
+      const dapp = createDapp();
+      const pending = service.pair(dapp.url);
+
+      client.deliver(dapp.pairingTopic, 'proposal-a', dapp.proposal());
+      const connectRequest = await pending;
+
+      expect(() => service.assertActive(connectRequest)).not.toThrow();
+
+      connectedApps.touch(ORIGIN, DAPP, 'acc1', 'net1');
+      await service.handleCallback(buildCallbackUrl(connectRequest.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.SUCCESS }));
+      const [topic] = service.getTopics();
+
+      expect(() => service.assertActive(requestOn(topic, 'acc1'))).not.toThrow();
+      expect(() => service.assertActive(requestOn(topic, 'acc2'))).toThrow('disconnected');
+      expect(() => service.assertActive({ ...requestOn(topic), callbackUrl: 'https://app.example/cb' })).not.toThrow();
+    });
+
+    it('refuses a queued request once its session has ended', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'd1', sealRelayMessage(sessionKey, { type: 'session_delete', id: 'd1' }));
+      expect(() => service.assertActive(requestOn(sessionTopic, 'acc1'))).toThrow('This app was disconnected from Adena. Connect it again to continue.');
+    });
   });
 
   it('gives up when the app never sends its proposal', async () => {

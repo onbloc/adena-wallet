@@ -156,16 +156,23 @@ export const relayCallbackUrl = (topic: string): string => `${APP_CONFIG.deepLin
 
 export const isRelayCallbackUrl = (url: string): boolean => isAdenaLink(url, RELAY_CALLBACK_HOST);
 
-// Reads back an answer built by buildCallbackUrl on a relayCallbackUrl.
-export const parseRelayCallbackUrl = (url: string): { topic: string; response: DappResponse } | null => {
+// The pairing or session topic a relay callback answers on; null for any other callback.
+export const relayCallbackTopic = (url: string): string | null => {
   if (!isRelayCallbackUrl(url)) {
     return null;
   }
 
   const topic = url.slice(relayCallbackUrl('').length).split(/[?#]/)[0];
-  const encoded = getQueryParam(url, 'response');
 
-  if (!isRelayTopic(topic) || !encoded) {
+  return isRelayTopic(topic) ? topic : null;
+};
+
+// Reads back an answer built by buildCallbackUrl on a relayCallbackUrl.
+export const parseRelayCallbackUrl = (url: string): { topic: string; response: DappResponse } | null => {
+  const topic = relayCallbackTopic(url);
+  const encoded = topic ? getQueryParam(url, 'response') : null;
+
+  if (!topic || !encoded) {
     return null;
   }
 

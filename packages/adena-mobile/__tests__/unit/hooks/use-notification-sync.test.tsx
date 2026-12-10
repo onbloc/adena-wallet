@@ -80,7 +80,7 @@ describe('useNotificationSync', () => {
 
   it('leaves relay request pushes to the relay: no toast and no Activity', async () => {
     const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
-    const relayPush = { title: 'Adena', body: 'A connected app sent a request. Open Adena to review it.', data: { type: 'relay_request', topic: 'a'.repeat(64) } };
+    const relayPush = { title: 'Adena', body: 'A connected app sent a request. Open Adena to review it.', data: { type: 'relay_request' } };
 
     jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
     await render(true);

@@ -18,6 +18,7 @@ import {
   parseRelayPairingUrl,
   parseRelayProposal,
   RELAY_SESSION_TTL_MS,
+  relayCallbackTopic,
   relayCallbackUrl,
   RelayMessageType,
   relayMessageType,
@@ -129,6 +130,22 @@ export class RelayService {
 
   stop(): void {
     this.client?.stop();
+  }
+
+  // A relay request may be answered only while its pairing is pending or its session is live and still on its account.
+  assertActive(request: DappRequest): void {
+    const topic = request.callbackUrl ? relayCallbackTopic(request.callbackUrl) : null;
+
+    if (topic === null) {
+      return;
+    }
+
+    const session = this.findSession(topic);
+    const active = this.pairings.get(topic)?.proposal !== undefined || (session !== undefined && session.accountId === request.accountId);
+
+    if (!active) {
+      throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app was disconnected from Adena. Connect it again to continue.');
+    }
   }
 
   // Throws for a malformed or expired pairing link, before anything is sent.
@@ -245,9 +262,9 @@ export class RelayService {
     const kept = [...others].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_RELAY_SESSIONS - 1);
     const ended = before.filter(item => !kept.includes(item));
 
-    // Subscribed before the dApp learns the key, so its first request cannot be missed. The session topic is
-    // added before the pairing topic goes, so the connection is never left without topics and closed.
-    this.saveSessions([...kept, session]);
+    // Subscribed before the dApp learns the key, so its first request cannot be missed; sessions it replaces stay
+    // until the key is out. The session topic is added before the pairing topic goes, so the socket stays open.
+    this.saveSessions([...before, session]);
     this.dropPairing(pairing.topic);
 
     try {
@@ -262,12 +279,13 @@ export class RelayService {
       await this.send(session, { type: RelayMessageType.RESPONSE, id: proposal.id, response }, RelayTtl.RESPONSE);
     }
     catch (error) {
-      // The relay may have stored the key anyway: the dApp is told to drop the session, and replaced ones come back.
+      // The relay may have stored the key anyway, so the dApp is told to drop the session.
       this.sendSessionDelete(session).catch(() => undefined);
-      this.saveSessions([...this.repository.getSessions().filter(item => item.topic !== session.topic), ...ended.filter(item => item.expiresAt > this.now())]);
+      this.saveSessions(this.repository.getSessions().filter(item => item.topic !== session.topic));
       throw error;
     }
 
+    this.saveSessions(this.repository.getSessions().filter(item => !ended.some(old => old.topic === item.topic)));
     ended.forEach(old => this.sendSessionDelete(old).catch(() => undefined));
   }
 

@@ -227,7 +227,15 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,
     dappService: overrides.dappService
-      ?? new DappService(networkService, accountService, transactionService, connectedAppService, new StorageProcessedDappRequestRepository(keyValueStore, infra.now), infra.now),
+      ?? new DappService(
+        networkService,
+        accountService,
+        transactionService,
+        connectedAppService,
+        new StorageProcessedDappRequestRepository(keyValueStore, infra.now),
+        infra.now,
+        request => relayService.assertActive(request),
+      ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
     migrationService,
     cloudBackupService,
