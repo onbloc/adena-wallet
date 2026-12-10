@@ -3,7 +3,7 @@ import { sha512 as nobleSha512 } from '@noble/hashes/sha2.js';
 
 import { assert } from '../utils';
 
-export async function getSubtle(): Promise<any | undefined> {
+export function getSubtle(): any | undefined {
   const g: any = globalThis;
   return g.crypto && g.crypto.subtle;
 }
@@ -57,7 +57,7 @@ export async function pbkdf2Sha512(
   iterations: number,
   keylen: number,
 ): Promise<Uint8Array> {
-  const subtle = await getSubtle();
+  const subtle = getSubtle();
   if (subtle) {
     return pbkdf2Sha512Subtle(subtle, secret, salt, iterations, keylen);
   }

@@ -1,3 +1,5 @@
+// Ported from @cosmjs/crypto v0.39.0 src/slip10.ts (Apache-2.0, see licenses/cosmjs/LICENSE and NOTICE).
+// Changed by Onbloc: secp256k1 only, rebuilt on @noble/curves and @noble/hashes.
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { bytesToNumberBE, numberToBytesBE } from '@noble/curves/utils.js';
 import { hmac } from '@noble/hashes/hmac.js';
