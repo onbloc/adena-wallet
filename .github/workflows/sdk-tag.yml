@@ -110,9 +110,12 @@ jobs:
     steps:
       # A git push of the full ref, not an API path: a tag name may hold
       # characters such as # that would cut the URL short and hit another ref.
+      # Leased on the object that triggered this run, so a request tag pushed
+      # again meanwhile stays for its own run.
       - name: Delete the qa request tag
         env:
           PUSH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ github.event.after }}
         run: |
           git init --quiet "$RUNNER_TEMP/request-tag"
           cd "$RUNNER_TEMP/request-tag"
@@ -120,4 +123,12 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          git push "https://github.com/$GITHUB_REPOSITORY.git" ":$GITHUB_REF"
+          origin="https://github.com/$GITHUB_REPOSITORY.git"
+          if git push --force-with-lease="$GITHUB_REF:$ORIGINAL" "$origin" ":$GITHUB_REF"; then
+            exit 0
+          fi
+          current=$(git ls-remote "$origin" "$GITHUB_REF" | cut -f1)
+          if [ "$current" = "$ORIGINAL" ]; then
+            exit 1
+          fi
+          echo "$GITHUB_REF is gone or was pushed again (${current:-none}); left as is"
