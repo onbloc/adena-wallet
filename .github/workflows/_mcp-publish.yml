@@ -226,7 +226,7 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          bash packages/mcp/scripts/promote.sh "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
+          bash scripts/release/promote.sh mcp "$NPM_TAG" "$VERSION" dist/mcp-*/ dist/mcp/
 
       # Only the PRs that touched adena-mcp, since the previous release.
       - name: Write the release notes
