@@ -65,9 +65,11 @@ jobs:
   build:
     needs: resolve
     runs-on: ubuntu-latest
+    outputs:
+      rc_integrity: ${{ steps.repack.outputs.integrity }}
     steps:
+      # The run's own commit, also for a release, which uses only its scripts.
       - name: Checkout
-        if: inputs.from_version == ''
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -94,18 +96,27 @@ jobs:
         with:
           node-version: 20
 
-      # The SDK's build output does not embed its version, so only package.json
-      # changes.
+      # Only an rc that sdk-tag.yml built on main from the commit being released
+      # is repacked: its npm provenance must name that workflow, branch and
+      # commit, and the tarball must be the attested one. The SDK's build output
+      # does not embed its version, so only package.json changes.
       - name: Repack the rc
+        id: repack
         if: inputs.from_version != ''
         env:
           FROM_VERSION: ${{ inputs.from_version }}
           VERSION: ${{ inputs.version }}
+          REF: ${{ needs.resolve.outputs.ref }}
         run: |
           mkdir -p "$RUNNER_TEMP/rc" "$RUNNER_TEMP/npm"
           cd "$RUNNER_TEMP/rc"
           npm pack "@adena-wallet/sdk@$FROM_VERSION"
-          tar -xzf ./*.tgz
+          node "$GITHUB_WORKSPACE/scripts/release/verify-provenance.mjs" \
+            --package @adena-wallet/sdk --version "$FROM_VERSION" --tarball "adena-wallet-sdk-$FROM_VERSION.tgz" \
+            --repository "https://github.com/$GITHUB_REPOSITORY" --ref refs/heads/main \
+            --workflows .github/workflows/sdk-tag.yml,.github/workflows/_sdk-publish.yml --commit "$REF" \
+            | tee -a "$GITHUB_OUTPUT"
+          tar -xzf "adena-wallet-sdk-$FROM_VERSION.tgz"
           cd package
           npm pkg set version="$VERSION"
           npm pack --pack-destination "$RUNNER_TEMP/npm"
@@ -132,6 +143,8 @@ jobs:
       TAG: ${{ inputs.tag }}
       NPM_TAG: ${{ inputs.npm_tag }}
       REF: ${{ needs.resolve.outputs.ref }}
+      # What fills the reservation: the commit built, or the rc repacked.
+      NOTE: ${{ inputs.from_version != '' && format('from {0} {1}', inputs.from_version, needs.build.outputs.rc_integrity) || format('build {0}', needs.resolve.outputs.ref) }}
     steps:
       # rc and release tag with the release app; qa uses the workflow token.
       - name: Issue the release app token
@@ -168,9 +181,10 @@ jobs:
       - name: Unpack package
         run: tar -xzf "$RUNNER_TEMP"/npm/*.tgz -C "$RUNNER_TEMP/npm"
 
-      # The tag reserves the version for this commit before anything is
-      # uploaded: pushing it fails if it names another commit, so one version
-      # is never published from two sources.
+      # The tag reserves the version before anything is uploaded. It is an
+      # annotated tag naming what fills it (the commit built, or the rc
+      # repacked and its integrity), so a re-run, or a run that loses the push
+      # to another, goes on only for exactly the same package.
       - name: Tag the commit
         env:
           PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
@@ -179,16 +193,23 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          existing=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
-          if [ -n "$existing" ]; then
-            if [ "$existing" != "$REF" ]; then
-              echo "::error::$TAG already points at $existing, not $REF"
+          check_reserved() {
+            git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
+            commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+            reserved=$(git tag -l --format='%(contents:subject)' "$TAG")
+            if [ "$commit" != "$REF" ] || [ "$reserved" != "$NOTE" ]; then
+              echo "::error::$TAG is reserved for $commit ($reserved), not $REF ($NOTE)"
               exit 1
             fi
-            echo "$TAG already exists"
+            echo "$TAG is already reserved for this package"
+          }
+          if [ -n "$(git ls-remote origin "refs/tags/$TAG")" ]; then
+            check_reserved
           else
-            git tag "$TAG" "$REF"
-            git push origin "refs/tags/$TAG"
+            git -c user.name="onbloc-release[bot]" \
+              -c user.email="341917426+onbloc-release[bot]@users.noreply.github.com" \
+              tag -a "$TAG" -m "$NOTE" "$REF"
+            git push origin "refs/tags/$TAG" || check_reserved
           fi
 
       # Published under a holding dist-tag; the channel's tag moves in the next
