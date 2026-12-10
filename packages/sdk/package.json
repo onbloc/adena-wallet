@@ -56,10 +56,11 @@
     "@babel/runtime": "7.29.17",
     "@bufbuild/protobuf": "2.17.0",
     "@cosmjs/amino": "0.39.0",
-    "@cosmjs/crypto": "0.39.0",
     "@cosmjs/encoding": "0.39.0",
     "@gnolang/gno-js-client": "4.0.0",
     "@gnolang/tm2-js-client": "4.0.0",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
     "@web3auth/no-modal": "11.4.3",
     "viem": "2.58.8"
   },

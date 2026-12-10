@@ -1,7 +1,7 @@
-import { sha256 } from '@cosmjs/crypto';
 import { toHex } from '@cosmjs/encoding';
 import { TxRaw } from 'cosmjs-types/cosmos/tx/v1beta1/tx';
 
+import { sha256 } from '../../crypto';
 import { HdPathLike } from '../../wallet/keyring/hd-path';
 import { Keyring } from '../../wallet/keyring/keyring';
 import { CosmosProvider } from '../providers/cosmos-provider';
