@@ -2,7 +2,7 @@ import {
   encodeCharacterSet,
   sortedJsonStringify,
   stringToUTF8,
-  TxSignPayload
+  TxSignPayload,
 } from '@gnolang/tm2-js-client';
 
 import { publicKeyToAddress } from '../../utils/address';
@@ -142,7 +142,7 @@ const isOriginHost = (host: string): boolean => {
       && label.length <= 63
       && /^[a-z0-9-]+$/.test(label)
       && !label.startsWith('-')
-      && !label.endsWith('-')
+      && !label.endsWith('-'),
   );
   if (!validLabels) {
     return false;
@@ -182,7 +182,7 @@ export function validateArbitraryOrigin(origin: string): string | null {
 
   if (!isOriginHost(host)) {
     return invalid(
-      'the host must be a lowercase ASCII name or an IP address, with no path, query or fragment after it'
+      'the host must be a lowercase ASCII name or an IP address, with no path, query or fragment after it',
     );
   }
 
@@ -225,7 +225,7 @@ export function makeArbitraryMessageDoc({
   signer,
   data,
   origin,
-  purpose
+  purpose,
 }: ArbitraryMessageContent): TxSignPayload {
   const message: ArbitraryMessage = {
     type: ARBITRARY_MSG_TYPE,
@@ -233,8 +233,8 @@ export function makeArbitraryMessageDoc({
       signer,
       data,
       origin,
-      purpose
-    }
+      purpose,
+    },
   };
 
   return {
@@ -243,10 +243,10 @@ export function makeArbitraryMessageDoc({
     sequence: ARBITRARY_SEQUENCE,
     fee: {
       amount: [],
-      gas: ARBITRARY_GAS
+      gas: ARBITRARY_GAS,
     },
     msgs: [message],
-    memo: ''
+    memo: '',
   };
 }
 
@@ -277,7 +277,7 @@ export function validateLedgerArbitraryMessage(content: ArbitraryMessageContent)
  * Nothing produced here is broadcastable; see ARBITRARY_MSG_TYPE.
  */
 export async function signArbitraryMessage(
-  params: SignArbitraryParams
+  params: SignArbitraryParams,
 ): Promise<{ doc: TxSignPayload; signature: Uint8Array }> {
   const { keyring, publicKey, hdPath, ...content } = params;
 

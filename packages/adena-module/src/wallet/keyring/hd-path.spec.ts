@@ -4,7 +4,7 @@ import {
   formatHdPath,
   generateKeyPairByHdPath,
   getAddressIndex,
-  toHdPath
+  toHdPath,
 } from './hd-path';
 
 // A valid BIP39 test mnemonic (checksum-correct). Never used for real funds.
@@ -56,7 +56,7 @@ describe('generateKeyPairByHdPath', () => {
     const fromPath = await generateKeyPairByHdPath(MNEMONIC, {
       account: 0,
       change: 0,
-      addressIndex: 5
+      addressIndex: 5,
     });
 
     expect(Array.from(fromPath.privateKey)).toEqual(Array.from(fromNumber.privateKey));
@@ -68,12 +68,12 @@ describe('generateKeyPairByHdPath', () => {
     const otherAccount = await generateKeyPairByHdPath(MNEMONIC, {
       account: 1,
       change: 0,
-      addressIndex: 0
+      addressIndex: 0,
     });
     const otherChange = await generateKeyPairByHdPath(MNEMONIC, {
       account: 0,
       change: 1,
-      addressIndex: 0
+      addressIndex: 0,
     });
 
     expect(Array.from(otherAccount.privateKey)).not.toEqual(Array.from(base.privateKey));

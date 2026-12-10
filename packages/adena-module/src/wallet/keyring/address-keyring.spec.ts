@@ -10,7 +10,7 @@ describe('create address keyring', () => {
 
     expect(addressKeyring.id).not.toBeNull();
     expect([...addressKeyring.addressBytes]).toStrictEqual([
-      146, 15, 181, 241, 124, 45, 175, 116, 187, 21, 153, 183, 203, 224, 41, 90, 94, 30, 201, 183
+      146, 15, 181, 241, 124, 45, 175, 116, 187, 21, 153, 183, 203, 224, 41, 90, 94, 30, 201, 183,
     ]);
     expect(addressKeyring.type.toString()).toBe('AIRGAP');
   });
@@ -32,17 +32,17 @@ describe('tx encode of address keyring', () => {
             101, 109, 111, 47, 116, 111, 110, 103, 34, 8, 84, 114, 97, 110, 115, 102, 101, 114, 42,
             40, 103, 49, 107, 99, 100, 100, 51, 110, 48, 100, 52, 55, 50, 103, 50, 112, 53, 108, 56,
             115, 118, 121, 103, 57, 116, 48, 119, 113, 54, 104, 53, 56, 53, 55, 110, 113, 57, 57,
-            50, 102, 42, 1, 49
-          ])
-        }
+            50, 102, 42, 1, 49,
+          ]),
+        },
       ],
       fee: {
         gasWanted: {
           low: 9000000,
           high: 0,
-          unsigned: false
+          unsigned: false,
         },
-        gasFee: '1ugnot'
+        gasFee: '1ugnot',
       },
       signatures: [
         {
@@ -50,18 +50,18 @@ describe('tx encode of address keyring', () => {
             typeUrl: '/tm.PubKeySecp256k1',
             value: new Uint8Array([
               3, 225, 97, 54, 219, 23, 30, 50, 223, 72, 153, 53, 148, 31, 5, 110, 34, 248, 152, 99,
-              227, 115, 157, 10, 183, 205, 73, 236, 66, 131, 156, 157, 178
-            ])
+              227, 115, 157, 10, 183, 205, 73, 236, 66, 131, 156, 157, 178,
+            ]),
           },
           signature: new Uint8Array([
             232, 153, 55, 130, 206, 122, 227, 1, 147, 186, 211, 93, 56, 60, 237, 53, 73, 96, 243,
             207, 214, 30, 99, 15, 152, 145, 145, 100, 112, 238, 87, 77, 12, 115, 211, 57, 128, 101,
             129, 100, 49, 41, 27, 43, 11, 178, 172, 227, 48, 60, 102, 177, 59, 181, 60, 187, 83, 97,
-            244, 227, 208, 170, 97, 25
-          ])
-        }
+            244, 227, 208, 170, 97, 25,
+          ]),
+        },
       ],
-      memo: ''
+      memo: '',
     };
 
     expect(signedTx.messages.length).toBe(expectedResult.messages.length);
@@ -75,7 +75,7 @@ describe('tx encode of address keyring', () => {
     const encodedTx = uint8ArrayToBase64(Tx.encode(signedTx).finish());
 
     expect(encodedTx).toBe(
-      'CoUBCgovdm0ubV9jYWxsEncKKGcxamc4bXR1dHU5a2hoZndjNG54bXVoY3BmdGYwcGFqZGhmdnNxZjUiFGduby5sYW5kL3IvZGVtby90b25nKghUcmFuc2ZlcjIoZzFrY2RkM24wZDQ3MmcycDVsOHN2eWc5dDB3cTZoNTg1N25xOTkyZjIBMRINCIDRyggSBjF1Z25vdBp+CjoKEy90bS5QdWJLZXlTZWNwMjU2azESIwohA+FhNtsXHjLfSJk1lB8FbiL4mGPjc50Kt81J7EKDnJ2yEkDomTeCznrjAZO60104PO01SWDzz9YeYw+YkZFkcO5XTQxz0zmAZYFkMSkbKwuyrOMwPGaxO7U8u1Nh9OPQqmEZ'
+      'CoUBCgovdm0ubV9jYWxsEncKKGcxamc4bXR1dHU5a2hoZndjNG54bXVoY3BmdGYwcGFqZGhmdnNxZjUiFGduby5sYW5kL3IvZGVtby90b25nKghUcmFuc2ZlcjIoZzFrY2RkM24wZDQ3MmcycDVsOHN2eWc5dDB3cTZoNTg1N25xOTkyZjIBMRINCIDRyggSBjF1Z25vdBp+CjoKEy90bS5QdWJLZXlTZWNwMjU2azESIwohA+FhNtsXHjLfSJk1lB8FbiL4mGPjc50Kt81J7EKDnJ2yEkDomTeCznrjAZO60104PO01SWDzz9YeYw+YkZFkcO5XTQxz0zmAZYFkMSkbKwuyrOMwPGaxO7U8u1Nh9OPQqmEZ',
     );
   });
 });

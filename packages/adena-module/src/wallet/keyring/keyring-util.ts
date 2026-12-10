@@ -39,7 +39,7 @@ export function isSessionKeyring(keyring: Keyring): keyring is SessionKeyring {
 }
 
 export function hasPrivateKey(
-  keyring: Keyring
+  keyring: Keyring,
 ): keyring is HDWalletKeyring | PrivateKeyKeyring | Web3AuthKeyring | SessionKeyring {
   if (isHDWalletKeyring(keyring)) {
     return true;
@@ -56,7 +56,7 @@ export function hasPrivateKey(
   return false;
 }
 
-export function useTm2Wallet(document: Document): typeof Tm2Wallet {
+export function useTm2Wallet(_document: Document): typeof Tm2Wallet {
   return Tm2Wallet;
 }
 
@@ -66,6 +66,6 @@ export function makeSignedTx(wallet: Tm2Wallet, document: Document): Promise<Tx>
 
   return wallet.signTransaction(tx, decodeTxMessageFunction, {
     ...(document.account_number && { accountNumber: document.account_number }),
-    ...(document.sequence && { sequence: document.sequence })
+    ...(document.sequence && { sequence: document.sequence }),
   });
 }

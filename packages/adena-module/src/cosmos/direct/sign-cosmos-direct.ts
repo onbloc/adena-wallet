@@ -41,7 +41,7 @@ export async function signCosmosDirect(params: SignCosmosDirectParams): Promise<
     sequence,
     chainId: document.chainId,
     accountNumber,
-    publicKey
+    publicKey,
   });
 
   const signature = await keyring.signRaw(signBytes, { hdPath });
@@ -49,12 +49,12 @@ export async function signCosmosDirect(params: SignCosmosDirectParams): Promise<
   const txBytes = TxRaw.encode({
     bodyBytes,
     authInfoBytes,
-    signatures: [signature]
+    signatures: [signature],
   }).finish();
 
   return {
     txBytes,
     txHashHex: toHex(sha256(txBytes)).toUpperCase(),
-    signDoc
+    signDoc,
   };
 }

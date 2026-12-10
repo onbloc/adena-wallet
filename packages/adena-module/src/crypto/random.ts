@@ -17,6 +17,7 @@ export class Random {
     }
     catch {
       try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const crypto = require('crypto');
         return new Uint8Array([...crypto.randomBytes(count)]);
       }

@@ -1,0 +1,184 @@
+name: adena-mcp QA/RC Build
+
+# Publishes the run's commit as X.Y.Z-qa.<unix seconds> or X.Y.Z-rc.<unix
+# seconds>, X.Y.Z from packages/mcp/package.json, which must be above
+# the latest release (start each cycle with adena-mcp Version Bump). qa runs
+# from any branch; rc runs from main only and is also a GitHub prerelease.
+# Pushing adena-wallet/mcp-qa/<label> also runs qa, from the tagged commit:
+# workflow_dispatch needs this file on the default branch, a pushed tag does
+# not. <label> is any name; the request tag is deleted after a successful run.
+# See packages/mcp/README.md for the full release flow.
+
+on:
+  push:
+    tags:
+      - adena-wallet/mcp-qa/*
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: What to publish
+        type: choice
+        options: [qa, rc]
+        default: qa
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the run's creation time
+    env:
+      CHANNEL: ${{ inputs.channel || 'qa' }}
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      core: ${{ steps.plan.outputs.core }}
+      ref: ${{ github.sha }}
+      pin_needed: ${{ steps.pins.outputs.pin_needed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the branch
+        run: |
+          if [ "$CHANNEL" != "qa" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "$CHANNEL runs from main only" >&2
+            exit 1
+          fi
+
+      # shell: bash adds pipefail, so a failed plan stops here instead of
+      # passing empty outputs.
+      - name: Plan the version
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The run's creation time survives re-runs, so they plan the same version.
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          timestamp=$(date -u -d "$created" +%s)
+          node packages/mcp/scripts/release.mjs plan --channel "$CHANNEL" --timestamp "$timestamp" | tee -a "$GITHUB_OUTPUT"
+
+      # qa builds follow their dist-tag. An rc must ship plugin files that pin
+      # X.Y.Z; one that needs a new pin gets it in the pin job.
+      - name: Check the plugin version
+        id: pins
+        env:
+          CORE: ${{ steps.plan.outputs.core }}
+        run: |
+          if [ "$CHANNEL" = "qa" ] || node packages/mcp/scripts/release.mjs pinned --version "$CORE"; then
+            exit 0
+          fi
+          echo "pin_needed=true" >> "$GITHUB_OUTPUT"
+
+  # Makes the plugin pin commit for rc on top of the run's commit and keeps it
+  # under a tag, off main. The release app key is an organization secret, so
+  # the npm-release environment does not keep other jobs from reading it.
+  pin:
+    needs: plan
+    if: needs.plan.outputs.pin_needed == 'true'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+    outputs:
+      ref: ${{ steps.pin.outputs.ref }}
+    env:
+      CORE: ${{ needs.plan.outputs.core }}
+      REF: ${{ needs.plan.outputs.ref }}
+      PIN_TAG: adena-wallet/mcp-pin/v${{ needs.plan.outputs.version }}
+    steps:
+      - name: Issue the release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Pin the plugin to the version
+        id: pin
+        run: |
+          # A re-run reuses the pin commit an earlier attempt tagged.
+          existing=$(git rev-parse -q --verify "refs/tags/$PIN_TAG^{commit}" || true)
+          if [ -n "$existing" ]; then
+            git checkout --quiet "$existing"
+            if [ "$(git rev-parse HEAD^)" != "$REF" ] || ! node packages/mcp/scripts/release.mjs pinned --version "$CORE"; then
+              echo "::error::$PIN_TAG points at $existing, which is not a pin of $CORE on top of $REF"
+              exit 1
+            fi
+            echo "ref=$existing" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git checkout --quiet "$REF"
+          git config user.name "onbloc-release[bot]"
+          git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
+          node packages/mcp/scripts/release.mjs pin --version "$CORE"
+          git commit --quiet -am "chore(adena-mcp): pin the plugin to $CORE"
+          git tag "$PIN_TAG"
+          git push origin "refs/tags/$PIN_TAG"
+          echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+
+  publish:
+    needs: [plan, pin]
+    # pin runs only when an rc needs a new pin.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.pin.result != 'failure' }}
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_mcp-publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      npm_tag: ${{ needs.plan.outputs.npm_tag }}
+      # Empty unless an rc needed a pin commit: the run's own commit is built.
+      ref: ${{ needs.pin.outputs.ref }}
+    secrets: inherit
+
+  # Pushed request tags are always qa, so the workflow token deletes them.
+  delete-request-tag:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # A git push of the full ref, not an API path: a tag name may hold
+      # characters such as # that would cut the URL short and hit another ref.
+      - name: Delete the qa request tag
+        env:
+          PUSH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet "$RUNNER_TEMP/request-tag"
+          cd "$RUNNER_TEMP/request-tag"
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          git push "https://github.com/$GITHUB_REPOSITORY.git" ":$GITHUB_REF"

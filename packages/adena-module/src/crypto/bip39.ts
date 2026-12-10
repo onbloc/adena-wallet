@@ -2050,7 +2050,7 @@ const wordlist = [
   'zebra',
   'zero',
   'zone',
-  'zoo'
+  'zoo',
 ];
 
 function bytesToBitstring(bytes: ArrayLike<number>): string {
@@ -2156,7 +2156,7 @@ export class EnglishMnemonic {
     const allowedWordsLengths: readonly number[] = [12, 15, 18, 21, 24];
     if (allowedWordsLengths.indexOf(words.length) === -1) {
       throw new Error(
-        `Invalid word count in mnemonic (allowed: ${allowedWordsLengths} got: ${words.length})`
+        `Invalid word count in mnemonic (allowed: ${allowedWordsLengths} got: ${words.length})`,
       );
     }
 
@@ -2203,7 +2203,7 @@ export class Bip39 {
 
   public static async mnemonicToSeed(
     mnemonic: EnglishMnemonic,
-    password?: string
+    password?: string,
   ): Promise<Uint8Array> {
     const mnemonicBytes = toUtf8(normalize(mnemonic.toString()));
     const salt = 'mnemonic' + (password ? normalize(password) : '');

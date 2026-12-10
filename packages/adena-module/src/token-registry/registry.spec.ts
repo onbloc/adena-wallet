@@ -4,7 +4,7 @@ import {
   UATONE_TESTNET,
   UGNOT,
   UPHOTON,
-  UPHOTON_TESTNET
+  UPHOTON_TESTNET,
 } from './entries';
 import { TokenRegistryImpl } from './registry';
 

@@ -34,7 +34,7 @@ const STATUS_TO_KIND: Record<number, LedgerErrorKind> = {
   // The app refused to parse or buffer the payload; the same bytes never succeed.
   0x6984: 'DataRejected',
   0x6988: 'DataRejected',
-  0x6804: 'Timeout'
+  0x6804: 'Timeout',
 };
 
 function coerceNumber(value: unknown): number | undefined {

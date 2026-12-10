@@ -3,14 +3,15 @@ name: adena-mcp CI
 on:
   pull_request:
     paths:
-      - misc/adena-mcp/**
+      - packages/mcp/**
       - .github/workflows/adena-mcp-ci.yml
-      - .github/workflows/adena-mcp-npm.yml
+      - .github/workflows/mcp-*.yml
+      - .github/workflows/_mcp-publish.yml
   push:
     branches:
       - main
     paths:
-      - misc/adena-mcp/**
+      - packages/mcp/**
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: misc/adena-mcp
+        working-directory: packages/mcp
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -32,8 +33,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: misc/adena-mcp/go.mod
-          cache-dependency-path: misc/adena-mcp/go.sum
+          go-version-file: packages/mcp/go.mod
+          cache-dependency-path: packages/mcp/go.sum
 
       - name: Vet
         run: go vet ./...
@@ -56,9 +57,12 @@ jobs:
         with:
           node-version: 20
 
-      # The npm launcher, client registration and release planning.
+      # The npm launcher, client registration and release planning. Files, not
+      # directories: Node 22 and 24 do not search a directory argument. bash
+      # expands the globs on Windows too.
       - name: Test npm scripts
-        run: node --test npm/test/
+        shell: bash
+        run: node --test scripts/*.test.mjs launcher/*.test.mjs
 
   lint:
     runs-on: ubuntu-latest
@@ -69,8 +73,8 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: misc/adena-mcp/go.mod
-          cache-dependency-path: misc/adena-mcp/go.sum
+          go-version-file: packages/mcp/go.mod
+          cache-dependency-path: packages/mcp/go.sum
 
       # Built from source so it matches the module's Go version; release
       # binaries can lag behind the go directive in go.mod.
@@ -79,5 +83,5 @@ jobs:
         with:
           version: v2.6.1
           install-mode: goinstall
-          working-directory: misc/adena-mcp
+          working-directory: packages/mcp
           args: --config .golangci.yaml

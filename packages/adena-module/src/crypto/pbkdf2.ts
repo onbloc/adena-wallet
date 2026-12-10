@@ -43,7 +43,7 @@ export async function pbkdf2Sha512Subtle(
   secret: Uint8Array,
   salt: Uint8Array,
   iterations: number,
-  keylen: number
+  keylen: number,
 ): Promise<Uint8Array> {
   assert(subtle, 'Argument subtle is falsy');
   assert(typeof subtle === 'object', 'Argument subtle is not of type object');
@@ -59,12 +59,12 @@ export async function pbkdf2Sha512Subtle(
             name: 'PBKDF2',
             salt: salt,
             iterations: iterations,
-            hash: { name: 'SHA-512' }
+            hash: { name: 'SHA-512' },
           },
           key,
-          keylen * 8
+          keylen * 8,
         )
-        .then((buffer: ArrayBuffer) => new Uint8Array(buffer))
+        .then((buffer: ArrayBuffer) => new Uint8Array(buffer)),
     );
 }
 
@@ -74,7 +74,7 @@ export async function pbkdf2Sha512Crypto(
   secret: Uint8Array,
   salt: Uint8Array,
   iterations: number,
-  keylen: number
+  keylen: number,
 ): Promise<Uint8Array> {
   assert(crypto, 'Argument crypto is falsy');
   assert(typeof crypto === 'object', 'Argument crypto is not of type object');
@@ -96,7 +96,7 @@ export async function pbkdf2Sha512Noble(
   secret: Uint8Array,
   salt: Uint8Array,
   iterations: number,
-  keylen: number
+  keylen: number,
 ): Promise<Uint8Array> {
   return noblePbkdf2Async(nobleSha512, secret, salt, { c: iterations, dkLen: keylen });
 }
@@ -108,7 +108,7 @@ export async function pbkdf2Sha512(
   secret: Uint8Array,
   salt: Uint8Array,
   iterations: number,
-  keylen: number
+  keylen: number,
 ): Promise<Uint8Array> {
   const subtle = await getSubtle();
   if (subtle) {
