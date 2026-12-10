@@ -43,6 +43,21 @@ Also, follow us on our [Twitter](https://twitter.com/adenaapp) and [Medium](http
 ⬜ Multi-Chain
 ​
 
+## Packages
+
+This repository is a pnpm workspace. Each package has its own README:
+
+| Package | Path | Description |
+| ------- | ---- | ----------- |
+| `adena-extension` | [packages/adena-extension](packages/adena-extension) | The Adena browser extension (Chrome, Firefox) |
+| `adena-module` | [packages/adena-module](packages/adena-module/README.md) | Accounts, keyrings, transaction building and signing |
+| `@adena-wallet/sdk` | [packages/sdk](packages/sdk/README.md) | SDK for dApps to connect to Adena and request signatures ([npm](https://www.npmjs.com/package/@adena-wallet/sdk)) |
+| `@adena-wallet/mcp` | [packages/mcp](packages/mcp/README.md) | MCP server that lets AI agents act on gno.land as an Adena user through session accounts |
+
+`@adena-wallet/sdk` was previously developed in
+[onbloc/adena-wallet-sdk](https://github.com/onbloc/adena-wallet-sdk); its earlier history
+stays there.
+
 ## Project Environment
 
 | Tool       | Version                                                          |
