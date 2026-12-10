@@ -12,4 +12,6 @@ export {
 } from './libsodium';
 export { Random } from './random';
 export { Ripemd160, ripemd160 } from './ripemd160';
+export { Secp256k1, type Secp256k1Keypair } from './secp256k1';
 export { Sha256, sha256, Sha512, sha512 } from './sha';
+export { Slip10, Slip10RawIndex, type Slip10Result } from './slip10';
