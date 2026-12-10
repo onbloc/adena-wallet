@@ -100,9 +100,12 @@ jobs:
       # is repacked: its npm provenance must name that workflow, branch and
       # commit, and the tarball must be the attested one. The SDK's build output
       # does not embed its version, so only package.json changes.
+      # shell: bash adds pipefail, so a failed check stops the step before the
+      # repack instead of passing through tee.
       - name: Repack the rc
         id: repack
         if: inputs.from_version != ''
+        shell: bash
         env:
           FROM_VERSION: ${{ inputs.from_version }}
           VERSION: ${{ inputs.version }}
@@ -188,11 +191,18 @@ jobs:
       - name: Tag the commit
         env:
           PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          FROM_VERSION: ${{ inputs.from_version }}
+          RC_INTEGRITY: ${{ needs.build.outputs.rc_integrity }}
         run: |
           basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          # A release reserves only the rc whose provenance was checked.
+          if [ -n "$FROM_VERSION" ] && [[ "$RC_INTEGRITY" != sha512-* ]]; then
+            echo "::error::no checked integrity for the rc $FROM_VERSION"
+            exit 1
+          fi
           check_reserved() {
             git fetch --quiet --force origin "refs/tags/$TAG:refs/tags/$TAG"
             commit=$(git rev-parse "refs/tags/$TAG^{commit}")
