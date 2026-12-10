@@ -1,10 +1,12 @@
 name: SDK Build And Publish
 
 # Called by sdk-tag.yml (qa, rc) and sdk-release.yml (release) with a planned
-# version. Tests and builds @adena-wallet/sdk from the run's own commit, or from
-# `ref` (the rc commit a release promotes), tags it (reserving the version for
-# it), publishes to npm, moves the channel's dist-tag and, for rc and release,
-# makes the GitHub release.
+# version. qa and rc test and build @adena-wallet/sdk from the run's own commit.
+# A release repacks the rc it promotes, as published on npm, with only its
+# version changed, so it ships exactly what was tested and never checks out
+# another commit. The commit is then tagged (reserving the version for it), the
+# package published, the channel's dist-tag moved and, for rc and release, the
+# GitHub release made.
 
 on:
   workflow_call:
@@ -21,8 +23,13 @@ on:
         description: npm dist-tag (qa, rc or latest)
         type: string
         required: true
+      from_version:
+        description: Published rc version a release repacks (empty to build the run's own commit)
+        type: string
+        required: false
+        default: ''
       ref:
-        description: Commit to build instead of the run's own one, the rc a release promotes (empty otherwise)
+        description: Commit to tag instead of the run's own one, the rc a release promotes (empty otherwise)
         type: string
         required: false
         default: ''
@@ -31,9 +38,8 @@ permissions:
   contents: read
 
 jobs:
-  # Builds only a commit in the history of the dispatched branch, so no other
-  # code runs with that branch's cache and tokens. Later jobs check out this
-  # job's output, not the input.
+  # Tags only a commit in the history of the dispatched branch. Nothing checks
+  # it out: later jobs work from the run's own commit.
   resolve:
     runs-on: ubuntu-latest
     outputs:
@@ -61,15 +67,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        if: inputs.from_version == ''
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
 
       - name: Setup
+        if: inputs.from_version == ''
         uses: ./.github/actions/setup
 
       - name: Test, build and pack
+        if: inputs.from_version == ''
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -79,6 +87,28 @@ jobs:
           pnpm build:sdk
           mkdir -p "$RUNNER_TEMP/npm"
           (cd packages/sdk && npm pack --pack-destination "$RUNNER_TEMP/npm")
+
+      - name: Setup Node
+        if: inputs.from_version != ''
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      # The SDK's build output does not embed its version, so only package.json
+      # changes.
+      - name: Repack the rc
+        if: inputs.from_version != ''
+        env:
+          FROM_VERSION: ${{ inputs.from_version }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rc" "$RUNNER_TEMP/npm"
+          cd "$RUNNER_TEMP/rc"
+          npm pack "@adena-wallet/sdk@$FROM_VERSION"
+          tar -xzf ./*.tgz
+          cd package
+          npm pkg set version="$VERSION"
+          npm pack --pack-destination "$RUNNER_TEMP/npm"
 
       - name: Upload package
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -113,10 +143,10 @@ jobs:
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
 
+      # The run's own commit: git tags `ref` and writes the notes from history.
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ needs.resolve.outputs.ref }}
           # Full history and tags, for the release notes.
           fetch-depth: 0
           # The push token is given only to the steps that push.

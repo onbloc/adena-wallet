@@ -1,10 +1,10 @@
 name: SDK Release
 
 # Promotes an rc: publishes the X.Y.Z of the named rc tag of @adena-wallet/sdk,
-# rebuilt from its commit, as dist-tag latest. The rc's commit must be on main
-# and the rc must be on npm. It runs from main, like the adena-mcp release, so
-# npm-release can stay limited to main; the rc commit is passed to
-# _sdk-publish.yml, which checks it again.
+# repacked from the rc on npm with only its version changed, as dist-tag
+# latest. The rc's commit must be on main and the rc must be on npm. It runs
+# from main, like the adena-mcp release, so npm-release can stay limited to
+# main; the rc commit is passed to _sdk-publish.yml only to be tagged.
 
 on:
   workflow_dispatch:
@@ -23,6 +23,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      from_version: ${{ steps.ref.outputs.from_version }}
       ref: ${{ steps.ref.outputs.ref }}
     steps:
       - name: Checkout
@@ -84,6 +85,7 @@ jobs:
             exit 1
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "from_version=$rc_version" >> "$GITHUB_OUTPUT"
 
   publish:
     needs: plan
@@ -96,5 +98,6 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       tag: ${{ needs.plan.outputs.tag }}
       npm_tag: ${{ needs.plan.outputs.npm_tag }}
+      from_version: ${{ needs.plan.outputs.from_version }}
       ref: ${{ needs.plan.outputs.ref }}
     secrets: inherit
