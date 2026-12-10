@@ -1,6 +1,7 @@
 import { toBase64 } from '@cosmjs/encoding';
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 
+import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus } from '../domain/dapp';
@@ -34,6 +35,10 @@ export const PROPOSAL_WAIT_MS = 20_000;
 // Message ids remembered so a redelivered message is not handled twice.
 const MAX_HANDLED_IDS = 200;
 
+// Oldest sessions are ended beyond this; matches the push server's relay topic limit.
+export const MAX_RELAY_SESSIONS = 20;
+const RESET_NOTICE_MS = 3_000;
+
 const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
 
 const bytesToBase64Url = (bytes: Uint8Array): string => toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -45,6 +50,10 @@ const failure = (requestId: string, error: unknown): DappResponse => ({
     ? { code: error.code, message: error.message }
     : { code: AppErrorCode.INVALID_REQUEST, message: 'The request could not be read' },
 });
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, index) => byte === b[index]);
+
+const ackKey = (topic: string, requestId: string): string => `${topic}\n${requestId}`;
 
 interface PendingPairing {
   pairing: RelayPairing;
@@ -61,6 +70,8 @@ export type RelayRequestHandler = (request: DappRequest) => boolean;
 export class RelayService {
   private readonly pairings = new Map<string, PendingPairing>();
   private readonly handled: string[] = [];
+  // Queued requests are acked once answered, so a restart before the user decides gets them again.
+  private readonly unacked = new Map<string, string>();
   private readonly listeners = new Set<() => void>();
   private requestHandler: RelayRequestHandler | null = null;
 
@@ -167,7 +178,27 @@ export class RelayService {
       await this.send(session, { type: RelayMessageType.RESPONSE, id: response.requestId, response }, RelayTtl.RESPONSE);
     }
 
+    const messageId = this.unacked.get(ackKey(topic, response.requestId));
+
+    if (messageId) {
+      this.unacked.delete(ackKey(topic, response.requestId));
+      this.client?.ack(topic, messageId);
+    }
+
     return true;
+  }
+
+  // Factory reset: tells every connected app (briefly waited for) and forgets sessions and pending pairings.
+  async reset(): Promise<void> {
+    const sessions = this.repository.getSessions().filter(session => session.expiresAt > this.now());
+
+    [...this.pairings.keys()].forEach(topic => this.dropPairing(topic, new AppError(AppErrorCode.USER_REJECTED, 'The wallet was reset.')));
+    await Promise.race([
+      Promise.allSettled(sessions.map(session => this.sendSessionDelete(session))),
+      new Promise(resolve => setTimeout(resolve, RESET_NOTICE_MS)),
+    ]);
+    this.unacked.clear();
+    this.saveSessions([]);
   }
 
   // Ends sessions that expired or whose app was disconnected; the dApp is told when it can still use them.
@@ -180,8 +211,9 @@ export class RelayService {
       return;
     }
 
+    // The client keeps its socket open for these publishes even once no topic is left.
     sessions.filter(session => !kept.includes(session) && session.expiresAt > now).forEach((session) => {
-      this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, RelayTtl.SESSION_DELETE).catch(() => undefined);
+      this.sendSessionDelete(session).catch(() => undefined);
     });
     this.saveSessions(kept);
   }
@@ -207,36 +239,45 @@ export class RelayService {
       createdAt: now,
       expiresAt: now + RELAY_SESSION_TTL_MS,
     };
-    // A new pairing replaces the app's earlier session for this account.
-    const replaced = this.repository.getSessions().filter(item => item.origin === session.origin && item.accountId === session.accountId);
+    const before = this.repository.getSessions();
+    // A new pairing replaces the app's earlier session for this account; the oldest go beyond the limit.
+    const others = before.filter(item => !(item.origin === session.origin && item.accountId === session.accountId));
+    const kept = [...others].sort((a, b) => b.createdAt - a.createdAt).slice(0, MAX_RELAY_SESSIONS - 1);
+    const ended = before.filter(item => !kept.includes(item));
 
     // Subscribed before the dApp learns the key, so its first request cannot be missed. The session topic is
     // added before the pairing topic goes, so the connection is never left without topics and closed.
-    this.saveSessions([...this.repository.getSessions().filter(item => !replaced.includes(item)), session]);
+    this.saveSessions([...kept, session]);
     this.dropPairing(pairing.topic);
 
     try {
+      // Anyone who saw the QR can read the pairing topic, so the account goes only over the session.
       await this.publish(pairing.key, pairing.topic, {
         type: RelayMessageType.PAIR_RESPONSE,
         id: proposal.id,
-        response,
+        response: { requestId: response.requestId, status: DappResponseStatus.SUCCESS },
         publicKey: bytesToBase64Url(publicKey),
         expiresAt: session.expiresAt,
       }, RelayTtl.PAIR_RESPONSE);
+      await this.send(session, { type: RelayMessageType.RESPONSE, id: proposal.id, response }, RelayTtl.RESPONSE);
     }
     catch (error) {
-      this.saveSessions(this.repository.getSessions().filter(item => item.topic !== session.topic));
+      // The relay may have stored the key anyway: the dApp is told to drop the session, and replaced ones come back.
+      this.sendSessionDelete(session).catch(() => undefined);
+      this.saveSessions([...this.repository.getSessions().filter(item => item.topic !== session.topic), ...ended.filter(item => item.expiresAt > this.now())]);
       throw error;
     }
 
-    replaced.forEach((old) => {
-      this.send(old, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, RelayTtl.SESSION_DELETE).catch(() => undefined);
-    });
+    ended.forEach(old => this.sendSessionDelete(old).catch(() => undefined));
   }
 
   private receive({ topic, messageId, message }: RelayInboundMessage): void {
     if (this.handled.includes(messageId)) {
-      this.client?.ack(topic, messageId);
+      // A request still waiting for the user is acked when answered.
+      if (![...this.unacked.values()].includes(messageId)) {
+        this.client?.ack(topic, messageId);
+      }
+
       return;
     }
 
@@ -255,9 +296,27 @@ export class RelayService {
     if (pending) {
       this.receiveProposal(pending, body);
     }
-    else if (session && !this.receiveSessionMessage(session, body)) {
+    else if (session) {
+      // Acked before the session goes, while its topic still keeps the connection.
+      if (relayMessageType(body) === RelayMessageType.SESSION_DELETE) {
+        this.remember(messageId);
+        this.client?.ack(topic, messageId);
+        this.receiveSessionMessage(session, body);
+        return;
+      }
+
+      const outcome = this.receiveSessionMessage(session, body);
+
       // Left unacked so the relay delivers it again once a request can be queued.
-      return;
+      if (outcome === 'retry') {
+        return;
+      }
+
+      if (outcome !== 'done') {
+        this.remember(messageId);
+        this.unacked.set(ackKey(topic, outcome.requestId), messageId);
+        return;
+      }
     }
 
     this.remember(messageId);
@@ -275,6 +334,11 @@ export class RelayService {
 
     try {
       const proposal = parseRelayProposal(body, this.now());
+
+      if (!sameBytes(proposal.publicKey, pairing.peerPublicKey)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'The connection request does not match the QR code.');
+      }
+
       const expiresAt = Math.min(proposal.expiresAt, pairing.expiresAt);
 
       // Kept until answered, or dropped when the proposal expires unanswered.
@@ -300,17 +364,17 @@ export class RelayService {
     }
   }
 
-  // False when the request is valid but could not be queued yet.
-  private receiveSessionMessage(session: RelaySession, body: unknown): boolean {
+  // 'retry' when the request could not be queued yet; the queued request when it awaits the user.
+  private receiveSessionMessage(session: RelaySession, body: unknown): 'done' | 'retry' | DappRequest {
     const type = relayMessageType(body);
 
     if (type === RelayMessageType.SESSION_DELETE) {
       this.saveSessions(this.repository.getSessions().filter(item => item.topic !== session.topic));
-      return true;
+      return 'done';
     }
 
     if (type !== RelayMessageType.REQUEST) {
-      return true;
+      return 'done';
     }
 
     const message = body as Record<string, unknown>;
@@ -320,6 +384,11 @@ export class RelayService {
     try {
       if (!SESSION_METHODS.includes(message.method as DappMethod)) {
         throw new AppError(AppErrorCode.INVALID_REQUEST, `Unsupported method ${String(message.method)}`);
+      }
+
+      // Same bound as a deep link payload.
+      if (JSON.stringify(message).length > APP_CONFIG.dappRequestMaxBytes) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'payload is too large');
       }
 
       request = {
@@ -333,6 +402,7 @@ export class RelayService {
           params: message.params as DappRequestPayload['params'],
         }, { now: this.now(), origin: session.origin }),
         callbackUrl: relayCallbackUrl(session.topic),
+        accountId: session.accountId,
       };
     }
     catch (error) {
@@ -340,20 +410,21 @@ export class RelayService {
         this.send(session, { type: RelayMessageType.RESPONSE, id: requestId, response: failure(requestId, error) }, RelayTtl.RESPONSE).catch(() => undefined);
       }
 
-      return true;
+      return 'done';
     }
 
     if (!this.requestHandler) {
-      return false;
+      return 'retry';
     }
 
     if (!this.requestHandler(request)) {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
       this.send(session, { type: RelayMessageType.RESPONSE, id: request.requestId, response: failure(request.requestId, busy) }, RelayTtl.RESPONSE).catch(() => undefined);
+      return 'done';
     }
 
-    return true;
+    return request;
   }
 
   private dropPairing(topic: string, error?: Error): void {
@@ -385,6 +456,10 @@ export class RelayService {
 
   private syncTopics(): void {
     this.client?.setTopics([...this.pairings.keys(), ...this.getTopics()]);
+  }
+
+  private sendSessionDelete(session: RelaySession): Promise<void> {
+    return this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, RelayTtl.SESSION_DELETE);
   }
 
   private send(session: RelaySession, body: Record<string, unknown>, ttl: number): Promise<void> {

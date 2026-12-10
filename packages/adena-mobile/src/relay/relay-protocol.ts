@@ -5,7 +5,7 @@ import { AppError, AppErrorCode } from '../core/errors';
 import { decodeBase64Url } from '../deeplink/base64url';
 import { getCallbackOrigin, getQueryParam, isAdenaLink } from '../deeplink/dapp-protocol';
 import { DappMetadata, DappResponse } from '../domain/dapp';
-import { RELAY_KEY_BYTES, relayTopicOf } from './relay-crypto';
+import { isUsableRelayPublicKey, RELAY_KEY_BYTES, relayTopicOf } from './relay-crypto';
 
 // Relay protocol v1; the message table lives in adena-push-service docs/relay.md.
 export const RELAY_PROTOCOL_VERSION = 1;
@@ -35,6 +35,8 @@ export const RelayMessageType = {
 export interface RelayPairing {
   key: Uint8Array;
   topic: string;
+  // The dApp's X25519 key from the QR; a proposal with any other key is refused.
+  peerPublicKey: Uint8Array;
   expiresAt: number;
 }
 
@@ -71,6 +73,12 @@ const decodeKey = (value: string, field: string): Uint8Array => {
   return bytes.length === RELAY_KEY_BYTES ? bytes : invalid(`${field} must be ${RELAY_KEY_BYTES} bytes`);
 };
 
+const decodePublicKey = (value: string, field: string): Uint8Array => {
+  const key = decodeKey(value, field);
+
+  return isUsableRelayPublicKey(key) ? key : invalid(`${field} is not a usable X25519 key`);
+};
+
 const text = (value: unknown, field: string, maxLength: number, required: boolean): string | undefined => {
   if (value === undefined || value === null || value === '') {
     return required ? invalid(`${field} is required`) : undefined;
@@ -91,6 +99,7 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
   }
 
   const key = decodeKey(getQueryParam(url, 'key') ?? invalid('key is missing'), 'key');
+  const peerPublicKey = decodePublicKey(getQueryParam(url, 'pub') ?? invalid('pub is missing'), 'pub');
   const expiresAt = Number(getQueryParam(url, 'expiresAt') ?? Number.NaN);
 
   if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS) {
@@ -101,7 +110,7 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
     throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This QR code has expired');
   }
 
-  return { key, topic: relayTopicOf(key), expiresAt };
+  return { key, topic: relayTopicOf(key), peerPublicKey, expiresAt };
 };
 
 const asObject = (value: unknown): Record<string, unknown> =>
@@ -131,7 +140,7 @@ export const parseRelayProposal = (body: unknown, now: number = Date.now()): Rel
 
   return {
     id: text(message.id, 'id', 128, true) as string,
-    publicKey: decodeKey(text(message.publicKey, 'publicKey', 64, true) as string, 'publicKey'),
+    publicKey: decodePublicKey(text(message.publicKey, 'publicKey', 64, true) as string, 'publicKey'),
     dapp: {
       name: text(dapp.name, 'dapp.name', 64, true) as string,
       url,

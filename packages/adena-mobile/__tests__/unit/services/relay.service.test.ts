@@ -7,7 +7,7 @@ import { StorageConnectedAppRepository } from '../../../src/repositories/connect
 import { MemoryRelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { AccountService } from '../../../src/services/account.service';
 import { ConnectedAppService } from '../../../src/services/connected-app.service';
-import { PROPOSAL_WAIT_MS, RelayService } from '../../../src/services/relay.service';
+import { MAX_RELAY_SESSIONS, PROPOSAL_WAIT_MS, RelayService } from '../../../src/services/relay.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { randomBytes } from '../../../src/utils/id';
 
@@ -76,7 +76,7 @@ const createDapp = () => {
     pairingKey,
     keys,
     pairingTopic: relayTopicOf(pairingKey),
-    url: `adena://pair?v=1&key=${Buffer.from(pairingKey).toString('base64url')}&expiresAt=${NOW + 60_000}`,
+    url: `adena://pair?v=1&key=${Buffer.from(pairingKey).toString('base64url')}&pub=${Buffer.from(keys.publicKey).toString('base64url')}&expiresAt=${NOW + 60_000}`,
     proposal: (overrides: Record<string, unknown> = {}) => sealRelayMessage(pairingKey, {
       type: 'pair_proposal',
       id: 'p1',
@@ -126,7 +126,7 @@ describe('RelayService', () => {
   };
 
   it('turns a proposal into a connect request answered over the pairing topic', async () => {
-    const { request, response, sessionTopic, dapp } = await connect();
+    const { request, response, sessionTopic, sessionKey, dapp } = await connect();
 
     expect(request).toEqual({
       requestId: 'p1',
@@ -138,11 +138,18 @@ describe('RelayService', () => {
       expiresAt: NOW + 60_000,
       receivedAt: NOW,
     });
-    expect(response).toMatchObject({
+    // The pairing topic is readable by anyone who saw the QR: no account data there.
+    expect(response).toEqual({
       type: 'pair_response',
       id: 'p1',
-      response: { requestId: 'p1', status: 'success', data: { address: 'g1me' } },
+      response: { requestId: 'p1', status: 'success' },
+      publicKey: expect.any(String),
       expiresAt: NOW + 7 * 24 * 60 * 60 * 1000,
+    });
+    expect(client.lastOn(sessionTopic, sessionKey)).toEqual({
+      type: 'response',
+      id: 'p1',
+      response: { requestId: 'p1', status: 'success', data: { address: 'g1me' } },
     });
     expect(service.getTopics()).toEqual([sessionTopic]);
     expect(client.topics).toEqual([sessionTopic]);
@@ -181,16 +188,19 @@ describe('RelayService', () => {
       method: DappMethod.SIGN_AND_BROADCAST,
       callbackUrl: relayCallbackUrl(sessionTopic),
       callbackOrigin: ORIGIN,
+      accountId: 'acc1',
       dapp: DAPP,
       chainId: 'test',
       messages: [{ type: '/vm.m_call' }],
       memo: 'swap',
     })]);
-    expect(client.acked).toContain('m-req');
+    // Acked only once answered, so a restart before the user decides gets it again.
+    expect(client.acked).not.toContain('m-req');
 
-    // A redelivered message is not queued twice.
+    // A redelivered message is not queued twice, nor acked early.
     client.deliver(sessionTopic, 'm-req', sealRelayMessage(sessionKey, { type: 'request', id: 'r1' }));
     expect(received).toHaveLength(1);
+    expect(client.acked).not.toContain('m-req');
 
     await service.handleCallback(buildCallbackUrl(received[0].callbackUrl!, { requestId: 'r1', status: DappResponseStatus.SUCCESS, data: { hash: 'H' } }));
     expect(client.lastOn(sessionTopic, sessionKey)).toEqual({
@@ -199,6 +209,59 @@ describe('RelayService', () => {
       response: { requestId: 'r1', status: 'success', data: { hash: 'H' } },
     });
     expect(client.published.at(-1)?.options).toEqual({ ttl: 3600 });
+    expect(client.acked).toContain('m-req');
+  });
+
+  it('refuses a proposal whose key is not the one in the QR code', async () => {
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal({ publicKey: Buffer.from(createRelayKeyPair().publicKey).toString('base64url') }));
+    await expect(pending).rejects.toThrow('does not match the QR code');
+    expect(client.topics).toEqual([]);
+  });
+
+  it('rejects oversized session requests like deep links', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, {
+      type: 'request', id: 'r1', method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 1000, params: { messages: [], memo: 'x'.repeat(70_000) },
+    }));
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { message: 'payload is too large' } } });
+    expect(received).toHaveLength(0);
+  });
+
+  it('keeps the newest sessions and ends the oldest beyond the limit', async () => {
+    const sessions = Array.from({ length: MAX_RELAY_SESSIONS }, (_, index) => ({
+      topic: index.toString(16).padStart(64, '0'),
+      key: '11'.repeat(32),
+      origin: `https://app${index}.io`,
+      dapp: { name: `App ${index}` },
+      accountId: 'acc1',
+      createdAt: NOW - 1000 + index,
+      expiresAt: NOW + 60_000,
+    }));
+
+    repository.saveSessions(sessions);
+    sessions.forEach(item => connectedApps.touch(item.origin, item.dapp, 'acc1', 'net1'));
+    const { sessionTopic } = await connect();
+
+    expect(service.getTopics()).toHaveLength(MAX_RELAY_SESSIONS);
+    expect(service.getTopics()).toContain(sessionTopic);
+    expect(service.getTopics()).not.toContain(sessions[0].topic);
+    expect(client.published.some(item => item.topic === sessions[0].topic && item.options.ttl === 604800)).toBe(true);
+  });
+
+  it('tells every app and forgets all sessions on a factory reset', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const pending = service.pair(createDapp().url);
+
+    await service.reset();
+
+    await expect(pending).rejects.toThrow('The wallet was reset.');
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'session_delete' });
+    expect(repository.getSessions()).toEqual([]);
+    expect(client.topics).toEqual([]);
   });
 
   it('answers invalid or unsupported session requests with a failure', async () => {
@@ -251,16 +314,17 @@ describe('RelayService', () => {
     expect(client.topics).toEqual([]);
   });
 
-  it('drops the session again when its key cannot be sent', async () => {
+  it('drops the session again when its key cannot be sent, keeping the one it would replace', async () => {
+    const first = await connect();
     const dapp = createDapp();
     const pending = service.pair(dapp.url);
 
-    client.deliver(dapp.pairingTopic, 'proposal', dapp.proposal());
+    client.deliver(dapp.pairingTopic, 'proposal-2', dapp.proposal());
     const request = await pending;
 
     client.failPublish = true;
     await expect(service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.SUCCESS }))).rejects.toThrow('offline');
-    expect(repository.getSessions()).toEqual([]);
+    expect(service.getTopics()).toEqual([first.sessionTopic]);
   });
 
   it('gives up when the app never sends its proposal', async () => {
@@ -288,12 +352,27 @@ describe('RelayService', () => {
     await expect(pending).rejects.toThrow('dapp.url must be an https URL');
   });
 
-  it('ends the session when the dApp deletes it', async () => {
+  it('ends the session when the dApp deletes it, acking before the topic goes', async () => {
     const { sessionKey, sessionTopic } = await connect();
     const changed = jest.fn();
+    const order: string[] = [];
+    const ack = client.ack.bind(client);
+    const setTopics = client.setTopics.bind(client);
+
+    client.ack = (topic, messageId) => {
+      order.push(`ack:${messageId}`);
+      ack(topic, messageId);
+    };
+
+    client.setTopics = (topics) => {
+      order.push(`topics:${topics.length}`);
+      setTopics(topics);
+    };
 
     service.onSessionsChanged(changed);
     client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, { type: 'session_delete', id: 'd1' }));
+
+    expect(order).toEqual(['ack:m1', 'topics:0']);
 
     expect(repository.getSessions()).toEqual([]);
     expect(client.topics).toEqual([]);

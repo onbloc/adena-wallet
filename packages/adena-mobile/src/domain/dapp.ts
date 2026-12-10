@@ -44,6 +44,8 @@ interface DappRequestBase {
   callbackOrigin: string;
   // Android launching package reported by the system (not by the payload); absent on iOS.
   callerPackage?: string;
+  // Set by relay sessions: only the account that approved the session may answer.
+  accountId?: string;
   dapp: DappMetadata;
   chainId?: string;
   expiresAt?: number;

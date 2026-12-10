@@ -27,6 +27,17 @@ export const createRelayKeyPair = (): RelayKeyPair => {
   return { privateKey, publicKey: x25519.getPublicKey(privateKey) };
 };
 
+// Rejects low-order points, which would make the shared secret predictable (noble throws on them).
+export const isUsableRelayPublicKey = (publicKey: Uint8Array): boolean => {
+  try {
+    x25519.getSharedSecret(x25519.utils.randomSecretKey(), publicKey);
+    return true;
+  }
+  catch {
+    return false;
+  }
+};
+
 // Both peers derive the same key; the pairing key as salt binds it to the scanned QR.
 export const deriveSessionKey = (privateKey: Uint8Array, peerPublicKey: Uint8Array, pairingKey: Uint8Array): Uint8Array =>
   hkdf(sha256, x25519.getSharedSecret(privateKey, peerPublicKey), pairingKey, SESSION_INFO, RELAY_KEY_BYTES);

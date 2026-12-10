@@ -143,6 +143,67 @@ describe('WebSocketRelayClient', () => {
     expect(sockets[2].methods()).toEqual([`subscribe:${TOPIC_A}`]);
   });
 
+  it('keeps the socket for a publish started just before the last topic goes', async () => {
+    client.setTopics([TOPIC_A]);
+    client.start();
+    sockets[0].open();
+
+    // As when the last session ends: its session_delete is published, then its topic is dropped.
+    const published = client.publish(TOPIC_A, 'AA==', { ttl: 600 });
+
+    client.setTopics([]);
+    await Promise.resolve();
+    expect(sockets[0].closed).toBe(false);
+
+    const frame = sockets[0].sent.find(item => item.method === 'publish')!;
+
+    sockets[0].reply(frame.id, { result: { messageId: 'm1' } });
+    await expect(published).resolves.toBe('m1');
+    expect(sockets[0].closed).toBe(true);
+  });
+
+  it('finishes an in-flight publish when stopped, then closes', async () => {
+    client.setTopics([TOPIC_A]);
+    client.start();
+    sockets[0].open();
+    const published = client.publish(TOPIC_A, 'AA==', { ttl: 600 });
+
+    await Promise.resolve();
+    client.stop();
+    expect(sockets[0].closed).toBe(false);
+
+    sockets[0].reply(sockets[0].sent.find(item => item.method === 'publish')!.id, { result: { messageId: 'm1' } });
+    await expect(published).resolves.toBe('m1');
+    expect(sockets[0].closed).toBe(true);
+    await expect(client.publish(TOPIC_A, 'AA==', { ttl: 600 })).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('keeps the socket until an ack sent just before the last topic goes is answered', async () => {
+    client.setTopics([TOPIC_A]);
+    client.start();
+    sockets[0].open();
+    client.ack(TOPIC_A, 'm1');
+    client.setTopics([]);
+
+    expect(sockets[0].closed).toBe(false);
+    sockets[0].reply(sockets[0].sent.find(item => item.method === 'ack')!.id, { result: {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sockets[0].closed).toBe(true);
+  });
+
+  it('drops oversized frames unread', () => {
+    const received: unknown[] = [];
+
+    client.onMessage(message => received.push(message));
+    client.setTopics([TOPIC_A]);
+    client.start();
+    sockets[0].open();
+    sockets[0].onmessage?.({ data: JSON.stringify({ method: 'message', params: { topic: TOPIC_A, messageId: 'm1', message: 'A'.repeat(140_000) } }) });
+
+    expect(received).toEqual([]);
+  });
+
   it('stays disconnected after stop', () => {
     client.setTopics([TOPIC_A]);
     client.start();

@@ -38,6 +38,8 @@ export type RelaySocketFactory = (url: string) => RelaySocket;
 
 const OPEN = 1;
 const RPC_TIMEOUT_MS = 10_000;
+// Larger frames are dropped unread; the relay caps a message at 96 KiB of base64.
+const MAX_FRAME_CHARS = 128 * 1024;
 const MIN_RETRY_MS = 1_000;
 const MAX_RETRY_MS = 30_000;
 
@@ -61,6 +63,8 @@ export class WebSocketRelayClient implements RelayClient {
   private readonly openWaiters = new Set<() => void>();
   private readonly listeners = new Set<(message: RelayInboundMessage) => void>();
   private nextId = 1;
+  // Publishes and acks not yet answered; the socket stays open for them even without topics or after stop().
+  private inflight = 0;
   private attempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -81,7 +85,7 @@ export class WebSocketRelayClient implements RelayClient {
 
     this.topics = next;
 
-    if (next.size === 0 && this.openWaiters.size === 0) {
+    if (this.idle()) {
       this.disconnect();
     }
     else {
@@ -96,20 +100,34 @@ export class WebSocketRelayClient implements RelayClient {
 
   stop(): void {
     this.started = false;
-    this.disconnect();
+
+    if (this.inflight === 0) {
+      this.disconnect();
+    }
   }
 
   async publish(topic: string, message: string, { ttl, prompt = false }: RelayPublishOptions): Promise<string> {
-    await this.whenOpen();
-    const result = await this.call('publish', { topic, message, ttl, prompt });
+    this.inflight += 1;
 
-    return String(result.messageId ?? '');
+    try {
+      await this.whenOpen();
+      const result = await this.call('publish', { topic, message, ttl, prompt });
+
+      return String(result.messageId ?? '');
+    }
+    finally {
+      this.settle();
+    }
   }
 
+  // The relay deletes an acked message, so the socket stays open until the ack is answered.
   ack(topic: string, messageId: string): void {
-    if (this.isOpen()) {
-      this.call('ack', { topic, messageId }).catch(() => undefined);
+    if (!this.isOpen()) {
+      return;
     }
+
+    this.inflight += 1;
+    this.call('ack', { topic, messageId }).catch(() => undefined).finally(() => this.settle());
   }
 
   onMessage(listener: (message: RelayInboundMessage) => void): () => void {
@@ -119,6 +137,18 @@ export class WebSocketRelayClient implements RelayClient {
     };
   }
 
+  private settle(): void {
+    this.inflight -= 1;
+
+    if (!this.started ? this.inflight === 0 : this.idle()) {
+      this.disconnect();
+    }
+  }
+
+  private idle(): boolean {
+    return this.topics.size === 0 && this.openWaiters.size === 0 && this.inflight === 0;
+  }
+
   private isOpen(): boolean {
     return this.socket?.readyState === OPEN;
   }
@@ -126,6 +156,10 @@ export class WebSocketRelayClient implements RelayClient {
   private whenOpen(): Promise<void> {
     if (this.isOpen()) {
       return Promise.resolve();
+    }
+
+    if (!this.started) {
+      return Promise.reject(new RelayError('unavailable', 'The relay is not connected'));
     }
 
     return new Promise((resolve, reject) => {
@@ -145,7 +179,7 @@ export class WebSocketRelayClient implements RelayClient {
   }
 
   private connect(): void {
-    if (!this.started || this.socket || this.retryTimer || (this.topics.size === 0 && this.openWaiters.size === 0)) {
+    if (!this.started || this.socket || this.retryTimer || this.idle()) {
       return;
     }
 
@@ -185,7 +219,7 @@ export class WebSocketRelayClient implements RelayClient {
   }
 
   private scheduleRetry(): void {
-    if (!this.started || (this.topics.size === 0 && this.openWaiters.size === 0)) {
+    if (!this.started || this.idle()) {
       return;
     }
 
@@ -228,9 +262,14 @@ export class WebSocketRelayClient implements RelayClient {
 
   private receive(data: unknown): void {
     let frame: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
+    const text = String(data);
+
+    if (text.length > MAX_FRAME_CHARS) {
+      return;
+    }
 
     try {
-      frame = JSON.parse(String(data));
+      frame = JSON.parse(text);
     }
     catch {
       return;

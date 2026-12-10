@@ -129,22 +129,24 @@ socket.addEventListener('open', async () => {
       expiresAt,
     }),
   });
-  console.log(`adena://pair?v=1&key=${b64url(pairingKey)}&expiresAt=${expiresAt}`);
+  console.log(`adena://pair?v=1&key=${b64url(pairingKey)}&pub=${b64url(publicRaw)}&expiresAt=${expiresAt}`);
   console.error('Scan this link as a QR code in Adena and approve the connection…');
 
   const paired = await answer;
 
-  console.error(JSON.stringify(paired.response, null, 2));
-
   if (paired.response?.status !== 'success') {
+    console.error(JSON.stringify(paired.response, null, 2));
     process.exit(1);
   }
 
   const sessionKey = sessionKeyFrom(paired.publicKey, pairingKey);
   const sessionTopic = topicOf(sessionKey);
+  // The account arrives over the session, which only the two peers can read.
+  const connected = next(sessionTopic, sessionKey, 'response');
 
   await call('unsubscribe', { topic: pairingTopic });
   await call('subscribe', { topic: sessionTopic });
+  console.error(JSON.stringify((await connected).response, null, 2));
 
   if (messages.length > 0) {
     const id = `req-${Date.now()}`;

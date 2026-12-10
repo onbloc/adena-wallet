@@ -192,6 +192,11 @@ export class DappService {
       throw new AppError(AppErrorCode.VIEW_ONLY_ACCOUNT, VIEW_ONLY_ACCOUNT_MESSAGE);
     }
 
+    // The message reaches the dApp, so it names no account.
+    if (request.accountId !== undefined && request.accountId !== account.id) {
+      throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app is connected to another account. Switch to that account in Adena and try again.');
+    }
+
     // Like the extension's checkEstablished: transactions need a prior connect from this origin
     // (and, on Android, the same launching package).
     if (request.method !== DappMethod.CONNECT && !this.connectedAppService.isConnected(request.callbackOrigin, account.id, request.callerPackage)) {

@@ -103,6 +103,23 @@ describe('DappService', () => {
       expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('NOT_CONNECTED');
     });
 
+    it('answers a relay session request only with the account that approved the session', async () => {
+      const { container, service, txRequest } = await setup();
+      const first = container.accountService.getCurrentAccount()!;
+      const second = await container.accountService.createAccount(container.accountService.getKeyAccounts()[0].keyringId, 'HD_WALLET');
+      const relayed = { ...txRequest(), accountId: first.id };
+
+      expect(() => service.resolveContext(relayed)).not.toThrow();
+
+      // Connected on both accounts: the request must still not be signed by the other one.
+      container.connectedAppService.touch(relayed.callbackOrigin, relayed.dapp, second.id, container.networkService.getCurrentNetwork().id);
+      container.accountService.selectAccount(second.id);
+      const error = await catchError(() => service.resolveContext(relayed));
+
+      expect(isAppError(error, 'NOT_CONNECTED')).toBe(true);
+      expect((error as Error).message).toBe('This app is connected to another account. Switch to that account in Adena and try again.');
+    });
+
     it('asks to switch to a signing account while a view-only wallet is selected', async () => {
       const { container, service, network, txRequest } = await setup();
 
