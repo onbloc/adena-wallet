@@ -83,7 +83,7 @@ describe('useRelay', () => {
 
     relayService.handleCallback.mockRejectedValueOnce(new Error('offline'));
     await act(() => openDappCallback(url));
-    expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Could not reach the app. Check your connection and try again.' });
+    expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Could not reach the app yet. Adena will send the result once the connection is back.' });
   });
 
   it('re-registers push when sessions change', async () => {

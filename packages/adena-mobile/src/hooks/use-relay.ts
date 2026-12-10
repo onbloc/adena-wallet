@@ -20,7 +20,7 @@ export const useRelay = (): void => {
 
     relayService.setRequestHandler(request => useDappRequestStore.getState().enqueue(request));
     setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => undefined, () => {
-      useToastStore.getState().show('Could not reach the app. Check your connection and try again.', 'error');
+      useToastStore.getState().show('Could not reach the app yet. Adena will send the result once the connection is back.', 'error');
     }));
     const stopSessions = relayService.onSessionsChanged(() => {
       notificationService.sync().catch(() => undefined);

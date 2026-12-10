@@ -264,6 +264,72 @@ describe('RelayService', () => {
     expect(client.topics).toEqual([]);
   });
 
+  describe('answers that cannot be sent yet', () => {
+    const signRequest = (sessionKey: Uint8Array, id = 'r1') => sealRelayMessage(sessionKey, {
+      type: 'request', id, method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 60_000, params: { messages: [] },
+    });
+    const answer = (request: DappRequest) =>
+      buildCallbackUrl(request.callbackUrl!, { requestId: request.requestId, status: DappResponseStatus.SUCCESS, data: { signedTx: 'SIGNED' } });
+
+    it('keeps the answer and sends it when the relay delivers the request again', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+      client.failPublish = true;
+      await expect(service.handleCallback(answer(received[0]))).rejects.toThrow('offline');
+      expect(repository.getOutbox()).toHaveLength(1);
+      expect(client.acked).not.toContain('m-req');
+
+      // Reconnected: the relay redelivers the unacked request; the stored answer goes out, nothing is asked again.
+      client.failPublish = false;
+      client.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(received).toHaveLength(1);
+      expect(client.lastOn(sessionTopic, sessionKey)).toEqual({ type: 'response', id: 'r1', response: { requestId: 'r1', status: 'success', data: { signedTx: 'SIGNED' } } });
+      expect(client.acked).toContain('m-req');
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
+    it('sends a stored answer after a restart instead of queueing the request again', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+      client.failPublish = true;
+      await expect(service.handleCallback(answer(received[0]))).rejects.toThrow('offline');
+
+      client.failPublish = false;
+      const restartedClient = new FakeRelayClient();
+      const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+      const queued: DappRequest[] = [];
+
+      restarted.setRequestHandler(request => queued.push(request) > 0);
+      restartedClient.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(queued).toEqual([]);
+      expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'response', id: 'r1', response: { data: { signedTx: 'SIGNED' } } });
+      expect(restartedClient.acked).toContain('m-req');
+    });
+
+    it('retries stored answers on start and drops those whose session ended', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      repository.saveOutbox([
+        { topic: sessionTopic, response: { requestId: 'r1', status: DappResponseStatus.SUCCESS }, createdAt: NOW },
+        { topic: 'f'.repeat(64), response: { requestId: 'r2', status: DappResponseStatus.SUCCESS }, createdAt: NOW },
+      ]);
+      service.start();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'response', id: 'r1' });
+      expect(repository.getOutbox()).toEqual([]);
+    });
+  });
+
   it('answers invalid or unsupported session requests with a failure', async () => {
     const { sessionKey, sessionTopic } = await connect();
 

@@ -26,7 +26,7 @@ import {
   RelayProposal,
   RelayTtl,
 } from '../relay/relay-protocol';
-import { RelaySession, RelaySessionRepository } from '../repositories/relay-session.repository';
+import { RelayOutboxEntry, RelaySession, RelaySessionRepository } from '../repositories/relay-session.repository';
 import { randomBytes } from '../utils/id';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
@@ -39,6 +39,8 @@ const MAX_HANDLED_IDS = 200;
 // Oldest sessions are ended beyond this; matches the push server's relay topic limit.
 export const MAX_RELAY_SESSIONS = 20;
 const RESET_NOTICE_MS = 3_000;
+// Unsent answers kept at most; none outlives the request it answers.
+const MAX_OUTBOX = 50;
 
 const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
 
@@ -73,6 +75,8 @@ export class RelayService {
   private readonly handled: string[] = [];
   // Queued requests are acked once answered, so a restart before the user decides gets them again.
   private readonly unacked = new Map<string, string>();
+  // Outbox entries being sent right now, so overlapping retries do not double-publish.
+  private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private requestHandler: RelayRequestHandler | null = null;
 
@@ -126,6 +130,7 @@ export class RelayService {
     this.prune();
     this.syncTopics();
     this.client?.start();
+    this.retryAnswers();
   }
 
   stop(): void {
@@ -191,17 +196,16 @@ export class RelayService {
 
     const session = this.findSession(topic);
 
-    if (session) {
-      await this.send(session, { type: RelayMessageType.RESPONSE, id: response.requestId, response }, RelayTtl.RESPONSE);
+    if (!session) {
+      this.ackRequest(topic, response.requestId);
+      return true;
     }
 
-    const messageId = this.unacked.get(ackKey(topic, response.requestId));
+    // Kept before sending: a lost connection must not lose the result of a signature or broadcast.
+    const entry = { topic, response, createdAt: this.now() };
 
-    if (messageId) {
-      this.unacked.delete(ackKey(topic, response.requestId));
-      this.client?.ack(topic, messageId);
-    }
-
+    this.repository.saveOutbox([...this.otherAnswers(topic, response.requestId), entry].slice(-MAX_OUTBOX));
+    await this.deliverAnswer(session, entry);
     return true;
   }
 
@@ -215,6 +219,7 @@ export class RelayService {
       new Promise(resolve => setTimeout(resolve, RESET_NOTICE_MS)),
     ]);
     this.unacked.clear();
+    this.repository.saveOutbox([]);
     this.saveSessions([]);
   }
 
@@ -291,9 +296,14 @@ export class RelayService {
 
   private receive({ topic, messageId, message }: RelayInboundMessage): void {
     if (this.handled.includes(messageId)) {
-      // A request still waiting for the user is acked when answered.
-      if (![...this.unacked.values()].includes(messageId)) {
+      const waiting = [...this.unacked].find(([, id]) => id === messageId)?.[0];
+
+      // A request still waiting for the user is acked when answered; one already answered gets its answer again.
+      if (waiting === undefined) {
         this.client?.ack(topic, messageId);
+      }
+      else {
+        this.retryAnswers();
       }
 
       return;
@@ -315,6 +325,16 @@ export class RelayService {
       this.receiveProposal(pending, body);
     }
     else if (session) {
+      const requestId = relayMessageType(body) === RelayMessageType.REQUEST ? (body as { id?: unknown }).id : undefined;
+
+      // Answered before a restart or a lost connection: the stored answer is sent instead of asking again.
+      if (typeof requestId === 'string' && this.repository.getOutbox().some(item => item.topic === topic && item.response.requestId === requestId)) {
+        this.remember(messageId);
+        this.unacked.set(ackKey(topic, requestId), messageId);
+        this.retryAnswers();
+        return;
+      }
+
       // Acked before the session goes, while its topic still keeps the connection.
       if (relayMessageType(body) === RelayMessageType.SESSION_DELETE) {
         this.remember(messageId);
@@ -474,6 +494,53 @@ export class RelayService {
 
   private syncTopics(): void {
     this.client?.setTopics([...this.pairings.keys(), ...this.getTopics()]);
+  }
+
+  private otherAnswers(topic: string, requestId: string): RelayOutboxEntry[] {
+    return this.repository.getOutbox().filter(item => !(item.topic === topic && item.response.requestId === requestId));
+  }
+
+  // Sends an answer and only then forgets it and acks the request it answers.
+  private async deliverAnswer(session: RelaySession, entry: RelayOutboxEntry): Promise<void> {
+    const key = ackKey(entry.topic, entry.response.requestId);
+
+    if (this.sending.has(key)) {
+      return;
+    }
+
+    this.sending.add(key);
+
+    try {
+      await this.send(session, { type: RelayMessageType.RESPONSE, id: entry.response.requestId, response: entry.response }, RelayTtl.RESPONSE);
+      this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
+      this.ackRequest(entry.topic, entry.response.requestId);
+    }
+    finally {
+      this.sending.delete(key);
+    }
+  }
+
+  // Resends stored answers; drops those whose session ended or whose request can no longer be waited for.
+  private retryAnswers(): void {
+    const outbox = this.repository.getOutbox();
+    const live = outbox.filter(entry => this.findSession(entry.topic) && entry.createdAt + APP_CONFIG.dappRequestTtlMs > this.now());
+
+    if (live.length !== outbox.length) {
+      this.repository.saveOutbox(live);
+    }
+
+    live.forEach((entry) => {
+      this.deliverAnswer(this.findSession(entry.topic)!, entry).catch(() => undefined);
+    });
+  }
+
+  private ackRequest(topic: string, requestId: string): void {
+    const messageId = this.unacked.get(ackKey(topic, requestId));
+
+    if (messageId) {
+      this.unacked.delete(ackKey(topic, requestId));
+      this.client?.ack(topic, messageId);
+    }
   }
 
   private sendSessionDelete(session: RelaySession): Promise<void> {
