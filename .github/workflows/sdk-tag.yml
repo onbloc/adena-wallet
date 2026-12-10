@@ -66,10 +66,22 @@ jobs:
           timestamp=$(date -u -d "$created" +%s)
           node scripts/release/versions.mjs plan --product sdk --channel "$CHANNEL" --timestamp "$timestamp" \
             | tee "$RUNNER_TEMP/plan"
+          # 0 if published, 1 on a confirmed E404; any other registry error fails.
+          published() {
+            local out
+            if out=$(npm view "$1" version --prefer-online 2>&1); then
+              [ -n "$out" ]
+              return
+            fi
+            grep -q E404 <<< "$out" && return 1
+            echo "$out" >&2
+            echo "::error::could not look up $1 on npm"
+            exit 1
+          }
           # Releases up to 0.1.3 came from the old adena-wallet-sdk repository and
           # have no tag here, so npm is checked too.
           core=$(sed -n 's/^core=//p' "$RUNNER_TEMP/plan")
-          if [ -n "$(npm view "@adena-wallet/sdk@$core" version 2> /dev/null)" ]; then
+          if published "@adena-wallet/sdk@$core"; then
             echo "::error::@adena-wallet/sdk@$core is already on npm; bump the version first"
             exit 1
           fi

@@ -61,6 +61,18 @@ jobs:
           CORE: ${{ steps.plan.outputs.core }}
           RETRY: ${{ steps.plan.outputs.retry }}
         run: |
+          # 0 if published, 1 on a confirmed E404; any other registry error fails.
+          published() {
+            local out
+            if out=$(npm view "$1" version --prefer-online 2>&1); then
+              [ -n "$out" ]
+              return
+            fi
+            grep -q E404 <<< "$out" && return 1
+            echo "$out" >&2
+            echo "::error::could not look up $1 on npm"
+            exit 1
+          }
           ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
           # Anyone with push access can make a tag; release only commits on main.
           # Fully qualified: a tag named origin/main would win over the branch.
@@ -71,8 +83,14 @@ jobs:
           # An rc is tagged before it is uploaded, so its tag alone does not mean
           # testers got it: release only an rc that is on npm.
           rc_version="${FROM_TAG#adena-wallet/sdk-v}"
-          if [ -z "$(npm view "@adena-wallet/sdk@$rc_version" version --prefer-online 2> /dev/null)" ]; then
+          if ! published "@adena-wallet/sdk@$rc_version"; then
             echo "::error::$FROM_TAG was tagged but @adena-wallet/sdk@$rc_version is not on npm; re-run that rc first"
+            exit 1
+          fi
+          # A stable version on npm is accepted only as the retry of a release
+          # this workflow reserved (such as one from the old SDK repository is not).
+          if [ "$RETRY" != "true" ] && published "@adena-wallet/sdk@$CORE"; then
+            echo "::error::@adena-wallet/sdk@$CORE is already on npm"
             exit 1
           fi
           # A release that is already tagged is a retry only from the same rc commit.
