@@ -172,7 +172,7 @@ overrides:
   uuid@^9.0.0: 11.1.1
   ws: 8.23.0
   '@bufbuild/protobuf': 2.17.0
-  '@gnolang/tm2-js-client': 3.3.0
+  '@gnolang/tm2-js-client': 4.0.0
   '@gnolang/tm2-rpc': 2.0.2
   '@cosmjs/amino': 0.39.0
   '@cosmjs/crypto': 0.39.0
@@ -197,8 +197,8 @@ importers:
   packages/adena-extension:
     dependencies:
       '@adena-wallet/sdk':
-        specifier: 0.1.3
-        version: 0.1.3(@sentry/core@10.78.0)(@solana/sysvars@4.0.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3))(@types/react@19.3.0)(bufferutil@4.1.0)(color@5.0.3)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))(utf-8-validate@6.0.6)(zod@4.3.6)
+        specifier: workspace:*
+        version: link:../sdk
       '@bufbuild/protobuf':
         specifier: 2.17.0
         version: 2.17.0
@@ -212,11 +212,11 @@ importers:
         specifier: 0.39.0
         version: 0.39.0
       '@gnolang/gno-js-client':
-        specifier: 3.1.0
-        version: 3.1.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
       '@gnolang/tm2-js-client':
-        specifier: 3.3.0
-        version: 3.3.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
       '@gnolang/tm2-rpc':
         specifier: 2.0.2
         version: 2.0.2(bufferutil@4.1.0)(encoding@0.1.13)(utf-8-validate@6.0.6)
@@ -378,6 +378,8 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@26.6.6)(jsdom@31.0.0(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@26.6.6)(terser@5.46.1)(yaml@2.9.1))
 
+  packages/mcp: {}
+
   packages/adena-module:
     dependencies:
       '@bufbuild/protobuf':
@@ -399,11 +401,11 @@ importers:
         specifier: 0.39.0
         version: 0.39.0
       '@gnolang/gno-js-client':
-        specifier: 3.1.0
-        version: 3.1.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
       '@gnolang/tm2-js-client':
-        specifier: 3.3.0
-        version: 3.3.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
       '@ledgerhq/hw-transport':
         specifier: 6.35.5
         version: 6.35.5
@@ -487,10 +489,68 @@ importers:
         specifier: 5.1.0
         version: 5.1.0(@types/node@26.6.6)(jsdom@31.0.0(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@26.6.6)(terser@5.46.1)(yaml@2.9.1))
 
-packages:
+  packages/sdk:
+    dependencies:
+      '@babel/runtime':
+        specifier: 7.29.14
+        version: 7.29.14
+      '@bufbuild/protobuf':
+        specifier: 2.17.0
+        version: 2.17.0
+      '@cosmjs/amino':
+        specifier: 0.39.0
+        version: 0.39.0
+      '@cosmjs/crypto':
+        specifier: 0.39.0
+        version: 0.39.0
+      '@cosmjs/encoding':
+        specifier: 0.39.0
+        version: 0.39.0
+      '@gnolang/gno-js-client':
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+      '@gnolang/tm2-js-client':
+        specifier: 4.0.0
+        version: 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+      '@web3auth/no-modal':
+        specifier: 11.4.3
+        version: 11.4.3(@babel/runtime@7.29.14)(@sentry/core@10.78.0)(@solana/sysvars@4.0.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3))(@types/react@19.3.0)(bufferutil@4.1.0)(color@5.0.3)(encoding@0.1.13)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))(utf-8-validate@6.0.6)(viem@2.57.19(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.3.6))(zod@4.3.6)
+      viem:
+        specifier: 2.57.19
+        version: 2.57.19(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.3.6)
+    devDependencies:
+      '@eslint/js':
+        specifier: 10.0.1
+        version: 10.0.1(eslint@10.14.0(supports-color@7.2.0))
+      '@stylistic/eslint-plugin':
+        specifier: 5.10.0
+        version: 5.10.0(eslint@10.14.0(supports-color@7.2.0))
+      '@types/node':
+        specifier: 26.6.6
+        version: 26.6.6
+      eslint:
+        specifier: 10.14.0
+        version: 10.14.0(supports-color@7.2.0)
+      eslint-plugin-simple-import-sort:
+        specifier: 14.0.0
+        version: 14.0.0(eslint@10.14.0(supports-color@7.2.0))
+      tsdown:
+        specifier: 0.23.7
+        version: 0.23.7(@arethetypeswrong/core@0.18.2)(oxc-resolver@11.21.2)(typescript@6.0.3)(unrun@0.2.34(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2))
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      typescript-eslint:
+        specifier: 8.72.1
+        version: 8.72.1(eslint@10.14.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
+      typescript-native:
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2
+      vitest:
+        specifier: 5.1.0
+        version: 5.1.0(@types/node@26.6.6)(jsdom@31.0.0(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@26.6.6)(terser@5.46.1)(yaml@2.9.1))
 
-  '@adena-wallet/sdk@0.1.3':
-    resolution: {integrity: sha512-d0w6LBStDNPQsTEDFkjU0NDh7dfMbd1LQqJb95NGTTqQtwWoTfuRCcSWwTkNkmpLTxV5ZTXGGowrXjybExWmAQ==}
+packages:
 
   '@adobe/css-tools@4.4.4':
     resolution: {integrity: sha512-Elp+iwUx5rN5+Y8xLt5/GRoG20WGoDCQ/1Fb+1LiGtvwbDavuSk0jhD/eZdckHAuzcDzccnkv+rEjyWfRx18gg==}
@@ -1011,12 +1071,12 @@ packages:
     resolution: {integrity: sha512-PyUXQWB42s4jBli435TDiYuVsadwRHnMc27YaLouINktvTWsL3FcKrRMGawTayFk46X+n5bE23RjUTWQwrukWw==}
     engines: {node: '>= 0.10.0'}
 
-  '@gnolang/gno-js-client@3.1.0':
-    resolution: {integrity: sha512-pubefMyjQsEJ970E/RSf/eX8d5p5w99PDR0v913qVIMPxeouihkUc3Rvq33bvbPThn3c+GQXLW1F0Cy57pCkSA==}
+  '@gnolang/gno-js-client@4.0.0':
+    resolution: {integrity: sha512-gJx/pRZ3ZAJmCaLCxwxoSPYpipK92cCIdMoxuZ25xdeeHGZUjR9nwxz/H7uBDzB6FYGPzTCMt6pK6285+DDDJg==}
     hasBin: true
 
-  '@gnolang/tm2-js-client@3.3.0':
-    resolution: {integrity: sha512-yB1x+sq02yAUPtzfB7t16jbMaMSrCgg8VSHTc2LIpoxm5KTTLtVoVBLmPj1hOsV1Z/Do5xlAFfpoo9d+3pd6hw==}
+  '@gnolang/tm2-js-client@4.0.0':
+    resolution: {integrity: sha512-y1E2I3oz/aoVgTtHcAKoV93eM2K75T1VnNB5ptoNUXzfCEp4K6A2HpBlK1AAQ0CI81ffFRsmvRIh0hyi5wVPGA==}
 
   '@gnolang/tm2-rpc@2.0.2':
     resolution: {integrity: sha512-nbl20CLMf63Sn/ujrswbTlCF3WHudEexjOi1Mbis0904683+tSG5tCoIz8JNCf1L1gNaZOEqg8sS7HyJ7XXbHQ==}
@@ -3195,9 +3255,6 @@ packages:
   '@types/node@22.7.5':
     resolution: {integrity: sha512-jML7s2NAzMWc//QSJ1a3prpk78cOPchGvXJsC3C6R6PSMoooztvRVQEz89gmBTBY1SPMaqo5teB4uNHPdetShQ==}
 
-  '@types/node@25.5.2':
-    resolution: {integrity: sha512-tO4ZIRKNC+MDWV4qKVZe3Ql/woTnmHDr5JD8UI5hn2pwBrHEwOEMZK7WlNb5RKB6EoJ02gwmQS9OrjuFnZYdpg==}
-
   '@types/node@26.6.6':
     resolution: {integrity: sha512-MzQj+8Kx3XI40OmUAE6Qoh58ZMNstNNMwn2nfd3qWsfe7nDNSqJNzes4njhz6AHwrSHOffSLwXU6yb474Q4aog==}
 
@@ -3779,6 +3836,9 @@ packages:
 
   axios@1.21.0:
     resolution: {integrity: sha512-YCzXMB53Q9PZBsh7yN7wtapit4WepwcHS2fP8QhGsBxSz5YtgYobV7GGlWlAJi+RxfU77GQTQi2DSLUma42EYA==}
+
+  axios@1.21.1:
+    resolution: {integrity: sha512-6eI5Q/Y4u/Um9dDlsRoq5pY2rxnUTv+L4PpLitnbk/i4jb3MxLZ5CsN5Ih3IysbeRYK4pR+P7qfMsOQl9fwwFQ==}
 
   balanced-match@1.0.2:
     resolution: {integrity: sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw==}
@@ -6330,9 +6390,6 @@ packages:
   undici-types@6.19.8:
     resolution: {integrity: sha512-ve2KP6f/JnbPBFyobGHuerC9g1FYGn/F8n1LWTwNxCEzd6IfqTwUQcNXgEtmmQ6DlRrC1hrSrBnCZPokRrDHjw==}
 
-  undici-types@7.18.2:
-    resolution: {integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==}
-
   undici-types@7.30.2:
     resolution: {integrity: sha512-Vx15rZHtDo7X+sZVzcecz08ooRvEa0cjSs8z85v/jRRf81BT1m9eaoMI4gxvaNwgQg2IgkfjJ45dMpKrSl0zEQ==}
 
@@ -6805,62 +6862,6 @@ packages:
     resolution: {integrity: sha512-Bq0B+ixT/DMyG8kgX2xWcI5jUvCwqrMxSFam7m0lAf78nf04hv6lNCsyLYdyYTrCVMqNDY/206K7eExYCeSyUQ==}
 
 snapshots:
-
-  '@adena-wallet/sdk@0.1.3(@sentry/core@10.78.0)(@solana/sysvars@4.0.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3))(@types/react@19.3.0)(bufferutil@4.1.0)(color@5.0.3)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))(utf-8-validate@6.0.6)(zod@4.3.6)':
-    dependencies:
-      '@babel/runtime': 7.29.14
-      '@bufbuild/protobuf': 2.17.0
-      '@cosmjs/amino': 0.39.0
-      '@cosmjs/crypto': 0.39.0
-      '@cosmjs/encoding': 0.39.0
-      '@gnolang/gno-js-client': 3.1.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
-      '@gnolang/tm2-js-client': 3.3.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
-      '@web3auth/no-modal': 11.4.3(@babel/runtime@7.29.14)(@sentry/core@10.78.0)(@solana/sysvars@4.0.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3))(@types/react@19.3.0)(bufferutil@4.1.0)(color@5.0.3)(encoding@0.1.13)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(supports-color@7.2.0)(typescript@6.0.3)(use-sync-external-store@1.6.0(react@19.3.1))(utf-8-validate@6.0.6)(viem@2.57.19(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.3.6))(zod@4.3.6)
-      viem: 2.57.19(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)(zod@4.3.6)
-    transitivePeerDependencies:
-      - '@azure/app-configuration'
-      - '@azure/cosmos'
-      - '@azure/data-tables'
-      - '@azure/identity'
-      - '@azure/keyvault-secrets'
-      - '@azure/storage-blob'
-      - '@base-org/account'
-      - '@capacitor/preferences'
-      - '@coinbase/wallet-sdk'
-      - '@deno/kv'
-      - '@netlify/blobs'
-      - '@planetscale/database'
-      - '@react-native-async-storage/async-storage'
-      - '@sentry/core'
-      - '@solana/connector'
-      - '@solana/react-hooks'
-      - '@solana/sysvars'
-      - '@types/react'
-      - '@upstash/redis'
-      - '@vercel/blob'
-      - '@vercel/functions'
-      - '@vercel/kv'
-      - '@x402/evm'
-      - '@x402/fetch'
-      - '@x402/svm'
-      - aws4fetch
-      - bufferutil
-      - color
-      - db0
-      - debug
-      - encoding
-      - fastestsmallesttextencoderdecoder
-      - immer
-      - ioredis
-      - mppx
-      - react
-      - supports-color
-      - typescript
-      - uploadthing
-      - use-sync-external-store
-      - utf-8-validate
-      - vue
-      - zod
 
   '@adobe/css-tools@4.4.4': {}
 
@@ -7440,11 +7441,11 @@ snapshots:
 
   '@fregante/relaxed-json@2.0.0': {}
 
-  '@gnolang/gno-js-client@3.1.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)':
+  '@gnolang/gno-js-client@4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)':
     dependencies:
       '@bufbuild/protobuf': 2.17.0
       '@cosmjs/ledger-amino': 0.39.0
-      '@gnolang/tm2-js-client': 3.3.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
+      '@gnolang/tm2-js-client': 4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)
       protobufjs: 8.8.1
       yargs: 18.2.0
     transitivePeerDependencies:
@@ -7454,7 +7455,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@gnolang/tm2-js-client@3.3.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)':
+  '@gnolang/tm2-js-client@4.0.0(bufferutil@4.1.0)(debug@4.4.3(supports-color@7.2.0))(encoding@0.1.13)(supports-color@7.2.0)(utf-8-validate@6.0.6)':
     dependencies:
       '@bufbuild/protobuf': 2.17.0
       '@cosmjs/amino': 0.39.0
@@ -7462,7 +7463,7 @@ snapshots:
       '@cosmjs/ledger-amino': 0.39.0
       '@gnolang/tm2-rpc': 2.0.2(bufferutil@4.1.0)(encoding@0.1.13)(utf-8-validate@6.0.6)
       '@noble/hashes': 2.4.0
-      axios: 1.21.0(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
+      axios: 1.21.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0)
       protobufjs: 8.8.1
       uuid: 14.0.3
       ws: 8.23.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
@@ -9843,10 +9844,6 @@ snapshots:
     dependencies:
       undici-types: 6.19.8
 
-  '@types/node@25.5.2':
-    dependencies:
-      undici-types: 7.18.2
-
   '@types/node@26.6.6':
     dependencies:
       undici-types: 8.9.0
@@ -10665,6 +10662,16 @@ snapshots:
       - debug
       - supports-color
 
+  axios@1.21.1(debug@4.4.3(supports-color@7.2.0))(supports-color@7.2.0):
+    dependencies:
+      follow-redirects: 1.16.3(debug@4.4.3(supports-color@7.2.0))
+      form-data: 4.0.6
+      https-proxy-agent: 5.0.1(supports-color@7.2.0)
+      proxy-from-env: 2.1.0
+    transitivePeerDependencies:
+      - debug
+      - supports-color
+
   balanced-match@1.0.2: {}
 
   balanced-match@4.0.4: {}
@@ -10901,7 +10908,7 @@ snapshots:
 
   chrome-launcher@1.2.0(supports-color@7.2.0):
     dependencies:
-      '@types/node': 25.5.2
+      '@types/node': 26.6.6
       escape-string-regexp: 4.0.0
       is-wsl: 2.2.0
       lighthouse-logger: 2.0.2(supports-color@7.2.0)
@@ -13408,8 +13415,6 @@ snapshots:
   uncrypto@0.1.3: {}
 
   undici-types@6.19.8: {}
-
-  undici-types@7.18.2: {}
 
   undici-types@7.30.2: {}
 

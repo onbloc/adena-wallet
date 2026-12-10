@@ -63,7 +63,9 @@ describe('create wallet by ledger', () => {
 
       expect(wallet.currentKeyring.type).toBe('LEDGER');
     }
-    catch (e) {}
+    catch {
+      // Ignored: this case does not fail the suite.
+    }
   });
 
   it('account initialize success', async () => {
@@ -73,7 +75,9 @@ describe('create wallet by ledger', () => {
 
       expect(wallet.accounts.length).toBe(1);
     }
-    catch (e) {}
+    catch {
+      // Ignored: this case does not fail the suite.
+    }
   });
 });
 
@@ -109,7 +113,7 @@ describe('serialize', () => {
     const serialized = await wallet.serialize('PASSWORD', salt);
 
     await expect(
-      AdenaWallet.deserialize(serialized, 'INVALID_PASSWORD', salt)
+      AdenaWallet.deserialize(serialized, 'INVALID_PASSWORD', salt),
     ).rejects.toThrow();
   });
 
@@ -119,7 +123,7 @@ describe('serialize', () => {
     const differentSalt = await generateKdfSalt();
 
     await expect(
-      AdenaWallet.deserialize(serialized, 'PASSWORD', differentSalt)
+      AdenaWallet.deserialize(serialized, 'PASSWORD', differentSalt),
     ).rejects.toThrow();
   });
 });
@@ -166,7 +170,7 @@ describe('nextSessionAccountName', () => {
     expiresAt: 1_900_000_000,
     allowPaths: ['vm/exec:gno.land/r/demo/foo'],
     spendLimit: '1000000ugnot',
-    spendPeriod: 86_400
+    spendPeriod: 86_400,
   };
 
   it('returns Session 1 when no session accounts exist', async () => {
@@ -236,7 +240,7 @@ describe('nextSessionAccountName', () => {
     wallet.currentAccountId = session.id;
 
     await expect(wallet.getPrivateKeyStr()).resolves.toBe(
-      Buffer.from(keyring.privateKey).toString('hex')
+      Buffer.from(keyring.privateKey).toString('hex'),
     );
   });
 });

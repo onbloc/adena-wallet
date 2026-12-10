@@ -1,0 +1,39 @@
+name: Release notes
+description: GitHub-generated release notes limited to the PRs that touched a product's paths.
+# Callers check out the full history (fetch-depth: 0) first.
+inputs:
+  tag:
+    description: Tag being released
+    required: true
+  release-tags:
+    description: Extended regex matching this product's release tags (no prereleases)
+    required: true
+  paths:
+    description: Product paths, one per line
+    required: true
+  token:
+    description: Token for the generate-notes API
+    default: ${{ github.token }}
+outputs:
+  notes-file:
+    description: Markdown file with the notes
+    value: ${{ steps.notes.outputs.notes-file }}
+  previous-tag:
+    description: Release the notes start from (empty for the first one)
+    value: ${{ steps.notes.outputs.previous-tag }}
+runs:
+  using: composite
+  steps:
+    - id: notes
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
+        RELEASE_TAGS: ${{ inputs.release-tags }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        out="$RUNNER_TEMP/release-notes.md"
+        mapfile -t paths < <(printf '%s\n' "$PATHS" | sed '/^[[:space:]]*$/d')
+        bash "$GITHUB_ACTION_PATH/notes.sh" "$TAG" "$RELEASE_TAGS" "$out" "${paths[@]}"
+        echo "notes-file=$out" >> "$GITHUB_OUTPUT"

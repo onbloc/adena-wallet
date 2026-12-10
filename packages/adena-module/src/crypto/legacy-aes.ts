@@ -28,7 +28,7 @@ const deriveKeyAndIv = (passphrase: string, salt: Uint8Array): { key: Uint8Array
   }
   return {
     key: derived.slice(0, KEY_LENGTH),
-    iv: derived.slice(KEY_LENGTH, KEY_LENGTH + IV_LENGTH)
+    iv: derived.slice(KEY_LENGTH, KEY_LENGTH + IV_LENGTH),
   };
 };
 
@@ -55,7 +55,7 @@ export const legacyAesDecrypt = (encrypted: string, passphrase: string): string 
   const salt = data.slice(SALTED_PREFIX.length, SALTED_PREFIX.length + SALT_LENGTH);
   const { key, iv } = deriveKeyAndIv(passphrase, salt);
   const padded = cbc(key, iv, { disablePadding: true }).decrypt(
-    data.slice(SALTED_PREFIX.length + SALT_LENGTH)
+    data.slice(SALTED_PREFIX.length + SALT_LENGTH),
   );
 
   const length = padded.length - padded[padded.length - 1];

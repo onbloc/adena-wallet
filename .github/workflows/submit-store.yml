@@ -2,8 +2,7 @@ name: Submit To Stores
 
 # Submits a release tag to the Chrome Web Store and addons.mozilla.org (listed)
 # for review. Manual only: a store submission cannot be taken back, so it is
-# kept apart from the tag-triggered QA builds in build-deploy.yml and
-# build-firefox-xpi.yml.
+# kept apart from the release build in extension-release.yml.
 #
 # Only the users in STORE_SUBMITTERS or members of STORE_SUBMITTER_TEAM may run
 # it. Store secrets belong to the `store-release` environment, limited to main,
@@ -24,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to submit (e.g. v1.22.0)
+        description: Release tag to submit (e.g. adena-wallet/extension-v1.24.0)
         required: true
       target:
         description: Store(s) to submit to
@@ -83,8 +82,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          if ! echo "$TAG_NAME" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::$TAG_NAME is not a release tag (vX.Y.Z)"
+          if ! echo "$TAG_NAME" | grep -qE '^adena-wallet/extension-v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::$TAG_NAME is not a release tag (adena-wallet/extension-vX.Y.Z)"
             exit 1
           fi
           if ! ref=$(gh api "repos/$REPO/git/ref/tags/$TAG_NAME" --jq '.object.type + " " + .object.sha'); then
@@ -121,7 +120,7 @@ jobs:
           TAG_NAME: ${{ inputs.tag }}
         run: |
           version=$(node -p "require('./packages/adena-extension/package.json').version")
-          if [ "$TAG_NAME" != "v${version}" ]; then
+          if [ "$TAG_NAME" != "adena-wallet/extension-v${version}" ]; then
             echo "::error::tag $TAG_NAME does not match package version v${version}"
             exit 1
           fi
@@ -229,7 +228,7 @@ jobs:
           TAG_NAME: ${{ inputs.tag }}
         run: |
           version=$(node -p "require('./packages/adena-extension/package.json').version")
-          if [ "$TAG_NAME" != "v${version}" ]; then
+          if [ "$TAG_NAME" != "adena-wallet/extension-v${version}" ]; then
             echo "::error::tag $TAG_NAME does not match package version v${version}"
             exit 1
           fi
