@@ -1,0 +1,232 @@
+name: SDK Build And Publish
+
+# Called by sdk-tag.yml (qa, rc) and sdk-release.yml (release) with a planned
+# version. Tests and builds @adena-wallet/sdk from the run's own commit, or from
+# `ref` (the rc commit a release promotes), tags it (reserving the version for
+# it), publishes to npm, moves the channel's dist-tag and, for rc and release,
+# makes the GitHub release.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to publish, e.g. 0.1.4-qa.1796117400
+        type: string
+        required: true
+      tag:
+        description: Tag reserving the version, e.g. adena-wallet/sdk-v0.1.4-qa.1796117400
+        type: string
+        required: true
+      npm_tag:
+        description: npm dist-tag (qa, rc or latest)
+        type: string
+        required: true
+      ref:
+        description: Commit to build instead of the run's own one, the rc a release promotes (empty otherwise)
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds only a commit in the history of the dispatched branch, so no other
+  # code runs with that branch's cache and tokens. Later jobs check out this
+  # job's output, not the input.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the commit
+        id: ref
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          if ! sha=$(git rev-parse --verify --quiet "${REF:-HEAD}^{commit}") || ! git merge-base --is-ancestor "$sha" HEAD; then
+            echo "::error::$REF is not in the history of $GITHUB_REF"
+            exit 1
+          fi
+          echo "ref=$sha" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Test, build and pack
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @adena-wallet/sdk test:ci
+          (cd packages/sdk && npm pkg set version="$VERSION")
+          pnpm build:sdk
+          mkdir -p "$RUNNER_TEMP/npm"
+          (cd packages/sdk && npm pack --pack-destination "$RUNNER_TEMP/npm")
+
+      - name: Upload package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sdk-npm
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    # qa runs from any branch, so it publishes from its own environment.
+    environment: ${{ inputs.npm_tag == 'qa' && 'npm-qa' || 'npm-release' }}
+    permissions:
+      contents: write # qa pushes the promotion lock and tags with the workflow token
+      actions: read # whether a promotion lock's run has finished
+      id-token: write # npm provenance
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+      NPM_TAG: ${{ inputs.npm_tag }}
+      REF: ${{ needs.resolve.outputs.ref }}
+    steps:
+      # rc and release tag with the release app; qa uses the workflow token.
+      - name: Issue the release app token
+        id: app
+        if: env.NPM_TAG != 'qa'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          # Full history and tags, for the release notes.
+          fetch-depth: 0
+          # The push token is given only to the steps that push.
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+          registry-url: https://registry.npmjs.org
+
+      - name: Download package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sdk-npm
+          path: ${{ runner.temp }}/npm
+
+      # promote.sh reads the package name from the unpacked package.json.
+      - name: Unpack package
+        run: tar -xzf "$RUNNER_TEMP"/npm/*.tgz -C "$RUNNER_TEMP/npm"
+
+      # The tag reserves the version for this commit before anything is
+      # uploaded: pushing it fails if it names another commit, so one version
+      # is never published from two sources.
+      - name: Tag the commit
+        env:
+          PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          existing=$(git ls-remote origin "refs/tags/$TAG" | cut -f1)
+          if [ -n "$existing" ]; then
+            if [ "$existing" != "$REF" ]; then
+              echo "::error::$TAG already points at $existing, not $REF"
+              exit 1
+            fi
+            echo "$TAG already exists"
+          else
+            git tag "$TAG" "$REF"
+            git push origin "refs/tags/$TAG"
+          fi
+
+      # Published under a holding dist-tag; the channel's tag moves in the next
+      # step. A version already on npm is skipped, and so is one npm still holds
+      # as staged (hidden from reads, refused with E409).
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          name=$(node -p "require(process.argv[1]).name" "$RUNNER_TEMP/npm/package/package.json")
+          if [ -n "$(npm view "$name@$VERSION" version 2>/dev/null)" ]; then
+            echo "$name@$VERSION is already published"
+            exit 0
+          fi
+          if ! output=$(npm publish "$RUNNER_TEMP"/npm/*.tgz --access public --provenance --tag ci-pending 2>&1); then
+            echo "$output"
+            if grep -q "E409" <<< "$output" && grep -qF "previously staged version \"$VERSION\"" <<< "$output"; then
+              echo "$name@$VERSION is already staged on npm"
+              exit 0
+            fi
+            exit 1
+          fi
+          echo "$output"
+
+      # The tag goes to the newest published build of the channel, and never
+      # lower than where it is; promote.sh holds a lock while it reads,
+      # compares and writes, as for adena-mcp.
+      - name: Point the dist-tag at the newest build
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          bash scripts/release/promote.sh sdk "$NPM_TAG" "$VERSION" "$RUNNER_TEMP/npm/package"
+
+      # Only the PRs that touched the SDK, since the previous release.
+      - name: Write the release notes
+        id: notes
+        if: env.NPM_TAG != 'qa'
+        uses: ./.github/actions/release-notes
+        with:
+          tag: ${{ inputs.tag }}
+          release-tags: '^adena-wallet/sdk-v[0-9]+\.[0-9]+\.[0-9]+$'
+          paths: packages/sdk/
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Create the GitHub release
+        if: env.NPM_TAG != 'qa'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NOTES: ${{ steps.notes.outputs.notes-file }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "the release for $TAG already exists"
+            exit 0
+          fi
+          flags=""
+          [ "$NPM_TAG" = "latest" ] || flags="--prerelease"
+          body="$RUNNER_TEMP/release.md"
+          {
+            echo "npm: \`@adena-wallet/sdk@$VERSION\` (dist-tag \`$NPM_TAG\`). Install: \`npm install @adena-wallet/sdk@$VERSION\`"
+            echo
+            cat "$NOTES"
+          } > "$body"
+          # The extension release keeps the Latest badge.
+          gh release create "$TAG" --target "$REF" --title "Adena Wallet SDK $VERSION" --latest=false $flags \
+            --notes-file "$body"

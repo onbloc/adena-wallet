@@ -1,0 +1,111 @@
+name: SDK QA/RC Build
+
+# Publishes the run's commit of @adena-wallet/sdk as X.Y.Z-qa.<unix seconds> or
+# X.Y.Z-rc.<unix seconds>, X.Y.Z from packages/sdk/package.json, which must be
+# above the latest release (start each cycle with SDK Version Bump). qa runs
+# from any branch; rc runs from main only and is also a GitHub prerelease.
+# Pushing adena-wallet/sdk-qa/<label> also runs qa, from the tagged commit; the
+# request tag is deleted after a successful run.
+
+on:
+  push:
+    tags:
+      - adena-wallet/sdk-qa/*
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: What to publish
+        type: choice
+        options: [qa, rc]
+        default: qa
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # the run's creation time
+    env:
+      CHANNEL: ${{ inputs.channel || 'qa' }}
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the branch
+        run: |
+          if [ "$CHANNEL" != "qa" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "$CHANNEL runs from main only" >&2
+            exit 1
+          fi
+
+      # shell: bash adds pipefail, so a failed plan stops here instead of
+      # passing empty outputs.
+      - name: Plan the version
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The run's creation time survives re-runs, so they plan the same version.
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          timestamp=$(date -u -d "$created" +%s)
+          node scripts/release/versions.mjs plan --product sdk --channel "$CHANNEL" --timestamp "$timestamp" \
+            | tee "$RUNNER_TEMP/plan"
+          # Releases up to 0.1.3 came from the old adena-wallet-sdk repository and
+          # have no tag here, so npm is checked too.
+          core=$(sed -n 's/^core=//p' "$RUNNER_TEMP/plan")
+          if [ -n "$(npm view "@adena-wallet/sdk@$core" version 2> /dev/null)" ]; then
+            echo "::error::@adena-wallet/sdk@$core is already on npm; bump the version first"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_sdk-publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      npm_tag: ${{ needs.plan.outputs.npm_tag }}
+    secrets: inherit
+
+  # Pushed request tags are always qa, so the workflow token deletes them.
+  delete-request-tag:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # A git push of the full ref, not an API path: a tag name may hold
+      # characters such as # that would cut the URL short and hit another ref.
+      - name: Delete the qa request tag
+        env:
+          PUSH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet "$RUNNER_TEMP/request-tag"
+          cd "$RUNNER_TEMP/request-tag"
+          basic=$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)
+          echo "::add-mask::$basic"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
+          git push "https://github.com/$GITHUB_REPOSITORY.git" ":$GITHUB_REF"

@@ -1,0 +1,67 @@
+name: SDK Version Bump
+
+# Commits the next @adena-wallet/sdk version (packages/sdk/package.json) to
+# main; qa and rc build it. The commit is pushed by the onbloc-release app,
+# which may bypass main's required pull requests. The branch check only stops a
+# run from another branch by mistake: the app's key is an organization secret
+# that any workflow in this repository can read, so it is not limited to main
+# until it moves into an environment restricted to main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Part to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+      version:
+        description: Exact X.Y.Z instead of the bump (optional)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::bumps run from main only"
+            exit 1
+          fi
+
+      - name: Issue the release app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Bump and push
+        env:
+          TARGET: ${{ inputs.version || inputs.bump }}
+        run: |
+          version=$(node scripts/bump-version.mjs sdk "$TARGET")
+          git config user.name "onbloc-release[bot]"
+          git config user.email "341917426+onbloc-release[bot]@users.noreply.github.com"
+          git commit --quiet -am "chore(sdk): bump version to v$version"
+          git push origin HEAD:main
+          echo "### Bumped to v$version" >> "$GITHUB_STEP_SUMMARY"

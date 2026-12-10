@@ -16,6 +16,7 @@ const PRODUCTS = {
   ],
   // The build stamps this version on every npm package.
   mcp: ['packages/mcp/package.json'],
+  sdk: ['packages/sdk/package.json'],
 };
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
