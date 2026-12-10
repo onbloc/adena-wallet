@@ -1,0 +1,121 @@
+name: SDK Release
+
+# Promotes an rc: publishes the X.Y.Z of the named rc tag of @adena-wallet/sdk,
+# repacked from the rc on npm with only its version changed, as dist-tag
+# latest. The rc's commit must be on main and the rc must be on npm. It runs
+# from main, like the adena-mcp release, so npm-release can stay limited to
+# main; the rc commit is passed to _sdk-publish.yml only to be tagged.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rc_tag:
+        description: "rc tag to release, e.g. adena-wallet/sdk-v0.1.4-rc.1796117400"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      npm_tag: ${{ steps.plan.outputs.npm_tag }}
+      from_version: ${{ steps.ref.outputs.from_version }}
+      ref: ${{ steps.ref.outputs.ref }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 20
+
+      - name: Check the branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "release runs from main only" >&2
+            exit 1
+          fi
+
+      # Dispatch inputs reach the shell only through env. shell: bash adds
+      # pipefail, so a failed plan stops here instead of passing empty outputs.
+      - name: Plan the version
+        id: plan
+        shell: bash
+        env:
+          RC_TAG: ${{ inputs.rc_tag }}
+        run: node scripts/release/versions.mjs plan --product sdk --channel release --rc-tag "$RC_TAG" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Resolve the commit
+        id: ref
+        env:
+          FROM_TAG: ${{ steps.plan.outputs.from_tag }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          CORE: ${{ steps.plan.outputs.core }}
+          RETRY: ${{ steps.plan.outputs.retry }}
+        run: |
+          # 0 if published, 1 on a confirmed E404; any other registry error fails.
+          published() {
+            local out
+            if out=$(npm view "$1" version --prefer-online 2>&1); then
+              [ -n "$out" ]
+              return
+            fi
+            grep -q E404 <<< "$out" && return 1
+            echo "$out" >&2
+            echo "::error::could not look up $1 on npm"
+            exit 1
+          }
+          ref=$(git rev-list -n 1 "refs/tags/$FROM_TAG")
+          # Anyone with push access can make a tag; release only commits on main.
+          # Fully qualified: a tag named origin/main would win over the branch.
+          if ! git merge-base --is-ancestor "$ref" refs/remotes/origin/main; then
+            echo "::error::$FROM_TAG points at $ref, which is not on main"
+            exit 1
+          fi
+          # An rc is tagged before it is uploaded, so its tag alone does not mean
+          # testers got it: release only an rc that is on npm.
+          rc_version="${FROM_TAG#adena-wallet/sdk-v}"
+          if ! published "@adena-wallet/sdk@$rc_version"; then
+            echo "::error::$FROM_TAG was tagged but @adena-wallet/sdk@$rc_version is not on npm; re-run that rc first"
+            exit 1
+          fi
+          # A stable version on npm is accepted only as the retry of a release
+          # this workflow reserved (such as one from the old SDK repository is not).
+          if [ "$RETRY" != "true" ] && published "@adena-wallet/sdk@$CORE"; then
+            echo "::error::@adena-wallet/sdk@$CORE is already on npm"
+            exit 1
+          fi
+          # A release that is already tagged is a retry only from the same rc commit.
+          if [ "$RETRY" = "true" ] && [ "$(git rev-list -n 1 "refs/tags/$TAG")" != "$ref" ]; then
+            echo "::error::$TAG is already released from another commit"
+            exit 1
+          fi
+          if [ "$(git show "$ref:packages/sdk/package.json" | jq -r .version)" != "$CORE" ]; then
+            echo "::error::packages/sdk/package.json at the rc commit is not $CORE"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "from_version=$rc_version" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/_sdk-publish.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      tag: ${{ needs.plan.outputs.tag }}
+      npm_tag: ${{ needs.plan.outputs.npm_tag }}
+      from_version: ${{ needs.plan.outputs.from_version }}
+      ref: ${{ needs.plan.outputs.ref }}
+    secrets: inherit

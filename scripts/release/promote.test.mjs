@@ -119,7 +119,7 @@ const registryWith = (versions, tags) =>
   Object.fromEntries(PACKAGES.map((name) => [name, { versions, tags: { ...tags } }]));
 
 const run = (ctx, channel, version, extraEnv = {}) =>
-  spawnSync('bash', [promote, channel, version, ...ctx.dirs], {
+  spawnSync('bash', [promote, 'mcp', channel, version, ...ctx.dirs], {
     cwd: ctx.work,
     env: { ...ctx.env, ...extraEnv },
     encoding: 'utf8',
@@ -172,7 +172,7 @@ test('an older run waits for the lock, then leaves the newer tag alone', posix, 
   const hold = path.join(ctx.dir, 'hold');
   fs.writeFileSync(hold, '');
 
-  const older = spawn('bash', [promote, 'latest', '0.2.0', ...ctx.dirs], {
+  const older = spawn('bash', [promote, 'mcp', 'latest', '0.2.0', ...ctx.dirs], {
     cwd: ctx.work,
     env: { ...ctx.env, NPM_HOLD_FILE: hold },
   });
@@ -189,7 +189,7 @@ test('an older run waits for the lock, then leaves the newer tag alone', posix, 
   for (const name of PACKAGES) state.packages[name].versions.push('0.3.0');
   fs.writeFileSync(ctx.env.NPM_STATE, JSON.stringify(state));
 
-  const newer = spawn('bash', [promote, 'latest', '0.3.0', ...ctx.dirs], { cwd: ctx.work, env: ctx.env });
+  const newer = spawn('bash', [promote, 'mcp', 'latest', '0.3.0', ...ctx.dirs], { cwd: ctx.work, env: ctx.env });
   const newerDone = new Promise((resolve) => newer.on('close', resolve));
   await new Promise((r) => setTimeout(r, 500));
   for (const name of PACKAGES) assert.equal(ctx.registry()[name].tags.latest, '0.1.0', 'the newer run is waiting');

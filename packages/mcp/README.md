@@ -458,7 +458,7 @@ again: `git push origin :refs/tags/adena-wallet/mcp-qa/next && git tag -d adena-
 - While `main` pins a version that is not released yet (the initial pin), an
   rc must be at least that version, since `main`'s pin only moves forward.
 - Runs are not queued against each other, so none is ever cancelled. Each
-  publishes under a holding dist-tag (`ci-pending`), then `scripts/promote.sh`
+  publishes under a holding dist-tag (`ci-pending`), then `scripts/release/promote.sh` (shared with the SDK, at the repository root)
   points the channel's dist-tag at the newest published build of that channel,
   never lower than where it is. It holds the tag `adena-wallet/mcp-promote-lock`
   while it reads, compares and writes. A run that finds the lock taken waits;
