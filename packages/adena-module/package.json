@@ -47,7 +47,6 @@
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
     "@cosmjs/amino": "0.39.0",
-    "@cosmjs/crypto": "0.39.0",
     "@cosmjs/encoding": "0.39.0",
     "@cosmjs/ledger-amino": "0.39.0",
     "@cosmjs/proto-signing": "0.39.0",
@@ -58,6 +57,7 @@
     "@ledgerhq/hw-transport-webhid": "6.36.0",
     "@ledgerhq/hw-transport-webusb": "6.35.0",
     "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "base64-js": "1.5.1",
     "bech32": "2.0.0",

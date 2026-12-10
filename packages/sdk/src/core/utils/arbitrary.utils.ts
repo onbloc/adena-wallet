@@ -1,5 +1,4 @@
 import { encodeSecp256k1Pubkey, pubkeyToAddress } from '@cosmjs/amino';
-import { Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
 import { fromBase64, fromBech32 } from '@cosmjs/encoding';
 import {
   encodeCharacterSet,
@@ -8,6 +7,8 @@ import {
   stringToUTF8,
   TxSignPayload,
 } from '@gnolang/tm2-js-client';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
+import { sha256 } from '@noble/hashes/sha2.js';
 
 import { ARBITRARY_MSG_TYPE, ArbitraryMessage, SignedArbitraryData } from '../types/arbitrary.types';
 
@@ -344,11 +345,12 @@ export async function checkArbitrarySignature(
       );
     }
 
-    const verified = await Secp256k1.verifySignature(
-      Secp256k1Signature.fromFixedLength(signatureBytes),
-      sha256(signBytes),
-      publicKey,
-    );
+    // Low-S is enforced above.
+    const verified = secp256k1.verify(signatureBytes, sha256(signBytes), publicKey, {
+      prehash: false,
+      lowS: false,
+      format: 'compact',
+    });
     return verified ? { valid: true, content } : refuse('the signature does not match the document');
   }
   catch (e) {

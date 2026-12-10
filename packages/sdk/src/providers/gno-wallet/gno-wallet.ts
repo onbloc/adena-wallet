@@ -1,4 +1,3 @@
-import { Secp256k1 } from '@cosmjs/crypto';
 import { toBase64 } from '@cosmjs/encoding';
 import { decodeTxMessages } from '@gnolang/gno-js-client';
 import {
@@ -9,6 +8,7 @@ import {
   uint8ArrayToBase64,
   Wallet as TM2Wallet,
 } from '@gnolang/tm2-js-client';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 
 import {
   BroadcastType,
@@ -301,7 +301,7 @@ export class GnoWalletProvider implements TM2WalletProvider {
       const signed = makeArbitrarySignDoc({ chainId, signer, data, origin, purpose });
       const walletSigner = this.wallet!.getSigner();
       const signature = await walletSigner.signData(getArbitrarySignBytes(signed));
-      const publicKey = Secp256k1.compressPubkey(await walletSigner.getPublicKey());
+      const publicKey = secp256k1.Point.fromBytes(await walletSigner.getPublicKey()).toBytes(true);
 
       return makeResponseMessage(WalletResponseSuccessType.SIGN_ARBITRARY_SUCCESS, {
         signed,

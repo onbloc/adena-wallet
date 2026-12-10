@@ -1,4 +1,4 @@
-import { Secp256k1 } from '@cosmjs/crypto';
+import { Secp256k1 } from '../crypto';
 
 /**
  * Normalize a secp256k1 public key to the 33-byte compressed form expected by
