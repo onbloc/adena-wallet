@@ -101,9 +101,12 @@ type Deps struct {
 }
 
 const (
-	statusTimeout       = 10 * time.Second
-	codeApprovalTimeout = "approval_timeout"
-	codeAdenaTimeout    = "adena_timeout"
+	statusTimeout         = 10 * time.Second
+	codeApprovalTimeout   = "approval_timeout"
+	codeAdenaTimeout      = "adena_timeout"
+	codeNotConnected      = "not_connected"
+	codeSessionUnknown    = "session_unknown"
+	codeRevokeUnconfirmed = "revoke_unconfirmed"
 )
 
 var agentNameUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
@@ -181,9 +184,9 @@ func bridgeError(err error) error {
 		}
 	case "wallet_locked":
 		return &server.ToolError{Code: "wallet_locked", Message: "Adena is locked; ask the user to unlock it and retry"}
-	case "not_connected":
+	case codeNotConnected:
 		return &server.ToolError{
-			Code: "not_connected",
+			Code: codeNotConnected,
 			Message: "this agent is not connected to Adena; call connect_wallet. Each adena-mcp process, " +
 				"including one restarted, needs the user's approval",
 		}
