@@ -332,8 +332,8 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
-// Side panel mode is opt-in dynamic action state on top of the static popup, so
-// it is re-applied on every start; if that is lost the icon falls back to the popup.
+// Side panel mode (the default) is dynamic action state on top of the static popup,
+// so it is re-applied on every start; if that is lost the icon falls back to the popup.
 syncSidePanelAction();
 chrome.runtime.onStartup.addListener(() => {
   syncSidePanelAction();
