@@ -63,4 +63,14 @@ describe('leaveIfApprovalEnded', () => {
     expect(leaveIfApprovalEnded('k1')).toBe(true);
     expect(closer).toHaveBeenCalledWith('k1');
   });
+
+  it('does not end the active approval when the screen has no request key', () => {
+    const closer = vi.fn();
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalCloser(closer);
+    setSidePanelApprovalActiveCheck(key => key === 'k1');
+
+    expect(leaveIfApprovalEnded(undefined)).toBe(false);
+    expect(closer).not.toHaveBeenCalled();
+  });
 });

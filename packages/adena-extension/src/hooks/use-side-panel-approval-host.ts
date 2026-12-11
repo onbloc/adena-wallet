@@ -7,6 +7,7 @@ import {
 } from '@common/utils/side-panel';
 import {
   setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
 } from '@common/utils/side-panel-approval';
 import { RoutePath } from '@types';
@@ -37,6 +38,8 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   const portRef = useRef<chrome.runtime.Port | null>(null);
   // Key of the approval this panel is showing, until it is answered or left.
   const activeKeyRef = useRef<string | null>(null);
+  // Key of the approval whose side effect already started; its screen shows the outcome.
+  const answeredKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     navigateRef.current = navigate;
@@ -45,9 +48,12 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
 
   // Records the target at once: a finish notice can arrive right after an open,
   // before the router has rendered the approval screen.
+  // Some approval routes (multisig) lack the leading slash; normalize so the
+  // recorded path matches what the router will report.
   const navigateTo = (path: string, options?: { replace?: boolean }): void => {
-    pathnameRef.current = path.split('?')[0];
-    navigateRef.current(path, options);
+    const target = path.startsWith('/') ? path : `/${path}`;
+    pathnameRef.current = target.split('?')[0];
+    navigateRef.current(target, options);
   };
 
   const send = (message: SidePanelPortMessage): void => {
@@ -119,9 +125,11 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
           return;
         }
         // The background dropped any approval shown here, so its screen can no longer answer it.
-        const hadApproval = activeKeyRef.current !== null;
+        // A screen already carrying out its request stays to show the outcome.
+        const activeKey = activeKeyRef.current;
+        const answered = activeKey !== null && activeKey === answeredKeyRef.current;
         activeKeyRef.current = null;
-        if (hadApproval && isApprovalPathname(pathnameRef.current)) {
+        if (activeKey !== null && !answered && isApprovalPathname(pathnameRef.current)) {
           goHome();
         }
         reconnectTimer = setTimeout(() => connect().catch(console.warn), RECONNECT_DELAY_MS);
@@ -146,6 +154,9 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     setSidePanelApprovalActiveCheck(
       requestKey => requestKey !== undefined && requestKey === activeKeyRef.current,
     );
+    setSidePanelApprovalAnsweredMarker((requestKey) => {
+      answeredKeyRef.current = requestKey;
+    });
     connect().catch(console.warn);
     // Keeps the worker, and with it this registration, alive while the panel is open.
     const heartbeat = setInterval(() => send({ type: 'SIDE_PANEL_HEARTBEAT' }), SIDE_PANEL_HEARTBEAT_MS);
@@ -156,6 +167,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       clearInterval(heartbeat);
       setSidePanelApprovalCloser(null);
       setSidePanelApprovalActiveCheck(null);
+      setSidePanelApprovalAnsweredMarker(null);
       portRef.current?.disconnect();
       portRef.current = null;
     };

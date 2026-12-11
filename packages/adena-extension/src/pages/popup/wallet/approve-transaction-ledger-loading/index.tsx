@@ -3,7 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, markApprovalAnswered } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -96,6 +96,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
           if (!isActive()) {
             return true;
           }
+          markApprovalAnswered(requestData?.key);
           const hash = transactionService.createHash(signed);
           const response = await transactionService
             .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)

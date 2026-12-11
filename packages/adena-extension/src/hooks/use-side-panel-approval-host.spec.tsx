@@ -1,5 +1,9 @@
 import { getApprovalRoutesKey } from '@common/utils/side-panel';
-import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
+import {
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+  markApprovalAnswered,
+} from '@common/utils/side-panel-approval';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
@@ -109,6 +113,42 @@ describe('useSidePanelApprovalHost', () => {
     );
 
     expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('goes home when an approval on a route without a leading slash ends before it rendered', async () => {
+    const { posted, fromHostAtOnce } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+
+    fromHostAtOnce(
+      { type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: 'approve/wallet/create-multisig-account?key=k1' },
+      { type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1' },
+    );
+
+    expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('opens approvals on a route without a leading slash at the root', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: 'approve/wallet/create-multisig-account?key=k1' });
+
+    expect(result.current.location.pathname).toBe('/approve/wallet/create-multisig-account');
+  });
+
+  it('keeps an approval that is already carrying out its request when the connection drops', async () => {
+    const { posted, fromHost, disconnectPort } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    markApprovalAnswered('k1');
+    disconnectPort();
+
+    expect(result.current.location.pathname).toBe('/approve/wallet/transaction');
+    expect(leaveIfApprovalEnded('k1')).toBe(true);
   });
 
   it('leaves the approval screen when the background connection drops', async () => {

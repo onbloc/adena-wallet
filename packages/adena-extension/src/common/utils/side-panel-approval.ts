@@ -2,9 +2,11 @@ import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
 type SidePanelApprovalActiveCheck = (requestKey: string | undefined) => boolean;
+type SidePanelApprovalAnsweredMarker = (requestKey: string) => void;
 
 let sidePanelApprovalCloser: SidePanelApprovalCloser | null = null;
 let sidePanelApprovalActiveCheck: SidePanelApprovalActiveCheck | null = null;
+let sidePanelApprovalAnsweredMarker: SidePanelApprovalAnsweredMarker | null = null;
 
 export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | null): void => {
   sidePanelApprovalCloser = closer;
@@ -12,6 +14,12 @@ export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | nul
 
 export const setSidePanelApprovalActiveCheck = (check: SidePanelApprovalActiveCheck | null): void => {
   sidePanelApprovalActiveCheck = check;
+};
+
+export const setSidePanelApprovalAnsweredMarker = (
+  marker: SidePanelApprovalAnsweredMarker | null,
+): void => {
+  sidePanelApprovalAnsweredMarker = marker;
 };
 
 /**
@@ -38,7 +46,8 @@ export const closeApprovalSurface = (requestKey?: string): void => {
  * is returned. A popup window is closed when its request ends, so it never is.
  */
 export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean => {
-  if (!isSidePanelSurface() || !sidePanelApprovalActiveCheck) {
+  // Without a key there is nothing to match, and closing would end whichever approval is active.
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveCheck || requestKey === undefined) {
     return false;
   }
   if (sidePanelApprovalActiveCheck(requestKey)) {
@@ -46,4 +55,15 @@ export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean =>
   }
   sidePanelApprovalCloser?.(requestKey);
   return true;
+};
+
+/**
+ * Call once an approval starts carrying out its request (e.g. broadcasting) and
+ * will show the outcome itself. If the background connection then drops, the
+ * side panel keeps the screen so the outcome stays visible.
+ */
+export const markApprovalAnswered = (requestKey: string | undefined): void => {
+  if (requestKey !== undefined && isSidePanelSurface()) {
+    sidePanelApprovalAnsweredMarker?.(requestKey);
+  }
 };
