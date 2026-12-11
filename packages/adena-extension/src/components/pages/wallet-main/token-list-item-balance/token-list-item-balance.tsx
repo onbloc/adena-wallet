@@ -52,10 +52,14 @@ const ValuedBalance = styled.span`
   min-width: 0;
   max-width: 100%;
 
+  /* A value wider than the cell wraps inside it; the row grows with it. */
   .usd-value {
     ${fonts.body2Reg};
     line-height: 15px;
     color: ${getTheme('neutral', '_1')};
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: end;
   }
 
 `;
