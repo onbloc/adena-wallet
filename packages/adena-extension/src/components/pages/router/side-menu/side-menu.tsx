@@ -4,6 +4,7 @@ import IconLock from '@assets/icon-side-menu-lock.svg';
 import IconSetting from '@assets/icon-side-menu-setting.svg';
 import LogoAdena from '@assets/logo-withIcon.svg';
 import IconRestore from '@assets/restore.svg';
+import { closeUnlessSidePanel } from '@common/utils/side-panel';
 import { Icon } from '@components/atoms';
 import SideMenuAccountList from '@components/pages/router/side-menu-account-list/side-menu-account-list';
 import SideMenuLink from '@components/pages/router/side-menu-link/side-menu-link';
@@ -50,7 +51,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
 
   const onClickAddAccount = useCallback(() => {
     openRegister();
-    window.close();
+    closeUnlessSidePanel();
   }, [openRegister]);
 
   const onClickRestoreWallet = useCallback(() => {

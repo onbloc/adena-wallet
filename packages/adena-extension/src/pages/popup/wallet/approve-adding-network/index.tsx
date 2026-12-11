@@ -4,6 +4,7 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveAddingNetwork from '@components/pages/approve-adding-network/approve-adding-network/approve-adding-network';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -41,7 +42,7 @@ const ApproveAddingNetworkContainer: React.FC = () => {
     }
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-      window.close();
+      closeApprovalSurface(requestData.key);
     }
   }, [currentAccount, requestData]);
 
