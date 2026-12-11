@@ -37,6 +37,7 @@ export interface TransferInputProps {
     onClickInputIcon: (selected: boolean) => void;
     onChangeAddress: (address: string) => void;
     onClickAddressBook: (addressBookId: string) => void;
+    onCloseList?: () => void;
   };
   balanceInput: {
     hasError: boolean;
