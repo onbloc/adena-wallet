@@ -221,10 +221,11 @@ export const createPopup = async (
   });
 };
 
-// Side panel approvals are left alone here: a newer approval replaces the one in
-// its own window's panel when it opens (openApprovalInSidePanel), so a request
-// from another tab or window, or one that fails before it needs approval, keeps
-// the approval the user is looking at.
+// These only handle popup windows, which every new dApp request still replaces
+// as before. Side panel approvals are left alone here: a newer approval replaces
+// the one in its own window's panel when it opens (openApprovalInSidePanel), so
+// a request from another tab or window, or one that fails before it needs
+// approval, keeps the approval the user is looking at.
 export const existsPopups = async (): Promise<boolean> => {
   const windows = await chrome.windows.getAll();
   return windows.findIndex(window => window.type === 'popup') > -1;

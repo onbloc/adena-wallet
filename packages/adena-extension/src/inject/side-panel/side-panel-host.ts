@@ -33,6 +33,9 @@ type PendingApproval = {
   key: string;
   // Agent approvals are never replaced or cancelled by dApp requests.
   agent: boolean;
+  // The panel already started carrying out this request (e.g. broadcasting);
+  // replacing it now would fail a request that may still succeed.
+  answered: boolean;
   // Settles the request; a no-op once it has been answered.
   settle: (response: unknown) => void;
   closeMessage: unknown;
@@ -117,6 +120,13 @@ export const initSidePanelHost = (): void => {
             syncSidePanelAction();
           }
           break;
+        case 'SIDE_PANEL_APPROVAL_ANSWERED': {
+          const pending = pendingByPanel.get(port);
+          if (pending && pending.key === message.key) {
+            pending.answered = true;
+          }
+          break;
+        }
         case 'SIDE_PANEL_APPROVAL_CLOSED': {
           const pending = pendingByPanel.get(port);
           // A close for an approval that was already replaced must not end the newer one.
@@ -319,8 +329,10 @@ export const openApprovalInSidePanel = async (options: {
     return null;
   }
 
+  // Neither an agent approval nor one already being carried out is replaced;
+  // the new request opens in a popup window instead.
   const current = pendingByPanel.get(port);
-  if ((agent && current) || current?.agent) {
+  if ((agent && current) || current?.agent || current?.answered) {
     return null;
   }
 
@@ -351,6 +363,7 @@ export const openApprovalInSidePanel = async (options: {
   const pending: PendingApproval = {
     key,
     agent,
+    answered: false,
     closeMessage: options.closeMessage,
     cancelMessage: options.cancelMessage,
     settle: (response) => {

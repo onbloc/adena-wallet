@@ -8,7 +8,11 @@ import {
   decodeParameter,
   parseParameters,
 } from '@common/utils/client-utils';
-import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { CreateMultisigAccount } from '@components/molecules/create-multisig-account';
 import { useChain } from '@hooks/use-chain';
 import { useAdenaContext } from '@hooks/use-context';
@@ -109,6 +113,10 @@ const CreateMultisigAccountContainer: React.FC = () => {
 
       const { multisigAddress, multisigAddressBytes, multisigPubKey, signerPublicKeys }
         = await multisigService.createMultisigAccount(multisigConfig, chain.bech32Prefix);
+      // The request may have ended while the account was derived.
+      if (!beginAnsweringApproval(requestData?.key)) {
+        return;
+      }
 
       const publicKeyBytesArray = Uint8Array.from(Object.values(multisigPubKey));
       const addressBytesArray = Uint8Array.from(Object.values(multisigAddressBytes));

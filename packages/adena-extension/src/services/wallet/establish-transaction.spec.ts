@@ -117,4 +117,27 @@ describe('runEstablishTransaction', () => {
     ).rejects.toThrow('storage failed');
     expect(undo).toHaveBeenCalledTimes(1);
   });
+
+  it('undoes one write at a time, newest first', async () => {
+    const order: string[] = [];
+    const undo = (name: string) => async (): Promise<void> => {
+      order.push(`start ${name}`);
+      await new Promise(resolve => setTimeout(resolve));
+      order.push(`end ${name}`);
+    };
+
+    let writes = 0;
+    const kept = await runEstablishTransaction(
+      HOSTNAME,
+      [
+        async (): Promise<() => Promise<void>> => undo('first'),
+        async (): Promise<() => Promise<void>> => undo('second'),
+      ],
+      () => ++writes === 2,
+    );
+
+    expect(kept).toBe(false);
+
+    expect(order).toEqual(['start second', 'end second', 'start first', 'end first']);
+  });
 });

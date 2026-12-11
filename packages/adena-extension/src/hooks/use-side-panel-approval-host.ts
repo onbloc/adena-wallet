@@ -154,6 +154,10 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     setSidePanelApprovalActiveKeyReader(() => activeKeyRef.current);
     setSidePanelApprovalAnsweredMarker((requestKey) => {
       answeredKeyRef.current = requestKey;
+      // So the background does not replace it with a newer request either.
+      if (requestKey === activeKeyRef.current) {
+        send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: requestKey });
+      }
     });
     connect().catch(console.warn);
     // Keeps the worker, and with it this registration, alive while the panel is open.

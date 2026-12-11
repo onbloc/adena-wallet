@@ -252,6 +252,37 @@ describe('side panel host', () => {
     });
   });
 
+  it('keeps an approval the panel is already carrying out and sends the newer one to a popup', async () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    const first = await open('k1');
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k1' });
+
+    trackRequestWindow('k2', 1);
+    const second = await open('k2');
+
+    expect(second.opened).toBe(false);
+    expect(first.sendResponse).not.toHaveBeenCalled();
+    expect(panel.posted).not.toContainEqual(expect.objectContaining({ key: 'k2' }));
+  });
+
+  it('still replaces an approval when the answered notice names another request', async () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    const first = await open('k1');
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k0' });
+
+    trackRequestWindow('k2', 1);
+    const second = await open('k2');
+
+    expect(second.opened).toBe(true);
+    expect(first.sendResponse).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'UNEXPECTED_ERROR' }),
+    );
+  });
+
   it('ignores a close for an approval that was already replaced', async () => {
     const { connectPanel, open } = setup();
     const panel = connectPanel(1);

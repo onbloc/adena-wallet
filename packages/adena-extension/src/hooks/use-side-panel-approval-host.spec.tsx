@@ -148,7 +148,19 @@ describe('useSidePanelApprovalHost', () => {
     disconnectPort();
 
     expect(result.current.location.pathname).toBe('/approve/wallet/transaction');
-    expect(leaveIfApprovalEnded('k1')).toBe(true);
+  });
+
+  it('tells the background once the shown approval is being carried out', async () => {
+    const { posted, fromHost } = setupChrome();
+    renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    markApprovalAnswered('k0');
+    markApprovalAnswered('k1');
+
+    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k1' });
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k0' });
   });
 
   it('leaves the approval screen when the background connection drops', async () => {

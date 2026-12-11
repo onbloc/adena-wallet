@@ -11,6 +11,7 @@ export const SIDE_PANEL_HEARTBEAT_MS = 20_000;
 export type SidePanelPortMessage
   = | { type: 'SIDE_PANEL_READY'; windowId: number }
     | { type: 'SIDE_PANEL_APPROVAL_CLOSED'; key: string }
+    | { type: 'SIDE_PANEL_APPROVAL_ANSWERED'; key: string }
     | { type: 'SIDE_PANEL_HEARTBEAT' };
 
 export type SidePanelHostMessage

@@ -10,7 +10,11 @@ import {
   getSiteName,
   parseParameters,
 } from '@common/utils/client-utils';
-import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
+import {
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+  markApprovalAnswered,
+} from '@common/utils/side-panel-approval';
 import WalletConnect from '@components/pages/approve-establish/wallet-connect/wallet-connect';
 import { useAdenaContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -153,6 +157,8 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
       if (!committed) {
         return;
       }
+      // Kept: the background must not fail it in favor of a newer request now.
+      markApprovalAnswered(key);
       setResponse(
         createCosmosResponse(CosmosResponseExecuteType.ENABLE_COSMOS, 'success', key),
       );

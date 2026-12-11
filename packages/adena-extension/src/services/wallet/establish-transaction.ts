@@ -20,8 +20,13 @@ export const runEstablishTransaction = (
 ): Promise<boolean> =>
   runExclusive(`adena-establish:${site}`, async () => {
     const undos: Array<() => Promise<unknown>> = [];
-    const rollback = (): Promise<unknown> =>
-      Promise.allSettled([...undos].reverse().map(undo => undo()));
+    // One at a time, newest first: a later write may have replaced an earlier
+    // one (same chain group), so each undo must see the previous one applied.
+    const rollback = async (): Promise<void> => {
+      for (const undo of [...undos].reverse()) {
+        await undo().catch(() => undefined);
+      }
+    };
     try {
       for (const write of writes) {
         undos.push(await write());
