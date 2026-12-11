@@ -1,6 +1,6 @@
 {
   "name": "@adena-wallet/sdk",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Adena Wallet SDK",
   "license": "MIT",
   "author": "Onbloc Co., Ltd. <info@adena.app>",
