@@ -21,6 +21,7 @@ export interface AddressInputProps {
   onClickInputIcon: (selected: boolean) => void;
   onChangeAddress: (address: string) => void;
   onClickAddressBook: (addressBookId: string) => void;
+  onCloseList?: () => void;
   // Cosmos atone1 addresses are 44 chars vs Gno g1 addresses at 40.
   // Leaving these optional preserves the Gno-only behavior for existing callers.
   maxLength?: number;
@@ -39,9 +40,11 @@ const AddressInput: React.FC<AddressInputProps> = ({
   onClickInputIcon,
   onChangeAddress,
   onClickAddressBook,
+  onCloseList,
   maxLength = 40,
   placeholder = 'Recipient’s Gno.land Address',
 }) => {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const addressInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -51,8 +54,25 @@ const AddressInput: React.FC<AddressInputProps> = ({
     }
   }, [address]);
 
+  // Close the open address book list on any press outside the input.
+  useEffect(() => {
+    if (!opened || !onCloseList) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!wrapperRef.current?.contains(event.target as Node)) {
+        onCloseList();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return (): void => document.removeEventListener('pointerdown', onPointerDown);
+  }, [opened, onCloseList]);
+
   return (
-    <AddressInputWrapper className={`${hasError ? 'error' : ''} ${opened ? 'opened' : ''}`}>
+    <AddressInputWrapper
+      ref={wrapperRef}
+      className={`${hasError ? 'error' : ''} ${opened ? 'opened' : ''}`}
+    >
       <div className='input-wrapper'>
         {selected
           ? (

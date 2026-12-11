@@ -56,7 +56,9 @@ import { StorageModelV027 } from './migrations/v027/storage-model-v027';
 import { StorageMigration028 } from './migrations/v028/storage-migration-v028';
 import { StorageModelV028 } from './migrations/v028/storage-model-v028';
 import { StorageMigration029 } from './migrations/v029/storage-migration-v029';
-import { StorageModelDataV029, StorageModelV029 } from './migrations/v029/storage-model-v029';
+import { StorageModelV029 } from './migrations/v029/storage-model-v029';
+import { StorageMigration030 } from './migrations/v030/storage-migration-v030';
+import { StorageModelDataV030, StorageModelV030 } from './migrations/v030/storage-model-v030';
 import { Migration, Migrator } from './migrator';
 
 const LegacyStorageKeys = [
@@ -72,10 +74,11 @@ const LegacyStorageKeys = [
 ];
 
 // The latest storage model type
-export type StorageModelLatest = StorageModelV029;
+export type StorageModelLatest = StorageModelV030;
 
 type StorageModelDataType
-  = | StorageModelV029
+  = | StorageModelV030
+    | StorageModelV029
     | StorageModelV028
     | StorageModelV027
     | StorageModelV026
@@ -119,7 +122,7 @@ const defaultData: StorageModelDataV001 = {
   ACCOUNT_TOKEN_METAINFOS: {},
 };
 
-const defaultLegacyData: StorageModelDataV029 = {
+const defaultLegacyData: StorageModelDataV030 = {
   NETWORKS: [],
   CURRENT_CHAIN_ID: '',
   CURRENT_NETWORK_ID: '',
@@ -195,13 +198,13 @@ export class StorageMigrator implements Migrator {
     }
 
     return {
-      version: 29,
+      version: 30,
       data: defaultLegacyData,
     };
   }
 
   // Migrates storage data to the latest version
-  async migrate(current: StorageModel, password: string): Promise<StorageModelV029 | null> {
+  async migrate(current: StorageModel, password: string): Promise<StorageModelV030 | null> {
     let latest = current;
     try {
       const currentVersion = current.version || 1;
@@ -271,6 +274,9 @@ export class StorageMigrator implements Migrator {
   ): Promise<StorageModelDataType> {
     json = this.reconcileVersion(json);
 
+    if (json?.version === 30) {
+      return json as StorageModelV030;
+    }
     if (json?.version === 29) {
       return json as StorageModelV029;
     }
@@ -369,9 +375,9 @@ export class StorageMigrator implements Migrator {
     }
 
     return {
-      version: 29,
+      version: 30,
       data: defaultLegacyData,
-    } as StorageModelV029;
+    } as StorageModelV030;
   }
 
   private async getLegacyData(): Promise<StorageModelDataV001> {
@@ -415,6 +421,7 @@ export class StorageMigrator implements Migrator {
       new StorageMigration027(),
       new StorageMigration028(),
       new StorageMigration029(),
+      new StorageMigration030(),
     ];
   }
 }
