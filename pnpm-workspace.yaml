@@ -18,7 +18,7 @@ overrides:
   '@cosmjs/ledger-amino': 0.39.0
   '@cosmjs/proto-signing': 0.39.0
   # 2.3+ rejects the Infinity limit @cosmjs/encoding passes to bech32.decode.
-  '@scure/base@^2.0.0': 2.2.0
+  '@scure/base@^2.0.0': 2.4.0
 
 # Dependency install scripts stay off; each one must be listed here.
 allowBuilds:
