@@ -54,7 +54,7 @@ export const TransactionDetail: Story = {
       {
         id: 'a',
         role: 'assistant',
-        text: '',
+        text: 'The transaction sent 15 GNOT.',
         transaction: {
           title: 'Sent',
           amountLabel: '15 GNOT',

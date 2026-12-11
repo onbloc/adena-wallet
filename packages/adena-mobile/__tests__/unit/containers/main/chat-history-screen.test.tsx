@@ -87,7 +87,7 @@ describe('ChatHistoryDetailScreen', () => {
     await renderScreen(ChatHistoryDetailScreen, { env, params: { conversationId: id } });
 
     expect(await screen.findByText('show my transactions')).toBeTruthy();
-    expect(screen.getByText('Here they are.')).toBeTruthy();
+    expect(screen.queryByText('Here they are.')).toBeNull();
     expect(screen.getByLabelText('Transactions, done')).toBeTruthy();
     expect(screen.getByText('Receive')).toBeTruthy();
     expect(screen.getByText('January 2025')).toBeTruthy();

@@ -41,11 +41,12 @@ const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
   );
 };
 
-// User text on the right, assistant text on the left with tool activity, warnings, errors and draft cards beneath.
+// Structured cards replace the assistant's raw reply.
 export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatBubbleProps): ReactElement => {
   const styles = useStyles();
   const isUser = message.role === 'user';
-  const hasBody = message.text.length > 0 || message.streaming;
+  const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.drafts?.length || message.swap);
+  const hasBody = (isUser || !hasCard) && (message.text.length > 0 || message.streaming);
   const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
   const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
 
@@ -63,7 +64,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
           {message.tools.map(tool => <ToolChip key={tool.id} tool={tool} />)}
         </View>
       )}
-      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length || message.transaction || message.assets?.length || message.swap)
+      {(hasCard || message.warnings?.length || message.error)
         ? (
             <View style={styles.attachments}>
               {message.warnings?.map(warning => <InlineAlert key={warning} tone='warning' title={warning} />)}

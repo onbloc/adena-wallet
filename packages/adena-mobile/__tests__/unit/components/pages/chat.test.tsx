@@ -34,6 +34,8 @@ describe('Chat', () => {
 
     await renderPage(<Chat {...page} />);
     expect(screen.getByText('What is my GNOT balance?')).toBeTruthy();
+    expect(screen.queryByText('I prepared the transfer. Review it before sending.')).toBeNull();
+    expect(screen.getByText('This address has never received funds from you.')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('chat-send'));
     await fireEvent.press(screen.getByTestId('chat-draft-review-draft-1'));
     await fireEvent.press(screen.getByTestId('chat-draft-dismiss-draft-1'));
