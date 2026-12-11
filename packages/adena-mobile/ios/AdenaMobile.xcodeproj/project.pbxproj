@@ -147,6 +147,7 @@
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
+				F1A5E0C2D3B4A59687706101 /* Copy Firebase config if present */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				00EEFC60759A1932668264C0 /* [CP] Embed Pods Frameworks */,
 				E235C05ADACE081382539298 /* [CP] Copy Pods Resources */,
@@ -341,6 +342,22 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-AdenaMobile/Pods-AdenaMobile-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		F1A5E0C2D3B4A59687706101 /* Copy Firebase config if present */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Firebase config if present";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "src=\"${SRCROOT}/AdenaMobile/GoogleService-Info.plist\"\ndest=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/GoogleService-Info.plist\"\n# Optional so forks build without Firebase; push stays unavailable then.\nif [ -f \"$src\" ]; then\n  cp \"$src\" \"$dest\"\nelse\n  rm -f \"$dest\"\n  echo \"warning: GoogleService-Info.plist not found; push notifications are unavailable in this build.\"\nfi\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
