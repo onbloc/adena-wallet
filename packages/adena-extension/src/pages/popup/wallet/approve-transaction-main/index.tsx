@@ -18,9 +18,9 @@ import {
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { refreshSessionMetadataFromChain } from '@common/utils/session-guard-metadata';
 import {
+  beginAnsweringApproval,
   closeApprovalSurface,
   leaveIfApprovalEnded,
-  markApprovalAnswered,
 } from '@common/utils/side-panel-approval';
 import { parseSimulateErrors } from '@common/utils/transaction-error-parser';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
@@ -590,6 +590,10 @@ const ApproveTransactionContainer: React.FC = () => {
       );
 
       const hash = transactionService.createHash(signed);
+      // The request may have ended while the session check or signing ran.
+      if (!beginAnsweringApproval(requestData?.key)) {
+        return false;
+      }
 
       const response = await new Promise<
         BroadcastTxCommitResult | BroadcastTxSyncResult | TM2Error | null
@@ -701,7 +705,6 @@ const ApproveTransactionContainer: React.FC = () => {
       return;
     }
 
-    markApprovalAnswered(requestData?.key);
     setScreenState('LOADING');
     isAutoClosedResultRef.current = false;
     sendTransaction().finally(() => {

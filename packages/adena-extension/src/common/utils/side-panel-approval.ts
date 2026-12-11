@@ -67,3 +67,16 @@ export const markApprovalAnswered = (requestKey: string | undefined): void => {
     sidePanelApprovalAnsweredMarker?.(requestKey);
   }
 };
+
+/**
+ * Call right before an approval starts its irreversible step (e.g. broadcast),
+ * after any signing or other wait. Returns false, leaving the screen, when the
+ * request ended meanwhile; otherwise marks it answered and returns true.
+ */
+export const beginAnsweringApproval = (requestKey: string | undefined): boolean => {
+  if (leaveIfApprovalEnded(requestKey)) {
+    return false;
+  }
+  markApprovalAnswered(requestKey);
+  return true;
+};

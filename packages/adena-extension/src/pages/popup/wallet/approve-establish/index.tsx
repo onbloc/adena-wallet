@@ -161,6 +161,10 @@ const ApproveEstablishContainer: React.FC = () => {
         setDone(true);
         return;
       }
+      // The request may have ended during the health check.
+      if (leaveIfApprovalEnded(key)) {
+        return;
+      }
 
       try {
         const chainId = currentNetwork.chainId ?? '';

@@ -1,7 +1,9 @@
 import {
+  beginAnsweringApproval,
   closeApprovalSurface,
   leaveIfApprovalEnded,
   setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
 } from './side-panel-approval';
 
@@ -72,5 +74,41 @@ describe('leaveIfApprovalEnded', () => {
 
     expect(leaveIfApprovalEnded(undefined)).toBe(false);
     expect(closer).not.toHaveBeenCalled();
+  });
+});
+
+describe('beginAnsweringApproval', () => {
+  const closer = vi.fn();
+  const marker = vi.fn();
+
+  beforeEach(() => {
+    closer.mockClear();
+    marker.mockClear();
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalCloser(closer);
+    setSidePanelApprovalAnsweredMarker(marker);
+  });
+
+  afterEach(() => {
+    setSidePanelApprovalCloser(null);
+    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalAnsweredMarker(null);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('marks a request the panel still holds as answered', () => {
+    setSidePanelApprovalActiveCheck(key => key === 'k1');
+
+    expect(beginAnsweringApproval('k1')).toBe(true);
+    expect(marker).toHaveBeenCalledWith('k1');
+    expect(closer).not.toHaveBeenCalled();
+  });
+
+  it('leaves a request that ended during signing without marking it', () => {
+    setSidePanelApprovalActiveCheck(() => false);
+
+    expect(beginAnsweringApproval('k1')).toBe(false);
+    expect(marker).not.toHaveBeenCalled();
+    expect(closer).toHaveBeenCalledWith('k1');
   });
 });

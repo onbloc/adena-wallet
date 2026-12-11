@@ -3,7 +3,7 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
-import { closeApprovalSurface, markApprovalAnswered } from '@common/utils/side-panel-approval';
+import { beginAnsweringApproval, closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -34,6 +34,10 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   // the user leaves it, unless the dApp asked to skip the result.
   const showResult = requestData?.data?.isVisibleResult !== false;
   const respondWithResult = (response: InjectionMessage): void => {
+    // A newer approval may have replaced this screen while broadcasting.
+    if (!isActive()) {
+      return;
+    }
     if (showResult) {
       navigate(RoutePath.ApproveTransactionResult, { state: { response }, replace: true });
       return;
@@ -93,10 +97,9 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
         .then(async ({ signed }) => {
           // Signing waits on the device. If the approval was left or replaced
           // meanwhile, its request is already cancelled: do not broadcast.
-          if (!isActive()) {
+          if (!isActive() || !beginAnsweringApproval(requestData?.key)) {
             return true;
           }
-          markApprovalAnswered(requestData?.key);
           const hash = transactionService.createHash(signed);
           const response = await transactionService
             .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)

@@ -16,6 +16,11 @@ vi.mock('adena-module', () => ({
   LedgerError: class LedgerError extends Error {},
 }));
 
+const mockTx = vi.hoisted(() => ({
+  createTransactionWithLedger: vi.fn(async () => ({ signed: {} })),
+  sendTransactionByLedger: vi.fn(async (): Promise<unknown> => ({ hash: 'hash' })),
+}));
+
 const mockAccount = { id: 'ledger-account' };
 const mockParams: { document: unknown; requestData: { key: string; data: Record<string, unknown> } } = {
   document: { msgs: [] },
@@ -28,9 +33,9 @@ vi.mock('@hooks/use-app-navigate', () => ({
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
     transactionService: {
-      createTransactionWithLedger: vi.fn(async () => ({ signed: {} })),
+      createTransactionWithLedger: mockTx.createTransactionWithLedger,
       createHash: vi.fn(() => 'hash'),
-      sendTransactionByLedger: vi.fn(async () => ({ hash: 'hash' })),
+      sendTransactionByLedger: mockTx.sendTransactionByLedger,
     },
   }),
   useWalletContext: (): unknown => ({ wallet: { accounts: [mockAccount] } }),
@@ -49,6 +54,10 @@ vi.mock('@inject/message', () => ({
   },
 }));
 
+import {
+  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalCloser,
+} from '@common/utils/side-panel-approval';
 import { act, render, waitFor } from '@testing-library/react';
 import React from 'react';
 
@@ -61,10 +70,15 @@ describe('Ledger transaction approval', () => {
     mockNavigate.mockReset();
     sendMessage.mockClear();
     mockTransport.close.mockClear();
+    mockTx.createTransactionWithLedger.mockReset().mockImplementation(async () => ({ signed: {} }));
+    mockTx.sendTransactionByLedger.mockReset().mockImplementation(async () => ({ hash: 'hash' }));
     (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
   });
 
   afterEach(() => {
+    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalCloser(null);
+    window.history.replaceState(null, '', '/');
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
   });
 
@@ -97,5 +111,46 @@ describe('Ledger transaction approval', () => {
     render(<ApproveTransactionLedgerLoading />);
 
     await waitFor(() => expect(mockTransport.close).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not broadcast when the side panel request ends while the device signs', async () => {
+    mockParams.requestData = { key: 'k4', data: {} };
+    let finishSigning: (value: { signed: object }) => void = () => undefined;
+    mockTx.createTransactionWithLedger.mockImplementation(
+      () => new Promise((resolve) => {
+        finishSigning = resolve;
+      }),
+    );
+    window.history.replaceState(null, '', '/sidepanel.html');
+    let requestActive = true;
+    setSidePanelApprovalActiveCheck(key => requestActive && key === 'k4');
+    setSidePanelApprovalCloser(vi.fn());
+    render(<ApproveTransactionLedgerLoading />);
+    await waitFor(() => expect(mockTx.createTransactionWithLedger).toHaveBeenCalled());
+
+    requestActive = false;
+    await act(async () => finishSigning({ signed: {} }));
+
+    expect(mockTx.sendTransactionByLedger).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('does not replace a newer approval when its broadcast settles late', async () => {
+    mockParams.requestData = { key: 'k5', data: {} };
+    let finishBroadcast: (value: unknown) => void = () => undefined;
+    mockTx.sendTransactionByLedger.mockImplementation(
+      () => new Promise((resolve) => {
+        finishBroadcast = resolve;
+      }),
+    );
+    const { unmount } = render(<ApproveTransactionLedgerLoading />);
+    await waitFor(() => expect(mockTx.sendTransactionByLedger).toHaveBeenCalled());
+
+    // A newer approval takes over the panel.
+    unmount();
+    await act(async () => finishBroadcast({ hash: 'hash' }));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
   });
 });
