@@ -23,10 +23,10 @@ const setup = async () => {
       }
     });
   };
-  const collect = async (signal?: AbortSignal, overrides: { network?: typeof network } = {}): Promise<AiRunEvent[]> => {
+  const collect = async (signal?: AbortSignal, overrides: { network?: typeof network; prompt?: string } = {}): Promise<AiRunEvent[]> => {
     const events: AiRunEvent[] = [];
 
-    for await (const event of service.run({ conversationId: 'thread-1', prompt: 'balance?', account, network: overrides.network ?? network, signal })) {
+    for await (const event of service.run({ conversationId: 'thread-1', prompt: overrides.prompt ?? 'balance?', account, network: overrides.network ?? network, signal })) {
       events.push(event);
     }
 
@@ -78,6 +78,50 @@ describe('AiAssistantService', () => {
       { type: 'done', aborted: false },
     ]);
     expect(stream.mock.calls[0][0]).toMatchObject({ threadId: 'thread-1', prompt: 'balance?', account: address, chainId: network.chainId });
+  });
+
+  it('keeps lookup cards scoped to their query address without changing the active wallet', async () => {
+    const { scripted, collect, stream, address } = await setup();
+    const target = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
+    const tx = { hash: 'A'.repeat(64), timestamp: '2026-09-17T15:43:44Z', success: true };
+
+    scripted([
+      { type: 'tool-result', id: 'b', name: 'get_balance', content: BALANCE, failed: false, lookup: { address: target } },
+      { type: 'tool-result', id: 't', name: 'list_transactions', content: JSON.stringify({ items: [tx] }), failed: false, lookup: { address: target } },
+      {
+        type: 'tool-result',
+        id: 'x',
+        name: 'list_transfers',
+        content: JSON.stringify({ items: [{ ...tx, transfers: [{ direction: 'in', amount: { value: '1000000', denom: 'ugnot' } }] }] }),
+        failed: false,
+        lookup: { address: target },
+      },
+    ]);
+
+    const cards = (await collect()).filter(event => event.type === 'balances' || event.type === 'activities');
+
+    expect(cards).toEqual([
+      expect.objectContaining({ type: 'balances', account: target }),
+      expect.objectContaining({ type: 'activities', address: target }),
+      expect.objectContaining({ type: 'activities', address: target }),
+    ]);
+    expect(stream.mock.calls[0][0].account).toBe(address);
+  });
+
+  it('preserves the old server explanation instead of showing the active wallet card for another address', async () => {
+    const { scripted, collect } = await setup();
+    const target = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
+
+    scripted([
+      { type: 'tool-result', id: 'b', name: 'get_balance', content: BALANCE, failed: false, lookup: {} },
+      { type: 'text', delta: 'Only the selected wallet can be queried.' },
+    ]);
+
+    expect(await collect(undefined, { prompt: `${target} 주소 잔고 보여줘` })).toEqual([
+      { type: 'tool', id: 'b', name: 'get_balance', status: 'done' },
+      { type: 'text', delta: 'Only the selected wallet can be queried.' },
+      { type: 'done', aborted: false },
+    ]);
   });
 
   it('shows a failed lookup as failed and draws no card for it', async () => {

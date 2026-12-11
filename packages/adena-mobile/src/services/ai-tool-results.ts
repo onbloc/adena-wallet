@@ -218,8 +218,7 @@ const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => 
   get_transaction: toTransaction,
 };
 
-// What the chat draws for a tool's result, or null for a lookup it only reports in words. `account` is the wallet's
-// own address: the server only answers for the account of the run context and checks it against the indexer's reply.
+// Account-scoped cards use the address the tool queried. A hash lookup uses the active wallet for direction.
 export const toToolResultEvent = (name: string, content: string, account: string): AiRunEvent | null => {
   const draw = DRAWERS[name];
   const data = draw ? parse(content) : undefined;

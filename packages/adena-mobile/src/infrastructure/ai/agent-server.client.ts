@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '../../core/errors';
+import { isValidAddress } from '../../utils/address';
 import { HttpClient } from '../http/http-client';
 import { isAbortError, SseEvent, SseTransport } from './sse';
 
@@ -16,9 +17,24 @@ export type AgentStreamEvent
   = { type: 'text'; delta: string }
     | { type: 'tool-call'; id: string; name: string }
     // `artifact` is what the tool handed to the app and not to the model, e.g. an unsigned transaction proposal.
-    | { type: 'tool-result'; id: string; name: string; content: string; artifact?: unknown; failed: boolean };
+    | { type: 'tool-result'; id: string; name: string; content: string; artifact?: unknown; failed: boolean; lookup?: { address?: string } | null };
 
 type Json = Record<string, unknown>;
+
+interface LookupCall {
+  name: string;
+  messageId: unknown;
+  index?: number;
+  args: string | Json | null;
+}
+
+interface LookupCalls {
+  byId: Map<string, LookupCall>;
+  byIndex: Map<number, LookupCall>;
+}
+
+const ADDRESS_LOOKUPS = new Set(['get_balance', 'get_nfts', 'list_transactions', 'list_transfers']);
+const MAX_LOOKUP_ARGS = 2048;
 
 // How often a dropped stream is picked up again where it stopped, before the run is reported as lost.
 const MAX_RECONNECTS = 3;
@@ -46,8 +62,35 @@ const parseJson = (data: string): unknown => {
   }
 };
 
+const takeLookup = (calls: LookupCalls, id: string, name: string): { address?: string } | null => {
+  const call = calls.byId.get(id);
+
+  if (call) {
+    calls.byId.delete(id);
+
+    if (call.index !== undefined && calls.byIndex.get(call.index) === call) {
+      calls.byIndex.delete(call.index);
+    }
+  }
+
+  const args = typeof call?.args === 'string' ? parseJson(call.args) : call?.args;
+
+  if (call?.name !== name || !isRecord(args)) {
+    return null;
+  }
+
+  const { address } = args;
+
+  // A legacy lookup with no address argument reads the active wallet.
+  if (address === undefined) {
+    return {};
+  }
+
+  return typeof address === 'string' && isValidAddress(address) ? { address } : null;
+};
+
 // One `messages` event is [message chunk, metadata]. A chunk may carry text, the start of a tool call, or a tool's result.
-const toStreamEvents = (data: string): AgentStreamEvent[] => {
+const toStreamEvents = (data: string, lookups: LookupCalls): AgentStreamEvent[] => {
   const tuple = parseJson(data);
   const chunk: unknown = Array.isArray(tuple) ? tuple[0] : undefined;
 
@@ -57,7 +100,15 @@ const toStreamEvents = (data: string): AgentStreamEvent[] => {
 
   if (chunk.type === 'ToolMessageChunk' || chunk.type === 'tool') {
     return typeof chunk.tool_call_id === 'string' && typeof chunk.name === 'string'
-      ? [{ type: 'tool-result', id: chunk.tool_call_id, name: chunk.name, content: contentText(chunk.content), artifact: chunk.artifact ?? undefined, failed: chunk.status === 'error' }]
+      ? [{
+          type: 'tool-result',
+          id: chunk.tool_call_id,
+          name: chunk.name,
+          content: contentText(chunk.content),
+          artifact: chunk.artifact ?? undefined,
+          failed: chunk.status === 'error',
+          lookup: ADDRESS_LOOKUPS.has(chunk.name) ? takeLookup(lookups, chunk.tool_call_id, chunk.name) : undefined,
+        }]
       : [];
   }
 
@@ -72,10 +123,46 @@ const toStreamEvents = (data: string): AgentStreamEvent[] => {
     events.push({ type: 'text', delta });
   }
 
-  // The id and name arrive with the first chunk of a call; later chunks only add arguments.
-  for (const call of Array.isArray(chunk.tool_call_chunks) ? chunk.tool_call_chunks : []) {
-    if (isRecord(call) && typeof call.id === 'string' && typeof call.name === 'string') {
+  const chunks = Array.isArray(chunk.tool_call_chunks) ? chunk.tool_call_chunks : [];
+  const calls = chunks.length > 0 ? chunks : Array.isArray(chunk.tool_calls) ? chunk.tool_calls : [];
+
+  for (const call of calls) {
+    if (!isRecord(call)) {
+      continue;
+    }
+
+    const index = typeof call.index === 'number' ? call.index : undefined;
+
+    if (typeof call.id === 'string' && typeof call.name === 'string') {
       events.push({ type: 'tool-call', id: call.id, name: call.name });
+
+      if (!ADDRESS_LOOKUPS.has(call.name)) {
+        if (index !== undefined) {
+          lookups.byIndex.delete(index);
+        }
+
+        continue;
+      }
+
+      if (!lookups.byId.has(call.id)) {
+        const args = typeof call.args === 'string' && call.args.length <= MAX_LOOKUP_ARGS ? call.args : isRecord(call.args) ? call.args : null;
+        const lookup = { name: call.name, messageId: chunk.id, index, args };
+
+        lookups.byId.set(call.id, lookup);
+
+        if (index !== undefined) {
+          lookups.byIndex.set(index, lookup);
+        }
+      }
+
+      continue;
+    }
+
+    // Continuations carry only the position within the message and an argument fragment.
+    const lookup = index === undefined ? undefined : lookups.byIndex.get(index);
+
+    if (lookup && lookup.messageId === chunk.id && typeof lookup.args === 'string' && typeof call.args === 'string') {
+      lookup.args = lookup.args.length + call.args.length <= MAX_LOOKUP_ARGS ? lookup.args + call.args : null;
     }
   }
 
@@ -136,6 +223,7 @@ export class AgentServerClient {
     const control = new AbortController();
     const forward = (): void => control.abort();
     const queue: AgentStreamEvent[] = [];
+    const lookups: LookupCalls = { byId: new Map(), byIndex: new Map() };
 
     signal?.addEventListener('abort', forward, { once: true });
 
@@ -160,7 +248,7 @@ export class AgentServerClient {
       }
 
       if (event.event === 'messages') {
-        queue.push(...toStreamEvents(event.data));
+        queue.push(...toStreamEvents(event.data, lookups));
       }
       else if (event.event === 'error') {
         const body = parseJson(event.data);

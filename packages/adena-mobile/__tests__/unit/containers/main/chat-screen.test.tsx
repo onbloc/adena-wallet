@@ -524,7 +524,30 @@ describe('ChatScreen NFT lookups', () => {
   });
 
   it('shows an NFT of another address without opening a detail screen that could send it', async () => {
-    const { navigation } = await lookup('foreign');
+    const content = JSON.stringify({ collections: [{ token_key: collection.id, path: collection.packagePath, nft_ids: [ref.nftId] }], complete: true });
+    const env = createTestContainer({
+      aiTransport: async ({ onEvent }) => {
+        const call = { type: 'ai', content: '', tool_calls: [{ id: 'call_1', name: 'get_nfts', args: { address: FOREIGN } }] };
+        const result = { type: 'ToolMessageChunk', tool_call_id: 'call_1', name: 'get_nfts', content, status: 'success' };
+
+        onEvent({ event: 'messages', id: 'run_event_1', data: JSON.stringify([call, {}]) });
+        onEvent({ event: 'messages', id: 'run_event_2', data: JSON.stringify([result, {}]) });
+        onEvent({ event: 'end', id: 'run_event_3', data: '{"status":"success"}' });
+      },
+    });
+    const { account, network } = await setupWallet(env);
+
+    env.http
+      .on(`${AI_AGENT_SERVER.baseUrl}/threads`, { thread_id: 'thread-1' })
+      .on(`${AI_AGENT_SERVER.baseUrl}/threads/thread-1/runs`, { run_id: 'run-1' });
+    jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await fireEvent.changeText(screen.getByTestId('chat-input'), `${FOREIGN} 주소가 소유한 NFT 보여줘`);
+    await fireEvent.press(screen.getByTestId('chat-send'));
+    expect(await screen.findByText('g1jg8m...fvsqf5')).toBeTruthy();
+    await waitFor(() => expect(env.container.aiHistoryService.get({ networkId: network.id, accountId: account.id }, 'thread-1')?.turns[0]?.nfts?.address).toBe(FOREIGN));
 
     await fireEvent.press(await screen.findByRole('button', { name: 'Gnoswap NFT #4' }));
 

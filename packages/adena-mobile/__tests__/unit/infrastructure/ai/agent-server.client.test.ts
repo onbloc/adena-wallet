@@ -81,7 +81,7 @@ describe('AgentServerClient', () => {
 
     await expect(collect(run())).resolves.toEqual([
       { type: 'tool-call', id: 'call_1', name: 'get_balance' },
-      { type: 'tool-result', id: 'call_1', name: 'get_balance', content: BALANCE, failed: false },
+      { type: 'tool-result', id: 'call_1', name: 'get_balance', content: BALANCE, failed: false, lookup: {} },
       { type: 'text', delta: 'You ' },
       { type: 'text', delta: 'hold GNOT.' },
     ]);
@@ -105,7 +105,7 @@ describe('AgentServerClient', () => {
     const failed = messages(5, { content: '{"error":"lookup_unavailable"}', type: 'ToolMessageChunk', name: 'get_balance', tool_call_id: 'c', status: 'error' });
     const { run, collect } = setup([[failed, end(7)]]);
 
-    await expect(collect(run())).resolves.toEqual([{ type: 'tool-result', id: 'c', name: 'get_balance', content: '{"error":"lookup_unavailable"}', failed: true }]);
+    await expect(collect(run())).resolves.toEqual([{ type: 'tool-result', id: 'c', name: 'get_balance', content: '{"error":"lookup_unavailable"}', failed: true, lookup: null }]);
   });
 
   it('passes along what a tool handed to the app and not to the model, as the server sends it', async () => {
@@ -116,7 +116,7 @@ describe('AgentServerClient', () => {
 
     await expect(collect(run())).resolves.toEqual([
       { type: 'tool-result', id: 'c', name: 'prepare_transfer', content: '{"status":"prepared"}', artifact: proposal, failed: false },
-      { type: 'tool-result', id: 'd', name: 'get_balance', content: BALANCE, artifact: undefined, failed: false },
+      { type: 'tool-result', id: 'd', name: 'get_balance', content: BALANCE, artifact: undefined, failed: false, lookup: null },
     ]);
   });
 
@@ -148,11 +148,45 @@ describe('AgentServerClient', () => {
 
     await expect(collect(run())).resolves.toEqual([
       { type: 'tool-call', id: 'call_1', name: 'get_balance' },
-      { type: 'tool-result', id: 'call_1', name: 'get_balance', content: BALANCE, failed: false },
+      { type: 'tool-result', id: 'call_1', name: 'get_balance', content: BALANCE, failed: false, lookup: {} },
       { type: 'text', delta: 'You ' },
       { type: 'text', delta: 'hold GNOT.' },
     ]);
     expect(streams.map(stream => stream.headers)).toEqual([{ 'Last-Event-ID': '0' }, { 'Last-Event-ID': 'run_event_11' }]);
+  });
+
+  it('binds interleaved lookup arguments to the right results across a reconnect', async () => {
+    const external = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
+    const first = messages(5, aiChunk({
+      id: 'model-1',
+      tool_call_chunks: [
+        { id: 'nft', name: 'get_nfts', index: 0, args: `{"address":"${external.slice(0, 15)}` },
+        { id: 'balance', name: 'get_balance', index: 1, args: '{"address":"' },
+      ],
+    }));
+    const continuation = messages(7, aiChunk({
+      id: 'model-1',
+      tool_call_chunks: [
+        { id: null, name: null, index: 1, args: `${ACCOUNT}","scope":"native"}` },
+        { id: null, name: null, index: 0, args: `${external.slice(15)}"}` },
+      ],
+    }));
+    const result = (seq: number, name: string, id: string): SseEvent =>
+      messages(seq, { type: 'ToolMessageChunk', name, tool_call_id: id, content: '{}', status: 'success' });
+    const { run, collect } = setup([[first], [continuation, result(9, 'get_balance', 'balance'), result(10, 'get_nfts', 'nft'), end(11)]]);
+
+    expect((await collect(run())).filter(event => event.type === 'tool-result')).toEqual([
+      expect.objectContaining({ name: 'get_balance', lookup: { address: ACCOUNT } }),
+      expect.objectContaining({ name: 'get_nfts', lookup: { address: external } }),
+    ]);
+  });
+
+  it('does not assign a result to an invalid address from a complete tool call', async () => {
+    const call = messages(5, { id: 'model-1', type: 'ai', tool_calls: [{ id: 'nft', name: 'get_nfts', args: { address: 'not-a-wallet' } }] });
+    const result = messages(7, { type: 'tool', name: 'get_nfts', tool_call_id: 'nft', content: '{}', status: 'success' });
+    const { run, collect } = setup([[call, result, end(9)]]);
+
+    expect(await collect(run())).toContainEqual(expect.objectContaining({ type: 'tool-result', lookup: null }));
   });
 
   it('gives up after a few failed reconnects', async () => {

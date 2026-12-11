@@ -4,6 +4,7 @@ import { Account } from '../domain/account';
 import { AiRunEvent } from '../domain/ai';
 import { Network } from '../domain/network';
 import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
+import { normalizeAddress } from '../utils/address';
 import { AccountService } from './account.service';
 import { isPreparedProposal } from './ai-proposal';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
@@ -53,6 +54,7 @@ export class AiAssistantService implements AccountScopedData {
     const forward = (): void => control.abort();
     const running = this.activeRuns.get(account.id) ?? new Set<AbortController>();
     const announced = new Set<string>();
+    let asksForAnotherAddress: boolean | undefined;
 
     running.add(control);
     this.activeRuns.set(account.id, running);
@@ -83,7 +85,19 @@ export class AiAssistantService implements AccountScopedData {
 
         yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done' };
 
-        const card = event.failed ? null : toToolResultEvent(event.name, event.content, address);
+        const { lookup } = event;
+
+        if (lookup && !lookup.address) {
+          asksForAnotherAddress ??= prompt.match(/\bg1[0-9a-z]{38}\b/gi)?.some((candidate) => {
+            const target = normalizeAddress(candidate);
+
+            return target !== null && target !== address;
+          }) ?? false;
+        }
+
+        const card = failed || lookup === null || (lookup && !lookup.address && asksForAnotherAddress)
+          ? null
+          : toToolResultEvent(event.name, event.content, lookup?.address ?? address);
 
         if (card) {
           yield card;
