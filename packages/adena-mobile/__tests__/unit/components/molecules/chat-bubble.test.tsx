@@ -1,0 +1,91 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import React from 'react';
+
+import { ChatBubble } from '../../../../src/components/molecules';
+import { ChatMessageView } from '../../../../src/components/view-models';
+import { Trend } from '../../../../src/utils/price';
+
+const message = (overrides: Partial<ChatMessageView> = {}): ChatMessageView => ({ id: 'm1', role: 'assistant', text: 'Hello', ...overrides });
+
+describe('ChatBubble', () => {
+  it('renders the message text', async () => {
+    await render(<ChatBubble message={message({ role: 'user', text: 'Balance?' })} />);
+    expect(screen.getByText('Balance?')).toBeTruthy();
+  });
+
+  it('renders tool chips with their status, warnings and the error', async () => {
+    await render(
+      <ChatBubble
+        message={message({
+          tools: [{ id: 't1', label: 'Get balance', status: 'done' }, { id: 't2', label: 'Look up activity', status: 'running' }],
+          warnings: ['New recipient'],
+          error: 'Request failed',
+        })}
+      />,
+    );
+
+    expect(screen.getByLabelText('Get balance, done')).toBeTruthy();
+    expect(screen.getByLabelText('Look up activity, running')).toBeTruthy();
+    expect(screen.getByText('New recipient')).toBeTruthy();
+    expect(screen.getByText('Request failed')).toBeTruthy();
+  });
+
+  it('names the owner of looked-up balances, shortening an address', async () => {
+    const item = { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', quantity: '1 GNOT', trend: Trend.NEUTRAL, loading: false } as const;
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+    const { rerender } = await render(<ChatBubble message={message({ assets: [item], assetsOwner: { name: 'Account 1', address } })} />);
+
+    expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('Account 1 · g1jg8m...fvsqf5');
+    expect(screen.queryByText(address)).toBeNull();
+
+    await rerender(<ChatBubble message={message({ assets: [item], assetsOwner: { address } })} />);
+    expect(screen.getByTestId('chat-assets-owner')).toHaveTextContent('g1jg8m...fvsqf5');
+  });
+
+  it('names the owner of looked-up transactions above the list', async () => {
+    const sections = [{ title: '2025-01-02', items: [{ key: 'h1', title: 'Receive', description: 'From g1abc', tone: 'positive', failed: false, icon: 'activity' }] }] as ChatMessageView['activities'];
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    await render(<ChatBubble message={message({ activities: sections, activitiesOwner: { name: 'Account 1', address } })} />);
+
+    expect(screen.getByTestId('chat-activities-owner')).toHaveTextContent('Account 1 · g1jg8m...fvsqf5');
+    expect(screen.getByText('Receive')).toBeTruthy();
+  });
+
+  it('names the owner of looked-up NFTs above the grid', async () => {
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+    await render(<ChatBubble message={message({ nfts: [{ key: 'k1', title: '#1', subtitle: 'Collection', imageLoading: false }], nftsOwner: { address } })} />);
+
+    expect(screen.getByTestId('chat-nfts-owner')).toHaveTextContent('g1jg8m...fvsqf5');
+    expect(screen.getByText('#1')).toBeTruthy();
+  });
+
+  it('opens the swap screen with the handed-over swap from its card', async () => {
+    const onOpenSwap = jest.fn();
+    const swap = { title: 'Swap 1 GNOT → GNS', inputTokenId: 'ugnot', outputTokenId: 'gns', amount: '1' };
+
+    await render(<ChatBubble message={message({ swap })} onOpenSwap={onOpenSwap} />);
+    expect(screen.getByText('Swap 1 GNOT → GNS')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('chat-swap-open'));
+    expect(onOpenSwap).toHaveBeenCalledWith(swap);
+  });
+
+  it('shows a typing indicator before any text streams in', async () => {
+    await render(<ChatBubble message={message({ text: '', streaming: true })} />);
+    expect(screen.getByTestId('chat-typing')).toBeTruthy();
+  });
+
+  it('routes draft actions with the draft id', async () => {
+    const onReviewDraft = jest.fn();
+    const onDismissDraft = jest.fn();
+    const drafts = [{ id: 'd1', title: 'Send 1 GNOT', symbol: 'GNOT', rows: [], state: 'pending' as const }];
+
+    await render(<ChatBubble message={message({ drafts })} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} />);
+    await fireEvent.press(screen.getByTestId('chat-draft-review-d1'));
+    await fireEvent.press(screen.getByTestId('chat-draft-dismiss-d1'));
+
+    expect(onReviewDraft).toHaveBeenCalledWith('d1');
+    expect(onDismissDraft).toHaveBeenCalledWith('d1');
+  });
+});

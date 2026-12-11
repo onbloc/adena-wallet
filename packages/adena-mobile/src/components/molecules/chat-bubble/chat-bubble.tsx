@@ -1,0 +1,104 @@
+import React, { ReactElement } from 'react';
+import { View } from 'react-native';
+
+import { useThemeColors } from '../../../theme';
+import { Icon, Spinner, Text } from '../../atoms';
+import { ChatDraftView, ChatMessageView, ChatSwapView, ChatToolView } from '../../view-models';
+import { ActivityList } from '../activity-list';
+import { ChatAssetList, ChatOwnerLabel } from '../chat-asset-list';
+import { ChatDraftCard } from '../chat-draft-card';
+import { ChatNftGrid } from '../chat-nft-grid';
+import { ChatSwapCard } from '../chat-swap-card';
+import { ChatTransactionCard } from '../chat-transaction-card';
+import { InlineAlert } from '../inline-alert';
+import { useStyles } from './chat-bubble.styles';
+
+export interface ChatBubbleProps {
+  message: ChatMessageView;
+  onReviewDraft?: (draftId: string) => void;
+  onDismissDraft?: (draftId: string) => void;
+  onViewActivity?: () => void;
+  onOpenNft?: (key: string) => void;
+  onOpenTransaction?: (key: string) => void;
+  onOpenAsset?: (key: string) => void;
+  onOpenSwap?: (swap: ChatSwapView) => void;
+  // For the transaction card: copy a full value, open the explorer.
+  onCopyValue?: (value: string, message?: string) => void;
+  onOpenExplorer?: (url: string) => void;
+}
+
+const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.tool} accessibilityLabel={`${tool.label}, ${tool.status}`}>
+      {tool.status === 'running' && <Spinner size={14} tone='muted' />}
+      {tool.status === 'done' && <Icon name='check' size={14} color={colors.status.success} />}
+      {tool.status === 'error' && <Icon name='error' size={14} color={colors.status.error} />}
+      <Text variant='meta' color='secondary'>{tool.label}</Text>
+    </View>
+  );
+};
+
+// User text on the right, assistant text on the left with tool activity, warnings, errors and draft cards beneath.
+export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatBubbleProps): ReactElement => {
+  const styles = useStyles();
+  const isUser = message.role === 'user';
+  const hasBody = message.text.length > 0 || message.streaming;
+  const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
+  const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
+
+  return (
+    <View style={[styles.row, isUser ? styles.rowUser : styles.rowAssistant]} testID={`chat-bubble-${message.id}`}>
+      {hasBody && (
+        <View style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleAssistant]}>
+          {message.text.length > 0
+            ? <Text variant='body' color={isUser ? 'inverse' : 'primary'} selectable>{message.streaming ? `${message.text} ▍` : message.text}</Text>
+            : <Text variant='body' color='secondary' accessibilityLabel='Assistant is typing' testID='chat-typing'>…</Text>}
+        </View>
+      )}
+      {message.tools && message.tools.length > 0 && (
+        <View style={styles.tools}>
+          {message.tools.map(tool => <ToolChip key={tool.id} tool={tool} />)}
+        </View>
+      )}
+      {(message.warnings?.length || message.error || message.drafts?.length || message.nfts?.length || message.activities?.length || message.transaction || message.assets?.length || message.swap)
+        ? (
+            <View style={styles.attachments}>
+              {message.warnings?.map(warning => <InlineAlert key={warning} tone='warning' title={warning} />)}
+              {message.drafts?.map(draft => (
+                <ChatDraftCard
+                  key={draft.id}
+                  draft={draft}
+                  onReview={() => handleReview(draft)}
+                  onDismiss={() => handleDismiss(draft)}
+                  onViewActivity={() => onViewActivity?.()}
+                />
+              ))}
+              {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} onOpen={message.assetsOpenable ? (key): void => onOpenAsset?.(key) : undefined} /> : null}
+              {message.swap ? <ChatSwapCard swap={message.swap} onOpen={() => onOpenSwap?.(message.swap!)} /> : null}
+              {message.nfts?.length
+                ? (
+                    <View style={styles.owned} testID='chat-nfts-owned'>
+                      {message.nftsOwner && <ChatOwnerLabel owner={message.nftsOwner} testID='chat-nfts-owner' />}
+                      <ChatNftGrid items={message.nfts} more={message.nftsMore} onOpen={key => onOpenNft?.(key)} />
+                    </View>
+                  )
+                : null}
+              {message.activities?.length
+                ? (
+                    <View style={styles.owned} testID='chat-activities'>
+                      {message.activitiesOwner && <ChatOwnerLabel owner={message.activitiesOwner} testID='chat-activities-owner' />}
+                      <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />
+                    </View>
+                  )
+                : null}
+              {message.transaction ? <ChatTransactionCard transaction={message.transaction} onCopy={(value, text) => onCopyValue?.(value, text)} onOpenExplorer={url => onOpenExplorer?.(url)} /> : null}
+              {message.error && <InlineAlert tone='error' title={message.error} />}
+            </View>
+          )
+        : null}
+    </View>
+  );
+};

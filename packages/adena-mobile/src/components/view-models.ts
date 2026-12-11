@@ -60,3 +60,118 @@ export const MainTab = {
 } as const;
 
 export type MainTab = (typeof MainTab)[keyof typeof MainTab];
+
+export type ChatToolStatus = 'running' | 'done' | 'error';
+
+export interface ChatToolView {
+  id: string;
+  label: string;
+  status: ChatToolStatus;
+}
+
+// One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
+export interface ActivityDetailRowView {
+  label: string;
+  value: string;
+  // A truncated value keeps the full string reachable through a copy button.
+  copy?: { value: string; label: string; message?: string };
+  // Opens the value elsewhere: the transaction on its explorer.
+  open?: { url: string; label: string };
+}
+
+export interface ActivityDetailView {
+  // Type line, e.g. "Sent" or "Received +2".
+  title: string;
+  amountLabel?: string;
+  status: 'Confirmed' | 'Failed';
+  icon: ActivityItemView['icon'];
+  // e.g. "November 8, 2024 1:42 PM".
+  dateLabel?: string;
+  rows: ActivityDetailRowView[];
+  // Secondary rows behind "Show more".
+  moreRows: ActivityDetailRowView[];
+  hash: string;
+  explorerUrl?: string;
+  // e.g. "Gnoscan" or "Mintscan".
+  explorerName: string;
+}
+
+// A transaction drawn in the chat: a call has no title, since the indexer does not say which function it called.
+export type ChatTransactionView = Omit<ActivityDetailView, 'title'> & { title?: string };
+
+// A past conversation in the history list.
+export interface ChatHistoryItemView {
+  id: string;
+  // The first thing asked.
+  title: string;
+  // e.g. "Dec 4, 2026, 6:06 PM · 3 messages".
+  subtitle: string;
+}
+
+export type ChatDraftState = 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
+
+export interface ChatDraftView {
+  id: string;
+  // e.g. 'Send 1 GNOT' or 'Call Vote'.
+  title: string;
+  // Of the token a transfer moves; a call to a realm has none.
+  symbol?: string;
+  tokenLocalIcon?: LocalTokenIcon;
+  tokenImageUrl?: string;
+  // Pre-formatted fiat estimate of the amount, e.g. "≈ $12.30".
+  fiatLabel?: string;
+  rows: { label: string; value: string; multiline?: boolean }[];
+  state: ChatDraftState;
+  // Outcome detail shown under the state.
+  message?: string;
+}
+
+// A swap the assistant handed over: opens the swap screen with these prefilled.
+export interface ChatSwapView {
+  // e.g. 'Swap 1 GNOT → GNS'.
+  title: string;
+  inputTokenId?: string;
+  outputTokenId?: string;
+  amount?: string;
+  // The estimate for the amount, when the swap named one.
+  quote?: ChatSwapQuoteView;
+}
+
+export interface ChatSwapQuoteView {
+  status: 'loading' | 'ready' | 'expired' | 'unavailable';
+  rows: { label: string; value: string }[];
+  warning?: string;
+}
+
+export interface ChatMessageView {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  // Shows a typing indicator while the text grows.
+  streaming?: boolean;
+  // Inline error under the bubble.
+  error?: string;
+  warnings?: string[];
+  tools?: ChatToolView[];
+  drafts?: ChatDraftView[];
+  // NFTs the assistant looked up, drawn like the NFT tab does; `nftsMore` counts the ones not shown.
+  nfts?: NftCardView[];
+  nftsMore?: number;
+  nftsOwner?: ChatAssetOwner;
+  // Transactions the assistant looked up, grouped by day like the Activity tab, under `activitiesOwner`.
+  activities?: ActivitySectionView[];
+  activitiesOwner?: ChatAssetOwner;
+  // A single transaction the assistant looked up, drawn in place like the Activity detail.
+  transaction?: ChatTransactionView;
+  // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
+  assets?: AssetItemView[];
+  assetsOpenable?: boolean;
+  // Whose balances they are: the wallet's account name for its own, the address otherwise.
+  assetsOwner?: ChatAssetOwner;
+  swap?: ChatSwapView;
+}
+
+export interface ChatAssetOwner {
+  address: string;
+  name?: string;
+}

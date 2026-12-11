@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowLeftRight,
+  ArrowUp,
   Bell,
   Camera,
   Check,
@@ -34,6 +35,7 @@ import {
   LoaderCircle,
   Lock,
   LucideIcon,
+  MessageCircle,
   Palette,
   Plus,
   QrCode,
@@ -44,6 +46,7 @@ import {
   Settings,
   Share2,
   Shield,
+  Square,
   SquarePen,
   Trash2,
   TriangleAlert,
@@ -109,6 +112,9 @@ const ICONS = {
   help: CircleHelp,
   document: FileText,
   edit: SquarePen,
+  chat: MessageCircle,
+  arrowUp: ArrowUp,
+  stop: Square,
 } satisfies Record<string, LucideIcon | ((props: GlyphProps) => ReactElement)>;
 
 export type IconName = keyof typeof ICONS;

@@ -1,6 +1,8 @@
 // Shared sample data for page stories; public test addresses only.
+import { toApprovalReview, toRealmCallReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { DappMessageView } from '../components/pages';
-import { AssetItemView, NftCardView } from '../components/view-models';
+import { AssetItemView, ChatDraftView, ChatMessageView, NftCardView } from '../components/view-models';
+import { FeeTier } from '../domain/fee';
 
 export const SAMPLE_ADDRESS = 'g1semyl4hhfvkjmrg3e3ef8v0dkx0d6asffvakl4';
 export const SAMPLE_RECIPIENT = 'g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d';
@@ -29,3 +31,93 @@ export const SWAP_MESSAGES: DappMessageView[] = [
   { title: 'Call', details: [{ label: 'Function', value: 'Deposit' }, { label: 'Package', value: 'gno.land/r/gnoland/wugnot' }, { label: 'Send', value: '1 GNOT' }] },
   { title: 'Call', details: [{ label: 'Function', value: 'ExactInSwapRoute' }, { label: 'Package', value: 'gno.land/r/gnoswap/router' }, { label: 'Arguments', value: 'wugnot → GNS, 1000000, min 4550753' }] },
 ];
+
+export const CHAT_DRAFT: ChatDraftView = {
+  id: 'draft-1',
+  title: 'Send 1 GNOT',
+  symbol: 'GNOT',
+  tokenLocalIcon: 'gnot',
+  fiatLabel: '≈ $0.11',
+  rows: [
+    { label: 'From', value: 'Account 1' },
+    { label: 'To', value: SAMPLE_RECIPIENT, multiline: true },
+    { label: 'Network', value: 'Gno.land Mainnet' },
+  ],
+  state: 'pending',
+};
+
+export const CHAT_MESSAGES: ChatMessageView[] = [
+  { id: 'm1', role: 'user', text: 'What is my GNOT balance?' },
+  { id: 'm2', role: 'assistant', text: 'You hold 11,301.850689 GNOT on Gno.land Mainnet.', tools: [{ id: 't1', label: 'Get balance', status: 'done' }] },
+  { id: 'm3', role: 'user', text: `Send 1 GNOT to ${SAMPLE_RECIPIENT}` },
+  {
+    id: 'm4',
+    role: 'assistant',
+    text: 'I prepared the transfer. Review it before sending.',
+    warnings: ['This address has never received funds from you.'],
+    drafts: [CHAT_DRAFT],
+  },
+];
+
+const SAMPLE_FEE: TransactionReview['fee'] = {
+  options: [
+    { tier: FeeTier.SLOW, label: 'Slow', feeLabel: '0.1003 GNOT' },
+    { tier: FeeTier.AVERAGE, label: 'Average', feeLabel: '0.1103 GNOT' },
+    { tier: FeeTier.FAST, label: 'Fast', feeLabel: '0.1204 GNOT' },
+  ],
+  selected: FeeTier.AVERAGE,
+  onSelect: () => undefined,
+  customAdjustment: '1',
+  onChangeCustomAdjustment: () => undefined,
+  tooLow: false,
+};
+
+export const CHAT_REVIEW: TransactionReviewSheetProps = {
+  review: toTransferReview({
+    amountLabel: '1 GNOT',
+    amountValue: '1',
+    symbol: 'GNOT',
+    amountFiatLabel: '≈ $0.11',
+    recipientAddress: SAMPLE_RECIPIENT,
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
+    fee: SAMPLE_FEE,
+    totalLabel: '1.1103 GNOT',
+    totalFiatLabel: '≈ $0.12',
+  }),
+  confirming: false,
+  onConfirm: () => undefined,
+  onClose: () => undefined,
+};
+
+export const CHAT_APPROVAL_REVIEW: TransactionReviewSheetProps = {
+  review: toApprovalReview({
+    amountLabel: '10 GNS',
+    amountValue: '10',
+    symbol: 'GNS',
+    spenderName: 'Carol',
+    spenderAddress: SAMPLE_RECIPIENT,
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
+    tokenRealm: 'gno.land/r/gnoswap/gns',
+    fee: SAMPLE_FEE,
+  }),
+  confirming: false,
+  onConfirm: () => undefined,
+  onClose: () => undefined,
+};
+
+// A call to a realm function: the function as the headline, every argument the user signs below it.
+export const CHAT_REALM_REVIEW: TransactionReviewSheetProps = {
+  review: toRealmCallReview({
+    func: 'Vote',
+    pkgPath: 'gno.land/r/demo/poll',
+    args: [{ name: 'id', type: 'int', value: '3' }, { name: 'voter', type: 'bool', value: 'true' }],
+    fromName: 'Account 1',
+    networkName: 'Gno.land Mainnet',
+    fee: SAMPLE_FEE,
+  }),
+  confirming: false,
+  onConfirm: () => undefined,
+  onClose: () => undefined,
+};
