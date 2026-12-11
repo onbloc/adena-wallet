@@ -42,6 +42,12 @@ const ErrorRow = styled.span`
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+
+  svg {
+    flex-shrink: 0;
+  }
 `;
 
 const ValuedBalance = styled.span`
@@ -111,6 +117,7 @@ const TokenListItemBalance: React.FC<TokenListItemBalanceProps> = ({
           fontColor='white'
           fontStyleKey='body2Reg'
           minimumFontSize='11px'
+          truncateDecimal
         />
       </ErrorRow>
     );
