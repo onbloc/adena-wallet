@@ -1,4 +1,8 @@
-import { keepingApprovalOpen } from '@common/utils/approval-response';
+import {
+  isResultAnswered,
+  keepingApprovalOpen,
+  markResultAnswered,
+} from '@common/utils/approval-response';
 import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import TransactionResult from '@components/molecules/transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -39,8 +43,14 @@ const ApproveTransactionResult: React.FC = () => {
     if (!response || answerRef.current) {
       return;
     }
+    // Reached again (back from History, reload): the dApp already has it.
+    if (isResultAnswered(location.key)) {
+      answerRef.current = Promise.resolve();
+      return;
+    }
+    markResultAnswered(location.key);
     answerRef.current = chrome.runtime.sendMessage(keepingApprovalOpen(response)).catch(() => undefined);
-  }, [response]);
+  }, [response, location.key]);
 
   // Closing before the answer is delivered can sever the message channel, and the
   // background would then reply TRANSACTION_REJECTED for a submitted transaction.

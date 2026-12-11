@@ -1,6 +1,8 @@
+import { isApprovalActedOn, markApprovalActedOn } from './approval-response';
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
+  closeIfPopupActedOn,
   isApprovalSuperseded,
   leaveIfApprovalEnded,
   setSidePanelApprovalActiveKeyReader,
@@ -156,5 +158,51 @@ describe('isApprovalSuperseded', () => {
     setSidePanelApprovalActiveKeyReader(() => 'k2');
 
     expect(isApprovalSuperseded('k1')).toBe(false);
+  });
+});
+
+describe('a request a popup already acted on', () => {
+  beforeEach(() => {
+    window.close = vi.fn();
+    window.sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    window.sessionStorage.clear();
+    setSidePanelApprovalCloser(null);
+    setSidePanelApprovalActiveKeyReader(null);
+    setSidePanelApprovalReserver(null);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('is recorded when a popup begins answering, and refused after that', async () => {
+    window.history.replaceState(null, '', '/popup.html');
+
+    await expect(beginAnsweringApproval('k1')).resolves.toBe(true);
+    expect(isApprovalActedOn('k1')).toBe(true);
+    expect(window.close).not.toHaveBeenCalled();
+
+    // Reached again with the back button or a reload.
+    expect(closeIfPopupActedOn('k1')).toBe(true);
+    expect(leaveIfApprovalEnded('k1')).toBe(true);
+    await expect(beginAnsweringApproval('k1')).resolves.toBe(false);
+    expect(window.close).toHaveBeenCalledTimes(3);
+
+    expect(leaveIfApprovalEnded('k2')).toBe(false);
+  });
+
+  it('does not touch the side panel, which follows the request the background holds', async () => {
+    window.history.replaceState(null, '', '/sidepanel.html');
+    const closer = vi.fn();
+    setSidePanelApprovalCloser(closer);
+    setSidePanelApprovalActiveKeyReader(() => 'k1');
+    setSidePanelApprovalReserver(async () => true);
+    // A dApp that reuses a key: an earlier request with it was acted on.
+    markApprovalActedOn('k1');
+
+    expect(closeIfPopupActedOn('k1')).toBe(false);
+    await expect(beginAnsweringApproval('k1')).resolves.toBe(true);
+    expect(closer).not.toHaveBeenCalled();
+    expect(window.close).not.toHaveBeenCalled();
   });
 });

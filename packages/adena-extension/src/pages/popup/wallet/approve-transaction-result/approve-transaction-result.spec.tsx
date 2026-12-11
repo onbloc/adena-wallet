@@ -31,6 +31,7 @@ describe('Approve transaction result', () => {
   const sendMessage = vi.fn(async () => undefined);
 
   beforeEach(() => {
+    window.sessionStorage.clear();
     sendMessage.mockClear();
     mocks.navigate.mockClear();
     window.close = vi.fn();
@@ -78,5 +79,25 @@ describe('Approve transaction result', () => {
 
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(mocks.navigate).toHaveBeenCalledWith('/history');
+  });
+
+  const renderEntry = (key: string, answer = response): (() => void) => render(
+    <MemoryRouter initialEntries={[{ pathname: '/approve/wallet/transaction/result', state: { response: answer }, key }]}>
+      <ApproveTransactionResult />
+    </MemoryRouter>,
+  ).unmount;
+
+  it('does not answer again when the same result entry is reached again (back from History, reload)', () => {
+    renderEntry('entry-1')();
+    renderEntry('entry-1');
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a later request that reuses the key from its own result entry', () => {
+    renderEntry('entry-1')();
+    renderEntry('entry-2');
+
+    expect(sendMessage).toHaveBeenCalledTimes(2);
   });
 });

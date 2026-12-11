@@ -21,7 +21,9 @@ import { refreshSessionMetadataFromChain } from '@common/utils/session-guard-met
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
+  closeIfPopupActedOn,
   leaveIfApprovalEnded,
+  noteApprovalAnsweredInPopup,
 } from '@common/utils/side-panel-approval';
 import { parseSimulateErrors } from '@common/utils/transaction-error-parser';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
@@ -721,6 +723,11 @@ const ApproveTransactionContainer: React.FC = () => {
     checkLockWallet();
   }, [walletService]);
 
+  // Reached again (back button, reload) after this popup acted on the request.
+  useEffect(() => {
+    closeIfPopupActedOn(requestData?.key);
+  }, [requestData?.key]);
+
   useEffect(() => {
     if (location.search) {
       initRequestData();
@@ -832,6 +839,7 @@ const ApproveTransactionContainer: React.FC = () => {
   // keepOpen: the result screen stays until the user closes it.
   const answerResult = useCallback((keepOpen: boolean): Promise<void> => {
     if (!answeredResultRef.current) {
+      noteApprovalAnsweredInPopup(requestData?.key);
       answeredResultRef.current = (async (): Promise<void> => {
         // Without a response (the send stopped before broadcasting) it still answers and keeps the screen.
         const answer = response

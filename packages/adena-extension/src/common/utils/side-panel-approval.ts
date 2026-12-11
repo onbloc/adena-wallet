@@ -1,3 +1,4 @@
+import { isApprovalActedOn, markApprovalActedOn } from './approval-response';
 import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
@@ -42,12 +43,40 @@ export const closeApprovalSurface = (requestKey?: string): void => {
 };
 
 /**
+ * Popup only: closes the window when it already acted on this request, which
+ * a result screen kept open, so its history can lead back to the approval.
+ * The side panel relies on the background's active request instead.
+ */
+export const closeIfPopupActedOn = (requestKey: string | undefined): boolean => {
+  if (isSidePanelSurface() || !isApprovalActedOn(requestKey)) {
+    return false;
+  }
+  window.close();
+  return true;
+};
+
+/**
+ * Popup only: records that this window answered its request without passing
+ * beginAnsweringApproval (e.g. a send that stopped before broadcasting).
+ */
+export const noteApprovalAnsweredInPopup = (requestKey: string | undefined): void => {
+  if (!isSidePanelSurface()) {
+    markApprovalActedOn(requestKey);
+  }
+};
+
+/**
  * Call before an approval acts on its request (connects, broadcasts, adds a
  * network). In the side panel the background may already have ended the
  * request, e.g. a newer one replaced it; the screen is left instead and true
- * is returned. A popup window is closed when its request ends, so it never is.
+ * is returned. A popup that already acted on its request is closed the same
+ * way: a result keeps the popup open, so the back button or a reload can reach
+ * the approval again.
  */
 export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean => {
+  if (closeIfPopupActedOn(requestKey)) {
+    return true;
+  }
   // Without a key there is nothing to match, and closing would end whichever approval is active.
   if (!isSidePanelSurface() || !sidePanelApprovalActiveKeyReader || requestKey === undefined) {
     return false;
@@ -74,7 +103,11 @@ export const beginAnsweringApproval = async (requestKey: string | undefined): Pr
   if (leaveIfApprovalEnded(requestKey)) {
     return false;
   }
-  if (!isSidePanelSurface() || requestKey === undefined || !sidePanelApprovalReserver) {
+  if (!isSidePanelSurface()) {
+    markApprovalActedOn(requestKey);
+    return true;
+  }
+  if (requestKey === undefined || !sidePanelApprovalReserver) {
     return true;
   }
   if (await sidePanelApprovalReserver(requestKey)) {
