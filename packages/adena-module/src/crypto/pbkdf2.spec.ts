@@ -1,7 +1,14 @@
+import sodium from 'libsodium-wrappers-sumo';
+
 import { toHex, toUtf8 } from '../encoding';
 import { pbkdf2Sha512 } from './pbkdf2';
 
 describe('pbkdf2Sha512', () => {
+  // libsodium seeds itself from crypto.getRandomValues while loading; let it finish before crypto is stubbed.
+  beforeAll(async () => {
+    await sodium.ready;
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });
