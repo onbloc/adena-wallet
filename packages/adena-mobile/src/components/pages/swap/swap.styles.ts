@@ -1,6 +1,9 @@
 import { fontFamily, makeStyles, radius, sizes, spacing, typography } from '../../../theme';
 
 const FLIP_SIZE = 32;
+// Touch height of the flip button; the extra height hangs over the gaps around the arrow.
+const FLIP_TOUCH_SIZE = 48;
+const FLIP_OVERHANG = (FLIP_TOUCH_SIZE - FLIP_SIZE) / 2;
 const NETWORK_FEE_HEIGHT = 32;
 
 export const useStyles = makeStyles(colors => ({
@@ -42,8 +45,18 @@ export const useStyles = makeStyles(colors => ({
   max: { minHeight: 24, paddingHorizontal: spacing.space4, borderRadius: radius.smallControl, alignItems: 'center', justifyContent: 'center' },
   maxPressed: { backgroundColor: colors.background.pressed },
   maxSpacer: { opacity: 0 },
-  // Plain arrow between the cards, centered 24pt below the pay card.
-  flipRow: { height: FLIP_SIZE, marginTop: spacing.space8, alignItems: 'center', justifyContent: 'center' },
+  // Plain arrow between the cards, centered 24pt below the pay card. The row is
+  // 48pt tall for a 48pt touch target and overlaps the receive card by 8pt
+  // (drawn above it, transparent), so the arrow and the cards stay where they were.
+  flipRow: {
+    height: FLIP_TOUCH_SIZE,
+    marginTop: spacing.space8 - FLIP_OVERHANG,
+    marginBottom: -FLIP_OVERHANG,
+    zIndex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flipTouch: { width: FLIP_SIZE, height: FLIP_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' },
   flip: {
     width: FLIP_SIZE,
     height: FLIP_SIZE,

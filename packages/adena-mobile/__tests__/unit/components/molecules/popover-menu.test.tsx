@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Dimensions, StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet, View } from 'react-native';
 
 import { Text } from '../../../../src/components/atoms';
 import { PopoverMenu } from '../../../../src/components/molecules';
@@ -52,5 +52,52 @@ describe('PopoverMenu', () => {
 
     expect(windowWidth - style.left - 240).toBeGreaterThanOrEqual(8);
     trigger.x = 16;
+  });
+
+  type Measure = (callback: (x: number, y: number, width: number, height: number) => void) => void;
+  // open() measures the card first, then the viewport it scrolls in.
+  const measureCardThenViewport = (card: number[], viewport: number[]): void => {
+    const { default: nativeMethods } = jest.requireActual<{ default: { measureInWindow: jest.Mock<void, Parameters<Measure>> } }>('@react-native/jest-preset/jest/MockNativeMethods');
+
+    nativeMethods.measureInWindow
+      .mockImplementationOnce(callback => callback(card[0], card[1], card[2], card[3]))
+      .mockImplementationOnce(callback => callback(viewport[0], viewport[1], viewport[2], viewport[3]));
+  };
+
+  const renderClipped = async (): Promise<void> => {
+    const viewportRef = React.createRef<React.ComponentRef<typeof View>>();
+
+    await render(
+      <View ref={viewportRef}>
+        <PopoverMenu
+          items={[{ key: 'hide', label: 'Hide NFT', onPress: jest.fn() }]}
+          renderTrigger={open => <Text onPress={open}>Card</Text>}
+          clipRef={viewportRef}
+        />
+      </View>,
+    );
+  };
+
+  it('cuts the lit card to the part visible in its scroll viewport', async () => {
+    // The card's top 50pt has scrolled under the header that ends at y=350.
+    measureCardThenViewport([16, 300, 165, 200], [0, 350, 400, 600]);
+    await renderClipped();
+    await fireEvent.press(screen.getByText('Card'));
+
+    const lifted = screen.getByTestId('popover-lifted', { includeHiddenElements: true });
+    const clip = StyleSheet.flatten(lifted.props.style);
+    const card = StyleSheet.flatten(lifted.children[0] && typeof lifted.children[0] !== 'string' ? lifted.children[0].props.style : {});
+
+    expect(clip).toMatchObject({ top: 350, left: 16, width: 165, height: 150, overflow: 'hidden' });
+    expect(card).toMatchObject({ top: -50, left: 0, width: 165, height: 200 });
+  });
+
+  it('draws no lit card when none of it is visible in its viewport', async () => {
+    measureCardThenViewport([16, 100, 165, 200], [0, 350, 400, 600]);
+    await renderClipped();
+    await fireEvent.press(screen.getByText('Card'));
+
+    expect(screen.queryByTestId('popover-lifted', { includeHiddenElements: true })).toBeNull();
+    expect(screen.getByTestId('popover-menu')).toBeTruthy();
   });
 });

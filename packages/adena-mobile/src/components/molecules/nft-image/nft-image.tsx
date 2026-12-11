@@ -1,11 +1,39 @@
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { DimensionValue, Image, View } from 'react-native';
-import { SvgUri, SvgXml } from 'react-native-svg';
+import { SvgXml } from 'react-native-svg';
 
 import { assets } from '../../../assets';
 import { ImageSourceKind, resolveImageSource } from '../../../utils/image-source';
 import { Skeleton, Text } from '../../atoms';
 import { useStyles } from './nft-image.styles';
+import { getLoadedSvg, loadSvg } from './remote-svg-cache';
+
+// Draws a remote SVG from the shared cache, so a second mount shows it at once.
+const RemoteSvg = ({ uri, onError }: { uri: string; onError: () => void }): ReactElement | null => {
+  const [xml, setXml] = useState(() => getLoadedSvg(uri) ?? null);
+  const onErrorRef = useRef(onError);
+
+  onErrorRef.current = onError;
+
+  useEffect(() => {
+    if (xml !== null) {
+      return;
+    }
+
+    let current = true;
+
+    loadSvg(uri).then(
+      loadedXml => current && setXml(loadedXml),
+      () => current && onErrorRef.current(),
+    );
+
+    return (): void => {
+      current = false;
+    };
+  }, [uri, xml]);
+
+  return xml === null ? null : <SvgXml xml={xml} width='100%' height='100%' onError={onError} />;
+};
 
 export interface NftImageProps {
   uri?: string | null;
@@ -38,7 +66,7 @@ export const NftImage = ({ uri, loading = false, size = '100%', retryKey, placeh
   return (
     <View style={[styles.frame, { width: size }]}>
       {source.kind === ImageSourceKind.SVG_XML && <SvgXml key={uri ?? ''} xml={source.xml} width='100%' height='100%' onError={handleError} />}
-      {source.kind === ImageSourceKind.SVG_URI && <SvgUri key={source.uri} uri={source.uri} width='100%' height='100%' onError={handleSvgUriError} />}
+      {source.kind === ImageSourceKind.SVG_URI && <RemoteSvg key={source.uri} uri={source.uri} onError={handleSvgUriError} />}
       {source.kind === ImageSourceKind.RASTER && (
         <Image key={source.uri} source={{ uri: source.uri }} style={styles.fill} resizeMode='cover' onError={handleImageError} accessibilityIgnoresInvertColors />
       )}

@@ -336,7 +336,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   const styles = useStyles();
   const { height } = useWindowDimensions();
   const colors = useThemeColors();
-  const flipStyle = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
+  const flipStyle = (pressed: boolean): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
   // The modal closes by swipe-down or the system back; screen reader users also get a close button and the escape gesture.
   const screenReader = useScreenReaderEnabled();
   const closeButton = screenReader && <IconButton icon='close' accessibilityLabel='Close' onPress={props.onClose} testID='swap-close' />;
@@ -402,8 +402,19 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
               max={{ loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
             />
             <View style={styles.flipRow}>
-              <Pressable accessibilityRole='button' accessibilityLabel='Switch tokens' onPress={props.onFlip} style={flipStyle} hitSlop={8} testID='swap-flip'>
-                <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+              <Pressable
+                accessibilityRole='button'
+                accessibilityLabel='Switch tokens'
+                onPress={props.onFlip}
+                style={styles.flipTouch}
+                hitSlop={{ left: 8, right: 8 }}
+                testID='swap-flip'
+              >
+                {({ pressed }) => (
+                  <View style={flipStyle(pressed)}>
+                    <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+                  </View>
+                )}
               </Pressable>
             </View>
             <SwapCard
