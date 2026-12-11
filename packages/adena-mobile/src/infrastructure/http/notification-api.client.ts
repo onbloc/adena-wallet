@@ -22,6 +22,8 @@ export interface DeviceRegistration {
   subscriptions: DeviceSubscription[];
   // Only these categories are pushed.
   topics: NotificationTopic[];
+  // Relay session topics; a request published on one wakes this device. Omitted when empty.
+  relayTopics?: string[];
   locale: string;
 }
 

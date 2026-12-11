@@ -10,7 +10,7 @@ import { FakeHttpClient } from '../../helpers/fake-http';
 const SERVICE_KEYS: (keyof Services)[] = [
   'walletService', 'accountService', 'accountPhotoService', 'hapticsService', 'networkService', 'balanceService', 'tokenService', 'priceService',
   'marketDataService', 'nftService', 'activityService', 'addressBookService', 'onrampService', 'appResetService',
-  'transactionService', 'swapService', 'dappService', 'connectedAppService', 'preferenceService', 'migrationService', 'cloudBackupService',
+  'transactionService', 'swapService', 'dappService', 'connectedAppService', 'preferenceService', 'migrationService', 'cloudBackupService', 'relayService',
 ];
 
 const network = (family: ChainFamily): Network => ({ family } as Network);

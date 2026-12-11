@@ -7,13 +7,17 @@ import { ContainerProvider } from '../../src/di/container-provider';
 import { Account } from '../../src/domain/account';
 import { ChainFamily, Network } from '../../src/domain/network';
 import { NOOP_NOTIFICATION_API } from '../../src/infrastructure/http/notification-api.client';
+import { StorageConnectedAppRepository } from '../../src/repositories/connected-app.repository';
 import { StorageNotificationSettingRepository } from '../../src/repositories/notification-setting.repository';
 import { StoragePreferenceRepository } from '../../src/repositories/preference.repository';
+import { MemoryRelaySessionRepository } from '../../src/repositories/relay-session.repository';
 import { AccountService } from '../../src/services/account.service';
 import { BackupReminder } from '../../src/services/backup-reminder';
+import { ConnectedAppService } from '../../src/services/connected-app.service';
 import { NetworkService } from '../../src/services/network.service';
 import { NotificationService, UNAVAILABLE_PUSH_MESSAGING } from '../../src/services/notification.service';
 import { PreferenceService } from '../../src/services/preference.service';
+import { RelayService } from '../../src/services/relay.service';
 import { MemoryKeyValueStore } from '../../src/storage/memory-key-value-store';
 
 export const NETWORK: Network = {
@@ -42,6 +46,14 @@ export const createTestNotificationService = (): NotificationService => new Noti
   {} as NetworkService,
 );
 
+// No relay configured: pairing QR codes are refused and nothing connects.
+export const createTestRelayService = (): RelayService => new RelayService(
+  new MemoryRelaySessionRepository(),
+  null,
+  new ConnectedAppService(new StorageConnectedAppRepository(new MemoryKeyValueStore())),
+  {} as AccountService,
+);
+
 // Infinite gcTime: a mutation's default 5 min gc timer would keep Jest from exiting.
 export const createTestQueryClient = (): QueryClient =>
   new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
@@ -55,6 +67,7 @@ export const createWrapper = (services: Partial<Record<keyof AppContainer, unkno
     preferenceService: new PreferenceService(new StoragePreferenceRepository(new MemoryKeyValueStore())),
     backupReminder: new BackupReminder(new MemoryKeyValueStore()),
     notificationService: createTestNotificationService(),
+    relayService: createTestRelayService(),
     ...services,
   } as unknown as AppContainer;
   const Wrapper = ({ children }: PropsWithChildren): ReactElement => (

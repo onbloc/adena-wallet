@@ -116,6 +116,8 @@ export class DappService {
     private readonly connectedAppService: ConnectedAppService,
     private readonly processedRequests: ProcessedDappRequestRepository = new MemoryProcessedDappRequestRepository(),
     private readonly now: () => number = Date.now,
+    // Throws when the transport behind a request is gone (e.g. a disconnected relay session).
+    private readonly assertActive: (request: DappRequest) => void = () => undefined,
   ) {}
 
   // callerPackage: Android's launching package (InjectSheetActivity), never a payload field.
@@ -190,6 +192,13 @@ export class DappService {
 
     if (isWatchAccount(account)) {
       throw new AppError(AppErrorCode.VIEW_ONLY_ACCOUNT, VIEW_ONLY_ACCOUNT_MESSAGE);
+    }
+
+    this.assertActive(request);
+
+    // The message reaches the dApp, so it names no account.
+    if (request.accountId !== undefined && request.accountId !== account.id) {
+      throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app is connected to another account. Switch to that account in Adena and try again.');
     }
 
     // Like the extension's checkEstablished: transactions need a prior connect from this origin
@@ -326,6 +335,9 @@ export class DappService {
     if (request.expiresAt !== undefined && request.expiresAt < this.now()) {
       throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This request has expired');
     }
+
+    // Likewise its relay session may have ended while it waited.
+    this.assertActive(request);
 
     if (this.isProcessed(request)) {
       throw duplicateRequest();

@@ -7,6 +7,8 @@ import { PushMessage } from '../services/notification.service';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
 
+const isRelayPush = (message: PushMessage): boolean => message.data.type === 'relay_request';
+
 // Re-registers the device with the push server whenever the watched accounts or network may have
 // changed (unlock, revision bump, foreground, token refresh), shows foreground pushes as toasts, and
 // opens the account's activity when a push is tapped.
@@ -50,6 +52,11 @@ export const useNotificationSync = (navigationReady: boolean): void => {
 
     const shown = new Set<number>();
     const stop = notificationService.onForegroundMessage((message) => {
+      // The relay delivers the request itself while the app is open.
+      if (isRelayPush(message)) {
+        return;
+      }
+
       const text = [message.title, message.body].filter(Boolean).join('\n');
 
       if (text) {
@@ -88,7 +95,8 @@ export const useNotificationSync = (navigationReady: boolean): void => {
 
     handledRef.current = opened;
 
-    if (sameTap) {
+    // A relay request is shown by the relay once the app reconnects.
+    if (sameTap || isRelayPush(opened)) {
       return;
     }
 

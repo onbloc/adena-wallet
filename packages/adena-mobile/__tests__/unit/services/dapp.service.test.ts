@@ -1,11 +1,12 @@
 import { fromBase64 } from '@cosmjs/encoding';
 import { Tx } from '@gnolang/tm2-js-client';
 
-import { AppError, isAppError, TransactionPendingError } from '../../../src/core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
+import { DappService } from '../../../src/services/dapp.service';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -101,6 +102,23 @@ describe('DappService', () => {
       expect(() => service.resolveContext(txRequest())).not.toThrow();
       container.accountService.selectAccount(second.id);
       expect(await codeOf(() => service.resolveContext(txRequest()))).toBe('NOT_CONNECTED');
+    });
+
+    it('answers a relay session request only with the account that approved the session', async () => {
+      const { container, service, txRequest } = await setup();
+      const first = container.accountService.getCurrentAccount()!;
+      const second = await container.accountService.createAccount(container.accountService.getKeyAccounts()[0].keyringId, 'HD_WALLET');
+      const relayed = { ...txRequest(), accountId: first.id };
+
+      expect(() => service.resolveContext(relayed)).not.toThrow();
+
+      // Connected on both accounts: the request must still not be signed by the other one.
+      container.connectedAppService.touch(relayed.callbackOrigin, relayed.dapp, second.id, container.networkService.getCurrentNetwork().id);
+      container.accountService.selectAccount(second.id);
+      const error = await catchError(() => service.resolveContext(relayed));
+
+      expect(isAppError(error, 'NOT_CONNECTED')).toBe(true);
+      expect((error as Error).message).toBe('This app is connected to another account. Switch to that account in Adena and try again.');
     });
 
     it('asks to switch to a signing account while a view-only wallet is selected', async () => {
@@ -251,6 +269,24 @@ describe('DappService', () => {
       expect(response).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '42' } });
       expect(gno.state.broadcasts).toHaveLength(1);
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id)?.lastUsedAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it('refuses to sign once the transport behind a reviewed request is gone', async () => {
+      const { container, txRequest } = await setup();
+      let active = true;
+      const guarded = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService, undefined, Date.now, () => {
+        if (!active) {
+          throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app was disconnected from Adena. Connect it again to continue.');
+        }
+      });
+      const request = txRequest();
+      const context = guarded.resolveContext(request);
+      const { draft } = await guarded.prepareTransaction(request, context);
+
+      active = false;
+      expect(await codeOf(() => guarded.approveTransaction(request, context, draft))).toBe('NOT_CONNECTED');
+      expect(guarded.isProcessed(request)).toBe(false);
+      expect(await codeOf(() => guarded.resolveContext(request))).toBe('NOT_CONNECTED');
     });
 
     it('answers nobody without a callback and keeps the broadcast for the app', async () => {

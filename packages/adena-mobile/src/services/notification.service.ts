@@ -61,6 +61,9 @@ export const UNAVAILABLE_PUSH_MESSAGING: PushMessaging = {
 
 export type NotificationListener = () => void;
 
+// Must match max_relay_topics on the push server.
+export const MAX_RELAY_TOPICS = 20;
+
 // The server answers 409 when the installation id is bound to another secret.
 const HTTP_CONFLICT = 409;
 
@@ -81,6 +84,8 @@ export class NotificationService {
     private readonly networkService: NetworkService,
     private readonly locale: () => string = () => 'en',
     private readonly signer: SubscriptionSigner = NO_SUBSCRIPTION_SIGNER,
+    // Connected web apps need pushes even while activity notifications are off.
+    private readonly relayTopics: () => string[] = () => [],
   ) {}
 
   getSettings(): NotificationSettings {
@@ -213,7 +218,7 @@ export class NotificationService {
   private async syncNow(): Promise<void> {
     const settings = this.repository.getSettings();
     const permission = await this.messaging.getPermission();
-    const active = settings.enabled && permission === NotificationPermission.GRANTED;
+    const active = (settings.enabled || this.relayTopics().length > 0) && permission === NotificationPermission.GRANTED;
     const synced = this.repository.getSyncedFingerprint();
 
     if (!active) {
@@ -257,11 +262,14 @@ export class NotificationService {
   }
 
   private async buildRegistration(identity: DeviceIdentity, settings: NotificationSettings): Promise<DeviceRegistration> {
+    const relayTopics = [...new Set(this.relayTopics())].sort().slice(0, MAX_RELAY_TOPICS);
+
     return {
       token: await this.messaging.getToken(),
       platform: this.messaging.platform,
-      subscriptions: await this.buildSubscriptions(identity),
-      topics: enabledTopics(settings.topics),
+      subscriptions: settings.enabled ? await this.buildSubscriptions(identity) : [],
+      topics: settings.enabled ? enabledTopics(settings.topics) : [],
+      ...(relayTopics.length > 0 ? { relayTopics } : {}),
       locale: this.locale(),
     };
   }

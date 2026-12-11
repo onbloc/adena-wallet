@@ -5,7 +5,17 @@ import { ConnectedAppRepository } from '../repositories/connected-app.repository
 const sameCaller = (app: ConnectedApp, callerPackage?: string): boolean => (app.callerPackage ?? null) === (callerPackage ?? null);
 
 export class ConnectedAppService {
+  private readonly listeners = new Set<() => void>();
+
   constructor(private readonly connectedAppRepository: ConnectedAppRepository) {}
+
+  // Called after connections are removed (disconnect, account removal, clear).
+  onRemoved(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
 
   getConnectedApps(): ConnectedApp[] {
     return [...this.connectedAppRepository.getAll()].sort((a, b) => b.lastUsedAt - a.lastUsedAt);
@@ -44,14 +54,21 @@ export class ConnectedAppService {
 
   disconnect(origin: string): void {
     this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll().filter(app => app.origin !== origin));
+    this.notifyRemoved();
   }
 
   removeAccount(accountId: string): void {
     this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll().filter(app => app.accountId !== accountId));
+    this.notifyRemoved();
   }
 
   clear(): void {
     this.connectedAppRepository.clear();
+    this.notifyRemoved();
+  }
+
+  private notifyRemoved(): void {
+    this.listeners.forEach(listener => listener());
   }
 
   private save(existing: ConnectedApp | undefined, fields: Omit<ConnectedApp, 'connectedAt' | 'lastUsedAt'>): ConnectedApp {
