@@ -8,6 +8,10 @@ const SETTLED_RESULT_POPUPS_KEY = 'SETTLED_RESULT_POPUPS';
 // added after it and never pruned by an older inventory.
 let queue: Promise<unknown> = Promise.resolve();
 
+// Settled in this worker, possibly not written yet. Read when each popup is
+// judged, so a cleanup already holding an inventory sees an answer accepted since.
+const settledInThisWorker = new Set<number>();
+
 const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
   const next = queue.then(task);
   queue = next.catch(() => undefined);
@@ -39,9 +43,11 @@ const updateIds = (update: (ids: number[]) => number[]): Promise<void> =>
   });
 
 export const keepSettledResultPopup = (windowId: number): void => {
+  settledInThisWorker.add(windowId);
   updateIds(ids => (ids.includes(windowId) ? ids : [...ids, windowId])).catch(() => undefined);
   const forget = (removedId: number): void => {
     if (removedId === windowId) {
+      settledInThisWorker.delete(windowId);
       updateIds(ids => ids.filter(id => id !== windowId)).catch(() => undefined);
       chrome.windows.onRemoved.removeListener(forget);
     }
@@ -57,23 +63,25 @@ export interface PopupInventory {
 /**
  * Lists the open windows with the settled result popups among them. Ids of
  * windows that no longer exist (closed while the worker was stopped) are
- * dropped. An unreadable list counts every popup as pending.
+ * dropped. An unreadable list counts every other popup as pending.
  */
 export const readPopupInventory = (): Promise<PopupInventory> =>
   enqueue(async () => {
     const windows = await chrome.windows.getAll({ populate: true });
+    let open: number[] = [];
     try {
       const ids = await readIds();
-      const open = ids.filter(id => windows.some(window => window.id === id));
+      open = ids.filter(id => windows.some(window => window.id === id));
       if (open.length !== ids.length) {
         await writeIds(open);
       }
-      return { windows, settled: new Set(open) };
     }
     catch {
-      return { windows, settled: new Set<number>() };
+      // Unreadable: only the popups settled in this worker are known.
     }
+    return { windows, settled: new Set(open) };
   });
 
 export const isPendingApprovalPopup = (window: chrome.windows.Window, settled: Set<number>): boolean =>
-  window.type === 'popup' && (window.id === undefined || !settled.has(window.id));
+  window.type === 'popup'
+  && (window.id === undefined || (!settled.has(window.id) && !settledInThisWorker.has(window.id)));

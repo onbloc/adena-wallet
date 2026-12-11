@@ -1,8 +1,7 @@
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
-import { existsAdenaPopups } from '@inject/agent-host/agent-popup';
 import type { InjectionMessage } from '@inject/message/message';
 
-import { createPopup, existsPopups, isPopupResponseSender, removePopups } from './common';
+import { createPopup, isPopupResponseSender, removePopups } from './common';
 
 const ORIGIN = 'chrome-extension://adena/';
 const POPUP_WINDOW = 7;
@@ -129,6 +128,18 @@ describe('removePopups', () => {
 
 describe('popup approval answers', () => {
   type Listener = (...args: unknown[]) => void;
+
+  // Each case is a fresh background: settled windows are remembered per worker,
+  // and these cases reuse window ids, which Chrome never does.
+  let createPopup: typeof import('./common').createPopup;
+  let existsPopups: typeof import('./common').existsPopups;
+  let removePopups: typeof import('./common').removePopups;
+  let existsAdenaPopups: typeof import('@inject/agent-host/agent-popup').existsAdenaPopups;
+  beforeEach(async () => {
+    vi.resetModules();
+    ({ createPopup, existsPopups, removePopups } = await import('./common'));
+    ({ existsAdenaPopups } = await import('@inject/agent-host/agent-popup'));
+  });
 
   const install = (): {
     remove: ReturnType<typeof vi.fn>;
@@ -278,6 +289,28 @@ describe('popup approval answers', () => {
 
     await removePopups();
     expect(remove.mock.calls).toEqual([[POPUP_WINDOW]]);
+  });
+
+  it('leaves a popup open that a running cleanup already listed and that answered meanwhile', async () => {
+    const { remove, answer } = install();
+    await createPopup('/approve', request, request, vi.fn());
+
+    const getAll = vi.mocked(chrome.windows.getAll);
+    const before = [...(await chrome.windows.getAll())];
+    let release: (() => void) | undefined;
+    getAll.mockImplementationOnce(
+      () => new Promise<chrome.windows.Window[]>((resolve) => {
+        release = (): void => resolve(before);
+      }),
+    );
+    const cleaning = removePopups();
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    release?.();
+    await cleaning;
+
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('lets an agent request through past a result popup but not past a pending one', async () => {
