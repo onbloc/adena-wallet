@@ -4,7 +4,11 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
-import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveChangingNetwork from '@components/pages/approve-changing-network/approve-changing-network/approve-changing-network';
 import { useAdenaContext } from '@hooks/use-context';
@@ -78,6 +82,10 @@ const ApproveChangingNetworkContainer: React.FC = () => {
           requestData?.key,
         ),
       );
+      return;
+    }
+    // The background may already have replaced this request; it must agree first.
+    if (!(await beginAnsweringApproval(requestData?.key))) {
       return;
     }
     const changed = await changeNetwork(network.id);

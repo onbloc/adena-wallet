@@ -180,6 +180,33 @@ describe('useSidePanelApprovalHost', () => {
     await waitFor(() => expect(result.current.location.pathname).toBe('/wallet'));
   });
 
+  it('does not proceed when the approval is closed while the reservation is in flight', async () => {
+    const { posted, fromHost } = setupChrome();
+    renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+
+    const reserved = beginAnsweringApproval('k1');
+    act(() => closeApprovalSurface('k1'));
+    // The background accepted before it saw the close.
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
+
+    expect(await reserved).toBe(false);
+  });
+
+  it('does not proceed when a newer approval opens while the reservation is in flight', async () => {
+    const { posted, fromHost } = setupChrome();
+    renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    const reserved = beginAnsweringApproval('k1');
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k2', path: '/approve/wallet/transaction?key=k2' });
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
+
+    expect(await reserved).toBe(false);
+  });
+
   it('does not proceed when the connection drops before the background answers', async () => {
     const { posted, fromHost, disconnectPort } = setupChrome();
     renderHost();

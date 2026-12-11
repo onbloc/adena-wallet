@@ -70,9 +70,16 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     }
   };
 
+  // Reservations still awaiting the background's answer are refused once the
+  // panel no longer holds their approval, so a late acceptance cannot revive it.
+  const failReservations = (): void => {
+    [...reservationsRef.current.values()].forEach(settle => settle(false));
+  };
+
   const releaseActiveApproval = (): void => {
     const key = activeKeyRef.current;
     activeKeyRef.current = null;
+    failReservations();
     if (key) {
       send({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key });
     }
@@ -98,23 +105,24 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       navigateTo(RoutePath.Wallet, { replace: true });
     };
 
-    const failReservations = (): void => {
-      [...reservationsRef.current.values()].forEach(settle => settle(false));
-    };
-
     const onHostMessage = (message: SidePanelHostMessage): void => {
       if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
+        failReservations();
         activeKeyRef.current = message.key;
         navigateTo(message.path);
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_RESERVED') {
-        reservationsRef.current.get(message.key)?.(message.accepted === true);
+        // Accepted only while its approval still owns the screen.
+        reservationsRef.current.get(message.key)?.(
+          message.accepted === true && message.key === activeKeyRef.current,
+        );
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_FINISHED') {
         if (message.key !== activeKeyRef.current) {
           return;
         }
         activeKeyRef.current = null;
+        failReservations();
         // The screen may already have moved on by itself, e.g. to History.
         if (isApprovalPathname(pathnameRef.current)) {
           goHome();
