@@ -9,8 +9,22 @@ jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
   const SvgUri = (props: object) => <View testID='svg-uri' {...props} />;
   const SvgXml = (props: object) => <View testID='svg-xml' {...props} />;
+  // Like the real parser: no root yields null, broken markup throws.
+  const parse = (xml: string) => {
+    const source = xml.trim();
 
-  return { __esModule: true, default: View, SvgUri, SvgXml };
+    if (!source) {
+      return null;
+    }
+
+    if (!source.endsWith('>')) {
+      throw new Error('Unclosed tag');
+    }
+
+    return { tag: /^<([a-zA-Z]+)/.exec(source)?.[1] ?? null };
+  };
+
+  return { __esModule: true, default: View, SvgUri, SvgXml, parse };
 });
 
 type Deferred = { resolve: (xml: string) => void; reject: () => void };
@@ -77,7 +91,7 @@ describe('NftImage', () => {
 
   it('falls back when a loaded remote SVG cannot be drawn', async () => {
     await render(<NftImage uri='https://x.io/a.svg' />);
-    await settle(() => requests.get('https://x.io/a.svg')?.[0].resolve('<svg'));
+    await settle(() => requests.get('https://x.io/a.svg')?.[0].resolve('<svg id="undrawable"/>'));
 
     await fireEvent(screen.getByTestId('svg-xml'), 'error');
 
@@ -100,11 +114,30 @@ describe('NftImage', () => {
     const uri = 'https://x.io/a.svg';
     const view = await render(<NftImage uri={uri} retryKey={0} />);
 
-    await settle(() => requests.get(uri)?.[0].resolve('<svg'));
+    await settle(() => requests.get(uri)?.[0].resolve('<svg id="undrawable"/>'));
     await fireEvent(screen.getByTestId('svg-xml'), 'error');
     expect(screen.queryByTestId('svg-xml')).toBeNull();
 
     await view.rerender(<NftImage uri={uri} retryKey={1} />);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
+
+    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="fixed"/>');
+  });
+
+  it.each([
+    ['a blank body', '  \n '],
+    ['markup without an svg root', '<html><body>Not found</body></html>'],
+    ['broken markup', '<svg'],
+  ])('treats a 200 with %s as a failed load and fetches it again on refresh', async (_case, body) => {
+    const uri = 'https://x.io/a.svg';
+    const { container, rerender } = await render(<NftImage uri={uri} retryKey={0} placeholderLabel='Art' />);
+
+    await settle(() => requests.get(uri)?.[0].resolve(body));
+    expect(screen.queryByTestId('svg-xml')).toBeNull();
+    expect(container.queryAll(node => node.props.children === 'Art').length).toBeGreaterThan(0);
+
+    await rerender(<NftImage uri={uri} retryKey={1} placeholderLabel='Art' />);
     expect(global.fetch).toHaveBeenCalledTimes(2);
     await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
 

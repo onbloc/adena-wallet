@@ -1,3 +1,5 @@
+import { parse } from 'react-native-svg';
+
 // Loaded artwork of remote SVGs, so a card mounted again (e.g. lifted above the
 // long-press menu) draws what is already on screen instead of fetching it anew.
 const MAX_UNUSED_ENTRIES = 32;
@@ -72,6 +74,12 @@ export const loadSvg = (uri: string): Promise<string> => {
       return response.text();
     })
     .then((xml) => {
+      // A 200 without a drawable <svg> root (blank body, HTML error page) is a
+      // failed load: it renders nothing and must not be cached, so a retry refetches.
+      if (parse(xml)?.tag !== 'svg') {
+        throw new Error(`No SVG root in ${uri}`);
+      }
+
       loaded.delete(uri);
       loaded.set(uri, xml);
       trim();
