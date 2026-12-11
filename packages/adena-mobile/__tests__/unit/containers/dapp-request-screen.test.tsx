@@ -1,0 +1,391 @@
+import { QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { Linking } from 'react-native';
+
+import { DappRequestPage, DappRequestPageProps } from '../../../src/components/pages';
+import { DappRequestScreen } from '../../../src/containers/main/dapp-request-screen';
+import { TransactionPendingError } from '../../../src/core/errors';
+import { decodeBase64Url } from '../../../src/deeplink/base64url';
+import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
+import { DappRequest } from '../../../src/domain/dapp';
+import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
+import { useSessionStore } from '../../../src/stores/session.store';
+import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
+
+jest.mock('../../../src/components/pages', () => {
+  const actual = jest.requireActual('../../../src/components/pages');
+
+  return { ...actual, DappRequestPage: jest.fn(actual.DappRequestPage) };
+});
+
+const ORIGIN = 'https://dapp.example.com';
+const pageProps = (): DappRequestPageProps => jest.mocked(DappRequestPage).mock.calls.at(-1)![0];
+const client = (): QueryClient => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
+
+const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
+
+const activate = (overrides: Partial<DappRequestPayload> = {}, patch: Partial<DappRequest> = {}): DappRequest => {
+  const url = buildDappRequestUrl({ version: 1, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides });
+  const request = { ...parseDappRequestUrl(url), ...patch } as DappRequest;
+
+  useDappRequestStore.getState().setActive({ url, request });
+  return request;
+};
+
+const callRequest = (address: string, chainId = 'gnoland-1'): Partial<DappRequestPayload> => ({
+  method: 'sign-and-broadcast',
+  expiresAt: Date.now() + 600_000,
+  chainId,
+  params: { memo: 'hello memo', messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] },
+});
+
+const connect = (env: TestEnv): void => {
+  const account = env.container.accountService.getCurrentAccount()!;
+
+  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
+};
+
+jest.setTimeout(30_000);
+
+describe('DappRequestScreen', () => {
+  const openURL = jest.mocked(Linking.openURL);
+
+  beforeEach(() => {
+    resetStores();
+    openURL.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('renders nothing without an active request', async () => {
+    const { env } = await setupWallet();
+
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('approves a connect request and answers through the callback', async () => {
+    const { env, address } = await setupWallet();
+
+    activate();
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('Connect request')).toBeTruthy();
+    expect(screen.getByText('dapp.example.com')).toBeTruthy();
+    expect(screen.getByText('Unverified app')).toBeTruthy();
+    expect(screen.getByText(env.container.accountService.getCurrentAccount()!.name)).toBeTruthy();
+    expect(screen.getByText('App permissions')).toBeTruthy();
+    expect(screen.queryByText('Memo')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'success', data: { address } });
+    expect(useDappRequestStore.getState()).toMatchObject({ active: null, inFlight: false });
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1);
+  });
+
+  it('rejects without going back when there is no screen below and swallows callback failures', async () => {
+    const { env } = await setupWallet();
+    const navigation = createMockNavigation();
+
+    navigation.canGoBack.mockReturnValue(false);
+    openURL.mockRejectedValue(new Error('no handler'));
+    activate();
+    await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState().active).toBeNull();
+  });
+
+  describe('Android back', () => {
+    type BeforeRemove = (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
+    const beforeRemove = (navigation: ReturnType<typeof createMockNavigation>): BeforeRemove => (navigation.addListener.mock.calls as unknown as [string, BeforeRemove][])
+      .filter(([event]) => event === 'beforeRemove').at(-1)![1];
+
+    it('answers the dApp like Cancel', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+      const preventDefault = jest.fn();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'GO_BACK' } }, preventDefault }));
+
+      expect(preventDefault).toHaveBeenCalled();
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
+      expect(useDappRequestStore.getState().active).toBeNull();
+    });
+
+    it('stays while the approval is in flight and lets a reset pass', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+      const preventDefault = jest.fn();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      useDappRequestStore.getState().setInFlight(true);
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'GO_BACK' } }, preventDefault }));
+      await act(async () => beforeRemove(navigation)({ data: { action: { type: 'RESET' } }, preventDefault }));
+
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect(openURL).not.toHaveBeenCalled();
+      expect(useDappRequestStore.getState().active).not.toBeNull();
+    });
+
+    it('answers Android back like Cancel and keeps the sheet while signing', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+      const beforeRemove = navigation.addListener.mock.calls.find(([event]) => event === 'beforeRemove')![1] as unknown as (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
+      const attempt = (): jest.Mock => {
+        const preventDefault = jest.fn();
+
+        beforeRemove({ data: { action: { type: 'GO_BACK' } }, preventDefault });
+        return preventDefault;
+      };
+
+      // The scrim does not dismiss the request sheet.
+      await fireEvent.press(screen.getByTestId('sheet-scrim'));
+      expect(navigation.goBack).not.toHaveBeenCalled();
+
+      useDappRequestStore.getState().setInFlight(true);
+      expect(attempt()).toHaveBeenCalled();
+      expect(openURL).not.toHaveBeenCalled();
+
+      useDappRequestStore.getState().setInFlight(false);
+      await act(async () => {
+        expect(attempt()).toHaveBeenCalled();
+      });
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+      expect(useDappRequestStore.getState().active).toBeNull();
+      // Once answered, leaving is no longer held back.
+      expect(attempt()).not.toHaveBeenCalled();
+    });
+  });
+
+  it('reports NOT_CONNECTED for a transaction from an unknown site', async () => {
+    const { env, address } = await setupWallet();
+
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText(`${ORIGIN} is not connected to this account. Connect the app first.`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'NOT_CONNECTED' } });
+  });
+
+  it('falls back to placeholders when no account is available', async () => {
+    const { env } = await setupWallet();
+
+    activate({}, { chainId: undefined });
+    env.container.accountService.clear();
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('No account available')).toBeTruthy();
+    // Network and wallet rows.
+    expect(screen.getAllByText('-')).toHaveLength(2);
+  });
+
+  it('shows the requested chain id when the network is not configured', async () => {
+    const { env, address } = await setupWallet();
+
+    activate(callRequest(address, 'unknown-9'));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('Network unknown-9 is not configured in Adena')).toBeTruthy();
+    expect(screen.getByText('unknown-9')).toBeTruthy();
+  });
+
+  it('signs and broadcasts a connected transaction', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('hello memo')).toBeTruthy();
+    expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    // gno.land/r/demo/counter is outside the verified namespaces.
+    expect(screen.getByText('Unverified smart contract')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('opens the transaction in the app when the request has no callback', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
+    expect(navigation.replace).toHaveBeenCalledWith('ActivityDetail', {
+      activity: expect.objectContaining({ hash: 'HASH', status: 'SUCCESS', from: address, networkFee: expect.objectContaining({ denom: 'ugnot' }) }),
+    });
+    expect(openURL).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState().active).toBeNull();
+  });
+
+  it('closes a rejected request without a callback and answers nobody', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: ORIGIN } });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().active).toBeNull());
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('signs once and ignores reject when approve is tapped twice before re-rendering', async () => {
+    const { env, address } = await setupWallet();
+    let settle: (url: string) => void = () => undefined;
+    const approveTransaction = jest.spyOn(env.container.dappService, 'approveTransaction')
+      .mockImplementation(() => new Promise<string>((resolve) => {
+        settle = resolve;
+      }));
+
+    connect(env);
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    const { onApprove, onReject } = pageProps();
+
+    await act(async () => {
+      onApprove();
+      onApprove();
+      onReject();
+    });
+    await waitFor(() => expect(approveTransaction).toHaveBeenCalledTimes(1));
+    expect(openURL).not.toHaveBeenCalled();
+    await act(async () => settle(`${ORIGIN}/cb?response=ok`));
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(approveTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it('stays on the request when the broadcast fails', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.dappService, 'approveTransaction').mockRejectedValue(new Error('broadcast failed'));
+    activate(callRequest(address));
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText('broadcast failed')).toBeTruthy();
+    expect(openURL).not.toHaveBeenCalled();
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(useDappRequestStore.getState()).toMatchObject({ inFlight: false, active: expect.anything() });
+  });
+
+  it('answers an unknown broadcast outcome with its code and hash, not a rejection', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValue(new TransactionPendingError('PENDINGHASH'));
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(pageProps().canApprove).toBe(false));
+    await act(async () => pageProps().onReject());
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'PENDINGHASH' } });
+  });
+
+  it('asks to switch networks and switches on confirm', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate(callRequest(address, 'onyx-1'));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('Switch network?')).toBeTruthy();
+    expect(screen.getByText('Use Onyx for this action.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(env.container.networkService.getCurrentNetwork().id).toBe('onyx-1');
+    expect(useSessionStore.getState().revision).toBe(1);
+    await waitFor(() => expect(screen.queryByText('Switch network?')).toBeNull());
+  });
+
+  it('rejects the request when the network switch is declined', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate(callRequest(address, 'onyx-1'));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await fireEvent.press(screen.getAllByRole('button', { name: 'Cancel' }).find(button => button.props.testID !== 'dapp-reject')!);
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
+    expect(env.container.networkService.getCurrentNetwork().id).toBe('gnoland-1');
+  });
+
+  describe('when the review crashes', () => {
+    beforeEach(() => jest.spyOn(console, 'error').mockImplementation(() => undefined));
+
+    it('answers the dApp with an error and leaves', async () => {
+      const { env } = await setupWallet();
+
+      activate({}, { method: 'bogus' as never });
+      const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure' });
+      expect(useDappRequestStore.getState().active).toBeNull();
+      expect(navigation.goBack).toHaveBeenCalled();
+    });
+
+    it('does not go back without a screen below and swallows callback failures', async () => {
+      const { env } = await setupWallet();
+      const navigation = createMockNavigation();
+
+      navigation.canGoBack.mockReturnValue(false);
+      openURL.mockRejectedValue(new Error('no handler'));
+      activate({}, { method: 'bogus' as never });
+      await renderScreen(DappRequestScreen, { env, navigation, client: client() });
+
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it('leaves an in-flight request alone', async () => {
+      const { env } = await setupWallet();
+
+      activate({}, { method: 'bogus' as never });
+      useDappRequestStore.getState().setInFlight(true);
+      const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(openURL).not.toHaveBeenCalled();
+      expect(navigation.goBack).not.toHaveBeenCalled();
+      expect(useDappRequestStore.getState().active).not.toBeNull();
+    });
+  });
+});

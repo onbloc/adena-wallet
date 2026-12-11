@@ -1,0 +1,17 @@
+appId: ${APP_ID}
+name: Show the receive sheet and copy the address
+tags: [wallet]
+---
+- runFlow: ../subflows/import-wallet.yaml
+- tapOn:
+    id: home-receive
+- assertVisible: Receive
+- assertVisible: ${ADDRESS_HEAD}.*
+- tapOn: Copy address
+# The sheet has no X; it is dragged down by its handle.
+- swipe:
+    from:
+      id: sheet-drag-area
+    direction: DOWN
+- assertVisible:
+    id: home-send

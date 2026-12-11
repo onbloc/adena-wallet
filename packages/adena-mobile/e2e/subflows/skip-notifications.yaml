@@ -1,0 +1,9 @@
+appId: ${APP_ID}
+---
+# Every create and import path asks about push notifications before the protect step.
+- extendedWaitUntil:
+    visible:
+      id: notifications-skip
+    timeout: 10000
+- tapOn:
+    id: notifications-skip

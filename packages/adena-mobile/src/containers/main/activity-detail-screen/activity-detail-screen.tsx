@@ -1,0 +1,117 @@
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import React, { ReactElement } from 'react';
+import { Linking } from 'react-native';
+
+import { ActivityDetailPage, ActivityDetailRow, ActivityDetailSwapSide } from '../../../components/pages';
+import { ADENA_LINKS } from '../../../config/endpoints';
+import { ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
+import { tokenPriceKey } from '../../../domain/token';
+import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
+import { useWalletAssets } from '../../../hooks/use-wallet-assets';
+import { MainStackParamList } from '../../../navigation/types';
+import { activityIcon, findActivityToken, formatActivityAmount, formatLongDateTime, formatShortDateTime } from '../../../presenters/activity.presenter';
+import { useActivitySwapQuery } from '../../../queries/activity.queries';
+import { PriceService } from '../../../services/price.service';
+import { useToastStore } from '../../../stores/toast.store';
+import { formatAddress, formatHash } from '../../../utils/address';
+import { explorerName, transactionExplorerUrl } from '../../../utils/explorer';
+import { formatUSD } from '../../../utils/price';
+
+const hasValue = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.value !== '' && amount.value !== '0');
+
+export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ActivityDetail'>): ReactElement => {
+  const { activity } = route.params;
+  const { allTokens, network, prices } = useWalletAssets();
+  const copy = useCopyToClipboard();
+  const showToast = useToastStore(state => state.show);
+  const explorerUrl = transactionExplorerUrl(network, activity.hash);
+  const explorer = explorerName(network);
+  const failed = activity.status === ActivityStatus.FAIL;
+  const isSwap = activity.type === ActivityType.SWAP;
+  const isNft = activity.type === ActivityType.TRANSFER_GRC721;
+  const swapQuery = useActivitySwapQuery(activity, network);
+  const swap = activity.swap ?? swapQuery.data ?? undefined;
+
+  // USD of a history amount when its token and price are known.
+  const fiatOf = (amount: ActivityAmount): string | undefined => {
+    const token = findActivityToken(amount.denom, allTokens);
+    const usd = token ? PriceService.valueOf(amount.value, token, prices?.[tokenPriceKey(token.id, token.networkId)]) : null;
+
+    return usd === null ? undefined : formatUSD(usd);
+  };
+
+  const addressRow = (label: string, address: string): ActivityDetailRow => ({
+    label,
+    value: formatAddress(address),
+    onCopy: (): void => copy(address),
+    copyLabel: `Copy ${label.toLowerCase()} address`,
+  });
+
+  const handleCopyHash = (): void => copy(activity.hash, 'Transaction hash copied');
+
+  const openLink = (url: string, failure: string) => (): void => {
+    Linking.openURL(url).catch(() => showToast(failure, 'error'));
+  };
+
+  const openExplorer = explorerUrl ? openLink(explorerUrl, `Couldn’t open ${explorer}`) : undefined;
+
+  // The counterparty leads; the sender of an outgoing transfer is the user, so it waits under "Show more".
+  const incoming = activity.direction === ActivityDirection.IN;
+  const counterparty = incoming
+    ? activity.from && addressRow('From', activity.from)
+    : activity.to && addressRow('To', activity.to);
+  const otherSide = incoming
+    ? activity.to && addressRow('To', activity.to)
+    : activity.from && addressRow('From', activity.from);
+
+  const feeRow: ActivityDetailRow[] = activity.networkFee
+    ? [{ label: 'Network fee', value: fiatOf(activity.networkFee) ?? formatActivityAmount(activity.networkFee, allTokens) }]
+    : [];
+  const transactionRow: ActivityDetailRow = openExplorer
+    ? { label: 'Transaction', value: formatHash(activity.hash), onOpen: openExplorer, openLabel: `View on ${explorer}` }
+    : { label: 'Transaction', value: formatHash(activity.hash), onCopy: handleCopyHash, copyLabel: 'Copy transaction hash' };
+  const submittedRow: ActivityDetailRow = { label: 'Submitted on', value: formatShortDateTime(activity.timestamp) ?? '-' };
+
+  // Swaps keep Network fee, Transaction and Submitted on visible below "Show more", as in the design.
+  const rows: ActivityDetailRow[] = isSwap
+    ? [...feeRow, transactionRow, submittedRow]
+    : [...(counterparty ? [counterparty] : []), ...feeRow, transactionRow];
+
+  const moreRows: ActivityDetailRow[] = [
+    { label: 'Type', value: activity.typeName ?? activity.title },
+    ...(!isSwap && otherSide ? [otherSide] : []),
+    { label: 'Network', value: network.networkName },
+    ...(activity.height ? [{ label: 'Block', value: String(activity.height) }] : []),
+    ...(isSwap ? [] : [submittedRow]),
+  ];
+
+  const swapSide = (amount: ActivityAmount): ActivityDetailSwapSide => ({
+    label: findActivityToken(amount.denom, allTokens)?.name,
+    amountLabel: formatActivityAmount(amount, allTokens),
+    fiatLabel: fiatOf(amount),
+  });
+
+  const amount = hasValue(activity.amount) ? activity.amount : undefined;
+  const transferToken = activity.type === ActivityType.TRANSFER && amount ? findActivityToken(amount.denom, allTokens) : undefined;
+
+  return (
+    <ActivityDetailPage
+      title={activity.extraInfo ? `${activity.title} ${activity.extraInfo}` : activity.title}
+      amountLabel={amount && !isSwap ? formatActivityAmount(amount, allTokens, isNft) : undefined}
+      amountColor={failed ? 'disabled' : 'primary'}
+      amountFiatLabel={amount && !isNft && !isSwap ? fiatOf(amount) : undefined}
+      status={failed ? 'Failed' : 'Confirmed'}
+      icon={activityIcon(activity)}
+      token={transferToken ? { symbol: transferToken.symbol, localIcon: transferToken.localIcon, imageUrl: transferToken.imageUrl } : undefined}
+      swap={swap ? { sent: swapSide(swap.sent), received: swapSide(swap.received) } : undefined}
+      dateLabel={formatLongDateTime(activity.timestamp)}
+      rows={rows}
+      moreRows={moreRows}
+      onCopyHash={handleCopyHash}
+      onOpenExplorer={openExplorer}
+      explorerName={explorer}
+      onGetHelp={openLink(ADENA_LINKS.help, 'Couldn’t open the link')}
+      onBack={navigation.goBack}
+    />
+  );
+};

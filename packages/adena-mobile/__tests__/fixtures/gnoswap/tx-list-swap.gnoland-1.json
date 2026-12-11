@@ -1,0 +1,47 @@
+{
+  "amountIn": {
+    "value": "0",
+    "denom": "ugnot"
+  },
+  "amountOut": {
+    "value": "0",
+    "denom": "ugnot"
+  },
+  "storageDeposit": {
+    "value": "0",
+    "denom": "ugnot"
+  },
+  "fee": {
+    "value": "193667",
+    "denom": "ugnot"
+  },
+  "txHash": "1aad3fdade4e8aa27c932f26f9931514a0888fe1ea133191d6ca8c75cc08eae4",
+  "fromAddress": "g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v",
+  "toAddress": "",
+  "callerAddress": "g1axehvc90taqzngkg8amdfw7q6lfyjekfkc4n7v",
+  "sessionAddress": "",
+  "timestamp": "2026-12-09T05:48:32Z",
+  "func": [
+    {
+      "messageType": "/vm.m_call",
+      "funcType": "Approve",
+      "pkgPath": "gno.land/r/gnoland/wugnot"
+    },
+    {
+      "messageType": "/vm.m_call",
+      "funcType": "Deposit",
+      "pkgPath": "gno.land/r/gnoland/wugnot"
+    },
+    {
+      "messageType": "/vm.m_call",
+      "funcType": "ExactInSwapRoute",
+      "pkgPath": "gno.land/r/gnoswap/router"
+    }
+  ],
+  "messageCount": 3,
+  "blockHeight": 2149867,
+  "storageUsage": 0,
+  "successYn": true,
+  "isGRC20Transfer": false,
+  "isGRC721Transfer": false
+}

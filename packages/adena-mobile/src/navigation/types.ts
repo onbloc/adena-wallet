@@ -1,0 +1,91 @@
+import { NavigatorScreenParams } from '@react-navigation/native';
+
+import type { SheetRouteParams } from '../components/molecules/bottom-sheet';
+import { SecretImportMode } from '../domain/account';
+import { Activity } from '../domain/activity';
+import { AddressBookEntry } from '../domain/address-book';
+import { NftCollection, NftItem } from '../domain/nft';
+
+// Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
+// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > PushNotifications? > ProtectWallet > CreatePassword,
+// or ImportMethod > RestoreBackup > PushNotifications? > ProtectWallet > CreatePassword.
+export type OnboardingStackParamList = {
+  Welcome: undefined;
+  BackupMethod: undefined;
+  BackupPhrase: undefined;
+  VerifyPhrase: undefined;
+  BackupPassword: undefined;
+  ImportMethod: undefined;
+  ImportWallet: undefined;
+  SelectAccounts: undefined;
+  PushNotifications: undefined;
+  ProtectWallet: undefined;
+  CreatePassword: undefined;
+  RestoreBackup: undefined;
+  Sheet: SheetRouteParams;
+};
+
+export type LockedStackParamList = {
+  Splash: undefined;
+  // `error` explains why the splash's biometric attempt fell back to the password.
+  Unlock: { error?: string } | undefined;
+  ResetWallet: undefined;
+  Sheet: SheetRouteParams;
+};
+
+// Root tabs are siblings; switching tabs never pushes onto the stack.
+export type MainTabParamList = {
+  Wallet: undefined;
+  Activity: undefined;
+};
+
+export type MainStackParamList = {
+  Main: NavigatorScreenParams<MainTabParamList> | undefined;
+  ManageNfts: undefined;
+  SendNft: { collection: NftCollection; item: NftItem; scannedAddress?: string };
+  AddressBook: undefined;
+  AddressBookEdit: { entry?: AddressBookEntry } | undefined;
+  ResetWallet: undefined;
+  ActivityDetail: { activity: Activity };
+  TokenDetails: { tokenId: string };
+  ManageTokens: undefined;
+  // `query` prefills the registry search (e.g. from a Search result that is not in the wallet yet).
+  AddToken: { query?: string } | undefined;
+  // `ownerAddress` lists another address's items (a Search profile); `allItems` lists every item of the collection
+  // (Search highlights). Neither means the current account's items.
+  NftCollection: { collection: NftCollection; ownerAddress?: string; allItems?: boolean };
+  // `viewOnly` (implied by `ownerAddress`) hides Send for NFTs the wallet does not own.
+  NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string; viewOnly?: boolean };
+  // "Switch wallet" and "Add wallet" sheets; view-only wallets are added on AddWatchAccount.
+  Accounts: undefined;
+  AddWallet: undefined;
+  AddWatchAccount: undefined;
+  // Without a mode the page lets the user pick a recovery phrase or a private key.
+  ImportAccount: { mode?: SecretImportMode } | undefined;
+  AccountSettings: { accountId: string };
+  EditProfile: { accountId: string };
+  SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;
+  SendAmount: { toAddress: string; tokenId?: string };
+  Receive: undefined;
+  // With a return key the scanned address is written back as `scannedAddress` on that route;
+  // without one the scanner continues to the send flow.
+  QrScanner: { returnKey?: string } | undefined;
+  Settings: undefined;
+  RecoveryPhrase: { keyringId: string };
+  ChangePassword: undefined;
+  CloudBackup: undefined;
+  NotificationSettings: undefined;
+  ConnectedApps: undefined;
+  Networks: undefined;
+  AddNetwork: undefined;
+  DappRequest: undefined;
+  Search: undefined;
+  AccountProfile: { address: string };
+  BuyCrypto: { tokenId?: string } | undefined;
+  // `amount` is the fiat amount in USD as a plain decimal string.
+  Checkout: { tokenId: string; amount: string };
+  // Generic native sheet route used by BottomSheet.
+  Sheet: SheetRouteParams;
+  // `inputTokenId` preselects the token to sell (e.g. from token details).
+  Swap: { inputTokenId?: string } | undefined;
+};

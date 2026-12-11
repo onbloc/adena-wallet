@@ -1,0 +1,353 @@
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { InfiniteData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
+import { SendAmountPage, TransferReview } from '../../../components/pages';
+import { toErrorMessage } from '../../../core/error-message';
+import { TransactionPendingError } from '../../../core/errors';
+import { useContainer } from '../../../di/container-provider';
+import { Account } from '../../../domain/account';
+import { Activity, ActivityFilterKind } from '../../../domain/activity';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
+import { Network } from '../../../domain/network';
+import { Page } from '../../../domain/nft';
+import { Token, tokenPriceKey } from '../../../domain/token';
+import { TransactionDraft } from '../../../domain/transaction';
+import { useFeeSelection } from '../../../hooks/use-fee-selection';
+import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { useWalletAssets } from '../../../hooks/use-wallet-assets';
+import { MainStackParamList } from '../../../navigation/types';
+import { previousTransfersLabel } from '../../../presenters/activity.presenter';
+import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
+import { PriceService } from '../../../services/price.service';
+import { useToastStore } from '../../../stores/toast.store';
+import { formatAddress } from '../../../utils/address';
+import { addAmount, compareAmount, formatTokenAmount, isPositiveAmount, parseCoin, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
+import { formatUSD } from '../../../utils/price';
+
+// Everything the review shows and the broadcast signs, captured when the fee was estimated.
+interface PreparedTransfer {
+  account: Account;
+  network: Network;
+  token: Token;
+  amount: string;
+  memo: string;
+  draft: TransactionDraft;
+  estimate: FeeEstimate;
+  // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
+  replacesPending?: boolean;
+}
+
+// Total fee in the fee token's smallest unit: the gas fee plus any Gno storage deposit.
+const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
+
+export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
+  const { toAddress } = route.params;
+  const { transactionService, accountService, addressBookService } = useContainer();
+  const wallet = useWalletAssets();
+  const { account, network } = wallet;
+  const queryClient = useQueryClient();
+  const showToast = useToastStore(state => state.show);
+
+  const requestedTokenId = route.params.tokenId;
+  const [tokenId, setTokenId] = useState(requestedTokenId ?? network.nativeToken.id);
+  const [pickerVisible, setPickerVisible] = useState(false);
+  const [memoVisible, setMemoVisible] = useState(false);
+  const [memo, setMemo] = useState('');
+  const [amount, setAmount] = useState('');
+  const [prepared, setPrepared] = useState<PreparedTransfer | null>(null);
+  const sendingRef = useRef(false);
+  // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
+  const reviewingRef = useRef(false);
+  // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
+  // The banner names the transfer only when the committed hash is the one this send broadcast.
+  const sentRef = useRef<{ label: string; hash?: string } | null>(null);
+  const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
+  const { prices } = wallet;
+
+  const fiatOf = useCallback((value: string, of: Pick<Token, 'id' | 'networkId' | 'decimals'>): string | undefined => {
+    const usd = PriceService.valueOf(value, of, prices?.[tokenPriceKey(of.id, of.networkId)]);
+
+    return usd === null ? undefined : formatUSD(usd);
+  }, [prices]);
+
+  // USD when the fee token is priced, otherwise the fee token amount.
+  const feeLabelOf = useCallback((amount: string, feeNetwork: Network): string => (
+    fiatOf(amount, { ...feeNetwork.feeToken, networkId: feeNetwork.id }) ?? `${formatTokenAmount(amount, feeNetwork.feeToken.decimals)} ${feeNetwork.feeToken.symbol}`
+  ), [fiatOf]);
+
+  // A requested token that is not listed (e.g. hidden) is reported instead of silently sending the native coin.
+  const asset = wallet.assets.find(item => item.token.id === tokenId)
+    ?? (tokenId === requestedTokenId ? undefined : wallet.assets.find(item => item.token.isNative));
+  const tokenUnavailable = !asset && !wallet.loading && tokenId === requestedTokenId;
+  const token = asset?.token;
+  const decimals = token?.decimals ?? network.nativeToken.decimals;
+  const balance = asset?.amount;
+  const baseAmount = useMemo(() => (isPositiveAmount(amount) ? toBaseUnit(amount, decimals) : '0'), [amount, decimals]);
+  const exceedsBalance = balance !== undefined && compareAmount(baseAmount, balance) > 0;
+  const recipientName = addressBookService.findByAddress(toAddress)?.name
+    ?? accountService.getAccounts().find(item => accountService.getAddress(item, network) === toAddress)?.name;
+
+  // Read from the activity cache only, so opening Send never fetches history.
+  const history = queryClient.getQueryData<InfiniteData<Page<Activity>>>(queryKeys.activities(network.id, account?.id ?? NO_ID_KEY, ActivityFilterKind.ALL));
+  const recipientCaption = previousTransfersLabel(history?.pages, toAddress);
+
+  const feePreview = useQuery({
+    queryKey: queryKeys.transferFee(network.id, account?.id ?? NO_ID_KEY, token?.id ?? NO_ID_KEY, toAddress),
+    queryFn: () => transactionService.estimateTransferFee({ account: account as Account, network, token: token as Token, toAddress }),
+    enabled: Boolean(account && token),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const previewFee = feePreview.data
+    ? feeLabelOf(totalFee(computeFee(feePreview.data, DEFAULT_FEE_SELECTION).gasFee, feePreview.data.storageDeposit), network)
+    : undefined;
+
+  // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
+  const prepare = useMutation({
+    mutationFn: async (): Promise<PreparedTransfer> => {
+      if (!account || !token) {
+        throw new Error('Select an account and token');
+      }
+
+      const input = { account, network, token, amount: baseAmount, memo };
+      const draft = await transactionService.createTransferDraft({ ...input, toAddress });
+      const estimate = await transactionService.estimateFee(draft, account, network);
+
+      return { ...input, draft, estimate };
+    },
+  });
+
+  // Native coin: MAX leaves room for the network fee and storage deposit (extension parity).
+  const max = useMutation({
+    mutationFn: async () => {
+      if (!account || !token || balance === undefined) {
+        throw new Error('Select an account and token');
+      }
+
+      const maxAmount = await transactionService.maxTransferAmount({ account, network, token, toAddress, balance });
+
+      return compareAmount(maxAmount, '0') > 0 ? toDisplayAmount(maxAmount, token.decimals) : '';
+    },
+  });
+
+  const handleCommitted = useCallback((hash: string): void => {
+    const sent = sentRef.current;
+
+    queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
+    queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
+    showToast(sent?.hash === hash ? sent.label : 'Transaction confirmed', 'success', { placement: 'top' });
+    sentRef.current = null;
+    reviewingRef.current = false;
+    setPrepared(null);
+    navigation.popTo('Main', { screen: 'Activity' });
+  }, [navigation, queryClient, showToast]);
+
+  const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
+
+  const send = useMutation({
+    mutationFn: async () => {
+      if (!prepared || !feeSelection.fee) {
+        throw new Error('Nothing to send');
+      }
+
+      const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
+      const transfer = { token: prepared.token, amount: prepared.amount };
+
+      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
+      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
+    },
+  });
+
+  const review: TransferReview | undefined = useMemo(() => {
+    if (!prepared || !feeSelection.fee) {
+      return undefined;
+    }
+
+    const { token: sent, amount: sentAmount, network: sentNetwork } = prepared;
+    const fee = totalFee(feeSelection.fee.gasFee, prepared.estimate.storageDeposit);
+
+    return {
+      amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
+      amountValue: formatTokenAmount(sentAmount, sent.decimals),
+      amountFiatLabel: fiatOf(sentAmount, sent),
+      recipientName,
+      recipientAddress: toAddress,
+      fromName: prepared.account.name,
+      memo: prepared.memo,
+      feeLabel: feeLabelOf(fee, sentNetwork),
+      fee: feeSelection.selectorProps,
+    };
+  }, [feeSelection.fee, feeSelection.selectorProps, prepared, toAddress, recipientName, fiatOf, feeLabelOf]);
+
+  const reviewing = prepared !== null;
+
+  useEffect(() => {
+    reviewingRef.current = reviewing;
+    // The iOS swipe would pop the whole screen; the review's back arrow and Android back close the review instead.
+    navigation.setOptions({ gestureEnabled: !reviewing });
+  }, [navigation, reviewing]);
+
+  const resetSend = send.reset;
+
+  // Only GO_BACK (Android back) is intercepted; a native dismissal of the whole flow cannot be undone and passes.
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    if (!reviewingRef.current || event.data.action.type !== 'GO_BACK') {
+      return;
+    }
+
+    event.preventDefault();
+
+    if (!sendingRef.current) {
+      resetSend();
+      setPrepared(null);
+    }
+  }), [navigation, resetSend]);
+
+  const handleKeyPress = (key: KeypadKey): void => {
+    prepare.reset();
+    max.reset();
+    setAmount(current => applyKeypadKey(current, key, decimals));
+  };
+
+  const handleMax = (): void => {
+    prepare.reset();
+    max.mutate(undefined, { onSuccess: setAmount });
+  };
+
+  const handleReview = (): void => {
+    if (!pendingBroadcast.canSend) {
+      return;
+    }
+
+    prepare.mutate(undefined, {
+      onSuccess: (result) => {
+        feeSelection.reset();
+        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+      },
+    });
+  };
+
+  // isPending reaches the button a tick after mutate(); the ref blocks a second tap in between.
+  const handleConfirm = (): void => {
+    if (sendingRef.current || !prepared) {
+      return;
+    }
+
+    const { account: sender, network: sentNetwork } = prepared;
+
+    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientName ?? formatAddress(toAddress)}` };
+
+    sentRef.current = sent;
+    sendingRef.current = true;
+    send.mutateAsync()
+      .then((result) => {
+        sent.hash = result.hash;
+
+        if (result.committed) {
+          handleCommitted(result.hash);
+          return;
+        }
+
+        // Only accepted into the mempool: wait for it like an unknown outcome.
+        pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
+        send.reset();
+        setPrepared(null);
+      }, (error) => {
+        if (error instanceof TransactionPendingError) {
+          sent.hash = error.hash;
+        }
+
+        // Unknown outcome: close the review so the same draft cannot be confirmed again.
+        if (pendingBroadcast.track(error, sender, sentNetwork)) {
+          send.reset();
+          setPrepared(null);
+        }
+      })
+      .finally(() => {
+        sendingRef.current = false;
+      });
+  };
+
+  const handleCloseReview = (): void => {
+    send.reset();
+    setPrepared(null);
+  };
+
+  const handleChangeMemo = (value: string): void => {
+    prepare.reset();
+    setMemo(value);
+  };
+
+  const handleOpenMemo = (): void => setMemoVisible(true);
+
+  const handleCloseMemo = (): void => setMemoVisible(false);
+
+  const handleOpenTokenPicker = (): void => setPickerVisible(true);
+
+  const handleCloseTokenPicker = (): void => setPickerVisible(false);
+
+  const handleSelectToken = (nextTokenId: string): void => {
+    setTokenId(nextTokenId);
+    setAmount('');
+    prepare.reset();
+    max.reset();
+    setPickerVisible(false);
+  };
+
+  return (
+    <SendAmountPage
+      amount={amount}
+      symbol={token?.symbol ?? network.nativeToken.symbol}
+      tokenLocalIcon={token?.localIcon}
+      tokenImageUrl={token?.imageUrl}
+      fiatLabel={token ? fiatOf(baseAmount, token) : undefined}
+      available={balance !== undefined ? formatTokenAmount(balance, decimals) : undefined}
+      recipientAddress={toAddress}
+      recipientLabel={recipientName ?? 'Recipient'}
+      recipientCaption={recipientCaption}
+      feeLabel={previewFee}
+      onChangeRecipient={navigation.goBack}
+      error={tokenUnavailable
+        ? 'This token isn’t in your token list. Turn it on in Manage tokens or pick another token.'
+        : exceedsBalance
+          ? 'Insufficient balance'
+          : prepare.error
+            ? toErrorMessage(prepare.error)
+            : max.error ? toErrorMessage(max.error) : undefined}
+      notice={pendingBroadcast.notice}
+      canReview={isPositiveAmount(amount) && !exceedsBalance && Boolean(token) && pendingBroadcast.canSend}
+      preparing={prepare.isPending || max.isPending}
+      onKeyPress={handleKeyPress}
+      onMax={handleMax}
+      onReview={handleReview}
+      onBack={navigation.goBack}
+      review={review}
+      confirming={send.isPending}
+      reviewError={send.error ? toErrorMessage(send.error) : undefined}
+      onConfirm={handleConfirm}
+      onCloseReview={handleCloseReview}
+      memo={memo}
+      onChangeMemo={handleChangeMemo}
+      memoSheetVisible={memoVisible}
+      onOpenMemo={handleOpenMemo}
+      onCloseMemo={handleCloseMemo}
+      tokenOptions={wallet.assets.map(item => ({
+        key: item.token.id,
+        symbol: item.token.symbol,
+        name: item.token.name,
+        balanceLabel: item.quantityLabel,
+        localIcon: item.token.localIcon,
+        imageUrl: item.token.imageUrl,
+        valueLabel: item.valueLabel,
+        changeLabel: item.changeLabel,
+        trend: item.trend,
+      }))}
+      tokenPickerVisible={pickerVisible}
+      onOpenTokenPicker={handleOpenTokenPicker}
+      onCloseTokenPicker={handleCloseTokenPicker}
+      onSelectToken={handleSelectToken}
+    />
+  );
+};
