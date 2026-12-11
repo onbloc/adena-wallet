@@ -6,7 +6,7 @@ import {
   SidePanelPortMessage,
 } from '@common/utils/side-panel';
 import {
-  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalActiveKeyReader,
   setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
 } from '@common/utils/side-panel-approval';
@@ -151,9 +151,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       releaseActiveApproval();
       goHome();
     });
-    setSidePanelApprovalActiveCheck(
-      requestKey => requestKey !== undefined && requestKey === activeKeyRef.current,
-    );
+    setSidePanelApprovalActiveKeyReader(() => activeKeyRef.current);
     setSidePanelApprovalAnsweredMarker((requestKey) => {
       answeredKeyRef.current = requestKey;
     });
@@ -166,7 +164,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       clearTimeout(reconnectTimer);
       clearInterval(heartbeat);
       setSidePanelApprovalCloser(null);
-      setSidePanelApprovalActiveCheck(null);
+      setSidePanelApprovalActiveKeyReader(null);
       setSidePanelApprovalAnsweredMarker(null);
       portRef.current?.disconnect();
       portRef.current = null;

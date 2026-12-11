@@ -39,30 +39,28 @@ export class WalletEstablishAtomOneService {
     },
   ): Promise<void> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
-    const establishedSites = await this.repository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
 
-    const retained = accountSites.filter(
-      site =>
-        !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
-    );
-
-    const updated: { [key in string]: EstablishSite[] } = {
-      ...establishedSites,
-      [accountId]: [
-        ...retained,
-        {
-          hostname: establishedInfo.hostname,
-          chainId,
-          account: establishedInfo.accountId,
-          name: establishedInfo.appName,
-          favicon: establishedInfo.favicon ?? null,
-          establishedTime: `${new Date().getTime()}`,
-        },
-      ],
-    };
-
-    await this.repository.updateEstablishedSites(updated);
+    await this.repository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
+      const retained = accountSites.filter(
+        site =>
+          !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
+      );
+      return {
+        ...establishedSites,
+        [accountId]: [
+          ...retained,
+          {
+            hostname: establishedInfo.hostname,
+            chainId,
+            account: establishedInfo.accountId,
+            name: establishedInfo.appName,
+            favicon: establishedInfo.favicon ?? null,
+            establishedTime: `${new Date().getTime()}`,
+          },
+        ],
+      };
+    });
   };
 
   public unEstablishBy = async (
@@ -71,19 +69,17 @@ export class WalletEstablishAtomOneService {
     chainId: string,
   ): Promise<void> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
-    const establishedSites = await this.repository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
 
-    const retained = accountSites.filter(
-      site => !(site.hostname === hostname && siblingChainIds.includes(site.chainId)),
-    );
-
-    const updated = {
-      ...establishedSites,
-      [accountId]: retained,
-    };
-
-    await this.repository.updateEstablishedSites(updated);
+    await this.repository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
+      const retained = accountSites.filter(
+        site => !(site.hostname === hostname && siblingChainIds.includes(site.chainId)),
+      );
+      return {
+        ...establishedSites,
+        [accountId]: retained,
+      };
+    });
   };
 
   public clear = async (): Promise<boolean> => {

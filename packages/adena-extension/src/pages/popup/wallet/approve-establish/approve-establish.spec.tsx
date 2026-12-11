@@ -12,7 +12,8 @@ vi.mock('@adena-wallet/sdk', () => ({
 const mocks = vi.hoisted(() => {
   let resolveHealth: (value: { url: string; healthy: boolean }) => void = () => undefined;
   return {
-    establishBy: vi.fn(async () => undefined),
+    establishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+    unEstablishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
     fetchHealth: vi.fn(
       () =>
         new Promise<{ url: string; healthy: boolean }>((resolve) => {
@@ -41,9 +42,13 @@ vi.mock('@components/pages/approve-establish/wallet-connect/wallet-connect', () 
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
     walletService: { isLocked: async (): Promise<boolean> => false },
-    establishService: { isEstablishedBy: async (): Promise<boolean> => false, establishBy: mocks.establishBy },
+    establishService: {
+      isEstablishedBy: async (): Promise<boolean> => false,
+      establishBy: mocks.establishBy,
+      unEstablishBy: mocks.unEstablishBy,
+    },
     establishAtomOneService: {},
-    chainRegistry: {},
+    chainRegistry: { getChainByChainId: (): unknown => ({ chainGroup: 'gno' }) },
   }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
@@ -62,19 +67,21 @@ vi.mock('@inject/message', () => ({
   },
 }));
 
+import { encodeParameter } from '@common/utils/client-utils';
 import {
-  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalActiveKeyReader,
   setSidePanelApprovalCloser,
 } from '@common/utils/side-panel-approval';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
 
 import ApproveEstablish from '.';
 
-const renderApproval = (): void => {
+const renderApproval = (chainIds?: string[]): void => {
+  const data = chainIds ? `&data=${encodeParameter({ data: { name: 'App', chainIds } })}` : '';
   render(
-    <MemoryRouter initialEntries={['/approve/wallet/establish?key=k1&hostname=example.com&protocol=https:']}>
+    <MemoryRouter initialEntries={[`/approve/wallet/establish?key=k1&hostname=example.com&protocol=https:${data}`]}>
       <ApproveEstablish />
     </MemoryRouter>,
   );
@@ -86,16 +93,17 @@ describe('Approve establish in the side panel', () => {
 
   beforeEach(() => {
     requestActive = true;
-    mocks.establishBy.mockClear();
+    mocks.establishBy.mockReset().mockImplementation(async () => undefined);
+    mocks.unEstablishBy.mockClear();
     closer.mockClear();
     window.history.replaceState(null, '', '/sidepanel.html');
-    setSidePanelApprovalActiveCheck(key => requestActive && key === 'k1');
+    setSidePanelApprovalActiveKeyReader(() => (requestActive ? 'k1' : null));
     setSidePanelApprovalCloser(closer);
     (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage: vi.fn() } };
   });
 
   afterEach(() => {
-    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalActiveKeyReader(null);
     setSidePanelApprovalCloser(null);
     window.history.replaceState(null, '', '/');
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
@@ -119,5 +127,31 @@ describe('Approve establish in the side panel', () => {
 
     expect(mocks.establishBy).not.toHaveBeenCalled();
     expect(closer).toHaveBeenCalledWith('k1');
+  });
+
+  it('stops a multi-chain connect and undoes it when the request ends between writes', async () => {
+    let finishFirstWrite: () => void = () => undefined;
+    mocks.establishBy.mockImplementationOnce(
+      () => new Promise<void>((resolve) => {
+        finishFirstWrite = resolve;
+      }),
+    );
+    renderApproval(['test-1', 'test-2']);
+    fireEvent.click(await screen.findByText('Connect'));
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(1));
+
+    requestActive = false;
+    await act(async () => finishFirstWrite());
+
+    expect(mocks.establishBy).toHaveBeenCalledTimes(1);
+    expect(mocks.unEstablishBy).toHaveBeenCalledWith('a1', expect.any(String), 'test-1');
+  });
+
+  it('stores every chain of a multi-chain connect while the request is held', async () => {
+    renderApproval(['test-1', 'test-2']);
+    fireEvent.click(await screen.findByText('Connect'));
+
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(2));
+    expect(mocks.unEstablishBy).not.toHaveBeenCalled();
   });
 });

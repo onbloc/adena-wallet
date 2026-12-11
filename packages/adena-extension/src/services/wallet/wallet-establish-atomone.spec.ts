@@ -44,6 +44,15 @@ const makeRepository = (
     updateEstablishedSites: vi.fn(async (next: { [accountId: string]: EstablishSite[] }) => {
       store = next;
     }),
+    updateEstablishedSitesWith: vi.fn(
+      async (
+        updater: (sites: { [accountId: string]: EstablishSite[] }) => {
+          [accountId: string]: EstablishSite[];
+        },
+      ) => {
+        store = updater(store);
+      },
+    ),
     deleteEstablishedSites: vi.fn(async () => {
       store = {};
     }),

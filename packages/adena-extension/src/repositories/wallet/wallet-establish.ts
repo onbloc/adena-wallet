@@ -29,6 +29,16 @@ export class WalletEstablishRepository {
     await this.localStorage.setByObject('ESTABLISH_SITES', addressBook);
   };
 
+  /** Rewrites the sites from their latest stored value, so concurrent approvals keep each other's grants. */
+  public updateEstablishedSitesWith = async (
+    updater: (sites: { [key in string]: EstablishSite[] }) => { [key in string]: EstablishSite[] },
+  ): Promise<void> => {
+    await this.localStorage.updateObject<{ [key in string]: EstablishSite[] }>(
+      'ESTABLISH_SITES',
+      sites => updater(sites || {}),
+    );
+  };
+
   public deleteEstablishedSites = async (): Promise<void> => {
     await this.localStorage.remove('ESTABLISH_SITES');
   };

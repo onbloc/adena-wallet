@@ -58,6 +58,15 @@ function isStorageKey(key: string): key is StorageKeyTypes {
   return StorageKeys.some(storageKey => storageKey === key);
 }
 
+// Popup windows, side panels and the worker each hold their own copy of the
+// blob; this Web Lock serializes read-modify-write updates across them.
+const UPDATE_LOCK_NAME = 'adena-local-storage-update';
+
+const runExclusiveAcrossDocuments = <T>(task: () => Promise<T>): Promise<T> => {
+  const locks = globalThis.navigator?.locks;
+  return locks ? locks.request(UPDATE_LOCK_NAME, task) : task();
+};
+
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
 // Only the side panel compares change events against its own writes.
@@ -108,7 +117,14 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public set = async (key: string, value: any): Promise<void> => {
-    await this.setStorageData(key, value);
+    await this.setStorageData(key, () => value);
+  };
+
+  public update = async (key: string, updater: (value: unknown) => unknown): Promise<void> => {
+    if (!isStorageKey(key)) {
+      throw new Error('Unsupported key (' + key + ')');
+    }
+    await runExclusiveAcrossDocuments(() => this.setStorageData(key, updater));
   };
 
   public remove = async (key: string): Promise<void> => {
@@ -140,13 +156,16 @@ export class ChromeLocalStorage implements Storage {
   };
 
   // Writes are queued so each one builds on the previous write of this document.
-  private setStorageData = (key: string, value: any): Promise<void> => {
-    const run = this.writeQueue.then(() => this.applyStorageData(key, value));
+  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> => {
+    const run = this.writeQueue.then(() => this.applyStorageData(key, nextValue));
     this.writeQueue = run.catch(() => undefined);
     return run;
   };
 
-  private applyStorageData = async (key: string, value: any): Promise<void> => {
+  private applyStorageData = async (
+    key: string,
+    nextValue: (value: unknown) => unknown,
+  ): Promise<void> => {
     // Re-read when another document rewrote the blob, even if its onChanged event
     // has not arrived yet; otherwise this write would put back a stale copy.
     const stored = (await this.storage.get(ChromeLocalStorage.StorageKey))[ChromeLocalStorage.StorageKey];
@@ -161,7 +180,7 @@ export class ChromeLocalStorage implements Storage {
       ...this.current,
       data: {
         ...this.current.data,
-        [key]: value,
+        [key]: nextValue((this.current.data as Record<string, unknown>)[key]),
       },
     };
 

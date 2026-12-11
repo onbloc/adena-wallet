@@ -1,19 +1,22 @@
 import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
-type SidePanelApprovalActiveCheck = (requestKey: string | undefined) => boolean;
+type SidePanelApprovalActiveKeyReader = () => string | null;
 type SidePanelApprovalAnsweredMarker = (requestKey: string) => void;
 
 let sidePanelApprovalCloser: SidePanelApprovalCloser | null = null;
-let sidePanelApprovalActiveCheck: SidePanelApprovalActiveCheck | null = null;
+let sidePanelApprovalActiveKeyReader: SidePanelApprovalActiveKeyReader | null = null;
 let sidePanelApprovalAnsweredMarker: SidePanelApprovalAnsweredMarker | null = null;
 
 export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | null): void => {
   sidePanelApprovalCloser = closer;
 };
 
-export const setSidePanelApprovalActiveCheck = (check: SidePanelApprovalActiveCheck | null): void => {
-  sidePanelApprovalActiveCheck = check;
+/** Registers how to read the key of the approval the background still holds for this panel. */
+export const setSidePanelApprovalActiveKeyReader = (
+  reader: SidePanelApprovalActiveKeyReader | null,
+): void => {
+  sidePanelApprovalActiveKeyReader = reader;
 };
 
 export const setSidePanelApprovalAnsweredMarker = (
@@ -47,10 +50,10 @@ export const closeApprovalSurface = (requestKey?: string): void => {
  */
 export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean => {
   // Without a key there is nothing to match, and closing would end whichever approval is active.
-  if (!isSidePanelSurface() || !sidePanelApprovalActiveCheck || requestKey === undefined) {
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveKeyReader || requestKey === undefined) {
     return false;
   }
-  if (sidePanelApprovalActiveCheck(requestKey)) {
+  if (sidePanelApprovalActiveKeyReader() === requestKey) {
     return false;
   }
   sidePanelApprovalCloser?.(requestKey);
@@ -79,4 +82,17 @@ export const beginAnsweringApproval = (requestKey: string | undefined): boolean 
   }
   markApprovalAnswered(requestKey);
   return true;
+};
+
+/**
+ * True once the side panel has moved on to a newer approval, even before React
+ * has replaced this screen. A dropped connection leaves no approval active and
+ * does not count, so an answered screen can still show its result.
+ */
+export const isApprovalSuperseded = (requestKey: string | undefined): boolean => {
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveKeyReader) {
+    return false;
+  }
+  const activeKey = sidePanelApprovalActiveKeyReader();
+  return activeKey !== null && activeKey !== requestKey;
 };

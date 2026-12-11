@@ -1,8 +1,9 @@
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
+  isApprovalSuperseded,
   leaveIfApprovalEnded,
-  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalActiveKeyReader,
   setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
 } from './side-panel-approval';
@@ -38,20 +39,20 @@ describe('closeApprovalSurface', () => {
 describe('leaveIfApprovalEnded', () => {
   afterEach(() => {
     setSidePanelApprovalCloser(null);
-    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalActiveKeyReader(null);
     window.history.replaceState(null, '', '/');
   });
 
   it('lets a popup window act on its request', () => {
     window.history.replaceState(null, '', '/popup.html');
-    setSidePanelApprovalActiveCheck(() => false);
+    setSidePanelApprovalActiveKeyReader(() => null);
 
     expect(leaveIfApprovalEnded('k1')).toBe(false);
   });
 
   it('lets the side panel act while the background still holds the request', () => {
     window.history.replaceState(null, '', '/sidepanel.html');
-    setSidePanelApprovalActiveCheck(key => key === 'k1');
+    setSidePanelApprovalActiveKeyReader(() => 'k1');
 
     expect(leaveIfApprovalEnded('k1')).toBe(false);
   });
@@ -60,7 +61,7 @@ describe('leaveIfApprovalEnded', () => {
     const closer = vi.fn();
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalCloser(closer);
-    setSidePanelApprovalActiveCheck(key => key === 'k2');
+    setSidePanelApprovalActiveKeyReader(() => 'k2');
 
     expect(leaveIfApprovalEnded('k1')).toBe(true);
     expect(closer).toHaveBeenCalledWith('k1');
@@ -70,7 +71,7 @@ describe('leaveIfApprovalEnded', () => {
     const closer = vi.fn();
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalCloser(closer);
-    setSidePanelApprovalActiveCheck(key => key === 'k1');
+    setSidePanelApprovalActiveKeyReader(() => 'k1');
 
     expect(leaveIfApprovalEnded(undefined)).toBe(false);
     expect(closer).not.toHaveBeenCalled();
@@ -91,13 +92,13 @@ describe('beginAnsweringApproval', () => {
 
   afterEach(() => {
     setSidePanelApprovalCloser(null);
-    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalActiveKeyReader(null);
     setSidePanelApprovalAnsweredMarker(null);
     window.history.replaceState(null, '', '/');
   });
 
   it('marks a request the panel still holds as answered', () => {
-    setSidePanelApprovalActiveCheck(key => key === 'k1');
+    setSidePanelApprovalActiveKeyReader(() => 'k1');
 
     expect(beginAnsweringApproval('k1')).toBe(true);
     expect(marker).toHaveBeenCalledWith('k1');
@@ -105,10 +106,39 @@ describe('beginAnsweringApproval', () => {
   });
 
   it('leaves a request that ended during signing without marking it', () => {
-    setSidePanelApprovalActiveCheck(() => false);
+    setSidePanelApprovalActiveKeyReader(() => null);
 
     expect(beginAnsweringApproval('k1')).toBe(false);
     expect(marker).not.toHaveBeenCalled();
     expect(closer).toHaveBeenCalledWith('k1');
+  });
+});
+
+describe('isApprovalSuperseded', () => {
+  afterEach(() => {
+    setSidePanelApprovalActiveKeyReader(null);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('is true once the side panel holds a different request', () => {
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalActiveKeyReader(() => 'k2');
+
+    expect(isApprovalSuperseded('k1')).toBe(true);
+    expect(isApprovalSuperseded('k2')).toBe(false);
+  });
+
+  it('is false when no request is active, e.g. after the connection dropped', () => {
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalActiveKeyReader(() => null);
+
+    expect(isApprovalSuperseded('k1')).toBe(false);
+  });
+
+  it('is false in a popup window', () => {
+    window.history.replaceState(null, '', '/popup.html');
+    setSidePanelApprovalActiveKeyReader(() => 'k2');
+
+    expect(isApprovalSuperseded('k1')).toBe(false);
   });
 });

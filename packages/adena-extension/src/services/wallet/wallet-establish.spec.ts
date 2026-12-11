@@ -57,6 +57,9 @@ function makeRepo(initial: { [key: string]: EstablishSite[] } = {}) {
     updateEstablishedSites: vi.fn(async (next) => {
       storage = next;
     }),
+    updateEstablishedSitesWith: vi.fn(async (updater) => {
+      storage = updater(storage);
+    }),
     deleteEstablishedSites: vi.fn(async () => {
       storage = {};
     }),

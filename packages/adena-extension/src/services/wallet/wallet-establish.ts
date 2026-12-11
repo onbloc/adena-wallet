@@ -46,33 +46,33 @@ export class WalletEstablishService {
     },
   ): Promise<void> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
-    const establishedSites = await this.walletEstablishRepository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
 
-    // Collapse any existing entry in the same (hostname, chainGroup) bucket so
-    // a single approval covers the whole chainGroup. Mirrors
-    // WalletEstablishAtomOneService.establishBy.
-    const retained = accountSites.filter(
-      site =>
-        !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
-    );
+    await this.walletEstablishRepository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
 
-    const updated: { [key in string]: EstablishSite[] } = {
-      ...establishedSites,
-      [accountId]: [
-        ...retained,
-        {
-          hostname: establishedInfo.hostname,
-          chainId,
-          account: establishedInfo.accountId,
-          name: establishedInfo.appName,
-          favicon: establishedInfo.favicon ?? null,
-          establishedTime: `${new Date().getTime()}`,
-        },
-      ],
-    };
+      // Collapse any existing entry in the same (hostname, chainGroup) bucket so
+      // a single approval covers the whole chainGroup. Mirrors
+      // WalletEstablishAtomOneService.establishBy.
+      const retained = accountSites.filter(
+        site =>
+          !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
+      );
 
-    await this.walletEstablishRepository.updateEstablishedSites(updated);
+      return {
+        ...establishedSites,
+        [accountId]: [
+          ...retained,
+          {
+            hostname: establishedInfo.hostname,
+            chainId,
+            account: establishedInfo.accountId,
+            name: establishedInfo.appName,
+            favicon: establishedInfo.favicon ?? null,
+            establishedTime: `${new Date().getTime()}`,
+          },
+        ],
+      };
+    });
   };
 
   public unEstablishBy = async (
@@ -80,24 +80,21 @@ export class WalletEstablishService {
     hostname: string,
     chainId?: string,
   ): Promise<void> => {
-    const establishedSites = await this.walletEstablishRepository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
-
-    const retained = accountSites.filter((site) => {
-      if (chainId === undefined) {
-        // Legacy: revoke every entry for the hostname.
-        return site.hostname !== hostname;
-      }
-      const siblingChainIds = this.resolveSiblingChainIds(chainId);
-      return !(site.hostname === hostname && siblingChainIds.includes(site.chainId));
+    await this.walletEstablishRepository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
+      const retained = accountSites.filter((site) => {
+        if (chainId === undefined) {
+          // Legacy: revoke every entry for the hostname.
+          return site.hostname !== hostname;
+        }
+        const siblingChainIds = this.resolveSiblingChainIds(chainId);
+        return !(site.hostname === hostname && siblingChainIds.includes(site.chainId));
+      });
+      return {
+        ...establishedSites,
+        [accountId]: retained,
+      };
     });
-
-    const updated = {
-      ...establishedSites,
-      [accountId]: retained,
-    };
-
-    await this.walletEstablishRepository.updateEstablishedSites(updated);
 
     // An agent connection also ends the tokens issued to its processes.
     if (hostname.startsWith(AGENT_REQUEST_PROTOCOL)) {

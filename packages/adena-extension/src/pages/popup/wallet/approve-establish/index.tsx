@@ -200,8 +200,22 @@ const ApproveEstablishContainer: React.FC = () => {
     // failure, undo the entries already persisted so the popup keeps its
     // all-or-nothing UX contract.
     const persisted: Array<{ chainId: string; chainGroup: string | undefined }> = [];
+    const rollback = (): Promise<unknown> =>
+      // Unwind in reverse order so rollback mirrors the persist sequence.
+      Promise.allSettled(
+        [...persisted]
+          .reverse()
+          .map(({ chainId, chainGroup }) =>
+            serviceForChainGroup(chainGroup).unEstablishBy(accountId, siteName, chainId),
+          ),
+      );
     try {
       for (const chainId of chainIds) {
+        // The request may have ended during an earlier write; its caller was told it failed.
+        if (persisted.length > 0 && leaveIfApprovalEnded(key)) {
+          await rollback();
+          return;
+        }
         const chain = chainRegistry.getChainByChainId(chainId);
         await serviceForChainGroup(chain?.chainGroup).establishBy(accountId, chainId, {
           hostname: siteName,
@@ -217,14 +231,7 @@ const ApproveEstablishContainer: React.FC = () => {
       setDone(true);
     }
     catch (error) {
-      // Unwind in reverse order so rollback mirrors the persist sequence.
-      await Promise.allSettled(
-        [...persisted]
-          .reverse()
-          .map(({ chainId, chainGroup }) =>
-            serviceForChainGroup(chainGroup).unEstablishBy(accountId, siteName, chainId),
-          ),
-      );
+      await rollback();
       setResponse(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.UNEXPECTED_ERROR,

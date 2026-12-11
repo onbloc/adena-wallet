@@ -55,7 +55,7 @@ vi.mock('@inject/message', () => ({
 }));
 
 import {
-  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalActiveKeyReader,
   setSidePanelApprovalCloser,
 } from '@common/utils/side-panel-approval';
 import { act, render, waitFor } from '@testing-library/react';
@@ -76,7 +76,7 @@ describe('Ledger transaction approval', () => {
   });
 
   afterEach(() => {
-    setSidePanelApprovalActiveCheck(null);
+    setSidePanelApprovalActiveKeyReader(null);
     setSidePanelApprovalCloser(null);
     window.history.replaceState(null, '', '/');
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
@@ -123,7 +123,7 @@ describe('Ledger transaction approval', () => {
     );
     window.history.replaceState(null, '', '/sidepanel.html');
     let requestActive = true;
-    setSidePanelApprovalActiveCheck(key => requestActive && key === 'k4');
+    setSidePanelApprovalActiveKeyReader(() => (requestActive ? 'k4' : null));
     setSidePanelApprovalCloser(vi.fn());
     render(<ApproveTransactionLedgerLoading />);
     await waitFor(() => expect(mockTx.createTransactionWithLedger).toHaveBeenCalled());
@@ -152,5 +152,48 @@ describe('Ledger transaction approval', () => {
 
     expect(mockNavigate).not.toHaveBeenCalled();
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not replace a newer approval that opened before React removed this screen', async () => {
+    mockParams.requestData = { key: 'k6', data: {} };
+    let finishBroadcast: (value: unknown) => void = () => undefined;
+    mockTx.sendTransactionByLedger.mockImplementation(
+      () => new Promise((resolve) => {
+        finishBroadcast = resolve;
+      }),
+    );
+    window.history.replaceState(null, '', '/sidepanel.html');
+    let activeKey: string | null = 'k6';
+    setSidePanelApprovalActiveKeyReader(() => activeKey);
+    setSidePanelApprovalCloser(vi.fn());
+    render(<ApproveTransactionLedgerLoading />);
+    await waitFor(() => expect(mockTx.sendTransactionByLedger).toHaveBeenCalled());
+
+    // The panel took a newer request; this screen is still mounted.
+    activeKey = 'k7';
+    await act(async () => finishBroadcast({ hash: 'hash' }));
+
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('still shows the result when only the connection dropped during the broadcast', async () => {
+    mockParams.requestData = { key: 'k8', data: {} };
+    let finishBroadcast: (value: unknown) => void = () => undefined;
+    mockTx.sendTransactionByLedger.mockImplementation(
+      () => new Promise((resolve) => {
+        finishBroadcast = resolve;
+      }),
+    );
+    window.history.replaceState(null, '', '/sidepanel.html');
+    let activeKey: string | null = 'k8';
+    setSidePanelApprovalActiveKeyReader(() => activeKey);
+    setSidePanelApprovalCloser(vi.fn());
+    render(<ApproveTransactionLedgerLoading />);
+    await waitFor(() => expect(mockTx.sendTransactionByLedger).toHaveBeenCalled());
+
+    activeKey = null;
+    await act(async () => finishBroadcast({ hash: 'hash' }));
+
+    expect(mockNavigate).toHaveBeenCalledWith('/approve/wallet/transaction/result', expect.anything());
   });
 });

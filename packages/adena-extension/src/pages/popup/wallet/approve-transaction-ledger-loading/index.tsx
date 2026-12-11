@@ -3,7 +3,11 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
-import { beginAnsweringApproval, closeApprovalSurface } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  isApprovalSuperseded,
+} from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -34,8 +38,9 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   // the user leaves it, unless the dApp asked to skip the result.
   const showResult = requestData?.data?.isVisibleResult !== false;
   const respondWithResult = (response: InjectionMessage): void => {
-    // A newer approval may have replaced this screen while broadcasting.
-    if (!isActive()) {
+    // A newer approval may have replaced this screen while broadcasting, or be
+    // about to: the panel switches before React unmounts this screen.
+    if (!isActive() || isApprovalSuperseded(requestData?.key)) {
       return;
     }
     if (showResult) {
