@@ -11,6 +11,7 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import { convertRawGasAmountToDisplayAmount } from '@common/utils/gas-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { ApproveSignedDocument } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -193,7 +194,7 @@ const SignMultisigTransactionContainer: React.FC = () => {
     if (currentAccount && requestData && gnoProvider) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        window.close();
+        closeApprovalSurface(requestData.key);
         return;
       }
       if (isAirgapAccount(currentAccount)) {

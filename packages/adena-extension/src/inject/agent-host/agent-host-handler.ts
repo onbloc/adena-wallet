@@ -16,6 +16,7 @@ import {
 import { NetworkMetainfo, RoutePath } from '@types';
 import { Account } from 'adena-module';
 
+import { hasSidePanelApprovals, SidePanelApproval } from '../side-panel/side-panel-host';
 import {
   AGENT_CANCELLED,
   AgentApprovalQueue,
@@ -221,8 +222,8 @@ const showPopup = async (
   request: PopupRequest,
   signal: AbortSignal,
 ): Promise<InjectionMessage> => {
-  // Never close a popup that belongs to another request.
-  if (await existsAdenaPopups()) {
+  // Never close a popup (or side panel approval) that belongs to another request.
+  if (hasSidePanelApprovals() || (await existsAdenaPopups())) {
     throw new AgentHostRequestError(
       'approval_pending',
       'another approval is open in Adena; ask the user to finish it, then retry',
@@ -250,11 +251,13 @@ const showPopup = async (
   return new Promise<InjectionMessage>((resolve, reject) => {
     let settled = false;
     let windowId: number | undefined;
+    let panelApproval: SidePanelApproval | undefined;
 
     const closeWindow = (): void => {
       if (windowId !== undefined) {
         chrome.windows.remove(windowId).catch(() => undefined);
       }
+      panelApproval?.close();
     };
 
     const finish = (complete: () => void): void => {
@@ -270,12 +273,18 @@ const showPopup = async (
     // Only a popup still on screen was ignored by the user; one that something
     // else closed before its listeners were set (a dApp request racing its
     // creation) decides nothing and must not pause the agent.
-    const popupStillOpen = async (): Promise<boolean> =>
-      windowId !== undefined
-      && chrome.windows
-        .get(windowId)
-        .then(() => true)
-        .catch(() => false);
+    const popupStillOpen = async (): Promise<boolean> => {
+      if (panelApproval) {
+        return panelApproval.isShowing();
+      }
+      return (
+        windowId !== undefined
+        && chrome.windows
+          .get(windowId)
+          .then(() => true)
+          .catch(() => false)
+      );
+    };
 
     const popupGoneError = (): AgentHostRequestError =>
       new AgentHostRequestError('cancelled', 'the approval window closed before the user answered');
@@ -314,6 +323,12 @@ const showPopup = async (
       (response: InjectionMessage) => finish(() => resolve(response)),
       (createdWindowId) => {
         windowId = createdWindowId;
+        if (settled) {
+          closeWindow();
+        }
+      },
+      (approval) => {
+        panelApproval = approval;
         if (settled) {
           closeWindow();
         }

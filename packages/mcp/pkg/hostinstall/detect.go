@@ -2,7 +2,6 @@ package hostinstall
 
 import (
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,12 +43,11 @@ func UnpackedID(dir string) (string, error) {
 
 	var b strings.Builder
 
-	for _, c := range hex.EncodeToString(sum[:16]) {
-		if c <= '9' {
-			b.WriteByte(byte('a' + c - '0'))
-		} else {
-			b.WriteByte(byte('a' + 10 + c - 'a'))
-		}
+	const alphabet = "abcdefghijklmnop"
+
+	for _, x := range sum[:16] {
+		b.WriteByte(alphabet[x>>4])
+		b.WriteByte(alphabet[x&0x0f])
 	}
 
 	return b.String(), nil

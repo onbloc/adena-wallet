@@ -25,3 +25,7 @@ The Adena Module handles the management of account information, transaction gene
 > ```bash
 > pnpm run build
 > ```
+
+## Third-party code
+
+`src/crypto/slip10.ts` is ported from [`@cosmjs/crypto`](https://github.com/cosmos/cosmjs/tree/v0.39.0/packages/crypto) v0.39.0 under the Apache License 2.0. Its license and NOTICE are in [`licenses/cosmjs/`](licenses/cosmjs/), and the extension build copies them to `licenses/cosmjs/`.

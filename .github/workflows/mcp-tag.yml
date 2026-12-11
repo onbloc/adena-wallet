@@ -41,15 +41,15 @@ jobs:
       pin_needed: ${{ steps.pins.outputs.pin_needed }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version-file: .nvmrc
 
       - name: Check the branch
         run: |
@@ -109,15 +109,15 @@ jobs:
           permission-contents: write
 
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          node-version-file: .nvmrc
 
       - name: Pin the plugin to the version
         id: pin
@@ -171,9 +171,12 @@ jobs:
     steps:
       # A git push of the full ref, not an API path: a tag name may hold
       # characters such as # that would cut the URL short and hit another ref.
+      # Leased on the object that triggered this run, so a request tag pushed
+      # again meanwhile stays for its own run.
       - name: Delete the qa request tag
         env:
           PUSH_TOKEN: ${{ github.token }}
+          ORIGINAL: ${{ github.event.after }}
         run: |
           git init --quiet "$RUNNER_TEMP/request-tag"
           cd "$RUNNER_TEMP/request-tag"
@@ -181,4 +184,12 @@ jobs:
           echo "::add-mask::$basic"
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $basic"
-          git push "https://github.com/$GITHUB_REPOSITORY.git" ":$GITHUB_REF"
+          origin="https://github.com/$GITHUB_REPOSITORY.git"
+          if git push --force-with-lease="$GITHUB_REF:$ORIGINAL" "$origin" ":$GITHUB_REF"; then
+            exit 0
+          fi
+          current=$(git ls-remote "$origin" "$GITHUB_REF" | cut -f1)
+          if [ "$current" = "$ORIGINAL" ]; then
+            exit 1
+          fi
+          echo "$GITHUB_REF is gone or was pushed again (${current:-none}); left as is"

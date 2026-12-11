@@ -2,6 +2,7 @@
 import '@common/config/bignumber';
 
 import { EVENT_KEYS } from '@common/constants/event-key.constant';
+import { isSidePanelRequestOpenMessage, SIDE_PANEL_OPEN, SidePanelOpenMessage } from '@common/utils/side-panel';
 import { EventMessageData } from '@inject/message';
 import { CommandHandler } from '@inject/message/command-handler';
 import { CommandMessageData } from '@inject/message/command-message';
@@ -45,6 +46,17 @@ const initListener = (): void => {
 const initExtensionListener = (): void => {
   chrome.runtime.onMessage.addListener(
     (message: EventMessageData | CommandMessageData, _sender, sendResponse) => {
+      // Hand the page's click gesture back so the background can open the side panel.
+      if (isSidePanelRequestOpenMessage(message)) {
+        if (navigator.userActivation?.isActive) {
+          const open: SidePanelOpenMessage = { type: SIDE_PANEL_OPEN, nonce: message.nonce };
+          chrome.runtime.sendMessage(open).catch(() => undefined);
+        }
+        // Reply either way, so the background's sendMessage is not rejected first.
+        sendResponse({ received: true });
+        return;
+      }
+
       if (message.status === 'event') {
         const changedAccountEvent = new CustomEvent(EVENT_KEYS[message.type], {
           detail: message.data,

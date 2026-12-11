@@ -19,6 +19,7 @@ import {
   IconSearch,
   IconSecurity,
   IconSetting,
+  IconSidePanel,
   IconSpinnerLoading,
   IconTokenAdded,
   IconWebLink,
@@ -53,6 +54,7 @@ const ICONS = {
   iconBook: IconBook,
   iconSecurity: IconSecurity,
   iconAdenaMark: IconAdenaMark,
+  iconSidePanel: IconSidePanel,
 } as const;
 
 export const Icon = ({ name, className = '', ...rest }: IconProps): ReactElement => {

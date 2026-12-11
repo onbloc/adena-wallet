@@ -18,6 +18,8 @@ jobs:
           pnpm build:libs
       # adena-mcp (Go) has its own CI on three platforms.
       - run: pnpm -r --filter '!@adena-wallet/mcp' run test:ci
+      # Release planning and dist-tag promotion shared by adena-mcp and the SDK.
+      - run: node --test scripts/release/*.test.mjs
 
   build-tests:
     runs-on: ubuntu-latest

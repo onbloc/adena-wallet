@@ -8,6 +8,7 @@ import {
   decodeParameter,
   parseParameters,
 } from '@common/utils/client-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { CreateMultisigAccount } from '@components/molecules/create-multisig-account';
 import { useChain } from '@hooks/use-chain';
 import { useAdenaContext } from '@hooks/use-context';
@@ -62,7 +63,7 @@ const CreateMultisigAccountContainer: React.FC = () => {
     if (currentAccount && requestData) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        window.close();
+        closeApprovalSurface(requestData.key);
         return;
       }
       initFavicon();

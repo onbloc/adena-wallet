@@ -3,7 +3,7 @@ import stylistic from '@stylistic/eslint-plugin';
 import simpleImportSort from 'eslint-plugin-simple-import-sort';
 import tseslint from 'typescript-eslint';
 
-import { sharedRules } from '../../eslint.shared.mjs';
+import { restrictedCryptoImports, sharedRules } from '../../eslint.shared.mjs';
 
 export default tseslint.config([
   {
@@ -31,6 +31,7 @@ export default tseslint.config([
       'no-restricted-imports': [
         'error',
         {
+          paths: restrictedCryptoImports,
           patterns: [
             {
               group: ['adena-module', 'adena-module/*', 'adena-extension', 'adena-extension/*', '**/adena-module/**', '**/adena-extension/**'],

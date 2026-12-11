@@ -1,3 +1,4 @@
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import TransactionResult from '@components/molecules/transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
 import useLink from '@hooks/use-link';
@@ -39,8 +40,16 @@ const ApproveTransactionResult: React.FC = () => {
       return;
     }
 
-    window.close();
+    closeApprovalSurface(response?.key);
   }, [response, navigate, isSuccess]);
+
+  // Answer first: closing can sever the message channel mid-flight.
+  const onClickClose = useCallback(async () => {
+    if (response) {
+      await chrome.runtime.sendMessage(response).catch(() => undefined);
+    }
+    closeApprovalSurface(response?.key);
+  }, [response]);
 
   const onClickViewGnoscan = useCallback(() => {
     if (!response || response.status !== 'success') {
@@ -66,7 +75,7 @@ const ApproveTransactionResult: React.FC = () => {
       errorMessage={failureErrorMessage}
       onClickViewHistory={onClickViewHistory}
       onClickViewGnoscan={onClickViewGnoscan}
-      onClickClose={onClickViewHistory}
+      onClickClose={onClickClose}
     />
   );
 };
