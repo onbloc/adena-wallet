@@ -1,18 +1,21 @@
 import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
-import { Account } from '../domain/account';
+import { Account, isWatchAccount } from '../domain/account';
 import { AiDraft } from '../domain/ai';
 import { Network } from '../domain/network';
-import { ManagedToken, Token, TokenType } from '../domain/token';
+import { TokenType } from '../domain/token';
+import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { AccountService } from './account.service';
 import { AddressBookService } from './address-book.service';
 import { parseProposal, sameMessages } from './ai-proposal';
-import { TokenService } from './token.service';
 import { TransactionService } from './transaction.service';
 
 // What a refused proposal says; the reasons are for the logs of the people who run the server, not for the chat.
 export const PROPOSAL_REFUSED_MESSAGE = 'The assistant\'s transaction could not be verified, so nothing was prepared. Try again.';
 export const PROPOSAL_EXPIRED_MESSAGE = 'This transaction has expired. Ask the assistant again.';
+
+// The server issues five-minute proposals. Allow up to a minute of clock skew.
+const MAX_PROPOSAL_LIFETIME = 360_000;
 
 // A proposal the wallet will not offer for review, with a reason that is safe to show.
 export class ProposalRefusedError extends AppError {
@@ -31,7 +34,7 @@ const refuse = (message?: string): never => {
 export class AiWalletService {
   constructor(
     private readonly accountService: AccountService,
-    private readonly tokenService: TokenService,
+    private readonly chainRegistry: ChainRegistry,
     private readonly transactionService: TransactionService,
     private readonly addressBookService: AddressBookService,
     private readonly now: () => number = Date.now,
@@ -51,8 +54,27 @@ export class AiWalletService {
     const proposal = parseProposal(artifact);
     const owner = this.accountService.getAddress(account, network);
 
-    // The proposal must be for this wallet, on the chain the run was for, and still fresh.
-    if (!proposal || proposal.chainId !== getAiChainId(network) || proposal.chainId !== network.chainId || proposal.fromAddress !== owner) {
+    if (!proposal || isWatchAccount(account) || proposal.chainId !== getAiChainId(network)
+      || proposal.chainId !== network.chainId || proposal.fromAddress !== owner
+      || (proposal.kind === 'approval' && proposal.token.kind !== 'grc20')) {
+      return refuse();
+    }
+
+    const now = this.now();
+
+    if (proposal.expiresAt <= now) {
+      return refuse(PROPOSAL_EXPIRED_MESSAGE);
+    }
+
+    if (proposal.expiresAt > now + MAX_PROPOSAL_LIFETIME) {
+      return refuse();
+    }
+
+    const { key, kind, symbol, decimals } = proposal.token;
+    const token = await this.chainRegistry.assets(network).findChainToken(key, network);
+    const type = kind === 'native' ? TokenType.NATIVE : TokenType.GRC20;
+
+    if (token?.type !== type || token.decimals !== decimals || token.symbol.toLowerCase() !== symbol.toLowerCase()) {
       return refuse();
     }
 
@@ -60,7 +82,6 @@ export class AiWalletService {
       return refuse(PROPOSAL_EXPIRED_MESSAGE);
     }
 
-    const token = await this.resolveToken(proposal.token, account, network);
     const input = { account, network, token, amount: proposal.amount };
     const built = proposal.kind === 'transfer'
       ? await this.transactionService.createTransferDraft({ ...input, toAddress: proposal.counterparty })
@@ -76,35 +97,5 @@ export class AiWalletService {
     return proposal.kind === 'transfer'
       ? { ...base, kind: 'transfer', toAddress: proposal.counterparty, recipientName: name }
       : { ...base, kind: 'approval', spenderAddress: proposal.counterparty, spenderName: name };
-  }
-
-  // The wallet's own token for the proposal's key; a GRC20 it does not list is described by the proposal, which the
-  // server checked against two sources, and its messages are compared all the same.
-  private async resolveToken(proposed: { kind: 'native' | 'grc20'; key: string; symbol: string; decimals: number }, account: Account, network: Network): Promise<Token> {
-    const listed: ManagedToken[] = await this.tokenService.getTokenList(account, network);
-    const known = proposed.kind === 'native' ? listed.find(token => token.isNative) : listed.find(token => token.id === proposed.key);
-
-    if (known) {
-      // Only the amount's unit matters to the transaction; a token the wallet reads differently is not this one.
-      return known.decimals === proposed.decimals ? known : refuse();
-    }
-
-    if (proposed.kind === 'native') {
-      return refuse();
-    }
-
-    const separator = proposed.key.lastIndexOf('.');
-
-    return {
-      id: proposed.key,
-      networkId: network.id,
-      family: network.family,
-      type: TokenType.GRC20,
-      name: proposed.symbol,
-      symbol: proposed.symbol,
-      decimals: proposed.decimals,
-      pkgPath: separator > 0 ? proposed.key.slice(0, separator) : undefined,
-      isNative: false,
-    };
   }
 }

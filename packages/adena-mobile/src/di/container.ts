@@ -189,7 +189,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const aiAssistantService = overrides.aiAssistantService ?? new AiAssistantService(
     new AgentServerClient(AI_AGENT_SERVER.baseUrl, AI_AGENT_SERVER.assistantId, http, infra.aiTransport ?? xhrSseTransport),
     accountService,
-    new AiWalletService(accountService, tokenService, transactionService, addressBookService, infra.now),
+    new AiWalletService(accountService, chainRegistry, transactionService, addressBookService, infra.now),
   );
   const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const walletService = overrides.walletService

@@ -5,14 +5,12 @@ import { AiRunEvent } from '../domain/ai';
 import { Network } from '../domain/network';
 import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { AccountService } from './account.service';
+import { isPreparedProposal } from './ai-proposal';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
 import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
 import { AccountScopedData } from './wallet.service';
 
 export const ASSISTANT_UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now. Try again in a moment.';
-
-// The tools whose artifact is an unsigned transaction proposal.
-const PREPARE_TOOLS: Readonly<Partial<Record<string, true>>> = { prepare_transfer: true, prepare_approve: true };
 
 export interface AiRunInput {
   // A conversation started with `startConversation`; the server keeps what was said in it.
@@ -81,7 +79,9 @@ export class AiAssistantService implements AccountScopedData {
           continue;
         }
 
-        yield { type: 'tool', id: event.id, name: event.name, status: event.failed || isToolFailure(event.content) ? 'error' : 'done' };
+        const failed = event.failed || isToolFailure(event.content);
+
+        yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done' };
 
         const card = event.failed ? null : toToolResultEvent(event.name, event.content, address);
 
@@ -90,8 +90,12 @@ export class AiAssistantService implements AccountScopedData {
         }
 
         // What a prepare tool handed over is verified by the wallet before anything can be reviewed.
-        if (!event.failed && PREPARE_TOOLS[event.name] && event.artifact !== undefined && !isToolFailure(event.content)) {
-          yield await this.toDraftEvent(event.artifact, account, network);
+        if (!failed && isPreparedProposal(event.name, event.content, event.artifact)) {
+          const draft = await this.toDraftEvent(event.artifact, account, network);
+
+          if (!control.signal.aborted) {
+            yield draft;
+          }
         }
       }
 

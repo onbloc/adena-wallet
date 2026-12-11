@@ -8,7 +8,7 @@ import { createTestContainer, RESOURCE_BASE } from '../../helpers/test-container
 
 // Proposals recorded from the development agent server for another account; they are re-addressed to the test wallet.
 const RECORDED_OWNERS = ['g1manfred47kzduec920z88wfr64ylksmdcedlf5', 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5'];
-const RECORDED_AT = Date.parse('2026-12-11T09:30:00Z');
+const RECORDED_AT = Date.parse('2026-12-11T09:32:00Z');
 const OTHER = 'g16tfjyefrgekf0l8zzccjy2c72nh2mscj3h893q';
 
 // The parts of a recorded proposal these tests change.
@@ -29,13 +29,25 @@ const setup = async () => {
     .on(`${RESOURCE_BASE}/gno-native/gnoland-1.json`, [{ denom: 'ugnot', name: 'Gno.land', symbol: 'GNOT', decimals: 6, image: '/gno-native/images/ugnot.svg' }])
     .on(`${RESOURCE_BASE}/grc20/gnoland-1.json`, gnsResource);
   env.gno.state.balances[address] = '10000000000ugnot';
+  env.gno.state.evaluate = (_pkg, expression) => {
+    if (expression.includes(`Get("${transferFoo.token.key}")`)) {
+      return '("Foo" string)\n("FOO" string)\n(4 int)';
+    }
+
+    if (expression.includes(`Get("${approveGns.token.key}")`)) {
+      return '("Gnoswap" string)\n("GNS" string)\n(6 int)';
+    }
+
+    return '';
+  };
 
   const { container } = env;
-  const wallet = new AiWalletService(container.accountService, container.tokenService, container.transactionService, container.addressBookService, () => RECORDED_AT);
+  const walletFor = (now = RECORDED_AT): AiWalletService =>
+    new AiWalletService(container.accountService, container.chainRegistry, container.transactionService, container.addressBookService, () => now);
   // The recorded owner becomes the test wallet; the recipient or spender stays what the proposal named.
   const forWallet = (proposal: object, owner: string): unknown => JSON.parse(JSON.stringify(proposal).replaceAll(owner, address));
 
-  return { env, wallet, account, network, address, forWallet };
+  return { env, wallet: walletFor(), walletFor, account, network, address, forWallet };
 };
 
 describe('AiWalletService', () => {
@@ -94,12 +106,25 @@ describe('AiWalletService', () => {
       ['another chain', p => Object.assign(p, { chain_id: 'onyx-1' })],
       ['a zero amount', p => Object.assign(p, { amount: '0' })],
       ['a fractional amount', p => Object.assign(p, { amount: '1.5' })],
+      ['an amount above the supported int64 range', p => Object.assign(p, { amount: '9223372036854775808' })],
+      ['an expiry beyond the server lifetime and clock allowance', p => Object.assign(p, { expires_at: '2026-12-11T09:39:00Z' })],
       ['an unknown kind', p => Object.assign(p, { kind: 'swap' })],
       ['an invalid recipient', p => Object.assign(p, { to: 'g1notanaddress' })],
       ['a token the wallet reads with other decimals', p => Object.assign(p, { token: { ...p.token, decimals: 18 } })],
+      ['a native token with another denomination', p => Object.assign(p.token!, { key: 'ufake' })],
+      ['a token with a misleading symbol', p => Object.assign(p.token!, { symbol: 'FAKE' })],
+      ['an approval for a native token', p => Object.assign(p, { kind: 'approval', spender: p.to })],
       ['no token', p => Object.assign(p, { token: undefined })],
     ])('%s', async (_name, change) => {
       await expect(refused(change)).rejects.toThrow(new ProposalRefusedError(PROPOSAL_REFUSED_MESSAGE));
+    });
+
+    it('does not use metadata from the proposal for an unregistered GRC20', async () => {
+      const { env, wallet, account, network, forWallet } = await setup();
+
+      env.gno.state.evaluate = () => '';
+
+      await expect(wallet.createDraft(forWallet(transferFoo, RECORDED_OWNERS[1]), account, network)).rejects.toBeInstanceOf(ProposalRefusedError);
     });
 
     it('a MsgRun whose source differs by one character', async () => {
@@ -113,8 +138,8 @@ describe('AiWalletService', () => {
     });
 
     it('a proposal that has expired, saying so', async () => {
-      const { wallet, account, network, forWallet } = await setup();
-      const late = new AiWalletService(wallet['accountService'], wallet['tokenService'], wallet['transactionService'], wallet['addressBookService'], () => Date.parse(transferGnot.expires_at));
+      const { walletFor, account, network, forWallet } = await setup();
+      const late = walletFor(Date.parse(transferGnot.expires_at));
 
       await expect(late.createDraft(forWallet(transferGnot, RECORDED_OWNERS[0]), account, network)).rejects.toThrow(PROPOSAL_EXPIRED_MESSAGE);
     });

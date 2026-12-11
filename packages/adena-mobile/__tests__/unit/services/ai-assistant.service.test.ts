@@ -169,7 +169,11 @@ describe('AiAssistantService', () => {
       const { scripted, collect, wallet } = await setup();
 
       wallet.createDraft.mockResolvedValue({ kind: 'approval', id: 'p2' });
-      scripted([prepared({ name: 'prepare_approve' })]);
+      scripted([prepared({
+        name: 'prepare_approve',
+        content: '{"status":"prepared","kind":"approval","proposal_id":"p2"}',
+        artifact: { id: 'p2', kind: 'approval' },
+      })]);
 
       expect(await collect()).toContainEqual({ type: 'draft', draft: { kind: 'approval', id: 'p2' } });
     });
@@ -202,6 +206,10 @@ describe('AiAssistantService', () => {
       ['an error answer', { content: '{"error":"insufficient_balance","detail":"The account holds 0 GNOT"}' }],
       ['no artifact', { artifact: undefined }],
       ['another tool that carries an artifact', { name: 'get_balance' }],
+      ['a non-tool name that is an object property', { name: 'constructor' }],
+      ['a non-prepared summary', { content: '{"status":"unavailable","kind":"transfer","proposal_id":"p1"}' }],
+      ['a mismatched proposal id', { artifact: { id: 'p2', kind: 'transfer' } }],
+      ['an approval artifact on a transfer tool', { artifact: { id: 'p1', kind: 'approval' } }],
     ])('offers nothing for %s', async (_name, overrides) => {
       const { scripted, collect, wallet } = await setup();
 
