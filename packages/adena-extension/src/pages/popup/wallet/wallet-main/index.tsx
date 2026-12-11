@@ -74,7 +74,8 @@ const MAIN_SIDE_PADDING = 20;
 const Wrapper = styled.main<{ $dimmed: boolean }>`
   padding-top: ${NETWORK_LABEL_SLOT_HEIGHT}px;
   text-align: center;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 
   ${revokedDimStyle}
 
