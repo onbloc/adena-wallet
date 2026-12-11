@@ -15,6 +15,9 @@ import { AddressBookEditScreen } from '../containers/main/address-book-edit-scre
 import { AddressBookScreen } from '../containers/main/address-book-screen';
 import { BuyCryptoScreen } from '../containers/main/buy-crypto-screen';
 import { ChangePasswordScreen } from '../containers/main/change-password-screen';
+import { ChatHistoryDetailScreen } from '../containers/main/chat-history-detail-screen';
+import { ChatHistoryScreen } from '../containers/main/chat-history-screen';
+import { ChatScreen } from '../containers/main/chat-screen';
 import { CheckoutScreen } from '../containers/main/checkout-screen';
 import { CloudBackupScreen } from '../containers/main/cloud-backup-screen';
 import { ConnectedAppsScreen } from '../containers/main/connected-apps-screen';
@@ -166,6 +169,9 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='Checkout' component={GatedCheckoutScreen} />
       {/* A page sheet, so swipe-down closes it now that the form has no close button. */}
       <MainStack.Screen name='Swap' component={GatedSwapScreen} options={{ presentation: 'modal' }} />
+      <MainStack.Screen name='Chat' component={ChatScreen} options={{ presentation: 'fullScreenModal' }} />
+      <MainStack.Screen name='ChatHistory' component={ChatHistoryScreen} />
+      <MainStack.Screen name='ChatHistoryDetail' component={ChatHistoryDetailScreen} />
       <MainStack.Screen name='DappRequest' component={DappRequestScreen} options={DAPP_REQUEST_OPTIONS} />
       {/* Hosts every BottomSheet of this stack (see molecules/bottom-sheet). */}
       <MainStack.Screen name={SHEET_ROUTE} component={SheetScreen} options={sheetOptions} />

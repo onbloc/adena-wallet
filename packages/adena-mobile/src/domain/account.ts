@@ -40,6 +40,9 @@ export const isWatchAccount = (account: Account | null | undefined): account is 
 
 export const isKeyAccount = (account: Account | null | undefined): account is KeyAccount => Boolean(account) && !isWatchAccount(account);
 
+// What tells two records of the same account apart once its key or address changes under it.
+export const accountIdentity = (account: Account): string => isWatchAccount(account) ? account.address : account.publicKey;
+
 // Guards every path that signs or reads key material.
 export const requireKeyAccount = (account: Account): KeyAccount => {
   if (isWatchAccount(account)) {

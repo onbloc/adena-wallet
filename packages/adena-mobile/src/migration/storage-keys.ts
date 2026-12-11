@@ -23,3 +23,6 @@ export type StorageKey = (typeof StorageKey)[keyof typeof StorageKey];
 // One raw data URI per account (`account-photo.<accountId>`), kept out of the accounts document
 // so listing accounts never parses image data.
 export const ACCOUNT_PHOTO_KEY_PREFIX = 'account-photo.';
+
+// The past assistant conversations of one account and network (`ai.history.<networkId>.<accountId>`).
+export const AI_HISTORY_KEY_PREFIX = 'ai.history.';

@@ -1,0 +1,113 @@
+import { getAiChainId } from '../config/ai';
+import { AppError, AppErrorCode } from '../core/errors';
+import { Account } from '../domain/account';
+import { AiRunEvent } from '../domain/ai';
+import { Network } from '../domain/network';
+import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
+import { AccountService } from './account.service';
+import { isToolFailure, toToolResultEvent } from './ai-tool-results';
+import { AccountScopedData } from './wallet.service';
+
+export const ASSISTANT_UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now. Try again in a moment.';
+
+export interface AiRunInput {
+  // A conversation started with `startConversation`; the server keeps what was said in it.
+  conversationId: string;
+  prompt: string;
+  account: Account;
+  network: Network;
+  signal?: AbortSignal;
+}
+
+// The chat's side of the AI agent server: it starts conversations and turns a run's stream into what the chat draws.
+// The server reads public chain data for the account; it never signs, and nothing it says is acted on without the user.
+export class AiAssistantService implements AccountScopedData {
+  private readonly activeRuns = new Map<string, Set<AbortController>>();
+
+  constructor(
+    private readonly client: AgentServerClient,
+    private readonly accountService: AccountService,
+  ) {}
+
+  isSupported(network: Network): boolean {
+    return getAiChainId(network) !== undefined;
+  }
+
+  // The id of the new conversation on the server, which is also its id in the history.
+  startConversation(): Promise<string> {
+    return this.client.createThread();
+  }
+
+  async* run({ conversationId, prompt, account, network, signal }: AiRunInput): AsyncGenerator<AiRunEvent> {
+    const chainId = getAiChainId(network);
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The assistant is only available on built-in Gno Mainnet and Onyx');
+    }
+
+    const address = this.accountService.getAddress(account, network);
+    const control = new AbortController();
+    const forward = (): void => control.abort();
+    const running = this.activeRuns.get(account.id) ?? new Set<AbortController>();
+    const announced = new Set<string>();
+
+    running.add(control);
+    this.activeRuns.set(account.id, running);
+    signal?.addEventListener('abort', forward, { once: true });
+
+    if (signal?.aborted) {
+      forward();
+    }
+
+    try {
+      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, signal: control.signal })) {
+        if (event.type === 'text') {
+          yield { type: 'text', delta: event.delta };
+          continue;
+        }
+
+        if (event.type === 'tool-call') {
+          // Only the first chunk of a call names it; a repeated name would draw the tool twice.
+          if (!announced.has(event.id)) {
+            announced.add(event.id);
+            yield { type: 'tool', id: event.id, name: event.name, status: 'running' };
+          }
+
+          continue;
+        }
+
+        yield { type: 'tool', id: event.id, name: event.name, status: event.failed || isToolFailure(event.content) ? 'error' : 'done' };
+
+        const card = event.failed ? null : toToolResultEvent(event.name, event.content, address);
+
+        if (card) {
+          yield card;
+        }
+      }
+
+      yield { type: 'done', aborted: control.signal.aborted };
+    }
+    catch (error) {
+      if (control.signal.aborted) {
+        yield { type: 'done', aborted: true };
+        return;
+      }
+
+      // What the server or the connection said is not something to show; the chat says the assistant is unavailable.
+      yield { type: 'error', message: error instanceof AppError && error.code === AppErrorCode.UNSUPPORTED_NETWORK ? error.message : ASSISTANT_UNAVAILABLE_MESSAGE };
+    }
+    finally {
+      signal?.removeEventListener('abort', forward);
+      running.delete(control);
+
+      if (running.size === 0) {
+        this.activeRuns.delete(account.id);
+      }
+    }
+  }
+
+  // A removed account's replies stop with it.
+  removeAccount(accountId: string): void {
+    this.activeRuns.get(accountId)?.forEach(control => control.abort());
+  }
+}

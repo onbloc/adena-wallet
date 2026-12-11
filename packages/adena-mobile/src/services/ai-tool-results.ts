@@ -1,0 +1,228 @@
+import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
+import { AiBalanceAsset, AiNftRef, AiRunEvent } from '../domain/ai';
+import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
+import { toHexHash } from '../repositories/chain/gno/history/gno-api-history.mapper';
+
+// The agent server's tool results are JSON texts built for the model, not the indexer's records. Each lookup that the
+// chat draws as the app does is checked here shape by shape; anything that does not fit is not drawn.
+type Json = Record<string, unknown>;
+
+const NATIVE_DENOM = 'ugnot';
+const MAX_NFT_REFS = 200;
+const MAX_ACTIVITIES = 50;
+const MAX_ASSETS = 500;
+
+const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const text = (value: unknown, max = 512): string | undefined => (typeof value === 'string' && value.length <= max ? value : undefined);
+
+// A raw integer amount in a smallest unit.
+const units = (value: unknown): string | undefined => (typeof value === 'string' && /^\d{1,78}$/.test(value) ? value : undefined);
+
+const list = (value: unknown, max: number): unknown[] => (Array.isArray(value) ? value.slice(0, max) : []);
+
+const amountOf = (value: unknown): ActivityAmount | undefined => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const amount = units(value.value);
+  const denom = text(value.denom, 512);
+
+  return amount !== undefined && denom ? { value: amount, denom: stripTokenSequence(denom) } : undefined;
+};
+
+const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => amount !== undefined && amount.value.replace(/^0+/, '') !== '';
+
+const parse = (content: string): Json | undefined => {
+  try {
+    const parsed = JSON.parse(content) as unknown;
+
+    return isRecord(parsed) ? parsed : undefined;
+  }
+  catch {
+    return undefined;
+  }
+};
+
+// A read the server could not finish answers with an `error` code instead of data; a text result (a skill) is no failure.
+export const isToolFailure = (content: string): boolean => typeof parse(content)?.error === 'string';
+
+const toBalances = (data: Json, account: string): AiRunEvent | null => {
+  const assets = list(data.assets, MAX_ASSETS).flatMap((item): AiBalanceAsset[] => {
+    if (!isRecord(item)) {
+      return [];
+    }
+
+    const assetId = text(item.asset_id);
+    const symbol = text(item.symbol, 256);
+    const amount = units(item.amount);
+    const decimals = item.decimals;
+
+    if (!assetId || symbol === undefined || amount === undefined || typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
+      return [];
+    }
+
+    return [{ kind: assetId === NATIVE_DENOM ? 'native' : 'token', assetId, symbol, amount, decimals }];
+  });
+
+  return assets.length > 0 ? { type: 'balances', account, assets } : null;
+};
+
+const toNfts = (data: Json, account: string): AiRunEvent | null => {
+  const items = list(data.collections, MAX_NFT_REFS).flatMap((collection): AiNftRef[] => {
+    if (!isRecord(collection)) {
+      return [];
+    }
+
+    const collectionId = text(collection.token_key);
+    const packagePath = text(collection.path);
+
+    return collectionId && packagePath
+      ? list(collection.nft_ids, MAX_NFT_REFS).flatMap(nftId => typeof nftId === 'string' && /^[\w.:-]{1,64}$/.test(nftId) ? [{ collectionId, packagePath, nftId }] : [])
+      : [];
+  }).slice(0, MAX_NFT_REFS);
+
+  return items.length > 0 ? { type: 'nfts', address: account, items } : null;
+};
+
+// The indexer's list names calls, not message types, so a transaction without a call is a coin transfer and one with
+// calls is drawn as a contract interaction.
+const toTransactionActivity = (item: Json): Activity | undefined => {
+  const hash = text(item.hash, 128);
+
+  if (!hash) {
+    return undefined;
+  }
+
+  const calls = list(item.calls, 10).flatMap(call => isRecord(call) && text(call.func, 200) ? [text(call.func, 200) as string] : []);
+  const received = amountOf(item.amount_in);
+  const sent = amountOf(item.amount_out);
+  const base = {
+    hash: toHexHash(hash),
+    height: typeof item.height === 'number' ? item.height : undefined,
+    status: item.success === false ? ActivityStatus.FAIL : ActivityStatus.SUCCESS,
+    networkFee: amountOf(item.fee),
+    timestamp: text(item.timestamp, 64),
+  };
+
+  if (calls.length === 0) {
+    const incoming = isPositive(received) && !isPositive(sent);
+    const title = incoming ? 'Received' : 'Sent';
+
+    return {
+      ...base,
+      type: ActivityType.TRANSFER,
+      typeName: title,
+      title,
+      direction: incoming ? ActivityDirection.IN : ActivityDirection.OUT,
+      amount: incoming ? received : sent,
+    };
+  }
+
+  return {
+    ...base,
+    type: calls.length > 1 ? ActivityType.MULTI_CONTRACT_CALL : ActivityType.CONTRACT_CALL,
+    typeName: calls[0],
+    title: calls[0],
+    direction: ActivityDirection.NONE,
+    amount: isPositive(sent) ? sent : undefined,
+    extraInfo: calls.length > 1 ? `+${calls.length - 1}` : undefined,
+  };
+};
+
+const toTransactions = (data: Json, account: string): AiRunEvent | null => {
+  const activities = list(data.items, MAX_ACTIVITIES).flatMap(item => isRecord(item) ? [toTransactionActivity(item)] : []).filter((item): item is Activity => item !== undefined);
+
+  return activities.length > 0 ? { type: 'activities', address: account, activities } : null;
+};
+
+// One line per transaction: the first transfer the account took part in.
+const toTransfers = (data: Json, account: string): AiRunEvent | null => {
+  const activities = list(data.items, MAX_ACTIVITIES).flatMap((item): Activity[] => {
+    if (!isRecord(item)) {
+      return [];
+    }
+
+    const hash = text(item.hash, 128);
+    const transfer = list(item.transfers, 200).find((candidate): candidate is Json => isRecord(candidate) && (candidate.direction === 'in' || candidate.direction === 'out' || candidate.direction === 'self'));
+    const amount = transfer ? amountOf(transfer.amount) : undefined;
+
+    if (!hash || !transfer || !amount) {
+      return [];
+    }
+
+    const received = transfer.direction === 'in';
+    const title = received ? 'Received' : 'Sent';
+    const isNft = isRecord(transfer.amount) && Array.isArray(transfer.amount.token_ids) && transfer.amount.token_ids.length > 0;
+
+    return [{
+      hash: toHexHash(hash),
+      height: typeof item.height === 'number' ? item.height : undefined,
+      type: isNft ? ActivityType.TRANSFER_GRC721 : ActivityType.TRANSFER,
+      typeName: title,
+      title,
+      status: ActivityStatus.SUCCESS,
+      direction: received ? ActivityDirection.IN : ActivityDirection.OUT,
+      amount,
+      from: text(transfer.from_address, 64) || undefined,
+      to: text(transfer.to_address, 64) || undefined,
+      timestamp: text(item.timestamp, 64),
+    }];
+  });
+
+  return activities.length > 0 ? { type: 'activities', address: account, activities } : null;
+};
+
+// A transaction looked up by its hash: a plain transfer of the account says what it was; anything else, only that it
+// was an interaction, since the indexer names what a call did and not the function it called.
+const toTransaction = (data: Json, account: string): AiRunEvent | null => {
+  const hash = text(data.hash, 128);
+
+  if (!hash) {
+    return null;
+  }
+
+  const types = list(data.types, 50).filter((type): type is string => typeof type === 'string');
+  const own = list(data.net_transfers, 50).find((item): item is Json => isRecord(item) && item.address === account);
+  const amount = own ? amountOf(own.amount) : undefined;
+  const base = {
+    hash: toHexHash(hash),
+    height: typeof data.height === 'number' ? data.height : undefined,
+    status: data.success === false ? ActivityStatus.FAIL : ActivityStatus.SUCCESS,
+    networkFee: amountOf(data.fee),
+    timestamp: text(data.timestamp, 64),
+  };
+
+  if (own && amount && types.length > 0 && types.every(type => type === 'transfer')) {
+    const received = own.direction === 'received';
+    const title = received ? 'Received' : 'Sent';
+
+    return {
+      type: 'transaction',
+      activity: { ...base, type: ActivityType.TRANSFER, typeName: title, title, direction: received ? ActivityDirection.IN : ActivityDirection.OUT, amount },
+    };
+  }
+
+  return {
+    type: 'transaction',
+    activity: { ...base, type: ActivityType.CONTRACT_CALL, typeName: 'Contract Interaction', title: 'Contract Interaction', direction: ActivityDirection.NONE },
+  };
+};
+
+const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => AiRunEvent | null>>> = {
+  get_balance: toBalances,
+  get_nfts: toNfts,
+  list_transactions: toTransactions,
+  list_transfers: toTransfers,
+  get_transaction: toTransaction,
+};
+
+// What the chat draws for a tool's result, or null for a lookup it only reports in words. `account` is the wallet's
+// own address: the server only answers for the account of the run context and checks it against the indexer's reply.
+export const toToolResultEvent = (name: string, content: string, account: string): AiRunEvent | null => {
+  const draw = DRAWERS[name];
+  const data = draw ? parse(content) : undefined;
+
+  return draw && data && typeof data.error !== 'string' ? draw(data, account) : null;
+};

@@ -1,5 +1,8 @@
+import { AI_AGENT_SERVER } from '../config/ai';
 import { REMOTE_RESOURCES } from '../config/endpoints';
 import { FEATURES } from '../config/features';
+import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
+import { SseTransport, xhrSseTransport } from '../infrastructure/ai/sse';
 import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
@@ -7,6 +10,7 @@ import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
 import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
+import { StorageAiHistoryRepository } from '../repositories/ai-history.repository';
 import { BiometricCredentialRepository, SecureBiometricCredentialRepository } from '../repositories/biometric-credential.repository';
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
 import { createCosmosModule } from '../repositories/chain/cosmos/cosmos-module';
@@ -36,6 +40,8 @@ import { AccountService } from '../services/account.service';
 import { AccountPhotoService } from '../services/account-photo.service';
 import { ActivityService } from '../services/activity.service';
 import { AddressBookService } from '../services/address-book.service';
+import { AiAssistantService } from '../services/ai-assistant.service';
+import { AiHistoryService } from '../services/ai-history.service';
 import { AppResetService } from '../services/app-reset.service';
 import { BackupReminder } from '../services/backup-reminder';
 import { BalanceService } from '../services/balance.service';
@@ -96,6 +102,8 @@ export interface Infrastructure {
   notificationApi?: NotificationRegistrationApi;
   // Firebase App Check in the native container; registration requests carry no attestation when omitted.
   appCheckToken?: AppCheckTokenSource;
+  // The server's event stream reader; tests pass a scripted one.
+  aiTransport?: SseTransport;
 }
 
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
@@ -127,6 +135,8 @@ export interface Services {
   cloudBackupService: CloudBackupService;
   backupReminder: BackupReminder;
   notificationService: NotificationService;
+  aiAssistantService: AiAssistantService;
+  aiHistoryService: AiHistoryService;
 }
 
 export type AppContainer = Services & {
@@ -173,8 +183,11 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const resetMarker = new ResetMarker(keyValueStore);
   const migrationService = overrides.migrationService ?? new MigrationService(keyValueStore, secureStore);
   const cloudBackupStateRepository = new StorageCloudBackupStateRepository(keyValueStore);
+  const aiAssistantService = overrides.aiAssistantService
+    ?? new AiAssistantService(new AgentServerClient(AI_AGENT_SERVER.baseUrl, AI_AGENT_SERVER.assistantId, http, infra.aiTransport ?? xhrSseTransport), accountService);
+  const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),
@@ -216,6 +229,8 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     migrationService,
     cloudBackupService,
     backupReminder,
+    aiAssistantService,
+    aiHistoryService,
     notificationService: overrides.notificationService ?? new NotificationService(
       new StorageNotificationSettingRepository(keyValueStore),
       infra.pushMessaging ?? UNAVAILABLE_PUSH_MESSAGING,

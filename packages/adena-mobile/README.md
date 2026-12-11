@@ -88,6 +88,17 @@ E2E_PLATFORM=ios pnpm e2e                 # force a platform when both are conne
 * Debug builds need Metro running (`pnpm start`). A release build embeds the bundle and needs nothing else.
 * Flows never broadcast a transaction; the dApp flow rejects the signing request, so the default account needs no balance.
 
+### AI assistant
+
+On Gno mainnet and Onyx, **Chat** sits in the bottom navigation. It uses the network selected in Adena; there is no separate chain selector. The conversation runs on the AI agent server ([onbloc-ai-service](https://github.com/onbloc/onbloc-ai-service), an Aegra deployment): the server holds the model credentials, so the app has no API key, model or provider setting.
+
+* **Server**: `src/config/ai.ts` (`AI_AGENT_SERVER`) names the base URL and the `adena` graph. `AgentServerClient` (`src/infrastructure/ai/`) creates a thread (`POST /threads`), starts a run with the wallet's public address and the chain ID as run context, and reads `GET .../runs/{id}/stream` as Server-Sent Events (`stream_mode: messages-tuple`: text deltas, tool calls and tool results). A dropped stream is picked up again from the last event id (`Last-Event-ID`), and stopping or leaving the chat cancels the run on the server. React Native's `fetch` cannot stream, so `sse.ts` reads the events from an XHR.
+* **Supported networks**: the built-in `gnoland-1` and `onyx-1` as shipped (`getAiChainId`); a custom network that reuses their ids is not supported.
+* **What the app sends**: the question, the account's public address and the chain ID. Nothing secret leaves the device, and the agent cannot sign or submit anything.
+* **Cards**: the server's lookup results (`get_balance`, `get_nfts`, `list_transactions`, `list_transfers`, `get_transaction`) are drawn as the app does, with the app's own token and NFT data (`src/services/ai-tool-results.ts`, `src/hooks/use-chat-*.ts`). The server's summaries carry less than the app's own history, so a looked-up call is titled "Contract Interaction". Other lookups (prices, chain status, token info) are only reported in the answer's text.
+* **History**: each chat starts empty and is a new server conversation, created with the first question. Past conversations are kept per account and network in the app's storage (`ai.history.*`) so their cards can be drawn again; the server's own copy is not read back.
+* **Not yet**: transfers, approvals, swaps and other transactions the assistant would prepare for review. The review sheet and the draft and swap cards exist as UI (`transaction-review-sheet`, `chat-draft-card`, `chat-swap-card`) but nothing hands them data until the server prepares such actions.
+
 ### Cloud backup (iCloud / Google Drive)
 
 Settings → *iCloud backup* (iOS) / *Google Drive backup* (Android) saves an encrypted copy of every keyring (recovery phrases, private keys, account names and indices) to the user's own cloud. The welcome screen offers *Restore from iCloud / Google Drive*.
