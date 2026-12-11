@@ -126,18 +126,45 @@ describe('runEstablishTransaction', () => {
       order.push(`end ${name}`);
     };
 
-    let writes = 0;
+    let ended = false;
     const kept = await runEstablishTransaction(
       HOSTNAME,
       [
         async (): Promise<() => Promise<void>> => undo('first'),
-        async (): Promise<() => Promise<void>> => undo('second'),
+        async (): Promise<() => Promise<void>> => {
+          ended = true;
+          return undo('second');
+        },
       ],
-      () => ++writes === 2,
+      () => ended,
     );
 
     expect(kept).toBe(false);
 
     expect(order).toEqual(['start second', 'end second', 'start first', 'end first']);
+  });
+
+  it('writes nothing for a request that ended while waiting for the site lock', async () => {
+    installWebLocks();
+    const earlierWrite = gate();
+    const earlier = runEstablishTransaction(
+      HOSTNAME,
+      [async (): Promise<() => Promise<void>> => {
+        await earlierWrite.wait;
+        return async () => undefined;
+      }],
+      () => false,
+    );
+    await new Promise(resolve => setTimeout(resolve));
+    let ended = false;
+    const write = vi.fn(async (): Promise<() => Promise<void>> => async () => undefined);
+    const waiting = runEstablishTransaction(HOSTNAME, [write], () => ended);
+
+    ended = true;
+    earlierWrite.open();
+
+    expect(await earlier).toBe(true);
+    expect(await waiting).toBe(false);
+    expect(write).not.toHaveBeenCalled();
   });
 });
