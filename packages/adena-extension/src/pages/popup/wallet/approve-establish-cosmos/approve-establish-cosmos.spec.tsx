@@ -7,8 +7,8 @@ vi.mock('@adena-wallet/sdk', () => ({
 }));
 
 const mocks = vi.hoisted(() => ({
-  establishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
-  unEstablishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+  establishBy: vi.fn(async (_accountId: string, chainId: string): Promise<unknown> => ({ chainId })),
+  revertEstablish: vi.fn(async (_revert: unknown): Promise<void> => undefined),
 }));
 
 vi.mock('adena-module', () => ({ isSessionAccount: (): boolean => false }));
@@ -31,7 +31,7 @@ vi.mock('@components/pages/approve-establish/wallet-connect/wallet-connect', () 
 vi.mock('@hooks/use-context', () => ({
   useAdenaContext: (): unknown => ({
     walletService: { isLocked: async (): Promise<boolean> => false },
-    establishAtomOneService: { establishBy: mocks.establishBy, unEstablishBy: mocks.unEstablishBy },
+    establishAtomOneService: { establishBy: mocks.establishBy, revertEstablish: mocks.revertEstablish },
   }),
 }));
 vi.mock('@hooks/use-current-account', () => ({
@@ -65,8 +65,8 @@ describe('Approve Cosmos connect in the side panel', () => {
 
   beforeEach(() => {
     requestActive = true;
-    mocks.establishBy.mockReset().mockImplementation(async () => undefined);
-    mocks.unEstablishBy.mockClear();
+    mocks.establishBy.mockReset().mockImplementation(async (_accountId, chainId) => ({ chainId }));
+    mocks.revertEstablish.mockClear();
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalActiveKeyReader(() => (requestActive ? 'k1' : null));
     setSidePanelApprovalCloser(vi.fn());
@@ -80,11 +80,11 @@ describe('Approve Cosmos connect in the side panel', () => {
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
   });
 
-  it('stops and undoes the chains already stored when the request ends between writes', async () => {
+  it('stops and undoes the chains already stored when the request ends during a write', async () => {
     let finishFirstWrite: () => void = () => undefined;
     mocks.establishBy.mockImplementationOnce(
-      () => new Promise<void>((resolve) => {
-        finishFirstWrite = resolve;
+      (_accountId, chainId) => new Promise((resolve) => {
+        finishFirstWrite = (): void => resolve({ chainId });
       }),
     );
     renderApproval(['atomone-1', 'atomone-testnet-1']);
@@ -95,7 +95,7 @@ describe('Approve Cosmos connect in the side panel', () => {
     await act(async () => finishFirstWrite());
 
     expect(mocks.establishBy).toHaveBeenCalledTimes(1);
-    expect(mocks.unEstablishBy).toHaveBeenCalledWith('a1', expect.any(String), 'atomone-1');
+    expect(mocks.revertEstablish).toHaveBeenCalledWith({ chainId: 'atomone-1' });
   });
 
   it('stores every chain while the request is held', async () => {
@@ -103,6 +103,31 @@ describe('Approve Cosmos connect in the side panel', () => {
     fireEvent.click(await screen.findByText('Connect'));
 
     await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(2));
-    expect(mocks.unEstablishBy).not.toHaveBeenCalled();
+    expect(mocks.revertEstablish).not.toHaveBeenCalled();
+  });
+
+  it('undoes every chain in reverse when the request ends during the last write', async () => {
+    let finishLastWrite: () => void = () => undefined;
+    let call = 0;
+    mocks.establishBy.mockImplementation(async (_accountId, chainId) => {
+      call += 1;
+      if (call === 2) {
+        await new Promise<void>((resolve) => {
+          finishLastWrite = resolve;
+        });
+      }
+      return { chainId };
+    });
+    renderApproval(['atomone-1', 'atomone-testnet-1']);
+    fireEvent.click(await screen.findByText('Connect'));
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(2));
+
+    requestActive = false;
+    await act(async () => finishLastWrite());
+
+    expect(mocks.revertEstablish.mock.calls).toEqual([
+      [{ chainId: 'atomone-testnet-1' }],
+      [{ chainId: 'atomone-1' }],
+    ]);
   });
 });

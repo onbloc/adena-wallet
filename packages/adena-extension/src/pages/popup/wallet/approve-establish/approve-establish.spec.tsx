@@ -12,8 +12,8 @@ vi.mock('@adena-wallet/sdk', () => ({
 const mocks = vi.hoisted(() => {
   let resolveHealth: (value: { url: string; healthy: boolean }) => void = () => undefined;
   return {
-    establishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
-    unEstablishBy: vi.fn(async (..._args: unknown[]): Promise<void> => undefined),
+    establishBy: vi.fn(async (_accountId: string, chainId: string): Promise<unknown> => ({ chainId })),
+    revertEstablish: vi.fn(async (_revert: unknown): Promise<void> => undefined),
     fetchHealth: vi.fn(
       () =>
         new Promise<{ url: string; healthy: boolean }>((resolve) => {
@@ -45,7 +45,7 @@ vi.mock('@hooks/use-context', () => ({
     establishService: {
       isEstablishedBy: async (): Promise<boolean> => false,
       establishBy: mocks.establishBy,
-      unEstablishBy: mocks.unEstablishBy,
+      revertEstablish: mocks.revertEstablish,
     },
     establishAtomOneService: {},
     chainRegistry: { getChainByChainId: (): unknown => ({ chainGroup: 'gno' }) },
@@ -93,8 +93,8 @@ describe('Approve establish in the side panel', () => {
 
   beforeEach(() => {
     requestActive = true;
-    mocks.establishBy.mockReset().mockImplementation(async () => undefined);
-    mocks.unEstablishBy.mockClear();
+    mocks.establishBy.mockReset().mockImplementation(async (_accountId, chainId) => ({ chainId }));
+    mocks.revertEstablish.mockClear();
     closer.mockClear();
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalActiveKeyReader(() => (requestActive ? 'k1' : null));
@@ -132,8 +132,8 @@ describe('Approve establish in the side panel', () => {
   it('stops a multi-chain connect and undoes it when the request ends between writes', async () => {
     let finishFirstWrite: () => void = () => undefined;
     mocks.establishBy.mockImplementationOnce(
-      () => new Promise<void>((resolve) => {
-        finishFirstWrite = resolve;
+      (_accountId, chainId) => new Promise((resolve) => {
+        finishFirstWrite = (): void => resolve({ chainId });
       }),
     );
     renderApproval(['test-1', 'test-2']);
@@ -144,7 +144,7 @@ describe('Approve establish in the side panel', () => {
     await act(async () => finishFirstWrite());
 
     expect(mocks.establishBy).toHaveBeenCalledTimes(1);
-    expect(mocks.unEstablishBy).toHaveBeenCalledWith('a1', expect.any(String), 'test-1');
+    expect(mocks.revertEstablish).toHaveBeenCalledWith({ chainId: 'test-1' });
   });
 
   it('stores every chain of a multi-chain connect while the request is held', async () => {
@@ -152,6 +152,58 @@ describe('Approve establish in the side panel', () => {
     fireEvent.click(await screen.findByText('Connect'));
 
     await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(2));
-    expect(mocks.unEstablishBy).not.toHaveBeenCalled();
+    expect(mocks.revertEstablish).not.toHaveBeenCalled();
+  });
+
+  const holdWrite = (nth: number): (() => void) => {
+    let finish: () => void = () => undefined;
+    let call = 0;
+    mocks.establishBy.mockImplementation(async (_accountId, chainId) => {
+      call += 1;
+      if (call === nth) {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      }
+      return { chainId };
+    });
+    return () => finish();
+  };
+
+  it('undoes the connection when the request ends during its only write', async () => {
+    const finishWrite = holdWrite(1);
+    renderApproval();
+    fireEvent.click(await screen.findByText('Connect'));
+    await act(async () => mocks.resolveHealth({ url: 'https://rpc.test', healthy: true }));
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(1));
+
+    requestActive = false;
+    await act(async () => finishWrite());
+
+    expect(mocks.revertEstablish).toHaveBeenCalledWith({ chainId: 'test-1' });
+  });
+
+  it('undoes a single-chain multi-chain connect when the request ends during the write', async () => {
+    const finishWrite = holdWrite(1);
+    renderApproval(['test-1']);
+    fireEvent.click(await screen.findByText('Connect'));
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(1));
+
+    requestActive = false;
+    await act(async () => finishWrite());
+
+    expect(mocks.revertEstablish).toHaveBeenCalledWith({ chainId: 'test-1' });
+  });
+
+  it('undoes every chain in reverse when the request ends during the last write', async () => {
+    const finishWrite = holdWrite(2);
+    renderApproval(['test-1', 'test-2']);
+    fireEvent.click(await screen.findByText('Connect'));
+    await waitFor(() => expect(mocks.establishBy).toHaveBeenCalledTimes(2));
+
+    requestActive = false;
+    await act(async () => finishWrite());
+
+    expect(mocks.revertEstablish.mock.calls).toEqual([[{ chainId: 'test-2' }], [{ chainId: 'test-1' }]]);
   });
 });

@@ -20,6 +20,7 @@ import {
   CosmosResponseExecuteType,
   EnableCosmosParams,
 } from '@inject/types';
+import { EstablishRevert } from '@services/wallet/establish-revert';
 import { RoutePath } from '@types';
 import { isSessionAccount } from 'adena-module';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -135,23 +136,24 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
       const accountId = currentAccount?.id ?? '';
       // Persist a record per requested chainId so each chain is independently
       // revocable from the Connected Apps screen.
-      const persisted: string[] = [];
+      const applied: EstablishRevert[] = [];
       for (const chainId of chainIds) {
-        // The request may have ended during an earlier write; its caller was told
-        // it failed, so undo the chains already written.
-        if (persisted.length > 0 && leaveIfApprovalEnded(key)) {
+        applied.push(
+          await establishAtomOneService.establishBy(accountId, chainId, {
+            hostname: siteName,
+            accountId,
+            appName,
+            favicon,
+          }),
+        );
+        // The request may have ended during this write; its caller was told it
+        // failed, so undo this request's writes (in reverse order).
+        if (leaveIfApprovalEnded(key)) {
           await Promise.allSettled(
-            persisted.map(id => establishAtomOneService.unEstablishBy(accountId, siteName, id)),
+            [...applied].reverse().map(revert => establishAtomOneService.revertEstablish(revert)),
           );
           return;
         }
-        await establishAtomOneService.establishBy(accountId, chainId, {
-          hostname: siteName,
-          accountId,
-          appName,
-          favicon,
-        });
-        persisted.push(chainId);
       }
       setResponse(
         createCosmosResponse(CosmosResponseExecuteType.ENABLE_COSMOS, 'success', key),

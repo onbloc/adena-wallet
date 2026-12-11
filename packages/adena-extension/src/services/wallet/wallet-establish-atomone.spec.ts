@@ -261,3 +261,36 @@ describe('WalletEstablishAtomOneService', () => {
     });
   });
 });
+
+describe('WalletEstablishAtomOneService.revertEstablish', () => {
+  const info = { hostname: HOSTNAME, accountId: ACCOUNT_ID, appName: 'Example' };
+
+  it('puts back a connection that existed before the reverted approval', async () => {
+    const before: EstablishSite = {
+      hostname: HOSTNAME,
+      chainId: 'atomone-1',
+      account: ACCOUNT_ID,
+      name: 'Example',
+      favicon: null,
+      establishedTime: '1700000000000',
+    };
+    const { repository, getStore } = makeRepository({ [ACCOUNT_ID]: [before] });
+    const service = new WalletEstablishAtomOneService(repository, makeChainRegistry());
+
+    const revert = await service.establishBy(ACCOUNT_ID, 'atomone-1', info);
+    await service.revertEstablish(revert);
+
+    expect(getStore()[ACCOUNT_ID]).toEqual([before]);
+  });
+
+  it('keeps a connection a later approval made', async () => {
+    const { repository, getStore } = makeRepository();
+    const service = new WalletEstablishAtomOneService(repository, makeChainRegistry());
+
+    const revert = await service.establishBy(ACCOUNT_ID, 'atomone-1', info);
+    await service.establishBy(ACCOUNT_ID, 'atomone-1', { ...info, appName: 'Later' });
+    await service.revertEstablish(revert);
+
+    expect(getStore()[ACCOUNT_ID]).toEqual([expect.objectContaining({ name: 'Later' })]);
+  });
+});

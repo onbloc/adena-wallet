@@ -53,6 +53,28 @@ const installWebLocks = (): void => {
   });
 };
 
+// Like chrome.storage across documents: reads and writes are round trips that
+// can interleave, so both documents can read before either write lands.
+const slowRoundTrips = (): void => {
+  type LocalArea = {
+    get: (key: string) => Promise<unknown>;
+    set: (values: Record<string, unknown>) => Promise<void>;
+  };
+  const local = (globalThis as unknown as { chrome: { storage: { local: LocalArea } } }).chrome
+    .storage.local;
+  const { get, set } = local;
+  const roundTrip = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
+  local.get = async (key): Promise<unknown> => {
+    await roundTrip();
+    return get(key);
+  };
+  local.set = async (values): Promise<void> => {
+    await roundTrip();
+    await roundTrip();
+    return set(values);
+  };
+};
+
 describe('ChromeLocalStorage', () => {
   afterEach(() => {
     delete (globalThis as unknown as { chrome?: unknown }).chrome;
@@ -66,25 +88,7 @@ describe('ChromeLocalStorage', () => {
     const firstWindow = new ChromeLocalStorage();
     const secondWindow = new ChromeLocalStorage();
     await firstWindow.set('ESTABLISH_SITES', {});
-    // Like chrome.storage across documents: reads and writes are round trips
-    // that can interleave, so both documents can read before either write lands.
-    type LocalArea = {
-      get: (key: string) => Promise<unknown>;
-      set: (values: Record<string, unknown>) => Promise<void>;
-    };
-    const local = (globalThis as unknown as { chrome: { storage: { local: LocalArea } } }).chrome
-      .storage.local;
-    const { get, set } = local;
-    const roundTrip = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 5));
-    local.get = async (key): Promise<unknown> => {
-      await roundTrip();
-      return get(key);
-    };
-    local.set = async (values): Promise<void> => {
-      await roundTrip();
-      await roundTrip();
-      return set(values);
-    };
+    slowRoundTrips();
 
     await Promise.all([
       firstWindow.update('ESTABLISH_SITES', sites => ({ ...(sites as object), a: ['site-a'] })),
@@ -95,6 +99,25 @@ describe('ChromeLocalStorage', () => {
       a: ['site-a'],
       b: ['site-b'],
     });
+  });
+
+  it('keeps a document\'s update when another document writes a different value at the same time', async () => {
+    const { store } = mockChromeStorage();
+    installWebLocks();
+    const connectWindow = new ChromeLocalStorage();
+    const settingsWindow = new ChromeLocalStorage();
+    await connectWindow.set('ESTABLISH_SITES', {});
+    await settingsWindow.get('CURRENT_NETWORK_ID');
+    slowRoundTrips();
+
+    await Promise.all([
+      connectWindow.update('ESTABLISH_SITES', sites => ({ ...(sites as object), a: ['site-a'] })),
+      settingsWindow.set('CURRENT_NETWORK_ID', 'test-1'),
+    ]);
+
+    const data = JSON.parse(store[KEY] as string).data;
+    expect(data.ESTABLISH_SITES).toEqual({ a: ['site-a'] });
+    expect(data.CURRENT_NETWORK_ID).toBe('test-1');
   });
 
   it('re-reads the blob after another document rewrote it', async () => {

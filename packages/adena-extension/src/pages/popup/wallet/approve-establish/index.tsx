@@ -16,6 +16,7 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import { useNetworkProfile } from '@hooks/use-network-profile';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
+import { EstablishRevert } from '@services/wallet/establish-revert';
 import { RoutePath } from '@types';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -168,12 +169,18 @@ const ApproveEstablishContainer: React.FC = () => {
 
       try {
         const chainId = currentNetwork.chainId ?? '';
-        await establishService.establishBy(accountId, chainId, {
+        const revert = await establishService.establishBy(accountId, chainId, {
           hostname: siteName,
           accountId,
           appName,
           favicon,
         });
+        // The request may have ended while the connection was stored; its caller
+        // was told it failed, so put back what was there before.
+        if (leaveIfApprovalEnded(key)) {
+          await establishService.revertEstablish(revert).catch(() => undefined);
+          return;
+        }
         // Agents bind their connection to the account approved here.
         setResponse(
           InjectionMessageInstance.success(
@@ -197,33 +204,34 @@ const ApproveEstablishContainer: React.FC = () => {
     }
 
     // Multi-chain: route each chainId to the matching service. On partial
-    // failure, undo the entries already persisted so the popup keeps its
-    // all-or-nothing UX contract.
-    const persisted: Array<{ chainId: string; chainGroup: string | undefined }> = [];
+    // failure, or when the request ends while writing, undo this request's
+    // writes so the popup keeps its all-or-nothing UX contract. Undoing puts
+    // back connections made before it and keeps ones a later approval made.
+    const applied: Array<{
+      service: ReturnType<typeof serviceForChainGroup>;
+      revert: EstablishRevert;
+    }> = [];
     const rollback = (): Promise<unknown> =>
       // Unwind in reverse order so rollback mirrors the persist sequence.
       Promise.allSettled(
-        [...persisted]
-          .reverse()
-          .map(({ chainId, chainGroup }) =>
-            serviceForChainGroup(chainGroup).unEstablishBy(accountId, siteName, chainId),
-          ),
+        [...applied].reverse().map(({ service, revert }) => service.revertEstablish(revert)),
       );
     try {
       for (const chainId of chainIds) {
-        // The request may have ended during an earlier write; its caller was told it failed.
-        if (persisted.length > 0 && leaveIfApprovalEnded(key)) {
-          await rollback();
-          return;
-        }
         const chain = chainRegistry.getChainByChainId(chainId);
-        await serviceForChainGroup(chain?.chainGroup).establishBy(accountId, chainId, {
+        const service = serviceForChainGroup(chain?.chainGroup);
+        const revert = await service.establishBy(accountId, chainId, {
           hostname: siteName,
           accountId,
           appName,
           favicon,
         });
-        persisted.push({ chainId, chainGroup: chain?.chainGroup });
+        applied.push({ service, revert });
+        // The request may have ended during this write; its caller was told it failed.
+        if (leaveIfApprovalEnded(key)) {
+          await rollback();
+          return;
+        }
       }
       setResponse(
         InjectionMessageInstance.success(WalletResponseSuccessType.CONNECTION_SUCCESS, {}, key),

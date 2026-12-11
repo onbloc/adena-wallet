@@ -3,6 +3,8 @@ import { dropConnectionGrants } from '@inject/agent-host/agent-host-settings';
 import { EstablishSite, WalletEstablishRepository } from '@repositories/wallet';
 import { ChainRegistry } from 'adena-module';
 
+import { EstablishRevert, revertEstablishedSites } from './establish-revert';
+
 export class WalletEstablishService {
   private walletEstablishRepository: WalletEstablishRepository;
   private chainRegistry: ChainRegistry;
@@ -44,8 +46,17 @@ export class WalletEstablishService {
       appName: string;
       favicon?: string | null;
     },
-  ): Promise<void> => {
+  ): Promise<EstablishRevert> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
+    const written: EstablishSite = {
+      hostname: establishedInfo.hostname,
+      chainId,
+      account: establishedInfo.accountId,
+      name: establishedInfo.appName,
+      favicon: establishedInfo.favicon ?? null,
+      establishedTime: `${new Date().getTime()}`,
+    };
+    let replaced: EstablishSite[] = [];
 
     await this.walletEstablishRepository.updateEstablishedSitesWith((establishedSites) => {
       const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
@@ -53,26 +64,24 @@ export class WalletEstablishService {
       // Collapse any existing entry in the same (hostname, chainGroup) bucket so
       // a single approval covers the whole chainGroup. Mirrors
       // WalletEstablishAtomOneService.establishBy.
-      const retained = accountSites.filter(
-        site =>
-          !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
-      );
+      const isReplaced = (site: EstablishSite): boolean =>
+        site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId);
+      replaced = accountSites.filter(isReplaced);
 
       return {
         ...establishedSites,
-        [accountId]: [
-          ...retained,
-          {
-            hostname: establishedInfo.hostname,
-            chainId,
-            account: establishedInfo.accountId,
-            name: establishedInfo.appName,
-            favicon: establishedInfo.favicon ?? null,
-            establishedTime: `${new Date().getTime()}`,
-          },
-        ],
+        [accountId]: [...accountSites.filter(site => !isReplaced(site)), written],
       };
     });
+
+    return { accountId, written, replaced };
+  };
+
+  /** Undoes an establishBy whose request ended; see revertEstablishedSites. */
+  public revertEstablish = async (revert: EstablishRevert): Promise<void> => {
+    await this.walletEstablishRepository.updateEstablishedSitesWith(sites =>
+      revertEstablishedSites(sites, revert),
+    );
   };
 
   public unEstablishBy = async (

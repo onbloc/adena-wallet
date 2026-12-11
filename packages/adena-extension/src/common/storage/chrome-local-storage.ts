@@ -59,12 +59,13 @@ function isStorageKey(key: string): key is StorageKeyTypes {
 }
 
 // Popup windows, side panels and the worker each hold their own copy of the
-// blob; this Web Lock serializes read-modify-write updates across them.
-const UPDATE_LOCK_NAME = 'adena-local-storage-update';
+// blob, and every write replaces the whole blob. This Web Lock serializes the
+// writes of all of them so none puts back a copy that misses another's change.
+const WRITE_LOCK_NAME = 'adena-local-storage-write';
 
 const runExclusiveAcrossDocuments = <T>(task: () => Promise<T>): Promise<T> => {
   const locks = globalThis.navigator?.locks;
-  return locks ? locks.request(UPDATE_LOCK_NAME, task) : task();
+  return locks ? locks.request(WRITE_LOCK_NAME, task) : task();
 };
 
 const OWN_WRITES_LIMIT = 20;
@@ -124,7 +125,7 @@ export class ChromeLocalStorage implements Storage {
     if (!isStorageKey(key)) {
       throw new Error('Unsupported key (' + key + ')');
     }
-    await runExclusiveAcrossDocuments(() => this.setStorageData(key, updater));
+    await this.setStorageData(key, updater);
   };
 
   public remove = async (key: string): Promise<void> => {
@@ -133,16 +134,20 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public clear = async (): Promise<void> => {
-    await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
-    await this.storage.clear();
+    await this.enqueueWrite(async () => {
+      await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
+      await this.storage.clear();
+    });
   };
 
   public updatePassword = async (password: string): Promise<StorageModelLatest | null> => {
-    const current = await this.migrator.getCurrent();
-    this.current = await this.migrator.migrate(current, password);
-    if (this.current) {
-      await this.write(this.current);
-    }
+    await this.enqueueWrite(async () => {
+      const current = await this.migrator.getCurrent();
+      this.current = await this.migrator.migrate(current, password);
+      if (this.current) {
+        await this.write(this.current);
+      }
+    });
     return this.current;
   };
 
@@ -155,12 +160,16 @@ export class ChromeLocalStorage implements Storage {
     return this.current;
   };
 
-  // Writes are queued so each one builds on the previous write of this document.
-  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> => {
-    const run = this.writeQueue.then(() => this.applyStorageData(key, nextValue));
+  // Writes are queued so each one builds on the previous write of this document,
+  // and hold the shared lock so they do not interleave with other documents' writes.
+  private enqueueWrite = (task: () => Promise<void>): Promise<void> => {
+    const run = this.writeQueue.then(() => runExclusiveAcrossDocuments(task));
     this.writeQueue = run.catch(() => undefined);
     return run;
   };
+
+  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> =>
+    this.enqueueWrite(() => this.applyStorageData(key, nextValue));
 
   private applyStorageData = async (
     key: string,
