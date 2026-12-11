@@ -20,7 +20,7 @@ import {
   CosmosResponseExecuteType,
   EnableCosmosParams,
 } from '@inject/types';
-import { EstablishRevert } from '@services/wallet/establish-revert';
+import { runEstablishTransaction } from '@services/wallet/establish-transaction';
 import { RoutePath } from '@types';
 import { isSessionAccount } from 'adena-module';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -135,25 +135,23 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
       const siteName = getSiteName(protocol, hostname);
       const accountId = currentAccount?.id ?? '';
       // Persist a record per requested chainId so each chain is independently
-      // revocable from the Connected Apps screen.
-      const applied: EstablishRevert[] = [];
-      for (const chainId of chainIds) {
-        applied.push(
-          await establishAtomOneService.establishBy(accountId, chainId, {
+      // revocable from the Connected Apps screen. If the request ends while
+      // writing, its caller was told it failed, so the writes are undone.
+      const committed = await runEstablishTransaction(
+        siteName,
+        chainIds.map(chainId => async (): Promise<() => Promise<void>> => {
+          const revert = await establishAtomOneService.establishBy(accountId, chainId, {
             hostname: siteName,
             accountId,
             appName,
             favicon,
-          }),
-        );
-        // The request may have ended during this write; its caller was told it
-        // failed, so undo this request's writes (in reverse order).
-        if (leaveIfApprovalEnded(key)) {
-          await Promise.allSettled(
-            [...applied].reverse().map(revert => establishAtomOneService.revertEstablish(revert)),
-          );
-          return;
-        }
+          });
+          return () => establishAtomOneService.revertEstablish(revert);
+        }),
+        () => leaveIfApprovalEnded(key),
+      );
+      if (!committed) {
+        return;
       }
       setResponse(
         createCosmosResponse(CosmosResponseExecuteType.ENABLE_COSMOS, 'success', key),

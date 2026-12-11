@@ -1,5 +1,6 @@
 import { CommonError } from '@common/errors/common';
 import { isSidePanelSurface } from '@common/utils/side-panel';
+import { runExclusive } from '@common/utils/web-lock';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
 import { Storage } from '.';
@@ -62,11 +63,6 @@ function isStorageKey(key: string): key is StorageKeyTypes {
 // blob, and every write replaces the whole blob. This Web Lock serializes the
 // writes of all of them so none puts back a copy that misses another's change.
 const WRITE_LOCK_NAME = 'adena-local-storage-write';
-
-const runExclusiveAcrossDocuments = <T>(task: () => Promise<T>): Promise<T> => {
-  const locks = globalThis.navigator?.locks;
-  return locks ? locks.request(WRITE_LOCK_NAME, task) : task();
-};
 
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
@@ -163,7 +159,7 @@ export class ChromeLocalStorage implements Storage {
   // Writes are queued so each one builds on the previous write of this document,
   // and hold the shared lock so they do not interleave with other documents' writes.
   private enqueueWrite = (task: () => Promise<void>): Promise<void> => {
-    const run = this.writeQueue.then(() => runExclusiveAcrossDocuments(task));
+    const run = this.writeQueue.then(() => runExclusive(WRITE_LOCK_NAME, task));
     this.writeQueue = run.catch(() => undefined);
     return run;
   };

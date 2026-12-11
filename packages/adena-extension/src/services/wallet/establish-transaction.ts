@@ -1,0 +1,39 @@
+import { runExclusive } from '@common/utils/web-lock';
+
+/** Stores one connection record and returns how to undo it. */
+export type EstablishWrite = () => Promise<() => Promise<unknown>>;
+
+/**
+ * Runs one Connect request's writes for a site. Requests for the same site run
+ * one at a time, so every undo restores state that an earlier request already
+ * committed or reverted, never a record of a request that is still pending.
+ *
+ * After each write, `requestEnded` is asked whether the request ended (e.g. it
+ * was replaced or the side panel lost its connection). Then, or when a write
+ * fails, this request's writes are undone in reverse order. Returns true when
+ * every write was kept.
+ */
+export const runEstablishTransaction = (
+  site: string,
+  writes: EstablishWrite[],
+  requestEnded: () => boolean,
+): Promise<boolean> =>
+  runExclusive(`adena-establish:${site}`, async () => {
+    const undos: Array<() => Promise<unknown>> = [];
+    const rollback = (): Promise<unknown> =>
+      Promise.allSettled([...undos].reverse().map(undo => undo()));
+    try {
+      for (const write of writes) {
+        undos.push(await write());
+        if (requestEnded()) {
+          await rollback();
+          return false;
+        }
+      }
+      return true;
+    }
+    catch (error) {
+      await rollback();
+      throw error;
+    }
+  });

@@ -16,7 +16,7 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import { useNetworkProfile } from '@hooks/use-network-profile';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
-import { EstablishRevert } from '@services/wallet/establish-revert';
+import { runEstablishTransaction } from '@services/wallet/establish-transaction';
 import { RoutePath } from '@types';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -169,16 +169,24 @@ const ApproveEstablishContainer: React.FC = () => {
 
       try {
         const chainId = currentNetwork.chainId ?? '';
-        const revert = await establishService.establishBy(accountId, chainId, {
-          hostname: siteName,
-          accountId,
-          appName,
-          favicon,
-        });
-        // The request may have ended while the connection was stored; its caller
-        // was told it failed, so put back what was there before.
-        if (leaveIfApprovalEnded(key)) {
-          await establishService.revertEstablish(revert).catch(() => undefined);
+        // If the request ends while the connection is stored, its caller was told
+        // it failed, so the write is undone.
+        const committed = await runEstablishTransaction(
+          siteName,
+          [
+            async () => {
+              const revert = await establishService.establishBy(accountId, chainId, {
+                hostname: siteName,
+                accountId,
+                appName,
+                favicon,
+              });
+              return (): Promise<void> => establishService.revertEstablish(revert);
+            },
+          ],
+          () => leaveIfApprovalEnded(key),
+        );
+        if (!committed) {
           return;
         }
         // Agents bind their connection to the account approved here.
@@ -204,34 +212,25 @@ const ApproveEstablishContainer: React.FC = () => {
     }
 
     // Multi-chain: route each chainId to the matching service. On partial
-    // failure, or when the request ends while writing, undo this request's
-    // writes so the popup keeps its all-or-nothing UX contract. Undoing puts
-    // back connections made before it and keeps ones a later approval made.
-    const applied: Array<{
-      service: ReturnType<typeof serviceForChainGroup>;
-      revert: EstablishRevert;
-    }> = [];
-    const rollback = (): Promise<unknown> =>
-      // Unwind in reverse order so rollback mirrors the persist sequence.
-      Promise.allSettled(
-        [...applied].reverse().map(({ service, revert }) => service.revertEstablish(revert)),
-      );
+    // failure, or when the request ends while writing, this request's writes
+    // are undone so the popup keeps its all-or-nothing UX contract.
     try {
-      for (const chainId of chainIds) {
-        const chain = chainRegistry.getChainByChainId(chainId);
-        const service = serviceForChainGroup(chain?.chainGroup);
-        const revert = await service.establishBy(accountId, chainId, {
-          hostname: siteName,
-          accountId,
-          appName,
-          favicon,
-        });
-        applied.push({ service, revert });
-        // The request may have ended during this write; its caller was told it failed.
-        if (leaveIfApprovalEnded(key)) {
-          await rollback();
-          return;
-        }
+      const committed = await runEstablishTransaction(
+        siteName,
+        chainIds.map(chainId => async (): Promise<() => Promise<void>> => {
+          const service = serviceForChainGroup(chainRegistry.getChainByChainId(chainId)?.chainGroup);
+          const revert = await service.establishBy(accountId, chainId, {
+            hostname: siteName,
+            accountId,
+            appName,
+            favicon,
+          });
+          return () => service.revertEstablish(revert);
+        }),
+        () => leaveIfApprovalEnded(key),
+      );
+      if (!committed) {
+        return;
       }
       setResponse(
         InjectionMessageInstance.success(WalletResponseSuccessType.CONNECTION_SUCCESS, {}, key),
@@ -239,7 +238,6 @@ const ApproveEstablishContainer: React.FC = () => {
       setDone(true);
     }
     catch (error) {
-      await rollback();
       setResponse(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.UNEXPECTED_ERROR,

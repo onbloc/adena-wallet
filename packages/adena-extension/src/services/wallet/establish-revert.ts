@@ -16,8 +16,9 @@ const isSameSite = (a: EstablishSite, b: EstablishSite): boolean =>
 
 /**
  * Undoes one establishBy: puts back the entries it replaced, so a connection
- * made before it survives. Does nothing once a later approval replaced its
- * entry, so that approval's connection is kept.
+ * made before it survives. Does nothing once its entry is gone (e.g. revoked).
+ * Callers run through runEstablishTransaction, so `replaced` never holds a
+ * pending request's entry.
  */
 export const revertEstablishedSites = (
   sites: { [accountId: string]: EstablishSite[] },
