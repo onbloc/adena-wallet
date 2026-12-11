@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
-import { NftImage } from '../../../../src/components/molecules';
+import { NftImage, PopoverMenu } from '../../../../src/components/molecules';
 import { clearLoadedSvgsForTest, loadSvg } from '../../../../src/components/molecules/nft-image/remote-svg-cache';
+import { anchorPopovers } from '../../../helpers/popover';
 
 jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
@@ -122,8 +123,36 @@ describe('NftImage', () => {
 
     await render(<NftImage uri='https://x.io/shown.svg' />);
 
-    expect(screen.getAllByTestId('svg-xml').map(node => node.props.xml)).toContain('<svg id="shown"/>');
+    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="shown"/>');
     expect(global.fetch).not.toHaveBeenCalledWith('https://x.io/shown.svg');
+  });
+
+  it('lifts a long-pressed card with its artwork after many other SVGs loaded, without fetching it again', async () => {
+    anchorPopovers();
+    const { Pressable } = jest.requireActual('react-native');
+
+    await render(
+      <PopoverMenu
+        items={[{ key: 'hide', label: 'Hide', onPress: jest.fn() }]}
+        renderTrigger={open => (
+          <Pressable testID='card' onLongPress={open}>
+            <NftImage uri='https://x.io/card.svg' />
+          </Pressable>
+        )}
+      />,
+    );
+    await settle(() => requests.get('https://x.io/card.svg')?.[0].resolve('<svg id="card"/>'));
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => '<svg/>' })) as unknown as typeof fetch;
+    await act(async () => {
+      await Promise.all(Array.from({ length: 50 }, (_, index) => loadSvg(`https://x.io/other-${index}.svg`)));
+    });
+
+    await fireEvent(screen.getByTestId('card'), 'longPress');
+
+    const drawn = screen.getAllByTestId('svg-xml', { includeHiddenElements: true }).map(node => node.props.xml);
+
+    expect(drawn.filter(xml => xml === '<svg id="card"/>')).toHaveLength(2);
+    expect(global.fetch).not.toHaveBeenCalledWith('https://x.io/card.svg');
   });
 
   it('shares one request between copies mounted while it loads', async () => {
