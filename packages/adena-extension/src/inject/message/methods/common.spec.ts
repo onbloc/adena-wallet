@@ -359,6 +359,78 @@ describe('popup approval answers', () => {
     expect(remove.mock.calls).toEqual([[other.id]]);
   });
 
+  describe('auto-lock overlapping a cleanup in a fresh worker', () => {
+    // A result settled by an earlier worker: only session storage remembers it.
+    const settleThenRestart = async (): Promise<{
+      remove: ReturnType<typeof vi.fn>;
+      session: Record<string, unknown>;
+      restarted: typeof import('./common');
+      clearForAutoLock: () => Promise<void>;
+    }> => {
+      const { remove, answer, session } = install();
+      await createPopup('/approve', request, request, vi.fn());
+      answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+      await existsPopups();
+      session.ENCRYPTED_KEY = 'secret';
+
+      vi.resetModules();
+      const restarted = await import('./common');
+      const { clearSessionStorageKeepingSettledPopups } = await import('@inject/message/settled-result-popups');
+      const pending = { ...request, key: 'k2' } as InjectionMessage;
+      await restarted.createPopup('/approve', pending, pending, vi.fn());
+      return { remove, session, restarted, clearForAutoLock: clearSessionStorageKeepingSettledPopups };
+    };
+
+    it('keeps the result when the lock clears storage while the cleanup waits for its windows', async () => {
+      const { remove, session, restarted, clearForAutoLock } = await settleThenRestart();
+      const getAll = vi.mocked(chrome.windows.getAll);
+      const windows = [...(await chrome.windows.getAll())];
+      let release: (() => void) | undefined;
+      getAll.mockImplementationOnce(
+        () => new Promise<chrome.windows.Window[]>((resolve) => {
+          release = (): void => resolve(windows);
+        }),
+      );
+      const cleaning = restarted.removePopups();
+      await vi.waitFor(() => expect(release).toBeDefined());
+
+      await clearForAutoLock();
+      // Already back in storage while the queue is still held by the cleanup.
+      expect(session).toEqual({ SETTLED_RESULT_POPUPS: [POPUP_WINDOW] });
+      release?.();
+      await cleaning;
+
+      expect(remove.mock.calls).toEqual([[POPUP_WINDOW + 1]]);
+      await restarted.existsPopups();
+      expect(session).toEqual({ SETTLED_RESULT_POPUPS: [POPUP_WINDOW] });
+    });
+
+    it('keeps the result when the cleanup reads the settled list from the emptied storage', async () => {
+      const { remove, session, restarted, clearForAutoLock } = await settleThenRestart();
+      // The cleanup's read of the settled list answers only after the clear.
+      const get = vi.mocked(chrome.storage.session.get);
+      const read = get.getMockImplementation() as unknown as (key: string) => Promise<Record<string, unknown>>;
+      let release: (() => void) | undefined;
+      get.mockImplementationOnce(
+        (key: unknown) => new Promise((resolve) => {
+          release = (): void => {
+            resolve(read(key as string));
+          };
+        }) as never,
+      );
+      const cleaning = restarted.removePopups();
+      await vi.waitFor(() => expect(release).toBeDefined());
+
+      await clearForAutoLock();
+      release?.();
+      await cleaning;
+
+      expect(remove.mock.calls).toEqual([[POPUP_WINDOW + 1]]);
+      await restarted.existsPopups();
+      expect(session).toEqual({ SETTLED_RESULT_POPUPS: [POPUP_WINDOW] });
+    });
+  });
+
   it('lets an agent request through past a result popup but not past a pending one', async () => {
     const { answer, closeWindow } = install();
     await createPopup('/approve', request, request, vi.fn());

@@ -60,15 +60,23 @@ export const keepSettledResultPopup = (windowId: number): void => {
 
 /**
  * Clears session storage for auto-lock but keeps the settled result popups:
- * those windows still show their result and hold no approval. The clear does
- * not wait for the queue; the list is put back through it afterwards.
+ * those windows still show their result and hold no approval. The stored list
+ * is taken into worker memory first, which every popup check reads, so a
+ * cleanup that reads the emptied storage still sees them. After the clear the
+ * list is written back together with every settlement in memory, so one
+ * written around the clear is not lost. The lock never waits for the queue or a
+ * window lookup.
  */
 export const clearSessionStorageKeepingSettledPopups = async (): Promise<void> => {
-  const kept = await readIds().catch((): number[] => []);
+  const stored = await readIds().catch((): number[] => []);
+  stored.forEach(keepSettledResultPopup);
   await chrome.storage.session.clear();
-  if (kept.length > 0) {
-    updateIds(ids => [...ids, ...kept.filter(id => !ids.includes(id))]).catch(() => undefined);
-  }
+  // Written at once too, so a worker stopped before the queue gets to it keeps the list.
+  await writeIds([...settledInThisWorker]).catch(() => undefined);
+  updateIds((ids) => {
+    const missing = [...settledInThisWorker].filter(id => !ids.includes(id));
+    return missing.length > 0 ? [...ids, ...missing] : ids;
+  }).catch(() => undefined);
 };
 
 export interface PopupInventory {
