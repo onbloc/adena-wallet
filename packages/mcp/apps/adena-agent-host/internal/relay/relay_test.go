@@ -510,7 +510,10 @@ func TestRelayRefusesAConnectionRegisteringAfterShutdown(t *testing.T) {
 	cancel()
 
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run waited on a connection that registered after shutdown")
 	}

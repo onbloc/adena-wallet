@@ -1,7 +1,7 @@
 import { serializeSignDoc, StdSignDoc } from '@cosmjs/amino';
-import { Secp256k1 } from '@cosmjs/crypto';
 import { fromBase64, fromUtf8, toBase64 } from '@cosmjs/encoding';
 import { Secp256k1PubKeyType, TxSignPayload, Wallet } from '@gnolang/tm2-js-client';
+import { secp256k1 } from '@noble/curves/secp256k1.js';
 
 import { ARBITRARY_MSG_TYPE, SignedArbitraryData } from '../../types';
 import {
@@ -432,7 +432,7 @@ describe('checkArbitrarySignature', () => {
 
   // tm2 takes only the 33-byte compressed key: a proof it refuses must not pass here.
   it.each([
-    ['an uncompressed key', (key: Uint8Array) => Secp256k1.uncompressPubkey(key), 'the public key is 65 bytes'],
+    ['an uncompressed key', (key: Uint8Array) => secp256k1.Point.fromBytes(key).toBytes(false), 'the public key is 65 bytes'],
     ['a truncated key', (key: Uint8Array) => key.slice(0, 30), 'the public key is 30 bytes'],
   ])('refuses %s', async (_, transform, error) => {
     const proof = await sign(MNEMONIC, CHAIN_ID, SIGNER, 'hello');

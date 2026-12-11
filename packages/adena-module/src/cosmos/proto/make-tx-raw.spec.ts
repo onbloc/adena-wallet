@@ -1,8 +1,8 @@
-import { Secp256k1 } from '@cosmjs/crypto';
 import { PubKey } from 'cosmjs-types/cosmos/crypto/secp256k1/keys';
 import { SignMode } from 'cosmjs-types/cosmos/tx/signing/v1beta1/signing';
 import { AuthInfo, TxBody, TxRaw } from 'cosmjs-types/cosmos/tx/v1beta1/tx';
 
+import { Secp256k1 } from '../../crypto';
 import { MSG_SEND_AMINO_TYPE, MSG_SEND_TYPE_URL } from '../codec/msg-send';
 import { aminoMsgsToAnys, makeTxRaw } from './make-tx-raw';
 

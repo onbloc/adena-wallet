@@ -1,6 +1,6 @@
 {
   "name": "adena-wallet",
-  "version": "1.23.1",
+  "version": "1.24.0",
   "description": "Adena Wallet",
   "license": "GPL-3.0-or-later",
   "private": true,
@@ -23,8 +23,8 @@
   },
   "devDependencies": {
     "husky": "9.1.7",
-    "lint-staged": "17.6.0",
+    "lint-staged": "17.6.3",
     "web-ext": "10.8.0"
   },
-  "packageManager": "pnpm@11.28.11"
+  "packageManager": "pnpm@11.29.0"
 }

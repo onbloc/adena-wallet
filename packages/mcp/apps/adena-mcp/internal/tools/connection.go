@@ -20,7 +20,7 @@ func requireLiveConnection(ctx context.Context, d *Deps, master string) error {
 		// sessions signing.
 		if connected != master {
 			return &server.ToolError{
-				Code: "not_connected",
+				Code: codeNotConnected,
 				Message: "this agent is not connected to " + master + ", the session's account, so that " +
 					"session is paused. Ask the user before calling connect_wallet for it",
 			}
@@ -54,7 +54,7 @@ func liveStatus(ctx context.Context, d *Deps) error {
 
 	if !status.HasWallet || !status.Connected {
 		return &server.ToolError{
-			Code: "not_connected",
+			Code: codeNotConnected,
 			Message: "Adena no longer has this agent connected (the agent connection was turned off or the " +
 				"agent was removed under Connected Apps), so its sessions are paused. Ask the user before " +
 				"calling connect_wallet again",
