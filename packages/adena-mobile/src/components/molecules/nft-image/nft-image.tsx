@@ -6,7 +6,7 @@ import { assets } from '../../../assets';
 import { ImageSourceKind, resolveImageSource } from '../../../utils/image-source';
 import { Skeleton, Text } from '../../atoms';
 import { useStyles } from './nft-image.styles';
-import { getLoadedSvg, loadSvg } from './remote-svg-cache';
+import { evictLoadedSvg, getLoadedSvg, loadSvg, retainSvg } from './remote-svg-cache';
 
 // Draws a remote SVG from the shared cache, so a second mount shows it at once.
 const RemoteSvg = ({ uri, onError }: { uri: string; onError: () => void }): ReactElement | null => {
@@ -14,6 +14,9 @@ const RemoteSvg = ({ uri, onError }: { uri: string; onError: () => void }): Reac
   const onErrorRef = useRef(onError);
 
   onErrorRef.current = onError;
+
+  // Keeps this artwork cached while it is shown, for copies mounted later.
+  useEffect(() => retainSvg(uri), [uri]);
 
   useEffect(() => {
     if (xml !== null) {
@@ -32,7 +35,16 @@ const RemoteSvg = ({ uri, onError }: { uri: string; onError: () => void }): Reac
     };
   }, [uri, xml]);
 
-  return xml === null ? null : <SvgXml xml={xml} width='100%' height='100%' onError={onError} />;
+  // A payload that cannot be drawn is not kept, so a retry fetches it again.
+  const handleDrawError = (): void => {
+    if (xml !== null) {
+      evictLoadedSvg(uri, xml);
+    }
+
+    onError();
+  };
+
+  return xml === null ? null : <SvgXml xml={xml} width='100%' height='100%' onError={handleDrawError} />;
 };
 
 export interface NftImageProps {

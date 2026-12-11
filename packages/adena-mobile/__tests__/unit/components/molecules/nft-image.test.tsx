@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { NftImage } from '../../../../src/components/molecules';
-import { clearLoadedSvgsForTest } from '../../../../src/components/molecules/nft-image/remote-svg-cache';
+import { clearLoadedSvgsForTest, loadSvg } from '../../../../src/components/molecules/nft-image/remote-svg-cache';
 
 jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
@@ -93,6 +93,37 @@ describe('NftImage', () => {
 
     expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="a"/>');
     expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fetches a payload that could not be drawn again on refresh', async () => {
+    const uri = 'https://x.io/a.svg';
+    const view = await render(<NftImage uri={uri} retryKey={0} />);
+
+    await settle(() => requests.get(uri)?.[0].resolve('<svg'));
+    await fireEvent(screen.getByTestId('svg-xml'), 'error');
+    expect(screen.queryByTestId('svg-xml')).toBeNull();
+
+    await view.rerender(<NftImage uri={uri} retryKey={1} />);
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
+
+    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="fixed"/>');
+  });
+
+  it('keeps the artwork of a shown image cached while many others load', async () => {
+    await render(<NftImage uri='https://x.io/shown.svg' />);
+    await settle(() => requests.get('https://x.io/shown.svg')?.[0].resolve('<svg id="shown"/>'));
+
+    // Far more than the cache keeps for images no longer on screen.
+    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => '<svg/>' })) as unknown as typeof fetch;
+    await act(async () => {
+      await Promise.all(Array.from({ length: 50 }, (_, index) => loadSvg(`https://x.io/other-${index}.svg`)));
+    });
+
+    await render(<NftImage uri='https://x.io/shown.svg' />);
+
+    expect(screen.getAllByTestId('svg-xml').map(node => node.props.xml)).toContain('<svg id="shown"/>');
+    expect(global.fetch).not.toHaveBeenCalledWith('https://x.io/shown.svg');
   });
 
   it('shares one request between copies mounted while it loads', async () => {
