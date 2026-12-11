@@ -42,6 +42,7 @@ import { ActivityService } from '../services/activity.service';
 import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
 import { AiHistoryService } from '../services/ai-history.service';
+import { AiWalletService } from '../services/ai-wallet.service';
 import { AppResetService } from '../services/app-reset.service';
 import { BackupReminder } from '../services/backup-reminder';
 import { BalanceService } from '../services/balance.service';
@@ -183,8 +184,13 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const resetMarker = new ResetMarker(keyValueStore);
   const migrationService = overrides.migrationService ?? new MigrationService(keyValueStore, secureStore);
   const cloudBackupStateRepository = new StorageCloudBackupStateRepository(keyValueStore);
-  const aiAssistantService = overrides.aiAssistantService
-    ?? new AiAssistantService(new AgentServerClient(AI_AGENT_SERVER.baseUrl, AI_AGENT_SERVER.assistantId, http, infra.aiTransport ?? xhrSseTransport), accountService);
+  const addressBookService = overrides.addressBookService
+    ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry);
+  const aiAssistantService = overrides.aiAssistantService ?? new AiAssistantService(
+    new AgentServerClient(AI_AGENT_SERVER.baseUrl, AI_AGENT_SERVER.assistantId, http, infra.aiTransport ?? xhrSseTransport),
+    accountService,
+    new AiWalletService(accountService, tokenService, transactionService, addressBookService, infra.now),
+  );
   const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const walletService = overrides.walletService
     ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
@@ -216,8 +222,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     marketDataService: overrides.marketDataService
       ?? new MarketDataService(infra.marketDataRepository ?? new DexMarketDataRepository(new GnoswapApiClient(http), DEX_API_CONFIG, infra.now)),
     nftService,
-    addressBookService: overrides.addressBookService
-      ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry),
+    addressBookService,
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
     appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),

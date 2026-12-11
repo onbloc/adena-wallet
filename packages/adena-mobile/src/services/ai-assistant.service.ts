@@ -6,9 +6,13 @@ import { Network } from '../domain/network';
 import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { AccountService } from './account.service';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
+import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
 import { AccountScopedData } from './wallet.service';
 
 export const ASSISTANT_UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now. Try again in a moment.';
+
+// The tools whose artifact is an unsigned transaction proposal.
+const PREPARE_TOOLS: Readonly<Partial<Record<string, true>>> = { prepare_transfer: true, prepare_approve: true };
 
 export interface AiRunInput {
   // A conversation started with `startConversation`; the server keeps what was said in it.
@@ -27,6 +31,7 @@ export class AiAssistantService implements AccountScopedData {
   constructor(
     private readonly client: AgentServerClient,
     private readonly accountService: AccountService,
+    private readonly wallet: AiWalletService,
   ) {}
 
   isSupported(network: Network): boolean {
@@ -83,6 +88,11 @@ export class AiAssistantService implements AccountScopedData {
         if (card) {
           yield card;
         }
+
+        // What a prepare tool handed over is verified by the wallet before anything can be reviewed.
+        if (!event.failed && PREPARE_TOOLS[event.name] && event.artifact !== undefined && !isToolFailure(event.content)) {
+          yield await this.toDraftEvent(event.artifact, account, network);
+        }
       }
 
       yield { type: 'done', aborted: control.signal.aborted };
@@ -103,6 +113,16 @@ export class AiAssistantService implements AccountScopedData {
       if (running.size === 0) {
         this.activeRuns.delete(account.id);
       }
+    }
+  }
+
+  private async toDraftEvent(artifact: unknown, account: Account, network: Network): Promise<AiRunEvent> {
+    try {
+      return { type: 'draft', draft: await this.wallet.createDraft(artifact, account, network) };
+    }
+    catch (error) {
+      // Only a refusal's own words are shown; anything else the wallet's builders say is not about the user's request.
+      return { type: 'error', message: error instanceof ProposalRefusedError ? error.message : PROPOSAL_REFUSED_MESSAGE };
     }
   }
 

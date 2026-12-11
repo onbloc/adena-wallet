@@ -1,0 +1,32 @@
+{
+ "id": "4507e83633c047dbb9f65f1f514130df",
+ "chain_id": "gnoland-1",
+ "from_address": "g1manfred47kzduec920z88wfr64ylksmdcedlf5",
+ "token": {
+  "kind": "grc20",
+  "key": "gno.land/r/gnoswap/gns.GNS",
+  "symbol": "GNS",
+  "decimals": 6
+ },
+ "amount": "10000000",
+ "display": "10 GNS",
+ "messages": [
+  {
+   "type": "/vm.m_call",
+   "value": {
+    "caller": "g1manfred47kzduec920z88wfr64ylksmdcedlf5",
+    "send": "",
+    "max_deposit": "",
+    "pkg_path": "gno.land/r/gnoswap/gns",
+    "func": "Approve",
+    "args": [
+     "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+     "10000000"
+    ]
+   }
+  }
+ ],
+ "expires_at": "2026-12-11T09:35:53.972410Z",
+ "kind": "approval",
+ "spender": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+}

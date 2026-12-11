@@ -108,6 +108,18 @@ describe('AgentServerClient', () => {
     await expect(collect(run())).resolves.toEqual([{ type: 'tool-result', id: 'c', name: 'get_balance', content: '{"error":"lookup_unavailable"}', failed: true }]);
   });
 
+  it('passes along what a tool handed to the app and not to the model, as the server sends it', async () => {
+    const proposal = { id: 'p1', kind: 'transfer', messages: [{ type: '/bank.MsgSend' }] };
+    const result = messages(5, { content: '{"status":"prepared"}', type: 'ToolMessageChunk', name: 'prepare_transfer', tool_call_id: 'c', status: 'success', artifact: proposal });
+    const plain = messages(7, { content: BALANCE, type: 'ToolMessageChunk', name: 'get_balance', tool_call_id: 'd', status: 'success', artifact: null });
+    const { run, collect } = setup([[result, plain, end(9)]]);
+
+    await expect(collect(run())).resolves.toEqual([
+      { type: 'tool-result', id: 'c', name: 'prepare_transfer', content: '{"status":"prepared"}', artifact: proposal, failed: false },
+      { type: 'tool-result', id: 'd', name: 'get_balance', content: BALANCE, artifact: undefined, failed: false },
+    ]);
+  });
+
   it('fails with the server\'s message when the run reports an error', async () => {
     const { run } = setup([[
       messages(5, aiChunk({ content: 'Partial' })),

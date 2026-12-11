@@ -1,4 +1,8 @@
+import { Account } from './account';
 import { Activity } from './activity';
+import { Network } from './network';
+import { Token } from './token';
+import { TransactionDraft } from './transaction';
 
 export type AiToolStatus = 'running' | 'done' | 'error';
 
@@ -21,10 +25,45 @@ export interface AiBalanceAsset {
   decimals: number;
 }
 
+interface AiDraftBase {
+  id: string;
+  account: Account;
+  network: Network;
+  token: Token;
+  // Raw integer amount in the token's smallest unit.
+  amount: string;
+  // Built by the wallet from the proposal's values; the server's own messages are never signed.
+  draft: TransactionDraft;
+  // Epoch milliseconds after which the proposal is stale: balances and token lists have moved on.
+  expiresAt: number;
+}
+
+// A transfer the assistant prepared. Nothing is signed or sent until the user reviews and confirms it.
+export interface AiTransferDraft extends AiDraftBase {
+  kind: 'transfer';
+  toAddress: string;
+  recipientName?: string;
+}
+
+// An allowance the assistant prepared: the spender may use up to `amount` of the token, replacing an earlier one.
+export interface AiApprovalDraft extends AiDraftBase {
+  kind: 'approval';
+  spenderAddress: string;
+  spenderName?: string;
+}
+
+// Anything the assistant hands over for the user to review and sign.
+export type AiDraft = AiTransferDraft | AiApprovalDraft;
+
+// What became of a draft the assistant prepared.
+export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
+
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
     | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
+    // A transaction the assistant prepared, to be reviewed before anything is signed.
+    | { type: 'draft'; draft: AiDraft }
     // The NFTs an account owns, as the lookup returned them.
     | { type: 'nfts'; address: string; items: AiNftRef[] }
     // An account's recent transactions, mapped like the Activity tab does.

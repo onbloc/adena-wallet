@@ -1,0 +1,38 @@
+[
+  {
+    "name": "GnoSwap",
+    "token_path": "gno.land/r/gnoswap/gns.GNS",
+    "pkg_path": "gno.land/r/gnoswap/gns",
+    "symbol": "GNS",
+    "decimals": 6,
+    "chain_id": "gnoland-1",
+    "docs_url": "https://docs.gnoswap.io",
+    "image": "/grc20/images/gno_land_r_gnoswap_gns.svg",
+    "routes": {
+      "funcs": {
+        "transfer": {
+          "name": "Transfer",
+          "args": [
+            "$to",
+            "$amount"
+          ]
+        },
+        "approve": {
+          "name": "Approve",
+          "args": [
+            "$spender",
+            "$amount"
+          ]
+        },
+        "transfer_from": {
+          "name": "TransferFrom",
+          "args": [
+            "$from",
+            "$to",
+            "$amount"
+          ]
+        }
+      }
+    }
+  }
+]

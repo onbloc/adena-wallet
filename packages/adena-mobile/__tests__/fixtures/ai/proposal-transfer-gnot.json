@@ -1,0 +1,26 @@
+{
+  "id": "3d3d7c2ae11c409f98c21f0d6adcf0d2",
+  "chain_id": "gnoland-1",
+  "from_address": "g1manfred47kzduec920z88wfr64ylksmdcedlf5",
+  "token": {
+    "kind": "native",
+    "key": "ugnot",
+    "symbol": "GNOT",
+    "decimals": 6
+  },
+  "amount": "100000",
+  "display": "0.1 GNOT",
+  "messages": [
+    {
+      "type": "/bank.MsgSend",
+      "value": {
+        "from_address": "g1manfred47kzduec920z88wfr64ylksmdcedlf5",
+        "to_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+        "amount": "100000ugnot"
+      }
+    }
+  ],
+  "expires_at": "2026-12-11T09:33:19.209701Z",
+  "kind": "transfer",
+  "to": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5"
+}

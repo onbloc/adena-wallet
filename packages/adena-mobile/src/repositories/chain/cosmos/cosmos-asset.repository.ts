@@ -1,8 +1,9 @@
+import { AppError, AppErrorCode } from '../../../core/errors';
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token } from '../../../domain/token';
 import { CosmosLcdClient } from '../../../infrastructure/http/cosmos-lcd.client';
 import { getDefaultTokensFor } from '../../../resources';
-import { AssetRepository, RegistryPage, TransferParams } from '../asset-repository';
+import { ApproveParams, AssetRepository, RegistryPage, TransferParams } from '../asset-repository';
 import { COSMOS_MSG_SEND_AMINO_TYPE, CosmosMessage } from './cosmos-messages';
 
 // AtomOne exposes its bundled coins (ATONE, PHOTON); there is no token registry to search.
@@ -37,6 +38,10 @@ export class CosmosAssetRepository implements AssetRepository<CosmosMessage> {
     const balances = await this.lcd.getBalances(network.restUrl ?? '', address);
 
     return Object.fromEntries(tokens.map(token => [token.id, balances.find(coin => coin.denom === token.denom)?.amount ?? '0']));
+  }
+
+  async buildApproveMessages(_params: ApproveParams): Promise<CosmosMessage[]> {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, 'Approvals are not supported on this chain');
   }
 
   async buildTransferMessages({ fromAddress, toAddress, token, amount }: TransferParams): Promise<CosmosMessage[]> {

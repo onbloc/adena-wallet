@@ -15,7 +15,8 @@ export interface AgentRunInput {
 export type AgentStreamEvent
   = { type: 'text'; delta: string }
     | { type: 'tool-call'; id: string; name: string }
-    | { type: 'tool-result'; id: string; name: string; content: string; failed: boolean };
+    // `artifact` is what the tool handed to the app and not to the model, e.g. an unsigned transaction proposal.
+    | { type: 'tool-result'; id: string; name: string; content: string; artifact?: unknown; failed: boolean };
 
 type Json = Record<string, unknown>;
 
@@ -56,7 +57,7 @@ const toStreamEvents = (data: string): AgentStreamEvent[] => {
 
   if (chunk.type === 'ToolMessageChunk' || chunk.type === 'tool') {
     return typeof chunk.tool_call_id === 'string' && typeof chunk.name === 'string'
-      ? [{ type: 'tool-result', id: chunk.tool_call_id, name: chunk.name, content: contentText(chunk.content), failed: chunk.status === 'error' }]
+      ? [{ type: 'tool-result', id: chunk.tool_call_id, name: chunk.name, content: contentText(chunk.content), artifact: chunk.artifact ?? undefined, failed: chunk.status === 'error' }]
       : [];
   }
 

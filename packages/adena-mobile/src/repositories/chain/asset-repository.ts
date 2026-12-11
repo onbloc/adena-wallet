@@ -10,6 +10,15 @@ export interface TransferParams {
   amount: string;
 }
 
+export interface ApproveParams {
+  network: Network;
+  fromAddress: string;
+  spenderAddress: string;
+  token: Token;
+  // Raw integer amount in the token's smallest unit.
+  amount: string;
+}
+
 export interface RegistryPage {
   tokens: Token[];
   total: number;
@@ -27,4 +36,6 @@ export interface AssetRepository<TMessage = unknown> {
   // Raw balances keyed by token id; tokens missing from the result are unknown.
   getBalances(address: string, tokens: Token[], network: Network): Promise<Record<string, string>>;
   buildTransferMessages(params: TransferParams): Promise<TMessage[]>;
+  // Lets a spender use up to `amount` of a token; replaces any earlier allowance for the same spender.
+  buildApproveMessages(params: ApproveParams): Promise<TMessage[]>;
 }

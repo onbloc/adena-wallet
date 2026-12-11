@@ -2,6 +2,7 @@ import { AppErrorCode } from '../../../src/core/errors';
 import { AiRunEvent } from '../../../src/domain/ai';
 import { AgentServerClient, AgentStreamEvent } from '../../../src/infrastructure/ai/agent-server.client';
 import { AiAssistantService, ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../src/services/ai-assistant.service';
+import { AiWalletService, PROPOSAL_EXPIRED_MESSAGE, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from '../../../src/services/ai-wallet.service';
 import { setupWallet } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
 
@@ -11,7 +12,8 @@ const setup = async () => {
   const { env, account, network, address } = await setupWallet(createTestContainer());
   const stream = jest.fn<AsyncGenerator<AgentStreamEvent>, [Parameters<AgentServerClient['run']>[0]]>();
   const client = { createThread: jest.fn(async () => 'thread-1'), run: stream } as unknown as AgentServerClient;
-  const service = new AiAssistantService(client, env.container.accountService);
+  const wallet = { createDraft: jest.fn() };
+  const service = new AiAssistantService(client, env.container.accountService, wallet as unknown as AiWalletService);
   const scripted = (events: AgentStreamEvent[], failure?: Error): void => {
     stream.mockImplementation(async function* () {
       yield* events;
@@ -31,7 +33,7 @@ const setup = async () => {
     return events;
   };
 
-  return { service, client, stream, scripted, collect, account, network, address };
+  return { service, client, stream, scripted, collect, wallet, account, network, address };
 };
 
 // A reply that is still being written until its signal fires.
@@ -133,5 +135,80 @@ describe('AiAssistantService', () => {
     service.removeAccount(account.id);
 
     await expect(done).resolves.toEqual([{ type: 'done', aborted: true }]);
+  });
+
+  describe('a transaction the assistant prepared', () => {
+    const PROPOSAL = { id: 'p1', kind: 'transfer' };
+    const prepared = (overrides: Partial<Extract<AgentStreamEvent, { type: 'tool-result' }>> = {}): AgentStreamEvent => ({
+      type: 'tool-result',
+      id: 'c1',
+      name: 'prepare_transfer',
+      content: '{"status":"prepared","kind":"transfer","proposal_id":"p1"}',
+      artifact: PROPOSAL,
+      failed: false,
+      ...overrides,
+    });
+
+    it('hands the wallet\'s own draft over for review, built from the proposal the server attached', async () => {
+      const { scripted, collect, wallet, account, network } = await setup();
+      const draft = { kind: 'transfer', id: 'p1' };
+
+      wallet.createDraft.mockResolvedValue(draft);
+      scripted([prepared(), { type: 'text', delta: 'Review it.' }]);
+
+      await expect(collect()).resolves.toEqual([
+        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done' },
+        { type: 'draft', draft },
+        { type: 'text', delta: 'Review it.' },
+        { type: 'done', aborted: false },
+      ]);
+      expect(wallet.createDraft).toHaveBeenCalledWith(PROPOSAL, account, network);
+    });
+
+    it('prepares approvals the same way', async () => {
+      const { scripted, collect, wallet } = await setup();
+
+      wallet.createDraft.mockResolvedValue({ kind: 'approval', id: 'p2' });
+      scripted([prepared({ name: 'prepare_approve' })]);
+
+      expect(await collect()).toContainEqual({ type: 'draft', draft: { kind: 'approval', id: 'p2' } });
+    });
+
+    it('reports what the wallet refused in its own words and lets the reply go on', async () => {
+      const { scripted, collect, wallet } = await setup();
+
+      wallet.createDraft.mockRejectedValue(new ProposalRefusedError(PROPOSAL_EXPIRED_MESSAGE));
+      scripted([prepared(), { type: 'text', delta: 'Done.' }]);
+
+      await expect(collect()).resolves.toEqual([
+        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done' },
+        { type: 'error', message: PROPOSAL_EXPIRED_MESSAGE },
+        { type: 'text', delta: 'Done.' },
+        { type: 'done', aborted: false },
+      ]);
+    });
+
+    it('does not repeat what an unexpected failure said', async () => {
+      const { scripted, collect, wallet } = await setup();
+
+      wallet.createDraft.mockRejectedValue(new Error('TypeError: x is undefined at /app/wallet.ts:12'));
+      scripted([prepared()]);
+
+      expect(await collect()).toContainEqual({ type: 'error', message: PROPOSAL_REFUSED_MESSAGE });
+    });
+
+    it.each([
+      ['a failed tool', { failed: true }],
+      ['an error answer', { content: '{"error":"insufficient_balance","detail":"The account holds 0 GNOT"}' }],
+      ['no artifact', { artifact: undefined }],
+      ['another tool that carries an artifact', { name: 'get_balance' }],
+    ])('offers nothing for %s', async (_name, overrides) => {
+      const { scripted, collect, wallet } = await setup();
+
+      scripted([prepared(overrides)]);
+
+      expect((await collect()).some(event => event.type === 'draft' || event.type === 'error')).toBe(false);
+      expect(wallet.createDraft).not.toHaveBeenCalled();
+    });
   });
 });

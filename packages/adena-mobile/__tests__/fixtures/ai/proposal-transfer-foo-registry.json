@@ -1,0 +1,36 @@
+{
+ "id": "d7b6dde25cf744628b18db2844b45c8d",
+ "chain_id": "gnoland-1",
+ "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+ "token": {
+  "kind": "grc20",
+  "key": "gno.land/r/moul/demo/grc20/v0.FOO",
+  "symbol": "FOO",
+  "decimals": 4
+ },
+ "amount": "10000",
+ "display": "1 FOO",
+ "messages": [
+  {
+   "type": "/vm.m_run",
+   "value": {
+    "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+    "send": "",
+    "max_deposit": "",
+    "package": {
+     "name": "main",
+     "path": "",
+     "files": [
+      {
+       "name": "main.gno",
+       "body": "package main\n\nimport (\n\tgrc20reg0 \"gno.land/r/nt/grc20reg/v0\"\n)\n\nfunc main(cur realm) {\n\tif grc20reg0.Get(\"gno.land/r/moul/demo/grc20/v0.FOO\") != nil { grc20reg0.Transfer(0, cur, \"gno.land/r/moul/demo/grc20/v0.FOO\", address(\"g1manfred47kzduec920z88wfr64ylksmdcedlf5\"), 10000); return }\n\tpanic(\"token is not registered: \" + \"gno.land/r/moul/demo/grc20/v0.FOO\")\n}\n"
+      }
+     ]
+    }
+   }
+  }
+ ],
+ "expires_at": "2026-12-11T09:36:12.173720Z",
+ "kind": "transfer",
+ "to": "g1manfred47kzduec920z88wfr64ylksmdcedlf5"
+}
