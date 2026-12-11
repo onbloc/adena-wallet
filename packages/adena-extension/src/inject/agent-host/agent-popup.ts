@@ -1,5 +1,6 @@
 import { encodeParameter } from '@common/utils/client-utils';
 import type { InjectionMessage } from '@inject/message/message';
+import { isPendingApprovalPopup, readPopupInventory } from '@inject/message/settled-result-popups';
 
 import { AgentHostRequestError } from './agent-host-protocol';
 
@@ -23,10 +24,11 @@ export const requirePopupFits = (message: InjectionMessage): void => {
 // another extension's window must not hold agent approvals back.
 export const existsAdenaPopups = async (): Promise<boolean> => {
   const popupPage = chrome.runtime.getURL('popup.html');
-  const windows = await chrome.windows.getAll({ populate: true });
+  // A result popup that already answered holds no approval.
+  const { windows, settled } = await readPopupInventory();
   return windows.some(
     window =>
-      window.type === 'popup'
+      isPendingApprovalPopup(window, settled)
       // A tab still loading reports url '', so it falls through to pendingUrl.
       && !!window.tabs?.some(tab => (tab.url || tab.pendingUrl || '').startsWith(popupPage)),
   );

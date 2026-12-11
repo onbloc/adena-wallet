@@ -3,7 +3,6 @@ import { GNO_ADDRESS_PREFIX as GNO_PREFIX } from '@common/constants/chain.consta
 import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
 import { GNOT_TOKEN } from '@common/constants/token.constant';
 import { isSessionMasterAccount, isSessionSupportedChainId } from '@common/utils/account-session';
-import { encodeParameter } from '@common/utils/client-utils';
 import { stringToBase64 } from '@common/utils/encoding-util';
 import { resolveSessionAdminGasInfo } from '@common/utils/session-admin-gas';
 import {
@@ -99,6 +98,7 @@ import {
   TooltipWrapper,
   UnitToggle,
 } from './session-add-screen.styles';
+import { approveSessionViaPopup } from './session-approval-popup';
 import {
   MASTER_ADDRESS_FORMAT_ERROR,
   MASTER_ADDRESS_LENGTH,
@@ -456,112 +456,6 @@ const hexToBytes = (hex: string): Uint8Array => {
     throw new Error('invalid_private_key');
   }
   return fromHex(clean);
-};
-
-// Spawn approve-transaction popup from the web tab and wait for its
-// response over chrome.runtime.onMessage. Matches the same query-string
-// shape used by createPopup() in inject/message/methods/common.ts so the
-// existing ApproveTransaction popup can be reused as-is.
-//
-// session private key NEVER crosses into the popup payload, only the
-// pre-built MsgCreateSession (which already contains session pubkey).
-const approveSessionViaPopup = (
-  message: { type: string; value: unknown },
-  gasWanted: number,
-  gasFeeUgnot: number,
-  chainId: string,
-  rpcUrl: string,
-  signerAccountId: string,
-): Promise<{ ok: true; hash?: string } | { ok: false; reason: string }> => {
-  const requestKey
-    = typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : Math.random().toString(36).slice(2) + Date.now().toString(36);
-
-  const injectionMessage = {
-    code: 0,
-    key: requestKey,
-    type: 'DO_CONTRACT',
-    status: 'request',
-    message: '',
-    withNotification: false,
-    hostname: 'adena-wallet',
-    protocol: 'extension',
-    data: {
-      messages: [message],
-      memo: '',
-      gasWanted,
-      gasFee: gasFeeUgnot,
-      networkInfo: { chainId, rpcUrl },
-      signerAccountId,
-      commit: true,
-    },
-  };
-
-  const encoded = encodeParameter(injectionMessage);
-  if (!encoded) {
-    return Promise.resolve({
-      ok: false,
-      reason: 'Failed to encode session approval request.',
-    });
-  }
-
-  const popupPath = '/approve/wallet/transaction';
-  const url = chrome.runtime.getURL(
-    `popup.html#${popupPath}?key=${requestKey}`
-    + `&hostname=adena-wallet&protocol=extension&data=${encoded}`,
-  );
-
-  return new Promise((resolve) => {
-    let resolved = false;
-    let popupId: number | undefined;
-
-    const settle = (result: { ok: true; hash?: string } | { ok: false; reason: string }): void => {
-      if (resolved) return;
-      resolved = true;
-      chrome.runtime.onMessage.removeListener(messageListener);
-      chrome.windows.onRemoved.removeListener(removedListener);
-      if (popupId !== undefined) {
-        chrome.windows.remove(popupId).catch(() => undefined);
-      }
-      resolve(result);
-    };
-
-    const messageListener = (msg: {
-      key?: string;
-      status?: string;
-      message?: string;
-      data?: { hash?: string; error?: string; log?: string };
-    }): void => {
-      if (!msg || msg.key !== requestKey) return;
-      if (msg.status === 'success') {
-        settle({ ok: true, hash: msg.data?.hash });
-      }
-      else {
-        const reason
-          = msg.data?.log || msg.data?.error || msg.message || msg.status || 'popup_rejected';
-        settle({
-          ok: false,
-          reason,
-        });
-      }
-    };
-
-    const removedListener = (windowId: number): void => {
-      if (windowId !== popupId) return;
-      settle({ ok: false, reason: 'popup_closed' });
-    };
-
-    chrome.runtime.onMessage.addListener(messageListener);
-    chrome.windows.onRemoved.addListener(removedListener);
-
-    chrome.windows.create(
-      { url, type: 'popup', height: 590, width: 380, left: 800, top: 300 },
-      (window) => {
-        popupId = window?.id;
-      },
-    );
-  });
 };
 
 // Normalize GNOT amount input. Mirrors the leading-zero / decimal-clamp

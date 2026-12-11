@@ -16,7 +16,8 @@ export type SidePanelPortMessage
 
 export type SidePanelHostMessage
   = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; key: string; path: string }
-    | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string }
+    // keepScreen: answered by its result screen, which stays until the user closes it.
+    | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string; keepScreen?: boolean }
     | { type: 'SIDE_PANEL_APPROVAL_RESERVED'; key: string; accepted: boolean };
 
 // Background → dApp tab → background round trip that carries the page's click

@@ -9,6 +9,7 @@ import { mappedTransactionMessages } from '@common/mapper/transaction-mapper';
 import { getDappVisibleAddress, getWalletFundingAddress } from '@common/utils/account-address';
 import { isSessionSupportedNetwork } from '@common/utils/account-session';
 import { parseTokenAmount } from '@common/utils/amount-utils';
+import { keepingApprovalOpen } from '@common/utils/approval-response';
 import { validateMessageArguments } from '@common/utils/argument-validation';
 import {
   createFaviconByHostname,
@@ -20,7 +21,9 @@ import { refreshSessionMetadataFromChain } from '@common/utils/session-guard-met
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
+  closeIfPopupActedOn,
   leaveIfApprovalEnded,
+  noteApprovalAnsweredInPopup,
 } from '@common/utils/side-panel-approval';
 import { parseSimulateErrors } from '@common/utils/transaction-error-parser';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
@@ -161,6 +164,9 @@ const ApproveTransactionContainer: React.FC = () => {
   const [requiresHoldConfirmation, setRequiresHoldConfirmation] = useState(false);
   const isInitialRenderRef = useRef(true);
   const isAutoClosedResultRef = useRef(false);
+  // The result's answer goes to the dApp once, when the result shows; Close
+  // waits for that same delivery.
+  const answeredResultRef = useRef<Promise<void> | null>(null);
 
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
@@ -707,6 +713,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     setScreenState('LOADING');
     isAutoClosedResultRef.current = false;
+    answeredResultRef.current = null;
     sendTransaction().finally(() => {
       setScreenState('RESULT');
     });
@@ -715,6 +722,11 @@ const ApproveTransactionContainer: React.FC = () => {
   useEffect(() => {
     checkLockWallet();
   }, [walletService]);
+
+  // Reached again (back button, reload) after this popup acted on the request.
+  useEffect(() => {
+    closeIfPopupActedOn(requestData?.key);
+  }, [requestData?.key]);
 
   useEffect(() => {
     if (location.search) {
@@ -824,16 +836,33 @@ const ApproveTransactionContainer: React.FC = () => {
     return result;
   }, [argumentValidationErrors, parsedSimulateErrors]);
 
+  // keepOpen: the result screen stays until the user closes it.
+  const answerResult = useCallback((keepOpen: boolean): Promise<void> => {
+    if (!answeredResultRef.current) {
+      noteApprovalAnsweredInPopup(requestData?.key);
+      answeredResultRef.current = (async (): Promise<void> => {
+        // Without a response (the send stopped before broadcasting) it still answers and keeps the screen.
+        const answer = response
+          ?? InjectionMessageInstance.failure(
+            WalletResponseFailureType.NETWORK_TIMEOUT,
+            {},
+            requestData?.key,
+          );
+        try {
+          await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(answer) : answer);
+        }
+        catch {
+          // Best-effort: if the channel is already gone, nothing to do.
+        }
+      })();
+    }
+    return answeredResultRef.current;
+  }, [response, requestData?.key]);
+
   const onClickViewHistoryResult = useCallback(() => {
-    if (response) {
-      chrome.runtime.sendMessage(response);
-      navigate(RoutePath.History);
-    }
-    else {
-      onTimeoutSendTransaction();
-      navigate(RoutePath.History);
-    }
-  }, [response, onTimeoutSendTransaction, navigate]);
+    answerResult(true);
+    navigate(RoutePath.History);
+  }, [answerResult, navigate]);
 
   const onClickViewGnoscanResult = useCallback(() => {
     if (!response || response.status !== 'success') {
@@ -853,25 +882,13 @@ const ApproveTransactionContainer: React.FC = () => {
     openScannerLink('/transactions/details', { txhash: txHash });
   }, [response, openScannerLink]);
 
+  // Wait for the answer (sent when the result showed, or now) before closing:
+  // window.close() can sever the message channel mid-flight, and the
+  // background's onRemoved listener would then reply TRANSACTION_REJECTED.
   const onClickCloseResult = useCallback(async () => {
-    if (response) {
-      // Await delivery before closing. Otherwise window.close() can sever the
-      // message channel mid-flight, and the background's onRemoved listener
-      // replies to the dapp with TRANSACTION_REJECTED even though the tx
-      // succeeded.
-      try {
-        await chrome.runtime.sendMessage(response);
-      }
-      catch {
-        // Best-effort: if the channel is already gone, nothing to do.
-      }
-    }
-    else {
-      onTimeoutSendTransaction();
-    }
-
+    await answerResult(false);
     closeApprovalSurface(requestData?.key);
-  }, [response, onTimeoutSendTransaction, requestData?.key]);
+  }, [answerResult, requestData?.key]);
 
   const resultStatus = useMemo<'SUCCESS' | 'FAILED'>(() => {
     if (response?.status === 'success') {
@@ -900,7 +917,9 @@ const ApproveTransactionContainer: React.FC = () => {
       return;
     }
 
+    // The dApp gets its answer as soon as the result shows.
     if (isVisibleResult) {
+      answerResult(true);
       return;
     }
 
@@ -910,7 +929,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     isAutoClosedResultRef.current = true;
     onClickCloseResult();
-  }, [screenState, isVisibleResult, onClickCloseResult]);
+  }, [screenState, isVisibleResult, answerResult, onClickCloseResult]);
 
   if (screenState === 'LOADING') {
     return <ApproveTransactionLoading />;

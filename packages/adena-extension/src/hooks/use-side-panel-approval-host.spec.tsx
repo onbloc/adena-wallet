@@ -118,6 +118,20 @@ describe('useSidePanelApprovalHost', () => {
     expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
   });
 
+  it('stays on a result screen that answered as it showed, and leaves it on close', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction/result' });
+
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1', keepScreen: true });
+    expect(result.current.location.pathname).toBe('/approve/wallet/transaction/result');
+
+    act(() => closeApprovalSurface('k1'));
+    expect(result.current.location.pathname).toBe('/wallet');
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+  });
+
   it('goes home once the approval is answered, but ignores finish notices of other requests', async () => {
     const { posted, fromHost } = setupChrome();
     const { result } = renderHost();

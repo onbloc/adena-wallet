@@ -18,6 +18,7 @@ import { makeTransactionScannerUrl, toScannerNetworkInfo } from '@common/utils/s
 import {
   beginAnsweringApproval,
   closeApprovalSurface,
+  closeIfPopupActedOn,
   leaveIfApprovalEnded,
 } from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
@@ -436,6 +437,11 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
   useEffect(() => {
     checkLockWallet();
   }, [walletService]);
+
+  // Reached again (back from its result, reload) after this popup broadcast it.
+  useEffect(() => {
+    closeIfPopupActedOn(requestData?.key);
+  }, [requestData?.key]);
 
   useEffect(() => {
     if (location.search) {

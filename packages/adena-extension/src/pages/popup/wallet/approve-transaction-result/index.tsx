@@ -1,10 +1,15 @@
+import {
+  isResultAnswered,
+  keepingApprovalOpen,
+  markResultAnswered,
+} from '@common/utils/approval-response';
 import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import TransactionResult from '@components/molecules/transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
 import useLink from '@hooks/use-link';
 import { InjectionMessage } from '@inject/message';
 import { RoutePath } from '@types';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 const ApproveTransactionResult: React.FC = () => {
@@ -31,25 +36,41 @@ const ApproveTransactionResult: React.FC = () => {
     return 'Unknown error';
   }, [response]);
 
-  const onClickViewHistory = useCallback(() => {
-    if (response) {
-      chrome.runtime.sendMessage(response);
+  // The dApp gets its answer as soon as the result shows; the screen stays
+  // until the user closes it.
+  const answerRef = useRef<Promise<unknown> | null>(null);
+  useEffect(() => {
+    if (!response || answerRef.current) {
+      return;
     }
+    // Reached again (back from History, reload): the dApp already has it.
+    if (isResultAnswered(location.key)) {
+      answerRef.current = Promise.resolve();
+      return;
+    }
+    markResultAnswered(location.key);
+    answerRef.current = chrome.runtime.sendMessage(keepingApprovalOpen(response)).catch(() => undefined);
+  }, [response, location.key]);
+
+  // Closing before the answer is delivered can sever the message channel, and the
+  // background would then reply TRANSACTION_REJECTED for a submitted transaction.
+  const closeAfterAnswer = useCallback(async () => {
+    await answerRef.current;
+    closeApprovalSurface(response?.key);
+  }, [response]);
+
+  const onClickViewHistory = useCallback(() => {
     if (isSuccess) {
       navigate(RoutePath.History);
       return;
     }
 
-    closeApprovalSurface(response?.key);
-  }, [response, navigate, isSuccess]);
+    closeAfterAnswer();
+  }, [navigate, isSuccess, closeAfterAnswer]);
 
-  // Answer first: closing can sever the message channel mid-flight.
-  const onClickClose = useCallback(async () => {
-    if (response) {
-      await chrome.runtime.sendMessage(response).catch(() => undefined);
-    }
-    closeApprovalSurface(response?.key);
-  }, [response]);
+  const onClickClose = useCallback(() => {
+    closeAfterAnswer();
+  }, [closeAfterAnswer]);
 
   const onClickViewGnoscan = useCallback(() => {
     if (!response || response.status !== 'success') {

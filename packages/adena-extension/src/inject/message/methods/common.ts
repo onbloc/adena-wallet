@@ -1,7 +1,13 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
+import { takeKeepApprovalOpen } from '@common/utils/approval-response';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import { isSafeRequestKey } from '@inject/message/sender-identity';
+import {
+  isPendingApprovalPopup,
+  keepSettledResultPopup,
+  readPopupInventory,
+} from '@inject/message/settled-result-popups';
 import { openApprovalInSidePanel, SidePanelApproval } from '@inject/side-panel/side-panel-host';
 
 import { InjectionMessage, InjectionMessageInstance } from '../message';
@@ -226,15 +232,37 @@ export const createPopup = async (
 // the one in its own window's panel when it opens (openApprovalInSidePanel), so
 // a request from another tab or window, or one that fails before it needs
 // approval, keeps the approval the user is looking at.
+/**
+ * A popup opened by an extension page rather than by a dApp request (e.g. Add
+ * Session Account) answers that page directly, but its answer also reaches the
+ * background. When it is a result screen staying open, its window is settled
+ * too, so dApp and agent requests do not treat it as a pending approval.
+ * Only the extension's own popup page can mark its window this way.
+ */
+export const keepSettledResultPopupOf = (
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+): void => {
+  const windowId = sender.tab?.windowId;
+  if (
+    windowId === undefined
+    || !takeKeepApprovalOpen(message).keepOpen
+    || !isPopupResponseSender(sender, chrome.runtime.getURL('popup.html'), undefined, false)
+  ) {
+    return;
+  }
+  keepSettledResultPopup(windowId);
+};
+
 export const existsPopups = async (): Promise<boolean> => {
-  const windows = await chrome.windows.getAll();
-  return windows.findIndex(window => window.type === 'popup') > -1;
+  const { windows, settled } = await readPopupInventory();
+  return windows.some(window => isPendingApprovalPopup(window, settled));
 };
 
 export const removePopups = async (): Promise<void> => {
-  const windows = await chrome.windows.getAll({ populate: true });
+  const { windows, settled } = await readPopupInventory();
   windows.forEach((window) => {
-    if (window.type === 'popup' && window.id && !isAgentPopup(window)) {
+    if (isPendingApprovalPopup(window, settled) && window.id && !isAgentPopup(window)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }
@@ -273,11 +301,16 @@ const popupMessageListener = (
   if (requestData.key !== popupMessage.key) return true;
 
   // Reply to the dapp first, then clean up listeners so the subsequent window
-  // removal cannot fire another sendResponse after the success path.
-  sendResponseOnce(popupMessage);
+  // removal cannot fire another sendResponse after the success path. A result
+  // screen answers as it shows and stays until the user closes the window.
+  const { response, keepOpen } = takeKeepApprovalOpen(popupMessage);
+  sendResponseOnce(response);
   cleanup();
-  if (popupId) {
+  if (popupId && !keepOpen) {
     chrome.windows.remove(popupId).catch(() => undefined);
+  }
+  if (popupId && keepOpen) {
+    keepSettledResultPopup(popupId);
   }
   return true;
 };

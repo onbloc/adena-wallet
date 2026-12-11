@@ -22,6 +22,7 @@ import {
   isCommandMessageData,
 } from '@inject/message/command-message';
 import { clearInMemoryKey } from '@inject/message/commands/encrypt';
+import { keepSettledResultPopupOf } from '@inject/message/methods/common';
 import {
   handleFetchRealmDocument,
   isFetchRealmDocumentMessage,
@@ -36,6 +37,7 @@ import {
   isTransactionNotification,
   parseTransactionScannerUrl,
 } from '@inject/message/methods/transaction-event';
+import { clearSessionStorageKeepingSettledPopups } from '@inject/message/settled-result-popups';
 
 import { InjectionMessage, MessageHandler } from './inject/message';
 import {
@@ -352,7 +354,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
     switch (alarm?.name) {
       case AlarmKey.AUTO_LOCK_TIMER:
-        await chrome.storage.session.clear();
+        await clearSessionStorageKeepingSettledPopups();
         await clearInMemoryKey(inMemoryProvider);
         // Tell any open UI surface that auto-lock just fired so it can
         // invalidate cached lock state and route to Login immediately.
@@ -478,6 +480,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  keepSettledResultPopupOf(message, sender);
   return MessageHandler.createHandler(inMemoryProvider, message, sender, response =>
     sendResponseWithNotification(response, message, sendResponse),
   );
