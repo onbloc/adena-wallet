@@ -34,13 +34,19 @@ const ApproveTransactionResult: React.FC = () => {
 
   // The dApp gets its answer as soon as the result shows; the screen stays
   // until the user closes it.
-  const answeredRef = useRef(false);
+  const answerRef = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
-    if (!response || answeredRef.current) {
+    if (!response || answerRef.current) {
       return;
     }
-    answeredRef.current = true;
-    chrome.runtime.sendMessage(keepingApprovalOpen(response)).catch(() => undefined);
+    answerRef.current = chrome.runtime.sendMessage(keepingApprovalOpen(response)).catch(() => undefined);
+  }, [response]);
+
+  // Closing before the answer is delivered can sever the message channel, and the
+  // background would then reply TRANSACTION_REJECTED for a submitted transaction.
+  const closeAfterAnswer = useCallback(async () => {
+    await answerRef.current;
+    closeApprovalSurface(response?.key);
   }, [response]);
 
   const onClickViewHistory = useCallback(() => {
@@ -49,12 +55,12 @@ const ApproveTransactionResult: React.FC = () => {
       return;
     }
 
-    closeApprovalSurface(response?.key);
-  }, [response, navigate, isSuccess]);
+    closeAfterAnswer();
+  }, [navigate, isSuccess, closeAfterAnswer]);
 
   const onClickClose = useCallback(() => {
-    closeApprovalSurface(response?.key);
-  }, [response]);
+    closeAfterAnswer();
+  }, [closeAfterAnswer]);
 
   const onClickViewGnoscan = useCallback(() => {
     if (!response || response.status !== 'success') {

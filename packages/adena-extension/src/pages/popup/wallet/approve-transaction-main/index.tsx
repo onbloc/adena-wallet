@@ -162,8 +162,9 @@ const ApproveTransactionContainer: React.FC = () => {
   const [requiresHoldConfirmation, setRequiresHoldConfirmation] = useState(false);
   const isInitialRenderRef = useRef(true);
   const isAutoClosedResultRef = useRef(false);
-  // The result's answer goes to the dApp once, when the result shows.
-  const answeredResultRef = useRef(false);
+  // The result's answer goes to the dApp once, when the result shows; Close
+  // waits for that same delivery.
+  const answeredResultRef = useRef<Promise<void> | null>(null);
 
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
@@ -710,7 +711,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     setScreenState('LOADING');
     isAutoClosedResultRef.current = false;
-    answeredResultRef.current = false;
+    answeredResultRef.current = null;
     sendTransaction().finally(() => {
       setScreenState('RESULT');
     });
@@ -829,21 +830,22 @@ const ApproveTransactionContainer: React.FC = () => {
   }, [argumentValidationErrors, parsedSimulateErrors]);
 
   // keepOpen: the result screen stays until the user closes it.
-  const answerResult = useCallback(async (keepOpen: boolean): Promise<void> => {
-    if (answeredResultRef.current) {
-      return;
+  const answerResult = useCallback((keepOpen: boolean): Promise<void> => {
+    if (!answeredResultRef.current) {
+      answeredResultRef.current = (async (): Promise<void> => {
+        if (!response) {
+          onTimeoutSendTransaction();
+          return;
+        }
+        try {
+          await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(response) : response);
+        }
+        catch {
+          // Best-effort: if the channel is already gone, nothing to do.
+        }
+      })();
     }
-    answeredResultRef.current = true;
-    if (!response) {
-      onTimeoutSendTransaction();
-      return;
-    }
-    try {
-      await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(response) : response);
-    }
-    catch {
-      // Best-effort: if the channel is already gone, nothing to do.
-    }
+    return answeredResultRef.current;
   }, [response, onTimeoutSendTransaction]);
 
   const onClickViewHistoryResult = useCallback(() => {
@@ -869,7 +871,7 @@ const ApproveTransactionContainer: React.FC = () => {
     openScannerLink('/transactions/details', { txhash: txHash });
   }, [response, openScannerLink]);
 
-  // A shown result was answered already. Otherwise answer before closing:
+  // Wait for the answer (sent when the result showed, or now) before closing:
   // window.close() can sever the message channel mid-flight, and the
   // background's onRemoved listener would then reply TRANSACTION_REJECTED.
   const onClickCloseResult = useCallback(async () => {

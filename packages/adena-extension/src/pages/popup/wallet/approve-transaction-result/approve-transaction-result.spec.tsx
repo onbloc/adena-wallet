@@ -11,7 +11,7 @@ vi.mock('@components/molecules/transaction-result', () => ({
 vi.mock('@hooks/use-app-navigate', () => ({ default: (): unknown => ({ navigate: mocks.navigate }) }));
 vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router';
 
@@ -48,12 +48,28 @@ describe('Approve transaction result', () => {
     expect(window.close).not.toHaveBeenCalled();
   });
 
-  it('only closes on Close, without answering again', () => {
+  it('only closes on Close, without answering again', async () => {
     renderResult();
     fireEvent.click(screen.getByText('Close'));
 
+    await waitFor(() => expect(window.close).toHaveBeenCalled());
     expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes only after the answer sent on showing has been delivered', async () => {
+    let deliver: () => void = () => undefined;
+    sendMessage.mockImplementationOnce(() => new Promise<undefined>((resolve) => {
+      deliver = (): void => resolve(undefined);
+    }));
+    renderResult();
+
+    fireEvent.click(screen.getByText('Close'));
+    await act(async () => undefined);
+    expect(window.close).not.toHaveBeenCalled();
+
+    await act(async () => deliver());
     expect(window.close).toHaveBeenCalled();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
   });
 
   it('opens the history without answering again', () => {
