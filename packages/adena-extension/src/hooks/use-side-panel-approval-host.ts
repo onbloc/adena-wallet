@@ -24,18 +24,20 @@ export const RESERVE_TIMEOUT_MS = 5_000;
  * screen once the request is settled.
  */
 export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): void => {
-  // Register only after the app's first routing (e.g. locked → /login) is done,
-  // or it would land on top of the approval screen. Once ready, stay ready.
-  const [ready, setReady] = useState(appReady);
-  useEffect(() => {
-    if (appReady) {
-      setReady(true);
-    }
-  }, [appReady]);
-  const active = enabled && ready;
   const navigate = useNavigate();
   // The key changes on every navigation, also to the same path or another query.
   const { pathname, key: locationKey } = useLocation();
+  // Register only after the app's first routing (the start route's redirect,
+  // e.g. locked → /login) has landed, or it would land on top of the approval
+  // screen. Once ready, stay ready.
+  const routed = pathname !== RoutePath.Home;
+  const [ready, setReady] = useState(appReady && routed);
+  useEffect(() => {
+    if (appReady && routed) {
+      setReady(true);
+    }
+  }, [appReady, routed]);
+  const active = enabled && ready;
   const navigateRef = useRef(navigate);
   const pathnameRef = useRef(pathname);
   const portRef = useRef<chrome.runtime.Port | null>(null);

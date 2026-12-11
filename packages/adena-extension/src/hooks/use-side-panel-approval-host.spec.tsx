@@ -6,7 +6,7 @@ import {
 } from '@common/utils/side-panel-approval';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
-import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
+import { MemoryRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router';
 
 import { RESERVE_TIMEOUT_MS, useSidePanelApprovalHost } from './use-side-panel-approval-host';
 
@@ -436,5 +436,65 @@ describe('useSidePanelApprovalHost', () => {
     rerender({ ready: false });
     await act(async () => undefined);
     expect(chrome.runtime.connect).toHaveBeenCalledTimes(1);
+  });
+
+  // A fresh panel starts on the start route, which redirects; an approval
+  // opened before that redirect lands would be overwritten by it.
+  it('registers only once the start route has redirected', async () => {
+    const { posted } = setupChrome();
+    const wrapper = ({ children }: { children: React.ReactNode }): React.ReactElement => (
+      <MemoryRouter initialEntries={['/']}>{children}</MemoryRouter>
+    );
+    const { result } = renderHook(
+      () => {
+        useSidePanelApprovalHost(true);
+        return useNavigate();
+      },
+      { wrapper },
+    );
+
+    await act(async () => undefined);
+    expect(chrome.runtime.connect).not.toHaveBeenCalled();
+
+    act(() => result.current('/wallet', { replace: true }));
+    await waitFor(() => expect(posted).toContainEqual({ type: 'SIDE_PANEL_READY', windowId: 7 }));
+  });
+
+  it('keeps an approval that arrives as soon as a fresh panel registers', async () => {
+    const { posted, fromHost } = setupChrome();
+    const renderedPaths: string[] = [];
+    const pathsAtConnect: (string | undefined)[] = [];
+    const { connect } = chrome.runtime;
+    chrome.runtime.connect = vi.fn((...args: Parameters<typeof connect>) => {
+      pathsAtConnect.push(renderedPaths[renderedPaths.length - 1]);
+      return connect(...args);
+    }) as typeof connect;
+    const wrapper = ({ children }: { children: React.ReactNode }): React.ReactElement => (
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route path='/' element={<Navigate replace to='/wallet' />} />
+          <Route path='*' element={null} />
+        </Routes>
+        {children}
+      </MemoryRouter>
+    );
+    const { result } = renderHook(
+      () => {
+        useSidePanelApprovalHost(true);
+        const location = useLocation();
+        renderedPaths.push(location.pathname);
+        return location;
+      },
+      { wrapper },
+    );
+
+    await waitFor(() => expect(posted).toContainEqual({ type: 'SIDE_PANEL_READY', windowId: 7 }));
+    expect(pathsAtConnect).toEqual(['/wallet']);
+
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+    await waitFor(() => expect(result.current.pathname).toBe('/approve/wallet/establish'));
+    await act(async () => undefined);
+    expect(result.current.pathname).toBe('/approve/wallet/establish');
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
   });
 });
