@@ -7,14 +7,16 @@ import {
 } from '@common/utils/side-panel';
 import {
   setSidePanelApprovalActiveKeyReader,
-  setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
+  setSidePanelApprovalReserver,
 } from '@common/utils/side-panel-approval';
 import { RoutePath } from '@types';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 const RECONNECT_DELAY_MS = 250;
+// The background answers a reservation at once; no answer means it cannot be relied on.
+export const RESERVE_TIMEOUT_MS = 5_000;
 
 /**
  * Registers this side panel with the background so dApp approvals from its
@@ -38,8 +40,11 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   const portRef = useRef<chrome.runtime.Port | null>(null);
   // Key of the approval this panel is showing, until it is answered or left.
   const activeKeyRef = useRef<string | null>(null);
-  // Key of the approval whose side effect already started; its screen shows the outcome.
+  // Key of the approval the background reserved for this panel; its side effect
+  // has started, and its screen shows the outcome.
   const answeredKeyRef = useRef<string | null>(null);
+  // Reservations awaiting the background's answer, by request key.
+  const reservationsRef = useRef(new Map<string, (accepted: boolean) => void>());
 
   useEffect(() => {
     navigateRef.current = navigate;
@@ -93,10 +98,17 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       navigateTo(RoutePath.Wallet, { replace: true });
     };
 
+    const failReservations = (): void => {
+      [...reservationsRef.current.values()].forEach(settle => settle(false));
+    };
+
     const onHostMessage = (message: SidePanelHostMessage): void => {
       if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
         activeKeyRef.current = message.key;
         navigateTo(message.path);
+      }
+      if (message?.type === 'SIDE_PANEL_APPROVAL_RESERVED') {
+        reservationsRef.current.get(message.key)?.(message.accepted === true);
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_FINISHED') {
         if (message.key !== activeKeyRef.current) {
@@ -121,6 +133,8 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       port.onMessage.addListener(onHostMessage);
       port.onDisconnect.addListener(() => {
         portRef.current = null;
+        // A reservation still in flight was not granted; its screen must not proceed.
+        failReservations();
         if (disposed) {
           return;
         }
@@ -152,13 +166,26 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       goHome();
     });
     setSidePanelApprovalActiveKeyReader(() => activeKeyRef.current);
-    setSidePanelApprovalAnsweredMarker((requestKey) => {
-      answeredKeyRef.current = requestKey;
-      // So the background does not replace it with a newer request either.
-      if (requestKey === activeKeyRef.current) {
-        send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: requestKey });
-      }
-    });
+    setSidePanelApprovalReserver(requestKey =>
+      new Promise<boolean>((resolve) => {
+        if (requestKey !== activeKeyRef.current || !portRef.current) {
+          resolve(false);
+          return;
+        }
+        const settle = (accepted: boolean): void => {
+          clearTimeout(timer);
+          reservationsRef.current.delete(requestKey);
+          if (accepted) {
+            answeredKeyRef.current = requestKey;
+          }
+          resolve(accepted);
+        };
+        const timer = setTimeout(() => settle(false), RESERVE_TIMEOUT_MS);
+        reservationsRef.current.get(requestKey)?.(false);
+        reservationsRef.current.set(requestKey, settle);
+        send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: requestKey });
+      }),
+    );
     connect().catch(console.warn);
     // Keeps the worker, and with it this registration, alive while the panel is open.
     const heartbeat = setInterval(() => send({ type: 'SIDE_PANEL_HEARTBEAT' }), SIDE_PANEL_HEARTBEAT_MS);
@@ -169,7 +196,8 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       clearInterval(heartbeat);
       setSidePanelApprovalCloser(null);
       setSidePanelApprovalActiveKeyReader(null);
-      setSidePanelApprovalAnsweredMarker(null);
+      setSidePanelApprovalReserver(null);
+      failReservations();
       portRef.current?.disconnect();
       portRef.current = null;
     };

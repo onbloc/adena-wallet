@@ -11,9 +11,9 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import {
+  beginAnsweringApproval,
   closeApprovalSurface,
   leaveIfApprovalEnded,
-  markApprovalAnswered,
 } from '@common/utils/side-panel-approval';
 import WalletConnect from '@components/pages/approve-establish/wallet-connect/wallet-connect';
 import { useAdenaContext } from '@hooks/use-context';
@@ -153,12 +153,11 @@ const ApproveEstablishCosmosContainer: React.FC = () => {
           return () => establishAtomOneService.revertEstablish(revert);
         }),
         () => leaveIfApprovalEnded(key),
+        () => beginAnsweringApproval(key),
       );
       if (!committed) {
         return;
       }
-      // Kept: the background must not fail it in favor of a newer request now.
-      markApprovalAnswered(key);
       setResponse(
         createCosmosResponse(CosmosResponseExecuteType.ENABLE_COSMOS, 'success', key),
       );

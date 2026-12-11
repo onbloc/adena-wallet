@@ -114,7 +114,7 @@ const CreateMultisigAccountContainer: React.FC = () => {
       const { multisigAddress, multisigAddressBytes, multisigPubKey, signerPublicKeys }
         = await multisigService.createMultisigAccount(multisigConfig, chain.bech32Prefix);
       // The request may have ended while the account was derived.
-      if (!beginAnsweringApproval(requestData?.key)) {
+      if (!(await beginAnsweringApproval(requestData?.key))) {
         return;
       }
 

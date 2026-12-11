@@ -102,7 +102,7 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
         .then(async ({ signed }) => {
           // Signing waits on the device. If the approval was left or replaced
           // meanwhile, its request is already cancelled: do not broadcast.
-          if (!isActive() || !beginAnsweringApproval(requestData?.key)) {
+          if (!isActive() || !(await beginAnsweringApproval(requestData?.key)) || !isActive()) {
             return true;
           }
           const hash = transactionService.createHash(signed);

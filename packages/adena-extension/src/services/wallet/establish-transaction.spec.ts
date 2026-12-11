@@ -167,4 +167,18 @@ describe('runEstablishTransaction', () => {
     expect(await waiting).toBe(false);
     expect(write).not.toHaveBeenCalled();
   });
+
+  it('undoes the writes when the request cannot be reserved after writing', async () => {
+    const undo = vi.fn(async () => undefined);
+
+    const kept = await runEstablishTransaction(
+      HOSTNAME,
+      [async (): Promise<typeof undo> => undo],
+      () => false,
+      async () => false,
+    );
+
+    expect(kept).toBe(false);
+    expect(undo).toHaveBeenCalledTimes(1);
+  });
 });

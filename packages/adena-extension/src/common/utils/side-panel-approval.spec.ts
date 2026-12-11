@@ -4,8 +4,8 @@ import {
   isApprovalSuperseded,
   leaveIfApprovalEnded,
   setSidePanelApprovalActiveKeyReader,
-  setSidePanelApprovalAnsweredMarker,
   setSidePanelApprovalCloser,
+  setSidePanelApprovalReserver,
 } from './side-panel-approval';
 
 describe('closeApprovalSurface', () => {
@@ -80,37 +80,53 @@ describe('leaveIfApprovalEnded', () => {
 
 describe('beginAnsweringApproval', () => {
   const closer = vi.fn();
-  const marker = vi.fn();
+  const reserver = vi.fn(async (_key: string): Promise<boolean> => true);
 
   beforeEach(() => {
     closer.mockClear();
-    marker.mockClear();
+    reserver.mockReset().mockImplementation(async () => true);
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalCloser(closer);
-    setSidePanelApprovalAnsweredMarker(marker);
+    setSidePanelApprovalReserver(reserver);
   });
 
   afterEach(() => {
     setSidePanelApprovalCloser(null);
     setSidePanelApprovalActiveKeyReader(null);
-    setSidePanelApprovalAnsweredMarker(null);
+    setSidePanelApprovalReserver(null);
     window.history.replaceState(null, '', '/');
   });
 
-  it('marks a request the panel still holds as answered', () => {
+  it('proceeds once the background reserved the request', async () => {
     setSidePanelApprovalActiveKeyReader(() => 'k1');
 
-    expect(beginAnsweringApproval('k1')).toBe(true);
-    expect(marker).toHaveBeenCalledWith('k1');
+    expect(await beginAnsweringApproval('k1')).toBe(true);
+    expect(reserver).toHaveBeenCalledWith('k1');
     expect(closer).not.toHaveBeenCalled();
   });
 
-  it('leaves a request that ended during signing without marking it', () => {
+  it('leaves the screen when the background refused, e.g. it already replaced the request', async () => {
+    setSidePanelApprovalActiveKeyReader(() => 'k1');
+    reserver.mockImplementation(async () => false);
+
+    expect(await beginAnsweringApproval('k1')).toBe(false);
+    expect(closer).toHaveBeenCalledWith('k1');
+  });
+
+  it('leaves a request that ended during signing without asking the background', async () => {
     setSidePanelApprovalActiveKeyReader(() => null);
 
-    expect(beginAnsweringApproval('k1')).toBe(false);
-    expect(marker).not.toHaveBeenCalled();
+    expect(await beginAnsweringApproval('k1')).toBe(false);
+    expect(reserver).not.toHaveBeenCalled();
     expect(closer).toHaveBeenCalledWith('k1');
+  });
+
+  it('proceeds in a popup window without a reservation', async () => {
+    window.history.replaceState(null, '', '/popup.html');
+    setSidePanelApprovalActiveKeyReader(() => null);
+
+    expect(await beginAnsweringApproval('k1')).toBe(true);
+    expect(reserver).not.toHaveBeenCalled();
   });
 });
 

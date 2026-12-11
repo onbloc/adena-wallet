@@ -379,7 +379,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
         multisigSignatures,
       );
       // The request may have ended while the signatures were combined.
-      if (!beginAnsweringApproval(requestData?.key)) {
+      if (!(await beginAnsweringApproval(requestData?.key))) {
         return false;
       }
 

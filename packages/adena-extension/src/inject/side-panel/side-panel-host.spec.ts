@@ -257,7 +257,8 @@ describe('side panel host', () => {
     const panel = connectPanel(1);
     trackRequestWindow('k1', 1);
     const first = await open('k1');
-    panel.send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k1' });
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: 'k1' });
+    expect(panel.posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
 
     trackRequestWindow('k2', 1);
     const second = await open('k2');
@@ -267,16 +268,34 @@ describe('side panel host', () => {
     expect(panel.posted).not.toContainEqual(expect.objectContaining({ key: 'k2' }));
   });
 
-  it('still replaces an approval when the answered notice names another request', async () => {
+  it('refuses to reserve an approval it already replaced', async () => {
     const { connectPanel, open } = setup();
     const panel = connectPanel(1);
     trackRequestWindow('k1', 1);
     const first = await open('k1');
-    panel.send({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k0' });
+    trackRequestWindow('k2', 1);
+    await open('k2');
+
+    // The panel asks for k1 before the replacement reached it.
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: 'k1' });
+
+    expect(panel.posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: false });
+    expect(first.sendResponse).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'UNEXPECTED_ERROR' }),
+    );
+  });
+
+  it('still replaces an approval when a reservation names another request', async () => {
+    const { connectPanel, open } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    const first = await open('k1');
+    panel.send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: 'k0' });
 
     trackRequestWindow('k2', 1);
     const second = await open('k2');
 
+    expect(panel.posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k0', accepted: false });
     expect(second.opened).toBe(true);
     expect(first.sendResponse).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ type: 'UNEXPECTED_ERROR' }),

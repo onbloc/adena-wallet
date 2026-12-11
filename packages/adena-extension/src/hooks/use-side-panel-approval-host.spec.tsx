@@ -1,14 +1,14 @@
 import { getApprovalRoutesKey } from '@common/utils/side-panel';
 import {
+  beginAnsweringApproval,
   closeApprovalSurface,
   leaveIfApprovalEnded,
-  markApprovalAnswered,
 } from '@common/utils/side-panel-approval';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
 
-import { useSidePanelApprovalHost } from './use-side-panel-approval-host';
+import { RESERVE_TIMEOUT_MS, useSidePanelApprovalHost } from './use-side-panel-approval-host';
 
 type Listener = (message: unknown) => void;
 
@@ -144,23 +144,72 @@ describe('useSidePanelApprovalHost', () => {
     await waitFor(() => expect(posted.length).toBeGreaterThan(0));
     fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
 
-    markApprovalAnswered('k1');
+    const reserved = beginAnsweringApproval('k1');
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
+    expect(await reserved).toBe(true);
     disconnectPort();
 
     expect(result.current.location.pathname).toBe('/approve/wallet/transaction');
   });
 
-  it('tells the background once the shown approval is being carried out', async () => {
+  it('proceeds only after the background reserved the shown approval', async () => {
     const { posted, fromHost } = setupChrome();
     renderHost();
     await waitFor(() => expect(posted.length).toBeGreaterThan(0));
     fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
 
-    markApprovalAnswered('k0');
-    markApprovalAnswered('k1');
+    const reserved = beginAnsweringApproval('k1');
+    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: 'k1' });
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
 
-    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k1' });
-    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_ANSWERED', key: 'k0' });
+    expect(await reserved).toBe(true);
+  });
+
+  it('does not proceed when the background replaced the approval before the panel heard of it', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    // The panel still shows k1, but the background already gave the panel to a newer request.
+    const reserved = beginAnsweringApproval('k1');
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: false });
+
+    expect(await reserved).toBe(false);
+    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+    await waitFor(() => expect(result.current.location.pathname).toBe('/wallet'));
+  });
+
+  it('does not proceed when the connection drops before the background answers', async () => {
+    const { posted, fromHost, disconnectPort } = setupChrome();
+    renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+    const reserved = beginAnsweringApproval('k1');
+    disconnectPort();
+
+    expect(await reserved).toBe(false);
+  });
+
+  it('does not proceed when the background never answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { posted, fromHost } = setupChrome();
+      renderHost();
+      await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+      fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/transaction?key=k1' });
+
+      const reserved = beginAnsweringApproval('k1');
+      await act(async () => {
+        vi.advanceTimersByTime(RESERVE_TIMEOUT_MS);
+      });
+
+      expect(await reserved).toBe(false);
+    }
+    finally {
+      vi.useRealTimers();
+    }
   });
 
   it('leaves the approval screen when the background connection drops', async () => {

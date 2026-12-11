@@ -12,12 +12,15 @@ export type EstablishWrite = () => Promise<() => Promise<unknown>>;
  * the side panel lost its connection) once the lock is held, before any write,
  * and after each write. A request that ended while waiting writes nothing; one
  * that ends during a write, or whose write fails, has its writes undone in
- * reverse order. Returns true when every write was kept.
+ * reverse order. Once every write is done, `reserve` must confirm the request
+ * may be answered (e.g. the background agreed to hold it); if not, the writes
+ * are undone too. Returns true when every write was kept.
  */
 export const runEstablishTransaction = (
   site: string,
   writes: EstablishWrite[],
   requestEnded: () => boolean,
+  reserve: () => Promise<boolean> = async () => true,
 ): Promise<boolean> =>
   runExclusive(`adena-establish:${site}`, async () => {
     // The request may have ended while waiting for an earlier request's turn.
@@ -39,6 +42,10 @@ export const runEstablishTransaction = (
           await rollback();
           return false;
         }
+      }
+      if (!(await reserve())) {
+        await rollback();
+        return false;
       }
       return true;
     }

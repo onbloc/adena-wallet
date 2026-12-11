@@ -8,9 +8,9 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import {
+  beginAnsweringApproval,
   closeApprovalSurface,
   leaveIfApprovalEnded,
-  markApprovalAnswered,
 } from '@common/utils/side-panel-approval';
 import WalletConnect, {
   WalletConnectRequester,
@@ -189,12 +189,11 @@ const ApproveEstablishContainer: React.FC = () => {
             },
           ],
           () => leaveIfApprovalEnded(key),
+          () => beginAnsweringApproval(key),
         );
         if (!committed) {
           return;
         }
-        // Kept: the background must not fail it in favor of a newer request now.
-        markApprovalAnswered(key);
         // Agents bind their connection to the account approved here.
         setResponse(
           InjectionMessageInstance.success(
@@ -234,11 +233,11 @@ const ApproveEstablishContainer: React.FC = () => {
           return () => service.revertEstablish(revert);
         }),
         () => leaveIfApprovalEnded(key),
+        () => beginAnsweringApproval(key),
       );
       if (!committed) {
         return;
       }
-      markApprovalAnswered(key);
       setResponse(
         InjectionMessageInstance.success(WalletResponseSuccessType.CONNECTION_SUCCESS, {}, key),
       );

@@ -33,9 +33,9 @@ type PendingApproval = {
   key: string;
   // Agent approvals are never replaced or cancelled by dApp requests.
   agent: boolean;
-  // The panel already started carrying out this request (e.g. broadcasting);
-  // replacing it now would fail a request that may still succeed.
-  answered: boolean;
+  // The panel reserved this request before starting its irreversible step
+  // (e.g. broadcasting); replacing it now would fail a request that may succeed.
+  reserved: boolean;
   // Settles the request; a no-op once it has been answered.
   settle: (response: unknown) => void;
   closeMessage: unknown;
@@ -120,11 +120,15 @@ export const initSidePanelHost = (): void => {
             syncSidePanelAction();
           }
           break;
-        case 'SIDE_PANEL_APPROVAL_ANSWERED': {
+        case 'SIDE_PANEL_APPROVAL_RESERVE': {
+          // Granted only while this panel still holds the request. Messages are
+          // handled in order, so a replacement that came first makes this fail.
           const pending = pendingByPanel.get(port);
-          if (pending && pending.key === message.key) {
-            pending.answered = true;
+          const accepted = !!pending && pending.key === message.key;
+          if (pending && accepted) {
+            pending.reserved = true;
           }
+          post(port, { type: 'SIDE_PANEL_APPROVAL_RESERVED', key: message.key, accepted });
           break;
         }
         case 'SIDE_PANEL_APPROVAL_CLOSED': {
@@ -332,7 +336,7 @@ export const openApprovalInSidePanel = async (options: {
   // Neither an agent approval nor one already being carried out is replaced;
   // the new request opens in a popup window instead.
   const current = pendingByPanel.get(port);
-  if ((agent && current) || current?.agent || current?.answered) {
+  if ((agent && current) || current?.agent || current?.reserved) {
     return null;
   }
 
@@ -363,7 +367,7 @@ export const openApprovalInSidePanel = async (options: {
   const pending: PendingApproval = {
     key,
     agent,
-    answered: false,
+    reserved: false,
     closeMessage: options.closeMessage,
     cancelMessage: options.cancelMessage,
     settle: (response) => {

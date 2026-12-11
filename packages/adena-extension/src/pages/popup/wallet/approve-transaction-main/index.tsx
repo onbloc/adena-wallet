@@ -591,7 +591,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
       const hash = transactionService.createHash(signed);
       // The request may have ended while the session check or signing ran.
-      if (!beginAnsweringApproval(requestData?.key)) {
+      if (!(await beginAnsweringApproval(requestData?.key))) {
         return false;
       }
 

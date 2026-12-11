@@ -2,11 +2,11 @@ import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
 type SidePanelApprovalActiveKeyReader = () => string | null;
-type SidePanelApprovalAnsweredMarker = (requestKey: string) => void;
+type SidePanelApprovalReserver = (requestKey: string) => Promise<boolean>;
 
 let sidePanelApprovalCloser: SidePanelApprovalCloser | null = null;
 let sidePanelApprovalActiveKeyReader: SidePanelApprovalActiveKeyReader | null = null;
-let sidePanelApprovalAnsweredMarker: SidePanelApprovalAnsweredMarker | null = null;
+let sidePanelApprovalReserver: SidePanelApprovalReserver | null = null;
 
 export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | null): void => {
   sidePanelApprovalCloser = closer;
@@ -19,10 +19,9 @@ export const setSidePanelApprovalActiveKeyReader = (
   sidePanelApprovalActiveKeyReader = reader;
 };
 
-export const setSidePanelApprovalAnsweredMarker = (
-  marker: SidePanelApprovalAnsweredMarker | null,
-): void => {
-  sidePanelApprovalAnsweredMarker = marker;
+/** Registers how to ask the background to hold an approval for this panel until it is answered. */
+export const setSidePanelApprovalReserver = (reserver: SidePanelApprovalReserver | null): void => {
+  sidePanelApprovalReserver = reserver;
 };
 
 /**
@@ -61,27 +60,28 @@ export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean =>
 };
 
 /**
- * Call once an approval starts carrying out its request (e.g. broadcasting) and
- * will show the outcome itself. If the background connection then drops, the
- * side panel keeps the screen so the outcome stays visible.
- */
-export const markApprovalAnswered = (requestKey: string | undefined): void => {
-  if (requestKey !== undefined && isSidePanelSurface()) {
-    sidePanelApprovalAnsweredMarker?.(requestKey);
-  }
-};
-
-/**
  * Call right before an approval starts its irreversible step (e.g. broadcast),
- * after any signing or other wait. Returns false, leaving the screen, when the
- * request ended meanwhile; otherwise marks it answered and returns true.
+ * after any signing or other wait, and proceed only on true.
+ *
+ * In the side panel the background is asked to hold the request for this
+ * screen. It agrees only while it still holds the request here, and then no
+ * newer request replaces it; a dropped connection afterwards keeps the screen
+ * so its outcome stays visible. When the request ended, or the background did
+ * not agree (it may have replaced the request before the panel heard of it),
+ * the screen is left and false is returned. A popup window always proceeds.
  */
-export const beginAnsweringApproval = (requestKey: string | undefined): boolean => {
+export const beginAnsweringApproval = async (requestKey: string | undefined): Promise<boolean> => {
   if (leaveIfApprovalEnded(requestKey)) {
     return false;
   }
-  markApprovalAnswered(requestKey);
-  return true;
+  if (!isSidePanelSurface() || requestKey === undefined || !sidePanelApprovalReserver) {
+    return true;
+  }
+  if (await sidePanelApprovalReserver(requestKey)) {
+    return true;
+  }
+  sidePanelApprovalCloser?.(requestKey);
+  return false;
 };
 
 /**
