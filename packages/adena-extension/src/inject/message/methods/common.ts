@@ -1,4 +1,5 @@
 import { WalletResponseFailureType } from '@adena-wallet/sdk';
+import { takeKeepApprovalOpen } from '@common/utils/approval-response';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import { isSafeRequestKey } from '@inject/message/sender-identity';
@@ -273,10 +274,12 @@ const popupMessageListener = (
   if (requestData.key !== popupMessage.key) return true;
 
   // Reply to the dapp first, then clean up listeners so the subsequent window
-  // removal cannot fire another sendResponse after the success path.
-  sendResponseOnce(popupMessage);
+  // removal cannot fire another sendResponse after the success path. A result
+  // screen answers as it shows and stays until the user closes the window.
+  const { response, keepOpen } = takeKeepApprovalOpen(popupMessage);
+  sendResponseOnce(response);
   cleanup();
-  if (popupId) {
+  if (popupId && !keepOpen) {
     chrome.windows.remove(popupId).catch(() => undefined);
   }
   return true;

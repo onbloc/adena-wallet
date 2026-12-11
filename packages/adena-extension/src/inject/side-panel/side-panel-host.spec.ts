@@ -177,6 +177,23 @@ describe('side panel host', () => {
     expect(hasSidePanelApprovals()).toBe(false);
   });
 
+  it('keeps a result screen that answered as it showed', async () => {
+    const { connectPanel, open, onMessage } = setup();
+    const panel = connectPanel(1);
+    trackRequestWindow('k1', 1);
+    const { sendResponse } = (await open('k1'));
+
+    onMessage.emit({ key: 'k1', status: 'success', keepApprovalOpen: true }, { url: `${ORIGIN}sidepanel.html` });
+
+    expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
+    expect(panel.posted[panel.posted.length - 1]).toEqual({
+      type: 'SIDE_PANEL_APPROVAL_FINISHED',
+      key: 'k1',
+      keepScreen: true,
+    });
+    expect(hasSidePanelApprovals()).toBe(false);
+  });
+
   it('rejects when the screen closes without answering', async () => {
     const { connectPanel, open } = setup();
     const panel = connectPanel(1);

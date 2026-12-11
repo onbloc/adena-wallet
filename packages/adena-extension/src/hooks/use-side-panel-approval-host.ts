@@ -125,6 +125,10 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
         }
         activeKeyRef.current = null;
         failReservations();
+        // A result screen answered as it showed and stays until closed.
+        if (message.keepScreen) {
+          return;
+        }
         // The screen may already have moved on by itself, e.g. to History.
         if (isApprovalPathname(pathnameRef.current)) {
           goHome();

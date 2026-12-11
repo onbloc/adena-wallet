@@ -1,10 +1,11 @@
+import { keepingApprovalOpen } from '@common/utils/approval-response';
 import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import TransactionResult from '@components/molecules/transaction-result';
 import useAppNavigate from '@hooks/use-app-navigate';
 import useLink from '@hooks/use-link';
 import { InjectionMessage } from '@inject/message';
 import { RoutePath } from '@types';
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 const ApproveTransactionResult: React.FC = () => {
@@ -31,10 +32,18 @@ const ApproveTransactionResult: React.FC = () => {
     return 'Unknown error';
   }, [response]);
 
-  const onClickViewHistory = useCallback(() => {
-    if (response) {
-      chrome.runtime.sendMessage(response);
+  // The dApp gets its answer as soon as the result shows; the screen stays
+  // until the user closes it.
+  const answeredRef = useRef(false);
+  useEffect(() => {
+    if (!response || answeredRef.current) {
+      return;
     }
+    answeredRef.current = true;
+    chrome.runtime.sendMessage(keepingApprovalOpen(response)).catch(() => undefined);
+  }, [response]);
+
+  const onClickViewHistory = useCallback(() => {
     if (isSuccess) {
       navigate(RoutePath.History);
       return;
@@ -43,11 +52,7 @@ const ApproveTransactionResult: React.FC = () => {
     closeApprovalSurface(response?.key);
   }, [response, navigate, isSuccess]);
 
-  // Answer first: closing can sever the message channel mid-flight.
-  const onClickClose = useCallback(async () => {
-    if (response) {
-      await chrome.runtime.sendMessage(response).catch(() => undefined);
-    }
+  const onClickClose = useCallback(() => {
     closeApprovalSurface(response?.key);
   }, [response]);
 

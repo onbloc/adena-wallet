@@ -9,6 +9,7 @@ import { mappedTransactionMessages } from '@common/mapper/transaction-mapper';
 import { getDappVisibleAddress, getWalletFundingAddress } from '@common/utils/account-address';
 import { isSessionSupportedNetwork } from '@common/utils/account-session';
 import { parseTokenAmount } from '@common/utils/amount-utils';
+import { keepingApprovalOpen } from '@common/utils/approval-response';
 import { validateMessageArguments } from '@common/utils/argument-validation';
 import {
   createFaviconByHostname,
@@ -161,6 +162,8 @@ const ApproveTransactionContainer: React.FC = () => {
   const [requiresHoldConfirmation, setRequiresHoldConfirmation] = useState(false);
   const isInitialRenderRef = useRef(true);
   const isAutoClosedResultRef = useRef(false);
+  // The result's answer goes to the dApp once, when the result shows.
+  const answeredResultRef = useRef(false);
 
   const requestedSignerAccountId = useMemo(() => {
     const value = requestData?.data?.signerAccountId;
@@ -707,6 +710,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     setScreenState('LOADING');
     isAutoClosedResultRef.current = false;
+    answeredResultRef.current = false;
     sendTransaction().finally(() => {
       setScreenState('RESULT');
     });
@@ -824,16 +828,28 @@ const ApproveTransactionContainer: React.FC = () => {
     return result;
   }, [argumentValidationErrors, parsedSimulateErrors]);
 
-  const onClickViewHistoryResult = useCallback(() => {
-    if (response) {
-      chrome.runtime.sendMessage(response);
-      navigate(RoutePath.History);
+  // keepOpen: the result screen stays until the user closes it.
+  const answerResult = useCallback(async (keepOpen: boolean): Promise<void> => {
+    if (answeredResultRef.current) {
+      return;
     }
-    else {
+    answeredResultRef.current = true;
+    if (!response) {
       onTimeoutSendTransaction();
-      navigate(RoutePath.History);
+      return;
     }
-  }, [response, onTimeoutSendTransaction, navigate]);
+    try {
+      await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(response) : response);
+    }
+    catch {
+      // Best-effort: if the channel is already gone, nothing to do.
+    }
+  }, [response, onTimeoutSendTransaction]);
+
+  const onClickViewHistoryResult = useCallback(() => {
+    answerResult(true);
+    navigate(RoutePath.History);
+  }, [answerResult, navigate]);
 
   const onClickViewGnoscanResult = useCallback(() => {
     if (!response || response.status !== 'success') {
@@ -853,25 +869,13 @@ const ApproveTransactionContainer: React.FC = () => {
     openScannerLink('/transactions/details', { txhash: txHash });
   }, [response, openScannerLink]);
 
+  // A shown result was answered already. Otherwise answer before closing:
+  // window.close() can sever the message channel mid-flight, and the
+  // background's onRemoved listener would then reply TRANSACTION_REJECTED.
   const onClickCloseResult = useCallback(async () => {
-    if (response) {
-      // Await delivery before closing. Otherwise window.close() can sever the
-      // message channel mid-flight, and the background's onRemoved listener
-      // replies to the dapp with TRANSACTION_REJECTED even though the tx
-      // succeeded.
-      try {
-        await chrome.runtime.sendMessage(response);
-      }
-      catch {
-        // Best-effort: if the channel is already gone, nothing to do.
-      }
-    }
-    else {
-      onTimeoutSendTransaction();
-    }
-
+    await answerResult(false);
     closeApprovalSurface(requestData?.key);
-  }, [response, onTimeoutSendTransaction, requestData?.key]);
+  }, [answerResult, requestData?.key]);
 
   const resultStatus = useMemo<'SUCCESS' | 'FAILED'>(() => {
     if (response?.status === 'success') {
@@ -900,7 +904,9 @@ const ApproveTransactionContainer: React.FC = () => {
       return;
     }
 
+    // The dApp gets its answer as soon as the result shows.
     if (isVisibleResult) {
+      answerResult(true);
       return;
     }
 
@@ -910,7 +916,7 @@ const ApproveTransactionContainer: React.FC = () => {
 
     isAutoClosedResultRef.current = true;
     onClickCloseResult();
-  }, [screenState, isVisibleResult, onClickCloseResult]);
+  }, [screenState, isVisibleResult, answerResult, onClickCloseResult]);
 
   if (screenState === 'LOADING') {
     return <ApproveTransactionLoading />;

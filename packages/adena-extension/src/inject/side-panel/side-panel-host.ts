@@ -1,3 +1,4 @@
+import { takeKeepApprovalOpen } from '@common/utils/approval-response';
 import {
   applySidePanelMode,
   getSidePanelMode,
@@ -379,8 +380,12 @@ export const openApprovalInSidePanel = async (options: {
       if (pendingByPanel.get(port) === pending) {
         pendingByPanel.delete(port);
       }
-      options.sendResponse(response);
-      post(port, { type: 'SIDE_PANEL_APPROVAL_FINISHED', key });
+      // A result screen answers as it shows; the panel keeps it until closed.
+      const { response: answer, keepOpen } = takeKeepApprovalOpen(response);
+      options.sendResponse(answer);
+      post(port, keepOpen
+        ? { type: 'SIDE_PANEL_APPROVAL_FINISHED', key, keepScreen: true }
+        : { type: 'SIDE_PANEL_APPROVAL_FINISHED', key });
     },
   };
 

@@ -108,3 +108,65 @@ describe('removePopups', () => {
     expect(create.mock.calls[1][0]).toMatchObject({ left: 400 });
   });
 });
+
+describe('popup approval answers', () => {
+  type Listener = (...args: unknown[]) => void;
+
+  const install = (): {
+    remove: ReturnType<typeof vi.fn>;
+    answer: (message: unknown) => void;
+  } => {
+    const listeners: Record<string, Listener[]> = { message: [], updated: [], removed: [] };
+    const on = (name: string): { addListener: (l: Listener) => void; removeListener: (l: Listener) => void } => ({
+      addListener: (listener): void => {
+        listeners[name].push(listener);
+      },
+      removeListener: (listener): void => {
+        listeners[name] = listeners[name].filter(item => item !== listener);
+      },
+    });
+    const remove = vi.fn().mockResolvedValue(undefined);
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: on('message') },
+      tabs: { onUpdated: on('updated'), sendMessage: vi.fn().mockResolvedValue(undefined) },
+      windows: {
+        create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void =>
+          callback({ id: POPUP_WINDOW, type: 'popup', tabs: [{ id: 3, url: data.url }] } as unknown as chrome.windows.Window),
+        getAll: vi.fn(async () => []),
+        remove,
+        onRemoved: on('removed'),
+      },
+    };
+    // The popup page finished loading, so its answer is listened for.
+    const loaded = (): void => [...listeners.updated].forEach(listener => listener(3, { status: 'complete' }));
+    const answer = (message: unknown): void => {
+      loaded();
+      [...listeners.message].forEach(listener => listener(message, sender(`${ORIGIN}popup.html`, POPUP_WINDOW)));
+    };
+    return { remove, answer };
+  };
+
+  const request = { key: 'k1', type: 'DO_CONTRACT', protocol: 'https:', hostname: 'h', data: {} } as unknown as InjectionMessage;
+
+  it('closes the popup once the approval answers', async () => {
+    const { remove, answer } = install();
+    const sendResponse = vi.fn();
+    await createPopup('/approve', request, request, sendResponse);
+
+    answer({ key: 'k1', status: 'success' });
+
+    expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
+    expect(remove).toHaveBeenCalledWith(POPUP_WINDOW);
+  });
+
+  it('keeps a result screen open after it answered, and passes the dApp the plain answer', async () => {
+    const { remove, answer } = install();
+    const sendResponse = vi.fn();
+    await createPopup('/approve', request, request, sendResponse);
+
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+
+    expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
+    expect(remove).not.toHaveBeenCalled();
+  });
+});

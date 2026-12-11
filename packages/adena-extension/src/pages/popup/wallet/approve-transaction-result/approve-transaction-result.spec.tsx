@@ -1,0 +1,66 @@
+const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
+
+vi.mock('@components/molecules/transaction-result', () => ({
+  default: ({ onClickClose, onClickViewHistory }: { onClickClose: () => void; onClickViewHistory: () => void }): React.ReactElement => (
+    <>
+      <button onClick={onClickClose}>Close</button>
+      <button onClick={onClickViewHistory}>View History</button>
+    </>
+  ),
+}));
+vi.mock('@hooks/use-app-navigate', () => ({ default: (): unknown => ({ navigate: mocks.navigate }) }));
+vi.mock('@hooks/use-link', () => ({ default: (): unknown => ({ openScannerLink: vi.fn() }) }));
+
+import { fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
+import { MemoryRouter } from 'react-router';
+
+import ApproveTransactionResult from '.';
+
+const response = { key: 'k1', status: 'success', type: 'TRANSACTION_SUCCESS', data: { hash: 'h' } };
+
+const renderResult = (): void => {
+  render(
+    <MemoryRouter initialEntries={[{ pathname: '/approve/wallet/transaction/result', state: { response } }]}>
+      <ApproveTransactionResult />
+    </MemoryRouter>,
+  );
+};
+
+describe('Approve transaction result', () => {
+  const sendMessage = vi.fn(async () => undefined);
+
+  beforeEach(() => {
+    sendMessage.mockClear();
+    mocks.navigate.mockClear();
+    window.close = vi.fn();
+    (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage } };
+  });
+
+  afterEach(() => {
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('answers the dApp as soon as the result shows, keeping the screen open', () => {
+    renderResult();
+
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith({ ...response, keepApprovalOpen: true });
+    expect(window.close).not.toHaveBeenCalled();
+  });
+
+  it('only closes on Close, without answering again', () => {
+    renderResult();
+    fireEvent.click(screen.getByText('Close'));
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(window.close).toHaveBeenCalled();
+  });
+
+  it('opens the history without answering again', () => {
+    renderResult();
+    fireEvent.click(screen.getByText('View History'));
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).toHaveBeenCalledWith('/history');
+  });
+});
