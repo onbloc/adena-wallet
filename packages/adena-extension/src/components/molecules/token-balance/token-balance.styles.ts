@@ -19,6 +19,7 @@ const truncateDecimalStyle = css`
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: flex-start;
+  text-align: start;
   column-gap: 0;
   max-width: 100%;
   min-width: 0;
@@ -32,10 +33,12 @@ const truncateDecimalStyle = css`
     max-width: max-content;
   }
 
+  /* A symbol wider than the row on its own breaks across lines rather than overflow. */
   .denom-wrapper {
     flex: none;
+    max-width: calc(100% - 4px);
     margin-left: 4px;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 `;
 

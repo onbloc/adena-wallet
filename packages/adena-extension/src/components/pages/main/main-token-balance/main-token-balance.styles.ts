@@ -13,8 +13,8 @@ export const MainTokenBalanceWrapper = styled(View).withConfig({
 })<{ $compact: boolean }>`
   position: relative;
   width: 100%;
-  height: 80px;
-  overflow: hidden;
+  min-height: 80px;
+  overflow-x: clip;
   align-items: flex-start;
   justify-content: center;
 

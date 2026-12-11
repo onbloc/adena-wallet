@@ -55,7 +55,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
     margin-right: 8px;
     align-items: center;
     justify-content: space-between;
-    height: 21px;
+    min-height: 21px;
 
     .name {
       display: block;
@@ -75,7 +75,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
     min-width: 0;
     max-width: 70%;
     width: fit-content;
-    height: 21px;
+    min-height: 21px;
     line-height: 17px;
     align-items: flex-start;
     justify-content: flex-end;
@@ -90,7 +90,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
         align-items: flex-start;
         justify-content: center;
         gap: 4px;
-        height: 34px;
+        min-height: 34px;
 
         .name {
           display: block;
@@ -100,7 +100,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
       }
 
       .balance-wrapper {
-        height: 34px;
+        min-height: 34px;
         align-items: flex-end;
       }
     `}

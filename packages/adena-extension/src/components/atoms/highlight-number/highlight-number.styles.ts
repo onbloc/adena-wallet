@@ -22,6 +22,13 @@ const truncateDecimalStyle = css`
     display: block;
     flex: none;
 
+    /* An integer wider than the row on its own breaks across lines rather than overflow. */
+    &.integer {
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
     &.decimal {
       flex: 0 1 auto;
       min-width: 0;
