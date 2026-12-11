@@ -4,6 +4,7 @@ import {
   IconAddressBookLarge,
   IconAddressBookSmall,
   IconAdenaMark,
+  IconAiAgent,
   IconArrowV2,
   IconBook,
   IconCancel,
@@ -55,6 +56,7 @@ const ICONS = {
   iconSecurity: IconSecurity,
   iconAdenaMark: IconAdenaMark,
   iconSidePanel: IconSidePanel,
+  iconAiAgent: IconAiAgent,
 } as const;
 
 export const Icon = ({ name, className = '', ...rest }: IconProps): ReactElement => {

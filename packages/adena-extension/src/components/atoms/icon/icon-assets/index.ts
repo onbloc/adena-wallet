@@ -1,5 +1,6 @@
 export * from './icon-address-book';
 export { default as IconAdenaMark } from './icon-adena-mark';
+export { default as IconAiAgent } from './icon-ai-agent';
 export { default as IconArrowV2 } from './icon-arrow-v2';
 export { default as IconBook } from './icon-book';
 export { default as IconButtonLoading } from './icon-button-loading';

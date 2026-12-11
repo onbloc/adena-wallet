@@ -4,7 +4,7 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { beginAnsweringApproval, closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveAddingNetwork from '@components/pages/approve-adding-network/approve-adding-network/approve-adding-network';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -12,7 +12,7 @@ import { useNetwork } from '@hooks/use-network';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { createSessionAccountUnsupportedResponse } from '@inject/message/session-account-response';
 import { isSessionAccount } from 'adena-module';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
 const ApproveAddingNetworkContainer: React.FC = () => {
@@ -26,6 +26,8 @@ const ApproveAddingNetworkContainer: React.FC = () => {
   const [processing, setProcessing] = useState(false);
   const [response, setResponse] = useState<InjectionMessage>();
   const [done, setDone] = useState(false);
+  // Set before the first await so a repeated click cannot start a second attempt.
+  const approvingRef = useRef(false);
 
   useEffect(() => {
     if (search) {
@@ -57,7 +59,15 @@ const ApproveAddingNetworkContainer: React.FC = () => {
   };
 
   const onClickApprove = useCallback(async () => {
+    if (approvingRef.current) {
+      return;
+    }
+    approvingRef.current = true;
     setProcessing(true);
+    // The background may already have replaced this request; it must agree first.
+    if (!(await beginAnsweringApproval(requestData?.key))) {
+      return;
+    }
     await addNetwork('gno', chainName, rpcUrl, chainId, { indexerUrl: '' });
     setResponse(
       InjectionMessageInstance.success(

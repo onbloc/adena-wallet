@@ -11,6 +11,8 @@ export interface StorageModel<T = any> {
 export interface Storage {
   get: (key: string) => Promise<any>;
   set: (key: string, value: any) => Promise<void>;
+  /** Replaces a value from its latest stored state, exclusive of other documents' updates. */
+  update?: (key: string, updater: (value: unknown) => unknown) => Promise<void>;
   remove: (key: string) => Promise<void>;
   clear: () => Promise<void>;
 }

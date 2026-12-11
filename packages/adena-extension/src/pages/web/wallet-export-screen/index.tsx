@@ -1,4 +1,5 @@
 import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
+import { WEB_BOTTOM_SPACING } from '@common/constants/ui.constant';
 import { View, WebMain } from '@components/atoms';
 import { WebMainAccountHeader } from '@components/pages/web/main-account-header';
 import { WebSecurityHeader } from '@components/pages/web/security-header';
@@ -41,7 +42,12 @@ const WalletExportScreen: React.FC = () => {
   }, [exportType]);
 
   return (
-    <WebMain spacing={spacing}>
+    <WebMain
+      spacing={spacing}
+      bottomSpacing={
+        walletExportState === 'RESULT' && exportType === 'SEED_PHRASE' ? WEB_BOTTOM_SPACING : null
+      }
+    >
       <View style={{ width: '100%', marginBottom: 16 }}>
         {walletExportState === 'INIT' && indicatorInfo.stepLength > 1 && (
           <WebSecurityHeader

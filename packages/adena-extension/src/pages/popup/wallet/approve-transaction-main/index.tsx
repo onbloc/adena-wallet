@@ -17,7 +17,11 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { refreshSessionMetadataFromChain } from '@common/utils/session-guard-metadata';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { parseSimulateErrors } from '@common/utils/transaction-error-parser';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { ApproveTransaction } from '@components/molecules';
@@ -586,6 +590,10 @@ const ApproveTransactionContainer: React.FC = () => {
       );
 
       const hash = transactionService.createHash(signed);
+      // The request may have ended while the session check or signing ran.
+      if (!(await beginAnsweringApproval(requestData?.key))) {
+        return false;
+      }
 
       const response = await new Promise<
         BroadcastTxCommitResult | BroadcastTxSyncResult | TM2Error | null
@@ -681,6 +689,9 @@ const ApproveTransactionContainer: React.FC = () => {
       || !isRequestedNetworkReady
       || approvalBlocked
     ) {
+      return;
+    }
+    if (leaveIfApprovalEnded(requestData?.key)) {
       return;
     }
 

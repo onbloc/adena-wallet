@@ -15,7 +15,11 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { makeTransactionScannerUrl, toScannerNetworkInfo } from '@common/utils/scanner-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { BroadcastMultisigTransaction } from '@components/molecules/broadcast-multisig-transaction';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -374,6 +378,10 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
         multisigDocument,
         multisigSignatures,
       );
+      // The request may have ended while the signatures were combined.
+      if (!(await beginAnsweringApproval(requestData?.key))) {
+        return false;
+      }
 
       const broadcastResult = await multisigService.broadcastTxCommit(combinedTx.tx);
 
@@ -417,7 +425,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
   };
 
   const onClickConfirm = (): void => {
-    if (isErrorNetworkFee) {
+    if (isErrorNetworkFee || leaveIfApprovalEnded(requestData?.key)) {
       return;
     }
     broadcastMultisigTransaction().finally(() => {

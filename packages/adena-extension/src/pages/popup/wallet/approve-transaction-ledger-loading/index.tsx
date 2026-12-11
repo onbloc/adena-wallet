@@ -3,7 +3,11 @@ import {
   WalletResponseRejectType,
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  isApprovalSuperseded,
+} from '@common/utils/side-panel-approval';
 import { ApproveLedgerLoading } from '@components/molecules';
 import { TM2Error } from '@gnolang/tm2-js-client';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -14,7 +18,7 @@ import { useNetwork } from '@hooks/use-network';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { RoutePath } from '@types';
 import { Account, AdenaLedgerConnector, isLedgerAccount, LedgerError } from 'adena-module';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   const { params, navigate } = useAppNavigate<RoutePath.ApproveTransactionLoading>();
@@ -23,6 +27,11 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   const { document, requestData } = params;
   const { currentAccount } = useCurrentAccount();
   const [completed, setCompleted] = useState(false);
+  // Cancel rejects the request only until the broadcast starts; after that the
+  // transaction may already be on chain, so the result is awaited instead.
+  const cancelledRef = useRef(false);
+  const broadcastingRef = useRef(false);
+  const [broadcasting, setBroadcasting] = useState(false);
   const { isActive, scheduleRetry } = useLedgerRetryLifecycle();
   const { currentNetwork } = useNetwork();
   const requestedSignerAccountId = useMemo(() => {
@@ -34,6 +43,11 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   // the user leaves it, unless the dApp asked to skip the result.
   const showResult = requestData?.data?.isVisibleResult !== false;
   const respondWithResult = (response: InjectionMessage): void => {
+    // A newer approval may have replaced this screen while broadcasting, or be
+    // about to: the panel switches before React unmounts this screen.
+    if (!isActive() || isApprovalSuperseded(requestData?.key)) {
+      return;
+    }
     if (showResult) {
       navigate(RoutePath.ApproveTransactionResult, { state: { response }, replace: true });
       return;
@@ -93,9 +107,17 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
         .then(async ({ signed }) => {
           // Signing waits on the device. If the approval was left or replaced
           // meanwhile, its request is already cancelled: do not broadcast.
-          if (!isActive()) {
+          if (
+            !isActive()
+            || cancelledRef.current
+            || !(await beginAnsweringApproval(requestData?.key))
+            || !isActive()
+            || cancelledRef.current
+          ) {
             return true;
           }
+          broadcastingRef.current = true;
+          setBroadcasting(true);
           const hash = transactionService.createHash(signed);
           const response = await transactionService
             .sendTransactionByLedger(ledgerConnector, signingAccount, signed, shouldBroadcastCommit)
@@ -180,6 +202,10 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
   };
 
   const onClickCancel = (): void => {
+    if (broadcastingRef.current) {
+      return;
+    }
+    cancelledRef.current = true;
     if (!requestData) {
       closeApprovalSurface();
       return;
@@ -193,7 +219,13 @@ const ApproveTransactionLedgerLoadingContainer: React.FC = () => {
     );
   };
 
-  return <ApproveLedgerLoading document={document || null} onClickCancel={onClickCancel} />;
+  return (
+    <ApproveLedgerLoading
+      document={document || null}
+      broadcasting={broadcasting}
+      onClickCancel={onClickCancel}
+    />
+  );
 };
 
 export default ApproveTransactionLedgerLoadingContainer;

@@ -1,5 +1,6 @@
 import { CommonError } from '@common/errors/common';
 import { isSidePanelSurface } from '@common/utils/side-panel';
+import { runExclusive } from '@common/utils/web-lock';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
 import { Storage } from '.';
@@ -58,6 +59,11 @@ function isStorageKey(key: string): key is StorageKeyTypes {
   return StorageKeys.some(storageKey => storageKey === key);
 }
 
+// Popup windows, side panels and the worker each hold their own copy of the
+// blob, and every write replaces the whole blob. This Web Lock serializes the
+// writes of all of them so none puts back a copy that misses another's change.
+const WRITE_LOCK_NAME = 'adena-local-storage-write';
+
 const OWN_WRITES_LIMIT = 20;
 const ownWrites: string[] = [];
 // Only the side panel compares change events against its own writes.
@@ -108,7 +114,14 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public set = async (key: string, value: any): Promise<void> => {
-    await this.setStorageData(key, value);
+    await this.setStorageData(key, () => value);
+  };
+
+  public update = async (key: string, updater: (value: unknown) => unknown): Promise<void> => {
+    if (!isStorageKey(key)) {
+      throw new Error('Unsupported key (' + key + ')');
+    }
+    await this.setStorageData(key, updater);
   };
 
   public remove = async (key: string): Promise<void> => {
@@ -117,16 +130,20 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public clear = async (): Promise<void> => {
-    await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
-    await this.storage.clear();
+    await this.enqueueWrite(async () => {
+      await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
+      await this.storage.clear();
+    });
   };
 
   public updatePassword = async (password: string): Promise<StorageModelLatest | null> => {
-    const current = await this.migrator.getCurrent();
-    this.current = await this.migrator.migrate(current, password);
-    if (this.current) {
-      await this.write(this.current);
-    }
+    await this.enqueueWrite(async () => {
+      const current = await this.migrator.getCurrent();
+      this.current = await this.migrator.migrate(current, password);
+      if (this.current) {
+        await this.write(this.current);
+      }
+    });
     return this.current;
   };
 
@@ -139,14 +156,21 @@ export class ChromeLocalStorage implements Storage {
     return this.current;
   };
 
-  // Writes are queued so each one builds on the previous write of this document.
-  private setStorageData = (key: string, value: any): Promise<void> => {
-    const run = this.writeQueue.then(() => this.applyStorageData(key, value));
+  // Writes are queued so each one builds on the previous write of this document,
+  // and hold the shared lock so they do not interleave with other documents' writes.
+  private enqueueWrite = (task: () => Promise<void>): Promise<void> => {
+    const run = this.writeQueue.then(() => runExclusive(WRITE_LOCK_NAME, task));
     this.writeQueue = run.catch(() => undefined);
     return run;
   };
 
-  private applyStorageData = async (key: string, value: any): Promise<void> => {
+  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> =>
+    this.enqueueWrite(() => this.applyStorageData(key, nextValue));
+
+  private applyStorageData = async (
+    key: string,
+    nextValue: (value: unknown) => unknown,
+  ): Promise<void> => {
     // Re-read when another document rewrote the blob, even if its onChanged event
     // has not arrived yet; otherwise this write would put back a stale copy.
     const stored = (await this.storage.get(ChromeLocalStorage.StorageKey))[ChromeLocalStorage.StorageKey];
@@ -161,7 +185,7 @@ export class ChromeLocalStorage implements Storage {
       ...this.current,
       data: {
         ...this.current.data,
-        [key]: value,
+        [key]: nextValue((this.current.data as Record<string, unknown>)[key]),
       },
     };
 
