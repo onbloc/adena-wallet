@@ -27,7 +27,7 @@ const menuMakerInfo: {
 }[] = [
   {
     title: 'AI Agent Connection',
-    leftIcon: 'iconWebLink',
+    leftIcon: 'iconAiAgent',
     navigatePath: RoutePath.SettingAgentConnection,
   },
   {

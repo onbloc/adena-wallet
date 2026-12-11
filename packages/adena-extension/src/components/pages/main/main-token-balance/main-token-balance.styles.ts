@@ -14,6 +14,7 @@ export const MainTokenBalanceWrapper = styled(View).withConfig({
   position: relative;
   width: 100%;
   height: 80px;
+  overflow: hidden;
   align-items: flex-start;
   justify-content: center;
 
@@ -39,6 +40,7 @@ export const MainTokenBalanceWrapper = styled(View).withConfig({
     overflow: hidden;
     top: 0;
     left: 0;
+    width: max-content;
     white-space: nowrap;
   }
 

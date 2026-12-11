@@ -38,6 +38,8 @@ export const TokenBalanceWrapper = styled.div.withConfig({
             flex-direction: column;
           `}
   width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   height: auto;
   text-align: center;
   justify-content: center;
@@ -46,6 +48,8 @@ export const TokenBalanceWrapper = styled.div.withConfig({
 
   .denom-wrapper {
     display: inline-flex;
+    flex-shrink: 0;
+    white-space: nowrap;
 
     .denom {
       display: contents;

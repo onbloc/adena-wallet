@@ -1,5 +1,9 @@
 import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
-import { WEB_TOP_SPACING, WEB_TOP_SPACING_RESPONSIVE } from '@common/constants/ui.constant';
+import {
+  WEB_BOTTOM_SPACING,
+  WEB_TOP_SPACING,
+  WEB_TOP_SPACING_RESPONSIVE,
+} from '@common/constants/ui.constant';
 import { WebMain } from '@components/atoms';
 import WebLoadingAccounts from '@components/pages/web/loading-accounts';
 import { WebMainHeader } from '@components/pages/web/main-header';
@@ -49,6 +53,7 @@ const HasWallet = ({ wallet }: { wallet: Wallet }): ReactElement => {
     <WebMain
       spacing={topSpacing?.default || null}
       responsiveSpacing={topSpacing?.responsive || null}
+      bottomSpacing={extended ? WEB_BOTTOM_SPACING : null}
     >
       <WebMainHeader
         stepLength={indicatorInfo.stepLength}

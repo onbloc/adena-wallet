@@ -6,15 +6,22 @@ interface WebMainProps {
   width?: React.CSSProperties['width'];
   spacing?: number | null;
   responsiveSpacing?: number | null;
+  bottomSpacing?: number | null;
 }
 
 export const WebMain = styled.main.withConfig({
-  shouldForwardProp: (prop): boolean => !['width', 'spacing', 'responsiveSpacing'].includes(prop),
+  shouldForwardProp: (prop): boolean => !['width', 'spacing', 'responsiveSpacing', 'bottomSpacing'].includes(prop),
 })<WebMainProps>`
   ${mixins.flex({ align: 'flex-start', justify: 'flex-start' })}
   width: ${({ width }): React.CSSProperties['width'] => width ?? `${WEB_CONTENT_WIDTH}px`};
   margin: 0 auto 0;
   row-gap: 24px;
+  ${({ bottomSpacing }): RuleSet =>
+    bottomSpacing
+      ? css`
+          padding-bottom: ${bottomSpacing}px;
+        `
+      : css``}
 
   ${({ spacing }): RuleSet =>
     spacing
