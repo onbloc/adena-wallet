@@ -380,15 +380,6 @@ export const openApprovalInSidePanel = async (options: {
 
 export const hasSidePanelApprovals = (): boolean => pendingByPanel.size > 0;
 
-/** Cancels dApp approvals open in side panels, as removePopups does for popup windows. */
-export const cancelSidePanelApprovals = (): void => {
-  for (const pending of [...pendingByPanel.values()]) {
-    if (!pending.agent) {
-      pending.settle(pending.cancelMessage);
-    }
-  }
-};
-
 export const resetSidePanelHostForTest = (): void => {
   actionSync = Promise.resolve();
   panelsByWindow.clear();

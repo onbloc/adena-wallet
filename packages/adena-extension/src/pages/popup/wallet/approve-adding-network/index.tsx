@@ -4,7 +4,7 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveAddingNetwork from '@components/pages/approve-adding-network/approve-adding-network/approve-adding-network';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -57,6 +57,9 @@ const ApproveAddingNetworkContainer: React.FC = () => {
   };
 
   const onClickApprove = useCallback(async () => {
+    if (leaveIfApprovalEnded(requestData?.key)) {
+      return;
+    }
     setProcessing(true);
     await addNetwork('gno', chainName, rpcUrl, chainId, { indexerUrl: '' });
     setResponse(

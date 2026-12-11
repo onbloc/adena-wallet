@@ -1,6 +1,5 @@
 import {
   APPROVAL_CLOSE_GRACE_MS,
-  cancelSidePanelApprovals,
   handleSidePanelOpenMessage,
   hasSidePanelApprovals,
   initSidePanelHost,
@@ -222,17 +221,17 @@ describe('side panel host', () => {
     expect((await open('k2')).opened).toBe(false);
   });
 
-  it('cancels an open approval like a force-closed popup', async () => {
+  it('keeps an approval open while a request from another window opens elsewhere', async () => {
     const { connectPanel, open } = setup();
     connectPanel(1);
+    connectPanel(2);
     trackRequestWindow('k1', 1);
-    const { sendResponse } = (await open('k1'));
+    const first = await open('k1');
 
-    cancelSidePanelApprovals();
+    trackRequestWindow('k2', 2);
+    await open('k2');
 
-    expect(sendResponse).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ type: 'UNEXPECTED_ERROR' }),
-    );
+    expect(first.sendResponse).not.toHaveBeenCalled();
   });
 
   it('replaces an open approval with a newer one', async () => {
@@ -495,7 +494,6 @@ describe('side panel host', () => {
       focusedWindow.id = 1;
       const { sendResponse } = await openAgent('a1');
 
-      cancelSidePanelApprovals();
       trackRequestWindow('k1', 1);
       const dApp = await open('k1');
 

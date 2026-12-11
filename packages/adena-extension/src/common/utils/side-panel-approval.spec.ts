@@ -1,4 +1,9 @@
-import { closeApprovalSurface, setSidePanelApprovalCloser } from './side-panel-approval';
+import {
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalCloser,
+} from './side-panel-approval';
 
 describe('closeApprovalSurface', () => {
   beforeEach(() => {
@@ -25,5 +30,37 @@ describe('closeApprovalSurface', () => {
 
     expect(closer).toHaveBeenCalledWith('k1');
     expect(window.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('leaveIfApprovalEnded', () => {
+  afterEach(() => {
+    setSidePanelApprovalCloser(null);
+    setSidePanelApprovalActiveCheck(null);
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('lets a popup window act on its request', () => {
+    window.history.replaceState(null, '', '/popup.html');
+    setSidePanelApprovalActiveCheck(() => false);
+
+    expect(leaveIfApprovalEnded('k1')).toBe(false);
+  });
+
+  it('lets the side panel act while the background still holds the request', () => {
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalActiveCheck(key => key === 'k1');
+
+    expect(leaveIfApprovalEnded('k1')).toBe(false);
+  });
+
+  it('leaves a side panel approval whose request already ended', () => {
+    const closer = vi.fn();
+    window.history.replaceState(null, '', '/sidepanel.html');
+    setSidePanelApprovalCloser(closer);
+    setSidePanelApprovalActiveCheck(key => key === 'k2');
+
+    expect(leaveIfApprovalEnded('k1')).toBe(true);
+    expect(closer).toHaveBeenCalledWith('k1');
   });
 });

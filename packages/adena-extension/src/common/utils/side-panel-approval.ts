@@ -1,11 +1,17 @@
 import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
+type SidePanelApprovalActiveCheck = (requestKey: string | undefined) => boolean;
 
 let sidePanelApprovalCloser: SidePanelApprovalCloser | null = null;
+let sidePanelApprovalActiveCheck: SidePanelApprovalActiveCheck | null = null;
 
 export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | null): void => {
   sidePanelApprovalCloser = closer;
+};
+
+export const setSidePanelApprovalActiveCheck = (check: SidePanelApprovalActiveCheck | null): void => {
+  sidePanelApprovalActiveCheck = check;
 };
 
 /**
@@ -23,4 +29,21 @@ export const closeApprovalSurface = (requestKey?: string): void => {
     return;
   }
   window.close();
+};
+
+/**
+ * Call before an approval acts on its request (connects, broadcasts, adds a
+ * network). In the side panel the background may already have ended the
+ * request, e.g. a newer one replaced it; the screen is left instead and true
+ * is returned. A popup window is closed when its request ends, so it never is.
+ */
+export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean => {
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveCheck) {
+    return false;
+  }
+  if (sidePanelApprovalActiveCheck(requestKey)) {
+    return false;
+  }
+  sidePanelApprovalCloser?.(requestKey);
+  return true;
 };

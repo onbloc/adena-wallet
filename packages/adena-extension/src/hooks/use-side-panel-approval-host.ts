@@ -5,7 +5,10 @@ import {
   SidePanelHostMessage,
   SidePanelPortMessage,
 } from '@common/utils/side-panel';
-import { setSidePanelApprovalCloser } from '@common/utils/side-panel-approval';
+import {
+  setSidePanelApprovalActiveCheck,
+  setSidePanelApprovalCloser,
+} from '@common/utils/side-panel-approval';
 import { RoutePath } from '@types';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -39,6 +42,13 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     navigateRef.current = navigate;
     pathnameRef.current = pathname;
   });
+
+  // Records the target at once: a finish notice can arrive right after an open,
+  // before the router has rendered the approval screen.
+  const navigateTo = (path: string, options?: { replace?: boolean }): void => {
+    pathnameRef.current = path.split('?')[0];
+    navigateRef.current(path, options);
+  };
 
   const send = (message: SidePanelPortMessage): void => {
     try {
@@ -74,13 +84,13 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
     const goHome = (): void => {
-      navigateRef.current(RoutePath.Wallet, { replace: true });
+      navigateTo(RoutePath.Wallet, { replace: true });
     };
 
     const onHostMessage = (message: SidePanelHostMessage): void => {
       if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
         activeKeyRef.current = message.key;
-        navigateRef.current(message.path);
+        navigateTo(message.path);
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_FINISHED') {
         if (message.key !== activeKeyRef.current) {
@@ -105,11 +115,16 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       port.onMessage.addListener(onHostMessage);
       port.onDisconnect.addListener(() => {
         portRef.current = null;
-        // The background dropped any approval shown here.
-        activeKeyRef.current = null;
-        if (!disposed) {
-          reconnectTimer = setTimeout(() => connect().catch(console.warn), RECONNECT_DELAY_MS);
+        if (disposed) {
+          return;
         }
+        // The background dropped any approval shown here, so its screen can no longer answer it.
+        const hadApproval = activeKeyRef.current !== null;
+        activeKeyRef.current = null;
+        if (hadApproval && isApprovalPathname(pathnameRef.current)) {
+          goHome();
+        }
+        reconnectTimer = setTimeout(() => connect().catch(console.warn), RECONNECT_DELAY_MS);
       });
       send({ type: 'SIDE_PANEL_READY', windowId });
     };
@@ -128,6 +143,9 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       releaseActiveApproval();
       goHome();
     });
+    setSidePanelApprovalActiveCheck(
+      requestKey => requestKey !== undefined && requestKey === activeKeyRef.current,
+    );
     connect().catch(console.warn);
     // Keeps the worker, and with it this registration, alive while the panel is open.
     const heartbeat = setInterval(() => send({ type: 'SIDE_PANEL_HEARTBEAT' }), SIDE_PANEL_HEARTBEAT_MS);
@@ -137,6 +155,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       clearTimeout(reconnectTimer);
       clearInterval(heartbeat);
       setSidePanelApprovalCloser(null);
+      setSidePanelApprovalActiveCheck(null);
       portRef.current?.disconnect();
       portRef.current = null;
     };

@@ -7,7 +7,7 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
 import WalletConnect, {
   WalletConnectRequester,
 } from '@components/pages/approve-establish/wallet-connect/wallet-connect';
@@ -255,6 +255,9 @@ const ApproveEstablishContainer: React.FC = () => {
 
   const onClickConnect = (): void => {
     if (connected === false) {
+      if (leaveIfApprovalEnded(key)) {
+        return;
+      }
       setConnected(true);
       establish().then(() => setConnected(true));
     }

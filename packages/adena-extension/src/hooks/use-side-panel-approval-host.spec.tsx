@@ -1,5 +1,5 @@
 import { getApprovalRoutesKey } from '@common/utils/side-panel';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router';
@@ -11,10 +11,11 @@ type Listener = (message: unknown) => void;
 const setupChrome = () => {
   const posted: unknown[] = [];
   const hostListeners: Listener[] = [];
+  const disconnectListeners: (() => void)[] = [];
   const port = {
     postMessage: vi.fn((message: unknown) => posted.push(message)),
     onMessage: { addListener: (listener: Listener) => hostListeners.push(listener) },
-    onDisconnect: { addListener: vi.fn() },
+    onDisconnect: { addListener: (listener: () => void) => disconnectListeners.push(listener) },
     disconnect: vi.fn(),
   };
   (globalThis as unknown as { chrome: unknown }).chrome = {
@@ -22,7 +23,11 @@ const setupChrome = () => {
     runtime: { connect: vi.fn(() => port) },
   };
   const fromHost = (message: unknown): void => act(() => hostListeners.forEach(listener => listener(message)));
-  return { posted, fromHost };
+  // Delivers several port messages before React renders in between.
+  const fromHostAtOnce = (...messages: unknown[]): void =>
+    act(() => messages.forEach(message => hostListeners.forEach(listener => listener(message))));
+  const disconnectPort = (): void => act(() => disconnectListeners.forEach(listener => listener()));
+  return { posted, fromHost, fromHostAtOnce, disconnectPort };
 };
 
 const renderHost = () => {
@@ -91,6 +96,42 @@ describe('useSidePanelApprovalHost', () => {
 
     fromHost({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k2' });
     expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('goes home when the approval ends right after it opened, before the screen rendered', async () => {
+    const { posted, fromHostAtOnce } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+
+    fromHostAtOnce(
+      { type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' },
+      { type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1' },
+    );
+
+    expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('leaves the approval screen when the background connection drops', async () => {
+    const { posted, fromHost, disconnectPort } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+
+    disconnectPort();
+
+    expect(result.current.location.pathname).toBe('/wallet');
+  });
+
+  it('lets only the approval the background still holds act on its request', async () => {
+    const { posted, fromHost } = setupChrome();
+    renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+
+    expect(leaveIfApprovalEnded('k1')).toBe(false);
+
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_FINISHED', key: 'k1' });
+    expect(leaveIfApprovalEnded('k1')).toBe(true);
   });
 
   it('does not pull the user back home after the page moved on by itself', async () => {

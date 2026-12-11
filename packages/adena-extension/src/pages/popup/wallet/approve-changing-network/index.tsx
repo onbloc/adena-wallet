@@ -4,7 +4,7 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveChangingNetwork from '@components/pages/approve-changing-network/approve-changing-network/approve-changing-network';
 import { useAdenaContext } from '@hooks/use-context';
@@ -63,6 +63,9 @@ const ApproveChangingNetworkContainer: React.FC = () => {
   };
 
   const onClickChangeNetwork = useCallback(async () => {
+    if (leaveIfApprovalEnded(requestData?.key)) {
+      return;
+    }
     setProcessing(true);
     const network = networks.find(
       network => network.chainId === chainId && network.deleted !== true,

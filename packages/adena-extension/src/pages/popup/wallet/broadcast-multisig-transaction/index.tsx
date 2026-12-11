@@ -15,7 +15,7 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { makeTransactionScannerUrl, toScannerNetworkInfo } from '@common/utils/scanner-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import { closeApprovalSurface, leaveIfApprovalEnded } from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { BroadcastMultisigTransaction } from '@components/molecules/broadcast-multisig-transaction';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -417,7 +417,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
   };
 
   const onClickConfirm = (): void => {
-    if (isErrorNetworkFee) {
+    if (isErrorNetworkFee || leaveIfApprovalEnded(requestData?.key)) {
       return;
     }
     broadcastMultisigTransaction().finally(() => {
