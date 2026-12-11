@@ -833,12 +833,15 @@ const ApproveTransactionContainer: React.FC = () => {
   const answerResult = useCallback((keepOpen: boolean): Promise<void> => {
     if (!answeredResultRef.current) {
       answeredResultRef.current = (async (): Promise<void> => {
-        if (!response) {
-          onTimeoutSendTransaction();
-          return;
-        }
+        // Without a response (the send stopped before broadcasting) it still answers and keeps the screen.
+        const answer = response
+          ?? InjectionMessageInstance.failure(
+            WalletResponseFailureType.NETWORK_TIMEOUT,
+            {},
+            requestData?.key,
+          );
         try {
-          await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(response) : response);
+          await chrome.runtime.sendMessage(keepOpen ? keepingApprovalOpen(answer) : answer);
         }
         catch {
           // Best-effort: if the channel is already gone, nothing to do.
@@ -846,7 +849,7 @@ const ApproveTransactionContainer: React.FC = () => {
       })();
     }
     return answeredResultRef.current;
-  }, [response, onTimeoutSendTransaction]);
+  }, [response, requestData?.key]);
 
   const onClickViewHistoryResult = useCallback(() => {
     answerResult(true);
