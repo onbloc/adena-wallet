@@ -34,12 +34,18 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   }, [appReady]);
   const active = enabled && ready;
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  // The key changes on every navigation, also to the same path or another query.
+  const { pathname, key: locationKey } = useLocation();
   const navigateRef = useRef(navigate);
   const pathnameRef = useRef(pathname);
   const portRef = useRef<chrome.runtime.Port | null>(null);
   // Key of the approval this panel is showing, until it is answered or left.
   const activeKeyRef = useRef<string | null>(null);
+  // Route of the active approval, and the key whose screen the router has rendered.
+  const activePathRef = useRef<string | null>(null);
+  const shownKeyRef = useRef<string | null>(null);
+  // Key whose screen was already restored once after an earlier navigation landed on top.
+  const restoredKeyRef = useRef<string | null>(null);
   // Key of the approval the background reserved for this panel; its side effect
   // has started, and its screen shows the outcome.
   const answeredKeyRef = useRef<string | null>(null);
@@ -88,12 +94,27 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   };
 
   // Leaving the approval screens without answering (menu, links) rejects the
-  // request, as closing its popup window would.
+  // request, as closing its popup window would. Only a screen that was shown can
+  // be left: a navigation that started before the approval opened (e.g. the
+  // panel's first routing when it opens for the request) can land after it,
+  // and then the approval screen is restored instead.
   useEffect(() => {
-    if (active && activeKeyRef.current && !isApprovalPathname(pathname)) {
-      releaseActiveApproval();
+    const key = activeKeyRef.current;
+    if (!active || !key) {
+      return;
     }
-  }, [active, pathname]);
+    if (isApprovalPathname(pathname)) {
+      shownKeyRef.current = key;
+      return;
+    }
+    // Restored at most once, so a route that keeps redirecting cannot loop.
+    if (shownKeyRef.current === key || restoredKeyRef.current === key || !activePathRef.current) {
+      releaseActiveApproval();
+      return;
+    }
+    restoredKeyRef.current = key;
+    navigateTo(activePathRef.current, { replace: true });
+  }, [active, pathname, locationKey]);
 
   useEffect(() => {
     if (!active) {
@@ -111,6 +132,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       if (message?.type === 'SIDE_PANEL_OPEN_APPROVAL') {
         failReservations();
         activeKeyRef.current = message.key;
+        activePathRef.current = message.path;
         navigateTo(message.path);
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_RESERVED') {

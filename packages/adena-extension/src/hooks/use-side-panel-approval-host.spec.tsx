@@ -31,7 +31,9 @@ const setupChrome = () => {
   const fromHostAtOnce = (...messages: unknown[]): void =>
     act(() => messages.forEach(message => hostListeners.forEach(listener => listener(message))));
   const disconnectPort = (): void => act(() => disconnectListeners.forEach(listener => listener()));
-  return { posted, fromHost, fromHostAtOnce, disconnectPort };
+  // Delivers a message inside the caller's act, before React renders.
+  const fromHostRaw = (message: unknown): void => hostListeners.forEach(listener => listener(message));
+  return { posted, fromHost, fromHostAtOnce, fromHostRaw, disconnectPort };
 };
 
 const renderHost = () => {
@@ -76,6 +78,33 @@ describe('useSidePanelApprovalHost', () => {
     act(() => result.current.navigate('/settings'));
 
     expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+  });
+
+  it('keeps a new approval when a navigation started before it lands after it opened', async () => {
+    const { posted, fromHostRaw } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+
+    // E.g. a panel opened for the request: its first routing commits after the approval arrives.
+    act(() => {
+      fromHostRaw({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+      result.current.navigate('/wallet');
+    });
+
+    await waitFor(() => expect(result.current.location.pathname).toBe('/approve/wallet/establish'));
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+  });
+
+  it('rejects a newer approval on the same screen when the user leaves it', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/establish?key=k1' });
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k2', path: '/approve/wallet/establish?key=k2' });
+
+    act(() => result.current.navigate('/settings'));
+
+    expect(posted).toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k2' });
   });
 
   it('stays on the approval flow while it moves between its own screens', async () => {
