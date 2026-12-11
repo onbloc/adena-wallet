@@ -14,6 +14,8 @@ export interface TokenBalanceProps {
   lineHeight?: string;
   maxWidth?: number;
   withSign?: boolean;
+  /** Keep the amount on one line by shrinking its decimals; see the wrapper styles. */
+  truncateDecimal?: boolean;
 }
 
 export const TokenBalance: React.FC<TokenBalanceProps> = ({
@@ -26,6 +28,7 @@ export const TokenBalance: React.FC<TokenBalanceProps> = ({
   lineHeight,
   maxWidth,
   withSign = false,
+  truncateDecimal = false,
 }) => {
   return (
     <TokenBalanceWrapper
@@ -35,6 +38,7 @@ export const TokenBalance: React.FC<TokenBalanceProps> = ({
       minimumFontSize={minimumFontSize}
       lineHeight={lineHeight}
       maxWidth={maxWidth}
+      truncateDecimal={truncateDecimal}
     >
       <HighlightNumber
         value={value}
@@ -43,6 +47,7 @@ export const TokenBalance: React.FC<TokenBalanceProps> = ({
         minimumFontSize={minimumFontSize}
         lineHeight={lineHeight}
         withSign={withSign}
+        truncateDecimal={truncateDecimal}
       />
       <div className='denom-wrapper'>
         <span className='denom'>{denom}</span>

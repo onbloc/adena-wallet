@@ -53,7 +53,10 @@ describe('TokenListItem Component', () => {
 
     expect(screen.getByText('$2,120,252.23')).not.toBeNull();
     expect(screen.getByText('+3.29%')).not.toBeNull();
-    expect(screen.getByText('240,255.241155 GNOT')).not.toBeNull();
+    // The amount renders as integer, decimals and denom pieces.
+    expect(screen.getByText('240,255')).not.toBeNull();
+    expect(screen.getByText('.241155')).not.toBeNull();
+    expect(screen.getByText('GNOT')).not.toBeNull();
   });
 
   it('shows the USD value without a change rate when the feed has no day-old price', () => {
@@ -65,7 +68,10 @@ describe('TokenListItem Component', () => {
 
     expect(screen.getByText('$2,120,252.23')).not.toBeNull();
     expect(screen.queryByText('0.00%')).toBeNull();
-    expect(screen.getByText('240,255.241155 GNOT')).not.toBeNull();
+    // The amount renders as integer, decimals and denom pieces.
+    expect(screen.getByText('240,255')).not.toBeNull();
+    expect(screen.getByText('.241155')).not.toBeNull();
+    expect(screen.getByText('GNOT')).not.toBeNull();
   });
 
   it('keeps the single-line layout while the quoted row is still loading', () => {
@@ -84,7 +90,10 @@ describe('TokenListItem Component', () => {
     renderTokenListItem({ ...baseArgs, usdDisplay: true });
 
     expect(screen.getByText('-')).not.toBeNull();
-    expect(screen.getByText('240,255.241155 GNOT')).not.toBeNull();
+    // The amount renders as integer, decimals and denom pieces.
+    expect(screen.getByText('240,255')).not.toBeNull();
+    expect(screen.getByText('.241155')).not.toBeNull();
+    expect(screen.getByText('GNOT')).not.toBeNull();
     expect(screen.queryByText('0.00%')).toBeNull();
   });
 

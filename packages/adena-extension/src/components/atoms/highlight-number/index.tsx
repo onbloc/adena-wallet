@@ -11,6 +11,8 @@ export interface HighlightNumberProps {
   minimumFontSize?: string;
   lineHeight?: string;
   withSign?: boolean;
+  /** Shrink the decimals with an ellipsis instead of overflowing; see the wrapper styles. */
+  truncateDecimal?: boolean;
 }
 
 export const HighlightNumber: React.FC<HighlightNumberProps> = ({
@@ -20,6 +22,7 @@ export const HighlightNumber: React.FC<HighlightNumberProps> = ({
   minimumFontSize = '14px',
   lineHeight,
   withSign = false,
+  truncateDecimal = false,
 }) => {
   const hasDecimal = value.includes('.');
   const [integer, decimal] = hasDecimal ? value.split('.') : [value, ''];
@@ -40,10 +43,12 @@ export const HighlightNumber: React.FC<HighlightNumberProps> = ({
 
   return (
     <HighlightNumberWrapper
+      className='highlight-number'
       fontColor={fontColor}
       fontStyleKey={fontStyleKey}
       minimumFontSize={minimumFontSize}
       lineHeight={lineHeight}
+      truncateDecimal={truncateDecimal}
     >
       <span className='value integer'>{integerStr}</span>
       <span className='value decimal'>
