@@ -6,6 +6,22 @@ import { createPopup, existsPopups, isPopupResponseSender, removePopups } from '
 const ORIGIN = 'chrome-extension://adena/';
 const POPUP_WINDOW = 7;
 
+// chrome.storage.session: in memory, and it outlives a service worker restart.
+const sessionStorage = (
+  items: Record<string, unknown> = {},
+): { items: Record<string, unknown>; area: Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove'> } => ({
+  items,
+  area: {
+    get: vi.fn(async (key: string) => (key in items ? { [key]: items[key] } : {})),
+    set: vi.fn(async (values: Record<string, unknown>) => {
+      Object.assign(items, values);
+    }),
+    remove: vi.fn(async (key: string) => {
+      delete items[key];
+    }),
+  } as unknown as Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove'>,
+});
+
 const sender = (url: string | undefined, windowId?: number): chrome.runtime.MessageSender =>
   ({ url, tab: windowId === undefined ? undefined : ({ windowId } as chrome.tabs.Tab) }) as chrome.runtime.MessageSender;
 
@@ -41,6 +57,7 @@ describe('removePopups', () => {
     const listeners = { addListener: vi.fn(), removeListener: vi.fn() };
     (globalThis as unknown as { chrome: unknown }).chrome = {
       runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: listeners },
+      storage: { session: sessionStorage().area },
       tabs: { onUpdated: listeners },
       windows: {
         create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void => {
@@ -116,7 +133,9 @@ describe('popup approval answers', () => {
     remove: ReturnType<typeof vi.fn>;
     answer: (message: unknown, windowId?: number) => void;
     closeWindow: (windowId: number) => void;
+    session: Record<string, unknown>;
   } => {
+    const session = sessionStorage();
     const listeners: Record<string, Listener[]> = { message: [], updated: [], removed: [] };
     const on = (name: string): { addListener: (l: Listener) => void; removeListener: (l: Listener) => void } => ({
       addListener: (listener): void => {
@@ -131,6 +150,7 @@ describe('popup approval answers', () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     (globalThis as unknown as { chrome: unknown }).chrome = {
       runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: on('message') },
+      storage: { session: session.area },
       tabs: { onUpdated: on('updated'), sendMessage: vi.fn().mockResolvedValue(undefined) },
       windows: {
         create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void => {
@@ -153,7 +173,7 @@ describe('popup approval answers', () => {
       created.splice(created.findIndex(window => window.id === windowId), 1);
       [...listeners.removed].forEach(listener => listener(windowId));
     };
-    return { remove, answer, closeWindow };
+    return { remove, answer, closeWindow, session: session.items };
   };
 
   const request = { key: 'k1', type: 'DO_CONTRACT', protocol: 'https:', hostname: 'h', data: {} } as unknown as InjectionMessage;
@@ -196,5 +216,40 @@ describe('popup approval answers', () => {
     closeWindow(POPUP_WINDOW + 1);
     closeWindow(POPUP_WINDOW);
     expect(await existsPopups()).toBe(false);
+  });
+
+  it('leaves a result popup open after the service worker restarts', async () => {
+    const { remove, answer } = install();
+    await createPopup('/approve', request, request, vi.fn());
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    await existsPopups();
+
+    // A restarted worker loads the module again with empty in-memory state.
+    vi.resetModules();
+    const restarted = await import('./common');
+    const pending = { ...request, key: 'k2' } as InjectionMessage;
+    await restarted.createPopup('/approve', pending, pending, vi.fn());
+    await restarted.removePopups();
+
+    expect(remove.mock.calls).toEqual([[POPUP_WINDOW + 1]]);
+  });
+
+  it('drops a settled result popup that closed while the worker was stopped', async () => {
+    const { remove, answer, session } = install();
+    await createPopup('/approve', request, request, vi.fn());
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    await existsPopups();
+    expect(session.SETTLED_RESULT_POPUPS).toEqual([POPUP_WINDOW]);
+
+    vi.resetModules();
+    const restarted = await import('./common');
+    // Closed with no worker running, so no removal listener saw it.
+    const windows = await chrome.windows.getAll();
+    windows.splice(0, windows.length);
+
+    expect(await restarted.existsPopups()).toBe(false);
+    await restarted.removePopups();
+    expect(remove).not.toHaveBeenCalled();
+    expect(session.SETTLED_RESULT_POPUPS).toBeUndefined();
   });
 });

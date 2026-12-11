@@ -229,31 +229,69 @@ export const createPopup = async (
 // approval, keeps the approval the user is looking at.
 // Popups that answered their request and only show its result until the user
 // closes them. They hold no pending approval, so a new request leaves them open.
-const settledResultPopups = new Set<number>();
+// Kept in session storage so a restarted service worker still knows them; ids of
+// windows that no longer exist are dropped whenever the list is read.
+const SETTLED_RESULT_POPUPS_KEY = 'SETTLED_RESULT_POPUPS';
+let settledResultPopupsQueue: Promise<unknown> = Promise.resolve();
+
+const updateSettledResultPopups = (
+  update: (ids: number[]) => number[],
+): Promise<Set<number>> => {
+  const next = settledResultPopupsQueue.then(async () => {
+    const stored = (await chrome.storage.session.get(SETTLED_RESULT_POPUPS_KEY))[
+      SETTLED_RESULT_POPUPS_KEY
+    ];
+    const ids = Array.isArray(stored)
+      ? stored.filter((id): id is number => typeof id === 'number')
+      : [];
+    const updated = update(ids);
+    if (updated.length !== ids.length || updated.some((id, index) => id !== ids[index])) {
+      if (updated.length > 0) {
+        await chrome.storage.session.set({ [SETTLED_RESULT_POPUPS_KEY]: updated });
+      }
+      else {
+        await chrome.storage.session.remove(SETTLED_RESULT_POPUPS_KEY);
+      }
+    }
+    return new Set(updated);
+  });
+  settledResultPopupsQueue = next.catch(() => undefined);
+  return next;
+};
 
 const keepSettledResultPopup = (windowId: number): void => {
-  settledResultPopups.add(windowId);
+  updateSettledResultPopups(ids => (ids.includes(windowId) ? ids : [...ids, windowId])).catch(
+    () => undefined,
+  );
   const forget = (removedId: number): void => {
     if (removedId === windowId) {
-      settledResultPopups.delete(windowId);
+      updateSettledResultPopups(ids => ids.filter(id => id !== windowId)).catch(() => undefined);
       chrome.windows.onRemoved.removeListener(forget);
     }
   };
   chrome.windows.onRemoved.addListener(forget);
 };
 
-const isPendingApprovalPopup = (window: chrome.windows.Window): boolean =>
-  window.type === 'popup' && (window.id === undefined || !settledResultPopups.has(window.id));
+// An unreadable list treats every popup as pending, as before results stayed open.
+const settledResultPopupsAmong = (windows: chrome.windows.Window[]): Promise<Set<number>> =>
+  updateSettledResultPopups(ids => ids.filter(id => windows.some(window => window.id === id))).catch(
+    () => new Set<number>(),
+  );
+
+const isPendingApprovalPopup = (window: chrome.windows.Window, settled: Set<number>): boolean =>
+  window.type === 'popup' && (window.id === undefined || !settled.has(window.id));
 
 export const existsPopups = async (): Promise<boolean> => {
   const windows = await chrome.windows.getAll();
-  return windows.some(isPendingApprovalPopup);
+  const settled = await settledResultPopupsAmong(windows);
+  return windows.some(window => isPendingApprovalPopup(window, settled));
 };
 
 export const removePopups = async (): Promise<void> => {
   const windows = await chrome.windows.getAll({ populate: true });
+  const settled = await settledResultPopupsAmong(windows);
   windows.forEach((window) => {
-    if (isPendingApprovalPopup(window) && window.id && !isAgentPopup(window)) {
+    if (isPendingApprovalPopup(window, settled) && window.id && !isAgentPopup(window)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }
