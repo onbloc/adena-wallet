@@ -93,9 +93,10 @@ export const isSidePanelSurface = (): boolean =>
 export const isSidePanelSupported = (): boolean =>
   typeof getChromeSidePanel()?.open === 'function' || typeof getSidebarAction()?.open === 'function';
 
+// Side panel is the default; only an explicit opt-out keeps the toolbar popup.
 export const getSidePanelMode = async (): Promise<boolean> => {
   const values = await chrome.storage.local.get(SIDE_PANEL_MODE_STORAGE_KEY);
-  return values[SIDE_PANEL_MODE_STORAGE_KEY] === true;
+  return values[SIDE_PANEL_MODE_STORAGE_KEY] !== false;
 };
 
 /**
