@@ -8,7 +8,36 @@ interface TokenBalanceWrapperProps {
   minimumFontSize: string;
   lineHeight?: string;
   maxWidth?: number;
+  truncateDecimal: boolean;
 }
+
+// Integer, decimals and denom share one wrapping row. The decimals take no room
+// when the row decides where to wrap, so they shrink first; only when the
+// integer and denom alone do not fit does the denom move to its own line.
+const truncateDecimalStyle = css`
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+  column-gap: 0;
+  max-width: 100%;
+  min-width: 0;
+
+  .highlight-number {
+    display: contents;
+  }
+
+  .highlight-number .value.decimal {
+    flex: 1 1 0;
+    max-width: max-content;
+  }
+
+  .denom-wrapper {
+    flex: none;
+    margin-left: 4px;
+    white-space: nowrap;
+  }
+`;
 
 export const TokenBalanceWrapper = styled.div.withConfig({
   shouldForwardProp: (prop): boolean =>
@@ -19,6 +48,7 @@ export const TokenBalanceWrapper = styled.div.withConfig({
       'minimumFontSize',
       'lineHeight',
       'maxWidth',
+      'truncateDecimal',
     ].includes(prop),
 })<TokenBalanceWrapperProps>`
   display: flex;
@@ -38,8 +68,6 @@ export const TokenBalanceWrapper = styled.div.withConfig({
             flex-direction: column;
           `}
   width: fit-content;
-  max-width: 100%;
-  min-width: 0;
   height: auto;
   text-align: center;
   justify-content: center;
@@ -48,8 +76,6 @@ export const TokenBalanceWrapper = styled.div.withConfig({
 
   .denom-wrapper {
     display: inline-flex;
-    flex-shrink: 0;
-    white-space: nowrap;
 
     .denom {
       display: contents;
@@ -63,4 +89,6 @@ export const TokenBalanceWrapper = styled.div.withConfig({
           : css``};
     }
   }
+
+  ${({ truncateDecimal }): RuleSet | false => truncateDecimal && truncateDecimalStyle}
 `;

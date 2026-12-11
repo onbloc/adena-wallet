@@ -7,23 +7,43 @@ interface HighlightNumberWrapperProps {
   fontStyleKey: FontsType;
   minimumFontSize: string;
   lineHeight?: string;
+  truncateDecimal: boolean;
 }
 
-export const HighlightNumberWrapper = styled.div.withConfig({
-  shouldForwardProp: (prop): boolean =>
-    !['fontColor', 'fontStyleKey', 'minimumFontSize', 'lineHeight'].includes(prop),
-})<HighlightNumberWrapperProps>`
-  ${mixins.flex({ direction: 'row', align: 'baseline', justify: 'normal' })};
-  ${mixins.tabularNums()};
-  width: fit-content;
+// Keeps the amount on one line: the integer stays whole and only the decimals
+// shrink, ending in an ellipsis. Same rendering as the default at normal widths.
+const truncateDecimalStyle = css`
+  align-items: baseline;
   max-width: 100%;
   min-width: 0;
-  height: auto;
   white-space: nowrap;
 
   .value {
     display: block;
-    flex-shrink: 0;
+    flex: none;
+
+    &.decimal {
+      flex: 0 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+`;
+
+export const HighlightNumberWrapper = styled.div.withConfig({
+  shouldForwardProp: (prop): boolean =>
+    !['fontColor', 'fontStyleKey', 'minimumFontSize', 'lineHeight', 'truncateDecimal'].includes(
+      prop,
+    ),
+})<HighlightNumberWrapperProps>`
+  ${mixins.flex({ direction: 'row', align: 'normal', justify: 'normal' })};
+  ${mixins.tabularNums()};
+  width: fit-content;
+  height: auto;
+
+  .value {
+    display: contents;
     color: ${({ fontColor }): string => fontColor};
     text-align: bottom;
 
@@ -35,13 +55,10 @@ export const HighlightNumberWrapper = styled.div.withConfig({
           `
         : css``};
 
-    // Only the decimals give way when the row runs out of width.
     &.decimal {
-      flex-shrink: 1;
-      min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
       font-size: ${({ minimumFontSize }): string => minimumFontSize};
     }
   }
+
+  ${({ truncateDecimal }): RuleSet | false => truncateDecimal && truncateDecimalStyle}
 `;

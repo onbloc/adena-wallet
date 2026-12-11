@@ -53,7 +53,9 @@ const HasWallet = ({ wallet }: { wallet: Wallet }): ReactElement => {
     <WebMain
       spacing={topSpacing?.default || null}
       responsiveSpacing={topSpacing?.responsive || null}
-      bottomSpacing={extended ? WEB_BOTTOM_SPACING : null}
+      bottomSpacing={
+        extended && (step === 'SET_MNEMONIC' || step === 'SELECT_ACCOUNT') ? WEB_BOTTOM_SPACING : null
+      }
     >
       <WebMainHeader
         stepLength={indicatorInfo.stepLength}

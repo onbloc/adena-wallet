@@ -5,7 +5,7 @@ import { TokenBalance } from '@components/molecules';
 import { fonts, getTheme } from '@styles/theme';
 import { TokenValue } from '@types';
 import React from 'react';
-import styled from 'styled-components';
+import styled, { useTheme } from 'styled-components';
 
 export interface TokenListItemBalanceProps {
   amount: {
@@ -49,6 +49,8 @@ const ValuedBalance = styled.span`
   flex-direction: column;
   align-items: flex-end;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 
   .usd-value {
     ${fonts.body2Reg};
@@ -56,13 +58,6 @@ const ValuedBalance = styled.span`
     color: ${getTheme('neutral', '_1')};
   }
 
-  /* Secondary line: no integer/decimal highlight, one size throughout. */
-  .token-amount {
-    ${fonts.captionReg};
-    line-height: 15px;
-    color: ${getTheme('neutral', 'a')};
-    white-space: nowrap;
-  }
 `;
 
 // Carries the amount plus any trailing affordance. Keeping the affordance on
@@ -71,6 +66,8 @@ const ValuedBalance = styled.span`
 const AmountLine = styled.span`
   display: inline-flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 `;
 
 // Keeps the padlock on the same baseline as the amount it qualifies. The icon
@@ -79,6 +76,7 @@ const LockedAmount = styled.span`
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  min-width: 0;
   color: ${getTheme('neutral', 'a')};
 
   svg {
@@ -96,6 +94,8 @@ const TokenListItemBalance: React.FC<TokenListItemBalanceProps> = ({
   locked = false,
   trailing = null,
 }) => {
+  const theme = useTheme();
+
   if (error) {
     return (
       <ErrorRow title='Failed to load balance'>
@@ -118,9 +118,20 @@ const TokenListItemBalance: React.FC<TokenListItemBalanceProps> = ({
 
   const { value, denom } = amount;
 
-  const amountText = `${value} ${denom}`;
-
   if (usdDisplay) {
+    // Secondary line: no integer/decimal highlight, one size throughout.
+    const tokenAmount = (
+      <TokenBalance
+        value={value}
+        denom={denom}
+        orientation='HORIZONTAL'
+        fontColor={theme.neutral.a}
+        fontStyleKey='captionReg'
+        minimumFontSize='11px'
+        lineHeight='15px'
+        truncateDecimal
+      />
+    );
     return (
       <ValuedBalance>
         <span className='usd-value'>{tokenValue ? formatUSD(tokenValue.usdValue) : '-'}</span>
@@ -129,11 +140,11 @@ const TokenListItemBalance: React.FC<TokenListItemBalanceProps> = ({
             ? (
                 <LockedAmount>
                   <IconLockOutline />
-                  <span className='token-amount'>{amountText}</span>
+                  {tokenAmount}
                 </LockedAmount>
               )
             : (
-                <span className='token-amount'>{amountText}</span>
+                tokenAmount
               )}
           {trailing}
         </AmountLine>
@@ -149,6 +160,7 @@ const TokenListItemBalance: React.FC<TokenListItemBalanceProps> = ({
       fontColor='white'
       fontStyleKey='body2Reg'
       minimumFontSize='11px'
+      truncateDecimal
     />
   );
 

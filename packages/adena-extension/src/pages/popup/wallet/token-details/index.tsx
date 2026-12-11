@@ -262,6 +262,7 @@ export const TokenDetails = (): JSX.Element => {
           fontColor={theme.neutral._1}
           fontStyleKey='header2'
           minimumFontSize='24px'
+          truncateDecimal
         />
       </div>
 

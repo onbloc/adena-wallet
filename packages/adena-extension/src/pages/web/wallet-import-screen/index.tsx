@@ -39,7 +39,7 @@ const WalletImportScreen: React.FC = () => {
     <WebMain
       spacing={topSpacing?.default || null}
       responsiveSpacing={topSpacing?.responsive || null}
-      bottomSpacing={extended ? WEB_BOTTOM_SPACING : null}
+      bottomSpacing={extended && step === 'SET_SEED_PHRASE' ? WEB_BOTTOM_SPACING : null}
     >
       <WebMainHeader
         stepLength={indicatorInfo.stepLength}
