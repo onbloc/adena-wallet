@@ -2,9 +2,11 @@ import { Account } from '../domain/account';
 import { Network } from '../domain/network';
 import { NftCollection, NftItem, NftMetadata, Page } from '../domain/nft';
 import { TransactionDraft } from '../domain/transaction';
+import { fetchNftMetadata } from '../infrastructure/http/nft-metadata-fetch';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { NftPreferenceRepository, NftPreferences } from '../repositories/nft-preference.repository';
 import { ConcurrencyLimiter } from '../utils/concurrency-limiter';
+import { MetadataFetcher, resolveArtwork } from '../utils/nft-artwork';
 import { AccountService } from './account.service';
 
 // A collection page can request a URI per item at once; bound the in-flight RPC lookups.
@@ -19,6 +21,7 @@ export class NftService {
     private readonly chainRegistry: ChainRegistry,
     private readonly accountService: AccountService,
     private readonly preferenceRepository: NftPreferenceRepository,
+    private readonly fetchMetadata: MetadataFetcher = fetchNftMetadata,
   ) {}
 
   isSupported(network: Network): boolean {
@@ -29,6 +32,7 @@ export class NftService {
     return this.getCollectionsOf(this.accountService.getAddress(account, network), network);
   }
 
+  // Collections held by any address, e.g. one the assistant looked up.
   getCollectionsOf(address: string, network: Network): Promise<NftCollection[]> {
     return this.chainRegistry.nfts(network).getCollections(address, network);
   }
@@ -57,6 +61,14 @@ export class NftService {
     }
 
     return cached;
+  }
+
+  // The image address to draw for a token: its TokenURI when that is an image, else the image named in the
+  // metadata the TokenURI holds or points to. Null when there is none, so the caller can ask again later.
+  async getArtwork(network: Network, packagePath: string, nftId: string): Promise<string | null> {
+    const uri = await this.getTokenUri(network, packagePath, nftId);
+
+    return uri === null ? null : resolveArtwork(uri, this.fetchMetadata);
   }
 
   getMetadata(network: Network, packagePath: string, nftId: string): Promise<NftMetadata | null> {

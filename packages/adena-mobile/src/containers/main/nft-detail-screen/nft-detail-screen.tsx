@@ -5,7 +5,7 @@ import { NftDetailPage } from '../../../components/pages';
 import { isWatchAccount } from '../../../domain/account';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { useNftMetadataQuery, useNftTokenUriQuery } from '../../../queries/nft.queries';
+import { useNftArtworkQuery, useNftMetadataQuery } from '../../../queries/nft.queries';
 import { formatAddress } from '../../../utils/address';
 
 export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftDetail'>): ReactElement => {
@@ -14,7 +14,7 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   const fromCollection = Boolean(route.params.viewOnly);
   const viewOnly = fromCollection || Boolean(ownerAddress);
   const { account, network } = useWalletSnapshot();
-  const uri = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
+  const uri = useNftArtworkQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const metadata = useNftMetadataQuery(network, item.packagePath, item.nftId, collection.supportsMetadata);
   const meta = metadata.data;
 

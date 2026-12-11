@@ -28,7 +28,7 @@ const item = (nftId: string) => ({ collectionId: PKG, packagePath: PKG, nftId, n
 
 describe('NftCollectionScreen', () => {
   it('pull-to-refresh refetches the items and only the token URIs that came back empty or failed', async () => {
-    const getTokenUri = jest.fn(async (_network: unknown, _pkg: string, id: string) => {
+    const getArtwork = jest.fn(async (_network: unknown, _pkg: string, id: string) => {
       if (id === '3') {
         throw new Error('rpc down');
       }
@@ -39,7 +39,7 @@ describe('NftCollectionScreen', () => {
     const { Wrapper } = createWrapper({
       accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1owner' },
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
-      nftService: { isSupported: () => true, getCollectionLogos: async () => ({}), getItems, getTokenUri },
+      nftService: { isSupported: () => true, getCollectionLogos: async () => ({}), getItems, getArtwork },
     });
     const Screen = NftCollectionScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -49,17 +49,17 @@ describe('NftCollectionScreen', () => {
       </SafeAreaProvider>,
     );
 
-    await waitFor(() => expect(getTokenUri).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(getArtwork).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(screen.getByRole('button', { name: 'GNFT #3' })).toBeTruthy());
-    getTokenUri.mockClear();
-    getTokenUri.mockImplementation(async (_network: unknown, _pkg: string, id: string) => `https://img/${id}`);
+    getArtwork.mockClear();
+    getArtwork.mockImplementation(async (_network: unknown, _pkg: string, id: string) => `https://img/${id}`);
 
     await act(async () => {
       refreshControlOf(screen.getByText('Items') as unknown as Node).onRefresh();
     });
 
     await waitFor(() => expect(getItems).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(getTokenUri.mock.calls.map(call => call[2]).sort()).toEqual(['1', '3']));
+    await waitFor(() => expect(getArtwork.mock.calls.map(call => call[2]).sort()).toEqual(['1', '3']));
   });
 
   it('opens the tapped NFT when two source collections share a token id', async () => {
@@ -69,7 +69,7 @@ describe('NftCollectionScreen', () => {
     const { Wrapper } = createWrapper({
       accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1owner' },
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
-      nftService: { isSupported: () => true, getCollectionLogos: async () => ({}), getItems: async () => ({ items: [first, second], cursor: null, hasNext: false }), getTokenUri: async () => null, getMetadata: async () => null },
+      nftService: { isSupported: () => true, getCollectionLogos: async () => ({}), getItems: async () => ({ items: [first, second], cursor: null, hasNext: false }), getArtwork: async () => null, getMetadata: async () => null },
     });
     const navigation = { goBack: jest.fn(), navigate: jest.fn(), popTo: jest.fn() };
     const Screen = NftCollectionScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
