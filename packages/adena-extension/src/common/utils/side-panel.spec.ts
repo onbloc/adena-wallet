@@ -94,8 +94,16 @@ describe('restoreSidePanelMode', () => {
     expect(setPopup).toHaveBeenCalledWith({ popup: '' });
   });
 
-  it('defaults to the popup', async () => {
+  it('defaults to the side panel', async () => {
     const { setPopup } = mockChrome({ stored: undefined });
+
+    await restoreSidePanelMode();
+
+    expect(setPopup).toHaveBeenCalledWith({ popup: '' });
+  });
+
+  it('keeps the popup once the user turned the side panel off', async () => {
+    const { setPopup } = mockChrome({ stored: false });
 
     await restoreSidePanelMode();
 
