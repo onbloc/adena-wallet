@@ -1,5 +1,19 @@
 import { Activity } from './activity';
 import { AiBalanceAsset, AiNftRef, AiToolStatus } from './ai';
+import { LocalTokenIcon } from './token';
+
+// What the chat showed of a transaction the assistant prepared, as it stood when the reply was saved.
+export interface AiHistoryDraft {
+  id: string;
+  title: string;
+  symbol?: string;
+  tokenLocalIcon?: LocalTokenIcon;
+  tokenImageUrl?: string;
+  rows: { label: string; value: string; multiline?: boolean }[];
+  // 'pending' is a draft nobody settled: it can no longer be reviewed, so it reads as dismissed.
+  state: 'pending' | 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
+  message?: string;
+}
 
 // What the chat showed for one reply, kept so a past conversation can be drawn again as it looked. Only the data a card is
 // drawn from is kept; names, images and prices are read again when it is drawn.
@@ -17,6 +31,7 @@ export interface AiHistoryTurn {
   activities?: { address?: string; activities: Activity[] };
   transaction?: Activity;
   balances?: { account: string; assets: AiBalanceAsset[] };
+  drafts?: AiHistoryDraft[];
 }
 
 export interface AiHistoryConversation {

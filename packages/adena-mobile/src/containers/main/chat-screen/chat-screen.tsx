@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Linking } from 'react-native';
 
 import { Chat } from '../../../components/pages/chat';
@@ -8,15 +8,20 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { accountIdentity } from '../../../domain/account';
 import { Activity } from '../../../domain/activity';
+import { AiDraft, AiDraftOutcome } from '../../../domain/ai';
 import { AiHistoryTurn } from '../../../domain/ai-history';
 import { NftCollection, NftItem } from '../../../domain/nft';
+import { Token } from '../../../domain/token';
+import { useAiDraftReview } from '../../../hooks/use-ai-draft-review';
 import { ChatBalanceSet } from '../../../hooks/use-chat-balances';
 import { useChatCards } from '../../../hooks/use-chat-cards';
 import { ChatNftSet } from '../../../hooks/use-chat-nfts';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { toolLabel } from '../../../presenters/chat.presenter';
+import { draftView, toolLabel } from '../../../presenters/chat.presenter';
+import { useTokenPricesQuery } from '../../../queries/token.queries';
+import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { explorerName } from '../../../utils/explorer';
 import { createId } from '../../../utils/id';
@@ -63,8 +68,16 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
   // Each time the chat opens it starts empty, as a new conversation; the earlier ones are in the history. The server
   // conversation is started with its first question, so a chat that is only opened leaves nothing behind.
   const conversationRef = useRef<string>(undefined);
+  // The reply that is running, kept as it will be saved to the history.
+  const recordRef = useRef<AiHistoryTurn | undefined>(undefined);
+  // History and pricing still need the original draft after it stops being actionable.
+  const draftsRef = useRef(new Map<string, AiDraft>());
+  const draftMetaRef = useRef(new Map<string, { draft: AiDraft; conversationId: string }>());
+  // Drafts prepared by the reply that is running.
+  const turnDraftsRef = useRef(new Set<string>());
+  const [draftTokens, setDraftTokens] = useState<Token[]>([]);
   const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
-  const [activitySets, setActivitySets] = useState<Record<string, { address?: string; activities: Activity[] }>>({});
+  const [activitySets, setActivitySets] = useState<Record<string, ActivitySet>>({});
   const [transactionSets, setTransactionSets] = useState<Record<string, Activity>>({});
   const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
@@ -77,22 +90,66 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
       && selectedNetwork.rpcUrl === network.rpcUrl && assistant.isSupported(selectedNetwork);
   };
 
+  // What became of a draft: shown on its card and kept in the history, in the reply still running or already saved.
+  const settled = useCallback((id: string, outcome: AiDraftOutcome, message?: string): void => {
+    const meta = draftMetaRef.current.get(id);
+
+    draftsRef.current.delete(id);
+
+    if (meta) {
+      const { draft, conversationId } = meta;
+      const owner = { networkId: draft.network.id, accountId: draft.account.id };
+
+      if (recordRef.current?.drafts?.some(item => item.id === id)) {
+        recordRef.current = { ...recordRef.current, drafts: recordRef.current.drafts.map(item => item.id === id ? { ...item, state: outcome, message } : item) };
+      }
+
+      history.settleDraft(owner, conversationId, id, outcome, message);
+    }
+
+    if (mountedRef.current) {
+      setMessages(current => current.map(item => item.drafts?.some(view => view.id === id)
+        ? { ...item, drafts: item.drafts.map(view => view.id === id ? { ...view, state: outcome, message } : view) }
+        : item));
+    }
+  }, [history]);
+  const { review, open: openReview, invalidate: invalidateReview } = useAiDraftReview(account, network, settled);
+
+  const dismissDraft = useCallback((id: string): void => {
+    if (draftsRef.current.has(id) && invalidateReview(id)) {
+      settled(id, 'dismissed');
+    }
+  }, [invalidateReview, settled]);
+
+  const stop = useCallback((turnOnly = false): void => {
+    activeRef.current?.abort();
+
+    for (const id of draftsRef.current.keys()) {
+      if (!turnOnly || turnDraftsRef.current.has(id)) {
+        dismissDraft(id);
+      }
+    }
+  }, [dismissDraft]);
+
   useEffect(() => {
     mountedRef.current = true;
+    const drafts = draftsRef.current;
 
-    // Only a real background stops the reply; `inactive` also covers Face ID prompts, system overlays and focus changes.
+    // Only a real background ends the reply and cancels what is waiting; `inactive` also covers Face ID prompts, system
+    // overlays and focus changes.
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
-        activeRef.current?.abort();
+        stop();
       }
     });
 
     return (): void => {
       mountedRef.current = false;
       activeRef.current?.abort();
+      drafts.clear();
       subscription.remove();
     };
-  }, []);
+  }, [stop]);
 
   const send = async (): Promise<void> => {
     const prompt = input.trim();
@@ -103,15 +160,17 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
     const controller = new AbortController();
     const id = createId();
-    // The reply as it will be saved to the history.
-    let record: AiHistoryTurn = { id, at: new Date().toISOString(), prompt, text: '' };
 
+    turnDraftsRef.current = new Set();
+    recordRef.current = { id, at: new Date().toISOString(), prompt, text: '' };
     activeRef.current = controller;
     setSending(true);
     setInput('');
     setMessages(current => [...current, { id: `${id}-user`, role: 'user', text: prompt }, { id, role: 'assistant', text: '', streaming: true }]);
     const remember = (change: (turn: AiHistoryTurn) => AiHistoryTurn): void => {
-      record = change(record);
+      if (recordRef.current?.id === id) {
+        recordRef.current = change(recordRef.current);
+      }
     };
     const update = (change: (message: ChatMessageView) => ChatMessageView): void => {
       if (isCurrentScope() && !controller.signal.aborted) {
@@ -120,9 +179,15 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
     };
 
     try {
-      conversationRef.current ??= await assistant.startConversation();
+      const conversationId = conversationRef.current ?? await assistant.startConversation();
 
-      for await (const event of assistant.run({ conversationId: conversationRef.current, prompt, account, network, signal: controller.signal })) {
+      if (controller.signal.aborted || !isCurrentScope()) {
+        return;
+      }
+
+      conversationRef.current = conversationId;
+
+      for await (const event of assistant.run({ conversationId, prompt, account, network, signal: controller.signal })) {
         if (controller.signal.aborted || !isCurrentScope()) {
           break;
         }
@@ -137,6 +202,24 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
             update(message => ({ ...message, tools: [...(message.tools ?? []).filter(item => item.id !== event.id), tool] }));
             remember(turn => ({ ...turn, tools: [...(turn.tools ?? []).filter(item => item.id !== event.id), tool] }));
+            break;
+          }
+
+          case 'draft': {
+            const { draft } = event;
+
+            if (draftMetaRef.current.has(draft.id)) {
+              break;
+            }
+
+            const view = draftView(draft);
+
+            draftsRef.current.set(draft.id, draft);
+            draftMetaRef.current.set(draft.id, { draft, conversationId });
+            turnDraftsRef.current.add(draft.id);
+            setDraftTokens(current => current.some(item => item.id === draft.token.id) ? current : [...current, draft.token]);
+            update(message => ({ ...message, drafts: [...(message.drafts ?? []), view] }));
+            remember(turn => ({ ...turn, drafts: [...(turn.drafts ?? []), view] }));
             break;
           }
 
@@ -176,15 +259,15 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
         activeRef.current = undefined;
 
         if (isCurrentScope()) {
-          const stopped = !record.text && controller.signal.aborted;
+          const stopped = !recordRef.current?.text && controller.signal.aborted;
 
           if (stopped) {
             remember(turn => ({ ...turn, text: 'Response stopped.' }));
           }
 
           // A question that never reached the server leaves no conversation behind.
-          if (conversationRef.current) {
-            history.saveTurn(scope, conversationRef.current, record);
+          if (recordRef.current?.id === id && conversationRef.current) {
+            history.saveTurn(scope, conversationRef.current, recordRef.current);
           }
 
           setSending(false);
@@ -198,16 +281,54 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
   const sets = useMemo(() => ({ nfts: nftSets, balances: balanceSets, activities: activitySets, transactions: transactionSets }), [nftSets, balanceSets, activitySets, transactionSets]);
   const { cards, resolveNft, tokenIdOf, findActivity } = useChatCards(wallet, sets);
-  const viewMessages = useMemo(() => messages.map(message => cards[message.id] ? { ...message, ...cards[message.id] } : message), [messages, cards]);
+  const prices = useTokenPricesQuery(network, draftTokens);
+  const viewMessages = useMemo(() => messages.map((message) => {
+    if (!message.drafts && !cards[message.id]) {
+      return message;
+    }
+
+    return {
+      ...message,
+      ...cards[message.id],
+      drafts: message.drafts?.map((view) => {
+        const draft = draftMetaRef.current.get(view.id)?.draft;
+
+        return draft?.kind === 'transfer' ? { ...view, fiatLabel: PriceService.fiatLabel(draft.amount, draft.token, prices.data) } : view;
+      }),
+    };
+  }), [messages, cards, prices.data]);
 
   const handleNewChat = (): void => {
-    activeRef.current?.abort();
+    stop();
     conversationRef.current = undefined;
+    recordRef.current = undefined;
+    setDraftTokens([]);
     setNftSets({});
     setActivitySets({});
     setTransactionSets({});
     setBalanceSets({});
     setMessages([]);
+  };
+
+  const handleReviewDraft = (id: string): void => {
+    const draft = draftsRef.current.get(id);
+
+    if (!draft) {
+      return;
+    }
+
+    openReview(draft).catch((error: unknown) => {
+      if (!draftsRef.current.has(id)) {
+        return;
+      }
+
+      toast(toErrorMessage(error), 'error');
+
+      // A proposal is only good for a few minutes: once it has run out there is nothing left to review.
+      if (draft.expiresAt <= Date.now()) {
+        settled(id, 'dismissed');
+      }
+    });
   };
 
   return (
@@ -217,7 +338,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
       onChangeInput={setInput}
       sending={sending}
       onSend={(): void => { void send(); }}
-      onStop={(): void => activeRef.current?.abort()}
+      onStop={(): void => stop(true)}
       onBack={onBack}
       onOpenHistory={onOpenHistory}
       onOpenActivity={onOpenActivity}
@@ -246,6 +367,9 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
           onOpenToken(tokenId);
         }
       }}
+      review={review}
+      onReviewDraft={handleReviewDraft}
+      onDismissDraft={dismissDraft}
       onNewChat={handleNewChat}
       suggestions={['What is my GNOT balance?', 'Show my recent transactions']}
       onSelectSuggestion={setInput}

@@ -1,4 +1,5 @@
 import { createContainer } from '../../src/di/container';
+import { SseTransport } from '../../src/infrastructure/ai/sse';
 import { createCosmosModule } from '../../src/repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../../src/repositories/chain/gno/gno-module';
 import { CloudBackupStore } from '../../src/repositories/cloud-backup/cloud-backup-store';
@@ -27,6 +28,7 @@ export const createTestBackupCodec = (): BackupCodec =>
 // otherwise each container gets its own, as a separate process would.
 export const createTestContainer = (options: {
   now?: () => number;
+  aiTransport?: SseTransport;
   cloudBackup?: MemoryCloudBackupStoreOptions;
   cloudBackupStoreOverride?: CloudBackupStore;
   relaunch?: { secureStore: MemorySecureStore; keyValueStore: MemoryKeyValueStore };
@@ -43,6 +45,7 @@ export const createTestContainer = (options: {
     http,
     vaultCipher: new ScryptXChaChaVaultCipher({ N: 2 ** 10, r: 8, p: 1 }),
     now: options.now,
+    aiTransport: options.aiTransport,
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
     backupCodec: createTestBackupCodec(),

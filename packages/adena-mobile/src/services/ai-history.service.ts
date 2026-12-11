@@ -1,4 +1,4 @@
-import { AiHistoryConversation, AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
+import { AiHistoryConversation, AiHistoryDraft, AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
 import { AiChatScope, AiHistoryRepository } from '../repositories/ai-history.repository';
 
 // Past conversations are kept to the most recent ones, each to its most recent replies.
@@ -22,6 +22,31 @@ export class AiHistoryService {
     const next = existing ? conversations.map(conversation => conversation.id === conversationId ? updated : conversation) : [updated, ...others];
 
     this.repository.save(scope, next.slice(0, MAX_HISTORY_CONVERSATIONS));
+  }
+
+  // A draft the user settled after its reply was saved.
+  settleDraft(scope: AiChatScope, conversationId: string, draftId: string, state: AiHistoryDraft['state'], message?: string): void {
+    const conversations = this.repository.load(scope);
+    let changed = false;
+    const next = conversations.map(conversation => conversation.id !== conversationId
+      ? conversation
+      : {
+          ...conversation,
+          turns: conversation.turns.map(turn => turn.drafts?.some(draft => draft.id === draftId)
+            ? {
+                ...turn,
+                drafts: turn.drafts.map((draft) => {
+                  changed = changed || draft.id === draftId;
+
+                  return draft.id === draftId ? { ...draft, state, message } : draft;
+                }),
+              }
+            : turn),
+        });
+
+    if (changed) {
+      this.repository.save(scope, next);
+    }
   }
 
   list(scope: AiChatScope): AiHistorySummary[] {
