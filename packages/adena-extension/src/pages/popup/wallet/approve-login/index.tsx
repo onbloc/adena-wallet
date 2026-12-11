@@ -2,7 +2,7 @@ import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { PasswordValidationError } from '@common/errors';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
 import { validateEmptyPassword } from '@common/validation';
-import { Button, DefaultInput, Text } from '@components/atoms';
+import { Button, CapsLockWarning, DefaultInput, ErrorText, Text } from '@components/atoms';
 import { useAdenaContext, useWalletContext } from '@hooks/use-context';
 import { useCurrentAccount } from '@hooks/use-current-account';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
@@ -37,6 +37,7 @@ export const ApproveLogin = (): JSX.Element => {
   const { state, loadAccounts } = useLoadAccounts();
   const { currentAccount } = useCurrentAccount();
   const [password, setPassword] = useState('');
+  const latestPasswordRef = useRef(password);
   const [error, setError] = useState<PasswordValidationError | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [requestData, setRequestData] = useState<{ [key in string]: any } | undefined>(undefined);
@@ -75,6 +76,7 @@ export const ApproveLogin = (): JSX.Element => {
   }, [state]);
 
   useEffect(() => {
+    latestPasswordRef.current = password;
     setError(null);
   }, [password]);
 
@@ -99,6 +101,7 @@ export const ApproveLogin = (): JSX.Element => {
         await initWallet();
         setPassword('');
         setState('FINISH');
+        return;
       }
     }
     catch (error) {
@@ -109,7 +112,7 @@ export const ApproveLogin = (): JSX.Element => {
     if (currentError === null) {
       currentError = new PasswordValidationError('INVALID_PASSWORD');
     }
-    setError(currentError);
+    if (latestPasswordRef.current === password) setError(currentError);
   };
 
   const redirect = (): void => {
@@ -196,8 +199,11 @@ export const ApproveLogin = (): JSX.Element => {
                 onChange={onChange}
                 onKeyDown={onKeyDown}
                 error={error !== null}
+                margin={error !== null ? '0 0 12px' : undefined}
                 ref={inputRef}
               />
+              {error && <ErrorText text={error.message} />}
+              <CapsLockWarning />
               <ForgetPwd onClick={onClickForgotButton}>
                 <Text type='body2Reg' color={theme.neutral.a}>
                   Forgot Password?
