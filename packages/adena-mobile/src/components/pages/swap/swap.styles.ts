@@ -1,10 +1,9 @@
 import { fontFamily, makeStyles, radius, sizes, spacing, typography } from '../../../theme';
 
-const FLIP_SIZE = 40;
-// Visible gap between the stacked cards; the flip button overlaps it.
-const CARD_GAP = spacing.space8;
-// Content height of a card; two stacked 171pt cards would push the keypad off a 390 x 844 screen.
-const CARD_MIN_HEIGHT = 128;
+const FLIP_SIZE = 32;
+// Touch height of the flip button; the extra height hangs over the gaps around the arrow.
+const FLIP_TOUCH_SIZE = 48;
+const FLIP_OVERHANG = (FLIP_TOUCH_SIZE - FLIP_SIZE) / 2;
 const NETWORK_FEE_HEIGHT = 32;
 
 export const useStyles = makeStyles(colors => ({
@@ -12,19 +11,17 @@ export const useStyles = makeStyles(colors => ({
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: spacing.space4 },
   body: { flex: 1 },
   bodyContent: { gap: spacing.space8, paddingBottom: spacing.space8 },
+  cardGroup: { gap: spacing.space8 },
   card: {
-    minHeight: CARD_MIN_HEIGHT,
     borderRadius: radius.surface,
     paddingHorizontal: spacing.space16,
-    paddingVertical: spacing.space16,
-    gap: spacing.space8,
-    borderWidth: 1,
-    borderColor: colors.border.subtle,
+    paddingVertical: 14,
+    gap: spacing.space4,
     backgroundColor: colors.background.subtle,
   },
   caption: { letterSpacing: 0.2 },
   cardMain: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
-  cardFooter: { marginTop: 'auto', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8, minHeight: 24 },
+  cardFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8, minHeight: 24 },
   cardBalance: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
   cardMeta: { flexShrink: 1 },
   amountField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 40 },
@@ -47,28 +44,29 @@ export const useStyles = makeStyles(colors => ({
   tokenPillLabel: { flexShrink: 1 },
   max: { minHeight: 24, paddingHorizontal: spacing.space4, borderRadius: radius.smallControl, alignItems: 'center', justifyContent: 'center' },
   maxPressed: { backgroundColor: colors.background.pressed },
-  // A FLIP_SIZE row pulled into the gap by negative margins, so the button straddles both cards.
+  maxSpacer: { opacity: 0 },
+  // Plain arrow between the cards, centered 24pt below the pay card. The row is
+  // 48pt tall for a 48pt touch target and overlaps the receive card by 8pt
+  // (drawn above it, transparent), so the arrow and the cards stay where they were.
   flipRow: {
-    height: FLIP_SIZE,
-    marginVertical: -(FLIP_SIZE - CARD_GAP) / 2,
+    height: FLIP_TOUCH_SIZE,
+    marginTop: spacing.space8 - FLIP_OVERHANG,
+    marginBottom: -FLIP_OVERHANG,
+    zIndex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 1,
   },
+  flipTouch: { width: FLIP_SIZE, height: FLIP_TOUCH_SIZE, alignItems: 'center', justifyContent: 'center' },
   flip: {
     width: FLIP_SIZE,
     height: FLIP_SIZE,
-    borderRadius: radius.input,
+    borderRadius: radius.smallControl,
     alignItems: 'center',
     justifyContent: 'center',
-    // The canvas-colored ring cuts the button out of the card edges.
-    borderWidth: 4,
-    borderColor: colors.background.canvas,
-    backgroundColor: colors.background.subtle,
   },
   flipPressed: { backgroundColor: colors.background.pressed },
   // Always takes its height, so the fee arriving with the quote does not shift the layout.
-  networkFeeLine: { minHeight: NETWORK_FEE_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space8 },
+  networkFeeLine: { minHeight: NETWORK_FEE_HEIGHT, marginTop: spacing.space16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space8 },
   details: { gap: spacing.space4 },
   // Alerts and keypad, docked above the footer button.
   dock: { gap: spacing.space12 },

@@ -94,7 +94,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                 )
               : null}
             {message.details.filter(isPinned).map(detail => (
-              <KeyValueRow key={detail.label} label={detail.label} value={detail.value} multiline={detail.value.length > 28} />
+              <KeyValueRow key={detail.label} label={detail.label} value={detail.value} multiline={detail.value.includes('\n')} />
             ))}
             {message.warning ? <InlineAlert tone='warning' title={message.warning} /> : null}
             <Pressable
@@ -104,7 +104,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
               style={styles.toggle}
               testID={`dapp-details-toggle-${message.position}`}
             >
-              <Icon name='info' size={22} color={colors.icon.primary} />
+              <Icon name='info' size={16} color={colors.icon.primary} />
               <Text variant='body' color='secondary' style={[styles.label, styles.toggleLabel]}>{open ? 'Hide details' : 'View details'}</Text>
               <Icon name={open ? 'chevronUp' : 'chevronDown'} size={20} color={colors.icon.primary} />
             </Pressable>
@@ -113,7 +113,7 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
                 key={detail.label}
                 label={detail.label}
                 value={detail.value}
-                multiline={detail.value.length > 28 || detail.value.includes('\n')}
+                multiline={detail.value.includes('\n')}
               />
             ))}
             {open && message.code?.map((file, index) => {
