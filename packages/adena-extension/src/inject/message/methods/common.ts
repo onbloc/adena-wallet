@@ -227,15 +227,33 @@ export const createPopup = async (
 // the one in its own window's panel when it opens (openApprovalInSidePanel), so
 // a request from another tab or window, or one that fails before it needs
 // approval, keeps the approval the user is looking at.
+// Popups that answered their request and only show its result until the user
+// closes them. They hold no pending approval, so a new request leaves them open.
+const settledResultPopups = new Set<number>();
+
+const keepSettledResultPopup = (windowId: number): void => {
+  settledResultPopups.add(windowId);
+  const forget = (removedId: number): void => {
+    if (removedId === windowId) {
+      settledResultPopups.delete(windowId);
+      chrome.windows.onRemoved.removeListener(forget);
+    }
+  };
+  chrome.windows.onRemoved.addListener(forget);
+};
+
+const isPendingApprovalPopup = (window: chrome.windows.Window): boolean =>
+  window.type === 'popup' && (window.id === undefined || !settledResultPopups.has(window.id));
+
 export const existsPopups = async (): Promise<boolean> => {
   const windows = await chrome.windows.getAll();
-  return windows.findIndex(window => window.type === 'popup') > -1;
+  return windows.some(isPendingApprovalPopup);
 };
 
 export const removePopups = async (): Promise<void> => {
   const windows = await chrome.windows.getAll({ populate: true });
   windows.forEach((window) => {
-    if (window.type === 'popup' && window.id && !isAgentPopup(window)) {
+    if (isPendingApprovalPopup(window) && window.id && !isAgentPopup(window)) {
       programmaticallyClosedPopups.add(window.id);
       chrome.windows.remove(window.id);
     }
@@ -281,6 +299,9 @@ const popupMessageListener = (
   cleanup();
   if (popupId && !keepOpen) {
     chrome.windows.remove(popupId).catch(() => undefined);
+  }
+  if (popupId && keepOpen) {
+    keepSettledResultPopup(popupId);
   }
   return true;
 };

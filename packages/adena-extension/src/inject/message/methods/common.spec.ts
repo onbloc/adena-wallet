@@ -1,7 +1,7 @@
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import type { InjectionMessage } from '@inject/message/message';
 
-import { createPopup, isPopupResponseSender, removePopups } from './common';
+import { createPopup, existsPopups, isPopupResponseSender, removePopups } from './common';
 
 const ORIGIN = 'chrome-extension://adena/';
 const POPUP_WINDOW = 7;
@@ -114,7 +114,8 @@ describe('popup approval answers', () => {
 
   const install = (): {
     remove: ReturnType<typeof vi.fn>;
-    answer: (message: unknown) => void;
+    answer: (message: unknown, windowId?: number) => void;
+    closeWindow: (windowId: number) => void;
   } => {
     const listeners: Record<string, Listener[]> = { message: [], updated: [], removed: [] };
     const on = (name: string): { addListener: (l: Listener) => void; removeListener: (l: Listener) => void } => ({
@@ -125,25 +126,34 @@ describe('popup approval answers', () => {
         listeners[name] = listeners[name].filter(item => item !== listener);
       },
     });
+    const created: chrome.windows.Window[] = [];
+    let nextId = POPUP_WINDOW;
     const remove = vi.fn().mockResolvedValue(undefined);
     (globalThis as unknown as { chrome: unknown }).chrome = {
       runtime: { getURL: (path: string): string => `${ORIGIN}${path}`, onMessage: on('message') },
       tabs: { onUpdated: on('updated'), sendMessage: vi.fn().mockResolvedValue(undefined) },
       windows: {
-        create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void =>
-          callback({ id: POPUP_WINDOW, type: 'popup', tabs: [{ id: 3, url: data.url }] } as unknown as chrome.windows.Window),
-        getAll: vi.fn(async () => []),
+        create: (data: chrome.windows.CreateData, callback: (w: chrome.windows.Window) => void): void => {
+          const window = { id: nextId++, type: 'popup', tabs: [{ id: 3, url: data.url }] } as unknown as chrome.windows.Window;
+          created.push(window);
+          callback(window);
+        },
+        getAll: vi.fn(async () => created),
         remove,
         onRemoved: on('removed'),
       },
     };
     // The popup page finished loading, so its answer is listened for.
     const loaded = (): void => [...listeners.updated].forEach(listener => listener(3, { status: 'complete' }));
-    const answer = (message: unknown): void => {
+    const answer = (message: unknown, windowId = POPUP_WINDOW): void => {
       loaded();
-      [...listeners.message].forEach(listener => listener(message, sender(`${ORIGIN}popup.html`, POPUP_WINDOW)));
+      [...listeners.message].forEach(listener => listener(message, sender(`${ORIGIN}popup.html`, windowId)));
     };
-    return { remove, answer };
+    const closeWindow = (windowId: number): void => {
+      created.splice(created.findIndex(window => window.id === windowId), 1);
+      [...listeners.removed].forEach(listener => listener(windowId));
+    };
+    return { remove, answer, closeWindow };
   };
 
   const request = { key: 'k1', type: 'DO_CONTRACT', protocol: 'https:', hostname: 'h', data: {} } as unknown as InjectionMessage;
@@ -168,5 +178,23 @@ describe('popup approval answers', () => {
 
     expect(sendResponse).toHaveBeenCalledExactlyOnceWith({ key: 'k1', status: 'success' });
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('leaves a result popup open when the next request clears pending popups', async () => {
+    const { remove, answer, closeWindow } = install();
+    await createPopup('/approve', request, request, vi.fn());
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    const pending = { ...request, key: 'k2' } as InjectionMessage;
+    await createPopup('/approve', pending, pending, vi.fn());
+
+    expect(await existsPopups()).toBe(true);
+    await removePopups();
+
+    // Only the popup still waiting for its answer is closed.
+    expect(remove.mock.calls).toEqual([[POPUP_WINDOW + 1]]);
+
+    closeWindow(POPUP_WINDOW + 1);
+    closeWindow(POPUP_WINDOW);
+    expect(await existsPopups()).toBe(false);
   });
 });
