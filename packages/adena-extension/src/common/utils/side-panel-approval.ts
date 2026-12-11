@@ -1,11 +1,27 @@
 import { isSidePanelSurface } from './side-panel';
 
 type SidePanelApprovalCloser = (requestKey?: string) => void;
+type SidePanelApprovalActiveKeyReader = () => string | null;
+type SidePanelApprovalReserver = (requestKey: string) => Promise<boolean>;
 
 let sidePanelApprovalCloser: SidePanelApprovalCloser | null = null;
+let sidePanelApprovalActiveKeyReader: SidePanelApprovalActiveKeyReader | null = null;
+let sidePanelApprovalReserver: SidePanelApprovalReserver | null = null;
 
 export const setSidePanelApprovalCloser = (closer: SidePanelApprovalCloser | null): void => {
   sidePanelApprovalCloser = closer;
+};
+
+/** Registers how to read the key of the approval the background still holds for this panel. */
+export const setSidePanelApprovalActiveKeyReader = (
+  reader: SidePanelApprovalActiveKeyReader | null,
+): void => {
+  sidePanelApprovalActiveKeyReader = reader;
+};
+
+/** Registers how to ask the background to hold an approval for this panel until it is answered. */
+export const setSidePanelApprovalReserver = (reserver: SidePanelApprovalReserver | null): void => {
+  sidePanelApprovalReserver = reserver;
 };
 
 /**
@@ -23,4 +39,60 @@ export const closeApprovalSurface = (requestKey?: string): void => {
     return;
   }
   window.close();
+};
+
+/**
+ * Call before an approval acts on its request (connects, broadcasts, adds a
+ * network). In the side panel the background may already have ended the
+ * request, e.g. a newer one replaced it; the screen is left instead and true
+ * is returned. A popup window is closed when its request ends, so it never is.
+ */
+export const leaveIfApprovalEnded = (requestKey: string | undefined): boolean => {
+  // Without a key there is nothing to match, and closing would end whichever approval is active.
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveKeyReader || requestKey === undefined) {
+    return false;
+  }
+  if (sidePanelApprovalActiveKeyReader() === requestKey) {
+    return false;
+  }
+  sidePanelApprovalCloser?.(requestKey);
+  return true;
+};
+
+/**
+ * Call right before an approval starts its irreversible step (e.g. broadcast),
+ * after any signing or other wait, and proceed only on true.
+ *
+ * In the side panel the background is asked to hold the request for this
+ * screen. It agrees only while it still holds the request here, and then no
+ * newer request replaces it; a dropped connection afterwards keeps the screen
+ * so its outcome stays visible. When the request ended, or the background did
+ * not agree (it may have replaced the request before the panel heard of it),
+ * the screen is left and false is returned. A popup window always proceeds.
+ */
+export const beginAnsweringApproval = async (requestKey: string | undefined): Promise<boolean> => {
+  if (leaveIfApprovalEnded(requestKey)) {
+    return false;
+  }
+  if (!isSidePanelSurface() || requestKey === undefined || !sidePanelApprovalReserver) {
+    return true;
+  }
+  if (await sidePanelApprovalReserver(requestKey)) {
+    return true;
+  }
+  sidePanelApprovalCloser?.(requestKey);
+  return false;
+};
+
+/**
+ * True once the side panel has moved on to a newer approval, even before React
+ * has replaced this screen. A dropped connection leaves no approval active and
+ * does not count, so an answered screen can still show its result.
+ */
+export const isApprovalSuperseded = (requestKey: string | undefined): boolean => {
+  if (!isSidePanelSurface() || !sidePanelApprovalActiveKeyReader) {
+    return false;
+  }
+  const activeKey = sidePanelApprovalActiveKeyReader();
+  return activeKey !== null && activeKey !== requestKey;
 };

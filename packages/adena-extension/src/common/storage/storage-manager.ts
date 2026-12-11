@@ -46,6 +46,18 @@ export class StorageManager<T extends string = string> {
     await this.storage.set(valueType, value);
   };
 
+  /** Read-modify-write that does not lose a concurrent update from another page. */
+  updateObject = async <R extends objectType = objectType>(
+    valueType: T,
+    updater: (value: R | undefined) => R,
+  ): Promise<void> => {
+    if (this.storage.update) {
+      await this.storage.update(valueType, updater as (value: unknown) => unknown);
+      return;
+    }
+    await this.storage.set(valueType, updater(await this.storage.get(valueType)));
+  };
+
   updatePassword = async (password: string): Promise<void> => {
     if (this.storage instanceof ChromeLocalStorage) {
       let storagePassword = password;

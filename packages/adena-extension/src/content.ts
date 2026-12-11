@@ -8,6 +8,7 @@ import { CommandHandler } from '@inject/message/command-handler';
 import { CommandMessageData } from '@inject/message/command-message';
 import { GnoInterceptorManager } from '@inject/message/methods/gno-interceptor-manager';
 import { GnoSessionUpdateMessage } from '@inject/message/methods/gno-session';
+import { forwardPageRequest } from '@inject/message/page-request-forwarder';
 
 const loadScript = (): void => {
   const container = document.head || document.documentElement;
@@ -29,7 +30,7 @@ const initListener = (): void => {
 
     try {
       if (event.data?.status === 'request') {
-        sendMessage(event);
+        forwardPageRequest(event);
       }
       else {
         return event.data;
@@ -76,48 +77,6 @@ const initExtensionListener = (): void => {
       sendResponse({ received: true });
     },
   );
-};
-
-const sendMessage = async (event: MessageEvent): Promise<void> => {
-  const message = event.data;
-
-  try {
-    const isConnected = await new Promise<boolean>((resolve) => {
-      chrome.runtime.sendMessage({ type: 'ping' }, () => {
-        resolve(!chrome.runtime.lastError);
-      });
-    }).catch((error) => {
-      console.warn('Failed to send message', error);
-      return false;
-    });
-
-    if (!isConnected) {
-      return;
-    }
-
-    chrome.runtime.sendMessage(message, (response) => {
-      if (chrome.runtime.lastError) {
-        console.warn('Failed to send message:', chrome.runtime.lastError);
-        return;
-      }
-
-      Promise.resolve(response)
-        .then((result) => {
-          if (event.source) {
-            event.source.postMessage(result, {
-              targetOrigin: event.origin,
-            });
-          }
-        })
-        .catch((error) => {
-          console.warn('Error processing response:', error);
-        });
-      return true;
-    });
-  }
-  catch (e) {
-    console.warn('Failed to send message to runtime', e);
-  }
 };
 
 /**

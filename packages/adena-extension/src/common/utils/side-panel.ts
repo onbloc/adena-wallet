@@ -11,11 +11,13 @@ export const SIDE_PANEL_HEARTBEAT_MS = 20_000;
 export type SidePanelPortMessage
   = | { type: 'SIDE_PANEL_READY'; windowId: number }
     | { type: 'SIDE_PANEL_APPROVAL_CLOSED'; key: string }
+    | { type: 'SIDE_PANEL_APPROVAL_RESERVE'; key: string }
     | { type: 'SIDE_PANEL_HEARTBEAT' };
 
 export type SidePanelHostMessage
   = | { type: 'SIDE_PANEL_OPEN_APPROVAL'; key: string; path: string }
-    | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string };
+    | { type: 'SIDE_PANEL_APPROVAL_FINISHED'; key: string }
+    | { type: 'SIDE_PANEL_APPROVAL_RESERVED'; key: string; accepted: boolean };
 
 // Background → dApp tab → background round trip that carries the page's click
 // gesture, so a closed side panel can be opened for a dApp request.

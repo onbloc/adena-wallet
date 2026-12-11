@@ -57,6 +57,9 @@ function makeRepo(initial: { [key: string]: EstablishSite[] } = {}) {
     updateEstablishedSites: vi.fn(async (next) => {
       storage = next;
     }),
+    updateEstablishedSitesWith: vi.fn(async (updater) => {
+      storage = updater(storage);
+    }),
     deleteEstablishedSites: vi.fn(async () => {
       storage = {};
     }),
@@ -272,5 +275,40 @@ describe('WalletEstablishService agent connections', () => {
     await service.clear();
 
     await expect(hasConnectionToken(ACCOUNT, AGENT_SITE, token, PROCESS, KEY)).resolves.toBe(false);
+  });
+});
+
+describe('WalletEstablishService.revertEstablish', () => {
+  const info = { hostname: HOSTNAME, accountId: ACCOUNT, appName: 'Test dApp' };
+
+  it('puts back a connection that existed before the reverted approval', async () => {
+    const before = site({ chainId: 'gnoland-1', establishedTime: '100' });
+    const { service, repo } = makeService({ [ACCOUNT]: [before] });
+
+    const revert = await service.establishBy(ACCOUNT, 'gnoland-1', info);
+    await service.revertEstablish(revert);
+
+    expect(repo.snapshot()[ACCOUNT]).toEqual([before]);
+  });
+
+  it('removes a connection the reverted approval created', async () => {
+    const { service, repo } = makeService();
+
+    const revert = await service.establishBy(ACCOUNT, 'gnoland-1', info);
+    await service.revertEstablish(revert);
+
+    expect(repo.snapshot()[ACCOUNT]).toEqual([]);
+  });
+
+  it('keeps a connection a later approval made', async () => {
+    const { service, repo } = makeService();
+
+    const revert = await service.establishBy(ACCOUNT, 'gnoland-1', info);
+    await service.establishBy(ACCOUNT, 'gnoland-1', { ...info, appName: 'Later dApp' });
+    await service.revertEstablish(revert);
+
+    expect(repo.snapshot()[ACCOUNT]).toEqual([
+      expect.objectContaining({ chainId: 'gnoland-1', name: 'Later dApp' }),
+    ]);
   });
 });

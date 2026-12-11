@@ -33,6 +33,9 @@ type PendingApproval = {
   key: string;
   // Agent approvals are never replaced or cancelled by dApp requests.
   agent: boolean;
+  // The panel reserved this request before starting its irreversible step
+  // (e.g. broadcasting); replacing it now would fail a request that may succeed.
+  reserved: boolean;
   // Settles the request; a no-op once it has been answered.
   settle: (response: unknown) => void;
   closeMessage: unknown;
@@ -117,6 +120,17 @@ export const initSidePanelHost = (): void => {
             syncSidePanelAction();
           }
           break;
+        case 'SIDE_PANEL_APPROVAL_RESERVE': {
+          // Granted only while this panel still holds the request. Messages are
+          // handled in order, so a replacement that came first makes this fail.
+          const pending = pendingByPanel.get(port);
+          const accepted = !!pending && pending.key === message.key;
+          if (pending && accepted) {
+            pending.reserved = true;
+          }
+          post(port, { type: 'SIDE_PANEL_APPROVAL_RESERVED', key: message.key, accepted });
+          break;
+        }
         case 'SIDE_PANEL_APPROVAL_CLOSED': {
           const pending = pendingByPanel.get(port);
           // A close for an approval that was already replaced must not end the newer one.
@@ -319,8 +333,10 @@ export const openApprovalInSidePanel = async (options: {
     return null;
   }
 
+  // Neither an agent approval nor one already being carried out is replaced;
+  // the new request opens in a popup window instead.
   const current = pendingByPanel.get(port);
-  if ((agent && current) || current?.agent) {
+  if ((agent && current) || current?.agent || current?.reserved) {
     return null;
   }
 
@@ -351,6 +367,7 @@ export const openApprovalInSidePanel = async (options: {
   const pending: PendingApproval = {
     key,
     agent,
+    reserved: false,
     closeMessage: options.closeMessage,
     cancelMessage: options.cancelMessage,
     settle: (response) => {
@@ -379,15 +396,6 @@ export const openApprovalInSidePanel = async (options: {
 };
 
 export const hasSidePanelApprovals = (): boolean => pendingByPanel.size > 0;
-
-/** Cancels dApp approvals open in side panels, as removePopups does for popup windows. */
-export const cancelSidePanelApprovals = (): void => {
-  for (const pending of [...pendingByPanel.values()]) {
-    if (!pending.agent) {
-      pending.settle(pending.cancelMessage);
-    }
-  }
-};
 
 export const resetSidePanelHostForTest = (): void => {
   actionSync = Promise.resolve();

@@ -2,12 +2,7 @@ import { WalletResponseFailureType } from '@adena-wallet/sdk';
 import { encodeParameter, getSiteName } from '@common/utils/client-utils';
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
 import { isSafeRequestKey } from '@inject/message/sender-identity';
-import {
-  cancelSidePanelApprovals,
-  hasSidePanelApprovals,
-  openApprovalInSidePanel,
-  SidePanelApproval,
-} from '@inject/side-panel/side-panel-host';
+import { openApprovalInSidePanel, SidePanelApproval } from '@inject/side-panel/side-panel-host';
 
 import { InjectionMessage, InjectionMessageInstance } from '../message';
 import { InjectCore } from './core';
@@ -226,16 +221,17 @@ export const createPopup = async (
   });
 };
 
+// These only handle popup windows, which every new dApp request still replaces
+// as before. Side panel approvals are left alone here: a newer approval replaces
+// the one in its own window's panel when it opens (openApprovalInSidePanel), so
+// a request from another tab or window, or one that fails before it needs
+// approval, keeps the approval the user is looking at.
 export const existsPopups = async (): Promise<boolean> => {
-  if (hasSidePanelApprovals()) {
-    return true;
-  }
   const windows = await chrome.windows.getAll();
   return windows.findIndex(window => window.type === 'popup') > -1;
 };
 
 export const removePopups = async (): Promise<void> => {
-  cancelSidePanelApprovals();
   const windows = await chrome.windows.getAll({ populate: true });
   windows.forEach((window) => {
     if (window.type === 'popup' && window.id && !isAgentPopup(window)) {

@@ -7,7 +7,11 @@ import {
   parseParameters,
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
-import { closeApprovalSurface } from '@common/utils/side-panel-approval';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import WalletConnect, {
   WalletConnectRequester,
 } from '@components/pages/approve-establish/wallet-connect/wallet-connect';
@@ -16,6 +20,7 @@ import { useCurrentAccount } from '@hooks/use-current-account';
 import { useNetwork } from '@hooks/use-network';
 import { useNetworkProfile } from '@hooks/use-network-profile';
 import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
+import { runEstablishTransaction } from '@services/wallet/establish-transaction';
 import { RoutePath } from '@types';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -161,15 +166,34 @@ const ApproveEstablishContainer: React.FC = () => {
         setDone(true);
         return;
       }
+      // The request may have ended during the health check.
+      if (leaveIfApprovalEnded(key)) {
+        return;
+      }
 
       try {
         const chainId = currentNetwork.chainId ?? '';
-        await establishService.establishBy(accountId, chainId, {
-          hostname: siteName,
-          accountId,
-          appName,
-          favicon,
-        });
+        // If the request ends while the connection is stored, its caller was told
+        // it failed, so the write is undone.
+        const committed = await runEstablishTransaction(
+          siteName,
+          [
+            async () => {
+              const revert = await establishService.establishBy(accountId, chainId, {
+                hostname: siteName,
+                accountId,
+                appName,
+                favicon,
+              });
+              return (): Promise<void> => establishService.revertEstablish(revert);
+            },
+          ],
+          () => leaveIfApprovalEnded(key),
+          () => beginAnsweringApproval(key),
+        );
+        if (!committed) {
+          return;
+        }
         // Agents bind their connection to the account approved here.
         setResponse(
           InjectionMessageInstance.success(
@@ -193,19 +217,26 @@ const ApproveEstablishContainer: React.FC = () => {
     }
 
     // Multi-chain: route each chainId to the matching service. On partial
-    // failure, undo the entries already persisted so the popup keeps its
-    // all-or-nothing UX contract.
-    const persisted: Array<{ chainId: string; chainGroup: string | undefined }> = [];
+    // failure, or when the request ends while writing, this request's writes
+    // are undone so the popup keeps its all-or-nothing UX contract.
     try {
-      for (const chainId of chainIds) {
-        const chain = chainRegistry.getChainByChainId(chainId);
-        await serviceForChainGroup(chain?.chainGroup).establishBy(accountId, chainId, {
-          hostname: siteName,
-          accountId,
-          appName,
-          favicon,
-        });
-        persisted.push({ chainId, chainGroup: chain?.chainGroup });
+      const committed = await runEstablishTransaction(
+        siteName,
+        chainIds.map(chainId => async (): Promise<() => Promise<void>> => {
+          const service = serviceForChainGroup(chainRegistry.getChainByChainId(chainId)?.chainGroup);
+          const revert = await service.establishBy(accountId, chainId, {
+            hostname: siteName,
+            accountId,
+            appName,
+            favicon,
+          });
+          return () => service.revertEstablish(revert);
+        }),
+        () => leaveIfApprovalEnded(key),
+        () => beginAnsweringApproval(key),
+      );
+      if (!committed) {
+        return;
       }
       setResponse(
         InjectionMessageInstance.success(WalletResponseSuccessType.CONNECTION_SUCCESS, {}, key),
@@ -213,14 +244,6 @@ const ApproveEstablishContainer: React.FC = () => {
       setDone(true);
     }
     catch (error) {
-      // Unwind in reverse order so rollback mirrors the persist sequence.
-      await Promise.allSettled(
-        [...persisted]
-          .reverse()
-          .map(({ chainId, chainGroup }) =>
-            serviceForChainGroup(chainGroup).unEstablishBy(accountId, siteName, chainId),
-          ),
-      );
       setResponse(
         InjectionMessageInstance.failure(
           WalletResponseFailureType.UNEXPECTED_ERROR,
@@ -255,6 +278,9 @@ const ApproveEstablishContainer: React.FC = () => {
 
   const onClickConnect = (): void => {
     if (connected === false) {
+      if (leaveIfApprovalEnded(key)) {
+        return;
+      }
       setConnected(true);
       establish().then(() => setConnected(true));
     }
