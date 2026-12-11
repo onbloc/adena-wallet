@@ -3,6 +3,20 @@ import { parse } from 'react-native-svg';
 // Loaded artwork of remote SVGs, so a card mounted again (e.g. lifted above the
 // long-press menu) draws what is already on screen instead of fetching it anew.
 const MAX_UNUSED_ENTRIES = 32;
+
+// The parser accepts a document cut off before its closing tags, and draws it
+// empty. A closing tag that matches no open element throws, so one appended
+// after the document fails exactly when the <svg> root was left open.
+const END_CHECK = '</adena-end-check>';
+
+const isCompleteSvg = (xml: string): boolean => {
+  try {
+    return parse(`${xml}${END_CHECK}`)?.tag === 'svg';
+  }
+  catch {
+    return false;
+  }
+};
 const loaded = new Map<string, string>();
 const loading = new Map<string, Promise<string>>();
 // Mounted images per URI; their artwork is never evicted while they show it.
@@ -74,10 +88,10 @@ export const loadSvg = (uri: string): Promise<string> => {
       return response.text();
     })
     .then((xml) => {
-      // A 200 without a drawable <svg> root (blank body, HTML error page) is a
-      // failed load: it renders nothing and must not be cached, so a retry refetches.
-      if (parse(xml)?.tag !== 'svg') {
-        throw new Error(`No SVG root in ${uri}`);
+      // A 200 without a whole <svg> document (blank body, HTML error page, a
+      // truncated download) is a failed load: it must not be cached, so a retry refetches.
+      if (!isCompleteSvg(xml)) {
+        throw new Error(`No complete SVG in ${uri}`);
       }
 
       loaded.delete(uri);

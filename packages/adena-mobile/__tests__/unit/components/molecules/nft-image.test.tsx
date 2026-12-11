@@ -9,20 +9,8 @@ jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
   const SvgUri = (props: object) => <View testID='svg-uri' {...props} />;
   const SvgXml = (props: object) => <View testID='svg-xml' {...props} />;
-  // Like the real parser: no root yields null, broken markup throws.
-  const parse = (xml: string) => {
-    const source = xml.trim();
-
-    if (!source) {
-      return null;
-    }
-
-    if (!source.endsWith('>')) {
-      throw new Error('Unclosed tag');
-    }
-
-    return { tag: /^<([a-zA-Z]+)/.exec(source)?.[1] ?? null };
-  };
+  // The real parser, so the cache's SVG checks run against what draws.
+  const { parse } = jest.requireActual('react-native-svg');
 
   return { __esModule: true, default: View, SvgUri, SvgXml, parse };
 });
@@ -129,6 +117,9 @@ describe('NftImage', () => {
     ['a blank body', '  \n '],
     ['markup without an svg root', '<html><body>Not found</body></html>'],
     ['broken markup', '<svg'],
+    ['a truncated document', '<svg width="100" height="100">'],
+    ['a document cut off inside a nested svg', '<svg><svg></svg>'],
+    ['a document cut off in its text', '<svg><text>hel'],
   ])('treats a 200 with %s as a failed load and fetches it again on refresh', async (_case, body) => {
     const uri = 'https://x.io/a.svg';
     const { container, rerender } = await render(<NftImage uri={uri} retryKey={0} placeholderLabel='Art' />);
