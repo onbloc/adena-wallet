@@ -61,6 +61,7 @@ const renderApproval = (): void => {
 
 describe('Approve switching the network in the side panel', () => {
   let accepted: boolean;
+  let closer = vi.fn<(requestKey?: string) => void>();
 
   beforeEach(() => {
     accepted = true;
@@ -68,7 +69,8 @@ describe('Approve switching the network in the side panel', () => {
     window.history.replaceState(null, '', '/sidepanel.html');
     setSidePanelApprovalActiveKeyReader(() => 'k1');
     setSidePanelApprovalReserver(async () => accepted);
-    setSidePanelApprovalCloser(vi.fn());
+    closer = vi.fn<(requestKey?: string) => void>();
+    setSidePanelApprovalCloser(closer);
     (globalThis as unknown as { chrome: unknown }).chrome = { runtime: { sendMessage: vi.fn() } };
   });
 
@@ -93,5 +95,25 @@ describe('Approve switching the network in the side panel', () => {
     await act(async () => fireEvent.click(await screen.findByText('Switch')));
 
     expect(mocks.changeNetwork).not.toHaveBeenCalled();
+  });
+
+  it('switches the network once when clicked again while the reservation is pending', async () => {
+    let answer: (accepted: boolean) => void = () => undefined;
+    const reserver = vi.fn(() => new Promise<boolean>((resolve) => {
+      answer = resolve;
+    }));
+    setSidePanelApprovalReserver(reserver);
+    renderApproval();
+    const button = await screen.findByText('Switch');
+
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+    await act(async () => answer(true));
+
+    expect(reserver).toHaveBeenCalledTimes(1);
+    expect(mocks.changeNetwork).toHaveBeenCalledTimes(1);
+    expect(closer).not.toHaveBeenCalled();
   });
 });

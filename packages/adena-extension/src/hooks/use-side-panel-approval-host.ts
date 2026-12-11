@@ -44,7 +44,9 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   // has started, and its screen shows the outcome.
   const answeredKeyRef = useRef<string | null>(null);
   // Reservations awaiting the background's answer, by request key.
-  const reservationsRef = useRef(new Map<string, (accepted: boolean) => void>());
+  const reservationsRef = useRef(
+    new Map<string, { settle: (accepted: boolean) => void; answer: Promise<boolean> }>(),
+  );
 
   useEffect(() => {
     navigateRef.current = navigate;
@@ -73,7 +75,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
   // Reservations still awaiting the background's answer are refused once the
   // panel no longer holds their approval, so a late acceptance cannot revive it.
   const failReservations = (): void => {
-    [...reservationsRef.current.values()].forEach(settle => settle(false));
+    [...reservationsRef.current.values()].forEach(({ settle }) => settle(false));
   };
 
   const releaseActiveApproval = (): void => {
@@ -113,7 +115,7 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       }
       if (message?.type === 'SIDE_PANEL_APPROVAL_RESERVED') {
         // Accepted only while its approval still owns the screen.
-        reservationsRef.current.get(message.key)?.(
+        reservationsRef.current.get(message.key)?.settle(
           message.accepted === true && message.key === activeKeyRef.current,
         );
       }
@@ -174,13 +176,20 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
       goHome();
     });
     setSidePanelApprovalActiveKeyReader(() => activeKeyRef.current);
-    setSidePanelApprovalReserver(requestKey =>
-      new Promise<boolean>((resolve) => {
-        if (requestKey !== activeKeyRef.current || !portRef.current) {
-          resolve(false);
-          return;
-        }
-        const settle = (accepted: boolean): void => {
+    setSidePanelApprovalReserver((requestKey) => {
+      // A repeated call (e.g. a second click) shares the pending answer instead
+      // of refusing the first one, which would end the approval.
+      const pending = reservationsRef.current.get(requestKey);
+      if (pending) {
+        return pending.answer;
+      }
+      if (requestKey !== activeKeyRef.current || !portRef.current) {
+        return Promise.resolve(false);
+      }
+      let settle: (accepted: boolean) => void = () => undefined;
+      const answer = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => settle(false), RESERVE_TIMEOUT_MS);
+        settle = (accepted: boolean): void => {
           clearTimeout(timer);
           reservationsRef.current.delete(requestKey);
           if (accepted) {
@@ -188,12 +197,11 @@ export const useSidePanelApprovalHost = (enabled: boolean, appReady = true): voi
           }
           resolve(accepted);
         };
-        const timer = setTimeout(() => settle(false), RESERVE_TIMEOUT_MS);
-        reservationsRef.current.get(requestKey)?.(false);
-        reservationsRef.current.set(requestKey, settle);
-        send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: requestKey });
-      }),
-    );
+      });
+      reservationsRef.current.set(requestKey, { settle: accepted => settle(accepted), answer });
+      send({ type: 'SIDE_PANEL_APPROVAL_RESERVE', key: requestKey });
+      return answer;
+    });
     connect().catch(console.warn);
     // Keeps the worker, and with it this registration, alive while the panel is open.
     const heartbeat = setInterval(() => send({ type: 'SIDE_PANEL_HEARTBEAT' }), SIDE_PANEL_HEARTBEAT_MS);

@@ -165,6 +165,23 @@ describe('useSidePanelApprovalHost', () => {
     expect(await reserved).toBe(true);
   });
 
+  it('lets a repeated reservation share the pending answer instead of ending the approval', async () => {
+    const { posted, fromHost } = setupChrome();
+    const { result } = renderHost();
+    await waitFor(() => expect(posted.length).toBeGreaterThan(0));
+    fromHost({ type: 'SIDE_PANEL_OPEN_APPROVAL', key: 'k1', path: '/approve/wallet/network/add?key=k1' });
+
+    const first = beginAnsweringApproval('k1');
+    const second = beginAnsweringApproval('k1');
+    fromHost({ type: 'SIDE_PANEL_APPROVAL_RESERVED', key: 'k1', accepted: true });
+
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(posted.filter(m => (m as { type: string }).type === 'SIDE_PANEL_APPROVAL_RESERVE')).toHaveLength(1);
+    expect(posted).not.toContainEqual({ type: 'SIDE_PANEL_APPROVAL_CLOSED', key: 'k1' });
+    expect(result.current.location.pathname).toBe('/approve/wallet/network/add');
+  });
+
   it('does not proceed when the background replaced the approval before the panel heard of it', async () => {
     const { posted, fromHost } = setupChrome();
     const { result } = renderHost();

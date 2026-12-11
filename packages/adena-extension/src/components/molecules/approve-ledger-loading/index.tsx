@@ -8,11 +8,14 @@ import { ApproveLedgerLoadingWrapper } from './approve-ledger-loading.styles';
 
 export interface ApproveLedgerLoadingProps {
   document: Document | null;
+  // Once the signed transaction is being sent it can no longer be cancelled.
+  broadcasting?: boolean;
   onClickCancel: () => void;
 }
 
 export const ApproveLedgerLoading: React.FC<ApproveLedgerLoadingProps> = ({
   document,
+  broadcasting = false,
   onClickCancel,
 }) => {
   const documentData = useMemo(() => {
@@ -34,17 +37,26 @@ export const ApproveLedgerLoading: React.FC<ApproveLedgerLoadingProps> = ({
   return (
     <ApproveLedgerLoadingWrapper>
       <Icon name='iconConnectLoading' className='icon' />
-      <TitleWithDesc
-        title={'Requesting Approval\non Hardware Wallet'}
-        desc={'Please approve this transaction on your\nledger device to proceed.'}
-      />
+      {broadcasting
+        ? (
+            <TitleWithDesc
+              title={'Broadcasting\nTransaction'}
+              desc={'Your transaction was approved and is\nbeing sent. Please wait.'}
+            />
+          )
+        : (
+            <TitleWithDesc
+              title={'Requesting Approval\non Hardware Wallet'}
+              desc={'Please approve this transaction on your\nledger device to proceed.'}
+            />
+          )}
 
       {documentData && (
         <div className='data-wrapper'>
           <Datatable data={documentData} />
         </div>
       )}
-      <BottomFixedButton text='Cancel' onClick={onClickCancel} />
+      {!broadcasting && <BottomFixedButton text='Cancel' onClick={onClickCancel} />}
     </ApproveLedgerLoadingWrapper>
   );
 };

@@ -100,7 +100,8 @@ const LoadingButton: React.FC<LoadingButtonProps> = ({
   onClick,
 }: LoadingButtonProps) => {
   return (
-    <Button className={className} fullWidth onClick={onClick}>
+    // A spinning button is already carrying out its action; a second click must not repeat it.
+    <Button className={className} fullWidth onClick={loading ? undefined : onClick}>
       {loading ? <IconButtonLoading /> : <Text type='body1Bold'>{text}</Text>}
     </Button>
   );
