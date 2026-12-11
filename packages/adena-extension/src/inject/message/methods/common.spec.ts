@@ -1,4 +1,5 @@
 import { AGENT_REQUEST_PROTOCOL } from '@inject/agent-host/agent-host-protocol';
+import { existsAdenaPopups } from '@inject/agent-host/agent-popup';
 import type { InjectionMessage } from '@inject/message/message';
 
 import { createPopup, existsPopups, isPopupResponseSender, removePopups } from './common';
@@ -251,5 +252,47 @@ describe('popup approval answers', () => {
     await restarted.removePopups();
     expect(remove).not.toHaveBeenCalled();
     expect(session.SETTLED_RESULT_POPUPS).toBeUndefined();
+  });
+
+  it('does not let an older window list drop a result that settled meanwhile', async () => {
+    const { remove, answer } = install();
+    await createPopup('/approve', request, request, vi.fn());
+
+    // The next request's window lookup answers late, with a list from before the second popup.
+    const getAll = vi.mocked(chrome.windows.getAll);
+    const before = [...(await chrome.windows.getAll())];
+    let release: (() => void) | undefined;
+    getAll.mockImplementationOnce(
+      () => new Promise<chrome.windows.Window[]>((resolve) => {
+        release = (): void => resolve(before);
+      }),
+    );
+    const checking = existsPopups();
+    await vi.waitFor(() => expect(release).toBeDefined());
+
+    const second = { ...request, key: 'k2' } as InjectionMessage;
+    await createPopup('/approve', second, second, vi.fn());
+    answer({ key: 'k2', status: 'success', keepApprovalOpen: true }, POPUP_WINDOW + 1);
+    release?.();
+    await checking;
+
+    await removePopups();
+    expect(remove.mock.calls).toEqual([[POPUP_WINDOW]]);
+  });
+
+  it('lets an agent request through past a result popup but not past a pending one', async () => {
+    const { answer, closeWindow } = install();
+    await createPopup('/approve', request, request, vi.fn());
+    await expect(existsAdenaPopups()).resolves.toBe(true);
+
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    await expect(existsAdenaPopups()).resolves.toBe(false);
+
+    const second = { ...request, key: 'k2' } as InjectionMessage;
+    await createPopup('/approve', second, second, vi.fn());
+    await expect(existsAdenaPopups()).resolves.toBe(true);
+
+    closeWindow(POPUP_WINDOW + 1);
+    await expect(existsAdenaPopups()).resolves.toBe(false);
   });
 });

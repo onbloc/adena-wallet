@@ -1,0 +1,79 @@
+// Popups that answered their request and only show its result until the user
+// closes them. They hold no pending approval, so a new request leaves them open.
+// Kept in session storage so a restarted service worker still knows them.
+const SETTLED_RESULT_POPUPS_KEY = 'SETTLED_RESULT_POPUPS';
+
+// Every read and write of the list runs in order. The window inventory is taken
+// inside the same step as the pruning, so a popup that settles meanwhile is
+// added after it and never pruned by an older inventory.
+let queue: Promise<unknown> = Promise.resolve();
+
+const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+  const next = queue.then(task);
+  queue = next.catch(() => undefined);
+  return next;
+};
+
+const readIds = async (): Promise<number[]> => {
+  const stored = (await chrome.storage.session.get(SETTLED_RESULT_POPUPS_KEY))[
+    SETTLED_RESULT_POPUPS_KEY
+  ];
+  return Array.isArray(stored) ? stored.filter((id): id is number => typeof id === 'number') : [];
+};
+
+const writeIds = async (ids: number[]): Promise<void> => {
+  if (ids.length > 0) {
+    await chrome.storage.session.set({ [SETTLED_RESULT_POPUPS_KEY]: ids });
+    return;
+  }
+  await chrome.storage.session.remove(SETTLED_RESULT_POPUPS_KEY);
+};
+
+const updateIds = (update: (ids: number[]) => number[]): Promise<void> =>
+  enqueue(async () => {
+    const ids = await readIds();
+    const updated = update(ids);
+    if (updated.length !== ids.length || updated.some((id, index) => id !== ids[index])) {
+      await writeIds(updated);
+    }
+  });
+
+export const keepSettledResultPopup = (windowId: number): void => {
+  updateIds(ids => (ids.includes(windowId) ? ids : [...ids, windowId])).catch(() => undefined);
+  const forget = (removedId: number): void => {
+    if (removedId === windowId) {
+      updateIds(ids => ids.filter(id => id !== windowId)).catch(() => undefined);
+      chrome.windows.onRemoved.removeListener(forget);
+    }
+  };
+  chrome.windows.onRemoved.addListener(forget);
+};
+
+export interface PopupInventory {
+  windows: chrome.windows.Window[];
+  settled: Set<number>;
+}
+
+/**
+ * Lists the open windows with the settled result popups among them. Ids of
+ * windows that no longer exist (closed while the worker was stopped) are
+ * dropped. An unreadable list counts every popup as pending.
+ */
+export const readPopupInventory = (): Promise<PopupInventory> =>
+  enqueue(async () => {
+    const windows = await chrome.windows.getAll({ populate: true });
+    try {
+      const ids = await readIds();
+      const open = ids.filter(id => windows.some(window => window.id === id));
+      if (open.length !== ids.length) {
+        await writeIds(open);
+      }
+      return { windows, settled: new Set(open) };
+    }
+    catch {
+      return { windows, settled: new Set<number>() };
+    }
+  });
+
+export const isPendingApprovalPopup = (window: chrome.windows.Window, settled: Set<number>): boolean =>
+  window.type === 'popup' && (window.id === undefined || !settled.has(window.id));
