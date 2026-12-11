@@ -9,7 +9,7 @@ const POPUP_WINDOW = 7;
 // chrome.storage.session: in memory, and it outlives a service worker restart.
 const sessionStorage = (
   items: Record<string, unknown> = {},
-): { items: Record<string, unknown>; area: Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove'> } => ({
+): { items: Record<string, unknown>; area: Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove' | 'clear'> } => ({
   items,
   area: {
     get: vi.fn(async (key: string) => (key in items ? { [key]: items[key] } : {})),
@@ -19,7 +19,10 @@ const sessionStorage = (
     remove: vi.fn(async (key: string) => {
       delete items[key];
     }),
-  } as unknown as Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove'>,
+    clear: vi.fn(async () => {
+      Object.keys(items).forEach(key => delete items[key]);
+    }),
+  } as unknown as Pick<chrome.storage.StorageArea, 'get' | 'set' | 'remove' | 'clear'>,
 });
 
 const sender = (url: string | undefined, windowId?: number): chrome.runtime.MessageSender =>
@@ -134,10 +137,11 @@ describe('popup approval answers', () => {
   let createPopup: typeof import('./common').createPopup;
   let existsPopups: typeof import('./common').existsPopups;
   let removePopups: typeof import('./common').removePopups;
+  let keepSettledResultPopupOf: typeof import('./common').keepSettledResultPopupOf;
   let existsAdenaPopups: typeof import('@inject/agent-host/agent-popup').existsAdenaPopups;
   beforeEach(async () => {
     vi.resetModules();
-    ({ createPopup, existsPopups, removePopups } = await import('./common'));
+    ({ createPopup, existsPopups, removePopups, keepSettledResultPopupOf } = await import('./common'));
     ({ existsAdenaPopups } = await import('@inject/agent-host/agent-popup'));
   });
 
@@ -311,6 +315,48 @@ describe('popup approval answers', () => {
     await cleaning;
 
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps a result popup through auto-lock, which clears everything else in session storage', async () => {
+    const { remove, answer, session } = install();
+    await createPopup('/approve', request, request, vi.fn());
+    answer({ key: 'k1', status: 'success', keepApprovalOpen: true });
+    await existsPopups();
+    session.ENCRYPTED_KEY = 'secret';
+
+    const { clearSessionStorageKeepingSettledPopups } = await import('@inject/message/settled-result-popups');
+    await clearSessionStorageKeepingSettledPopups();
+    await existsPopups();
+    expect(session).toEqual({ SETTLED_RESULT_POPUPS: [POPUP_WINDOW] });
+
+    // The alarm usually wakes a fresh worker, so only storage remembers the result.
+    vi.resetModules();
+    const restarted = await import('./common');
+    const pending = { ...request, key: 'k2' } as InjectionMessage;
+    await restarted.createPopup('/approve', pending, pending, vi.fn());
+    await restarted.removePopups();
+    expect(remove.mock.calls).toEqual([[POPUP_WINDOW + 1]]);
+  });
+
+  it('settles a result popup an extension page opened itself, but not on a web page\'s word', async () => {
+    const { remove } = install();
+    // Add Session Account opens its approval popup without a dApp request.
+    const own = await new Promise<chrome.windows.Window>(resolve =>
+      chrome.windows.create({ url: `${ORIGIN}popup.html#/approve/wallet/transaction?key=s1`, type: 'popup' }, window => resolve(window as chrome.windows.Window)),
+    );
+    const other = await new Promise<chrome.windows.Window>(resolve =>
+      chrome.windows.create({ url: `${ORIGIN}popup.html#/approve/wallet/transaction?key=s2`, type: 'popup' }, window => resolve(window as chrome.windows.Window)),
+    );
+    const flagged = (key: string): unknown => ({ key, status: 'success', keepApprovalOpen: true });
+
+    keepSettledResultPopupOf(flagged('s1'), sender(`${ORIGIN}popup.html#/approve/wallet/transaction?key=s1`, own.id));
+    // A content script relaying a page's message carries the page's URL.
+    keepSettledResultPopupOf(flagged('s2'), sender('https://dapp.example/', other.id));
+    keepSettledResultPopupOf({ key: 's2', status: 'success' }, sender(`${ORIGIN}popup.html`, other.id));
+
+    await expect(existsAdenaPopups()).resolves.toBe(true);
+    await removePopups();
+    expect(remove.mock.calls).toEqual([[other.id]]);
   });
 
   it('lets an agent request through past a result popup but not past a pending one', async () => {

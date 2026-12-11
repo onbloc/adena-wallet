@@ -43,6 +43,9 @@ const updateIds = (update: (ids: number[]) => number[]): Promise<void> =>
   });
 
 export const keepSettledResultPopup = (windowId: number): void => {
+  if (settledInThisWorker.has(windowId)) {
+    return;
+  }
   settledInThisWorker.add(windowId);
   updateIds(ids => (ids.includes(windowId) ? ids : [...ids, windowId])).catch(() => undefined);
   const forget = (removedId: number): void => {
@@ -53,6 +56,19 @@ export const keepSettledResultPopup = (windowId: number): void => {
     }
   };
   chrome.windows.onRemoved.addListener(forget);
+};
+
+/**
+ * Clears session storage for auto-lock but keeps the settled result popups:
+ * those windows still show their result and hold no approval. The clear does
+ * not wait for the queue; the list is put back through it afterwards.
+ */
+export const clearSessionStorageKeepingSettledPopups = async (): Promise<void> => {
+  const kept = await readIds().catch((): number[] => []);
+  await chrome.storage.session.clear();
+  if (kept.length > 0) {
+    updateIds(ids => [...ids, ...kept.filter(id => !ids.includes(id))]).catch(() => undefined);
+  }
 };
 
 export interface PopupInventory {

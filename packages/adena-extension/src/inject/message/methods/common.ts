@@ -232,6 +232,28 @@ export const createPopup = async (
 // the one in its own window's panel when it opens (openApprovalInSidePanel), so
 // a request from another tab or window, or one that fails before it needs
 // approval, keeps the approval the user is looking at.
+/**
+ * A popup opened by an extension page rather than by a dApp request (e.g. Add
+ * Session Account) answers that page directly, but its answer also reaches the
+ * background. When it is a result screen staying open, its window is settled
+ * too, so dApp and agent requests do not treat it as a pending approval.
+ * Only the extension's own popup page can mark its window this way.
+ */
+export const keepSettledResultPopupOf = (
+  message: unknown,
+  sender: chrome.runtime.MessageSender,
+): void => {
+  const windowId = sender.tab?.windowId;
+  if (
+    windowId === undefined
+    || !takeKeepApprovalOpen(message).keepOpen
+    || !isPopupResponseSender(sender, chrome.runtime.getURL('popup.html'), undefined, false)
+  ) {
+    return;
+  }
+  keepSettledResultPopup(windowId);
+};
+
 export const existsPopups = async (): Promise<boolean> => {
   const { windows, settled } = await readPopupInventory();
   return windows.some(window => isPendingApprovalPopup(window, settled));
