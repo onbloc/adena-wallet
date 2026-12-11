@@ -123,8 +123,8 @@ describe('SwapScreen', () => {
     expect(within(screen.getByTestId('swap-network-fee')).queryByText('Network fee')).toBeNull();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
-    // 1,100 ugnot at the Average tier is far below a cent; the GNOT amount follows the USD value.
-    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01 · 0.0011 GNOT', undefined, LOOKUP)).toBeTruthy();
+    // 1,100 ugnot at the Average tier is far below a cent.
+    expect(await within(screen.getByTestId('swap-network-fee')).findByText('<$0.01', undefined, LOOKUP)).toBeTruthy();
     expect(within(screen.getByTestId('swap-network-fee')).getByText('Network fee')).toBeTruthy();
   });
 

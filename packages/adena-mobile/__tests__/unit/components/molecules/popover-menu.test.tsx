@@ -14,8 +14,29 @@ describe('PopoverMenu', () => {
     nativeMethods.measureInWindow.mockImplementation((callback: (x: number, y: number, width: number, height: number) => void) => callback(trigger.x, 300, trigger.width, 200));
   });
 
-  it('keeps a menu opened from a left-column card on screen', async () => {
+  it('opens a card menu just above the card, left-aligned with it', async () => {
+    await render(
+      <PopoverMenu
+        items={[{ key: 'hide', label: 'Hide NFT', onPress: jest.fn() }]}
+        renderTrigger={open => <Text onPress={open}>Card</Text>}
+      />,
+    );
+    await fireEvent.press(screen.getByText('Card'));
+    const menu = screen.getByTestId('popover-menu');
+
+    await act(async () => fireEvent(menu, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 240, height: 48 } } }));
+    const style = StyleSheet.flatten(screen.getByTestId('popover-menu').props.style);
+
+    expect(style.left).toBe(trigger.x);
+    expect(style.top).toBe(300 - 10 - 48);
+    // The pressed card is drawn again over the scrim.
+    expect(screen.getAllByText('Card', { includeHiddenElements: true })).toHaveLength(2);
+  });
+
+  it('keeps a card menu on screen near the right edge', async () => {
     const windowWidth = Dimensions.get('window').width;
+
+    trigger.x = windowWidth - 100;
 
     await render(
       <PopoverMenu
@@ -26,9 +47,10 @@ describe('PopoverMenu', () => {
     await fireEvent.press(screen.getByText('Card'));
     const menu = screen.getByTestId('popover-menu');
 
-    await act(async () => fireEvent(menu, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 200, height: 48 } } }));
+    await act(async () => fireEvent(menu, 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 240, height: 48 } } }));
     const style = StyleSheet.flatten(screen.getByTestId('popover-menu').props.style);
 
-    expect(windowWidth - style.right - 200).toBeGreaterThanOrEqual(8);
+    expect(windowWidth - style.left - 240).toBeGreaterThanOrEqual(8);
+    trigger.x = 16;
   });
 });

@@ -1,5 +1,6 @@
-import React, { ReactElement, ReactNode, useRef, useState } from 'react';
+import React, { ReactElement, ReactNode, use, useRef, useState } from 'react';
 import { LayoutChangeEvent, Modal, Pressable, useWindowDimensions, View } from 'react-native';
+import { SafeAreaInsetsContext } from 'react-native-safe-area-context';
 
 import { useThemeColors } from '../../../theme';
 import { Icon, IconButton, IconName, Text } from '../../atoms';
@@ -18,44 +19,68 @@ export interface PopoverMenuProps {
   items: PopoverMenuItem[];
   accessibilityLabel?: string;
   testID?: string;
-  // Custom trigger (e.g. a long-pressed card); the menu then opens over the trigger's top edge.
+  // Custom trigger (e.g. a long-pressed card); it stays lit above the dimmed screen with the menu just over it.
   renderTrigger?: (open: () => void) => ReactNode;
 }
 
-interface Anchor { top: number; right: number }
+interface Rect { x: number; y: number; width: number; height: number }
 
 const MENU_ITEM_HEIGHT = 48;
 const EDGE_MARGIN = 8;
+const CARD_MENU_GAP = 10;
+const CARD_MENU_MIN_WIDTH = 240;
+const NO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 
-// "More" button that opens a small menu anchored under it.
+// "More" button that opens a small menu anchored under it, or a long-pressed card with its menu.
 export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID, renderTrigger }: PopoverMenuProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { width, height } = useWindowDimensions();
+  const insets = use(SafeAreaInsetsContext) ?? NO_INSETS;
   const triggerRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [anchor, setAnchor] = useState<Anchor | null>(null);
-  const [menuWidth, setMenuWidth] = useState(0);
+  const [trigger, setTrigger] = useState<Rect | null>(null);
+  const [menuSize, setMenuSize] = useState({ width: 0, height: 0 });
 
   const open = (): void => {
-    const trigger = triggerRef.current;
+    const node = triggerRef.current;
 
-    if (!trigger?.measureInWindow) {
-      setAnchor({ top: 0, right: 0 });
+    if (!node?.measureInWindow) {
+      setTrigger({ x: width, y: 0, width: 0, height: 0 });
       return;
     }
 
-    trigger.measureInWindow((x, y, w, h) => setAnchor({
-      top: renderTrigger ? Math.max(0, Math.min(y + 8, height - items.length * MENU_ITEM_HEIGHT - 32)) : y + h + 4,
-      right: Math.max(0, width - (x + w)),
-    }));
+    node.measureInWindow((x, y, w, h) => setTrigger({ x, y, width: w, height: h }));
   };
   const close = (): void => {
-    setAnchor(null);
-    setMenuWidth(0);
+    setTrigger(null);
+    setMenuSize({ width: 0, height: 0 });
   };
-  // Right-aligned to the trigger, but kept on screen when the trigger sits near the left edge.
-  const menuRight = anchor ? Math.min(anchor.right, Math.max(EDGE_MARGIN, width - menuWidth - EDGE_MARGIN)) : 0;
-  const handleMenuLayout = (event: LayoutChangeEvent): void => setMenuWidth(event.nativeEvent.layout.width);
+  const handleMenuLayout = (event: LayoutChangeEvent): void => {
+    const { width: w, height: h } = event.nativeEvent.layout;
+
+    setMenuSize({ width: w, height: h });
+  };
+  const menuHeight = menuSize.height || items.length * MENU_ITEM_HEIGHT;
+  const menuWidth = menuSize.width || (renderTrigger ? CARD_MENU_MIN_WIDTH : 0);
+  const menuPosition = ((): { top: number; left?: number; right?: number } | null => {
+    if (!trigger) {
+      return null;
+    }
+
+    if (!renderTrigger) {
+      // Right-aligned under the button, but kept on screen when it sits near the left edge.
+      const right = Math.max(0, width - (trigger.x + trigger.width));
+
+      return { top: trigger.y + trigger.height + 4, right: Math.min(right, Math.max(EDGE_MARGIN, width - menuWidth - EDGE_MARGIN)) };
+    }
+
+    // Left-aligned above the card; below it when there is no room above.
+    const above = trigger.y - CARD_MENU_GAP - menuHeight;
+    const below = Math.min(trigger.y + trigger.height + CARD_MENU_GAP, height - insets.bottom - menuHeight - EDGE_MARGIN);
+    const left = Math.max(EDGE_MARGIN, Math.min(trigger.x, width - menuWidth - EDGE_MARGIN));
+
+    return { top: above >= insets.top + EDGE_MARGIN ? above : Math.max(insets.top + EDGE_MARGIN, below), left };
+  })();
 
   return (
     <>
@@ -64,14 +89,24 @@ export const PopoverMenu = ({ items, accessibilityLabel = 'More options', testID
           ? renderTrigger(open)
           : <IconButton icon='more' accessibilityLabel={accessibilityLabel} onPress={open} testID={testID} />}
       </View>
-      <Modal transparent visible={anchor !== null} animationType='fade' onRequestClose={close}>
+      <Modal transparent visible={trigger !== null} animationType='fade' onRequestClose={close} statusBarTranslucent>
         <Pressable accessibilityLabel='Close menu' style={[styles.backdrop, renderTrigger && styles.dimmed]} onPress={close}>
-          {anchor && (
+          {trigger && renderTrigger && (
+            <View
+              pointerEvents='none'
+              accessibilityElementsHidden
+              importantForAccessibility='no-hide-descendants'
+              style={[styles.lifted, { top: trigger.y, left: trigger.x, width: trigger.width, height: trigger.height }]}
+            >
+              {renderTrigger(() => undefined)}
+            </View>
+          )}
+          {menuPosition && (
             <View
               accessibilityRole='menu'
               testID='popover-menu'
               onLayout={handleMenuLayout}
-              style={[styles.menu, { top: anchor.top, right: menuRight }]}
+              style={[styles.menu, renderTrigger && styles.cardMenu, menuPosition]}
             >
               {items.map((item, index) => {
                 const tint = item.destructive ? colors.status.error : colors.text.primary;

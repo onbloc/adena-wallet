@@ -33,7 +33,7 @@ export const BackupPhrasePage = ({ words, masked, onReveal, onCopy, canContinue,
         description={`You'll need to enter all ${words.length} of these secret words to recover your wallet.`}
       />
       <View style={styles.card} testID={masked ? 'backup-phrase-masked' : 'backup-phrase-words'}>
-        <MnemonicGrid words={words} masked={masked} variant='plain' />
+        <MnemonicGrid words={words} masked={masked} variant='plain' collapsible={masked} />
         {masked
           ? <Button label='Reveal' tone='secondary' onPress={onReveal} style={styles.cardButton} testID='backup-reveal' />
           : onCopy && <Button label='Copy' tone='secondary' onPress={onCopy} style={styles.cardButton} testID='backup-copy' />}
