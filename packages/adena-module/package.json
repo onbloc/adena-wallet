@@ -52,7 +52,7 @@
     "@cosmjs/proto-signing": "0.39.0",
     "@gnolang/gno-js-client": "4.0.0",
     "@gnolang/tm2-js-client": "4.0.0",
-    "@ledgerhq/hw-transport": "6.35.5",
+    "@ledgerhq/hw-transport": "6.37.1",
     "@ledgerhq/hw-transport-mocker": "6.36.0",
     "@ledgerhq/hw-transport-webhid": "6.36.0",
     "@ledgerhq/hw-transport-webusb": "6.35.0",
