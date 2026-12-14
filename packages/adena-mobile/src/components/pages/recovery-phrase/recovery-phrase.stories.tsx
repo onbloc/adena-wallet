@@ -24,3 +24,7 @@ type Story = StoryObj<typeof meta>;
 export const Hidden: Story = {};
 
 export const Revealed: Story = { args: { words: WORDS } };
+
+export const PrivacyNotice: Story = { args: { privacySheet: { visible: true, onClose: fn(), onView: fn() } } };
+
+export const BackupFlow: Story = { args: { words: WORDS, onContinue: fn() } };

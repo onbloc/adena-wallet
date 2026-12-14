@@ -13,6 +13,7 @@ import { AddWalletScreen } from '../containers/main/add-wallet-screen';
 import { AddWatchAccountScreen } from '../containers/main/add-watch-account-screen';
 import { AddressBookEditScreen } from '../containers/main/address-book-edit-screen';
 import { AddressBookScreen } from '../containers/main/address-book-screen';
+import { BackupMethodScreen as MainBackupMethodScreen } from '../containers/main/backup-method-screen';
 import { BuyCryptoScreen } from '../containers/main/buy-crypto-screen';
 import { ChangePasswordScreen } from '../containers/main/change-password-screen';
 import { CheckoutScreen } from '../containers/main/checkout-screen';
@@ -157,6 +158,7 @@ const MainNavigator = (): ReactElement => {
       {/* A pushed card: the scanner has no back arrow, so the iOS edge swipe and Android back dismiss it. */}
       <MainStack.Screen name='QrScanner' component={QrScannerScreen} />
       <MainStack.Screen name='Settings' component={SettingsScreen} />
+      <MainStack.Screen name='BackupMethod' component={MainBackupMethodScreen} />
       <MainStack.Screen name='RecoveryPhrase' component={RecoveryPhraseScreen} />
       <MainStack.Screen name='ChangePassword' component={ChangePasswordScreen} />
       <MainStack.Screen name='CloudBackup' component={CloudBackupScreen} />

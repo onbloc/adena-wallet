@@ -98,7 +98,8 @@ describe('HomeScreen', () => {
     const { navigation } = await renderScreen(HomeScreen, { env });
 
     await fireEvent.press(await screen.findByTestId('home-backup-reminder'));
-    expect(navigation.navigate).toHaveBeenCalledWith('RecoveryPhrase', { keyringId: account.keyringId });
+    // The backup flow starts with the method choice.
+    expect(navigation.navigate).toHaveBeenCalledWith('BackupMethod', { keyringId: account.keyringId });
     expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
   });
 

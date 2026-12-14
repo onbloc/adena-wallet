@@ -112,7 +112,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleBackUpPhrase = (): void => {
     if (reminderKeyringId) {
-      navigation.navigate('RecoveryPhrase', { keyringId: reminderKeyringId });
+      navigation.navigate('BackupMethod', { keyringId: reminderKeyringId });
     }
   };
 

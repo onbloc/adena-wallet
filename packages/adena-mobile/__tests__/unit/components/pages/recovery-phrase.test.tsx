@@ -30,7 +30,10 @@ describe('RecoveryPhrasePage', () => {
 
     expect(screen.getByLabelText('Recovery phrase hidden')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
-    expect(screen.getAllByText('••••••')).toHaveLength(12);
+    // 24 hidden words, 14 shown until Show more.
+    expect(screen.getAllByText('••••••')).toHaveLength(14);
+    expect(screen.getByRole('button', { name: 'Show more' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull();
     expect(screen.queryByLabelText('Password')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
@@ -78,5 +81,28 @@ describe('RecoveryPhrasePage', () => {
     expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Copy' }));
     expect(page.onCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks to view the phrase in private before the password', async () => {
+    const privacySheet = { visible: true, onClose: jest.fn(), onView: jest.fn() };
+
+    await renderPage(<RecoveryPhrasePage {...props({ privacySheet })} />);
+
+    expect(screen.getByText('View this in a private place')).toBeTruthy();
+    expect(screen.getByText('Anyone who knows your recovery phrase can access your wallet and funds.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'View' }));
+    await fireEvent.press(screen.getByTestId('recovery-privacy-close'));
+    expect(privacySheet.onView).toHaveBeenCalledTimes(1);
+    expect(privacySheet.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('continues the backup flow only once the words were shown', async () => {
+    const onContinue = jest.fn();
+    const { rerender } = await renderPage(<RecoveryPhrasePage {...props({ onContinue })} />);
+
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    await rerender(wrapPage(<RecoveryPhrasePage {...props({ onContinue, words: ['alpha', 'beta'] })} />));
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    expect(onContinue).toHaveBeenCalledTimes(1);
   });
 });

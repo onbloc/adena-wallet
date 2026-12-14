@@ -78,9 +78,13 @@ export type MainStackParamList = {
   // without one the scanner continues to the send flow.
   QrScanner: { returnKey?: string } | undefined;
   Settings: undefined;
-  RecoveryPhrase: { keyringId: string };
+  // `backup` is the backup flow from Home: the phrase is verified before the backup counts as done.
+  RecoveryPhrase: { keyringId: string; backup?: boolean };
+  // How to back up the keyring Home asks about.
+  BackupMethod: { keyringId: string };
   ChangePassword: undefined;
-  CloudBackup: undefined;
+  // `start` goes straight to choosing the backup password (from the backup flow).
+  CloudBackup: { start?: boolean } | undefined;
   NotificationSettings: undefined;
   ConnectedApps: undefined;
   Networks: undefined;

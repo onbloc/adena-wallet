@@ -23,8 +23,11 @@ describe('RecoveryPhraseScreen', () => {
     const navigation = {
       goBack: jest.fn(),
       getState: jest.fn(() => navigationState),
-      addListener: jest.fn((_event: string, handler: () => void) => {
-        blurListener = handler;
+      addListener: jest.fn((event: string, handler: () => void) => {
+        if (event === 'blur') {
+          blurListener = handler;
+        }
+
         return jest.fn();
       }),
     };
@@ -37,6 +40,7 @@ describe('RecoveryPhraseScreen', () => {
       </SafeAreaProvider>,
     );
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'View' }));
     await fireEvent.changeText(screen.getByPlaceholderText('Password'), 'secret');
   };
 
