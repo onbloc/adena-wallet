@@ -360,7 +360,7 @@ describe('HomeScreen', () => {
     await fireEvent.press(screen.getByText('Gnoswap'));
     expect(navigation.navigate).toHaveBeenLastCalledWith('TokenDetails', { tokenId: gns.id });
     await fireEvent.press(screen.getByTestId('home-backup-reminder'));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('RecoveryPhrase', { keyringId: account.keyringId });
+    expect(navigation.navigate).toHaveBeenLastCalledWith('BackupMethod', { keyringId: account.keyringId });
   });
 
   it('keeps the regular home for an empty wallet with history or when history fails to load', async () => {
