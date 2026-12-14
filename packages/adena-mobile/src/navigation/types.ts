@@ -5,10 +5,12 @@ import { SecretImportMode } from '../domain/account';
 import { Activity } from '../domain/activity';
 import { AddressBookEntry } from '../domain/address-book';
 import { NftCollection, NftItem } from '../domain/nft';
+import type { RestorableBackup } from '../services/cloud-backup.service';
 
 // Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
 // Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > (BackupMethod > BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword,
-// or ImportMethod > RestoreBackup > PushNotifications? > ProtectWallet > CreatePassword.
+// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword
+// (RestoreBackup continues to SelectAccounts when the user types a phrase because no backup was found).
 export type OnboardingStackParamList = {
   Welcome: undefined;
   // `imported` offers only the cloud backup, for a phrase the user already holds.
@@ -23,6 +25,10 @@ export type OnboardingStackParamList = {
   ProtectWallet: undefined;
   CreatePassword: undefined;
   RestoreBackup: undefined;
+  // Listing metadata only (file names and dates); nothing secret.
+  RestoreBackupPassword: { backup: RestorableBackup };
+  // Reads the decrypted backup from the onboarding store.
+  RestoreWallets: undefined;
   Sheet: SheetRouteParams;
 };
 

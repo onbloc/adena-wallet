@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 import { Keyboard, KeyboardEvent } from 'react-native';
 
-import { CloudBackupPage, CloudBackupPageProps, InjectSheetPage, InjectSheetPageProps, RestoreBackupPage, RestoreBackupPageProps, SheetAuthMode } from '../../../../src/components/pages';
+import { CloudBackupPage, CloudBackupPageProps, InjectSheetPage, InjectSheetPageProps, RestoreBackupPasswordPage, RestoreBackupPasswordPageProps, SheetAuthMode } from '../../../../src/components/pages';
 import { focusedTestIds, focusMock } from '../../../helpers/focus';
 import { renderPage, wrapPage } from './render-page';
 
@@ -73,22 +73,18 @@ describe('backup password form', () => {
 });
 
 describe('restore backup password', () => {
-  const restoreProps = (overrides: Partial<RestoreBackupPageProps> = {}): RestoreBackupPageProps => ({
-    providerName: 'iCloud',
-    state: { kind: 'ready', backups: [{ id: 'a', label: 'Backup' }], selectedId: 'a' },
-    onSelect: jest.fn(),
+  const restoreProps = (overrides: Partial<RestoreBackupPasswordPageProps> = {}): RestoreBackupPasswordPageProps => ({
     password: '',
     onChangePassword: jest.fn(),
     submitting: false,
     onSubmit: jest.fn(),
-    onRetry: jest.fn(),
     onBack: jest.fn(),
     ...overrides,
   });
 
   it('submits from the keyboard only with a password and not while decrypting', async () => {
     const empty = restoreProps();
-    const { rerender } = await renderPage(<RestoreBackupPage {...empty} />);
+    const { rerender } = await renderPage(<RestoreBackupPasswordPage {...empty} />);
 
     expect(screen.getByTestId('restore-backup-password').props).toMatchObject({ returnKeyType: 'go', submitBehavior: 'submit' });
     await fireEvent(screen.getByTestId('restore-backup-password'), 'submitEditing');
@@ -96,13 +92,13 @@ describe('restore backup password', () => {
 
     const busy = restoreProps({ password: 'secret', submitting: true });
 
-    await rerender(wrapPage(<RestoreBackupPage {...busy} />));
+    await rerender(wrapPage(<RestoreBackupPasswordPage {...busy} />));
     await fireEvent(screen.getByTestId('restore-backup-password'), 'submitEditing');
     expect(busy.onSubmit).not.toHaveBeenCalled();
 
     const ready = restoreProps({ password: 'secret' });
 
-    await rerender(wrapPage(<RestoreBackupPage {...ready} />));
+    await rerender(wrapPage(<RestoreBackupPasswordPage {...ready} />));
     await fireEvent(screen.getByTestId('restore-backup-password'), 'submitEditing');
     expect(ready.onSubmit).toHaveBeenCalledTimes(1);
   });

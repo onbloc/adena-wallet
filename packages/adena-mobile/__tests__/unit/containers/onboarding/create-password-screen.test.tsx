@@ -422,9 +422,21 @@ describe('CreatePasswordScreen', () => {
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(screen.queryByText('Creating wallet…')).toBeNull();
-    expect(cloudBackupService.restoreWallet).toHaveBeenCalledWith(backup, TEST_PASSWORD);
+    expect(cloudBackupService.restoreWallet).toHaveBeenCalledWith(backup, TEST_PASSWORD, {});
     expect(walletService.createWallet).not.toHaveBeenCalled();
     expect(useOnboardingStore.getState().restoreBackup).toBeNull();
+  });
+
+  it('restores only the wallets picked from the backup', async () => {
+    const backup = { version: 1, backupId: 'a'.repeat(32), createdAt: 1, keyrings: [] } as never;
+
+    useOnboardingStore.setState({ mnemonic: null, restoreBackup: backup, restoreKeyringIds: ['k2'] });
+    cloudBackupService.restoreWallet.mockResolvedValue(undefined);
+    await fillAndSubmit();
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    expect(cloudBackupService.restoreWallet).toHaveBeenCalledWith(backup, TEST_PASSWORD, { keyringIds: ['k2'] });
+    expect(useOnboardingStore.getState().restoreKeyringIds).toBeNull();
   });
 
   it('never swaps the phrase it was opened with for a backup set later', async () => {

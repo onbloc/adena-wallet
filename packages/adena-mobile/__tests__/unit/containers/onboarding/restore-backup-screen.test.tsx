@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 
-import { RestoreBackupScreen } from '../../../../src/containers/onboarding/restore-backup-screen';
+import { RestoreBackupPasswordScreen } from '../../../../src/containers/onboarding/restore-backup-password-screen';
 import { backupFileName } from '../../../../src/repositories/cloud-backup/cloud-backup-store';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { createWrapper } from '../../../helpers/query-wrapper';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../../helpers/test-container';
 import { wrapPage } from '../../components/pages/render-page';
 
-type RestoreBackupProps = Parameters<typeof RestoreBackupScreen>[0];
+type RestoreBackupProps = Parameters<typeof RestoreBackupPasswordScreen>[0];
 
 const FIRST_PASSWORD = 'violet orbit lantern 42';
 const SECOND_PASSWORD = 'amber canyon whistle 58';
@@ -28,7 +28,7 @@ const backedUpTwice = async () => {
   return source.cloudBackupStore.files;
 };
 
-describe('RestoreBackupScreen', () => {
+describe('RestoreBackupPasswordScreen versions', () => {
   let blur: (() => void) | undefined;
   const navigation = {
     navigate: jest.fn(),
@@ -38,13 +38,13 @@ describe('RestoreBackupScreen', () => {
       return jest.fn();
     }),
   };
-  const props = { navigation, route: { key: 'RestoreBackup', name: 'RestoreBackup' } } as unknown as RestoreBackupProps;
-
   const renderScreen = async (files: Awaited<ReturnType<typeof backedUpTwice>>) => {
     const { container } = createTestContainer({ cloudBackup: { files } });
     const { Wrapper } = createWrapper({ cloudBackupService: container.cloudBackupService });
+    const [backup] = await container.cloudBackupService.findBackups();
+    const props = { navigation, route: { key: 'RestoreBackupPassword', name: 'RestoreBackupPassword', params: { backup } } } as unknown as RestoreBackupProps;
 
-    await render(wrapPage(<Wrapper><RestoreBackupScreen {...props} /></Wrapper>));
+    await render(wrapPage(<Wrapper><RestoreBackupPasswordScreen {...props} /></Wrapper>));
     return container.cloudBackupService;
   };
 
@@ -61,9 +61,9 @@ describe('RestoreBackupScreen', () => {
 
   it('opens an older version with the earlier backup password after the newest rejects it', async () => {
     await renderScreen(await backedUpTwice());
-    const versionRow = await screen.findByTestId('restore-backup-version');
 
-    expect(versionRow.props.accessibilityLabel).toMatch(/^Revision 2 · .+, Latest, Change$/);
+    // The versions stay out of sight until the newest one rejects the password.
+    expect(screen.queryByTestId('restore-backup-choose-version')).toBeNull();
     await submit(FIRST_PASSWORD);
     await screen.findByText('Incorrect backup password.');
     expect(screen.getByText('Try an older version')).toBeTruthy();
@@ -71,20 +71,20 @@ describe('RestoreBackupScreen', () => {
 
     await fireEvent.press(screen.getByTestId('restore-backup-choose-version'));
     expect(screen.getAllByRole('radio')).toHaveLength(2);
+    expect(screen.getByRole('radio', { name: /^Revision 2 · .+, Latest$/ })).toBeTruthy();
     await fireEvent.press(screen.getByRole('radio', { name: /^Revision 1 · / }));
     expect(screen.queryByText('Try an older version')).toBeNull();
-    expect(screen.getByTestId('restore-backup-version').props.accessibilityLabel).toMatch(/^Revision 1 · /);
+    expect(screen.getByTestId('restore-backup-version')).toHaveTextContent(/^Opening Revision 1 · /);
 
     await fireEvent.press(screen.getByTestId('restore-backup-submit'));
-    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallets'));
     expect(useOnboardingStore.getState().restoreBackup?.revision).toBe(1);
   });
 
   it('opens the newest version by default', async () => {
     await renderScreen(await backedUpTwice());
-    await screen.findByTestId('restore-backup-version');
     await submit(SECOND_PASSWORD);
-    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallets'));
     expect(useOnboardingStore.getState().restoreBackup?.revision).toBe(2);
   });
 
@@ -94,10 +94,11 @@ describe('RestoreBackupScreen', () => {
     const legacy = new Map([[backupFileName(JSON.parse(file.contents).backupId), file]]);
 
     await renderScreen(legacy);
-    await screen.findByTestId('restore-backup-password');
-    expect(screen.queryByTestId('restore-backup-version')).toBeNull();
+    await submit(SECOND_PASSWORD);
+    await screen.findByText('Incorrect backup password.');
+    expect(screen.queryByText('Try an older version')).toBeNull();
     await submit(FIRST_PASSWORD);
-    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallets'));
   });
 
   it('drops an older version opened after the user left the screen', async () => {
@@ -107,19 +108,25 @@ describe('RestoreBackupScreen', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    let hold = false;
     const openBackup = jest.spyOn(service, 'openBackup').mockImplementation(async (...args) => {
-      await held;
+      if (hold) {
+        await held;
+      }
+
       return open(...args);
     });
 
-    await screen.findByTestId('restore-backup-version');
-    await fireEvent.press(screen.getByTestId('restore-backup-version'));
+    await submit(FIRST_PASSWORD);
+    await screen.findByText('Incorrect backup password.');
+    hold = true;
+    await fireEvent.press(screen.getByTestId('restore-backup-choose-version'));
     await fireEvent.press(screen.getByRole('radio', { name: /^Revision 1 · / }));
     await submit(FIRST_PASSWORD);
     await act(() => blur?.());
     release();
-    await waitFor(() => expect(openBackup).toHaveBeenCalledTimes(1));
-    await openBackup.mock.results[0].value;
+    await waitFor(() => expect(openBackup).toHaveBeenCalledTimes(2));
+    await openBackup.mock.results[1].value;
     expect(navigation.navigate).not.toHaveBeenCalled();
     expect(useOnboardingStore.getState().restoreBackup).toBeNull();
   });

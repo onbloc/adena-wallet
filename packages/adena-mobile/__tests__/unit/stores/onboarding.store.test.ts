@@ -24,4 +24,17 @@ describe('useOnboardingStore', () => {
     useOnboardingStore.getState().clear();
     expect(useOnboardingStore.getState()).toMatchObject({ mnemonic: null, restoreBackup: null });
   });
+
+  it('drops the picked keyrings with the backup they belong to', () => {
+    const backup = { version: 1, backupId: 'a'.repeat(32), createdAt: 1, keyrings: [] } as never;
+
+    useOnboardingStore.getState().setRestoreBackup(backup);
+    useOnboardingStore.getState().setRestoreKeyringIds(['k1']);
+    expect(useOnboardingStore.getState().restoreKeyringIds).toEqual(['k1']);
+    useOnboardingStore.getState().setRestoreBackup(backup);
+    expect(useOnboardingStore.getState().restoreKeyringIds).toBeNull();
+    useOnboardingStore.getState().setRestoreKeyringIds(['k1']);
+    useOnboardingStore.getState().setMnemonic('x');
+    expect(useOnboardingStore.getState().restoreKeyringIds).toBeNull();
+  });
 });

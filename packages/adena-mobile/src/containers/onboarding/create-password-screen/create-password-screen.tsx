@@ -25,6 +25,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const { walletService, cloudBackupService, backupReminder } = useContainer();
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const restoreBackup = useOnboardingStore(state => state.restoreBackup);
+  const restoreKeyringIds = useOnboardingStore(state => state.restoreKeyringIds);
   const hdIndexes = useOnboardingStore(state => state.hdIndexes);
   const backupPassword = useOnboardingStore(state => state.backupPassword);
   const enableBiometrics = useOnboardingStore(state => state.enableBiometrics);
@@ -32,7 +33,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const biometric = useBiometricStatusQuery();
   // Fixed at mount: the flow this screen was opened for. The store is cleared on success while the button
   // still shows its progress label, and a later change there (e.g. a stale restore) must not swap the flow.
-  const [source] = useState(() => (restoreBackup ? { restoreBackup, mnemonic: null } : { restoreBackup: null, mnemonic }));
+  const [source] = useState(() => (restoreBackup ? { restoreBackup, keyringIds: restoreKeyringIds, mnemonic: null } : { restoreBackup: null, keyringIds: null, mnemonic }));
   const restoring = source.restoreBackup !== null;
   const clearOnboarding = useOnboardingStore(state => state.clear);
   const finishOnboarding = useFinishOnboarding();
@@ -191,7 +192,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     try {
       // A decrypted cloud backup is rebuilt with every keyring; otherwise one phrase becomes the wallet.
       if (source.restoreBackup) {
-        await cloudBackupService.restoreWallet(source.restoreBackup, password);
+        await cloudBackupService.restoreWallet(source.restoreBackup, password, source.keyringIds ? { keyringIds: source.keyringIds } : {});
       }
       else if (source.mnemonic) {
         // The reminder is stored with the new wallet, so Home asks for a backup even after a restart.
