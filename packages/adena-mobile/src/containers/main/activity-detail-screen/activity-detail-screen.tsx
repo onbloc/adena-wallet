@@ -4,7 +4,8 @@ import { Linking } from 'react-native';
 
 import { ActivityDetailPage, ActivityDetailRow, ActivityDetailSwapSide } from '../../../components/pages';
 import { ADENA_LINKS } from '../../../config/endpoints';
-import { ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
+import { useContainer } from '../../../di/container-provider';
+import { ActivityAmount, ActivityDirection, ActivityStatus, ActivityType, isExchangeActivity } from '../../../domain/activity';
 import { tokenPriceKey } from '../../../domain/token';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
@@ -21,13 +22,15 @@ const hasValue = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(
 
 export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ActivityDetail'>): ReactElement => {
   const { activity } = route.params;
+  const { addressBookService, accountService } = useContainer();
   const { allTokens, network, prices } = useWalletAssets();
   const copy = useCopyToClipboard();
   const showToast = useToastStore(state => state.show);
   const explorerUrl = transactionExplorerUrl(network, activity.hash);
   const explorer = explorerName(network);
   const failed = activity.status === ActivityStatus.FAIL;
-  const isSwap = activity.type === ActivityType.SWAP;
+  // Swaps and wraps: sent and received blocks instead of a headline amount.
+  const isSwap = isExchangeActivity(activity.type);
   const isNft = activity.type === ActivityType.TRANSFER_GRC721;
   const swapQuery = useActivitySwapQuery(activity, network);
   const swap = activity.swap ?? swapQuery.data ?? undefined;
@@ -40,9 +43,13 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
     return usd === null ? undefined : formatUSD(usd);
   };
 
+  // A saved contact or one of the user's wallets is shown by name.
+  const nameOf = (address: string): string | undefined => addressBookService.findByAddress(address)?.name
+    ?? accountService.getAccounts().find(item => accountService.getAddress(item, network) === address)?.name;
+
   const addressRow = (label: string, address: string): ActivityDetailRow => ({
     label,
-    value: formatAddress(address),
+    value: nameOf(address) ?? formatAddress(address),
     onCopy: (): void => copy(address),
     copyLabel: `Copy ${label.toLowerCase()} address`,
   });
@@ -67,9 +74,10 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
   const feeRow: ActivityDetailRow[] = activity.networkFee
     ? [{ label: 'Network fee', value: fiatOf(activity.networkFee) ?? formatActivityAmount(activity.networkFee, allTokens) }]
     : [];
+  const transactionLabel = isSwap ? 'Transaction ID' : 'Transaction';
   const transactionRow: ActivityDetailRow = openExplorer
-    ? { label: 'Transaction', value: formatHash(activity.hash), onOpen: openExplorer, openLabel: `View on ${explorer}` }
-    : { label: 'Transaction', value: formatHash(activity.hash), onCopy: handleCopyHash, copyLabel: 'Copy transaction hash' };
+    ? { label: transactionLabel, value: formatHash(activity.hash), onOpen: openExplorer, openLabel: `View on ${explorer}` }
+    : { label: transactionLabel, value: formatHash(activity.hash), onCopy: handleCopyHash, copyLabel: 'Copy transaction hash' };
   const submittedRow: ActivityDetailRow = { label: 'Submitted on', value: formatShortDateTime(activity.timestamp) ?? '-' };
 
   // Swaps keep Network fee, Transaction and Submitted on visible below "Show more", as in the design.
@@ -104,8 +112,10 @@ export const ActivityDetailScreen = ({ navigation, route }: NativeStackScreenPro
       icon={activityIcon(activity)}
       token={transferToken ? { symbol: transferToken.symbol, localIcon: transferToken.localIcon, imageUrl: transferToken.imageUrl } : undefined}
       swap={swap ? { sent: swapSide(swap.sent), received: swapSide(swap.received) } : undefined}
-      dateLabel={formatLongDateTime(activity.timestamp)}
+      caption={activity.type === ActivityType.SWAP ? 'GnoSwap' : undefined}
+      dateLabel={formatLongDateTime(activity.timestamp, isSwap ? ' · ' : undefined)}
       rows={rows}
+      labelEmphasis={!isSwap}
       moreRows={moreRows}
       onCopyHash={handleCopyHash}
       onOpenExplorer={openExplorer}

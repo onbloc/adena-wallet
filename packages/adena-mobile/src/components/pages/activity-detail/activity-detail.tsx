@@ -1,9 +1,9 @@
-import React, { ReactElement, useState } from 'react';
+import React, { Fragment, ReactElement, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
-import { Badge, Icon, IconName, Text, TextColor } from '../../atoms';
+import { Badge, Divider, Icon, IconName, Text, TextColor } from '../../atoms';
 import { KeyValueRow, KeyValueRowProps, PopoverMenu, PopoverMenuItem, Screen, TokenImage, TopBar } from '../../molecules';
 import { styles } from './activity-detail.styles';
 
@@ -37,9 +37,13 @@ export interface ActivityDetailPageProps {
   token?: ActivityDetailToken;
   // Swap: sent and received blocks; the always-visible rows then follow "Show more".
   swap?: { sent: ActivityDetailSwapSide; received: ActivityDetailSwapSide };
+  // Who carried it out, e.g. "GnoSwap", under the type line.
+  caption?: string;
   // e.g. "November 8, 2024 1:42 PM".
   dateLabel?: string;
   rows: ActivityDetailRow[];
+  // Bold labels and muted values between dividers; otherwise grey labels with semibold values.
+  labelEmphasis?: boolean;
   // Secondary rows behind "Show more".
   moreRows?: ActivityDetailRow[];
   onCopyHash?: () => void;
@@ -50,12 +54,26 @@ export interface ActivityDetailPageProps {
   onBack: () => void;
 }
 
-// Grey label, semibold value and no dividers, as on the transaction detail design.
-const RowList = ({ rows }: { rows: ActivityDetailRow[] }): ReactElement => (
-  <View style={styles.rows}>
-    {rows.map(row => <KeyValueRow key={row.label} {...row} emphasis />)}
-  </View>
-);
+const RowList = ({ rows, labelEmphasis }: { rows: ActivityDetailRow[]; labelEmphasis: boolean }): ReactElement => {
+  if (!labelEmphasis) {
+    return (
+      <View style={styles.rows}>
+        {rows.map(row => <KeyValueRow key={row.label} {...row} emphasis />)}
+      </View>
+    );
+  }
+
+  return (
+    <View>
+      {rows.map((row, index) => (
+        <Fragment key={row.label}>
+          {index > 0 && <Divider />}
+          <View style={styles.dividedRow}><KeyValueRow {...row} labelEmphasis /></View>
+        </Fragment>
+      ))}
+    </View>
+  );
+};
 
 const SwapSide = ({ side }: { side: ActivityDetailSwapSide }): ReactElement => (
   <View style={styles.swapSide}>
@@ -74,8 +92,10 @@ export const ActivityDetailPage = ({
   icon = 'activity',
   token,
   swap,
+  caption,
   dateLabel,
   rows,
+  labelEmphasis = false,
   moreRows = [],
   onCopyHash,
   onOpenExplorer,
@@ -101,7 +121,7 @@ export const ActivityDetailPage = ({
         <Text variant='meta' color='secondary'>{expanded ? 'Show less' : 'Show more'}</Text>
         <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={16} color={colors.icon.secondary} />
       </Pressable>
-      {expanded && <RowList rows={moreRows} />}
+      {expanded && <RowList rows={moreRows} labelEmphasis={labelEmphasis} />}
     </>
   );
 
@@ -116,6 +136,7 @@ export const ActivityDetailPage = ({
           : <Icon name={failed ? 'error' : icon} size={24} color={failed ? colors.status.error : colors.icon.primary} />}
         <View style={styles.typeTexts}>
           <Text variant='row' numberOfLines={1}>{title}</Text>
+          {caption && <Text variant='meta' color='secondary' numberOfLines={1}>{caption}</Text>}
           {(dateLabel || failed) && (
             <View style={styles.dateRow}>
               {dateLabel && <Text variant='meta' color='secondary' numberOfLines={1} style={styles.date}>{dateLabel}</Text>}
@@ -134,13 +155,13 @@ export const ActivityDetailPage = ({
                 <SwapSide side={swap.received} />
               </View>
               {more}
-              <RowList rows={rows} />
+              <RowList rows={rows} labelEmphasis={labelEmphasis} />
             </>
           )
         : (
             <>
               {headline && amountFiatLabel && <Text variant='body' color='secondary' tabular>{amountFiatLabel}</Text>}
-              <RowList rows={rows} />
+              <RowList rows={rows} labelEmphasis={labelEmphasis} />
               {more}
             </>
           )}

@@ -1,10 +1,11 @@
-import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQueryResult } from '@tanstack/react-query';
+import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQueryOptions, UseQueryResult } from '@tanstack/react-query';
 
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
-import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap, ActivityType } from '../domain/activity';
+import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap, isExchangeActivity } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Page } from '../domain/nft';
+import { ActivityService } from '../services/activity.service';
 import { NO_ID_KEY, queryKeys } from './query-keys';
 
 const filterKey = (filter: ActivityFilter): string => (filter.kind === ActivityFilterKind.GRC20 ? `grc20:${filter.tokenId}` : filter.kind);
@@ -22,14 +23,16 @@ export const useActivitiesQuery = (account: Account | null, network: Network, fi
   });
 };
 
-// Swap amounts missing from the history list are read once from the transaction detail.
+// Swap and wrap amounts missing from the history list are read once from the transaction detail.
+export const activitySwapQueryOptions = (activityService: ActivityService, activity: Activity, network: Network): UseQueryOptions<ActivitySwap | null, Error> => ({
+  queryKey: queryKeys.activitySwap(network.id, activity.hash),
+  queryFn: (): Promise<ActivitySwap | null> => activityService.getSwap(activity.hash, network, activity.type),
+  enabled: isExchangeActivity(activity.type) && !activity.swap,
+  staleTime: Infinity,
+});
+
 export const useActivitySwapQuery = (activity: Activity, network: Network): UseQueryResult<ActivitySwap | null, Error> => {
   const { activityService } = useContainer();
 
-  return useQuery({
-    queryKey: queryKeys.activitySwap(network.id, activity.hash),
-    queryFn: () => activityService.getSwap(activity.hash, network),
-    enabled: activity.type === ActivityType.SWAP && !activity.swap,
-    staleTime: Infinity,
-  });
+  return useQuery(activitySwapQueryOptions(activityService, activity, network));
 };

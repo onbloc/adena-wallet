@@ -1,13 +1,16 @@
+import { useQueries, UseQueryResult } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
 import { ActivityListProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
 import { useContainer } from '../di/container-provider';
-import { Activity, ActivityFilter } from '../domain/activity';
+import { Activity, ActivityFilter, ActivityStatus, ActivitySwap, isExchangeActivity } from '../domain/activity';
 import { Token } from '../domain/token';
 import { groupActivities, toActivitySectionViews } from '../presenters/activity.presenter';
-import { useActivitiesQuery } from '../queries/activity.queries';
+import { activitySwapQueryOptions, useActivitiesQuery } from '../queries/activity.queries';
 import { useWalletSnapshot } from './use-wallet-snapshot';
+
+const swapResults = (results: UseQueryResult<ActivitySwap | null, Error>[]): (ActivitySwap | null | undefined)[] => results.map(result => result.data);
 
 // Paged activity for the current account/network, ready for ActivityList.
 export interface UseActivityListReturn {
@@ -24,7 +27,22 @@ export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen:
   const { activityService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const query = useActivitiesQuery(account, network, filter);
-  const activities = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+  const listed = useMemo(() => query.data?.pages.flatMap(page => page.items) ?? [], [query.data]);
+  // Swap and wrap rows the list reports without amounts read them once from the transaction detail.
+  const missing = useMemo(() => listed.filter(item => isExchangeActivity(item.type) && !item.swap && item.status === ActivityStatus.SUCCESS), [listed]);
+  const swaps = useQueries({
+    queries: missing.map(item => activitySwapQueryOptions(activityService, item, network)),
+    combine: swapResults,
+  });
+  const activities = useMemo(() => {
+    const found = new Map(missing.map((item, index) => [item.hash, swaps[index]]));
+
+    return listed.map((item) => {
+      const swap = found.get(item.hash);
+
+      return swap ? { ...item, swap, amount: item.amount ?? swap.sent } : item;
+    });
+  }, [listed, missing, swaps]);
   const sections = useMemo(() => toActivitySectionViews(groupActivities(activities, tokens)), [activities, tokens]);
 
   const listProps: ActivityListProps = {

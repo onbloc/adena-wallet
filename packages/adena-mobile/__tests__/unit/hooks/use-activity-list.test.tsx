@@ -1,15 +1,17 @@
-import { act, renderHook } from '@testing-library/react-native';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react-native';
 import React, { PropsWithChildren } from 'react';
 
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
-import { ActivityFilterKind } from '../../../src/domain/activity';
+import { Activity, ActivityFilterKind } from '../../../src/domain/activity';
 import { useActivityList } from '../../../src/hooks/use-activity-list';
 import { groupActivities } from '../../../src/presenters/activity.presenter';
 import { useActivitiesQuery } from '../../../src/queries/activity.queries';
+import { createTestQueryClient } from '../../helpers/query-wrapper';
 
 jest.mock('../../../src/hooks/use-wallet-snapshot', () => ({ useWalletSnapshot: () => ({ account: { id: 'acc' }, network: { id: 'net' } }) }));
-jest.mock('../../../src/queries/activity.queries', () => ({ useActivitiesQuery: jest.fn() }));
+jest.mock('../../../src/queries/activity.queries', () => ({ ...jest.requireActual('../../../src/queries/activity.queries'), useActivitiesQuery: jest.fn() }));
 jest.mock('../../../src/presenters/activity.presenter', () => ({
   groupActivities: jest.fn(() => []),
   toActivitySectionViews: jest.fn(() => [{ title: 'Today', items: [] }]),
@@ -32,8 +34,13 @@ const query = (overrides: object = {}) => ({
 
 describe('useActivityList', () => {
   const isSupported = jest.fn(() => true);
-  const container = { activityService: { isSupported } } as unknown as AppContainer;
-  const wrapper = ({ children }: PropsWithChildren) => <ContainerProvider container={container}>{children}</ContainerProvider>;
+  const getSwap = jest.fn();
+  const container = { activityService: { isSupported, getSwap } } as unknown as AppContainer;
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={createTestQueryClient()}>
+      <ContainerProvider container={container}>{children}</ContainerProvider>
+    </QueryClientProvider>
+  );
 
   beforeEach(() => jest.clearAllMocks());
 
@@ -77,5 +84,29 @@ describe('useActivityList', () => {
     const { result } = await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
 
     expect(result.current.listProps).toMatchObject({ supported: false, error: 'indexer down' });
+  });
+
+  it('fills swap and wrap amounts missing from the list from the transaction detail', async () => {
+    const exchange = (hash: string, type: Activity['type'], overrides: Partial<Activity> = {}): Activity =>
+      ({ hash, type, title: 'x', status: 'SUCCESS', direction: 'none', ...overrides });
+    const listedSwap = { sent: { value: '1', denom: 'ugnot' }, received: { value: '2', denom: 'foo' } };
+    const fetched = { sent: { value: '5', denom: 'wugnot' }, received: { value: '5', denom: 'ugnot' } };
+    const items = [
+      exchange('unwrap', 'UNWRAP'),
+      exchange('failed', 'SWAP', { status: 'FAIL' }),
+      exchange('known', 'SWAP', { swap: listedSwap }),
+      exchange('call', 'CONTRACT_CALL'),
+    ];
+    const onOpen = jest.fn();
+
+    getSwap.mockResolvedValue(fetched);
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items }] } }));
+    const { result } = await renderHook(() => useActivityList(filter, [], onOpen), { wrapper });
+
+    await waitFor(() => expect(groupActivities).toHaveBeenLastCalledWith([{ ...items[0], swap: fetched, amount: fetched.sent }, items[1], items[2], items[3]], []));
+    expect(getSwap).toHaveBeenCalledTimes(1);
+    expect(getSwap).toHaveBeenCalledWith('unwrap', { id: 'net' }, 'UNWRAP');
+    result.current.listProps.onOpen('unwrap');
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }));
   });
 });

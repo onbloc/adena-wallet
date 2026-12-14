@@ -16,6 +16,12 @@ const MESSAGE = {
 // GnoSwap router realm, unversioned or under a version segment (gno.land/r/gnoswap/v1/router).
 const GNOSWAP_ROUTER_PATH = /^gno\.land\/r\/gnoswap\/(?:v\d+\/)?router$/;
 
+// The native coin wrapper; its Deposit / Withdraw wrap and unwrap GNOT 1:1.
+const WUGNOT_PATH = /^gno\.land\/r\/(?:gnoland|demo)\/wugnot$/;
+// wugnot's registry key, as transaction details report it.
+const WUGNOT_TOKEN = /^gno\.land\/r\/(?:gnoland|demo)\/wugnot\.wugnot$/;
+const NATIVE_DENOM = 'ugnot';
+
 // ExactInSwapRoute / ExactOutSwapRoute (and older SwapRoute) calls; an unnamed router call counts too.
 const isGnoSwapSwap = (item: TransactionHistoryItem): boolean =>
   (item.func ?? []).some(func => GNOSWAP_ROUTER_PATH.test(func.pkgPath ?? '') && (!func.funcType || /SwapRoute$/i.test(func.funcType)));
@@ -83,6 +89,37 @@ export const swapFromActions = (actions: TransactionAction[]): ActivitySwap | nu
   return isPositive(sent) && isPositive(received) ? { sent, received } : null;
 };
 
+// Both sides of a 1:1 wrap (GNOT -> wugnot) or unwrap (wugnot -> GNOT) of `value`.
+const wrapSides = (value: string, wrappedDenom: string, unwrap: boolean): ActivitySwap => {
+  const native = { value, denom: NATIVE_DENOM };
+  const wrapped = { value, denom: wrappedDenom };
+
+  return unwrap ? { sent: wrapped, received: native } : { sent: native, received: wrapped };
+};
+
+// Wrapped amount of a wugnot Deposit (mint) or Withdraw (burn) from the transaction detail.
+export const wrapFromActions = (actions: TransactionAction[], unwrap: boolean): ActivitySwap | null => {
+  let total = 0n;
+  let wrappedDenom: string | undefined;
+
+  for (const action of actions) {
+    if (action.tag !== 'grc20' || action.type !== (unwrap ? 'burn' : 'mint')) {
+      continue;
+    }
+
+    for (const asset of action.assets ?? []) {
+      const denom = stripTokenSequence(asset.assetType ?? '');
+
+      if (asset.key === 'amount' && WUGNOT_TOKEN.test(denom) && /^\d+$/.test(asset.value ?? '')) {
+        total += BigInt(asset.value as string);
+        wrappedDenom = denom;
+      }
+    }
+  }
+
+  return wrappedDenom && total > 0n ? wrapSides(total.toString(), wrappedDenom, unwrap) : null;
+};
+
 // Mirrors the extension's TransactionHistoryMapper rule order.
 export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string): Activity => {
   const message = item.func?.[0];
@@ -112,6 +149,23 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
       direction: ActivityDirection.NONE,
       amount: isPositive(sent) ? sent : undefined,
       swap: isPositive(sent) && isPositive(swapReceived) ? { sent, received: swapReceived } : undefined,
+    };
+  }
+
+  // A lone wugnot Deposit / Withdraw; the list carries at most the GNOT sent, so an unwrap's amount comes from the detail.
+  if (item.messageCount === 1 && messageType === MESSAGE.VM_CALL && WUGNOT_PATH.test(message?.pkgPath ?? '') && (message?.funcType === 'Deposit' || message?.funcType === 'Withdraw')) {
+    const unwrap = message.funcType === 'Withdraw';
+    const moved = [toAmount(item.amountOut), toAmount(item.amountIn)].find(amount => isPositive(amount) && amount.denom === NATIVE_DENOM);
+    const swap = moved ? wrapSides(moved.value, message.pkgPath, unwrap) : undefined;
+
+    return {
+      ...base,
+      type: unwrap ? ActivityType.UNWRAP : ActivityType.WRAP,
+      typeName: unwrap ? 'Unwrap' : 'Wrap',
+      title: unwrap ? 'Unwrapped' : 'Wrapped',
+      direction: ActivityDirection.NONE,
+      amount: swap?.sent,
+      swap,
     };
   }
 
