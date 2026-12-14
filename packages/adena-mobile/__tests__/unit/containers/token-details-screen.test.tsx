@@ -59,14 +59,14 @@ describe('TokenDetailsScreen', () => {
     const getTokenInfo = jest.spyOn(env.container.marketDataService, 'getTokenInfo').mockResolvedValue(info);
     const { navigation, container } = await renderScreen(TokenDetailsScreen, { env, client: client(), params: { tokenId: 'ugnot' } });
 
-    expect(await screen.findByText('+5.00%', {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText('▲ 5.00%', {}, { timeout: 5000 })).toBeTruthy();
     expect(await screen.findByText('About Gno.land')).toBeTruthy();
     expect(screen.getByText('2.5 GNOT')).toBeTruthy();
     expect(screen.queryByText('Market cap')).toBeNull();
     expect(screen.queryByText('Website')).toBeNull();
 
     await fireEvent.press(screen.getByRole('tab', { name: '1W' }));
-    expect(await screen.findByText('-3.00%')).toBeTruthy();
+    expect(await screen.findByText('▼ 3.00%')).toBeTruthy();
     await fireEvent.press(screen.getByRole('tab', { name: '1M' }));
     expect(await screen.findByText('0.00%')).toBeTruthy();
 

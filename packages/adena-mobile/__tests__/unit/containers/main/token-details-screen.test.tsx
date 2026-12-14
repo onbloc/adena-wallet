@@ -140,7 +140,7 @@ describe('TokenDetailsScreen', () => {
     jest.mocked(useTokenInfoQuery).mockReturnValue(query({ stats: { marketCapUsd: 1000 }, links: [], about: 'About text' }) as unknown as ReturnType<typeof useTokenInfoQuery>);
     await rerender();
     expect(screen.getByText('$2.00')).toBeTruthy();
-    expect(screen.getByText('+5.00%')).toBeTruthy();
+    expect(screen.getByText('▲ 5.00%')).toBeTruthy();
     expect(screen.getByText('About text')).toBeTruthy();
     expect(screen.queryByText('Market cap')).toBeNull();
     expect(screen.queryByLabelText('Loading')).toBeNull();
