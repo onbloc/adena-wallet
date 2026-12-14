@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { TokenPriceMap } from '@types';
 import React from 'react';
 import type { Mock } from 'vitest';
@@ -86,5 +86,204 @@ describe('useTokenPrices', () => {
 
     expect(result.current.tokenPrices).toEqual({});
     expect(getTokenPrices).not.toHaveBeenCalled();
+  });
+
+  describe('isAwaitingQuotes', () => {
+    const OTHER_REQUESTS = [...REQUESTS, { tokenId: 'ugnot', networkId: 'gnoland-1' }];
+
+    function mockHangingService(sourceId: string): void {
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: { sourceId, getTokenPrices: vi.fn().mockReturnValue(new Promise(() => {})) },
+      });
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      onlineManager.setOnline(true);
+    });
+
+    it('does not wait with nothing on screen', () => {
+      mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+
+      const { result } = renderHook(() => useTokenPrices([]), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait again when the token set changes under the same source', async () => {
+      mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+      let requests = REQUESTS;
+
+      const { result, rerender } = renderHook(() => useTokenPrices(requests), {
+        wrapper: makeWrapper(),
+      });
+      await waitFor(() => expect(result.current.isAwaitingQuotes).toBe(false));
+
+      requests = OTHER_REQUESTS;
+      rerender();
+
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait again after a failure when the token set changes', async () => {
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: {
+          sourceId: 'https://api.onbloc.xyz',
+          getTokenPrices: vi.fn().mockRejectedValue(new Error('down')),
+        },
+      });
+      let requests = REQUESTS;
+
+      const { result, rerender } = renderHook(() => useTokenPrices(requests), {
+        wrapper: makeWrapper(),
+      });
+      await waitFor(() => expect(result.current.isError).toBe(true));
+
+      requests = OTHER_REQUESTS;
+      rerender();
+
+      expect(result.current.isError).toBe(false);
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait while the query is paused offline', () => {
+      onlineManager.setOnline(false);
+      mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait again on remount once the limit has passed', () => {
+      vi.useFakeTimers();
+      mockHangingService('https://api.onbloc.xyz');
+      const wrapper = makeWrapper();
+
+      const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(first.result.current.isAwaitingQuotes).toBe(false);
+      first.unmount();
+
+      const second = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      expect(second.result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('waits for a new source even after the previous one ran out the limit', () => {
+      vi.useFakeTimers();
+      mockHangingService('https://api.onbloc.xyz');
+
+      const { result, rerender } = renderHook(() => useTokenPrices(REQUESTS), {
+        wrapper: makeWrapper(),
+      });
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(result.current.isAwaitingQuotes).toBe(false);
+
+      mockHangingService('https://staging.api.onbloc.xyz');
+      rerender();
+
+      expect(result.current.isAwaitingQuotes).toBe(true);
+    });
+
+    it('holds until the first quotes arrive', async () => {
+      mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(true);
+      await waitFor(() => expect(result.current.tokenPrices).toEqual(MAINNET_PRICES));
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('stops waiting when the source answers without a quote', async () => {
+      mockService('https://api.onbloc.xyz', {});
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      await waitFor(() => expect(result.current.isFetched).toBe(true));
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait on a network with no price API', () => {
+      mockService('', {});
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('does not wait for tokens on a network the wallet does not price', () => {
+      mockService('https://api.onbloc.xyz', {});
+
+      const { result } = renderHook(
+        () => useTokenPrices([{ tokenId: 'ugnot', networkId: 'test13' }]),
+        { wrapper: makeWrapper() },
+      );
+
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('stops waiting when the first fetch fails', async () => {
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: {
+          sourceId: 'https://api.onbloc.xyz',
+          getTokenPrices: vi.fn().mockRejectedValue(new Error('down')),
+        },
+      });
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(true);
+      await waitFor(() => expect(result.current.isError).toBe(true));
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('gives up on a source that does not answer in time', () => {
+      vi.useFakeTimers();
+      mockHangingService('https://api.onbloc.xyz');
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+
+      expect(result.current.isAwaitingQuotes).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(4_999);
+      });
+      expect(result.current.isAwaitingQuotes).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('waits again for a new source after a network switch', async () => {
+      mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+      const wrapper = makeWrapper();
+
+      const { result, rerender } = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      await waitFor(() => expect(result.current.isAwaitingQuotes).toBe(false));
+
+      let resolve: (prices: TokenPriceMap) => void = () => {};
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: {
+          sourceId: 'https://staging.api.onbloc.xyz',
+          getTokenPrices: vi.fn().mockReturnValue(
+            new Promise<TokenPriceMap>((res) => {
+              resolve = res;
+            }),
+          ),
+        },
+      });
+      rerender();
+
+      expect(result.current.isAwaitingQuotes).toBe(true);
+      await act(async () => {
+        resolve(MAINNET_PRICES);
+      });
+      await waitFor(() => expect(result.current.isAwaitingQuotes).toBe(false));
+    });
   });
 });

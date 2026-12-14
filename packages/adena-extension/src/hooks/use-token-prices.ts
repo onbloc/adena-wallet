@@ -1,6 +1,7 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { getTokenAssetBinding } from '@common/constants/token-price.constant';
+import { keepPreviousData, QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TokenPriceMap, TokenPriceRequest } from '@types';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useReducer } from 'react';
 
 import { useAdenaContext } from './use-context';
 
@@ -8,7 +9,23 @@ import { useAdenaContext } from './use-context';
 // is derived from never drift visibly apart.
 const PRICE_REFETCH_INTERVAL = 5_000;
 
+// A slow or hung price API must not hold the balance back for long.
+const QUOTE_WAIT_LIMIT = 5_000;
+
 const EMPTY_PRICES: TokenPriceMap = {};
+
+// Sources that answered, failed or ran out the wait limit. Kept per query cache
+// so a token-set change or a remount does not start the wait over.
+const settledSourcesByClient = new WeakMap<QueryClient, Set<string>>();
+
+function getSettledSources(queryClient: QueryClient): Set<string> {
+  let settled = settledSourcesByClient.get(queryClient);
+  if (!settled) {
+    settled = new Set();
+    settledSourcesByClient.set(queryClient, settled);
+  }
+  return settled;
+}
 
 /**
  * Quotes stamped with the endpoint that produced them, so a result carried over
@@ -37,9 +54,16 @@ export const useTokenPrices = (
   isFetched: boolean;
   /** The latest fetch failed; retries continue on the poll interval. */
   isError: boolean;
+  /**
+   * A requested token can be quoted, but the current source has not answered
+   * yet (bounded by QUOTE_WAIT_LIMIT). Callers that pick a layout from the
+   * quotes should wait on this.
+   */
+  isAwaitingQuotes: boolean;
 } => {
   const { tokenPriceService } = useAdenaContext();
   const sourceId = tokenPriceService.sourceId;
+  const settledSources = getSettledSources(useQueryClient());
 
   const requestKey = useMemo(
     () =>
@@ -53,7 +77,7 @@ export const useTokenPrices = (
     [requests],
   );
 
-  const { data, isFetched, isError } = useQuery<SourcedPrices>({
+  const { data, isFetched, isError, fetchStatus } = useQuery<SourcedPrices>({
     queryKey: ['token-prices', sourceId, requestKey],
 
     queryFn: async () => ({
@@ -66,11 +90,41 @@ export const useTokenPrices = (
     placeholderData: keepPreviousData,
   });
 
+  const quotable
+    = sourceId !== ''
+      && requests.some(request => getTokenAssetBinding(request.tokenId, request.networkId) !== null);
+
   const isCurrentSource = data?.sourceId === sourceId;
+  // The settled set is not React state; this re-renders once the limit passes.
+  const [, notifyExpired] = useReducer((count: number) => count + 1, 0);
+
+  useEffect(() => {
+    if (isCurrentSource || isError) {
+      settledSources.add(sourceId);
+    }
+  }, [settledSources, sourceId, isCurrentSource, isError]);
+
+  // Offline (paused) fetches never error, so they are not waited on either.
+  const waiting
+    = quotable
+      && !isCurrentSource
+      && !isError
+      && fetchStatus !== 'paused'
+      && !settledSources.has(sourceId);
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => {
+      settledSources.add(sourceId);
+      notifyExpired();
+    }, QUOTE_WAIT_LIMIT);
+    return (): void => clearTimeout(timer);
+  }, [waiting, settledSources, sourceId]);
 
   return {
     tokenPrices: isCurrentSource ? data.prices : EMPTY_PRICES,
     isFetched: isFetched && isCurrentSource,
     isError,
+    isAwaitingQuotes: waiting,
   };
 };

@@ -265,7 +265,9 @@ export const WalletMain = (): JSX.Element => {
     [displayedBalances],
   );
 
-  const { tokenPrices } = useTokenPrices(priceRequests);
+  // Until the first quotes land, the screen cannot tell whether it is in USD
+  // mode, so the headline and rows stay on skeletons instead of flipping.
+  const { tokenPrices, isAwaitingQuotes } = useTokenPrices(priceRequests);
 
   const tokens = useMemo<MainToken[]>(() => {
     return displayedBalances.map((tokenBalance) => {
@@ -338,12 +340,12 @@ export const WalletMain = (): JSX.Element => {
       const key = `${tokenBalance.tokenId}:${tokenBalance.networkId}`;
       const error = errorNetworkIds.has(tokenBalance.networkId);
       map[tokenBalance.tokenId] = {
-        loading: !error && loadingTokenKeys.has(key),
+        loading: !error && (isAwaitingQuotes || loadingTokenKeys.has(key)),
         error,
       };
     }
     return map;
-  }, [currentBalances, loadingTokenKeys, errorNetworkIds]);
+  }, [currentBalances, loadingTokenKeys, errorNetworkIds, isAwaitingQuotes]);
 
   const tokenImages = useMemo(() => {
     return tokens.map(token => token.logo);
@@ -422,7 +424,7 @@ export const WalletMain = (): JSX.Element => {
                   value: mainBalanceValue,
                   denom: mainTokenBalance === null ? '' : mainTokenBalance.denom,
                 }}
-                loading={isMainBalanceLoading}
+                loading={isMainBalanceLoading || (isAwaitingQuotes && !gnoBalanceUnavailable)}
               />
             )}
       </div>
