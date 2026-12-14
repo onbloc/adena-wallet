@@ -137,7 +137,7 @@ describe('WalletHomePage', () => {
     const onBackUpPhrase = jest.fn();
     const onOpenExploreToken = jest.fn();
     const onGetStarted = jest.fn();
-    const exploreTokens = [{ key: 'gns', name: 'Gnoswap', symbol: 'GNS', price: '$0.3851', change: '▼ 5.21%', trend: Trend.NEGATIVE }];
+    const exploreTokens = [{ key: 'gns', name: 'Gnoswap', symbol: 'GNS', imageUrl: 'https://resource.test/gns.png', price: '$0.3851', change: '▼ 5.21%', trend: Trend.NEGATIVE }];
     const page = props({ firstWallet: true, onBackUpPhrase, onGetStarted, exploreTokens, onOpenExploreToken, headline: '$0.00', headlineCaption: '0.00%', headlineSeries: [1, 2] });
     const { rerender } = await renderPage(<WalletHomePage {...page} />);
 
@@ -157,6 +157,7 @@ describe('WalletHomePage', () => {
     expect(onGetStarted).toHaveBeenCalledTimes(1);
 
     expect(screen.getByText('Explore tokens')).toBeTruthy();
+    expect(screen.root!.queryAll(node => node.type === 'Image' && (node.props.source as { uri?: string })?.uri === 'https://resource.test/gns.png')).toHaveLength(1);
     expect(screen.getByText('▼ 5.21%')).toBeTruthy();
     await fireEvent.press(screen.getByText('Gnoswap'));
     expect(onOpenExploreToken).toHaveBeenCalledWith('gns');
@@ -167,6 +168,20 @@ describe('WalletHomePage', () => {
     expect(screen.queryByText('Explore tokens')).toBeNull();
     await rerender(wrapPage(<WalletHomePage {...page} viewOnly />));
     expect(screen.queryByTestId('home-setup-cards')).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+  });
+
+  it('shows a neutral skeleton without tabs, cards or a filled card while the layout is pending', async () => {
+    const { rerender } = await renderPage(<WalletHomePage {...props({ layoutPending: true, firstWallet: true, onBackUpPhrase: jest.fn(), headlineLoading: true, headline: undefined })} />);
+
+    expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+    expect(screen.getByTestId('balance-card')).not.toHaveStyle({ backgroundColor: darkColors.action.primary });
+
+    // View-only wallets never get the first-wallet layout, so they keep the regular loading state.
+    await rerender(wrapPage(<WalletHomePage {...props({ layoutPending: true, viewOnly: true })} />));
     expect(screen.getAllByRole('tab')).toHaveLength(3);
   });
 

@@ -1,4 +1,5 @@
 import Clipboard from '@react-native-clipboard/clipboard';
+import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking, Share } from 'react-native';
 
@@ -188,7 +189,7 @@ describe('HomeScreen', () => {
     jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://x.io/7.png');
     const { navigation } = await renderScreen(HomeScreen, { env });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     await fireEvent.press(await screen.findByRole('button', { name: 'Demo' }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('NftCollection', { collection: demo });
     expect(env.container.nftService.getTokenUri).toHaveBeenCalledWith(expect.anything(), demo.packagePath, '7');
@@ -204,7 +205,7 @@ describe('HomeScreen', () => {
     jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
     await renderScreen(HomeScreen, { env });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     expect(await screen.findByText('No collectibles yet')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
   });
@@ -217,7 +218,7 @@ describe('HomeScreen', () => {
     env.container.nftService.setHidden(account, network, collection().packagePath, true);
     await renderScreen(HomeScreen, { env });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     expect(await screen.findByRole('button', { name: 'Manage NFTs' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
   });
@@ -260,7 +261,7 @@ describe('HomeScreen', () => {
 
     await renderScreen(HomeScreen, { env });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     const card = await screen.findByRole('button', { name: 'Demo' });
 
     // No artwork, so the placeholder carries the name; the owned count stays off the grid.
@@ -281,7 +282,7 @@ describe('HomeScreen', () => {
     jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
     await renderScreen(HomeScreen, { env });
 
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     const card = await screen.findByRole('button', { name: 'Demo' });
 
     anchorPopovers();
@@ -300,7 +301,7 @@ describe('HomeScreen', () => {
     await renderScreen(HomeScreen, { env });
 
     expect(screen.getByText('Gno.land Gnoswap', { exact: false })).toBeTruthy();
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
     expect(screen.getByText('NFTs are not available')).toBeTruthy();
   });
 
@@ -414,6 +415,50 @@ describe('HomeScreen', () => {
     const priced = jest.mocked(env.container.priceService.getPrices).mock.calls.flatMap(([tokens]) => tokens.map(token => token.id));
 
     expect(priced).not.toContain(gns.id);
+  });
+
+  it('keeps the first-wallet layout when a later history refresh fails', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    const history = stubHistory(env, []);
+
+    await renderScreen(HomeScreen, { env });
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+
+    history.mockRejectedValue(new Error('indexer down'));
+    await refresh();
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('Welcome to ADENA')).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
+  });
+
+  it('shows the regular empty home instead of a skeleton while offline before any history', async () => {
+    const { env } = await setupWallet();
+    const client = createQueryClient();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    const history = jest.spyOn(env.container.activityService, 'getActivities').mockReturnValue(new Promise(() => undefined));
+    // Balances are cached from an earlier visit; history never arrived.
+    const first = await renderScreen(HomeScreen, { env, client });
+
+    await waitFor(() => expect(screen.getAllByText('$0.00').length).toBeGreaterThan(0));
+    await first.unmount();
+    client.removeQueries({ queryKey: [...queryKeys.all, 'activities'] });
+    history.mockClear();
+    onlineManager.setOnline(false);
+
+    try {
+      await renderScreen(HomeScreen, { env, client });
+      expect(await screen.findByTestId('home-guide-receive')).toBeTruthy();
+      expect(screen.queryByLabelText('Loading tokens')).toBeNull();
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+      expect(history).not.toHaveBeenCalled();
+    }
+    finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it('ends the first-wallet layout once funds arrive', async () => {

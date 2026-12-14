@@ -123,13 +123,17 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const viewOnly = isWatchAccount(account);
   // First-wallet home: a signing account with no balance and no history (when the network keeps history).
   // Derived from the chain each time, so it ends for good once funds or a transaction show up.
+  // History counts once a page arrived (a failed refetch keeps it); offline before that it is unknown, not loading.
   const history = activityList.listProps;
-  const historyPending = history.supported && history.loading;
-  const firstWallet = emptyWallet && !viewOnly && !historyPending && (!history.supported || (!history.error && history.sections.length === 0));
+  const historyPending = history.supported && history.loading && !activityList.paused;
+  const historyEmpty = !history.supported || (activityList.loaded && history.sections.length === 0);
+  const firstWallet = emptyWallet && !viewOnly && !historyPending && historyEmpty;
   // An empty wallet waits for its history so the first-wallet layout does not swap in late.
   const waitingForHistory = emptyWallet && !viewOnly && historyPending;
+  // Until balances (and, for an empty wallet, history) settle, either layout could follow.
+  const layoutPending = !viewOnly && (assetsLoading || waitingForHistory);
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
-  const series = usePortfolioSeries(wallet.assets, network, !emptyWallet);
+  const { series, refetch: refetchSeries } = usePortfolioSeries(wallet.assets, network, !emptyWallet);
   const seriesTrend = series.length > 1 ? changeTrend(series[0] > 0 ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : null) : Trend.NEUTRAL;
   const pull = usePullToRefresh(() => {
     setImageRetryKey(key => key + 1);
@@ -139,7 +143,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       activityList.refetch(),
       refetchUnresolvedNftUris(queryClient, network.id),
       ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
-      ...(firstWallet ? [topTokens.refetch()] : []),
+      ...(firstWallet ? [topTokens.refetch()] : [refetchSeries()]),
     ]);
   });
 
@@ -232,10 +236,13 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       emptyGuide={emptyWallet}
       onGetStarted={handleGetStarted}
       firstWallet={firstWallet}
+      layoutPending={layoutPending}
       exploreTokens={topTokens.items.map(item => ({
         key: item.key,
         name: item.name,
         symbol: item.symbol,
+        localIcon: item.localIcon,
+        imageUrl: item.imageUrl,
         price: item.priceLabel,
         change: item.changeLabel,
         trend: item.trend,
