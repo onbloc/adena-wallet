@@ -46,6 +46,8 @@ export const queryKeys = {
   addressNftCollections: (networkId: string, address: string) => [...queryKeys.all, 'address-nft-collections', networkId, address] as const,
   addressNftItems: (networkId: string, address: string, collectionId: string) =>
     [...queryKeys.all, 'address-nft-items', networkId, address, collectionId] as const,
+  // View-only wallet input resolved to an address, keyed by the exact input so a late answer never applies to newer text.
+  watchTarget: (networkId: string, input: string) => [...queryKeys.all, 'watch-target', networkId, input] as const,
   activitySwap: (networkId: string, hash: string) => [...queryKeys.all, 'activity-swap', networkId, hash] as const,
   addressActivities: (networkId: string, address: string) => [...queryKeys.all, 'address-activities', networkId, address] as const,
   activities: (networkId: string, accountId: string, filterKey: string) =>

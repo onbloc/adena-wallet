@@ -1,17 +1,22 @@
 import Clipboard from '@react-native-clipboard/clipboard';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQuery } from '@tanstack/react-query';
 import React, { ReactElement, useRef, useState } from 'react';
 import { Keyboard } from 'react-native';
 
 import { AddWatchAccountPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { WATCH_ADDRESS_PREFIX } from '../../../services/account.service';
+import { queryKeys } from '../../../queries/query-keys';
+import { looksLikeUsername, WATCH_ADDRESS_PREFIX } from '../../../services/account.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { normalizeAddress } from '../../../utils/address';
+
+const RESOLVE_DEBOUNCE_MS = 400;
 
 // "Enter a wallet address": an address or a username resolved on the current network becomes a view-only account.
 export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddWatchAccount'>): ReactElement => {
@@ -23,6 +28,17 @@ export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<Mai
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const input = value.trim();
+  const debounced = useDebouncedValue(input, RESOLVE_DEBOUNCE_MS);
+  // A registered username shows the same valid state as an address; each input has its own query, so only the latest counts.
+  const usernameQuery = useQuery({
+    queryKey: queryKeys.watchTarget(network.id, debounced),
+    queryFn: () => accountService.resolveWatchTarget(debounced, network),
+    enabled: looksLikeUsername(debounced),
+    retry: false,
+    staleTime: 30_000,
+  });
+  const usernameResolved = debounced === input && looksLikeUsername(input) && usernameQuery.isSuccess;
 
   const handleChangeValue = (next: string): void => {
     setValue(next);
@@ -70,7 +86,7 @@ export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<Mai
       onChangeValue={handleChangeValue}
       onPaste={handlePaste}
       error={error}
-      valid={normalizeAddress(value.trim(), WATCH_ADDRESS_PREFIX) !== null}
+      valid={normalizeAddress(input, WATCH_ADDRESS_PREFIX) !== null || usernameResolved}
       submitting={submitting}
       onSubmit={handleSubmit}
       onBack={navigation.goBack}
