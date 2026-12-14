@@ -1,0 +1,4 @@
+<resources>
+    <!-- Dark status bar icons on the light launch window; values-night turns them light. -->
+    <bool name="launch_light_status_bar">true</bool>
+</resources>
