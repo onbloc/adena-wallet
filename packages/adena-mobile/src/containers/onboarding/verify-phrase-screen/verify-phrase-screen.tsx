@@ -16,6 +16,13 @@ export const VerifyPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
   const [finishVisible, setFinishVisible] = useState(false);
   const finishRef = useRef(false);
 
+  const handleOpenFinish = (): void => {
+    if (quiz.correct) {
+      finishRef.current = false;
+      setFinishVisible(true);
+    }
+  };
+
   const handleFinish = (): void => {
     finishRef.current = true;
     setFinishVisible(false);
@@ -38,7 +45,7 @@ export const VerifyPhraseScreen = ({ navigation }: NativeStackScreenProps<Onboar
       onClearSlot={quiz.clear}
       incorrect={quiz.complete && !quiz.correct}
       canContinue={quiz.correct}
-      onContinue={() => quiz.correct && setFinishVisible(true)}
+      onContinue={handleOpenFinish}
       onBack={navigation.goBack}
       finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
     />

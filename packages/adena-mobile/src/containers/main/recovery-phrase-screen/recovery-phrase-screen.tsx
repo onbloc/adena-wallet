@@ -61,6 +61,8 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
       setWords(undefined);
       setVerifying(false);
       setFinishVisible(false);
+      // A finish confirmed while the sheet was still leaving no longer counts.
+      finishRef.current = false;
     };
     const unsubscribeBlur = navigation.addListener('blur', () => {
       // The password sheet is a route over this screen, not a departure from it.
@@ -109,6 +111,13 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
     reveal.open();
   };
 
+  const handleOpenFinish = (): void => {
+    if (quiz.correct) {
+      finishRef.current = false;
+      setFinishVisible(true);
+    }
+  };
+
   const handleFinish = (): void => {
     finishRef.current = true;
     setFinishVisible(false);
@@ -132,7 +141,7 @@ export const RecoveryPhraseScreen = ({ navigation, route }: NativeStackScreenPro
         onClearSlot={quiz.clear}
         incorrect={quiz.complete && !quiz.correct}
         canContinue={quiz.correct}
-        onContinue={() => quiz.correct && setFinishVisible(true)}
+        onContinue={handleOpenFinish}
         onBack={() => setVerifying(false)}
         finishSheet={{ visible: finishVisible, onBack: () => setFinishVisible(false), onContinue: handleFinish, onDismissed: handleFinishDismissed }}
       />

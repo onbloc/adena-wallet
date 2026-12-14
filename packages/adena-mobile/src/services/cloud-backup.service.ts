@@ -315,18 +315,23 @@ export class CloudBackupService {
         ? readable.map(version => ({ name: version.name, modifiedAt: version.modifiedAt, revision: (version.header as BackupHeader).revision }))
         : [{ name: fallback.name, modifiedAt: fallback.modifiedAt, revision: parseBackupFileName(fallback.name)?.revision ?? null }];
       const [newest] = versions;
-      const address = await this.readAddressLabel(newest.name);
 
       backups.push({
         fileName: newest.name,
         modifiedAt: newest.modifiedAt,
-        ...(address && { address }),
         current: backupId === state?.backupId,
         versions: versions.map(({ name, modifiedAt, revision }) => ({ fileName: name, revision, modifiedAt, current: name === state?.fileName })),
       });
     }
 
-    return backups.sort((a, b) => b.modifiedAt - a.modifiedAt);
+    // Labels are read together; one that cannot be read leaves its backup unlabeled.
+    const labeled = await Promise.all(backups.map(async (backup) => {
+      const address = await this.readAddressLabel(backup.fileName);
+
+      return address ? { ...backup, address } : backup;
+    }));
+
+    return labeled.sort((a, b) => b.modifiedAt - a.modifiedAt);
   }
 
   // Throttled like the wallet password, with its own counter that a factory reset keeps.

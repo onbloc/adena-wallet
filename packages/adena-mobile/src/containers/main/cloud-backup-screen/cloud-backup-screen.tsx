@@ -22,6 +22,7 @@ import { useCloudBackupStatusQuery } from '../../../queries/cloud-backup.queries
 import { queryKeys } from '../../../queries/query-keys';
 import { BACKUP_PASSWORD_ISSUE_MESSAGE, evaluateBackupPassword, PasswordIssue } from '../../../security/password-policy';
 import { CloudBackupStatus } from '../../../services/cloud-backup.service';
+import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 
 // The backup password is chosen, then typed again on its own step.
@@ -39,7 +40,8 @@ const UPLOAD_CHECK_INTERVAL_MS = 10_000;
 
 // Settings > cloud backup, and the cloud option of the backup flow from Home (`start`).
 export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'CloudBackup'>): ReactElement => {
-  const { cloudBackupService } = useContainer();
+  const { cloudBackupService, backupReminder } = useContainer();
+  const bumpRevision = useSessionStore(state => state.bumpRevision);
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
   const statusQuery = useCloudBackupStatusQuery();
@@ -60,6 +62,8 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
   const startRef = useRef(false);
   // The first status decides once whether to ask for a backup (or, from the backup flow, to start one).
   const promptedRef = useRef(false);
+  // Bumped whenever the password steps are dropped, so a check or backup settling afterwards changes nothing on screen.
+  const formEpochRef = useRef(0);
   // Held only between the two steps of one backup; cleared on success, cancel, blur and background.
   const walletPasswordRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
@@ -103,9 +107,21 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
     wasUploadingRef.current = uploading;
   }, [uploading, status, providerName, showToast]);
 
+  // A backup that is in the cloud and current covers the wallet Home asks about, so Home stops asking.
+  useEffect(() => {
+    const reminderKeyringId = backupReminder.getKeyringId();
+
+    if (reminderKeyringId && status?.kind === 'backedUp' && !status.uploading && !status.outdated) {
+      backupReminder.clear(reminderKeyringId);
+      bumpRevision();
+    }
+  }, [backupReminder, bumpRevision, status]);
+
   useEffect(() => {
     const discard = (): void => {
+      formEpochRef.current += 1;
       walletPasswordRef.current = null;
+      savedRef.current = false;
       setForm(null);
       setOverwriteDescription(null);
       setSaveSheetVisible(false);
@@ -130,9 +146,18 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
   }, [navigation]);
 
   const walletPasswordGate = usePasswordGate(async (password) => {
+    const epoch = formEpochRef.current;
+
     await cloudBackupService.verifyWalletPassword(password);
+
+    // Left or backgrounded meanwhile: the password is not kept.
+    if (epoch !== formEpochRef.current) {
+      return;
+    }
+
     walletPasswordRef.current = password;
     setNotice(undefined);
+    setOverwriteDescription(null);
     setForm(EMPTY_FORM);
   }, { prompt: { title: 'Back up wallet', cancel: 'Use password' } });
 
@@ -168,7 +193,9 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
   }, { prompt: { title: 'Delete backup', cancel: 'Use password' } });
 
   const discardForm = (): void => {
+    formEpochRef.current += 1;
     walletPasswordRef.current = null;
+    savedRef.current = false;
     setForm(null);
     setOverwriteDescription(null);
     setSaveSheetVisible(false);
@@ -190,6 +217,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
 
     submittingRef.current = true;
     setSubmitting(true);
+    const epoch = formEpochRef.current;
 
     try {
       const created = await cloudBackupService.createBackup({ walletPassword, backupPassword: form.password, confirmPassword: form.confirmPassword, overwrite });
@@ -197,10 +225,18 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
       // An upload still running shows on the page; its confirmation waits for it.
       wasUploadingRef.current = created.kind === 'backedUp' && created.uploading !== undefined;
       setStatus(created);
-      discardForm();
-      setCompleted(!wasUploadingRef.current);
+
+      // Dropped meanwhile (e.g. backgrounded): the status updates, without the confirmation screen.
+      if (epoch === formEpochRef.current) {
+        discardForm();
+        setCompleted(!wasUploadingRef.current);
+      }
     }
     catch (error) {
+      if (epoch !== formEpochRef.current) {
+        return;
+      }
+
       if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
         updateForm({ step: 'create', confirmPassword: '', passwordError: error.message });
       }
@@ -258,6 +294,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
       return;
     }
 
+    savedRef.current = false;
     setSaveSheetVisible(true);
   };
 
@@ -331,6 +368,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
       openWalletPasswordGate();
     }
     else if (status.kind === 'none') {
+      startRef.current = false;
       setStartSheetVisible(true);
     }
   }, [openWalletPasswordGate, startRequested, status]);

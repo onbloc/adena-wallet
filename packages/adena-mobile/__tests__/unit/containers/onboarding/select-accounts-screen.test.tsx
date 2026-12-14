@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SelectAccountsScreen } from '../../../../src/containers/onboarding/select-accounts-screen';
 import { HdAccountPreview } from '../../../../src/services/hd-account-preview';
@@ -79,14 +79,27 @@ describe('SelectAccountsScreen', () => {
   });
 
   it('shows the search for wallets until the first accounts are derived', async () => {
+    const derive = HdAccountPreview.prototype.derive;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    jest.spyOn(HdAccountPreview.prototype, 'derive').mockImplementation(async function (this: HdAccountPreview, ...args) {
+      await held;
+      return derive.apply(this, args);
+    });
     await renderScreen(SelectAccountsScreen);
 
     expect(screen.getByText('Searching for wallets')).toBeTruthy();
     expect(screen.getByText('Your wallets will appear below.')).toBeTruthy();
     expect(screen.getByTestId('select-accounts-searching')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+
+    await act(async () => release());
     expect(await screen.findByText('Select wallets to import', undefined, { timeout: 10_000 })).toBeTruthy();
     expect(screen.queryByTestId('select-accounts-searching')).toBeNull();
+    jest.restoreAllMocks();
   });
 
   it('holds Import until every listed balance has loaded', async () => {

@@ -50,6 +50,7 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       return;
     }
 
+    acceptedRef.current = false;
     setSaveSheetVisible(true);
   };
 

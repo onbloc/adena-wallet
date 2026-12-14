@@ -218,6 +218,65 @@ describe('CloudBackupScreen', () => {
     jest.restoreAllMocks();
   });
 
+  it('stops the Home reminder once the backup is in the cloud', async () => {
+    const { env, account } = await setupWallet();
+
+    env.container.backupReminder.require(account.keyringId);
+    await renderScreen(CloudBackupScreen, { env, params: { start: true } });
+    await enterWalletPassword();
+    await enterBackupPassword();
+    await screen.findByText('Backed up to iCloud', undefined, AFTER_SHEET);
+
+    expect(env.container.backupReminder.getKeyringId()).toBeNull();
+  });
+
+  it('keeps nothing from a wallet password check or a save reminder cut short by the background', async () => {
+    const { env } = await setupWallet();
+    const listeners: ((state: string) => void)[] = [];
+
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_event: string, listener: (state: string) => void) => {
+      listeners.push(listener);
+      return { remove: jest.fn() };
+    }) as never);
+    const verify = env.container.cloudBackupService.verifyWalletPassword.bind(env.container.cloudBackupService);
+    let release: () => void = () => undefined;
+    const held = jest.spyOn(env.container.cloudBackupService, 'verifyWalletPassword').mockImplementationOnce(async (password) => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return verify(password);
+    });
+
+    await renderScreen(CloudBackupScreen, { env });
+    await startBackup();
+    await enterWalletPassword();
+    await act(async () => listeners.forEach(listener => listener('background')));
+    await act(async () => release());
+    expect(held).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Create your recovery password')).toBeNull();
+
+    // Continue on the reminder, then the background before the sheet finished leaving.
+    await fireEvent.press(screen.getByRole('button', { name: 'Create a password' }));
+    await enterWalletPassword();
+    await choosePassword();
+    await confirmPassword();
+    await acknowledgeSave();
+    await act(async () => listeners.forEach(listener => listener('background')));
+
+    // The next reminder closed with Back must not back up.
+    await fireEvent.press(screen.getByRole('button', { name: 'Create a password' }));
+    await enterWalletPassword();
+    await choosePassword();
+    await confirmPassword();
+    await screen.findByText('Save this password');
+    await fireEvent.press(screen.getByTestId('save-password-back'));
+    await act(() => new Promise(resolve => setTimeout(resolve, 600)));
+
+    expect(env.cloudBackupStore.files.size).toBe(0);
+    expect(screen.getByText('Confirm your backup password')).toBeTruthy();
+    jest.restoreAllMocks();
+  });
+
   it('shows an outdated backup and backs up again', async () => {
     const { env, account } = await setupWallet();
 

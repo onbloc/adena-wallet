@@ -96,7 +96,8 @@ describe('RootNavigator', () => {
     useSessionStore.setState({ status: SessionStatus.UNLOCKED });
     await renderRoot();
     expect(screen.getByText('MainTabs')).toBeTruthy();
-    expect(navigationRef.getRootState()?.routeNames).toHaveLength(37);
+    expect(navigationRef.getRootState()?.routeNames).toHaveLength(38);
+    expect(navigationRef.getRootState()?.routeNames).toContain('BackupMethod');
 
     await act(async () => navigationRef.navigate('DappRequest'));
     expect(await screen.findByText('DappRequestScreen')).toBeTruthy();
