@@ -3,15 +3,25 @@ import React, { ReactElement, useEffect, useState } from 'react';
 
 import { RecipientItem, SendRecipientPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
+import { ActivityFilterKind } from '../../../domain/activity';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { recentRecipients } from '../../../presenters/activity.presenter';
+import { useActivitiesQuery } from '../../../queries/activity.queries';
+import { formatAddress } from '../../../utils/address';
+
+const ALL_ACTIVITY = { kind: ActivityFilterKind.ALL } as const;
+const RECENT_LIMIT = 3;
 
 export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendRecipient'>): ReactElement => {
   const tokenId = route.params?.tokenId;
   const scannedAddress = route.params?.scannedAddress;
   const { accountService, chainRegistry, addressBookService } = useContainer();
-  const { accounts, account: current, network } = useWalletSnapshot();
+  const { accounts, account: current, address: currentAddress, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
+  // Recent recipients come from the account's on-chain send history (shared with Activity), so they follow
+  // the account across devices and reinstalls; networks without a history API show none.
+  const history = useActivitiesQuery(current, network, ALL_ACTIVITY);
 
   const [appliedScan, setAppliedScan] = useState<string>();
 
@@ -48,6 +58,11 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   // Saved and own entries narrow by name or address as the user types.
   const needle = trimmed.toLowerCase();
   const matches = (item: RecipientItem): boolean => needle.length === 0 || item.label.toLowerCase().includes(needle) || item.address.includes(needle);
+  const nameOf = (target: string): string | undefined => addressBookService.findByAddress(target)?.name
+    ?? accounts.find(item => accountService.getAddress(item, network) === target)?.name;
+  const recent = recentRecipients(history.data?.pages, RECENT_LIMIT, currentAddress ? [currentAddress] : [])
+    .map(item => ({ key: item, label: nameOf(item) ?? formatAddress(item), address: item }))
+    .filter(matches);
   const addressBook = addressBookService.getEntriesFor(network)
     .map(entry => ({ key: entry.id, label: entry.name, address: entry.address }))
     .filter(matches);
@@ -66,7 +81,8 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
       onChangeQuery={setQuery}
       onScan={handleScan}
       result={address ? { key: address, label: saved?.name ?? own?.name ?? 'Address', address } : undefined}
-      error={trimmed.length > 0 && !valid && addressBook.length === 0 && myAccounts.length === 0 ? `Enter a valid ${network.chainName} address.` : undefined}
+      error={trimmed.length > 0 && !valid && recent.length === 0 && addressBook.length === 0 && myAccounts.length === 0 ? `Enter a valid ${network.chainName} address.` : undefined}
+      recent={recent}
       addressBook={addressBook}
       myAccounts={myAccounts}
       onSelectRecipient={handleSelectRecipient}

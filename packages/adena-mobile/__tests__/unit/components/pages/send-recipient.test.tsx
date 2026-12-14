@@ -13,6 +13,7 @@ const props = (overrides: Partial<SendRecipientPageProps> = {}): SendRecipientPa
   onChangeQuery: jest.fn(),
   onScan: jest.fn(),
   result: { key: 'result', label: 'Unknown address', address: resultAddress },
+  recent: [{ key: 'recent-1', label: 'g1us84...5anjlj', address: bookAddress }],
   addressBook: [{ key: 'book-1', label: 'Alice', address: bookAddress }],
   myAccounts: [{ key: 'acc-2', label: 'Account 2', address: accountAddress }],
   onSelectRecipient: jest.fn(),
@@ -27,8 +28,11 @@ describe('SendRecipientPage', () => {
     await renderPage(<SendRecipientPage {...page} />);
 
     expect(screen.getByTestId('recipient-result')).toBeTruthy();
-    expect(screen.getByText('Address book')).toBeTruthy();
-    expect(screen.getByText('Your wallets')).toBeTruthy();
+    // Recent, then your wallets, then saved contacts.
+    expect(screen.getAllByText(/^(Recent|Your wallets|Address book)$/).map(node => node.props.children)).toEqual(['Recent', 'Your wallets', 'Address book']);
+    expect(screen.getByLabelText('Search name or address')).toHaveProp('autoFocus', true);
+    // An unnamed recent recipient is titled by its short address only.
+    await fireEvent.press(screen.getByRole('button', { name: 'g1us84...5anjlj' }));
     await fireEvent.changeText(screen.getByLabelText('Search name or address'), resultAddress);
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     await fireEvent.press(screen.getByTestId('recipient-result'));
@@ -39,18 +43,20 @@ describe('SendRecipientPage', () => {
 
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(1, resultAddress);
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(2, '');
-    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(1, resultAddress);
-    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(2, bookAddress);
-    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(3, accountAddress);
+    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(1, bookAddress);
+    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(2, resultAddress);
+    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(3, bookAddress);
+    expect(page.onSelectRecipient).toHaveBeenNthCalledWith(4, accountAddress);
     expect(page.onScan).toHaveBeenCalledTimes(1);
     expect(page.onClose).toHaveBeenCalledTimes(1);
   });
 
   it('shows the validation error and hides empty sections', async () => {
-    await renderPage(<SendRecipientPage {...props({ query: 'g1invalid', result: undefined, error: 'Invalid address', addressBook: [], myAccounts: [] })} />);
+    await renderPage(<SendRecipientPage {...props({ query: 'g1invalid', result: undefined, error: 'Invalid address', recent: [], addressBook: [], myAccounts: [] })} />);
 
     expect(screen.getByText('Invalid address')).toBeTruthy();
     expect(screen.queryByTestId('recipient-result')).toBeNull();
+    expect(screen.queryByText('Recent')).toBeNull();
     expect(screen.queryByText('Address book')).toBeNull();
     expect(screen.queryByText('Your wallets')).toBeNull();
   });

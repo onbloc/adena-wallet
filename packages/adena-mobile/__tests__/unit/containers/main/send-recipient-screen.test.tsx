@@ -3,17 +3,24 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendRecipientScreen } from '../../../../src/containers/main/send-recipient-screen';
+import { Activity } from '../../../../src/domain/activity';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }) => {
+const SAVED = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
+  ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
+
+const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] = [], supported = true) => {
+  const getActivities = jest.fn(async () => ({ items: history, cursor: null, hasNext: false }));
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1self' },
+    activityService: { isSupported: () => supported, getActivities },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
-    addressBookService: { getEntriesFor: () => [], findByAddress: () => undefined },
+    addressBookService: { getEntriesFor: () => [], findByAddress: (value: string) => (value === SAVED ? { name: 'Alice' } : undefined) },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
@@ -26,7 +33,7 @@ const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }) => 
   );
   const view = await render(tree(params));
 
-  return { navigation, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
+  return { navigation, getActivities, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
 };
 
 describe('SendRecipientScreen', () => {
@@ -84,5 +91,35 @@ describe('SendRecipientScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByLabelText('Search name or address').props.value).toBe('');
     expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
+  });
+
+  it('lists recent recipients from the send history, named when known, and picks them', async () => {
+    const history = [
+      sent('h1', ADDRESS),
+      sent('h2', SAVED),
+      sent('h3', ADDRESS),
+      sent('h4', 'g1self'),
+      sent('h5', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { status: 'FAIL' }),
+      sent('h6', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { direction: 'in' }),
+    ];
+    const { navigation } = await setup({ tokenId: 'ugnot' }, history);
+
+    expect(await screen.findByText('Recent')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /g1manf/ })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' }));
+    expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: SAVED, tokenId: 'ugnot' });
+
+    // Typing narrows the recent list too.
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), 'ali');
+    expect(screen.queryByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' })).toBeTruthy();
+  });
+
+  it('shows no recent section without history support', async () => {
+    const { getActivities } = await setup({ tokenId: 'ugnot' }, [sent('h1', ADDRESS)], false);
+
+    expect(screen.queryByText('Recent')).toBeNull();
+    expect(getActivities).not.toHaveBeenCalled();
   });
 });
