@@ -73,3 +73,7 @@ yarn-error.log
 !.yarn/sdks
 !.yarn/versions
 storybook-static
+
+# Firebase app config: kept out of the public repo, provided per build
+android/app/google-services.json
+ios/AdenaMobile/GoogleService-Info.plist
