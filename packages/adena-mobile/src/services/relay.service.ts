@@ -5,7 +5,7 @@ import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus } from '../domain/dapp';
-import { RelayClient, RelayInboundMessage } from '../infrastructure/relay/relay-client';
+import { RelayClient, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
   deriveSessionKey,
@@ -41,6 +41,9 @@ export const MAX_RELAY_SESSIONS = 20;
 const RESET_NOTICE_MS = 3_000;
 // Unsent answers kept at most; none outlives the request it answers.
 const MAX_OUTBOX = 50;
+// A refusal is given up on these rather than retried: a full store clears only as stored requests are acked, and
+// retried refusals would spend the publish budget wallet results need.
+const GIVE_UP_CODES = ['topic_full', 'storage_full', 'rate_limited'];
 
 const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
 
@@ -68,6 +71,22 @@ interface PendingPairing {
 
 // Returns false when the request could not be queued.
 export type RelayRequestHandler = (request: DappRequest) => boolean;
+
+// 'retry' when the request could not be queued yet; queued requests await the user, refused ones are answered at once.
+type SessionOutcome = 'done' | 'retry' | { queued: DappRequest } | { refused: DappResponse };
+
+// Beyond the cap, refusals go first so they never push out the result of a signature or broadcast.
+const capOutbox = (entries: RelayOutboxEntry[]): RelayOutboxEntry[] => {
+  const excess = entries.length - MAX_OUTBOX;
+
+  if (excess <= 0) {
+    return entries;
+  }
+
+  const evicted = entries.filter(entry => entry.refused).slice(0, excess);
+
+  return entries.filter(entry => !evicted.includes(entry)).slice(-MAX_OUTBOX);
+};
 
 // Connects web dApps through the Adena relay: pairing from a scanned QR, then signing requests per session.
 export class RelayService {
@@ -201,10 +220,9 @@ export class RelayService {
       return true;
     }
 
-    // Kept before sending: a lost connection must not lose the result of a signature or broadcast.
     const entry = { topic, response, createdAt: this.now() };
 
-    this.repository.saveOutbox([...this.otherAnswers(topic, response.requestId), entry].slice(-MAX_OUTBOX));
+    this.storeAnswer(entry);
     await this.deliverAnswer(session, entry);
     return true;
   }
@@ -330,7 +348,15 @@ export class RelayService {
       // Answered before a restart or a lost connection: the stored answer is sent instead of asking again.
       if (typeof requestId === 'string' && this.repository.getOutbox().some(item => item.topic === topic && item.response.requestId === requestId)) {
         this.remember(messageId);
-        this.unacked.set(ackKey(topic, requestId), messageId);
+
+        // Another message with this id already waits for the answer; this one is a duplicate.
+        if (this.unacked.has(ackKey(topic, requestId))) {
+          this.client?.ack(topic, messageId);
+        }
+        else {
+          this.unacked.set(ackKey(topic, requestId), messageId);
+        }
+
         this.retryAnswers();
         return;
       }
@@ -352,7 +378,14 @@ export class RelayService {
 
       if (outcome !== 'done') {
         this.remember(messageId);
-        this.unacked.set(ackKey(topic, outcome.requestId), messageId);
+
+        if ('queued' in outcome) {
+          this.unacked.set(ackKey(topic, outcome.queued.requestId), messageId);
+        }
+        else {
+          this.refuse(session, messageId, outcome.refused);
+        }
+
         return;
       }
     }
@@ -402,8 +435,7 @@ export class RelayService {
     }
   }
 
-  // 'retry' when the request could not be queued yet; the queued request when it awaits the user.
-  private receiveSessionMessage(session: RelaySession, body: unknown): 'done' | 'retry' | DappRequest {
+  private receiveSessionMessage(session: RelaySession, body: unknown): SessionOutcome {
     const type = relayMessageType(body);
 
     if (type === RelayMessageType.SESSION_DELETE) {
@@ -444,11 +476,7 @@ export class RelayService {
       };
     }
     catch (error) {
-      if (requestId) {
-        this.send(session, { type: RelayMessageType.RESPONSE, id: requestId, response: failure(requestId, error) }, RelayTtl.RESPONSE).catch(() => undefined);
-      }
-
-      return 'done';
+      return requestId ? { refused: failure(requestId, error) } : 'done';
     }
 
     if (!this.requestHandler) {
@@ -458,11 +486,29 @@ export class RelayService {
     if (!this.requestHandler(request)) {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
-      this.send(session, { type: RelayMessageType.RESPONSE, id: request.requestId, response: failure(request.requestId, busy) }, RelayTtl.RESPONSE).catch(() => undefined);
-      return 'done';
+      return { refused: failure(request.requestId, busy) };
     }
 
-    return request;
+    return { queued: request };
+  }
+
+  // A refusal goes through the outbox like any answer, so the request is acked only once the refusal is sent.
+  private refuse(session: RelaySession, messageId: string, response: DappResponse): void {
+    const key = ackKey(session.topic, response.requestId);
+
+    // A request with this id still waits for the user; its answer covers this one.
+    if (this.unacked.has(key)) {
+      this.client?.ack(session.topic, messageId);
+      return;
+    }
+
+    const entry = { topic: session.topic, response, createdAt: this.now(), refused: true };
+
+    this.unacked.set(key, messageId);
+
+    if (this.storeAnswer(entry)) {
+      this.deliverAnswer(session, entry).catch(() => undefined);
+    }
   }
 
   private dropPairing(topic: string, error?: Error): void {
@@ -500,6 +546,22 @@ export class RelayService {
     return this.repository.getOutbox().filter(item => !(item.topic === topic && item.response.requestId === requestId));
   }
 
+  // Kept before sending: a lost connection must not lose an answer, least of all the result of a signature or broadcast.
+  // False when the outbox is full of wallet results and the entry, a refusal, was given up at once.
+  private storeAnswer(entry: RelayOutboxEntry): boolean {
+    const all = [...this.otherAnswers(entry.topic, entry.response.requestId), entry];
+    const kept = capOutbox(all);
+
+    this.repository.saveOutbox(kept);
+    this.giveUpRefusals(all.filter(item => !kept.includes(item)));
+    return kept.includes(entry);
+  }
+
+  // A refusal no longer kept is not sent; its request is acked so it neither holds a topic slot nor looks pending.
+  private giveUpRefusals(dropped: RelayOutboxEntry[]): void {
+    dropped.filter(entry => entry.refused).forEach(entry => this.ackRequest(entry.topic, entry.response.requestId));
+  }
+
   // Sends an answer and only then forgets it and acks the request it answers.
   private async deliverAnswer(session: RelaySession, entry: RelayOutboxEntry): Promise<void> {
     const key = ackKey(entry.topic, entry.response.requestId);
@@ -515,6 +577,14 @@ export class RelayService {
       this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
       this.ackRequest(entry.topic, entry.response.requestId);
     }
+    catch (error) {
+      if (entry.refused && error instanceof RelayError && GIVE_UP_CODES.includes(error.code)) {
+        this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
+        this.giveUpRefusals([entry]);
+      }
+
+      throw error;
+    }
     finally {
       this.sending.delete(key);
     }
@@ -527,9 +597,15 @@ export class RelayService {
 
     if (live.length !== outbox.length) {
       this.repository.saveOutbox(live);
+      this.giveUpRefusals(outbox.filter(entry => !live.includes(entry)));
     }
 
-    live.forEach((entry) => {
+    // A refusal waits for its request to be delivered again: sent first, the request would arrive unanswered and be
+    // asked anew. Wallet results go at once and ahead of refusals; a request already answered is caught as processed.
+    const results = live.filter(entry => !entry.refused);
+    const refusals = live.filter(entry => entry.refused && this.unacked.has(ackKey(entry.topic, entry.response.requestId)));
+
+    [...results, ...refusals].forEach((entry) => {
       this.deliverAnswer(this.findSession(entry.topic)!, entry).catch(() => undefined);
     });
   }

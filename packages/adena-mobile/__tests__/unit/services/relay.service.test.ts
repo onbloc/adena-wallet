@@ -1,6 +1,6 @@
 import { buildCallbackUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappMethod, DappRequest, DappResponseStatus } from '../../../src/domain/dapp';
-import { RelayClient, RelayInboundMessage, RelayPublishOptions } from '../../../src/infrastructure/relay/relay-client';
+import { RelayClient, RelayError, RelayInboundMessage, RelayPublishOptions } from '../../../src/infrastructure/relay/relay-client';
 import { createRelayKeyPair, deriveSessionKey, openRelayMessage, relayTopicOf, sealRelayMessage } from '../../../src/relay/relay-crypto';
 import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { StorageConnectedAppRepository } from '../../../src/repositories/connected-app.repository';
@@ -20,7 +20,7 @@ class FakeRelayClient implements RelayClient {
   published: { topic: string; message: string; options: RelayPublishOptions }[] = [];
   acked: string[] = [];
   started = false;
-  failPublish = false;
+  failPublish: boolean | Error = false;
   private listener: ((message: RelayInboundMessage) => void) | null = null;
 
   history: string[][] = [];
@@ -40,7 +40,7 @@ class FakeRelayClient implements RelayClient {
 
   async publish(topic: string, message: string, options: RelayPublishOptions): Promise<string> {
     if (this.failPublish) {
-      throw new Error('offline');
+      throw this.failPublish instanceof Error ? this.failPublish : new Error('offline');
     }
 
     this.published.push({ topic, message, options });
@@ -328,6 +328,178 @@ describe('RelayService', () => {
       expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'response', id: 'r1' });
       expect(repository.getOutbox()).toEqual([]);
     });
+
+    const flush = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+
+    it('keeps a queue-full refusal and acks the request only once the refusal is sent', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      service.setRequestHandler(() => false);
+      client.failPublish = true;
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      expect(client.acked).not.toContain('m-busy');
+      expect(repository.getOutbox()).toEqual([expect.objectContaining({ topic: sessionTopic, refused: true, response: expect.objectContaining({ requestId: 'r1' }) })]);
+
+      // Redelivered in the same run: the stored refusal goes out, the request is not offered to the queue again.
+      const offered: DappRequest[] = [];
+
+      service.setRequestHandler(request => offered.push(request) > 0);
+      client.failPublish = false;
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      expect(offered).toEqual([]);
+      expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'REQUEST_IN_PROGRESS' } } });
+      expect(client.acked).toContain('m-busy');
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
+    it('resends an invalid-request refusal after a restart', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+      const invalid = sealRelayMessage(sessionKey, { type: 'request', id: 'r9', method: 'connect', expiresAt: NOW + 1000 });
+
+      client.failPublish = true;
+      client.deliver(sessionTopic, 'm-bad', invalid);
+      await flush();
+      expect(client.acked).not.toContain('m-bad');
+
+      const restartedClient = new FakeRelayClient();
+      const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+
+      restartedClient.deliver(sessionTopic, 'm-bad', invalid);
+      await flush();
+
+      expect(restarted.getTopics()).toEqual([sessionTopic]);
+      expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r9', response: { error: { message: 'Unsupported method connect' } } });
+      expect(restartedClient.acked).toContain('m-bad');
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
+    it('does not refuse a request whose id still waits for the user', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+      const before = client.published.length;
+
+      client.deliver(sessionTopic, 'm-dup', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
+      await flush();
+
+      expect(client.published).toHaveLength(before);
+      expect(client.acked).toContain('m-dup');
+      expect(client.acked).not.toContain('m-req');
+
+      await service.handleCallback(answer(received[0]));
+      expect(client.acked).toContain('m-req');
+    });
+
+    it('evicts refusals before wallet results when the outbox is full', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+      const results = Array.from({ length: 50 }, (_, index) => ({
+        topic: sessionTopic, response: { requestId: `s${index}`, status: DappResponseStatus.SUCCESS }, createdAt: NOW,
+      }));
+      const before = client.published.length;
+
+      repository.saveOutbox(results);
+      service.setRequestHandler(() => false);
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey, 'busy'));
+      await flush();
+
+      expect(repository.getOutbox()).toEqual(results);
+      // Given up at once: not sent, and acked rather than left looking pending.
+      expect(client.published).toHaveLength(before);
+      expect(client.acked).toContain('m-busy');
+    });
+
+    it('gives up a rate-limited refusal and resends wallet results ahead of refusals', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      service.setRequestHandler(() => false);
+      client.failPublish = new RelayError('rate_limited', 'slow down');
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      expect(client.acked).toContain('m-busy');
+      expect(repository.getOutbox()).toEqual([]);
+
+      // Stored refusal still waiting (offline), then a wallet result stored after it.
+      client.failPublish = true;
+      client.deliver(sessionTopic, 'm-bad', sealRelayMessage(sessionKey, { type: 'request', id: 'r2', method: 'connect', expiresAt: NOW + 1000 }));
+      service.setRequestHandler(request => received.push(request) > 0);
+      client.deliver(sessionTopic, 'm-req', signRequest(sessionKey, 'r3'));
+      await expect(service.handleCallback(answer(received[0]))).rejects.toThrow('offline');
+
+      client.failPublish = false;
+      const before = client.published.length;
+
+      service.start();
+      await flush();
+
+      expect(client.published.slice(before).map(item => (openRelayMessage(sessionKey, item.message) as { id: string }).id)).toEqual(['r3', 'r2']);
+    });
+
+    it('gives up a refusal and acks its request when the topic is full, so the topic can drain', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      service.setRequestHandler(() => false);
+      client.failPublish = new RelayError('topic_full', 'topic is full');
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      expect(client.acked).toContain('m-busy');
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
+    it('keeps a stored refusal after a restart until its request is delivered again', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      service.setRequestHandler(() => false);
+      client.failPublish = true;
+      client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      const restartedClient = new FakeRelayClient();
+      const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+      const offered: DappRequest[] = [];
+
+      restarted.setRequestHandler(request => offered.push(request) > 0);
+      restarted.start();
+      await flush();
+
+      // Sent now, the redelivered request would find nothing stored and be asked as a new one.
+      expect(restartedClient.published).toEqual([]);
+
+      restartedClient.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
+      await flush();
+
+      expect(offered).toEqual([]);
+      expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { code: 'REQUEST_IN_PROGRESS' } } });
+      expect(restartedClient.acked).toContain('m-busy');
+    });
+
+    it('acks a second message with an id whose stored answer is still unsent, keeping the first for that answer', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.failPublish = true;
+      client.deliver(sessionTopic, 'm-bad', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
+      await flush();
+      client.deliver(sessionTopic, 'm-dup', signRequest(sessionKey));
+      await flush();
+
+      expect(client.acked).toContain('m-dup');
+      expect(client.acked).not.toContain('m-bad');
+
+      client.failPublish = false;
+      client.deliver(sessionTopic, 'm-bad', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
+      await flush();
+
+      expect(received).toEqual([]);
+      expect(client.acked).toContain('m-bad');
+    });
   });
 
   it('answers invalid or unsupported session requests with a failure', async () => {
@@ -350,6 +522,9 @@ describe('RelayService', () => {
     service.setRequestHandler(() => false);
     client.deliver(sessionTopic, 'm1', request('r1'));
     expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { code: 'REQUEST_IN_PROGRESS' } } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(client.acked).toContain('m1');
 
     service.setRequestHandler(null);
     client.deliver(sessionTopic, 'm2', request('r2'));

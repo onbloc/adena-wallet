@@ -18,6 +18,8 @@ export interface RelayOutboxEntry {
   topic: string;
   response: DappResponse;
   createdAt: number;
+  // Set for a request refused on arrival (invalid, or the queue was full); evicted first when the outbox is full.
+  refused?: boolean;
 }
 
 interface RelayDocument {
