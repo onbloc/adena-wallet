@@ -44,6 +44,12 @@ platform :ios do
       output_name: 'AdenaMobile.ipa'
     )
 
+    # The plist is copied into the bundle only when present; a build without it has no push.
+    ipa_entries = sh('unzip', '-Z1', lane_context[SharedValues::IPA_OUTPUT_PATH], log: false)
+    unless ipa_entries.lines.map(&:strip).include?('Payload/AdenaMobile.app/GoogleService-Info.plist')
+      UI.user_error!('GoogleService-Info.plist is missing from the IPA')
+    end
+
     upload_to_testflight(
       api_key: api_key,
       ipa: 'build/ios/AdenaMobile.ipa',

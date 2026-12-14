@@ -178,9 +178,9 @@ ADENA_UPLOAD_KEY_PASSWORD=...
 
 ### Beta uploads (TestFlight / Play internal testing)
 
-`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on a `mobile-v*` tag push (both stores) or by hand from the Actions tab (pick `both`, `ios` or `android`; any branch). Only people in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`) can run it.
+`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-v*` tag push (both stores) or by hand from the Actions tab (pick `both`, `ios` or `android`; any branch). Only people in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`) can run it. iOS builds on the `xcode-27` runner.
 
-Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run never reuses a number. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
+Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Raise the offset if a store already holds a higher number. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
 
 Secrets on the `mobile-release` environment:
 
@@ -193,6 +193,8 @@ Secrets on the `mobile-release` environment:
 | `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD` | Upload key credentials |
 | `PLAY_SERVICE_ACCOUNT_JSON` | Google Cloud service account JSON key |
 
+The Firebase config comes from the repository secrets `GOOGLE_SERVICES_JSON_B64` and `GOOGLE_SERVICE_INFO_PLIST_B64` (see *Push notifications (FCM)*). The run fails if either is missing, and the iOS lane fails if the IPA does not contain `GoogleService-Info.plist`.
+
 Repository variables (optional): `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
 
 One-time setup:
@@ -201,8 +203,6 @@ One-time setup:
 2. **Play Console**: create the app `app.adena`, enroll in Play App Signing, and upload the first AAB by hand (`./gradlew bundleRelease -PADENA_VERSION_CODE=1`); the API cannot create an app. Then add the Play App Signing SHA-1 to the Android OAuth client (*Cloud backup*, step 2).
 3. **Service account**: in Google Cloud, create a service account and a JSON key, enable the *Google Play Android Developer API*, then invite the account's email in Play Console → *Users and permissions* with release permissions for this app.
 4. **Testers**: add internal testers in TestFlight and in Play Console → *Internal testing* → *Testers*.
-
-TestFlight asks for export compliance on every build until `ITSAppUsesNonExemptEncryption` is set in `Info.plist`.
 
 ### Trying the dApp flow
 

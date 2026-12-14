@@ -5,7 +5,7 @@ name: Mobile Beta
 on:
   push:
     tags:
-      - mobile-v*
+      - adena-wallet/mobile-v*
   workflow_dispatch:
     inputs:
       platform:
@@ -28,7 +28,7 @@ jobs:
   authorize:
     runs-on: ubuntu-latest
     outputs:
-      build-number: ${{ steps.build-number.outputs.value }}
+      build-base: ${{ steps.build-base.outputs.value }}
     steps:
       # triggering_actor, not actor, so a re-run is checked against whoever re-ran it.
       - name: Check actor is allowed to upload
@@ -53,22 +53,23 @@ jobs:
           echo "::error::$ACTOR is not allowed to upload mobile builds"
           exit 1
 
-      # One number for both stores; run_attempt keeps a re-run from reusing a number the store already has.
-      - name: Compute build number
-        id: build-number
+      # Each upload job adds its own run_attempt: "Re-run failed jobs" reuses this job's output,
+      # so adding it here would hand the retried store the number it may already have.
+      - name: Compute build number base
+        id: build-base
         env:
           OFFSET: ${{ vars.MOBILE_BUILD_NUMBER_OFFSET || '100' }}
           RUN_NUMBER: ${{ github.run_number }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          value=$(( OFFSET + RUN_NUMBER * 10 + RUN_ATTEMPT ))
-          echo "build number $value"
+          value=$(( OFFSET + RUN_NUMBER * 10 ))
+          echo "build number base $value"
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
   ios:
     needs: authorize
     if: inputs.platform == 'both' || inputs.platform == 'ios' || github.event_name == 'push'
-    runs-on: macos-latest
+    # The project is built with Xcode 27 (see ios/Podfile); macos-latest still defaults to Xcode 26.
+    runs-on: xcode-27
     timeout-minutes: 90
     environment: mobile-release
     defaults:
@@ -76,6 +77,8 @@ jobs:
         working-directory: packages/adena-mobile
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/setup
 
@@ -91,10 +94,30 @@ jobs:
         working-directory: packages/adena-mobile/ios
         run: bundle exec pod install
 
+      # The file is not committed; without it the build succeeds but ships without push.
+      - name: Write Firebase config
+        env:
+          CONFIG_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
+        run: |
+          if [ -z "$CONFIG_B64" ]; then
+            echo "::error::GOOGLE_SERVICE_INFO_PLIST_B64 is not set"
+            exit 1
+          fi
+          printf '%s' "$CONFIG_B64" | base64 --decode > ios/AdenaMobile/GoogleService-Info.plist
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' ios/AdenaMobile/GoogleService-Info.plist)
+          if [ "$bundle_id" != app.adena.Adena ]; then
+            echo "::error::GoogleService-Info.plist is for $bundle_id, not app.adena.Adena"
+            exit 1
+          fi
+
       - name: Write App Store Connect API key
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
+          if [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::ASC_KEY_P8 is not set"
+            exit 1
+          fi
           key="$RUNNER_TEMP/asc-api-key.p8"
           printf '%s\n' "$ASC_KEY_P8" > "$key"
           chmod 600 "$key"
@@ -105,8 +128,19 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          BUILD_NUMBER: ${{ needs.authorize.outputs.build-number }}
+          BUILD_BASE: ${{ needs.authorize.outputs.build-base }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
+          if [ -z "$BUILD_BASE" ]; then
+            echo "::error::authorize did not output a build number base"
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" -gt 9 ]; then
+            echo "::error::attempt $RUN_ATTEMPT would reuse the next run's build number; start a new run"
+            exit 1
+          fi
+          export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
+          echo "build number $BUILD_NUMBER"
           xcodebuild -version
           bundle exec fastlane ios beta
 
@@ -125,6 +159,8 @@ jobs:
         working-directory: packages/adena-mobile
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: ./.github/actions/setup
 
@@ -142,10 +178,26 @@ jobs:
           bundler-cache: true
           working-directory: packages/adena-mobile
 
+      # The file is not committed; without it the Google Services plugin is skipped and push is unavailable.
+      - name: Write Firebase config
+        env:
+          CONFIG_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$CONFIG_B64" ]; then
+            echo "::error::GOOGLE_SERVICES_JSON_B64 is not set"
+            exit 1
+          fi
+          printf '%s' "$CONFIG_B64" | base64 --decode > android/app/google-services.json
+          jq -e '.client[].client_info.android_client_info | select(.package_name == "app.adena")' android/app/google-services.json > /dev/null
+
       - name: Write upload keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
         run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_UPLOAD_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
           keystore="$RUNNER_TEMP/upload.keystore"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
           echo "ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE=$keystore" >> "$GITHUB_ENV"
@@ -157,8 +209,20 @@ jobs:
           ORG_GRADLE_PROJECT_ADENA_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
-          BUILD_NUMBER: ${{ needs.authorize.outputs.build-number }}
-        run: bundle exec fastlane android internal
+          BUILD_BASE: ${{ needs.authorize.outputs.build-base }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ -z "$BUILD_BASE" ]; then
+            echo "::error::authorize did not output a build number base"
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" -gt 9 ]; then
+            echo "::error::attempt $RUN_ATTEMPT would reuse the next run's build number; start a new run"
+            exit 1
+          fi
+          export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
+          echo "build number $BUILD_NUMBER"
+          bundle exec fastlane android internal
 
       - name: Remove keystore
         if: always()
