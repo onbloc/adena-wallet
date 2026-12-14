@@ -20,6 +20,8 @@ export const SECRET_INPUT_PROPS = {
 // `secure` is the only masking API; the native `secureTextEntry` is not accepted so it cannot be overridden silently.
 export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'editable' | 'secureTextEntry'> {
   label: string;
+  // Keeps the label for screen readers only, for a field the page heading already names.
+  hideLabel?: boolean;
   helper?: string;
   error?: string;
   disabled?: boolean;
@@ -34,6 +36,7 @@ export interface TextFieldProps extends Omit<TextInputProps, 'style' | 'editable
 
 export const TextField = ({
   label,
+  hideLabel = false,
   helper,
   error,
   disabled = false,
@@ -69,7 +72,7 @@ export const TextField = ({
   return (
     <View style={styles.container}>
       {/* `${testID}-label` lets e2e flows read a generated label. */}
-      <Text variant='meta' color={disabled ? 'disabled' : 'secondary'} testID={testID && `${testID}-label`}>{label}</Text>
+      {!hideLabel && <Text variant='meta' color={disabled ? 'disabled' : 'secondary'} testID={testID && `${testID}-label`}>{label}</Text>}
       <View
         style={[
           styles.field,

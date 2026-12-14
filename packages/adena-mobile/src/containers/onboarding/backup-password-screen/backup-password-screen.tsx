@@ -1,5 +1,5 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useRef, useState } from 'react';
 
 import { BackupPasswordPage, BackupPasswordStep } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
@@ -24,6 +24,8 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string>();
   const [confirmError, setConfirmError] = useState<string>();
+  const [saveSheetVisible, setSaveSheetVisible] = useState(false);
+  const acceptedRef = useRef(false);
   const strength = password ? evaluateBackupPassword(password).strength : undefined;
 
   const handleSubmit = (): void => {
@@ -54,8 +56,21 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       return;
     }
 
-    setBackupPassword(password);
-    navigation.navigate(AFTER_WALLET_SETUP);
+    setSaveSheetVisible(true);
+  };
+
+  const handleSaveContinue = (): void => {
+    acceptedRef.current = true;
+    setSaveSheetVisible(false);
+  };
+
+  // Moves on once the sheet is gone, so the next screen is not pushed under it.
+  const handleSaveDismissed = (): void => {
+    if (acceptedRef.current) {
+      acceptedRef.current = false;
+      setBackupPassword(password);
+      navigation.navigate(AFTER_WALLET_SETUP);
+    }
   };
 
   // Back from the confirm step returns to choosing the password.
@@ -87,6 +102,13 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       confirmError={confirmError}
       onSubmit={handleSubmit}
       onBack={handleBack}
+      savePasswordSheet={{
+        visible: saveSheetVisible,
+        password,
+        onBack: () => setSaveSheetVisible(false),
+        onContinue: handleSaveContinue,
+        onDismissed: handleSaveDismissed,
+      }}
     />
   );
 };
