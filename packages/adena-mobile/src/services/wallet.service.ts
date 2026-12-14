@@ -13,7 +13,7 @@ import { BiometricCredentialRepository } from '../repositories/biometric-credent
 import { PreferenceRepository } from '../repositories/preference.repository';
 import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-policy';
 import { BiometryKind, SecurePrompt } from '../security/secure-store';
-import { createId } from '../utils/id';
+import { createId, randomBytes } from '../utils/id';
 import { AccountService } from './account.service';
 import { BackupReminder } from './backup-reminder';
 import { KeyringSession } from './keyring-session';
@@ -48,6 +48,11 @@ interface CreatedWithPassword {
 }
 
 const digestPassword = (password: string): string => bytesToHex(sha256(utf8ToBytes(password)));
+
+const TRANSACTION_TOKEN_BYTES = 32;
+
+export const TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE
+  = 'Biometrics changed on this device. Turn Transactions off and on again in Settings to keep transacting.';
 
 export interface CreateWalletInput {
   mnemonic: string;
@@ -95,6 +100,8 @@ export class WalletService {
     private readonly restoreMarker?: RestoreMarker,
     private readonly restoreScopedData?: RestoreScopedData,
     private readonly backupReminder?: BackupReminder,
+    // Biometric-bound token read before transactions when "Transactions" is on.
+    private readonly transactionBiometricRepository?: BiometricCredentialRepository,
   ) {
     accountService.onWatchAccountReplaced(accountId => accountScopedData.forEach(store => store.removeAccount(accountId)));
   }
@@ -418,6 +425,62 @@ export class WalletService {
   async disableBiometricUnlock(): Promise<void> {
     await this.biometricRepository.clear();
     this.preferenceRepository.update({ biometricUnlockEnabled: false });
+  }
+
+  // Follows the preference alone: a credential lost to a biometric change still blocks transactions.
+  isTransactionBiometricsEnabled(): boolean {
+    return this.preferenceRepository.get().biometricTransactionsEnabled;
+  }
+
+  // Saves a random token behind biometrics and reads it back, so turning this on always passes a prompt.
+  async enableTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+    const repository = this.requireTransactionBiometrics();
+
+    if (!(await repository.getBiometryKind())) {
+      throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
+    }
+
+    const token = bytesToHex(randomBytes(TRANSACTION_TOKEN_BYTES));
+
+    try {
+      await repository.saveCredential(token, prompt);
+
+      if (!repository.promptsOnSave && (await repository.readCredential(prompt)) !== token) {
+        throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is unavailable');
+      }
+    }
+    catch (error) {
+      await repository.clear().catch(() => undefined);
+      throw error;
+    }
+
+    this.preferenceRepository.update({ biometricTransactionsEnabled: true });
+  }
+
+  async disableTransactionBiometrics(): Promise<void> {
+    this.preferenceRepository.update({ biometricTransactionsEnabled: false });
+    await this.transactionBiometricRepository?.clear().catch(() => undefined);
+  }
+
+  // Resolves when transactions are not gated or biometrics pass; a cancel, failure or lost credential rejects.
+  async confirmTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+    if (!this.isTransactionBiometricsEnabled()) {
+      return;
+    }
+
+    const token = await this.requireTransactionBiometrics().readCredential(prompt);
+
+    if (!token) {
+      throw new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
+    }
+  }
+
+  private requireTransactionBiometrics(): BiometricCredentialRepository {
+    if (!this.transactionBiometricRepository) {
+      throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
+    }
+
+    return this.transactionBiometricRepository;
   }
 
   // The biometric credential (plaintext password) is removed before re-encrypting, so an interruption can

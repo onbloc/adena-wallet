@@ -31,6 +31,7 @@ import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import {
@@ -229,6 +230,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const { account, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
+  const withTransactionAuth = useTransactionAuth();
   const playHaptic = useHaptics();
   const supported = swapService.isSupported(network);
   const swapConfig = swapService.getSwapConfig(network);
@@ -648,7 +650,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     const completion = completionOf(prepared);
 
     sendingRef.current = true;
-    submit.mutateAsync()
+    withTransactionAuth(() => submit.mutateAsync())
       .then((result) => {
         if (result.committed) {
           resetQuoteState();

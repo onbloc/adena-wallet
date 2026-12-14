@@ -11,7 +11,7 @@ export class PreferenceService {
     return this.preferenceRepository.get();
   }
 
-  update(patch: Partial<Omit<Preferences, 'biometricUnlockEnabled'>>): Preferences {
+  update(patch: Partial<Omit<Preferences, 'biometricUnlockEnabled' | 'biometricTransactionsEnabled'>>): Preferences {
     const next = this.preferenceRepository.update(patch);
 
     this.listeners.forEach(listener => listener());

@@ -16,6 +16,7 @@ import { Token, tokenPriceKey } from '../../../domain/token';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
@@ -49,6 +50,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const { account, network } = wallet;
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
+  const withTransactionAuth = useTransactionAuth();
 
   const requestedTokenId = route.params.tokenId;
   const [tokenId, setTokenId] = useState(requestedTokenId ?? network.nativeToken.id);
@@ -241,7 +243,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     sentRef.current = sent;
     sendingRef.current = true;
-    send.mutateAsync()
+    withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
 

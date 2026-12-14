@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SendAmountScreen } from '../../../src/containers/main/send-amount-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
+import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 import { API_URL, createTestContainer, RESOURCE_BASE } from '../../helpers/test-container';
 
@@ -125,6 +126,27 @@ describe('SendAmountScreen', () => {
     await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('Sent 1 GNOT to Alice');
+  });
+
+  it('sends only after the transaction biometric check passes', async () => {
+    const { env } = await setup();
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    const { navigation } = await render(env);
+
+    await waitForBalance('2.5 GNOT');
+    await press('1');
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send [0-9]/ }));
+    // A cancel sends nothing and keeps the review open.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Send [0-9]/ })).toBeEnabled());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+
+    env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+    await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
+    await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
   });
 
   it('reports a failed broadcast and closes the review', async () => {

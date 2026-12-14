@@ -2,6 +2,8 @@ import { SecureKey } from '../security/secure-keys';
 import { BiometryKind, SecureAccessPolicy, SecurePrompt, SecureStore } from '../security/secure-store';
 
 export interface BiometricCredentialRepository {
+  // True when saving already asks for biometrics (Android seals with a biometric-bound key).
+  readonly promptsOnSave?: boolean;
   getBiometryKind(): Promise<BiometryKind | null>;
   hasCredential(): Promise<boolean>;
   saveCredential(password: string, prompt?: SecurePrompt): Promise<void>;
@@ -10,25 +12,25 @@ export interface BiometricCredentialRepository {
 }
 
 export class SecureBiometricCredentialRepository implements BiometricCredentialRepository {
-  constructor(private readonly secureStore: SecureStore) {}
+  constructor(private readonly secureStore: SecureStore, private readonly key: SecureKey = SecureKey.BIOMETRIC_PASSWORD) {}
 
   getBiometryKind(): Promise<BiometryKind | null> {
     return this.secureStore.getBiometryKind();
   }
 
   hasCredential(): Promise<boolean> {
-    return this.secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD);
+    return this.secureStore.hasItem(this.key);
   }
 
   saveCredential(password: string, prompt?: SecurePrompt): Promise<void> {
-    return this.secureStore.setItem(SecureKey.BIOMETRIC_PASSWORD, password, { policy: SecureAccessPolicy.BIOMETRIC, prompt });
+    return this.secureStore.setItem(this.key, password, { policy: SecureAccessPolicy.BIOMETRIC, prompt });
   }
 
   readCredential(prompt: SecurePrompt): Promise<string | null> {
-    return this.secureStore.getItem(SecureKey.BIOMETRIC_PASSWORD, { prompt });
+    return this.secureStore.getItem(this.key, { prompt });
   }
 
   clear(): Promise<void> {
-    return this.secureStore.removeItem(SecureKey.BIOMETRIC_PASSWORD);
+    return this.secureStore.removeItem(this.key);
   }
 }

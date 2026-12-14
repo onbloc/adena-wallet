@@ -174,6 +174,82 @@ describe('WalletService', () => {
     });
   });
 
+  describe('transaction biometrics', () => {
+    const prompt = { title: 'Confirm transaction' };
+
+    it('is off by default and lets transactions through without a prompt', async () => {
+      const { wallet, secureStore } = await setup();
+
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('turns on only after biometrics pass, independent of biometric unlock', async () => {
+      const { wallet, secureStore } = await setup();
+
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(await codeOf(() => wallet.enableTransactionBiometrics(prompt))).toBe('BIOMETRICS_CANCELED');
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+
+      secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      secureStore.biometryKind = null;
+      expect(await codeOf(() => wallet.enableTransactionBiometrics(prompt))).toBe('BIOMETRICS_UNAVAILABLE');
+
+      secureStore.biometryKind = 'face';
+      await wallet.enableTransactionBiometrics(prompt);
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+      expect(await wallet.isBiometricUnlockEnabled()).toBe(false);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('rejects a cancelled check and stays on when the credential is lost', async () => {
+      const { wallet, secureStore } = await setup();
+
+      await wallet.enableTransactionBiometrics(prompt);
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_CANCELED');
+
+      // A biometric change drops the item; transactions stay blocked until it is turned on again.
+      secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      await secureStore.removeItem(SecureKey.TRANSACTION_BIOMETRIC);
+      expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_INVALIDATED');
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+
+      await wallet.disableTransactionBiometrics();
+      await wallet.enableTransactionBiometrics(prompt);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('turns off and forgets the token', async () => {
+      const { wallet, secureStore } = await setup();
+
+      await wallet.enableTransactionBiometrics(prompt);
+      await wallet.disableTransactionBiometrics();
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+    });
+
+    it('does not read back on a platform whose save already prompted', async () => {
+      const secureStore = new MemorySecureStore();
+      const repository = new SecureBiometricCredentialRepository(secureStore, SecureKey.TRANSACTION_BIOMETRIC);
+      const readCredential = jest.spyOn(repository, 'readCredential');
+      const store = new MemoryKeyValueStore();
+      const preferences = new StoragePreferenceRepository(store);
+      const session = new KeyringSession();
+      const accountService = new AccountService(new StorageAccountRepository(store), session, createFakeRegistry().registry);
+      const wallet = new WalletService(
+        {} as VaultService, session, accountService, [], new SecureBiometricCredentialRepository(secureStore), preferences,
+        undefined, undefined, undefined, undefined, Object.assign(repository, { promptsOnSave: true }),
+      );
+
+      await wallet.enableTransactionBiometrics(prompt);
+      expect(readCredential).not.toHaveBeenCalled();
+      expect(preferences.get().biometricTransactionsEnabled).toBe(true);
+    });
+  });
+
   describe('biometrics', () => {
     it('reports the device biometry kind', async () => {
       const { wallet, secureStore } = await setup();
