@@ -1,7 +1,6 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
 
 import { SHEET_EXIT_MS } from '../../../../src/components/molecules';
-
 import { BackupPasswordScreen } from '../../../../src/containers/onboarding/backup-password-screen';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { renderScreen, resetStores } from '../../../helpers/render-screen';

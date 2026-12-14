@@ -3,6 +3,7 @@ import React from 'react';
 
 import { CreatePasswordPageProps } from '../../../../src/components/pages';
 import { CreatePasswordScreen } from '../../../../src/containers/onboarding/create-password-screen';
+import { BACKUP_COMPLETE_MS } from '../../../../src/containers/onboarding/create-password-screen/create-password-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { BiometryKind } from '../../../../src/security/secure-store';
 import { ENABLE_BIOMETRICS_PROMPT } from '../../../../src/services/wallet.service';
@@ -175,6 +176,11 @@ describe('CreatePasswordScreen', () => {
     cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
     await fillAndSubmit();
 
+    // A confirmed backup is shown before the wallet opens.
+    expect(await screen.findByText('Backed up to iCloud')).toBeTruthy();
+    expect(useSessionStore.getState().status).not.toBe(SessionStatus.UNLOCKED);
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(cloudBackupService.createBackup).toHaveBeenCalledWith({ walletPassword: TEST_PASSWORD, backupPassword: 'violet orbit lantern 42', confirmPassword: 'violet orbit lantern 42' });
     expect(walletService.createWallet.mock.invocationCallOrder[0]).toBeLessThan(cloudBackupService.createBackup.mock.invocationCallOrder[0]);
@@ -223,6 +229,8 @@ describe('CreatePasswordScreen', () => {
     await fireEvent.changeText(screen.getByTestId('password-input'), TEST_PASSWORD);
     await fireEvent.changeText(screen.getByTestId('password-confirm'), TEST_PASSWORD);
     await fireEvent.press(screen.getByTestId('password-submit'));
+    await screen.findByText('Backed up to iCloud');
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(walletService.createWallet).toHaveBeenLastCalledWith(expect.objectContaining({ requireBackup: true }));
     expect(backupReminder.clear).toHaveBeenCalledWith('hd-1');
@@ -236,6 +244,34 @@ describe('CreatePasswordScreen', () => {
     await fireEvent.press(screen.getByTestId('password-submit'));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(walletService.createWallet).toHaveBeenLastCalledWith(expect.objectContaining({ requireBackup: false }));
+  });
+
+  it('opens the wallet on its own a moment after a confirmed backup, and only once', async () => {
+    jest.useFakeTimers();
+
+    try {
+      useOnboardingStore.setState({ backupPassword: 'violet orbit lantern 42' });
+      walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+      cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
+      await fillAndSubmit();
+      await act(() => jest.advanceTimersByTimeAsync(0));
+
+      expect(screen.getByText('Backed up to iCloud')).toBeTruthy();
+      expect(useSessionStore.getState().status).not.toBe(SessionStatus.UNLOCKED);
+
+      // Leaving the screen (e.g. Android back) is held and opens the wallet instead.
+      const preventDefault = jest.fn();
+
+      beforeRemove?.({ preventDefault });
+      expect(preventDefault).toHaveBeenCalled();
+      await act(() => jest.advanceTimersByTimeAsync(BACKUP_COMPLETE_MS));
+
+      expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED);
+      expect(walletService.getStatus).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      jest.useRealTimers();
+    }
   });
 
   it('stops waiting for a cloud backup that does not finish in time', async () => {
