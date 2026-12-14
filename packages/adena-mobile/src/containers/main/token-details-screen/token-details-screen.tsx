@@ -81,7 +81,10 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
 
   const handleShare = (): void => {
     if (shareUrl) {
-      Share.share({ message: shareUrl }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
+      const title = `Get ${token.symbol} on ADENA`;
+
+      // `title` heads Android's share text, `subject` the iOS mail subject, `dialogTitle` the Android chooser.
+      Share.share({ title, message: shareUrl }, { subject: title, dialogTitle: title }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
     }
   };
 

@@ -99,7 +99,10 @@ describe('TokenDetailsScreen', () => {
     anchorPopovers();
     await fireEvent.press(screen.getByTestId('token-menu'));
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
-    expect(share).toHaveBeenCalledWith({ message: 'https://gno.land' });
+    expect(share).toHaveBeenCalledWith(
+      { title: 'Get GNOT on ADENA', message: 'https://gno.land' },
+      { subject: 'Get GNOT on ADENA', dialogTitle: 'Get GNOT on ADENA' },
+    );
   });
 
   it('shows placeholders while the market is pending and shares the Gnoscan page of a GRC20 token meanwhile', async () => {
@@ -116,7 +119,10 @@ describe('TokenDetailsScreen', () => {
     anchorPopovers();
     await fireEvent.press(screen.getByTestId('token-menu'));
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
-    expect(share).toHaveBeenCalledWith({ message: expect.stringContaining(`/tokens/${PERUN}?`) });
+    expect(share).toHaveBeenCalledWith(
+      { title: expect.stringMatching(/^Get \S+ on ADENA$/), message: expect.stringContaining(`/tokens/${PERUN}?`) },
+      expect.objectContaining({ subject: expect.stringMatching(/^Get \S+ on ADENA$/) }),
+    );
   });
 
   it('shows the unavailable state for an unknown token', async () => {
