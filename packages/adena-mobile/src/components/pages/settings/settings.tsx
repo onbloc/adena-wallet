@@ -12,6 +12,7 @@ import { OptionSheet, SettingsOptionView, ToggleSheet } from './settings-sheets'
 export type { SettingsOptionView };
 
 export const SettingsSheet = {
+  FACE_ID: 'faceId',
   THEME: 'theme',
   CURRENCY: 'currency',
   LANGUAGE: 'language',
@@ -32,6 +33,18 @@ export interface SettingsWalletView extends SettingsAccountView {
   id: string;
 }
 
+// Biometric settings; the row is hidden on devices without biometrics.
+export interface SettingsBiometricsView {
+  // "Face ID", "Touch ID", "Fingerprint"…
+  label: string;
+  appAccess: boolean;
+  transactions: boolean;
+  onChangeAppAccess: (value: boolean) => void;
+  onChangeTransactions: (value: boolean) => void;
+  // A change is being applied; the switches wait for it.
+  busy?: boolean;
+}
+
 // Action rows render only when their handler is set.
 export interface SettingsPageProps {
   account?: SettingsAccountView;
@@ -39,8 +52,7 @@ export interface SettingsPageProps {
   // Every account for the "Wallet settings" card; `account` is the fallback without it.
   wallets?: SettingsWalletView[];
   onOpenWallet?: (id: string) => void;
-  networkName: string;
-  connectedAppCount: number;
+  biometrics?: SettingsBiometricsView;
   themeOptions: SettingsOptionView[];
   theme: string;
   onSelectTheme: (value: string) => void;
@@ -57,14 +69,12 @@ export interface SettingsPageProps {
   hapticsEnabled: boolean;
   onToggleHaptics: (value: boolean) => void;
   appVersion: string;
-  onOpenNetworks?: () => void;
-  onOpenConnectedApps?: () => void;
-  onOpenAddressBook?: () => void;
+  // Connected apps.
+  onOpenPermissions?: () => void;
   onOpenRecoveryPhrase?: () => void;
-  onOpenChangePassword?: () => void;
   onOpenNotifications?: () => void;
-  onLock?: () => void;
-  onOpenReset?: () => void;
+  // Change password, lock, networks, address book and reset.
+  onOpenAdvanced?: () => void;
   // "iCloud backup" / "Google Drive backup"; the row is hidden without it.
   cloudBackupLabel?: string;
   cloudBackupValue?: string;
@@ -103,9 +113,24 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
     : props.account && props.onOpenAccount
       ? [<SettingsRow key='account' icon='wallet' label={props.account.name} description={formatAddress(props.account.address)} onPress={props.onOpenAccount} />]
       : [];
-  const hasPrivacyRows = [props.onOpenChangePassword, props.onOpenRecoveryPhrase, props.onOpenCloudBackup && props.cloudBackupLabel, props.onOpenConnectedApps, props.onLock].some(Boolean);
-  const hasGeneralRows = [props.onOpenNetworks, props.onOpenAddressBook, props.onOpenReset].some(Boolean);
+  const biometrics = props.biometrics;
+  const hasPrivacyRows = [biometrics, props.onOpenRecoveryPhrase, props.onOpenCloudBackup && props.cloudBackupLabel, props.onOpenPermissions].some(Boolean);
   const hasAboutRows = [props.onOpenPrivacyPolicy, props.onOpenTerms].some(Boolean);
+
+  // Changes that ask for the password close the sheet first, so the password sheet never stacks on it;
+  // turning Transactions on only shows the system prompt, so the sheet stays.
+  const changeAppAccess = (value: boolean): void => {
+    setSheet(null);
+    biometrics?.onChangeAppAccess(value);
+  };
+
+  const changeTransactions = (value: boolean): void => {
+    if (!value) {
+      setSheet(null);
+    }
+
+    biometrics?.onChangeTransactions(value);
+  };
 
   // The sheet closes first so the browser does not open over it.
   const openLink = (onOpen?: () => void) => (): void => {
@@ -117,32 +142,25 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
     <Screen header={<TopBar title='Settings' onBack={props.onBack} />}>
       <View style={styles.groups}>
         {walletRows.length > 0 && <SettingsGroup title='Wallet settings'>{walletRows}</SettingsGroup>}
-        <SettingsGroup title='Preferences'>
-          <SettingsRow label='Theme' value={titleOf(props.themeOptions, props.theme)} onPress={open(SettingsSheet.THEME)} />
-          <SettingsRow label='Local currency' value={codeOf(props.currencyOptions, props.currency)} onPress={open(SettingsSheet.CURRENCY)} />
-          <SettingsRow label='Language' value={titleOf(props.languageOptions, props.language)} onPress={open(SettingsSheet.LANGUAGE)} />
-          {props.onOpenNotifications && <SettingsRow icon='bell' label='Notifications' onPress={props.onOpenNotifications} testID='settings-notifications' />}
-          <SettingsRow label='Balances and activity' onPress={open(SettingsSheet.BALANCES)} />
-          <SettingsSwitchRow label='Haptic touch' value={props.hapticsEnabled} onChange={props.onToggleHaptics} />
-        </SettingsGroup>
         {hasPrivacyRows && (
           <SettingsGroup title='Privacy and security'>
-            {props.onOpenChangePassword && <SettingsRow icon='lock' label='Change password' onPress={props.onOpenChangePassword} />}
-            {props.onOpenRecoveryPhrase && <SettingsRow icon='key' label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+            {biometrics && <SettingsRow icon='lock' label={biometrics.label} onPress={open(SettingsSheet.FACE_ID)} testID='settings-biometrics' />}
+            {props.onOpenRecoveryPhrase && <SettingsRow icon='copy' label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
             {props.cloudBackupLabel && props.onOpenCloudBackup && (
               <SettingsRow icon='cloud' label={props.cloudBackupLabel} value={props.cloudBackupValue} valueColor='warning' onPress={props.onOpenCloudBackup} />
             )}
-            {props.onOpenConnectedApps && <SettingsRow icon='globe' label='Connected apps' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />}
-            {props.onLock && <SettingsRow icon='lock' label='Lock wallet' onPress={props.onLock} />}
+            {props.onOpenPermissions && <SettingsRow label='Permissions' onPress={props.onOpenPermissions} testID='settings-permissions' />}
           </SettingsGroup>
         )}
-        {hasGeneralRows && (
-          <SettingsGroup title='General'>
-            {props.onOpenNetworks && <SettingsRow label='Networks' value={props.networkName} onPress={props.onOpenNetworks} />}
-            {props.onOpenAddressBook && <SettingsRow label='Address book' onPress={props.onOpenAddressBook} />}
-            {props.onOpenReset && <SettingsRow label='Reset wallet' destructive onPress={props.onOpenReset} />}
-          </SettingsGroup>
-        )}
+        <SettingsGroup title='General'>
+          <SettingsRow label='Local currency' value={codeOf(props.currencyOptions, props.currency)} onPress={open(SettingsSheet.CURRENCY)} />
+          <SettingsRow label='Language' value={titleOf(props.languageOptions, props.language)} onPress={open(SettingsSheet.LANGUAGE)} />
+          <SettingsRow label='Theme' value={titleOf(props.themeOptions, props.theme)} onPress={open(SettingsSheet.THEME)} />
+          {props.onOpenNotifications && <SettingsRow icon='bell' label='Notifications' onPress={props.onOpenNotifications} testID='settings-notifications' />}
+          <SettingsRow label='Balances and activity' onPress={open(SettingsSheet.BALANCES)} />
+          <SettingsSwitchRow label='Haptic touch' value={props.hapticsEnabled} onChange={props.onToggleHaptics} />
+          {props.onOpenAdvanced && <SettingsRow label='Advanced' onPress={props.onOpenAdvanced} testID='settings-advanced' />}
+        </SettingsGroup>
         {(props.onOpenHelp || hasAboutRows) && (
           <SettingsGroup title='Support'>
             {props.onOpenHelp && <SettingsRow icon='help' label='Get help' onPress={props.onOpenHelp} testID='settings-help' />}
@@ -154,6 +172,7 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
       <OptionSheet
         visible={sheet === SettingsSheet.THEME}
         title='Theme'
+        variant='radio'
         options={props.themeOptions}
         selected={props.theme}
         onSelect={pick(props.onSelectTheme)}
@@ -196,6 +215,32 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
           },
         ]}
       />
+      {biometrics && (
+        <ToggleSheet
+          visible={sheet === SettingsSheet.FACE_ID}
+          title={biometrics.label}
+          leadingSwitch
+          onClose={close}
+          toggles={[
+            {
+              key: 'app-access',
+              title: 'App access',
+              description: `Require ${biometrics.label} to open app.`,
+              value: biometrics.appAccess,
+              onChange: changeAppAccess,
+              disabled: biometrics.busy,
+            },
+            {
+              key: 'transactions',
+              title: 'Transactions',
+              description: `Require ${biometrics.label} to transact.`,
+              value: biometrics.transactions,
+              onChange: changeTransactions,
+              disabled: biometrics.busy,
+            },
+          ]}
+        />
+      )}
       <BottomSheet visible={sheet === SettingsSheet.ABOUT} title='About' onClose={close}>
         <View>
           {props.onOpenPrivacyPolicy && <SheetMenuRow icon='lock' label='Privacy Policy' onPress={openLink(props.onOpenPrivacyPolicy)} testID='settings-privacy-policy' />}

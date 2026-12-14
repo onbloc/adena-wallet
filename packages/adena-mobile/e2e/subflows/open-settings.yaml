@@ -2,4 +2,4 @@ appId: ${APP_ID}
 ---
 - tapOn: Wallet
 - tapOn: Settings
-- assertVisible: Lock wallet
+- assertVisible: Privacy and security

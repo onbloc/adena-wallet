@@ -118,6 +118,8 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     try {
       if (enableBiometrics && await walletService.getBiometryKind()) {
         await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
+        // Enabling protects opening the app and transacting alike.
+        await walletService.enableTransactionBiometrics(ENABLE_BIOMETRICS_PROMPT);
       }
     }
     catch {

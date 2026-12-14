@@ -65,7 +65,9 @@ describe('ChangePasswordScreen', () => {
 
   it('changes the password, re-escrows it for biometrics and goes back', async () => {
     await setup();
-    expect(await screen.findByRole('switch', { name: /Unlock with/ })).toBeTruthy();
+    await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
+    // Biometric unlock moved to the Face ID settings.
+    expect(screen.queryByRole('switch')).toBeNull();
     await fill();
     await submit();
 
@@ -74,82 +76,13 @@ describe('ChangePasswordScreen', () => {
     expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(NEXT_PASSWORD);
     expect(walletService.changePassword.mock.invocationCallOrder[0]).toBeLessThan(walletService.enableBiometricUnlock.mock.invocationCallOrder[0]);
     expect(walletService.disableBiometricUnlock).not.toHaveBeenCalled();
-    expect(useToastStore.getState().toast).toMatchObject({ message: 'Password changed', tone: 'success' });
+    expect(useToastStore.getState().toast?.message).toBe('Password changed');
   });
 
-  it('turns biometrics on with the new password when the switch is flipped on', async () => {
+  it('leaves biometrics alone when they are off', async () => {
     walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
     await setup();
-    await fireEvent.press(await screen.findByRole('switch', { name: /Unlock with/ }));
-    await fill();
-    await submit();
-
-    await waitFor(() => expect(navigation.goBack).toHaveBeenCalledTimes(1));
-    expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(NEXT_PASSWORD);
-  });
-
-  it('turns biometrics back on with the current password alone, without a new password', async () => {
-    walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
-    walletService.enableBiometricUnlock.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_PASSWORD, 'Invalid password'));
-    await setup();
-    await fireEvent.press(await screen.findByRole('switch', { name: /Unlock with/ }));
-    await fireEvent.changeText(screen.getByTestId('current-password-input'), 'wrong password');
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
-    await submit();
-
-    expect(await screen.findByText('Incorrect password.')).toBeTruthy();
-    expect(navigation.goBack).not.toHaveBeenCalled();
-
-    await fireEvent.changeText(screen.getByTestId('current-password-input'), TEST_PASSWORD);
-    await submit();
-
-    await waitFor(() => expect(navigation.goBack).toHaveBeenCalledTimes(1));
-    expect(walletService.enableBiometricUnlock).toHaveBeenLastCalledWith(TEST_PASSWORD);
-    expect(walletService.changePassword).not.toHaveBeenCalled();
-  });
-
-  it('turns biometrics off with the current password alone after verifying it', async () => {
-    await setup();
-    await fireEvent.press(await screen.findByRole('switch', { name: /Unlock with/ }));
-    await fireEvent.changeText(screen.getByTestId('current-password-input'), TEST_PASSWORD);
-    await submit();
-
-    await waitFor(() => expect(navigation.goBack).toHaveBeenCalledTimes(1));
-    expect(walletService.verifyPassword).toHaveBeenCalledWith(TEST_PASSWORD);
-    expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1);
-    expect(walletService.changePassword).not.toHaveBeenCalled();
-  });
-
-  it('shows a failed biometric-only save even when biometrics verified the current password', async () => {
-    walletService.readBiometricPassword.mockResolvedValue(TEST_PASSWORD);
-    walletService.disableBiometricUnlock.mockRejectedValueOnce(new AppError(AppErrorCode.STORAGE_ERROR, 'Secure storage access failed'));
-    await setup();
-    expect(await screen.findByText(/Current password verified with/)).toBeTruthy();
-
-    await fireEvent.press(screen.getByRole('switch', { name: /Unlock with/ }));
-    await submit();
-
-    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: expect.stringContaining('Secure storage access failed') }));
-    expect(navigation.goBack).not.toHaveBeenCalled();
-    // The switch shows the stored setting again.
-    expect(screen.getByRole('switch', { name: /Unlock with/ }).props.accessibilityState).toEqual(expect.objectContaining({ checked: true }));
-  });
-
-  it('turns biometrics off when the switch is flipped off', async () => {
-    await setup();
-    await fireEvent.press(await screen.findByRole('switch', { name: /Unlock with/ }));
-    await fill();
-    await submit();
-
-    await waitFor(() => expect(navigation.goBack).toHaveBeenCalledTimes(1));
-    expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1);
-    expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
-  });
-
-  it('leaves biometrics alone when they stay off', async () => {
-    walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
-    await setup();
-    await screen.findByRole('switch', { name: /Unlock with/ });
+    await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
     await fill();
     await submit();
 
@@ -158,18 +91,10 @@ describe('ChangePasswordScreen', () => {
     expect(walletService.disableBiometricUnlock).not.toHaveBeenCalled();
   });
 
-  it('hides the switch without biometrics', async () => {
-    walletService.getBiometryKind.mockResolvedValue(null);
-    walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
-    await setup();
-    await waitFor(() => expect(walletService.getBiometryKind).toHaveBeenCalled());
-    expect(screen.queryByRole('switch')).toBeNull();
-  });
-
   it('keeps the new password and warns when enabling biometrics fails', async () => {
     walletService.enableBiometricUnlock.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED, 'Cancelled'));
     await setup();
-    await screen.findByRole('switch', { name: /Unlock with/ });
+    await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
     await fill();
     await submit();
 
@@ -178,7 +103,7 @@ describe('ChangePasswordScreen', () => {
     // The credential escrowed with the old password is dropped.
     expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1);
     expect(useToastStore.getState().toast?.tone).toBe('warning');
-    expect(useToastStore.getState().toast?.message).toMatch(/^Password changed, but .+ unlock could not be updated$/);
+    expect(useToastStore.getState().toast?.message).toMatch(/^Password changed, but .+ unlock was turned off$/);
   });
 
   it('shows an incorrect current password', async () => {
@@ -252,7 +177,7 @@ describe('ChangePasswordScreen', () => {
       finish = done;
     }));
     await setup();
-    await screen.findByRole('switch', { name: /Unlock with/ });
+    await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
     await fill();
     await act(async () => {
       fireEvent.press(screen.getByTestId('change-password-submit'));

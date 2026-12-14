@@ -84,6 +84,8 @@ export type MainStackParamList = {
   RecoveryPhrase: { keyringId: string; backup?: boolean };
   // How to back up the keyring Home asks about.
   BackupMethod: { keyringId: string };
+  // Change password, lock, networks, address book and reset.
+  AdvancedSettings: undefined;
   ChangePassword: undefined;
   // `start` goes straight to choosing the backup password (from the backup flow).
   CloudBackup: { start?: boolean } | undefined;

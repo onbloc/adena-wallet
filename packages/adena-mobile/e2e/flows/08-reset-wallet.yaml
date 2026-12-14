@@ -5,7 +5,8 @@ tags: [security]
 - runFlow: ../subflows/import-wallet.yaml
 - runFlow: ../subflows/open-settings.yaml
 - scrollUntilVisible:
-    element: Reset wallet
+    element: Advanced
+- tapOn: Advanced
 - tapOn: Reset wallet
 - assertVisible: This cannot be undone
 - assertVisible:

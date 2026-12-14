@@ -1,14 +1,13 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
-import { SettingsPage, SettingsPageProps } from '../../../../src/components/pages';
+import { AdvancedSettingsPage, AdvancedSettingsPageProps, SettingsPage, SettingsPageProps } from '../../../../src/components/pages';
 import { renderPage } from './render-page';
 
 const props = (overrides: Partial<SettingsPageProps> = {}): SettingsPageProps => ({
   account: { name: 'Account 1', address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' },
   onOpenAccount: jest.fn(),
-  networkName: 'Mainnet',
-  connectedAppCount: 0,
+  biometrics: { label: 'Face ID', appAccess: false, transactions: false, onChangeAppAccess: jest.fn(), onChangeTransactions: jest.fn() },
   themeOptions: [
     { value: 'system', title: 'Auto', description: 'Adapts to your device’s settings.' },
     { value: 'light', title: 'Light', description: 'Always use light theme.' },
@@ -29,22 +28,17 @@ const props = (overrides: Partial<SettingsPageProps> = {}): SettingsPageProps =>
   hapticsEnabled: true,
   onToggleHaptics: jest.fn(),
   appVersion: '1.0.0',
-  onOpenNetworks: jest.fn(),
-  onOpenConnectedApps: jest.fn(),
-  onOpenAddressBook: jest.fn(),
+  onOpenPermissions: jest.fn(),
   onOpenRecoveryPhrase: jest.fn(),
-  onOpenChangePassword: jest.fn(),
-  onLock: jest.fn(),
-  onOpenReset: jest.fn(),
+  onOpenAdvanced: jest.fn(),
   onBack: jest.fn(),
   ...overrides,
 });
 
 const ORDER = [
   'Wallet settings', 'Account 1',
-  'Preferences', 'Theme', 'Local currency', 'Language', 'Balances and activity', 'Haptic touch',
-  'Privacy and security', 'Change password', 'Recovery phrase', 'Connected apps', 'Lock wallet',
-  'General', 'Networks', 'Address book', 'Reset wallet',
+  'Privacy and security', 'Face ID', 'Recovery phrase', 'Permissions',
+  'General', 'Local currency', 'Language', 'Theme', 'Balances and activity', 'Haptic touch', 'Advanced',
 ];
 
 describe('SettingsPage', () => {
@@ -60,10 +54,11 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'Language, English' })).toBeTruthy();
   });
 
-  it('has no notifications, advanced, accounts or placeholder rows', async () => {
+  it('has no notifications, advanced-only, accounts or placeholder rows', async () => {
     await renderPage(<SettingsPage {...props()} />);
 
-    ['Notifications', 'Advanced', 'Accounts', 'Hide reported activity'].forEach(label => expect(screen.queryByText(label)).toBeNull());
+    ['Notifications', 'Change password', 'Lock wallet', 'Networks', 'Address book', 'Reset wallet', 'Accounts', 'Hide reported activity']
+      .forEach(label => expect(screen.queryByText(label)).toBeNull());
     expect(screen.queryByText(/coming soon/i)).toBeNull();
   });
 
@@ -84,19 +79,10 @@ describe('SettingsPage', () => {
   });
 
   it('hides action rows without a handler and drops empty groups', async () => {
-    await renderPage(
-      <SettingsPage {...props({
-        onOpenChangePassword: undefined,
-        onOpenRecoveryPhrase: undefined,
-        onOpenConnectedApps: undefined,
-        onLock: undefined,
-        onOpenReset: undefined,
-      })}
-      />,
-    );
+    await renderPage(<SettingsPage {...props({ biometrics: undefined, onOpenRecoveryPhrase: undefined, onOpenPermissions: undefined, onOpenAdvanced: undefined })} />);
 
-    ['Change password', 'Recovery phrase', 'Connected apps', 'Lock wallet', 'Reset wallet', 'Privacy and security'].forEach(label => expect(screen.queryByText(label)).toBeNull());
-    expect(screen.getByRole('button', { name: 'Networks, Mainnet' })).toBeTruthy();
+    ['Face ID', 'Recovery phrase', 'Permissions', 'Advanced', 'Privacy and security'].forEach(label => expect(screen.queryByText(label)).toBeNull());
+    expect(screen.getByRole('button', { name: 'Local currency, USD' })).toBeTruthy();
   });
 
   it('reports every navigation action', async () => {
@@ -106,26 +92,34 @@ describe('SettingsPage', () => {
 
     expect(screen.getByText('Version 1.0.0')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Account 1, g1jg8m...fvsqf5' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Networks, Mainnet' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Connected apps, 0' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Address book' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Permissions' }));
     await fireEvent.press(screen.getByRole('switch', { name: 'Haptic touch' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Change password' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Recovery phrase' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Lock wallet' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Reset wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Advanced' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(page.onOpenAccount).toHaveBeenCalledTimes(1);
-    expect(page.onOpenNetworks).toHaveBeenCalledTimes(1);
-    expect(page.onOpenConnectedApps).toHaveBeenCalledTimes(1);
-    expect(page.onOpenAddressBook).toHaveBeenCalledTimes(1);
+    expect(page.onOpenPermissions).toHaveBeenCalledTimes(1);
     expect(page.onToggleHaptics).toHaveBeenCalledWith(false);
-    expect(page.onOpenChangePassword).toHaveBeenCalledTimes(1);
     expect(page.onOpenRecoveryPhrase).toHaveBeenCalledTimes(1);
-    expect(page.onLock).toHaveBeenCalledTimes(1);
-    expect(page.onOpenReset).toHaveBeenCalledTimes(1);
+    expect(page.onOpenAdvanced).toHaveBeenCalledTimes(1);
     expect(page.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the biometrics sheet with both settings and reports their changes', async () => {
+    const page = props({ biometrics: { label: 'Touch ID', appAccess: true, transactions: false, onChangeAppAccess: jest.fn(), onChangeTransactions: jest.fn() } });
+
+    await renderPage(<SettingsPage {...page} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Touch ID' }));
+
+    expect(screen.getByText('Require Touch ID to open app.')).toBeTruthy();
+    expect(screen.getByText('Require Touch ID to transact.')).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'App access' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Transactions' })).not.toBeChecked();
+    await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+    expect(page.biometrics?.onChangeTransactions).toHaveBeenCalledWith(true);
+    await fireEvent.press(screen.getByRole('switch', { name: 'App access' }));
+    expect(page.biometrics?.onChangeAppAccess).toHaveBeenCalledWith(false);
   });
 
   it('opens the theme sheet with three options and reports the pick', async () => {
@@ -182,7 +176,7 @@ describe('SettingsPage', () => {
     expect(page.onToggleHideUnknownTokens).toHaveBeenCalledWith(false);
   });
 
-  it('has no biometric switch; biometrics are set on the change password page', async () => {
+  it('keeps biometric switches in their own sheet', async () => {
     await renderPage(<SettingsPage {...props()} />);
 
     expect(screen.getAllByRole('switch').map(item => item.props.accessibilityLabel)).toEqual(['Haptic touch']);
@@ -197,5 +191,43 @@ describe('SettingsPage', () => {
     await renderPage(<SettingsPage {...props({ cloudBackupLabel: 'iCloud backup', cloudBackupValue: 'Out of date', onOpenCloudBackup })} />);
     await fireEvent.press(screen.getByRole('button', { name: 'iCloud backup, Out of date' }));
     expect(onOpenCloudBackup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('AdvancedSettingsPage', () => {
+  const advanced = (overrides: Partial<AdvancedSettingsPageProps> = {}): AdvancedSettingsPageProps => ({
+    networkName: 'Mainnet',
+    onOpenChangePassword: jest.fn(),
+    onLock: jest.fn(),
+    onOpenNetworks: jest.fn(),
+    onOpenAddressBook: jest.fn(),
+    onOpenReset: jest.fn(),
+    onBack: jest.fn(),
+    ...overrides,
+  });
+
+  it('lists the moved rows with reset last and reports each', async () => {
+    const page = advanced();
+
+    await renderPage(<AdvancedSettingsPage {...page} />);
+
+    expect(screen.getAllByText(/^(Change password|Lock wallet|Networks|Address book|Reset wallet)$/).map(node => node.props.children))
+      .toEqual(['Change password', 'Lock wallet', 'Networks', 'Address book', 'Reset wallet']);
+    await fireEvent.press(screen.getByRole('button', { name: 'Change password' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Lock wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Networks, Mainnet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Address book' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reset wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+
+    [page.onOpenChangePassword, page.onLock, page.onOpenNetworks, page.onOpenAddressBook, page.onOpenReset, page.onBack]
+      .forEach(handler => expect(handler).toHaveBeenCalledTimes(1));
+  });
+
+  it('hides rows without a handler', async () => {
+    await renderPage(<AdvancedSettingsPage {...advanced({ onOpenChangePassword: undefined, onOpenReset: undefined })} />);
+
+    expect(screen.queryByText('Change password')).toBeNull();
+    expect(screen.queryByText('Reset wallet')).toBeNull();
   });
 });

@@ -4,6 +4,9 @@ tags: [security, smoke]
 ---
 - runFlow: ../subflows/import-wallet.yaml
 - runFlow: ../subflows/open-settings.yaml
+- scrollUntilVisible:
+    element: Advanced
+- tapOn: Advanced
 - tapOn: Lock wallet
 - extendedWaitUntil:
     visible:

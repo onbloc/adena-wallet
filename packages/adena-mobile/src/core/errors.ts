@@ -48,7 +48,7 @@ export const AppErrorCode = {
 } as const;
 
 export const BIOMETRICS_INVALIDATED_MESSAGE
-  = 'Biometrics changed on this device. Unlock with your password and turn biometric unlock on again from Change password.';
+  = 'Biometrics changed on this device. Unlock with your password and turn App access on again in Settings.';
 
 // Also sent to dApps, so it never names the account.
 export const VIEW_ONLY_ACCOUNT_MESSAGE = 'The selected account is view-only. Switch to an account that can sign in Adena.';

@@ -395,7 +395,8 @@ export class WalletService {
     return this.preferenceRepository.get().biometricUnlockEnabled && (await this.biometricRepository.hasCredential());
   }
 
-  async enableBiometricUnlock(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT): Promise<void> {
+  // `verify` also reads the credential back where saving does not prompt, so turning it on always passes biometrics.
+  async enableBiometricUnlock(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT, { verify = false } = {}): Promise<void> {
     const justCreated = this.consumeCreatedWith(password);
 
     if (!(await this.biometricRepository.getBiometryKind())) {
@@ -408,6 +409,19 @@ export class WalletService {
     }
 
     await this.biometricRepository.saveCredential(password, prompt);
+
+    if (verify && !this.biometricRepository.promptsOnSave) {
+      try {
+        if ((await this.biometricRepository.readCredential(prompt)) !== password) {
+          throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is unavailable');
+        }
+      }
+      catch (error) {
+        await this.biometricRepository.clear().catch(() => undefined);
+        throw error;
+      }
+    }
+
     this.preferenceRepository.update({ biometricUnlockEnabled: true });
   }
 

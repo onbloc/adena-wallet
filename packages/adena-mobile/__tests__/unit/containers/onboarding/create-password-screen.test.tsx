@@ -34,6 +34,7 @@ describe('CreatePasswordScreen', () => {
   const walletService = {
     createWallet: jest.fn(),
     enableBiometricUnlock: jest.fn(),
+    enableTransactionBiometrics: jest.fn(),
     getStatus: jest.fn(),
     lock: jest.fn(),
     getBiometryKind: jest.fn(),
@@ -71,6 +72,7 @@ describe('CreatePasswordScreen', () => {
     walletService.getBiometryKind.mockResolvedValue(null);
     walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
     walletService.getStatus.mockResolvedValue(SessionStatus.UNLOCKED);
+    walletService.enableTransactionBiometrics.mockResolvedValue(undefined);
     beforeRemove = undefined;
     useOnboardingStore.getState().clear();
     useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC });
@@ -122,7 +124,7 @@ describe('CreatePasswordScreen', () => {
     expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
   });
 
-  it('enables biometric unlock when chosen and the device supports it', async () => {
+  it('enables biometric app access and transactions when chosen and the device supports it', async () => {
     useOnboardingStore.setState({ enableBiometrics: true });
     walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
     walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
@@ -133,6 +135,7 @@ describe('CreatePasswordScreen', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(TEST_PASSWORD, ENABLE_BIOMETRICS_PROMPT);
     expect(walletService.createWallet.mock.invocationCallOrder[0]).toBeLessThan(walletService.enableBiometricUnlock.mock.invocationCallOrder[0]);
+    expect(walletService.enableTransactionBiometrics).toHaveBeenCalledWith(ENABLE_BIOMETRICS_PROMPT);
     expect(useToastStore.getState().toast).toBeNull();
   });
 
@@ -334,6 +337,7 @@ describe('CreatePasswordScreen', () => {
   it('locks and leaves onboarding when the vault was written before the failure', async () => {
     walletService.createWallet.mockRejectedValue(new AppError(AppErrorCode.STORAGE_ERROR, 'Account write failed'));
     walletService.getStatus.mockResolvedValue(SessionStatus.UNLOCKED);
+    walletService.enableTransactionBiometrics.mockResolvedValue(undefined);
     await fillAndSubmit();
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED));
