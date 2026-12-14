@@ -282,7 +282,7 @@ const SetupCarousel = ({ cards }: { cards: SetupCard[] }): ReactElement => {
   const width = useWindowDimensions().width - sizes.screenInset * 2;
 
   return (
-    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled testID='home-setup-cards'>
+    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps='handled' testID='home-setup-cards'>
       {cards.map(({ key, ...card }, index) => (
         <View key={key} style={{ width }}>
           <GuideRow {...card} status={index === 0 && cards.length > 1 ? 'Swipe' : card.status} />

@@ -28,7 +28,11 @@ export const useTopTokens = (network: Network, limit: number, enabled = true): T
     enabled: supported && enabled,
     staleTime: SWAP_TOKENS_STALE_MS,
   });
-  const ranked = useMemo(() => toTopTokens(tokensQuery.data ?? [], undefined, limit).map(view => view.token), [limit, tokensQuery.data]);
+  // Disabled callers price nothing, even when the swap screen already cached the token list.
+  const ranked = useMemo(
+    () => (enabled ? toTopTokens(tokensQuery.data ?? [], undefined, limit).map(view => view.token) : []),
+    [enabled, limit, tokensQuery.data],
+  );
   const prices = useTokenPricesQuery(network, ranked);
   // Price and change wait for the feed briefly; a failed feed leaves the DEX prices without changes.
   const pricesSettled = prices.data !== undefined || prices.isError || prices.fetchStatus === 'idle';

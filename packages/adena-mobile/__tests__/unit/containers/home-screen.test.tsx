@@ -9,9 +9,10 @@ import { ChartRange } from '../../../src/domain/market';
 import { NftCollection } from '../../../src/domain/nft';
 import { SwapToken } from '../../../src/domain/swap';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
+import { queryKeys } from '../../../src/queries/query-keys';
 import { getNativeTokenFor } from '../../../src/resources';
 import { anchorPopovers } from '../../helpers/popover';
-import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
+import { createQueryClient, renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 
 const collection = (overrides: Partial<NftCollection> = {}): NftCollection => ({
   id: 'gno.land/r/demo/nft.NFT.1',
@@ -396,6 +397,23 @@ describe('HomeScreen', () => {
 
     await act(async () => release());
     expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+  });
+
+  it('does not price the cached top tokens outside the first-wallet layout', async () => {
+    const { env, network } = await setupWallet();
+    const native = stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    const client = createQueryClient();
+    const gns = { ...native, id: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', isNative: false, swapPath: 'gno.land/r/gnoswap/gns.GNS', verified: true, volume24hUsd: 9_000 };
+
+    // The swap screen already loaded the DEX token list.
+    client.setQueryData(queryKeys.swapTokens(network.id), [gns]);
+    stubHistory(env, [sent('h1')]);
+    await renderScreen(HomeScreen, { env, client });
+
+    expect(await screen.findAllByText('$3.00')).not.toHaveLength(0);
+    const priced = jest.mocked(env.container.priceService.getPrices).mock.calls.flatMap(([tokens]) => tokens.map(token => token.id));
+
+    expect(priced).not.toContain(gns.id);
   });
 
   it('ends the first-wallet layout once funds arrive', async () => {
