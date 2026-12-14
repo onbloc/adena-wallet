@@ -143,6 +143,10 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
     }
   };
 
+  const handleRemove = (): void => {
+    void authorizeRemoval();
+  };
+
   const handleContinue = (): void => {
     if (secret === 'none') {
       void authorizeRemoval();
@@ -151,6 +155,8 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
 
     closeSheetThen('acknowledge');
   };
+
+  const handleRequestRemoval = (): void => setStep('confirm');
 
   const handleCancelRemoval = (): void => {
     afterSheetRef.current = null;
@@ -171,7 +177,7 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
         onOpenConnectedApps={viewOnly ? undefined : handleOpenConnectedApps}
         // The last signing account always stays; view-only ones can always go.
         canRemove={viewOnly || keyAccounts.length > 1}
-        onRequestRemove={viewOnly ? handleRequestWatchRemoval : () => setStep('confirm')}
+        onRequestRemove={viewOnly ? handleRequestWatchRemoval : handleRequestRemoval}
         removal={viewOnly
           ? undefined
           : {
@@ -184,7 +190,7 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
               step,
               removing,
               onContinue: handleContinue,
-              onRemove: () => void authorizeRemoval(),
+              onRemove: handleRemove,
               onCancel: handleCancelRemoval,
               onDismissed: handleSheetDismissed,
             }}

@@ -33,7 +33,7 @@ export const DappSignMessage = ({ message, purpose, origin }: DappSignMessagePro
   return (
     <View style={styles.card} testID='dapp-sign-message'>
       <Text variant='meta' color='secondary'>Message</Text>
-      <ScrollView style={styles.message} nestedScrollEnabled>
+      <ScrollView style={styles.message} nestedScrollEnabled keyboardShouldPersistTaps='handled'>
         <Text variant='body' selectable testID='dapp-sign-message-text'>{message}</Text>
       </ScrollView>
       <View style={styles.row}>

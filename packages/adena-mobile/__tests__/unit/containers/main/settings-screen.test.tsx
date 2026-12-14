@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Linking } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -32,10 +32,11 @@ const createWalletService = () => {
     disableBiometricUnlock: jest.fn(async () => {
       enabled = false;
     }),
+    isTransactionBiometricsEnabled: jest.fn(() => false),
   };
 };
 
-const setup = async (walletService: Record<string, unknown> = { lock: jest.fn() }) => {
+const setup = async (walletService: Record<string, unknown> = { lock: jest.fn(), isTransactionBiometricsEnabled: () => false }) => {
   const store = new MemoryKeyValueStore();
   const preferenceService = new PreferenceService(new StoragePreferenceRepository(store));
   const { Wrapper } = createWrapper({
@@ -59,19 +60,17 @@ const setup = async (walletService: Record<string, unknown> = { lock: jest.fn() 
 };
 
 describe('SettingsScreen', () => {
-  it('opens account settings from the header and the shared Connected apps screen', async () => {
+  it('opens account settings from the header, Permissions and Advanced', async () => {
     const { navigation } = await setup();
 
     await fireEvent.press(screen.getByRole('button', { name: 'A, g1jg8m...fvsqf5' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Networks, Testnet' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Connected apps, 0' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Address book' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Permissions' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Advanced' }));
 
     expect(navigation.navigate.mock.calls).toEqual([
       ['AccountSettings', { accountId: ACCOUNT.id }],
-      ['Networks'],
       ['ConnectedApps'],
-      ['AddressBook'],
+      ['AdvancedSettings'],
     ]);
   });
 
@@ -137,10 +136,15 @@ describe('SettingsScreen', () => {
     expect(screen.getByRole('switch', { name: 'Hide small balances' }).props.accessibilityState).toEqual(expect.objectContaining({ checked: false }));
   });
 
-  it('leaves biometric unlock to the Change password screen', async () => {
-    await setup(createWalletService());
+  it('offers biometric unlock in the Face ID sheet, behind the password', async () => {
+    const walletService = createWalletService();
 
-    expect(await screen.findByRole('button', { name: 'Change password' })).toBeTruthy();
-    expect(screen.queryByRole('switch', { name: 'Unlock with Face ID' })).toBeNull();
+    await setup(walletService);
+    await fireEvent.press(await screen.findByRole('button', { name: 'Face ID' }));
+    await fireEvent.press(screen.getByRole('switch', { name: 'App access' }));
+    await fireEvent.changeText(await screen.findByTestId('password-sheet-input'), 'secret');
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+
+    await waitFor(() => expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith('secret', expect.objectContaining({ title: 'Turn on Face ID' }), { verify: true }));
   });
 });

@@ -82,6 +82,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
     accountService: { getAccounts: () => [], getAddress: () => 'g1self' },
     addressBookService: { findByAddress: () => undefined },
+    walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
   const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
