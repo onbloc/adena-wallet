@@ -46,14 +46,16 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
     }
 
     const { dequeue, setActive } = useDappRequestStore.getState();
-    const url = dequeue();
+    const item = dequeue();
 
-    if (!url) {
+    if (!item) {
       return;
     }
 
+    const url = typeof item === 'string' ? item : undefined;
+
     try {
-      const request = dappService.parseRequestUrl(url);
+      const request = typeof item === 'string' ? dappService.parseRequestUrl(item) : item;
 
       // Reopening an answered link gets an error response instead of a second prompt.
       if (dappService.isProcessed(request)) {
@@ -70,7 +72,7 @@ export const useDeepLinkHandler = (navigationReady: boolean): void => {
         return;
       }
 
-      setActive({ url, request });
+      setActive(url ? { url, request } : { request });
       navigationRef.navigate('DappRequest');
     }
     catch (error) {

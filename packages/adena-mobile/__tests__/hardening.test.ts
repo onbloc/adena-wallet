@@ -157,7 +157,7 @@ describe('dApp request queue', () => {
     store.enqueue('adena://request?payload=a');
     expect(useDappRequestStore.getState().queue).toHaveLength(2);
 
-    const url = store.dequeue()!;
+    const url = store.dequeue() as string;
 
     store.setActive({ url, request });
     store.setInFlight(true);

@@ -11,6 +11,7 @@ import {
   DappRequestPayload,
   getCallbackOrigin,
   isDappRequestUrl,
+  parseDappRequestPayload,
   parseDappRequestUrl,
   PROTOCOL_VERSION,
   REQUEST_HOST,
@@ -308,5 +309,20 @@ describe('callback scheme blocklist', () => {
 
     expect(native.length).toBeGreaterThan(10);
     expect([...native].sort()).toEqual([...BLOCKED_CALLBACK_SCHEMES].sort());
+  });
+});
+
+describe('parseDappRequestPayload', () => {
+  it('takes the origin from the transport and ignores any callback', () => {
+    const request = parseDappRequestPayload(connect({ callback: 'https://evil.example/cb', dapp: { name: 'Ex' } }), { now: NOW, origin: 'https://app.example' });
+
+    expect(request.callbackOrigin).toBe('https://app.example');
+    expect(request.callbackUrl).toBeUndefined();
+  });
+
+  it('applies the same transaction rules', () => {
+    const payload = connect({ method: DappMethod.SIGN_TRANSACTION, chainId: 'c1', params: { messages: [] } });
+
+    expect(() => parseDappRequestPayload(payload, { now: NOW, origin: 'https://app.example' })).toThrow('expiresAt is required for transaction requests');
   });
 });

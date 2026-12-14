@@ -10,11 +10,14 @@ import { useToastStore } from '../stores/toast.store';
 
 // Wipes persisted data, caches and client stores, then returns the app to onboarding.
 export const useFactoryReset = (): (() => Promise<void>) => {
-  const { appResetService, walletService, notificationService } = useContainer();
+  const { appResetService, walletService, notificationService, relayService } = useContainer();
   const queryClient = useQueryClient();
 
   return useCallback(async () => {
     const statusBefore = useSessionStore.getState().status;
+
+    // Session keys are wiped with the rest, so connected web apps are told first (best effort, a few seconds at most).
+    await relayService.reset().catch(() => undefined);
 
     try {
       // Waits for any push sync in flight; the push server is released afterwards without blocking the reset.
@@ -40,5 +43,5 @@ export const useFactoryReset = (): (() => Promise<void>) => {
     useOnboardingStore.getState().clear();
     useToastStore.getState().dismiss();
     useSessionStore.setState(state => ({ status: SessionStatus.EMPTY, revision: state.revision + 1 }));
-  }, [appResetService, notificationService, queryClient, walletService]);
+  }, [appResetService, notificationService, queryClient, relayService, walletService]);
 };

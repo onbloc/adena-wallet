@@ -23,6 +23,38 @@ describe('useDappRequestStore', () => {
     expect(useDappRequestStore.getState().queue).toEqual(['u0', 'u1', 'u2', 'u3', 'u4']);
   });
 
+  it('queues parsed relay requests once per origin and id, and requeues them', () => {
+    const state = useDappRequestStore.getState();
+    const relayed: DappRequest = { ...request, requestId: 'relay-1', callbackOrigin: 'https://app.example' };
+
+    expect(state.enqueue(relayed)).toBe(true);
+    expect(state.enqueue({ ...relayed, receivedAt: 5 })).toBe(true);
+    expect(state.enqueue('relay-1')).toBe(true);
+    expect(useDappRequestStore.getState().queue).toEqual([relayed, 'relay-1']);
+
+    state.dequeue();
+    state.setActive({ request: relayed });
+    expect(state.enqueue(relayed)).toBe(true);
+    state.requeueActive();
+    expect(useDappRequestStore.getState().queue).toEqual([relayed, 'relay-1']);
+  });
+
+  it('keeps requests with the same origin and id from different relay sessions apart', () => {
+    const state = useDappRequestStore.getState();
+    const fromA: DappRequest = { ...request, requestId: '1', callbackOrigin: 'https://app.example', callbackUrl: `adena://relay/${'a'.repeat(64)}` };
+    const fromB: DappRequest = { ...fromA, callbackUrl: `adena://relay/${'b'.repeat(64)}` };
+
+    expect(state.enqueue(fromA)).toBe(true);
+    expect(state.enqueue(fromB)).toBe(true);
+    expect(useDappRequestStore.getState().queue).toEqual([fromA, fromB]);
+
+    state.dequeue();
+    state.setActive({ request: fromA });
+    expect(state.enqueue(fromA)).toBe(true);
+    expect(state.enqueue({ ...fromB })).toBe(true);
+    expect(useDappRequestStore.getState().queue).toEqual([fromB]);
+  });
+
   it('treats the active url as already queued', () => {
     const state = useDappRequestStore.getState();
 

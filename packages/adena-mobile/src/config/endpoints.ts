@@ -4,6 +4,8 @@ export const REMOTE_RESOURCES = {
   gnoTokenResourceBase: 'https://raw.githubusercontent.com/onbloc/gno-token-resource/main',
   // Push registration server; device registration is skipped while this is empty.
   notificationApiBase: '',
+  // Relay for web dApps (wss://…, adena-push-service apps/relay); pairing QR codes are refused while this is empty.
+  relayUrl: '',
 } as const;
 
 export const HTTP_TIMEOUT_MS = 15_000;

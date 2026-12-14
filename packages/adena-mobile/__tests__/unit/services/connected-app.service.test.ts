@@ -17,6 +17,54 @@ describe('ConnectedAppService', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('notifies listeners when connections are removed, not when added', () => {
+    const removed = jest.fn();
+    const stop = service.onRemoved(removed);
+
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1');
+    expect(removed).not.toHaveBeenCalled();
+
+    service.disconnect(ORIGIN);
+    service.removeAccount('a1');
+    service.clear();
+    expect(removed).toHaveBeenCalledTimes(3);
+
+    stop();
+    service.clear();
+    expect(removed).toHaveBeenCalledTimes(3);
+  });
+
+  it('tells connect listeners whether a connect created the connection or refreshed it', () => {
+    const connected = jest.fn();
+    const stop = service.onConnected(connected);
+
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1');
+    now = 2000;
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1');
+    service.markUsed(ORIGIN, 'a1', 'n2');
+    expect(connected.mock.calls).toEqual([
+      [expect.objectContaining({ networkId: 'n1', lastUsedAt: 1000 }), true],
+      [expect.objectContaining({ networkId: 'n1', lastUsedAt: 2000 }), false],
+    ]);
+
+    stop();
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n3');
+    expect(connected).toHaveBeenCalledTimes(2);
+  });
+
+  it('removes one connection without a caller package and tells removal listeners', () => {
+    const removed = jest.fn();
+
+    service.onRemoved(removed);
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1');
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n2');
+    service.touch(ORIGIN, { name: 'D' }, 'a1', 'n1', 'com.example.app');
+    service.remove(ORIGIN, 'a1', 'n1');
+
+    expect(service.getConnectedApps().map(app => `${app.networkId}/${app.callerPackage ?? '-'}`).sort()).toEqual(['n1/com.example.app', 'n2/-']);
+    expect(removed).toHaveBeenCalledTimes(1);
+  });
+
   it('records a new connection', () => {
     expect(service.touch(ORIGIN, { name: 'Example', icon: 'https://dapp.example.com/icon.png' }, 'a', 'net-1')).toEqual({
       origin: ORIGIN, name: 'Example', icon: 'https://dapp.example.com/icon.png', accountId: 'a', networkId: 'net-1', connectedAt: 1000, lastUsedAt: 1000,
