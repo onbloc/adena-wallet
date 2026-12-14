@@ -1,6 +1,9 @@
 # Beta uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
 default_platform(:ios)
 
+IOS_APP_ID = 'app.adena.Adena'
+ANDROID_APP_ID = 'app.adena'
+
 def require_env(*names)
   missing = names.reject { |name| ENV[name].to_s.strip != '' }
   UI.user_error!("Missing environment: #{missing.join(', ')}") unless missing.empty?
@@ -13,6 +16,22 @@ def build_number
   value
 end
 
+# Uploads are serialized per store (job concurrency in mobile-beta.yml), so a run
+# that is not above the store's latest build is stale: a later run already shipped.
+def ensure_newer_than(store, latest)
+  return if build_number.to_i > latest.to_i
+  UI.user_error!("#{store} already has build #{latest}; #{build_number} would be older. Start a new run.")
+end
+
+def latest_ios_build(api_key)
+  latest_testflight_build_number(api_key: api_key, app_identifier: IOS_APP_ID, platform: 'ios', initial_build_number: 0)
+end
+
+def latest_android_build
+  codes = google_play_track_version_codes(package_name: ANDROID_APP_ID, track: 'internal', json_key_data: ENV['PLAY_SERVICE_ACCOUNT_JSON'])
+  codes.max || 0
+end
+
 platform :ios do
   desc 'Build a signed IPA and upload it to TestFlight'
   lane :beta do
@@ -22,6 +41,7 @@ platform :ios do
       issuer_id: ENV['ASC_ISSUER_ID'],
       key_filepath: ENV['ASC_KEY_PATH']
     )
+    ensure_newer_than('TestFlight', latest_ios_build(api_key))
 
     # Xcode cloud signing: the API key lets xcodebuild fetch certificates and profiles.
     auth = [
@@ -50,6 +70,8 @@ platform :ios do
       UI.user_error!('GoogleService-Info.plist is missing from the IPA')
     end
 
+    # Checked again in case a build was uploaded outside this workflow meanwhile.
+    ensure_newer_than('TestFlight', latest_ios_build(api_key))
     upload_to_testflight(
       api_key: api_key,
       ipa: 'build/ios/AdenaMobile.ipa',
@@ -62,6 +84,7 @@ platform :android do
   desc 'Build a signed AAB and upload it to the Play internal testing track'
   lane :internal do
     require_env('PLAY_SERVICE_ACCOUNT_JSON', 'ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE')
+    ensure_newer_than('Play internal track', latest_android_build)
 
     gradle(
       project_dir: 'android',
@@ -70,8 +93,9 @@ platform :android do
       properties: { 'ADENA_VERSION_CODE' => build_number }
     )
 
+    ensure_newer_than('Play internal track', latest_android_build)
     upload_to_play_store(
-      package_name: 'app.adena',
+      package_name: ANDROID_APP_ID,
       track: 'internal',
       # A Play app that has never been published only accepts draft releases.
       release_status: ENV.fetch('PLAY_RELEASE_STATUS', 'completed'),

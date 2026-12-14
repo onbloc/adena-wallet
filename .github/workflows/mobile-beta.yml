@@ -1,6 +1,9 @@
 name: Mobile Beta
 
 # Uploads adena-mobile to TestFlight and the Play internal testing track.
+# Runs only from a release tag (adena-wallet/mobile-vX.Y.Z[-label]) whose commit
+# is on MOBILE_RELEASE_BRANCH; scripts/check-beta-release.sh enforces it and the
+# STORE_SUBMITTERS / STORE_SUBMITTER_TEAM allow-list in every upload attempt.
 # Setup and secrets: packages/adena-mobile/README.md, "Beta uploads".
 on:
   push:
@@ -20,43 +23,16 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mobile-beta-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  authorize:
+  # Only the build number lives here. "Re-run failed jobs" reuses this job, so
+  # authorization runs in each upload job instead, and each adds its own run_attempt.
+  build-number:
     runs-on: ubuntu-latest
     outputs:
-      build-base: ${{ steps.build-base.outputs.value }}
+      base: ${{ steps.base.outputs.value }}
     steps:
-      # triggering_actor, not actor, so a re-run is checked against whoever re-ran it.
-      - name: Check actor is allowed to upload
-        env:
-          ACTOR: ${{ github.triggering_actor }}
-          ORG: ${{ github.repository_owner }}
-          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
-          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
-          GH_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
-        run: |
-          if [ -n "$ACTOR" ] && echo ",${SUBMITTERS// /}," | grep -qiF ",${ACTOR},"; then
-            echo "$ACTOR is listed in STORE_SUBMITTERS"
-            exit 0
-          fi
-          if [ -n "$TEAM" ] && [ -n "$GH_TOKEN" ]; then
-            state=$(gh api "orgs/$ORG/teams/$TEAM/memberships/$ACTOR" --jq .state 2>/dev/null || true)
-            if [ "$state" = "active" ]; then
-              echo "$ACTOR is a member of $ORG/$TEAM"
-              exit 0
-            fi
-          fi
-          echo "::error::$ACTOR is not allowed to upload mobile builds"
-          exit 1
-
-      # Each upload job adds its own run_attempt: "Re-run failed jobs" reuses this job's output,
-      # so adding it here would hand the retried store the number it may already have.
       - name: Compute build number base
-        id: build-base
+        id: base
         env:
           OFFSET: ${{ vars.MOBILE_BUILD_NUMBER_OFFSET || '100' }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -66,12 +42,16 @@ jobs:
           echo "value=$value" >> "$GITHUB_OUTPUT"
 
   ios:
-    needs: authorize
+    needs: build-number
     if: inputs.platform == 'both' || inputs.platform == 'ios' || github.event_name == 'push'
     # The project is built with Xcode 27 (see ios/Podfile); macos-latest still defaults to Xcode 26.
     runs-on: xcode-27
     timeout-minutes: 90
     environment: mobile-release
+    # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
+    concurrency:
+      group: mobile-beta-ios
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: packages/adena-mobile
@@ -79,6 +59,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Before anything reads store credentials; see the header.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          ORG: ${{ github.repository_owner }}
+          RELEASE_BRANCH: ${{ vars.MOBILE_RELEASE_BRANCH || 'main' }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+          REPO_TOKEN: ${{ github.token }}
+        run: scripts/check-beta-release.sh
 
       - uses: ./.github/actions/setup
 
@@ -128,11 +123,11 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          BUILD_BASE: ${{ needs.authorize.outputs.build-base }}
+          BUILD_BASE: ${{ needs.build-number.outputs.base }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ -z "$BUILD_BASE" ]; then
-            echo "::error::authorize did not output a build number base"
+            echo "::error::build-number did not output a base"
             exit 1
           fi
           if [ "$RUN_ATTEMPT" -gt 9 ]; then
@@ -149,11 +144,15 @@ jobs:
         run: rm -f "$RUNNER_TEMP/asc-api-key.p8"
 
   android:
-    needs: authorize
+    needs: build-number
     if: inputs.platform == 'both' || inputs.platform == 'android' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: mobile-release
+    # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
+    concurrency:
+      group: mobile-beta-android
+      cancel-in-progress: false
     defaults:
       run:
         working-directory: packages/adena-mobile
@@ -161,6 +160,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # Before anything reads store credentials; see the header.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          ORG: ${{ github.repository_owner }}
+          RELEASE_BRANCH: ${{ vars.MOBILE_RELEASE_BRANCH || 'main' }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+          REPO_TOKEN: ${{ github.token }}
+        run: scripts/check-beta-release.sh
 
       - uses: ./.github/actions/setup
 
@@ -209,11 +223,11 @@ jobs:
           ORG_GRADLE_PROJECT_ADENA_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
-          BUILD_BASE: ${{ needs.authorize.outputs.build-base }}
+          BUILD_BASE: ${{ needs.build-number.outputs.base }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           if [ -z "$BUILD_BASE" ]; then
-            echo "::error::authorize did not output a build number base"
+            echo "::error::build-number did not output a base"
             exit 1
           fi
           if [ "$RUN_ATTEMPT" -gt 9 ]; then

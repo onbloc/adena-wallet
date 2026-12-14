@@ -178,9 +178,11 @@ ADENA_UPLOAD_KEY_PASSWORD=...
 
 ### Beta uploads (TestFlight / Play internal testing)
 
-`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-v*` tag push (both stores) or by hand from the Actions tab (pick `both`, `ios` or `android`; any branch). Only people in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`) can run it. iOS builds on the `xcode-27` runner.
+`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-vX.Y.Z[-label]` tag push (both stores) or by hand from the Actions tab with that tag selected as the ref (pick `both`, `ios` or `android`; `gh workflow run mobile-beta.yml --ref adena-wallet/mobile-v1.0.0-beta.1 -f platform=ios`). iOS builds on the `xcode-27` runner.
 
-Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Raise the offset if a store already holds a higher number. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
+Every upload job runs `scripts/check-beta-release.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), the ref is a mobile release tag, and the tagged commit is on `MOBILE_RELEASE_BRANCH` (default `main`).
+
+Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the latest upload; Play: the internal track), so an older run or retry of this workflow never lands after a newer one. Start a new run in that case, or raise the offset if a store already holds a higher number. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
 
 Secrets on the `mobile-release` environment:
 
@@ -195,14 +197,15 @@ Secrets on the `mobile-release` environment:
 
 The Firebase config comes from the repository secrets `GOOGLE_SERVICES_JSON_B64` and `GOOGLE_SERVICE_INFO_PLIST_B64` (see *Push notifications (FCM)*). The run fails if either is missing, and the iOS lane fails if the IPA does not contain `GoogleService-Info.plist`.
 
-Repository variables (optional): `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
+Repository variables (optional): `MOBILE_RELEASE_BRANCH` (`main` by default; set the mobile integration branch until mobile is merged into `main`), `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
 
 One-time setup:
 
-1. **App Store Connect**: create the app record for `app.adena.Adena`. Create a *Team* API key with the *Admin* role (Xcode cloud signing creates the distribution certificate and profile with it). Do the iCloud container step from *Cloud backup* above first, or signing fails.
-2. **Play Console**: create the app `app.adena`, enroll in Play App Signing, and upload the first AAB by hand (`./gradlew bundleRelease -PADENA_VERSION_CODE=1`); the API cannot create an app. Then add the Play App Signing SHA-1 to the Android OAuth client (*Cloud backup*, step 2).
-3. **Service account**: in Google Cloud, create a service account and a JSON key, enable the *Google Play Android Developer API*, then invite the account's email in Play Console → *Users and permissions* with release permissions for this app.
-4. **Testers**: add internal testers in TestFlight and in Play Console → *Internal testing* → *Testers*.
+1. **GitHub**: the workflow checks can be edited away on another ref, so enforce them in settings too. Add a tag ruleset for `adena-wallet/mobile-v*` that limits creating, updating and deleting the tags to release maintainers. On the `mobile-release` environment, set *Deployment branches and tags* to the tag pattern `adena-wallet/mobile-v*` only, and add required reviewers.
+2. **App Store Connect**: create the app record for `app.adena.Adena`. Create a *Team* API key with the *Admin* role (Xcode cloud signing creates the distribution certificate and profile with it). Do the iCloud container step from *Cloud backup* above first, or signing fails.
+3. **Play Console**: create the app `app.adena`, enroll in Play App Signing, and upload the first AAB by hand (`./gradlew bundleRelease -PADENA_VERSION_CODE=1`); the API cannot create an app. Then add the Play App Signing SHA-1 to the Android OAuth client (*Cloud backup*, step 2).
+4. **Service account**: in Google Cloud, create a service account and a JSON key, enable the *Google Play Android Developer API*, then invite the account's email in Play Console → *Users and permissions* with release permissions for this app.
+5. **Testers**: add internal testers in TestFlight and in Play Console → *Internal testing* → *Testers*.
 
 ### Trying the dApp flow
 
