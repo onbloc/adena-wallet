@@ -33,7 +33,7 @@ export const ProtectWalletPage = ({ eyebrow, biometryLabel, onEnable, onSkip, on
         eyebrow={eyebrow}
         title='Protect your wallet'
         icon='lock'
-        description={`Add an extra layer of security by using ${biometryLabel} to unlock Adena and view your recovery phrase.`}
+        description={`Add an extra layer of security by requiring ${biometryLabel} to send transactions.`}
       />
       <View style={styles.hero}>
         <Icon name='shield' size={64} color={colors.icon.primary} />

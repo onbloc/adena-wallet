@@ -15,7 +15,8 @@ describe('ProtectWalletScreen', () => {
     env.secureStore.biometryKind = BiometryKind.FACE;
     const { navigation } = await renderScreen(ProtectWalletScreen, { env });
 
-    await fireEvent.press(await screen.findByRole('button', { name: 'Enable Face ID' }));
+    expect(await screen.findByText('Add an extra layer of security by requiring Face ID to send transactions.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Enable Face ID' }));
     expect(useOnboardingStore.getState().enableBiometrics).toBe(true);
     expect(navigation.navigate).toHaveBeenCalledWith('CreatePassword');
   });
