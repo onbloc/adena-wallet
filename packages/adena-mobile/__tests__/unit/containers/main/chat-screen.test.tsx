@@ -1,19 +1,57 @@
 import Clipboard from '@react-native-clipboard/clipboard';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
-import { AppState, AppStateStatus, Linking } from 'react-native';
+import { Alert, AppState, AppStateStatus, Linking } from 'react-native';
 
 import { AI_AGENT_SERVER } from '../../../../src/config/ai';
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../../src/domain/activity';
 import { AiApprovalDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
+import { HttpRequest } from '../../../../src/infrastructure/http/http-client';
 import { ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../../src/services/ai-assistant.service';
+import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import transferProposal from '../../../fixtures/ai/proposal-transfer-gnot.json';
 import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+const BASE = AI_AGENT_SERVER.baseUrl;
+const setupAgent = async (messages: () => unknown[]) => {
+  let messageId = '';
+  const env = createTestContainer({
+    aiTransport: async ({ onEvent, headers }) => {
+      expect(headers?.Authorization).toBe('Bearer jwt.wallet.token');
+      onEvent({ event: 'values', id: 'run_event_1', data: JSON.stringify({ messages: [{ type: 'human', id: messageId }, ...messages()] }) });
+      onEvent({ event: 'end', id: 'run_event_2', data: '{"status":"success"}' });
+    },
+  });
+  const wallet = await setupWallet(env);
+
+  env.http
+    .on(`${BASE}/auth/challenge`, {
+      signer: wallet.address,
+      chain_id: wallet.network.chainId,
+      challenge_id: 'challenge',
+      origin: BASE,
+      purpose: 'auth/SignIn',
+      data: `Sign in to Onbloc AI Service at ${BASE}. Nonce: example`,
+    })
+    .on(`${BASE}/auth/verify`, { access_token: 'jwt.wallet.token', token_type: 'Bearer', expires_in: 3600 })
+    .on(`${BASE}/threads`, { thread_id: 'thread-1' })
+    .on(`${BASE}/threads/thread-1/runs`, (init?: HttpRequest) => {
+      const body = init?.body as { input: { messages: { id: string }[] } };
+
+      messageId = body.input.messages[0].id;
+      return { run_id: 'run-1' };
+    });
+  jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+    buttons?.find(button => button.text === 'Sign in')?.onPress?.();
+  });
+
+  return wallet;
+};
 
 const setup = async () => {
   const { env, account, network, address } = await setupWallet(createTestContainer());
@@ -182,6 +220,39 @@ describe('ChatScreen', () => {
     expect(run).not.toHaveBeenCalled();
     expect(history.list(scope)).toEqual([]);
     expect(screen.getByTestId('chat-send')).toBeTruthy();
+  });
+
+  it('does not request a challenge or create a thread if sign-in is canceled', async () => {
+    const { env } = await setupWallet(createTestContainer());
+
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find(button => button.text === 'Cancel')?.onPress?.();
+    });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Hello');
+    await fireEvent.press(screen.getByTestId('chat-send'));
+
+    expect(await screen.findByText('Assistant sign-in was canceled.')).toBeTruthy();
+    expect(env.http.calls.filter(url => url.startsWith(BASE))).toEqual([]);
+  });
+
+  it('does not sign in to the previous chain if it changes while approval is open', async () => {
+    const { env } = await setupWallet(createTestContainer());
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Hello');
+    await fireEvent.press(screen.getByTestId('chat-send'));
+    await waitFor(() => expect(alert).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      env.container.networkService.selectNetwork('onyx-1');
+      useSessionStore.getState().bumpRevision();
+      alert.mock.calls[0][2]?.find(button => button.text === 'Sign in')?.onPress?.();
+    });
+
+    expect(await screen.findByTestId('chat-empty')).toBeTruthy();
+    expect(env.http.calls.filter(url => url.startsWith(BASE))).toEqual([]);
   });
 
   it('stops the running reply on Stop and says so when nothing had arrived', async () => {
@@ -379,33 +450,20 @@ describe('ChatScreen prepared transactions', () => {
     expect(env.gno.state.broadcasts).toHaveLength(0);
   });
 
-  it('opens the review for a recorded agent transfer streamed through the client and signs only on confirmation', async () => {
-    const env = createTestContainer({
-      aiTransport: async ({ onEvent }) => {
-        const content = JSON.stringify({ status: 'prepared', kind: artifact.kind, proposal_id: artifact.id });
-
-        const result = {
-          type: 'ToolMessageChunk',
-          name: 'prepare_transfer',
-          tool_call_id: 'call_1',
-          status: 'success',
-          content,
-          artifact,
-        };
-
-        onEvent({ event: 'messages', id: 'run_event_1', data: JSON.stringify([result, {}]) });
-        onEvent({ event: 'end', id: 'run_event_2', data: '{"status":"success"}' });
-      },
-    });
-    const { address } = await setupWallet(env);
+  it('authenticates, opens review for a streamed transfer, and never broadcasts before confirmation', async () => {
+    const { env, address } = await setupAgent(() => [{
+      type: 'tool',
+      name: 'prepare_transfer',
+      tool_call_id: 'call_1',
+      status: 'success',
+      content: JSON.stringify({ status: 'prepared', kind: artifact.kind, proposal_id: artifact.id }),
+      artifact,
+    }]);
     const artifact = JSON.parse(JSON.stringify(transferProposal).replaceAll(transferProposal.from_address, address)) as typeof transferProposal;
     const sign = jest.spyOn(env.container.keyringSession, 'withKeyPair');
 
     artifact.expires_at = new Date(Date.now() + 300_000).toISOString();
     env.gno.state.balances[address] = '10000000ugnot';
-    env.http
-      .on(`${AI_AGENT_SERVER.baseUrl}/threads`, { thread_id: 'thread-1' })
-      .on(`${AI_AGENT_SERVER.baseUrl}/threads/thread-1/runs`, { run_id: 'run-1' });
     await renderScreen(ChatScreen, { env });
     await fireEvent.changeText(screen.getByTestId('chat-input'), `send 0.1 GNOT to ${transferProposal.to}`);
     await fireEvent.press(screen.getByTestId('chat-send'));
@@ -414,11 +472,13 @@ describe('ChatScreen prepared transactions', () => {
 
     expect(screen.getByText('Review send')).toBeTruthy();
     expect(screen.getAllByText(transferProposal.to).some(node => node.props.selectable)).toBe(true);
-    expect(sign).not.toHaveBeenCalled();
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(env.gno.state.broadcasts).toHaveLength(0);
 
     await fireEvent.press(confirm);
     await waitFor(() => expect(within(screen.getByTestId(`chat-draft-${transferProposal.id}`)).getByText('Sent')).toBeTruthy());
     expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(sign).toHaveBeenCalledTimes(2);
   });
 
   it('says a proposal has expired when it ran out while the chat waited, and leaves nothing to review', async () => {
@@ -485,13 +545,13 @@ describe('ChatScreen NFT lookups', () => {
   const ref = { collectionId: collection.id, packagePath: collection.packagePath, nftId: '4' };
   const FOREIGN = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-  const lookup = async (owner: 'own' | 'foreign') => {
+  const lookup = async () => {
     const { env, done, run, ask, address } = await setup();
 
     jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
     jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
     run.mockImplementationOnce(async function* () {
-      yield { type: 'nfts', address: owner === 'own' ? address : FOREIGN, items: [ref] };
+      yield { type: 'nfts', address, items: [ref] };
       yield { type: 'text', delta: 'You own one NFT.' };
       yield done;
     });
@@ -504,7 +564,7 @@ describe('ChatScreen NFT lookups', () => {
   };
 
   it('draws the NFTs a lookup returned like the NFT tab, with the collection name from the app data', async () => {
-    const { env } = await lookup('own');
+    const { env } = await lookup();
 
     expect(await screen.findByText('Gnoswap NFT')).toBeTruthy();
     expect(screen.getByText('#4')).toBeTruthy();
@@ -513,7 +573,7 @@ describe('ChatScreen NFT lookups', () => {
   });
 
   it('opens the NFT detail for the account’s own NFT', async () => {
-    const { navigation } = await lookup('own');
+    const { navigation } = await lookup();
 
     await fireEvent.press(await screen.findByRole('button', { name: 'Gnoswap NFT #4' }));
 
@@ -524,22 +584,17 @@ describe('ChatScreen NFT lookups', () => {
   });
 
   it('shows an NFT of another address without opening a detail screen that could send it', async () => {
-    const content = JSON.stringify({ collections: [{ token_key: collection.id, path: collection.packagePath, nft_ids: [ref.nftId] }], complete: true });
-    const env = createTestContainer({
-      aiTransport: async ({ onEvent }) => {
-        const call = { type: 'ai', content: '', tool_calls: [{ id: 'call_1', name: 'get_nfts', args: { address: FOREIGN } }] };
-        const result = { type: 'ToolMessageChunk', tool_call_id: 'call_1', name: 'get_nfts', content, status: 'success' };
-
-        onEvent({ event: 'messages', id: 'run_event_1', data: JSON.stringify([call, {}]) });
-        onEvent({ event: 'messages', id: 'run_event_2', data: JSON.stringify([result, {}]) });
-        onEvent({ event: 'end', id: 'run_event_3', data: '{"status":"success"}' });
+    const { env, account, network } = await setupAgent(() => [
+      { type: 'ai', content: '', tool_calls: [{ id: 'call_1', name: 'get_nfts', args: { address: FOREIGN } }] },
+      {
+        type: 'tool',
+        tool_call_id: 'call_1',
+        name: 'get_nfts',
+        status: 'success',
+        content: JSON.stringify({ collections: [{ token_key: collection.id, path: collection.packagePath, nft_ids: [ref.nftId] }], complete: true }),
       },
-    });
-    const { account, network } = await setupWallet(env);
+    ]);
 
-    env.http
-      .on(`${AI_AGENT_SERVER.baseUrl}/threads`, { thread_id: 'thread-1' })
-      .on(`${AI_AGENT_SERVER.baseUrl}/threads/thread-1/runs`, { run_id: 'run-1' });
     jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
     jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
     const { navigation } = await renderScreen(ChatScreen, { env });
@@ -647,8 +702,9 @@ describe('ChatScreen conversations', () => {
     });
     await renderScreen(ChatScreen, { env });
     await ask('show my transactions');
-    await screen.findByText('Receive');
+    await screen.findByTestId('chat-activities');
     expect(screen.queryByText('Here are your transactions.')).toBeNull();
+    await waitFor(() => expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toHaveLength(1));
 
     const [summary] = env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id });
     const turns = env.container.aiHistoryService.get({ networkId: network.id, accountId: account.id }, summary.id)!.turns;

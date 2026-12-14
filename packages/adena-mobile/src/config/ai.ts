@@ -5,7 +5,7 @@ import { BUILT_IN_NETWORKS } from '../resources';
 export const AI_AGENT_SERVER = {
   baseUrl: 'https://aiagent.dev.onbloc.xyz',
   // The graph that answers wallet questions.
-  assistantId: 'adena',
+  assistantId: 'gnoland',
 } as const;
 
 // Chains the server answers for; the run context names one of them.

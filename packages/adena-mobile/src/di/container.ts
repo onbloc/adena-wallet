@@ -43,6 +43,7 @@ import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
 import { AiHistoryService } from '../services/ai-history.service';
 import { AiWalletService } from '../services/ai-wallet.service';
+import { AiWalletAuth } from '../services/ai-wallet-auth';
 import { AppResetService } from '../services/app-reset.service';
 import { BackupReminder } from '../services/backup-reminder';
 import { BalanceService } from '../services/balance.service';
@@ -190,6 +191,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     new AgentServerClient(AI_AGENT_SERVER.baseUrl, AI_AGENT_SERVER.assistantId, http, infra.aiTransport ?? xhrSseTransport),
     accountService,
     new AiWalletService(accountService, chainRegistry, transactionService, addressBookService, infra.now),
+    new AiWalletAuth(AI_AGENT_SERVER.baseUrl, http, keyringSession, infra.now),
   );
   const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const walletService = overrides.walletService

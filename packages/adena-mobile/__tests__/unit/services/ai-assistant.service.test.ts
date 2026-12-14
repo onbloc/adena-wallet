@@ -3,6 +3,7 @@ import { AiRunEvent } from '../../../src/domain/ai';
 import { AgentServerClient, AgentStreamEvent } from '../../../src/infrastructure/ai/agent-server.client';
 import { AiAssistantService, ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../src/services/ai-assistant.service';
 import { AiWalletService, PROPOSAL_EXPIRED_MESSAGE, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from '../../../src/services/ai-wallet.service';
+import { AiWalletAuth } from '../../../src/services/ai-wallet-auth';
 import { setupWallet } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
 
@@ -13,7 +14,8 @@ const setup = async () => {
   const stream = jest.fn<AsyncGenerator<AgentStreamEvent>, [Parameters<AgentServerClient['run']>[0]]>();
   const client = { createThread: jest.fn(async () => 'thread-1'), run: stream } as unknown as AgentServerClient;
   const wallet = { createDraft: jest.fn() };
-  const service = new AiAssistantService(client, env.container.accountService, wallet as unknown as AiWalletService);
+  const auth = new AiWalletAuth('https://ai.test', env.http, env.container.keyringSession);
+  const service = new AiAssistantService(client, env.container.accountService, wallet as unknown as AiWalletService, auth);
   const scripted = (events: AgentStreamEvent[], failure?: Error): void => {
     stream.mockImplementation(async function* () {
       yield* events;
@@ -23,17 +25,18 @@ const setup = async () => {
       }
     });
   };
+  const approveSignIn = async (): Promise<boolean> => true;
   const collect = async (signal?: AbortSignal, overrides: { network?: typeof network; prompt?: string } = {}): Promise<AiRunEvent[]> => {
     const events: AiRunEvent[] = [];
 
-    for await (const event of service.run({ conversationId: 'thread-1', prompt: overrides.prompt ?? 'balance?', account, network: overrides.network ?? network, signal })) {
+    for await (const event of service.run({ conversationId: 'thread-1', prompt: overrides.prompt ?? 'balance?', account, network: overrides.network ?? network, approveSignIn, signal })) {
       events.push(event);
     }
 
     return events;
   };
 
-  return { service, client, stream, scripted, collect, wallet, account, network, address };
+  return { service, client, stream, scripted, collect, wallet, account, network, address, approveSignIn };
 };
 
 // A reply that is still being written until its signal fires.
@@ -52,9 +55,9 @@ describe('AiAssistantService', () => {
   });
 
   it('starts a conversation on the server', async () => {
-    const { service, client } = await setup();
+    const { service, client, account, network, approveSignIn } = await setup();
 
-    await expect(service.startConversation()).resolves.toBe('thread-1');
+    await expect(service.startConversation({ account, network, approveSignIn }, new AbortController().signal)).resolves.toBe('thread-1');
     expect(client.createThread).toHaveBeenCalledTimes(1);
   });
 
@@ -80,47 +83,17 @@ describe('AiAssistantService', () => {
     expect(stream.mock.calls[0][0]).toMatchObject({ threadId: 'thread-1', prompt: 'balance?', account: address, chainId: network.chainId });
   });
 
-  it('keeps lookup cards scoped to their query address without changing the active wallet', async () => {
-    const { scripted, collect, stream, address } = await setup();
-    const target = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
-    const tx = { hash: 'A'.repeat(64), timestamp: '2026-09-17T15:43:44Z', success: true };
-
-    scripted([
-      { type: 'tool-result', id: 'b', name: 'get_balance', content: BALANCE, failed: false, lookup: { address: target } },
-      { type: 'tool-result', id: 't', name: 'list_transactions', content: JSON.stringify({ items: [tx] }), failed: false, lookup: { address: target } },
-      {
-        type: 'tool-result',
-        id: 'x',
-        name: 'list_transfers',
-        content: JSON.stringify({ items: [{ ...tx, transfers: [{ direction: 'in', amount: { value: '1000000', denom: 'ugnot' } }] }] }),
-        failed: false,
-        lookup: { address: target },
-      },
-    ]);
-
-    const cards = (await collect()).filter(event => event.type === 'balances' || event.type === 'activities');
-
-    expect(cards).toEqual([
-      expect.objectContaining({ type: 'balances', account: target }),
-      expect.objectContaining({ type: 'activities', address: target }),
-      expect.objectContaining({ type: 'activities', address: target }),
-    ]);
-    expect(stream.mock.calls[0][0].account).toBe(address);
-  });
-
-  it('preserves the old server explanation instead of showing the active wallet card for another address', async () => {
+  it('uses the queried public address and does not label an ambiguous lookup as the active wallet', async () => {
     const { scripted, collect } = await setup();
-    const target = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
+    const foreign = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
     scripted([
-      { type: 'tool-result', id: 'b', name: 'get_balance', content: BALANCE, failed: false, lookup: {} },
-      { type: 'text', delta: 'Only the selected wallet can be queried.' },
+      { type: 'tool-result', id: 'ambiguous', name: 'get_balance', content: BALANCE, failed: false, lookup: {} },
+      { type: 'tool-result', id: 'foreign', name: 'get_balance', content: BALANCE, failed: false, lookup: { address: foreign } },
     ]);
 
-    expect(await collect(undefined, { prompt: `${target} 주소 잔고 보여줘` })).toEqual([
-      { type: 'tool', id: 'b', name: 'get_balance', status: 'done' },
-      { type: 'text', delta: 'Only the selected wallet can be queried.' },
-      { type: 'done', aborted: false },
+    expect((await collect(undefined, { prompt: `balance for ${foreign}` })).filter(event => event.type === 'balances')).toEqual([
+      { type: 'balances', account: foreign, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '1500000', decimals: 6 }] },
     ]);
   });
 

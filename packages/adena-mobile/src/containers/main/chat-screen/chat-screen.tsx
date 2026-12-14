@@ -1,12 +1,13 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Linking } from 'react-native';
+import { Alert, AppState, Linking } from 'react-native';
 
 import { Chat } from '../../../components/pages/chat';
 import { ChatMessageView } from '../../../components/view-models';
 import { toErrorMessage } from '../../../core/error-message';
+import { VIEW_ONLY_ACCOUNT_MESSAGE } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
-import { accountIdentity } from '../../../domain/account';
+import { accountIdentity, isWatchAccount } from '../../../domain/account';
 import { Activity } from '../../../domain/activity';
 import { AiDraft, AiDraftOutcome } from '../../../domain/ai';
 import { AiHistoryTurn } from '../../../domain/ai-history';
@@ -158,6 +159,11 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
       return;
     }
 
+    if (isWatchAccount(account)) {
+      toast(VIEW_ONLY_ACCOUNT_MESSAGE, 'error');
+      return;
+    }
+
     const controller = new AbortController();
     const id = createId();
 
@@ -177,9 +183,30 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
         setMessages(current => current.map(message => message.id === id ? change(message) : message));
       }
     };
+    const approveSignIn = (): Promise<boolean> => new Promise((resolve) => {
+      const { signal } = controller;
+
+      if (signal.aborted || !isCurrentScope()) {
+        resolve(false);
+        return;
+      }
+
+      const finish = (approved: boolean): void => {
+        signal.removeEventListener('abort', cancel);
+        resolve(approved && !signal.aborted && isCurrentScope());
+      };
+      const cancel = (): void => finish(false);
+
+      signal.addEventListener('abort', cancel, { once: true });
+      Alert.alert('Sign in to Chat', 'Prove you own this wallet to use Chat. This only signs a login message and does not submit a transaction.', [
+        { text: 'Cancel', style: 'cancel', onPress: cancel },
+        { text: 'Sign in', onPress: (): void => finish(true) },
+      ], { cancelable: true, onDismiss: cancel });
+    });
+    const signInScope = { account, network, approveSignIn };
 
     try {
-      const conversationId = conversationRef.current ?? await assistant.startConversation();
+      const conversationId = conversationRef.current ?? await assistant.startConversation(signInScope, controller.signal);
 
       if (controller.signal.aborted || !isCurrentScope()) {
         return;
@@ -187,7 +214,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
       conversationRef.current = conversationId;
 
-      for await (const event of assistant.run({ conversationId, prompt, account, network, signal: controller.signal })) {
+      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal })) {
         if (controller.signal.aborted || !isCurrentScope()) {
           break;
         }
@@ -393,7 +420,7 @@ export const ChatScreen = ({ navigation }: NativeStackScreenProps<MainStackParam
 
   return (
     <Conversation
-      key={`${wallet.account?.id}.${wallet.network.id}.${wallet.network.chainId}.${wallet.network.rpcUrl}`}
+      key={`${wallet.account.id}.${accountIdentity(wallet.account)}.${wallet.network.id}.${wallet.network.chainId}.${wallet.network.rpcUrl}`}
       wallet={wallet}
       onBack={navigation.goBack}
       onOpenHistory={(): void => navigation.navigate('ChatHistory')}

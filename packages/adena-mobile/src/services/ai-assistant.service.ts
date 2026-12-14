@@ -1,6 +1,6 @@
 import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
-import { Account } from '../domain/account';
+import { Account, requireKeyAccount } from '../domain/account';
 import { AiRunEvent } from '../domain/ai';
 import { Network } from '../domain/network';
 import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
@@ -9,16 +9,21 @@ import { AccountService } from './account.service';
 import { isPreparedProposal } from './ai-proposal';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
 import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
+import { AiWalletAuth, ApproveAiSignIn } from './ai-wallet-auth';
 import { AccountScopedData } from './wallet.service';
 
 export const ASSISTANT_UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now. Try again in a moment.';
 
-export interface AiRunInput {
+interface AiSignInScope {
+  account: Account;
+  network: Network;
+  approveSignIn: ApproveAiSignIn;
+}
+
+export interface AiRunInput extends AiSignInScope {
   // A conversation started with `startConversation`; the server keeps what was said in it.
   conversationId: string;
   prompt: string;
-  account: Account;
-  network: Network;
   signal?: AbortSignal;
 }
 
@@ -31,6 +36,7 @@ export class AiAssistantService implements AccountScopedData {
     private readonly client: AgentServerClient,
     private readonly accountService: AccountService,
     private readonly wallet: AiWalletService,
+    private readonly auth: AiWalletAuth,
   ) {}
 
   isSupported(network: Network): boolean {
@@ -38,11 +44,28 @@ export class AiAssistantService implements AccountScopedData {
   }
 
   // The id of the new conversation on the server, which is also its id in the history.
-  startConversation(): Promise<string> {
-    return this.client.createThread();
+  async startConversation({ account, network, approveSignIn }: AiSignInScope, signal: AbortSignal): Promise<string> {
+    const chainId = getAiChainId(network);
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The assistant is only available on built-in Gno Mainnet and Onyx');
+    }
+
+    const address = this.accountService.getAddress(account, network);
+
+    try {
+      return await this.client.createThread(this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, signal));
+    }
+    catch (error) {
+      if (error instanceof AppError && (error.code === AppErrorCode.USER_REJECTED || error.code === AppErrorCode.VIEW_ONLY_ACCOUNT)) {
+        throw error;
+      }
+
+      throw new AppError(AppErrorCode.NETWORK_ERROR, ASSISTANT_UNAVAILABLE_MESSAGE);
+    }
   }
 
-  async* run({ conversationId, prompt, account, network, signal }: AiRunInput): AsyncGenerator<AiRunEvent> {
+  async* run({ conversationId, prompt, account, network, approveSignIn, signal }: AiRunInput): AsyncGenerator<AiRunEvent> {
     const chainId = getAiChainId(network);
 
     if (!chainId) {
@@ -65,7 +88,9 @@ export class AiAssistantService implements AccountScopedData {
     }
 
     try {
-      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, signal: control.signal })) {
+      const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
+
+      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, authorize, signal: control.signal })) {
         if (event.type === 'text') {
           yield { type: 'text', delta: event.delta };
           continue;
@@ -122,7 +147,7 @@ export class AiAssistantService implements AccountScopedData {
       }
 
       // What the server or the connection said is not something to show; the chat says the assistant is unavailable.
-      yield { type: 'error', message: error instanceof AppError && error.code === AppErrorCode.UNSUPPORTED_NETWORK ? error.message : ASSISTANT_UNAVAILABLE_MESSAGE };
+      yield { type: 'error', message: error instanceof AppError && error.code === AppErrorCode.USER_REJECTED ? error.message : ASSISTANT_UNAVAILABLE_MESSAGE };
     }
     finally {
       signal?.removeEventListener('abort', forward);
@@ -147,5 +172,6 @@ export class AiAssistantService implements AccountScopedData {
   // A removed account's replies stop with it.
   removeAccount(accountId: string): void {
     this.activeRuns.get(accountId)?.forEach(control => control.abort());
+    this.auth.removeAccount(accountId);
   }
 }
