@@ -2,8 +2,8 @@ import React, { ReactElement, useRef, useState } from 'react';
 import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, TextInput, TextInputInstance, View, ViewStyle } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
-import { Button, Icon, IconButton, Text } from '../../atoms';
-import { BottomSheet, InlineAlert, TextField } from '../../molecules';
+import { Button, IconButton, Text } from '../../atoms';
+import { BottomSheet, InlineAlert } from '../../molecules';
 import { useStyles } from './swap.styles';
 
 export interface SwapSettingsSheetProps {
@@ -11,33 +11,25 @@ export interface SwapSettingsSheetProps {
   autoSlippage: boolean;
   // e.g. "0.5%", the slippage Auto uses.
   autoSlippageLabel: string;
-  // Current draft values for the rows, e.g. "0.50%" and "10 minutes".
+  // The saved setting for the row, e.g. "Auto · 0.5%" or "1%".
   slippageValueLabel: string;
-  deadlineValueLabel: string;
   slippageText: string;
-  deadlineText: string;
   slippageError?: string;
   slippageWarning?: string;
-  deadlineError?: string;
-  slippageValid: boolean;
-  deadlineValid: boolean;
-  // e.g. "Receive at least 4.1 GNS" for the current quote at the draft slippage.
+  // e.g. "Receive at least 4.1 GNS" for the current quote at the shown slippage.
   receiveAtLeastLabel?: string;
-  // Valid and different from the saved settings.
-  canSave: boolean;
+  // Each valid change applies at once; there is no Save.
   onSelectAuto: () => void;
   onSelectCustom: () => void;
   onChangeSlippage: (value: string) => void;
-  onChangeDeadline: (value: string) => void;
-  onSave: () => void;
   onClose: () => void;
   // View each open starts on; the rows by default.
   initialView?: SwapSettingsView;
 }
 
-export type SwapSettingsView = 'main' | 'slippage' | 'deadline';
+export type SwapSettingsView = 'main' | 'slippage';
 
-const TITLES: Record<SwapSettingsView, string> = { main: 'Swap settings', slippage: 'Slippage Settings', deadline: 'Swap deadline' };
+const TITLES: Record<SwapSettingsView, string> = { main: 'Swap settings', slippage: 'Slippage Settings' };
 
 const SLIPPAGE_STEP = 0.1;
 const SLIPPAGE_MIN = 0.1;
@@ -55,38 +47,29 @@ const parsePercentLabel = (label: string): number => Number(label.replace(/%/g, 
 interface SettingRowProps {
   label: string;
   value: string;
-  badge?: string;
   onPress: () => void;
   testID?: string;
 }
 
-// Label left; optional accent badge, value and chevron right.
-const SettingRow = ({ label, value, badge, onPress, testID }: SettingRowProps): ReactElement => {
+// Bold label left, the saved value right, over a hairline.
+const SettingRow = ({ label, value, onPress, testID }: SettingRowProps): ReactElement => {
   const styles = useStyles();
-  const colors = useThemeColors();
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.settingRow, pressed && styles.settingRowPressed];
 
   return (
-    <Pressable accessibilityRole='button' accessibilityLabel={`${label}, ${badge ? `${badge} ` : ''}${value}`} onPress={onPress} style={stylePressable} testID={testID}>
+    <Pressable accessibilityRole='button' accessibilityLabel={`${label}, ${value}`} onPress={onPress} style={stylePressable} testID={testID}>
       <Text variant='row' style={styles.settingLabel}>{label}</Text>
-      {badge && (
-        <View style={styles.autoBadge} testID='swap-settings-auto-badge'>
-          <Text variant='tab' style={styles.autoBadgeText}>{badge}</Text>
-        </View>
-      )}
-      <Text variant='body' color='secondary' tabular>{value}</Text>
-      <Icon name='chevronRight' size={18} color={colors.icon.secondary} />
+      <Text variant='meta' color='secondary' tabular>{value}</Text>
     </Pressable>
   );
 };
 
-// Two rows open second-level editors inside the same sheet; Save persists both.
+// The slippage row opens its editor inside the same sheet; changes apply as they are made.
 export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const [view, setView] = useState<SwapSettingsView>(props.initialView ?? 'main');
   const slippageRef = useRef<TextInputInstance>(null);
-  const deadlineRef = useRef<TextInputInstance>(null);
 
   const [wasVisible, setWasVisible] = useState(props.visible);
 
@@ -131,23 +114,13 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
       <ScrollView keyboardShouldPersistTaps='handled' keyboardDismissMode='interactive' contentContainerStyle={styles.settingsContent}>
         {view === 'main' && (
           <>
-            <View>
-              <SettingRow
-                label='Max slippage'
-                badge={props.autoSlippage ? 'Auto' : undefined}
-                value={props.slippageValueLabel}
-                onPress={() => setView('slippage')}
-                testID='swap-settings-slippage-row'
-              />
-              <SettingRow label='Swap deadline' value={props.deadlineValueLabel} onPress={() => setView('deadline')} testID='swap-settings-deadline-row' />
-            </View>
-            <Button
-              label='Save'
-              tone={props.canSave ? 'primary' : 'secondary'}
-              disabled={!props.canSave}
-              onPress={props.onSave}
-              testID='swap-settings-save'
+            <SettingRow
+              label='Max slippage'
+              value={props.slippageValueLabel}
+              onPress={() => setView('slippage')}
+              testID='swap-settings-slippage-row'
             />
+            <Button label='Close' tone='secondary' onPress={props.onClose} testID='swap-settings-close' />
           </>
         )}
         {view === 'slippage' && (
@@ -176,7 +149,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
                   keyboardType='decimal-pad'
                   returnKeyType='done'
                   submitBehavior='blurAndSubmit'
-                  onSubmitEditing={props.slippageValid ? back : undefined}
+                  onSubmitEditing={props.slippageError ? undefined : back}
                   style={[styles.stepperInput, slippageShown.length > 4 && styles.stepperInputLong]}
                   testID='swap-settings-slippage'
                 />
@@ -188,26 +161,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
               ? <Text variant='meta' color='error'>{props.slippageError}</Text>
               : <Text variant='body' color='secondary'>{props.receiveAtLeastLabel ?? 'Your swap reverts if the price moves against you by more than this.'}</Text>}
             {props.slippageWarning && !props.slippageError && <InlineAlert tone='warning' title={props.slippageWarning} />}
-            <Button label='Done' tone='secondary' disabled={!props.slippageValid} onPress={back} testID='swap-settings-done' />
-          </>
-        )}
-        {view === 'deadline' && (
-          <>
-            <Text variant='meta' color='secondary'>Your swap reverts if it is pending for longer than this.</Text>
-            <TextField
-              ref={deadlineRef}
-              label='Minutes'
-              value={props.deadlineText}
-              onChangeText={props.onChangeDeadline}
-              placeholder='10'
-              keyboardType='number-pad'
-              returnKeyType='done'
-              submitBehavior='blurAndSubmit'
-              onSubmitEditing={props.deadlineValid ? back : undefined}
-              error={props.deadlineError}
-              testID='swap-settings-deadline'
-            />
-            <Button label='Done' disabled={!props.deadlineValid} onPress={back} testID='swap-settings-done' />
+            <Button label='Close' tone='secondary' onPress={props.onClose} testID='swap-settings-close' />
           </>
         )}
       </ScrollView>

@@ -3,19 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
-import { SwapPage, SwapReviewView, SwapTokenView } from '../../../components/pages';
+import { SwapPage, SwapReviewRow, SwapReviewView, SwapTokenView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { AppErrorCode, isAppError } from '../../../core/errors';
+import { AppErrorCode, isAppError, TransactionPendingError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
 import { HapticKind } from '../../../domain/haptics';
 import { Network } from '../../../domain/network';
 import {
   AUTO_SLIPPAGE_PERCENT,
+  DEFAULT_DEADLINE_MINUTES,
   effectiveSlippage,
   exactOutTarget,
   HIGH_SLIPPAGE_PERCENT,
-  isValidDeadline,
   isValidSlippage,
   isWrapKind,
   MAX_INT64,
@@ -35,17 +35,23 @@ import { usePreference } from '../../../hooks/use-preference';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import {
-  buildRouteViews,
+  carriedAmountOnFocus,
   displayAmount,
+  exactTypeOfSide,
   formatNetworkFee,
   formatPercent,
   formatPriceImpact,
+  formatRouterFee,
+  formatSlippageSetting,
   formatSwapAmount,
   formatSwapRate,
   isHighPriceImpact,
+  isQuoteForRequest,
   SwapAction,
   swapActionState,
+  swapCompletionMessage,
   SwapQuoteStatus,
+  SwapSide,
   swapVerbOf,
 } from '../../../presenters/swap.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
@@ -54,8 +60,6 @@ import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
-
-type Side = 'sell' | 'buy';
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
@@ -78,13 +82,28 @@ export const sortSwapTokens = (tokens: SwapToken[], balances?: Record<string, st
 export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[] => tokens.filter(token => matches(token, query));
 
 // Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
-const storageDepositRows = ({ estimate, network }: PreparedSwap): { label: string; value: string; emphasis: true }[] => {
+const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[] => {
   const deposit = estimate.storageDeposit ?? '0';
 
   return compareAmount(deposit, '0') > 0
-    ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}`, emphasis: true }]
+    ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}`, pinned: true }]
     : [];
 };
+
+// What the completion toast names: the quoted input and output (EXACT_OUT's output is the requested one).
+const completionOf = ({ input, output, quote }: PreparedSwap): string => {
+  const receivedRaw = quote.exactType === SwapType.EXACT_OUT ? exactOutTarget(quote) : quote.amountOut;
+
+  return swapCompletionMessage({
+    kind: quote.kind,
+    exactType: quote.exactType,
+    paid: `${formatSwapAmount(displayAmount(quote.amountIn, input.decimals))} ${input.symbol}`,
+    received: `${formatSwapAmount(displayAmount(receivedRaw, output.decimals))} ${output.symbol}`,
+  });
+};
+
+// The chain on mainnet ("Gno.land"), else the network ("GnoSwap Dev").
+const networkLabelOf = (network: Network): string => (network.isMainnet ? network.chainName : network.networkName);
 
 const reviewWarning = ({ input, output, quote }: PreparedSwap, maxLabel: string, minLabel: string): string | undefined => {
   if (isWrapKind(quote.kind)) {
@@ -98,34 +117,6 @@ const reviewWarning = ({ input, output, quote }: PreparedSwap, maxLabel: string,
   ].filter(Boolean);
 
   return warnings.length ? warnings.join(' ') : undefined;
-};
-
-// The settings sheet's draft: parsed values, field messages and whether it can be saved.
-interface SettingsDraft {
-  parsedSlippage: number | null;
-  parsedDeadline: number | null;
-  slippageError?: string;
-  slippageWarning?: string;
-  deadlineError?: string;
-  draftSlippage: number | null;
-  canSaveSettings: boolean;
-}
-
-const settingsDraftOf = (settings: SwapSettings, draftAuto: boolean, slippageText: string, deadlineText: string): SettingsDraft => {
-  const parsedSlippage = parseSlippageText(slippageText);
-  const parsedDeadline = parseDeadlineText(deadlineText);
-  const draftSlippage = draftAuto ? null : parsedSlippage;
-  const settingsChanged = draftSlippage !== settings.slippage || parsedDeadline !== settings.deadlineMinutes;
-
-  return {
-    parsedSlippage,
-    parsedDeadline,
-    slippageError: !draftAuto && slippageText.length > 0 && !isValidSlippage(parsedSlippage) ? 'Enter 0.01% to 50% with up to two decimals.' : undefined,
-    slippageWarning: draftAuto ? undefined : slippageWarningOf(parsedSlippage),
-    deadlineError: deadlineText.length > 0 && !isValidDeadline(parsedDeadline) ? 'Enter 1 to 180 minutes.' : undefined,
-    draftSlippage,
-    canSaveSettings: settingsChanged && isValidDeadline(parsedDeadline) && (draftAuto || isValidSlippage(parsedSlippage)),
-  };
 };
 
 // GNOT/wugnot share a router path but wrap 1:1, so only a routed pair on one path is the same token.
@@ -144,7 +135,7 @@ const pairStateOf = (swapService: SwapService, network: Network, input?: SwapTok
 };
 
 // A 1:1 wrap or unwrap has no price, slippage, router fee or route to show.
-const wrapRow = (kind: SwapKind, paid: SwapToken, received: SwapToken): { label: string; value: string } => ({
+const wrapRow = (kind: SwapKind, paid: SwapToken, received: SwapToken): SwapReviewRow => ({
   label: kind === SwapKind.WRAP ? 'Wrap' : 'Unwrap',
   value: `1 ${paid.symbol} = 1 ${received.symbol}, no fee or slippage`,
 });
@@ -153,9 +144,8 @@ const capitalize = (word: string): string => `${word.charAt(0).toUpperCase()}${w
 
 const wrapReview = (
   prepared: PreparedSwap,
-  toView: (token: SwapToken) => SwapTokenView,
   fiatOf: (raw: string, token?: SwapToken) => string | undefined,
-  fee: SwapReviewView['fee'],
+  networkFeeRow: SwapReviewRow,
 ): SwapReviewView => {
   const { input: paid, output: received, quote } = prepared;
   const amountLabel = (token: SwapToken): string => `${formatTokenAmount(quote.amountIn, token.decimals)} ${token.symbol}`;
@@ -164,10 +154,48 @@ const wrapReview = (
   return {
     title: `You’re ${verb}ping`,
     confirmLabel: capitalize(verb),
-    pay: { caption: 'You pay', token: toView(paid), amountLabel: amountLabel(paid), fiatLabel: fiatOf(quote.amountIn, paid) },
-    receive: { caption: 'You receive', token: toView(received), amountLabel: amountLabel(received), fiatLabel: fiatOf(quote.amountOut, received) },
-    rows: [wrapRow(quote.kind, paid, received), ...storageDepositRows(prepared), { label: 'Network', value: prepared.network.networkName }],
-    fee,
+    submittingLabel: `Submitting ${verb}…`,
+    pay: { caption: 'You pay', amountLabel: amountLabel(paid), fiatLabel: fiatOf(quote.amountIn, paid) },
+    receive: { caption: 'You receive', amountLabel: amountLabel(received), fiatLabel: fiatOf(quote.amountOut, received) },
+    rows: [wrapRow(quote.kind, paid, received), ...storageDepositRows(prepared), networkFeeRow],
+  };
+};
+
+// Cards show the quote; the limit, rate, slippage and fees sit under Show more, the network fee always.
+const routeReview = (
+  prepared: PreparedSwap,
+  fiatOf: (raw: string, token?: SwapToken) => string | undefined,
+  networkFeeRow: SwapReviewRow,
+): SwapReviewView => {
+  const { input: paid, output: received, quote: signed } = prepared;
+  const exactOut = signed.exactType === SwapType.EXACT_OUT;
+  // The exact side and the limits at full precision; only the estimated side is compact.
+  const outRaw = exactOut ? exactOutTarget(signed) : signed.amountOut;
+  const outLabel = `${exactOut ? formatTokenAmount(outRaw, received.decimals) : formatSwapAmount(displayAmount(outRaw, received.decimals))} ${received.symbol}`;
+  const inLabel = `${exactOut ? formatSwapAmount(displayAmount(signed.amountIn, paid.decimals)) : formatTokenAmount(signed.amountIn, paid.decimals)} ${paid.symbol}`;
+  const minLabel = `${formatTokenAmount(prepared.minAmountOut, received.decimals)} ${received.symbol}`;
+  const maxLabel = `${formatTokenAmount(prepared.maxAmountIn, paid.decimals)} ${paid.symbol}`;
+  const routerFee = formatRouterFee(signed, received);
+  const rows: (SwapReviewRow | undefined)[] = [
+    { label: 'Rate', value: formatSwapRate(signed, paid, received) ?? '—', stacked: true },
+    { label: 'Max slippage', value: formatPercent(prepared.slippageBps / 100) },
+    exactOut ? { label: 'Max. sent', value: maxLabel } : { label: 'Min. received', value: minLabel },
+    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee } : undefined,
+    // Listed only when high, next to the warning that names it.
+    isHighPriceImpact(signed.priceImpactPercent) ? { label: 'Price impact', value: formatPriceImpact(signed.priceImpactPercent) } : undefined,
+    ...storageDepositRows(prepared),
+    networkFeeRow,
+  ];
+
+  return {
+    title: 'You’re swapping',
+    providerLabel: 'GnoSwap',
+    confirmLabel: 'Swap',
+    submittingLabel: 'Submitting swap…',
+    pay: { caption: exactOut ? 'You pay (estimated)' : 'You pay', amountLabel: inLabel, fiatLabel: fiatOf(signed.amountIn, paid) },
+    receive: { caption: exactOut ? 'You receive' : 'You receive (estimated)', amountLabel: outLabel, fiatLabel: fiatOf(outRaw, received) },
+    rows: rows.filter((row): row is SwapReviewRow => row !== undefined),
+    warning: reviewWarning(prepared, maxLabel, minLabel),
   };
 };
 
@@ -211,8 +239,6 @@ const draftLimitLabel = (quote: SwapQuote | undefined, input: SwapToken | undefi
     : `Receive at least ${formatTokenAmount(limits.minAmountOut, output.decimals)} ${output.symbol}`;
 };
 
-const parseDeadlineText = (text: string): number | null => (/^\d{1,3}$/.test(text.trim()) ? Number(text) : null);
-
 // A computed gas fee ("12345ugnot") in USD when the fee coin's price is known, else in the fee coin.
 const networkFeeLabelOf = (gasFee: string, estimate: FeeEstimate, network: Network, priceUsd?: number): string =>
   formatNetworkFee(gasFee.replace(estimate.denom, ''), network.feeToken, priceUsd);
@@ -227,27 +253,25 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const swapConfig = swapService.getSwapConfig(network);
 
   const slippagePreference = usePreference('swapSlippage');
-  const deadlinePreference = usePreference('swapDeadlineMinutes');
-  const settings: SwapSettings = useMemo(
-    () => ({ slippage: slippagePreference, deadlineMinutes: deadlinePreference }),
-    [deadlinePreference, slippagePreference],
-  );
+  // The deadline is no longer a setting; every swap signs the default.
+  const settings: SwapSettings = useMemo(() => ({ slippage: slippagePreference, deadlineMinutes: DEFAULT_DEADLINE_MINUTES }), [slippagePreference]);
 
   const [inputId, setInputId] = useState<string | undefined>(route.params?.inputTokenId ?? network.nativeToken.id);
   const [outputId, setOutputId] = useState<string | undefined>();
   // The typed amount belongs to `exactSide`: sell = EXACT_IN, buy = EXACT_OUT (Uniswap's independent field).
   const [amount, setAmount] = useState('');
-  const [exactSide, setExactSide] = useState<Side>('sell');
-  const [sheetSide, setSheetSide] = useState<Side | null>(null);
+  const [exactSide, setExactSide] = useState<SwapSide>('sell');
+  const [sheetSide, setSheetSide] = useState<SwapSide | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [draftAuto, setDraftAuto] = useState(true);
   const [slippageText, setSlippageText] = useState('');
-  const [deadlineText, setDeadlineText] = useState('');
   // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
   const [pendingVerb, setPendingVerb] = useState<string | null>(null);
+  // Completion toasts of the swaps this screen sent and still waits for, by tx hash (a replacement shares the record).
+  const pendingCompletionsRef = useRef(new Map<string, string>());
   // Estimated native max per pair, balance and draft settings; an edit bumps the epoch so a late estimate is dropped.
   const [maxCache, setMaxCache] = useState<{ key: string; result: SwapMaxResult } | null>(null);
   const [maxLoading, setMaxLoading] = useState(false);
@@ -274,7 +298,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   const input = tokens.find(token => token.id === inputId);
   const output = tokens.find(token => token.id === outputId);
-  const exactType = exactSide === 'sell' ? SwapType.EXACT_IN : SwapType.EXACT_OUT;
+  const exactType = exactTypeOfSide(exactSide);
   const exactToken = exactSide === 'sell' ? input : output;
   const amountRaw = useMemo(() => (exactToken && isPositiveAmount(amount) ? toBaseUnit(amount, exactToken.decimals) : '0'), [amount, exactToken]);
   const debouncedRaw = useDebouncedValue(amountRaw, QUOTE_DEBOUNCE_MS);
@@ -296,8 +320,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     retry: false,
   });
   // A quote for another amount, side or pair is never shown or used.
-  const currentQuote = quoteQuery.data && quoteQuery.data.exactType === exactType && quoteQuery.data.requestedAmount === amountRaw
-    && quoteQuery.data.inputTokenId === input?.id && quoteQuery.data.outputTokenId === output?.id
+  const currentQuote = isQuoteForRequest(quoteQuery.data, { exactType, amount: amountRaw, inputTokenId: input?.id, outputTokenId: output?.id })
     ? quoteQuery.data
     : undefined;
   const [expiredQuotedAt, setExpiredQuotedAt] = useState<number | null>(null);
@@ -357,24 +380,45 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     };
   }, [balances, fiatOf]);
 
-  const announceConfirmed = useCallback((): void => {
+  const announceConfirmed = useCallback((message: string): void => {
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     playHaptic(HapticKind.SUCCESS);
-    showToast('Swap confirmed', 'success');
+    showToast(message, 'success', { placement: 'top' });
   }, [playHaptic, queryClient, showToast]);
 
-  // An earlier swap confirmed later: keep what is being typed; a replacement review mid-confirm stays so its error shows.
-  const handlePolledCommit = useCallback((): void => {
-    announceConfirmed();
+  // A landed swap closes the modal and lands on the wallet home, where the toast names it.
+  const finishSwap = useCallback((message: string): void => {
+    announceConfirmed(message);
+    navigation.popTo('Main', { screen: 'Wallet' });
+  }, [announceConfirmed, navigation]);
+
+  // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
+  // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.
+  const handlePolledCommit = useCallback((hash: string): void => {
+    const message = pendingCompletionsRef.current.get(hash) ?? 'Swap confirmed';
+
+    pendingCompletionsRef.current.clear();
     setPendingVerb(null);
+
+    if (pendingVerb !== null && !sendingRef.current) {
+      finishSwap(message);
+      return;
+    }
+
+    announceConfirmed(message);
 
     if (!sendingRef.current) {
       setPrepared(current => (current?.replacesPending ? null : current));
     }
-  }, [announceConfirmed]);
+  }, [announceConfirmed, finishSwap, pendingVerb]);
 
-  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, () => setPendingVerb(null));
+  const handlePendingSettled = useCallback((): void => {
+    pendingCompletionsRef.current.clear();
+    setPendingVerb(null);
+  }, []);
+
+  const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, handlePendingSettled);
 
   // Edits detach the in-flight estimate through reset(), like the send flow.
   const prepare = useMutation({
@@ -391,7 +435,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   // each quote refresh, and waits while the review runs its own signed estimate.
   const pairId = `${network.id}|${account?.id ?? ''}|${input?.id ?? ''}>${output?.id ?? ''}`;
   const feeQuery = useQuery({
-    queryKey: [...quoteKey, 'fee', account?.id ?? NO_ID_KEY, settings.slippage, settings.deadlineMinutes],
+    queryKey: [...quoteKey, 'fee', account?.id ?? NO_ID_KEY, settings.slippage],
     queryFn: async (): Promise<{ pairId: string; estimate: FeeEstimate }> => {
       const result = await swapService.prepare({ account: account!, network, input: input!, output: output!, quote: quote!, settings }, { signing: false });
 
@@ -446,7 +490,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setMaxApproximate(false);
   };
 
-  const maxKey = input ? `${network.id}|${account?.id ?? ''}|${input.id}|${output?.id ?? ''}|${inputBalance ?? ''}|${settings.slippage}|${settings.deadlineMinutes}` : '';
+  const maxKey = input ? `${network.id}|${account?.id ?? ''}|${input.id}|${output?.id ?? ''}|${inputBalance ?? ''}|${settings.slippage}` : '';
 
   const handleKeyPress = (key: KeypadKey): void => {
     if (!exactToken) {
@@ -458,7 +502,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   };
 
   // Focusing the other card makes it the exact side, keeping its shown estimate as the typed value.
-  const focusSide = (side: Side): void => {
+  const focusSide = (side: SwapSide): void => {
     if (side === exactSide) {
       return;
     }
@@ -472,7 +516,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     resetQuoteState();
     playHaptic(HapticKind.SELECTION);
-    const estimate = quote ? (side === 'sell' ? quote.amountIn : quote.amountOut) : undefined;
+    const estimate = carriedAmountOnFocus(quote, side);
 
     setAmount(estimate ? toDisplayAmount(estimate, token.decimals) : '');
     setExactSide(side);
@@ -545,7 +589,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setOutputId(inputId);
   };
 
-  const selectToken = (side: Side, tokenId: string): void => {
+  const selectToken = (side: SwapSide, tokenId: string): void => {
     resetQuoteState();
 
     const otherId = side === 'sell' ? outputId : inputId;
@@ -603,21 +647,23 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     }
 
     const { account: sender, network: sentNetwork } = prepared;
+    const completion = completionOf(prepared);
 
     sendingRef.current = true;
     submit.mutateAsync()
       .then((result) => {
         if (result.committed) {
-          announceConfirmed();
           resetQuoteState();
           submit.reset();
           setPrepared(null);
           setAmount('');
           setExactSide('sell');
+          finishSwap(completion);
           return;
         }
 
         // Only accepted into the mempool: wait for it like an unknown outcome, as the send flow does.
+        pendingCompletionsRef.current.set(result.hash, completion);
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
         setPendingVerb(swapVerbOf(prepared.quote.kind));
         submit.reset();
@@ -625,6 +671,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       }, (error) => {
         // Unknown outcome: close the review so the same swap cannot be confirmed again.
         if (pendingBroadcast.track(error, sender, sentNetwork)) {
+          pendingCompletionsRef.current.set((error as TransactionPendingError).hash, completion);
           setPendingVerb(swapVerbOf(prepared.quote.kind));
           submit.reset();
           setPrepared(null);
@@ -655,21 +702,36 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const openSettings = (): void => {
     setDraftAuto(settings.slippage === null);
     setSlippageText(settings.slippage === null ? '' : String(settings.slippage));
-    setDeadlineText(String(settings.deadlineMinutes));
     setSettingsVisible(true);
   };
 
-  const { parsedSlippage, parsedDeadline, slippageError, slippageWarning, deadlineError, draftSlippage, canSaveSettings } = settingsDraftOf(settings, draftAuto, slippageText, deadlineText);
+  const parsedSlippage = parseSlippageText(slippageText);
+  const slippageError = !draftAuto && slippageText.length > 0 && !isValidSlippage(parsedSlippage) ? 'Enter 0.01% to 50% with up to two decimals.' : undefined;
 
-  const saveSettings = (): void => {
-    if (!canSaveSettings) {
+  // Settings have no Save: a valid change is stored at once, and the quote's limits and fee follow it.
+  const applySlippage = (next: number | null): void => {
+    if (next === settings.slippage) {
       return;
     }
 
     resetQuoteState();
-    preferenceService.update({ swapSlippage: draftSlippage, swapDeadlineMinutes: parsedDeadline as number });
-    playHaptic(HapticKind.SUCCESS);
-    setSettingsVisible(false);
+    preferenceService.update({ swapSlippage: next });
+  };
+
+  const selectAutoSlippage = (): void => {
+    setDraftAuto(true);
+    setSlippageText('');
+    applySlippage(null);
+  };
+
+  const changeSlippage = (text: string): void => {
+    const parsed = parseSlippageText(text);
+
+    setSlippageText(text);
+
+    if (isValidSlippage(parsed)) {
+      applySlippage(parsed);
+    }
   };
 
   const review: SwapReviewView | undefined = useMemo(() => {
@@ -677,47 +739,16 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return undefined;
     }
 
-    const { input: paid, output: received, quote: signed } = prepared;
-
     // The fee coin's price comes from the current network's list, so a review of another network shows the coin.
-    const networkFeeLabel = networkFeeLabelOf(feeSelection.fee.gasFee, prepared.estimate, prepared.network, prepared.network.id === network.id ? nativePriceUsd : undefined);
-
-    if (isWrapKind(signed.kind)) {
-      return { ...wrapReview(prepared, toView, fiatOf, feeSelection.selectorProps), networkFeeLabel };
-    }
-
-    const exactOut = signed.exactType === SwapType.EXACT_OUT;
-    // Signed amounts and limits at full precision; only the estimated output is compact.
-    const outRaw = exactOut ? exactOutTarget(signed) : signed.amountOut;
-    const outLabel = `${exactOut ? formatTokenAmount(outRaw, received.decimals) : formatSwapAmount(displayAmount(outRaw, received.decimals))} ${received.symbol}`;
-    const minLabel = `${formatTokenAmount(prepared.minAmountOut, received.decimals)} ${received.symbol}`;
-    const maxLabel = `${formatTokenAmount(prepared.maxAmountIn, paid.decimals)} ${paid.symbol}`;
-    // The prepared tokens carry the on-chain symbols, so they win over the API list for the swapped pair.
-    const routeLabel = buildRouteViews(signed, [paid, received, ...tokens])
-      .map(view => `${view.share} ${view.steps.map(step => (step.fee ? `› ${step.symbol} (${step.fee})` : step.symbol)).join(' ')}`)
-      .join('\n');
-
-    return {
-      pay: exactOut
-        ? { caption: 'You pay (max)', token: toView(paid), amountLabel: maxLabel, fiatLabel: fiatOf(prepared.maxAmountIn, paid) }
-        : { caption: 'You pay', token: toView(paid), amountLabel: `${formatTokenAmount(signed.amountIn, paid.decimals)} ${paid.symbol}`, fiatLabel: fiatOf(signed.amountIn, paid) },
-      receive: { caption: exactOut ? 'You receive (exact)' : 'You receive (estimated)', token: toView(received), amountLabel: outLabel, fiatLabel: fiatOf(outRaw, received) },
-      rows: [
-        exactOut ? { label: 'Max. sent', value: maxLabel, emphasis: true } : { label: 'Min. received', value: minLabel, emphasis: true },
-        { label: 'Rate', value: formatSwapRate(signed, paid, received) ?? '—' },
-        { label: 'Price impact', value: formatPriceImpact(signed.priceImpactPercent) },
-        { label: 'Max. slippage', value: formatPercent(prepared.slippageBps / 100) },
-        { label: 'Route', value: routeLabel, multiline: true },
-        { label: 'Router fee', value: formatPercent(signed.routerFeeBps / 100) },
-        ...storageDepositRows(prepared),
-        { label: 'Deadline', value: `${prepared.deadlineMinutes} min` },
-        { label: 'Network', value: prepared.network.networkName },
-      ],
-      networkFeeLabel,
-      warning: reviewWarning(prepared, maxLabel, minLabel),
-      fee: feeSelection.selectorProps,
+    const networkFeeRow: SwapReviewRow = {
+      label: 'Network fee',
+      value: networkFeeLabelOf(feeSelection.fee.gasFee, prepared.estimate, prepared.network, prepared.network.id === network.id ? nativePriceUsd : undefined),
+      pinned: true,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, fiatOf, nativePriceUsd, network.id, prepared, toView, tokens]);
+    const build = isWrapKind(prepared.quote.kind) ? wrapReview : routeReview;
+
+    return { ...build(prepared, fiatOf, networkFeeRow), feeTooLow: feeSelection.selectorProps.tooLow };
+  }, [feeSelection.fee, feeSelection.selectorProps.tooLow, fiatOf, nativePriceUsd, network.id, prepared]);
 
   const sortedTokens = useMemo(() => sortSwapTokens(tokens, balances), [balances, tokens]);
   const popular = (swapConfig?.popularTokens ?? []).map(id => tokens.find(token => token.id === id)).filter((token): token is SwapToken => Boolean(token));
@@ -735,7 +766,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     <SwapPage
       onClose={navigation.goBack}
       onOpenSettings={openSettings}
-      providerLabel={quote && !isWrapKind(quote.kind) ? 'GnoSwap' : undefined}
+      providerLabel={input && output ? networkLabelOf(network) : undefined}
       unavailable={supported
         ? undefined
         : { title: 'Swap isn’t available here', description: `GnoSwap isn’t available on ${network.networkName}. Switch to a Gno.land network with GnoSwap to swap tokens.` }}
@@ -774,6 +805,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         title: 'Select token',
         query,
         onChangeQuery: setQuery,
+        networkLabel: networkLabelOf(network),
         quickTokens: popular.map(toView),
         tokens: searchSwapTokens(sortedTokens, query).map(toView),
         loading: tokensQuery.isPending && supported,
@@ -788,22 +820,14 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         visible: settingsVisible,
         autoSlippage: draftAuto,
         autoSlippageLabel: formatPercent(AUTO_SLIPPAGE_PERCENT),
-        slippageValueLabel: `${(draftAuto ? AUTO_SLIPPAGE_PERCENT : parsedSlippage ?? 0).toFixed(2)}%`,
-        deadlineValueLabel: isValidDeadline(parsedDeadline) ? `${parsedDeadline} ${parsedDeadline === 1 ? 'minute' : 'minutes'}` : '—',
+        slippageValueLabel: formatSlippageSetting(settings.slippage),
         slippageText,
-        deadlineText,
         slippageError,
-        slippageWarning,
-        deadlineError,
-        slippageValid: draftAuto || isValidSlippage(parsedSlippage),
-        deadlineValid: isValidDeadline(parsedDeadline),
+        slippageWarning: draftAuto ? undefined : slippageWarningOf(parsedSlippage),
         receiveAtLeastLabel: draftLimitLabel(quote, input, output, draftAuto ? AUTO_SLIPPAGE_PERCENT : parsedSlippage),
-        canSave: canSaveSettings,
-        onSelectAuto: () => setDraftAuto(true),
+        onSelectAuto: selectAutoSlippage,
         onSelectCustom: () => setDraftAuto(false),
-        onChangeSlippage: setSlippageText,
-        onChangeDeadline: setDeadlineText,
-        onSave: saveSettings,
+        onChangeSlippage: changeSlippage,
         onClose: () => setSettingsVisible(false),
       }}
       review={review}

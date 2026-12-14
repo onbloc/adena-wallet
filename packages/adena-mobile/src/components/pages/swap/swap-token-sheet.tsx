@@ -14,7 +14,7 @@ export interface SwapTokenView {
   name: string;
   localIcon?: LocalTokenIcon;
   imageUrl?: string;
-  // Shortened package path; absent for the native coin.
+  // Shortened package path; absent for the native coin. Shown for unverified tokens only.
   pathLabel?: string;
   balanceLabel?: string;
   fiatLabel?: string;
@@ -26,6 +26,9 @@ export interface SwapTokenSheetProps {
   title: string;
   query: string;
   onChangeQuery: (value: string) => void;
+  // Network the list belongs to, beside the first section label, e.g. "Gno.land".
+  networkLabel?: string;
+  // Suggested chips above the list.
   quickTokens: SwapTokenView[];
   tokens: SwapTokenView[];
   loading: boolean;
@@ -50,22 +53,25 @@ const useListHeight = (): number => {
   return Math.max(MIN_LIST_HEIGHT, Math.round(Math.min(height * LIST_HEIGHT_RATIO, available)));
 };
 
+// Text-only chip.
 const QuickToken = ({ token, onSelect }: { token: SwapTokenView; onSelect: (id: string) => void }): ReactElement => {
   const styles = useStyles();
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.quickToken, pressed && styles.quickTokenPressed];
 
   return (
-    <Pressable accessibilityRole='button' accessibilityLabel={token.symbol} onPress={() => onSelect(token.id)} style={stylePressable}>
-      <TokenImage symbol={token.symbol} localIcon={token.localIcon} imageUrl={token.imageUrl} size={24} />
-      <Text variant='row'>{token.symbol}</Text>
+    <Pressable accessibilityRole='button' accessibilityLabel={token.symbol} onPress={() => onSelect(token.id)} style={stylePressable} testID={`swap-quick-token-${token.id}`}>
+      <Text variant='tab' numberOfLines={1} style={styles.quickTokenLabel}>{token.symbol}</Text>
     </Pressable>
   );
 };
 
+// "GNS · 12.5" for a held token, the symbol alone otherwise; an unverified token also names its package.
+export const tokenRowCaption = (token: SwapTokenView): string =>
+  [token.symbol, token.balanceLabel, token.verified ? undefined : token.pathLabel].filter(Boolean).join(' · ');
+
 const TokenRow = ({ token, onSelect }: { token: SwapTokenView; onSelect: (id: string) => void }): ReactElement => {
   const styles = useStyles();
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenRow, pressed && styles.tokenRowPressed];
-  const amount = token.balanceLabel !== undefined ? `${token.balanceLabel} ${token.symbol}` : token.symbol;
 
   return (
     <Pressable
@@ -81,20 +87,30 @@ const TokenRow = ({ token, onSelect }: { token: SwapTokenView; onSelect: (id: st
           <Text variant='row' numberOfLines={1} style={styles.tokenRowName}>{token.name}</Text>
           {!token.verified && <Badge label='Unverified' tone='warning' />}
         </View>
-        <Text variant='meta' color='secondary' tabular numberOfLines={1}>
-          {token.pathLabel ? `${amount} · ${token.pathLabel}` : amount}
-        </Text>
+        <Text variant='meta' color='secondary' tabular numberOfLines={1}>{tokenRowCaption(token)}</Text>
       </View>
       {token.fiatLabel && (
         <View style={styles.tokenRowBalance}>
-          <Text variant='row' tabular numberOfLines={1}>{token.fiatLabel}</Text>
+          <Text variant='meta' color='secondary' tabular numberOfLines={1}>{token.fiatLabel}</Text>
         </View>
       )}
     </Pressable>
   );
 };
 
-// Search by name, symbol or path; held tokens first, then every other token by 24h volume.
+// Section label with the network on the right of the first one.
+const SectionHeader = ({ label, trailing, strong }: { label: string; trailing?: string; strong?: boolean }): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <View style={[styles.sectionHeader, strong && styles.sectionHeaderStrong]}>
+      {strong ? <Text variant='row' accessibilityRole='header'>{label}</Text> : <SectionLabel label={label} />}
+      {trailing && <Text variant='meta' color='secondary' numberOfLines={1} style={styles.sectionHeaderTrailing}>{trailing}</Text>}
+    </View>
+  );
+};
+
+// Search by name, symbol or path; suggested chips, then held tokens, then every other token by 24h volume.
 export const SwapTokenSheet = (props: SwapTokenSheetProps): ReactElement => {
   const styles = useStyles();
   const inputRef = useRef<TextInputInstance>(null);
@@ -102,6 +118,7 @@ export const SwapTokenSheet = (props: SwapTokenSheetProps): ReactElement => {
   const searching = props.query.length > 0;
   const held = searching ? [] : props.tokens.filter(token => token.balanceLabel !== undefined);
   const others = searching ? props.tokens : props.tokens.filter(token => token.balanceLabel === undefined);
+  const suggested = searching ? [] : props.quickTokens;
 
   return (
     <BottomSheet visible={props.visible} title={props.title} hideClose onClose={props.onClose}>
@@ -119,24 +136,38 @@ export const SwapTokenSheet = (props: SwapTokenSheetProps): ReactElement => {
         keyboardDismissMode='on-drag'
         nestedScrollEnabled
       >
-        {props.quickTokens.length > 0 && !searching && (
-          <View style={styles.quickTokens}>
-            {props.quickTokens.map(token => <QuickToken key={token.id} token={token} onSelect={props.onSelect} />)}
-          </View>
+        {suggested.length > 0 && (
+          <>
+            <SectionHeader label='Suggested' trailing={props.networkLabel} strong />
+            <View style={styles.quickTokens}>
+              {suggested.map(token => <QuickToken key={token.id} token={token} onSelect={props.onSelect} />)}
+            </View>
+          </>
         )}
         {props.error && <InlineAlert tone='error' title={props.error} />}
         {held.length > 0 && (
-          <>
-            <SectionLabel label='Your tokens' />
+          <View>
+            <SectionHeader label='Your tokens' trailing={suggested.length > 0 ? undefined : props.networkLabel} />
             {held.map(token => <TokenRow key={token.id} token={token} onSelect={props.onSelect} />)}
-          </>
+          </View>
         )}
-        {(others.length > 0 || props.loading || held.length === 0) && <SectionLabel label={searching ? 'Results' : 'Tokens by 24H volume'} />}
-        {props.loading && [0, 1, 2].map(index => <Skeleton key={index} height={52} rounded />)}
-        {!props.loading && props.tokens.length === 0 && !props.error && (
-          <EmptyState title='No tokens found' description='Try another name, symbol or package path.' />
-        )}
-        {others.map(token => <TokenRow key={token.id} token={token} onSelect={props.onSelect} />)}
+        <View>
+          {(others.length > 0 || props.loading || held.length === 0) && (
+            <SectionHeader
+              label={searching ? 'Results' : 'Popular tokens'}
+              trailing={suggested.length > 0 || held.length > 0 ? undefined : props.networkLabel}
+            />
+          )}
+          {props.loading && (
+            <View style={styles.skeletons}>
+              {[0, 1, 2].map(index => <Skeleton key={index} height={52} rounded />)}
+            </View>
+          )}
+          {!props.loading && props.tokens.length === 0 && !props.error && (
+            <EmptyState title='No tokens found' description='Try another name, symbol or package path.' />
+          )}
+          {others.map(token => <TokenRow key={token.id} token={token} onSelect={props.onSelect} />)}
+        </View>
       </ScrollView>
     </BottomSheet>
   );
