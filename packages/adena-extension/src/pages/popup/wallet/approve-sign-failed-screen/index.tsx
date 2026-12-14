@@ -1,4 +1,5 @@
 import IconFailed from '@assets/connect-fail-permission.svg';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout, Text, View } from '@components/atoms';
 import { BottomFixedButton } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -24,7 +25,7 @@ const ApproveSignFailedScreen: React.FC = () => {
   const { navigate } = useAppNavigate();
 
   const onClickClose = useCallback(() => {
-    window.close();
+    closeApprovalSurface();
   }, [navigate]);
 
   return (

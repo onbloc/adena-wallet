@@ -1,8 +1,8 @@
-import { Secp256k1 } from '@cosmjs/crypto';
 import { MsgEndpoint, MsgRun } from '@gnolang/gno-js-client';
 import { PubKeySecp256k1, sortedJsonStringify, Tx } from '@gnolang/tm2-js-client';
 import { Any } from '@gnolang/tm2-js-client';
 
+import { Secp256k1 } from '../crypto';
 import { MsgCreateSession } from '../proto';
 import {
   decodeTxMessages,

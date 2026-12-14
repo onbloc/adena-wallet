@@ -1,5 +1,6 @@
 import IconAddRounded from '@assets/icon-add-rounded';
 import { SCANNER_URL } from '@common/constants/resource.constant';
+import { closeUnlessSidePanel } from '@common/utils/side-panel';
 import { makeQueryString } from '@common/utils/string-utils';
 import { BottomFixedButton } from '@components/molecules';
 import SideMenuAccountList from '@components/pages/router/side-menu-account-list/side-menu-account-list';
@@ -76,7 +77,7 @@ export const Accounts = (): JSX.Element => {
 
   const onClickAddAccount = useCallback(() => {
     openRegister();
-    window.close();
+    closeUnlessSidePanel();
   }, [openRegister]);
 
   const onClickClose = useCallback(() => {

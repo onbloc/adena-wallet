@@ -2,7 +2,6 @@ import { MemoryProvider } from '@common/provider/memory/memory-provider';
 /**
  * @vitest-environment node
  */
-import { webcrypto } from 'crypto';
 import type { Mock } from 'vitest';
 
 import { clearInMemoryKey, decryptPassword, encryptPassword, getInMemoryKey } from './encrypt';
@@ -29,12 +28,6 @@ const mockSessionStorage = (): { area: SessionArea; store: Record<string, unknow
   (globalThis as unknown as { chrome: unknown }).chrome = { storage: { session: area } };
   return { area, store };
 };
-
-beforeAll(() => {
-  if (!globalThis.crypto?.subtle) {
-    Object.defineProperty(globalThis, 'crypto', { value: webcrypto });
-  }
-});
 
 afterEach(() => {
   delete (globalThis as unknown as { chrome?: unknown }).chrome;

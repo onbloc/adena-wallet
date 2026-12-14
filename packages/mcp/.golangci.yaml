@@ -67,6 +67,11 @@ linters:
     goconst:
       min-len: 3
       min-occurrences: 3
+      ignore-map-keys: true
+      ignore-tests: true
+      # JSON Schema type names in MCP tool input schemas.
+      ignore-string-values:
+        - ^(array|boolean|integer|number|object|string)$
     gocritic:
       disabled-checks:
         - hugeParam
@@ -107,6 +112,11 @@ linters:
           - gosec
           - nilnil
         path: (.+)_test.go
+      # Install paths come from the user's environment (LOCALAPPDATA, APPDATA) by design.
+      - linters:
+          - gosec
+        path: pkg/hostinstall/install\.go
+        text: G703
     paths:
       - third_party$
       - builtin$

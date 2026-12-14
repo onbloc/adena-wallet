@@ -1,5 +1,5 @@
 import IconWarning from '@assets/web/warning.svg';
-import { Row, View, WebButton, WebErrorText, WebImg, WebInput, WebText } from '@components/atoms';
+import { CapsLockWarning, Row, View, WebButton, WebErrorText, WebImg, WebInput, WebText } from '@components/atoms';
 import { TermsCheckbox } from '@components/molecules';
 import { ExportType } from '@hooks/web/wallet-export/use-wallet-export-screen';
 import { getTheme } from '@styles/theme';
@@ -140,6 +140,7 @@ const WalletExportCheckPassword: React.FC<WalletExportCheckPasswordProps> = ({
           error={hasError}
         />
         {errorMessage && <WebErrorText text={errorMessage} />}
+        <CapsLockWarning web />
       </StyledInputBox>
 
       <StyledTermsBox>

@@ -31,13 +31,39 @@ describe('emitted manifests', () => {
   });
 
   it('shares every non-Firefox-specific key, so the two cannot drift', () => {
-    const firefoxOnly = new Set(['background', 'browser_specific_settings']);
+    const browserSpecific = new Set([
+      'background',
+      'browser_specific_settings',
+      'side_panel',
+      'sidebar_action',
+      'permissions',
+    ]);
 
     for (const key of Object.keys(chrome)) {
-      if (firefoxOnly.has(key)) {
+      if (browserSpecific.has(key)) {
         continue;
       }
       expect(firefox[key]).toEqual(chrome[key]);
+    }
+    expect(firefox.permissions).toEqual(
+      chrome.permissions.filter((permission: string) => permission !== 'sidePanel'),
+    );
+  });
+
+  it('serves the side panel page through each browser\'s own sidebar API', () => {
+    expect(chrome.side_panel).toEqual({ default_path: 'sidepanel.html' });
+    expect(chrome.permissions).toContain('sidePanel');
+    expect(chrome.sidebar_action).toBeUndefined();
+
+    expect(firefox.sidebar_action.default_panel).toBe('sidepanel.html');
+    expect(firefox.sidebar_action.open_at_install).toBe(false);
+    expect(firefox.side_panel).toBeUndefined();
+    expect(firefox.permissions).not.toContain('sidePanel');
+  });
+
+  it('keeps the toolbar popup as the default action', () => {
+    for (const manifest of [chrome, firefox]) {
+      expect(manifest.action.default_popup).toBe('popup.html');
     }
   });
 

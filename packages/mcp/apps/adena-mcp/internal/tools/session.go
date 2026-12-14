@@ -504,7 +504,7 @@ func sessionRevokeHandler(ctx context.Context, d *Deps, args map[string]any) (se
 	record, err := d.agentRecord(ctx, address)
 	if err != nil {
 		return server.Result{}, &server.ToolError{
-			Code:    "session_unknown",
+			Code:    codeSessionUnknown,
 			Message: "this server holds no session " + address + "; get_sessions shows the ones it holds",
 		}
 	}
@@ -563,21 +563,21 @@ func confirmRevoked(ctx context.Context, d *Deps, record *session.Record, tx *br
 	switch {
 	case tx.ChainID != record.ChainID || tx.MasterAddress != record.MasterAddress:
 		return &server.ToolError{
-			Code: "revoke_unconfirmed",
+			Code: codeRevokeUnconfirmed,
 			Message: fmt.Sprintf("Adena revoked on %s as %s, but the session belongs to %s on %s; the key is "+
 				"kept. Check get_sessions with refresh=true", tx.ChainID, tx.MasterAddress, record.MasterAddress,
 				record.ChainID),
 		}
 	case tx.CommittedHeight() == 0:
 		return &server.ToolError{
-			Code: "revoke_unconfirmed",
+			Code: codeRevokeUnconfirmed,
 			Message: "Adena did not report the revoke as committed; the key is kept. Check get_sessions " +
 				"with refresh=true before revoking again",
 		}
 	case tx.RPCURL != record.RPCURL:
 		if gone, err := sessionGone(ctx, d, record); err != nil || !gone {
 			return &server.ToolError{
-				Code: "revoke_unconfirmed",
+				Code: codeRevokeUnconfirmed,
 				Message: fmt.Sprintf("Adena revoked through %s, and the session's network %s does not show "+
 					"it gone; the key is kept. Check get_sessions with refresh=true", tx.RPCURL, record.RPCURL),
 			}

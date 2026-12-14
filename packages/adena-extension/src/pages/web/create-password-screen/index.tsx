@@ -3,6 +3,7 @@ import { ADENA_TERMS_PAGE } from '@common/constants/resource.constant';
 import { WEB_TOP_SPACING, WEB_TOP_SPACING_RESPONSIVE } from '@common/constants/ui.constant';
 import { EvaluatePasswordResult } from '@common/utils/password-utils';
 import {
+  CapsLockWarning,
   Pressable,
   Row,
   View,
@@ -134,6 +135,7 @@ const CreatePasswordScreen = (): JSX.Element => {
               />
             </StyledInputWrapper>
             {errorMessage && <WebErrorText text={errorMessage} />}
+            <CapsLockWarning web />
           </StyledInputBox>
         </StyledInputContainer>
 

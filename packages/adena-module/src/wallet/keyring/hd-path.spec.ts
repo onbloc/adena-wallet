@@ -1,3 +1,4 @@
+import { LedgerConnector } from '@cosmjs/ledger-amino';
 import { generateKeyPair } from '@gnolang/tm2-js-client';
 
 import {
@@ -5,6 +6,7 @@ import {
   generateKeyPairByHdPath,
   getAddressIndex,
   toHdPath,
+  toLedgerHdPath,
 } from './hd-path';
 
 // A valid BIP39 test mnemonic (checksum-correct). Never used for real funds.
@@ -78,5 +80,18 @@ describe('generateKeyPairByHdPath', () => {
 
     expect(Array.from(otherAccount.privateKey)).not.toEqual(Array.from(base.privateKey));
     expect(Array.from(otherChange.privateKey)).not.toEqual(Array.from(base.privateKey));
+  });
+});
+
+describe('toLedgerHdPath', () => {
+  it('reaches the Ledger app as the BIP44 path string', async () => {
+    const connector = new LedgerConnector({} as never);
+    const publicKey = vi.fn().mockResolvedValue({ compressed_pk: new Uint8Array(33).fill(2) });
+    Object.assign(connector, { app: { publicKey }, verifyDeviceIsReady: async () => {} });
+
+    await connector.getPubkey(toLedgerHdPath({ account: 1, change: 0, addressIndex: 2 }));
+    await connector.getPubkey(toLedgerHdPath(7));
+
+    expect(publicKey.mock.calls).toEqual([['m/44\'/118\'/1\'/0/2'], ['m/44\'/118\'/0\'/0/7']]);
   });
 });

@@ -1,6 +1,4 @@
-import { Secp256k1, Secp256k1Signature } from '@cosmjs/crypto';
-
-import { sha256 } from '../../crypto';
+import { Secp256k1, sha256 } from '../../crypto';
 import { AddressKeyring } from './address-keyring';
 import { HDWalletKeyring } from './hd-wallet-keyring';
 import { MultisigKeyring } from './multisig-keyring';
@@ -54,7 +52,7 @@ describe('Keyring.signRaw — private-key keyrings', () => {
     const sig = await keyring.signRaw(BYTES);
     const pubkey = await keyring.getPublicKey(0);
     const ok = await Secp256k1.verifySignature(
-      Secp256k1Signature.fromFixedLength(sig),
+      sig,
       sha256(BYTES),
       pubkey,
     );

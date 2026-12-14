@@ -47,16 +47,23 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
     margin-right: 12px;
   }
 
+  /* The name takes what the balance leaves; the balance may shrink to 70% of the row. */
   .name-wrapper {
     display: inline-flex;
-    width: 100%;
-    flex-shrink: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    margin-right: 8px;
     align-items: center;
     justify-content: space-between;
-    height: 21px;
+    min-height: 21px;
 
     .name {
-      display: contents;
+      display: block;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
       ${fonts.body2Bold};
       line-height: 17px;
     }
@@ -64,9 +71,11 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
 
   .balance-wrapper {
     display: inline-flex;
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 70%;
     width: fit-content;
-    height: 21px;
+    min-height: 21px;
     line-height: 17px;
     align-items: flex-start;
     justify-content: flex-end;
@@ -81,7 +90,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
         align-items: flex-start;
         justify-content: center;
         gap: 4px;
-        height: 34px;
+        min-height: 34px;
 
         .name {
           display: block;
@@ -91,7 +100,7 @@ export const TokenListItemWrapper = styled.div<{ $disabled?: boolean; $withPrice
       }
 
       .balance-wrapper {
-        height: 34px;
+        min-height: 34px;
         align-items: flex-end;
       }
     `}

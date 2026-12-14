@@ -15,6 +15,12 @@ import {
 } from '@common/utils/client-utils';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import { makeTransactionScannerUrl, toScannerNetworkInfo } from '@common/utils/scanner-utils';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  closeIfPopupActedOn,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { validateInjectionDataWithAddress } from '@common/validation/validation-transaction';
 import { BroadcastMultisigTransaction } from '@components/molecules/broadcast-multisig-transaction';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -373,6 +379,10 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
         multisigDocument,
         multisigSignatures,
       );
+      // The request may have ended while the signatures were combined.
+      if (!(await beginAnsweringApproval(requestData?.key))) {
+        return false;
+      }
 
       const broadcastResult = await multisigService.broadcastTxCommit(combinedTx.tx);
 
@@ -416,7 +426,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
   };
 
   const onClickConfirm = (): void => {
-    if (isErrorNetworkFee) {
+    if (isErrorNetworkFee || leaveIfApprovalEnded(requestData?.key)) {
       return;
     }
     broadcastMultisigTransaction().finally(() => {
@@ -428,6 +438,11 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
     checkLockWallet();
   }, [walletService]);
 
+  // Reached again (back from its result, reload) after this popup broadcast it.
+  useEffect(() => {
+    closeIfPopupActedOn(requestData?.key);
+  }, [requestData?.key]);
+
   useEffect(() => {
     if (location.search) {
       initRequestData();
@@ -438,7 +453,7 @@ const BroadcastMultisigTransactionContainer: React.FC = () => {
     if (currentAccount && requestData && gnoProvider) {
       if (isSessionAccount(currentAccount)) {
         chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-        window.close();
+        closeApprovalSurface(requestData.key);
         return;
       }
       if (!isMultisigAccount(currentAccount)) {

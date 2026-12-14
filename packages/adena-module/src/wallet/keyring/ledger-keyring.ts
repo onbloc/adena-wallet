@@ -5,7 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { classifyLedgerError, LedgerError } from '../../ledger/ledger-errors';
 import { compressPubkeyIfNeeded } from '../../utils/pubkey';
 import { Document, makeSignedTx } from './../..';
-import { getAddressIndex, HdPathLike, toSlip10Path } from './hd-path';
+import { getAddressIndex, HdPathLike, toLedgerHdPath } from './hd-path';
 import { Keyring, KeyringData, KeyringType, SignRawOptions } from './keyring';
 import { FullPathLedgerSigner } from './ledger-signer';
 
@@ -40,7 +40,7 @@ export class LedgerKeyring implements Keyring {
     if (!this.connector) {
       throw new Error('Ledger connector does not found');
     }
-    const gnoHdPath = toSlip10Path(hdPath);
+    const gnoHdPath = toLedgerHdPath(hdPath);
     return this.connector.getPubkey(gnoHdPath);
   }
 
@@ -52,7 +52,7 @@ export class LedgerKeyring implements Keyring {
     }
     let devicePublicKey: Uint8Array;
     try {
-      devicePublicKey = await this.connector.getPubkey(toSlip10Path(hdPath));
+      devicePublicKey = await this.connector.getPubkey(toLedgerHdPath(hdPath));
     }
     catch (err) {
       throw classifyLedgerError(err);
@@ -80,7 +80,7 @@ export class LedgerKeyring implements Keyring {
     if (!this.connector) {
       throw new LedgerError('TransportFailed', 'Ledger connector is not attached');
     }
-    const hdPath = toSlip10Path(opts?.hdPath ?? 0);
+    const hdPath = toLedgerHdPath(opts?.hdPath ?? 0);
     try {
       return await this.connector.sign(bytes, hdPath);
     }

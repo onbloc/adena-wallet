@@ -1,10 +1,10 @@
 import { encodeSecp256k1Pubkey, pubkeyToAddress } from '@cosmjs/amino';
-import { Secp256k1, Secp256k1Signature, sha256, Slip10RawIndex } from '@cosmjs/crypto';
 import { LedgerConnector } from '@cosmjs/ledger-amino';
 import { Signer } from '@gnolang/tm2-js-client';
 
+import { Secp256k1, sha256 } from '../../crypto';
 import { classifyLedgerError } from '../../ledger/ledger-errors';
-import { HdPathLike, toSlip10Path } from './hd-path';
+import { HdPathLike, LedgerHdPath, toLedgerHdPath } from './hd-path';
 
 const GNO_ADDRESS_PREFIX = 'g';
 
@@ -18,7 +18,7 @@ const GNO_ADDRESS_PREFIX = 'g';
 // tm2 uses, so signatures stay identical for the address-index-only case.
 export class FullPathLedgerSigner implements Signer {
   private readonly connector: LedgerConnector;
-  private readonly hdPath: Slip10RawIndex[];
+  private readonly hdPath: LedgerHdPath;
   private readonly addressPrefix: string;
 
   constructor(
@@ -27,7 +27,7 @@ export class FullPathLedgerSigner implements Signer {
     addressPrefix: string = GNO_ADDRESS_PREFIX,
   ) {
     this.connector = connector;
-    this.hdPath = toSlip10Path(hdPath);
+    this.hdPath = toLedgerHdPath(hdPath);
     this.addressPrefix = addressPrefix;
   }
 
@@ -58,10 +58,6 @@ export class FullPathLedgerSigner implements Signer {
 
   verifySignature = async (data: Uint8Array, signature: Uint8Array): Promise<boolean> => {
     const publicKey = await this.getPublicKey();
-    return Secp256k1.verifySignature(
-      Secp256k1Signature.fromFixedLength(signature),
-      sha256(data),
-      publicKey,
-    );
+    return Secp256k1.verifySignature(signature, sha256(data), publicKey);
   };
 }

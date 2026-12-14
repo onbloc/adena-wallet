@@ -24,6 +24,18 @@ export class WalletEstablishAtomOneRepository {
     await this.localStorage.setByObject('ESTABLISH_ATOMONE_SITES', addressBook);
   };
 
+  /** Rewrites the sites from their latest stored value, so concurrent approvals keep each other's grants. */
+  public updateEstablishedSitesWith = async (
+    updater: (sites: { [accountId: string]: EstablishSite[] }) => {
+      [accountId: string]: EstablishSite[];
+    },
+  ): Promise<void> => {
+    await this.localStorage.updateObject<{ [accountId: string]: EstablishSite[] }>(
+      'ESTABLISH_ATOMONE_SITES',
+      sites => updater(sites || {}),
+    );
+  };
+
   public deleteEstablishedSites = async (): Promise<void> => {
     await this.localStorage.remove('ESTABLISH_ATOMONE_SITES');
   };

@@ -6,6 +6,11 @@ import { TransactionEventStore } from '@common/event-store';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { AUTO_LOCK_TRIGGERED_MESSAGE } from '@common/utils/auto-lock-timer';
 import {
+  isSidePanelOpenMessage,
+  isSidePanelOpenQuery,
+  toggleSidePanelFromAction,
+} from '@common/utils/side-panel';
+import {
   initAgentHostBridge,
   isAgentHostReconnectRequest,
   syncAgentHostConnection,
@@ -17,6 +22,7 @@ import {
   isCommandMessageData,
 } from '@inject/message/command-message';
 import { clearInMemoryKey } from '@inject/message/commands/encrypt';
+import { keepSettledResultPopupOf } from '@inject/message/methods/common';
 import {
   handleFetchRealmDocument,
   isFetchRealmDocumentMessage,
@@ -31,12 +37,20 @@ import {
   isTransactionNotification,
   parseTransactionScannerUrl,
 } from '@inject/message/methods/transaction-event';
+import { clearSessionStorageKeepingSettledPopups } from '@inject/message/settled-result-popups';
 
 import { InjectionMessage, MessageHandler } from './inject/message';
+import {
+  handleSidePanelOpenMessage,
+  initSidePanelHost,
+  isSidePanelOpenIn,
+  syncSidePanelAction,
+} from './inject/side-panel/side-panel-host';
 
 const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
 initAgentHostBridge(inMemoryProvider);
+initSidePanelHost();
 
 const transactionEventStore = new TransactionEventStore();
 
@@ -320,6 +334,19 @@ chrome.runtime.onInstalled.addListener((details) => {
   }
 });
 
+// Side panel mode (the default) is dynamic action state on top of the static popup,
+// so it is re-applied on every start; if that is lost the icon falls back to the popup.
+syncSidePanelAction();
+chrome.runtime.onStartup.addListener(() => {
+  syncSidePanelAction();
+});
+
+// Only fires when the popup is cleared, i.e. in side panel mode. Chrome normally
+// opens the panel itself via `openPanelOnActionClick`; Firefox toggles its sidebar here.
+chrome.action.onClicked.addListener((tab) => {
+  toggleSidePanelFromAction(tab).catch(console.warn);
+});
+
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   try {
     const currentTime = new Date().getTime();
@@ -327,7 +354,7 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 
     switch (alarm?.name) {
       case AlarmKey.AUTO_LOCK_TIMER:
-        await chrome.storage.session.clear();
+        await clearSessionStorageKeepingSettledPopups();
         await clearInMemoryKey(inMemoryProvider);
         // Tell any open UI surface that auto-lock just fired so it can
         // invalidate cached lock state and route to Login immediately.
@@ -386,6 +413,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
+  // Must stay synchronous: it spends the click gesture the dApp tab forwarded.
+  if (isSidePanelOpenMessage(message)) {
+    handleSidePanelOpenMessage(message, sender);
+    return;
+  }
+
+  if (isSidePanelOpenQuery(message)) {
+    sendResponse(isSidePanelOpenIn(message.windowId));
+    return true;
+  }
+
   // Handle ping from content script for connection check
   if (message?.type === 'ping') {
     sendResponse({ status: 'pong' });
@@ -442,6 +480,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  keepSettledResultPopupOf(message, sender);
   return MessageHandler.createHandler(inMemoryProvider, message, sender, response =>
     sendResponseWithNotification(response, message, sendResponse),
   );

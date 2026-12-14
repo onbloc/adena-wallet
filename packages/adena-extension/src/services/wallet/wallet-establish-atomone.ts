@@ -2,6 +2,8 @@ import { EstablishSite } from '@repositories/wallet';
 import { WalletEstablishAtomOneRepository } from '@repositories/wallet/wallet-establish-atomone';
 import { ChainRegistry } from 'adena-module';
 
+import { EstablishRevert, revertEstablishedSites } from './establish-revert';
+
 export class WalletEstablishAtomOneService {
   private repository: WalletEstablishAtomOneRepository;
   private chainRegistry: ChainRegistry;
@@ -37,32 +39,35 @@ export class WalletEstablishAtomOneService {
       appName: string;
       favicon?: string | null;
     },
-  ): Promise<void> => {
+  ): Promise<EstablishRevert> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
-    const establishedSites = await this.repository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
-
-    const retained = accountSites.filter(
-      site =>
-        !(site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId)),
-    );
-
-    const updated: { [key in string]: EstablishSite[] } = {
-      ...establishedSites,
-      [accountId]: [
-        ...retained,
-        {
-          hostname: establishedInfo.hostname,
-          chainId,
-          account: establishedInfo.accountId,
-          name: establishedInfo.appName,
-          favicon: establishedInfo.favicon ?? null,
-          establishedTime: `${new Date().getTime()}`,
-        },
-      ],
+    const written: EstablishSite = {
+      hostname: establishedInfo.hostname,
+      chainId,
+      account: establishedInfo.accountId,
+      name: establishedInfo.appName,
+      favicon: establishedInfo.favicon ?? null,
+      establishedTime: `${new Date().getTime()}`,
     };
+    let replaced: EstablishSite[] = [];
 
-    await this.repository.updateEstablishedSites(updated);
+    await this.repository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
+      const isReplaced = (site: EstablishSite): boolean =>
+        site.hostname === establishedInfo.hostname && siblingChainIds.includes(site.chainId);
+      replaced = accountSites.filter(isReplaced);
+      return {
+        ...establishedSites,
+        [accountId]: [...accountSites.filter(site => !isReplaced(site)), written],
+      };
+    });
+
+    return { accountId, written, replaced };
+  };
+
+  /** Undoes an establishBy whose request ended; see revertEstablishedSites. */
+  public revertEstablish = async (revert: EstablishRevert): Promise<void> => {
+    await this.repository.updateEstablishedSitesWith(sites => revertEstablishedSites(sites, revert));
   };
 
   public unEstablishBy = async (
@@ -71,19 +76,17 @@ export class WalletEstablishAtomOneService {
     chainId: string,
   ): Promise<void> => {
     const siblingChainIds = this.resolveSiblingChainIds(chainId);
-    const establishedSites = await this.repository.getEstablishedSites();
-    const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
 
-    const retained = accountSites.filter(
-      site => !(site.hostname === hostname && siblingChainIds.includes(site.chainId)),
-    );
-
-    const updated = {
-      ...establishedSites,
-      [accountId]: retained,
-    };
-
-    await this.repository.updateEstablishedSites(updated);
+    await this.repository.updateEstablishedSitesWith((establishedSites) => {
+      const accountSites = this.selectEstablishedSitesBy(accountId, establishedSites);
+      const retained = accountSites.filter(
+        site => !(site.hostname === hostname && siblingChainIds.includes(site.chainId)),
+      );
+      return {
+        ...establishedSites,
+        [accountId]: retained,
+      };
+    });
   };
 
   public clear = async (): Promise<boolean> => {

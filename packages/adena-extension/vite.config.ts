@@ -215,7 +215,11 @@ export default defineConfig(({ mode }) => {
         : [
             crx({ manifest, browser: isFirefox ? 'firefox' : 'chrome' }),
             viteStaticCopy({
-              targets: [{ src: 'src/resources/**/*', dest: 'resources', rename: { stripBase: 2 } }],
+              targets: [
+                { src: 'src/resources/**/*', dest: 'resources', rename: { stripBase: 2 } },
+                // Apache-2.0 notices for code ported into adena-module.
+                { src: '../adena-module/licenses/cosmjs/*', dest: 'licenses/cosmjs', rename: { stripBase: true } },
+              ],
             }),
             injectScript({ mode, target, sourcemap, minify, define }),
           ]),
@@ -235,6 +239,8 @@ export default defineConfig(({ mode }) => {
           register: resolve(root, 'register.html'),
           security: resolve(root, 'security.html'),
           'agent-setup': resolve(root, 'agent-setup.html'),
+          // crx() picks up Chrome's `side_panel` page but not Firefox's `sidebar_action`.
+          ...(isFirefox ? { sidepanel: resolve(root, 'sidepanel.html') } : {}),
         },
         output: {
           codeSplitting: {

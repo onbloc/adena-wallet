@@ -109,7 +109,7 @@ const AdvancedOptionScreen = (): ReactElement => {
             figure='primary'
             iconElement={<IconCreate />}
             text='Create New Wallet'
-            description='Generate a new 12-word seed phrase you can use to create multiple accounts.'
+            description='Generate a new 24-word seed phrase you can use to create multiple accounts.'
             onClick={onClickNewWallet}
           />
           <WebMainButton

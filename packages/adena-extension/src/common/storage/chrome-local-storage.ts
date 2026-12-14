@@ -1,4 +1,6 @@
 import { CommonError } from '@common/errors/common';
+import { isSidePanelSurface } from '@common/utils/side-panel';
+import { runExclusive } from '@common/utils/web-lock';
 import { StorageMigrator, StorageModelLatest } from '@migrates/storage-migrator';
 
 import { Storage } from '.';
@@ -57,6 +59,20 @@ function isStorageKey(key: string): key is StorageKeyTypes {
   return StorageKeys.some(storageKey => storageKey === key);
 }
 
+// Popup windows, side panels and the worker each hold their own copy of the
+// blob, and every write replaces the whole blob. This Web Lock serializes the
+// writes of all of them so none puts back a copy that misses another's change.
+const WRITE_LOCK_NAME = 'adena-local-storage-write';
+
+const OWN_WRITES_LIMIT = 20;
+const ownWrites: string[] = [];
+// Only the side panel compares change events against its own writes.
+const tracksOwnWrites = (): boolean => isSidePanelSurface();
+
+/** Whether this document wrote the given ADENA_DATA value itself. */
+export const isOwnLocalStorageWrite = (value: unknown): boolean =>
+  typeof value === 'string' && ownWrites.includes(value);
+
 // Class to handle Chrome's local storage with migration support
 export class ChromeLocalStorage implements Storage {
   // Define the main storage key for the application
@@ -68,12 +84,25 @@ export class ChromeLocalStorage implements Storage {
 
   private current: StorageModelLatest | null = null;
 
+  private lastWritten: string | null = null;
+
+  private writeQueue: Promise<void> = Promise.resolve();
+
   constructor() {
     if (!chrome.storage) {
       throw new CommonError('FAILED_INITIALIZE_CHROME_API');
     }
     this.storage = chrome.storage.local;
     this.migrator = new StorageMigrator(StorageMigrator.migrations(), this.storage);
+
+    // Long-lived documents (side panel, background) share the blob with popups and
+    // tabs; drop the cached copy when another document rewrites it.
+    chrome.storage.onChanged?.addListener((changes, areaName) => {
+      const change = changes[ChromeLocalStorage.StorageKey];
+      if (areaName === 'local' && change && change.newValue !== this.lastWritten) {
+        this.current = null;
+      }
+    });
   }
 
   public get = async (key: string): Promise<any> => {
@@ -85,7 +114,14 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public set = async (key: string, value: any): Promise<void> => {
-    await this.setStorageData(key, value);
+    await this.setStorageData(key, () => value);
+  };
+
+  public update = async (key: string, updater: (value: unknown) => unknown): Promise<void> => {
+    if (!isStorageKey(key)) {
+      throw new Error('Unsupported key (' + key + ')');
+    }
+    await this.setStorageData(key, updater);
   };
 
   public remove = async (key: string): Promise<void> => {
@@ -94,20 +130,24 @@ export class ChromeLocalStorage implements Storage {
   };
 
   public clear = async (): Promise<void> => {
-    await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
-    await this.storage.clear();
+    await this.enqueueWrite(async () => {
+      await this.storage.set({ [ChromeLocalStorage.StorageKey]: '{}' });
+      await this.storage.clear();
+    });
   };
 
   public updatePassword = async (password: string): Promise<StorageModelLatest | null> => {
-    const current = await this.migrator.getCurrent();
-    this.current = await this.migrator.migrate(current, password);
-    if (this.current) {
-      await this.storage.set({
-        [ChromeLocalStorage.StorageKey]: JSON.stringify(this.current),
-      });
-    }
+    await this.enqueueWrite(async () => {
+      const current = await this.migrator.getCurrent();
+      this.current = await this.migrator.migrate(current, password);
+      if (this.current) {
+        await this.write(this.current);
+      }
+    });
     return this.current;
   };
+
+  private getStorageDataFresh = async (): Promise<any | null> => this.migrator.getCurrent();
 
   private getStorageData = async (): Promise<any | null> => {
     if (this.current === null) {
@@ -116,8 +156,27 @@ export class ChromeLocalStorage implements Storage {
     return this.current;
   };
 
-  private setStorageData = async (key: string, value: any): Promise<void> => {
-    this.current = await this.getStorageData();
+  // Writes are queued so each one builds on the previous write of this document,
+  // and hold the shared lock so they do not interleave with other documents' writes.
+  private enqueueWrite = (task: () => Promise<void>): Promise<void> => {
+    const run = this.writeQueue.then(() => runExclusive(WRITE_LOCK_NAME, task));
+    this.writeQueue = run.catch(() => undefined);
+    return run;
+  };
+
+  private setStorageData = (key: string, nextValue: (value: unknown) => unknown): Promise<void> =>
+    this.enqueueWrite(() => this.applyStorageData(key, nextValue));
+
+  private applyStorageData = async (
+    key: string,
+    nextValue: (value: unknown) => unknown,
+  ): Promise<void> => {
+    // Re-read when another document rewrote the blob, even if its onChanged event
+    // has not arrived yet; otherwise this write would put back a stale copy.
+    const stored = (await this.storage.get(ChromeLocalStorage.StorageKey))[ChromeLocalStorage.StorageKey];
+    if (this.current === null || stored !== this.lastWritten) {
+      this.current = (await this.getStorageDataFresh()) as StorageModelLatest;
+    }
     if (!this.current) {
       return;
     }
@@ -126,13 +185,23 @@ export class ChromeLocalStorage implements Storage {
       ...this.current,
       data: {
         ...this.current.data,
-        [key]: value,
+        [key]: nextValue((this.current.data as Record<string, unknown>)[key]),
       },
     };
 
     this.current = storageData;
-    await this.storage.set({
-      [ChromeLocalStorage.StorageKey]: JSON.stringify(storageData),
-    });
+    await this.write(storageData);
+  };
+
+  private write = async (data: unknown): Promise<void> => {
+    const serialized = JSON.stringify(data);
+    this.lastWritten = serialized;
+    if (tracksOwnWrites()) {
+      ownWrites.push(serialized);
+      if (ownWrites.length > OWN_WRITES_LIMIT) {
+        ownWrites.shift();
+      }
+    }
+    await this.storage.set({ [ChromeLocalStorage.StorageKey]: serialized });
   };
 }

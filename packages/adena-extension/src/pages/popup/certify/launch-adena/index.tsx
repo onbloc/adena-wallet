@@ -1,4 +1,5 @@
 import { isSeparatePopupWindow } from '@common/utils/browser-utils';
+import { closeUnlessSidePanel } from '@common/utils/side-panel';
 import { Button, Text } from '@components/atoms';
 import { TitleWithDesc } from '@components/molecules';
 import useAppNavigate from '@hooks/use-app-navigate';
@@ -45,7 +46,7 @@ export const LaunchAdena = (): JSX.Element => {
 
     setClicked(true);
     if (params.type === 'GOOGLE' || params.type === 'LEDGER') {
-      window.close();
+      closeUnlessSidePanel();
     }
 
     Promise.all([initWallet(), initNetworkMetainfos()]).then(() => {

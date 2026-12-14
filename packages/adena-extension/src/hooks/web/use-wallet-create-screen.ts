@@ -46,7 +46,7 @@ const useWalletCreateScreen = (): UseWalletCreateReturn => {
   });
 
   const seeds = useMemo(() => {
-    return stringToBase64(AdenaWallet.generateMnemonic());
+    return stringToBase64(AdenaWallet.generateMnemonic(24));
   }, []);
 
   const onClickGoBack = useCallback(() => {

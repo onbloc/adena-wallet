@@ -11,6 +11,7 @@ import {
   getSiteName,
   parseParameters,
 } from '@common/utils/client-utils';
+import { closeApprovalSurface } from '@common/utils/side-panel-approval';
 import { Text } from '@components/atoms';
 import { BottomFixedLoadingButtonGroup } from '@components/molecules';
 import { useChain } from '@hooks/use-chain';
@@ -112,7 +113,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     if (!currentAccount || !key) return;
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(key));
-      window.close();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, key]);
 
@@ -139,7 +140,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           key,
         ),
       );
-      window.close();
+      closeApprovalSurface(key);
     }
   }, [currentAccount, key]);
 
@@ -160,7 +161,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           key,
         ),
       );
-      window.close();
+      closeApprovalSurface(key);
     });
 
     return () => {
@@ -202,7 +203,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
     chrome.runtime.sendMessage(
       InjectionMessageInstance.failure(WalletResponseRejectType.SIGN_REJECTED, {}, key),
     );
-    window.close();
+    closeApprovalSurface(key);
   }, [key]);
 
   const ledgerUnsupported = useMemo(() => {
@@ -230,7 +231,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           key,
         ),
       );
-      window.close();
+      closeApprovalSurface(key);
       return;
     }
 
@@ -243,7 +244,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
             key,
           ),
         );
-        window.close();
+        closeApprovalSurface(key);
         return;
       }
       navigate(RoutePath.ApproveSignArbitraryLedgerLoading, {
@@ -269,7 +270,7 @@ const ApproveSignArbitraryContainer: React.FC = () => {
         purpose,
       });
       chrome.runtime.sendMessage(createSignArbitraryResponse('success', key, { ...response }));
-      window.close();
+      closeApprovalSurface(key);
     }
     catch (error) {
       const detail = (error as Error)?.message ?? String(error);

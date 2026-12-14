@@ -6,6 +6,7 @@ export const WEB_SELECT_CONTENT_WIDTH = '360px' as const;
 export const WEB_TOP_SPACING = 272 as const;
 export const WEB_TOP_SPACING_RESPONSIVE = 150 as const;
 export const WEB_BOTTOM_SPACING = 96 as const;
+export const WEB_HEADER_HEIGHT = 80 as const;
 
 // Responsive Sizes
 export const RESPONSIVE_EXTENSION_WIDTH = 650 as const;

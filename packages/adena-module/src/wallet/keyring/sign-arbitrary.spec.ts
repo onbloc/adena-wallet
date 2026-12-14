@@ -1,6 +1,6 @@
 import { serializeSignDoc, StdSignDoc } from '@cosmjs/amino';
-import { Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
 
+import { Secp256k1, sha256 } from '../../crypto';
 import { toBase64 } from '../../encoding/base64';
 import { fromUtf8 } from '../../encoding/utf8';
 import { compressPubkeyIfNeeded } from '../../utils/pubkey';
@@ -211,7 +211,7 @@ describe('signArbitraryMessage', () => {
     expect(toBase64(result.signature)).toBe(signature);
     expect(
       Secp256k1.verifySignature(
-        Secp256k1Signature.fromFixedLength(result.signature),
+        result.signature,
         sha256(getArbitraryMessageSignBytes(result.doc)),
         compressPubkeyIfNeeded(publicKey),
       ),

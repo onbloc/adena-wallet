@@ -2,6 +2,7 @@ export * from './account-selector-button';
 export * from './arrow-buttons';
 export * from './blur-screen';
 export * from './button';
+export * from './caps-lock-warning';
 export * from './common-full-content-layout';
 export * from './copy-button';
 export * from './copy-icon-button';

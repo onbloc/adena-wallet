@@ -1,11 +1,6 @@
-import {
-  Bip39,
-  EnglishMnemonic,
-  Secp256k1,
-  Slip10,
-  Slip10Curve,
-  Slip10RawIndex,
-} from '@cosmjs/crypto';
+import type { LedgerConnector } from '@cosmjs/ledger-amino';
+
+import { Bip39, EnglishMnemonic, Secp256k1, Slip10, Slip10RawIndex } from '../../crypto';
 
 // Adena fixes the BIP44 purpose (44') and coin type (118', Cosmos). Only the
 // lower three path components — account', change, and address index — are
@@ -51,23 +46,30 @@ export function toSlip10Path(value: HdPathLike): Slip10RawIndex[] {
   ];
 }
 
+// @cosmjs/ledger-amino's path type, which it only formats through
+// isHardened()/toNumber()/toString().
+export type LedgerHdPath = NonNullable<Parameters<LedgerConnector['getPubkey']>[0]>;
+
+export function toLedgerHdPath(value: HdPathLike): LedgerHdPath {
+  return toSlip10Path(value) as unknown as LedgerHdPath;
+}
+
 export function formatHdPath(value: HdPathLike): string {
   const { account, change, addressIndex } = toHdPath(value);
   return `m/${HD_PATH_PURPOSE}'/${HD_PATH_COIN_TYPE}'/${account}'/${change}/${addressIndex}`;
 }
 
-// Derives a Secp256k1 key pair from a mnemonic at the given HD path. Uses the
-// same primitives (@cosmjs/crypto Bip39 → Slip10 → Secp256k1) as
-// tm2-js-client's generateKeyPair, so a bare address index yields byte-identical
-// keys — and therefore identical addresses — to accounts created before custom
-// paths existed.
+// Derives a Secp256k1 key pair from a mnemonic at the given HD path. Follows
+// tm2-js-client's generateKeyPair (Bip39 → Slip10 → Secp256k1), so a bare address
+// index yields byte-identical keys — and therefore identical addresses — to
+// accounts created before custom paths existed.
 export async function generateKeyPairByHdPath(
   mnemonic: string,
   hdPath: HdPathLike,
 ): Promise<{ privateKey: Uint8Array; publicKey: Uint8Array }> {
   const seed = await Bip39.mnemonicToSeed(new EnglishMnemonic(mnemonic));
-  const { privkey } = Slip10.derivePath(Slip10Curve.Secp256k1, seed, toSlip10Path(hdPath));
-  const { pubkey } = await Secp256k1.makeKeypair(privkey);
+  const { privkey } = Slip10.derivePath(seed, toSlip10Path(hdPath));
+  const { pubkey } = Secp256k1.makeKeypair(privkey);
 
   return { privateKey: privkey, publicKey: pubkey };
 }

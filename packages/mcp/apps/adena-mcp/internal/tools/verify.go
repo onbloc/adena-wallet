@@ -217,7 +217,7 @@ func ensureVerified(ctx context.Context, d *Deps, record *session.Record) error 
 
 	if _, getErr := d.Store.Get(record.SessionAddress); getErr != nil {
 		if errors.Is(getErr, session.ErrNotFound) {
-			return &server.ToolError{Code: "session_unknown", Message: "session " + record.SessionAddress + " was removed"}
+			return &server.ToolError{Code: codeSessionUnknown, Message: "session " + record.SessionAddress + " was removed"}
 		}
 
 		return getErr

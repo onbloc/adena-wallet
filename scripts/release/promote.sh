@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Points an npm dist-tag at the newest published build of its channel, and
-# never lower than where it already is.
+# never lower than where it already is. Shared by adena-mcp and the SDK.
 #
-#   promote.sh <dist-tag> <version> <package dir>...
+#   promote.sh <product> <dist-tag> <version> <package dir>...
+#
+# <product> is mcp or sdk. The main package goes last: its published versions
+# decide the target.
 #
 # Runs hold a lock while they read, compare and write the tag: the tag
-# adena-wallet/mcp-promote-lock in origin, pushed as a fresh annotated tag
+# adena-wallet/<product>-promote-lock in origin, pushed as a fresh annotated tag
 # object, which git refuses to push over an existing one. The lock names the
 # workflow run and attempt that holds it. A run that finds it taken waits; it
 # takes the lock over only once the GitHub API reports that run attempt
@@ -21,17 +24,25 @@
 # version as staged, answering E404, for minutes (reports reach 17).
 set -euo pipefail
 
-if [ $# -lt 3 ]; then
-  echo "usage: promote.sh <dist-tag> <version> <package dir>..." >&2
+if [ $# -lt 4 ]; then
+  echo "usage: promote.sh <product> <dist-tag> <version> <package dir>..." >&2
   exit 2
 fi
 
-channel=$1
-version=$2
-shift 2
+product=$1
+channel=$2
+version=$3
+shift 3
+case "$product" in
+  mcp | sdk) ;;
+  *)
+    echo "unknown product $product; use mcp or sdk" >&2
+    exit 2
+    ;;
+esac
 
-release="$(cd "$(dirname "$0")" && pwd)/release.mjs"
-lock=adena-wallet/mcp-promote-lock
+release="$(cd "$(dirname "$0")" && pwd)/versions.mjs"
+lock=adena-wallet/$product-promote-lock
 attempts=${PROMOTE_ATTEMPTS:-90}
 publish_attempts=${PROMOTE_PUBLISH_ATTEMPTS:-180}
 interval=${PROMOTE_INTERVAL:-10}
@@ -126,7 +137,8 @@ lock_tag
 
 # Reads name it at $version: without a version, npm view answers for `latest`
 # and prints nothing before the first release, which would read as an unset tag.
-versions=$(npm view "@adena-wallet/mcp@$version" versions --json --prefer-online)
+main="$(node -p "require(require('path').resolve(process.argv[1], 'package.json')).name" "${!#}")"
+versions=$(npm view "$main@$version" versions --json --prefer-online)
 target=$(node "$release" highest --channel "$channel" --versions "$versions" --include "$version")
 
 for dir in "$@"; do

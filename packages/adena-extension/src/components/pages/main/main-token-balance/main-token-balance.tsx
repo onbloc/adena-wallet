@@ -67,6 +67,7 @@ const MainTokenBalance: React.FC<MainTokenBalanceProps> = ({ amount, loading = f
                 fontStyleKey='header2'
                 minimumFontSize='24px'
                 lineHeight='39px'
+                truncateDecimal
               />
             </>
           )}
