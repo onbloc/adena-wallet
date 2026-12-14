@@ -5,15 +5,9 @@ import { BackupPasswordPage, BackupPasswordStep } from '../../../components/page
 import { useContainer } from '../../../di/container-provider';
 import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
-import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
-import { BACKUP_PASSWORD_ISSUE_MESSAGE, BackupPasswordStrength, evaluateBackupPassword, findBackupPasswordIssue, PasswordIssue } from '../../../security/password-policy';
+import { backupPasswordStrengthView, cloudProviderName } from '../../../presenters/cloud-backup.presenter';
+import { BACKUP_PASSWORD_ISSUE_MESSAGE, evaluateBackupPassword, findBackupPasswordIssue, PasswordIssue } from '../../../security/password-policy';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
-
-const STRENGTH_LABEL: Record<BackupPasswordStrength, string> = {
-  weak: 'This password is too weak',
-  good: 'This is a good password',
-  strong: 'This is a strong password',
-};
 
 // The password is kept in memory until the wallet exists; the backup is written right after it is created.
 export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPassword'>): ReactElement => {
@@ -97,7 +91,7 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         setConfirmPassword(value);
         setConfirmError(undefined);
       }}
-      strength={strength && { label: STRENGTH_LABEL[strength], color: strength === 'weak' ? 'error' : 'success' }}
+      strength={strength && backupPasswordStrengthView(strength)}
       passwordError={passwordError}
       confirmError={confirmError}
       onSubmit={handleSubmit}

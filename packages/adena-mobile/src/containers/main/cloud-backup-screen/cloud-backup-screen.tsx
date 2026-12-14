@@ -3,8 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { isCoveredBySheet } from '../../../components/molecules';
-import { CloudBackupPage, CloudBackupPageState, StrengthColor } from '../../../components/pages';
+import { Dialog, isCoveredBySheet } from '../../../components/molecules';
+import { BackupCompletePage, BackupPasswordPage, CloudBackupPage, CloudBackupPageState } from '../../../components/pages';
 import { AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { usePasswordGate } from '../../../hooks/use-password-gate';
@@ -12,45 +12,40 @@ import { MainStackParamList } from '../../../navigation/types';
 import {
   backedUpItemLabels,
   BackupNoticeView,
+  backupPasswordStrengthView,
   cloudProviderName,
   describeBackupError,
   describeRemoteChange,
   describeUploadError,
-  formatBackupTime,
 } from '../../../presenters/cloud-backup.presenter';
-import { useCloudBackupStatusQuery, useRestorableBackupsQuery } from '../../../queries/cloud-backup.queries';
+import { useCloudBackupStatusQuery } from '../../../queries/cloud-backup.queries';
 import { queryKeys } from '../../../queries/query-keys';
-import { isSameBackup } from '../../../repositories/cloud-backup/cloud-backup-store';
-import { BACKUP_PASSWORD_ISSUE_MESSAGE, BackupPasswordStrength, evaluateBackupPassword, PasswordIssue } from '../../../security/password-policy';
+import { BACKUP_PASSWORD_ISSUE_MESSAGE, evaluateBackupPassword, PasswordIssue } from '../../../security/password-policy';
 import { CloudBackupStatus } from '../../../services/cloud-backup.service';
 import { useToastStore } from '../../../stores/toast.store';
 
+// The backup password is chosen, then typed again on its own step.
 interface BackupForm {
+  step: 'create' | 'confirm';
   password: string;
   confirmPassword: string;
   passwordError?: string;
   confirmError?: string;
 }
 
-const EMPTY_FORM: BackupForm = { password: '', confirmPassword: '' };
+const EMPTY_FORM: BackupForm = { step: 'create', password: '', confirmPassword: '' };
 
 const UPLOAD_CHECK_INTERVAL_MS = 10_000;
 
-const STRENGTH_VIEW: Record<BackupPasswordStrength, { label: string; color: StrengthColor; level: number }> = {
-  weak: { label: 'Too weak', color: 'error', level: 1 },
-  good: { label: 'Good', color: 'success', level: 2 },
-  strong: { label: 'Strong', color: 'success', level: 3 },
-};
-
-export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'CloudBackup'>): ReactElement => {
+// Settings > cloud backup, and the cloud option of the backup flow from Home (`start`).
+export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'CloudBackup'>): ReactElement => {
   const { cloudBackupService } = useContainer();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
   const statusQuery = useCloudBackupStatusQuery();
-  // Listed once the status check got through, so Google Drive never asks for access on its own.
-  const backupsQuery = useRestorableBackupsQuery({ interactive: false, enabled: statusQuery.isSuccess });
   const provider = cloudBackupService.provider;
   const providerName = cloudProviderName(provider);
+  const startRequested = route.params?.start === true;
 
   const [notice, setNotice] = useState<BackupNoticeView>();
   const [form, setForm] = useState<BackupForm | null>(null);
@@ -58,6 +53,13 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleteDialogVisible, setDeleteDialogVisible] = useState(false);
   const [overwriteDescription, setOverwriteDescription] = useState<string | null>(null);
+  const [saveSheetVisible, setSaveSheetVisible] = useState(false);
+  const [startSheetVisible, setStartSheetVisible] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const savedRef = useRef(false);
+  const startRef = useRef(false);
+  // The first status decides once whether to ask for a backup (or, from the backup flow, to start one).
+  const promptedRef = useRef(false);
   // Held only between the two steps of one backup; cleared on success, cancel, blur and background.
   const walletPasswordRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
@@ -95,7 +97,7 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
 
   useEffect(() => {
     if (wasUploadingRef.current && !uploading && status?.kind === 'backedUp') {
-      showToast(`Backed up to ${providerName}`, 'success');
+      showToast(`Backed up to ${providerName}`, 'success', { placement: 'top' });
     }
 
     wasUploadingRef.current = uploading;
@@ -106,6 +108,7 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
       walletPasswordRef.current = null;
       setForm(null);
       setOverwriteDescription(null);
+      setSaveSheetVisible(false);
     };
     // Its password sheets are routes over this screen, not a departure from it.
     const unsubscribeBlur = navigation.addListener('blur', () => {
@@ -133,13 +136,9 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
     setForm(EMPTY_FORM);
   }, { prompt: { title: 'Back up wallet', cancel: 'Use password' } });
 
-  const refreshBackups = (): void => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.restorableBackups(false) });
-  };
-
   const setStatus = (status: CloudBackupStatus): void => {
     queryClient.setQueryData(queryKeys.cloudBackupStatus(), status);
-    refreshBackups();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.restorableBackups(false) });
   };
 
   // Errors other than a wrong password close the sheet and show above the content.
@@ -165,13 +164,14 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
 
     setDeleteTarget(null);
     setStatus(cloudBackupService.getLocalStatus());
-    showToast(`Backup deleted from ${providerName}`);
+    showToast(`Backup deleted from ${providerName}`, 'info', { placement: 'top' });
   }, { prompt: { title: 'Delete backup', cancel: 'Use password' } });
 
   const discardForm = (): void => {
     walletPasswordRef.current = null;
     setForm(null);
     setOverwriteDescription(null);
+    setSaveSheetVisible(false);
   };
 
   const updateForm = (patch: Partial<BackupForm>): void => setForm(current => (current ? { ...current, ...patch } : current));
@@ -188,31 +188,21 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
       return;
     }
 
-    const issue = cloudBackupService.findBackupPasswordIssue(form.password, form.confirmPassword, walletPassword);
-
-    if (issue) {
-      updateForm(issue === BACKUP_PASSWORD_ISSUE_MESSAGE[PasswordIssue.NOT_MATCH] ? { confirmError: issue } : { passwordError: issue });
-      return;
-    }
-
     submittingRef.current = true;
     setSubmitting(true);
 
     try {
       const created = await cloudBackupService.createBackup({ walletPassword, backupPassword: form.password, confirmPassword: form.confirmPassword, overwrite });
 
-      // An upload still running shows on the page; the success toast waits for it.
+      // An upload still running shows on the page; its confirmation waits for it.
       wasUploadingRef.current = created.kind === 'backedUp' && created.uploading !== undefined;
       setStatus(created);
       discardForm();
-
-      if (!wasUploadingRef.current) {
-        showToast(`Backed up to ${providerName}`, 'success');
-      }
+      setCompleted(!wasUploadingRef.current);
     }
     catch (error) {
       if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
-        updateForm({ passwordError: error.message });
+        updateForm({ step: 'create', confirmPassword: '', passwordError: error.message });
       }
       else if (isAppError(error, AppErrorCode.BACKUP_CONFLICT)) {
         // Keeps the form and both passwords until the user decides.
@@ -228,6 +218,59 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
     finally {
       submittingRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  // Each step checks its own field; the backup itself waits for the save reminder.
+  const handleFormSubmit = (): void => {
+    const walletPassword = walletPasswordRef.current;
+
+    if (!form || submittingRef.current) {
+      return;
+    }
+
+    if (!walletPassword) {
+      discardForm();
+      return;
+    }
+
+    if (form.step === 'create') {
+      const issue = cloudBackupService.findBackupPasswordIssue(form.password, form.password, walletPassword);
+
+      if (issue) {
+        updateForm({ passwordError: issue });
+        return;
+      }
+
+      updateForm({ step: 'confirm', confirmPassword: '', confirmError: undefined });
+      return;
+    }
+
+    const issue = cloudBackupService.findBackupPasswordIssue(form.password, form.confirmPassword, walletPassword);
+
+    if (issue === BACKUP_PASSWORD_ISSUE_MESSAGE[PasswordIssue.NOT_MATCH]) {
+      updateForm({ confirmError: issue });
+      return;
+    }
+
+    if (issue) {
+      updateForm({ step: 'create', confirmPassword: '', passwordError: issue });
+      return;
+    }
+
+    setSaveSheetVisible(true);
+  };
+
+  const handleSaveContinue = (): void => {
+    savedRef.current = true;
+    setSaveSheetVisible(false);
+  };
+
+  // Backs up once the reminder is gone, so its progress shows on the page.
+  const handleSaveDismissed = (): void => {
+    if (savedRef.current) {
+      savedRef.current = false;
+      void submitBackup(false);
     }
   };
 
@@ -274,19 +317,60 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
     walletPasswordGate.open();
   };
 
-  const handleBack = (): void => {
-    if (form) {
-      if (!submittingRef.current) {
-        discardForm();
-      }
+  const { open: openWalletPasswordGate } = walletPasswordGate;
 
+  // Without a backup the page asks right away; the backup flow from Home goes straight to the password.
+  useEffect(() => {
+    if (promptedRef.current || !status) {
       return;
     }
 
-    navigation.goBack();
+    promptedRef.current = true;
+
+    if (startRequested) {
+      openWalletPasswordGate();
+    }
+    else if (status.kind === 'none') {
+      setStartSheetVisible(true);
+    }
+  }, [openWalletPasswordGate, startRequested, status]);
+
+  const handleStartContinue = (): void => {
+    startRef.current = true;
+    setStartSheetVisible(false);
   };
 
-  const strength = form?.password ? STRENGTH_VIEW[evaluateBackupPassword(form.password).strength] : undefined;
+  // The password step opens once the sheet is gone.
+  const handleStartDismissed = (): void => {
+    if (startRef.current) {
+      startRef.current = false;
+      handleBackUp();
+    }
+  };
+
+  const handleFormBack = (): void => {
+    if (submittingRef.current || !form) {
+      return;
+    }
+
+    if (form.step === 'confirm') {
+      updateForm({ step: 'create', confirmPassword: '', confirmError: undefined });
+      return;
+    }
+
+    discardForm();
+  };
+
+  // From the backup flow the confirmation returns Home; from Settings it shows the backup status.
+  const handleCompleteBack = (): void => {
+    if (startRequested) {
+      navigation.popTo('Main');
+      return;
+    }
+
+    setCompleted(false);
+  };
+
   const ownFileName = status?.kind === 'backedUp' ? status.fileName : undefined;
 
   const state: CloudBackupPageState = status
@@ -305,9 +389,46 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
       ? { kind: 'error', ...describeBackupError(statusQuery.error, provider) }
       : { kind: 'loading' };
 
-  const deleteDialogDescription = deleteTarget && !isSameBackup(deleteTarget, ownFileName)
-    ? `This backup belongs to another wallet or device. Once deleted, it can't be restored from ${providerName}.`
-    : undefined;
+  if (completed) {
+    return <BackupCompletePage providerName={providerName} onBack={handleCompleteBack} />;
+  }
+
+  if (form) {
+    return (
+      <BackupPasswordPage
+        providerName={providerName}
+        step={form.step}
+        password={form.password}
+        confirmPassword={form.confirmPassword}
+        onChangePassword={value => updateForm({ password: value, passwordError: undefined })}
+        onChangeConfirmPassword={value => updateForm({ confirmPassword: value, confirmError: undefined })}
+        strength={form.password ? backupPasswordStrengthView(evaluateBackupPassword(form.password).strength) : undefined}
+        passwordError={form.passwordError}
+        confirmError={form.confirmError}
+        onSubmit={handleFormSubmit}
+        onBack={handleFormBack}
+        submitting={submitting}
+        submittingLabel='Backing up…'
+        savePasswordSheet={{
+          visible: saveSheetVisible,
+          password: form.password,
+          onBack: () => setSaveSheetVisible(false),
+          onContinue: handleSaveContinue,
+          onDismissed: handleSaveDismissed,
+        }}
+      >
+        <Dialog
+          visible={overwriteDescription !== null}
+          title='Replace the backup?'
+          description={overwriteDescription ?? ''}
+          confirmLabel='Replace'
+          destructive
+          onConfirm={handleConfirmOverwrite}
+          onCancel={() => setOverwriteDescription(null)}
+        />
+      </BackupPasswordPage>
+    );
+  }
 
   return (
     <CloudBackupPage
@@ -318,38 +439,13 @@ export const CloudBackupScreen = ({ navigation }: NativeStackScreenProps<MainSta
       onRetry={handleRetry}
       onDelete={() => ownFileName && requestDelete(ownFileName)}
       deleteDialogVisible={deleteDialogVisible}
-      deleteDialogDescription={deleteDialogDescription}
       deleting={deletePasswordGate.sheetProps.submitting}
       onConfirmDelete={handleConfirmDelete}
       onCancelDelete={handleCancelDelete}
       walletPasswordSheet={walletPasswordGate.sheetProps}
       deletePasswordSheet={deletePasswordGate.sheetProps}
-      backups={backupsQuery.data?.map(backup => ({
-        id: backup.fileName,
-        label: `Backup from ${formatBackupTime(backup.modifiedAt)}`,
-        current: backup.current,
-      }))}
-      onDeleteBackup={requestDelete}
-      overwriteDialog={{
-        visible: overwriteDescription !== null,
-        description: overwriteDescription ?? '',
-        onConfirm: handleConfirmOverwrite,
-        onCancel: () => setOverwriteDescription(null),
-      }}
-      backupForm={form
-        ? {
-            password: form.password,
-            confirmPassword: form.confirmPassword,
-            onChangePassword: value => updateForm({ password: value, passwordError: undefined }),
-            onChangeConfirmPassword: value => updateForm({ confirmPassword: value, confirmError: undefined }),
-            strength,
-            passwordError: form.passwordError,
-            confirmError: form.confirmError,
-            submitting,
-            onSubmit: () => submitBackup(false),
-          }
-        : undefined}
-      onBack={handleBack}
+      startSheet={{ visible: startSheetVisible, onCancel: () => setStartSheetVisible(false), onContinue: handleStartContinue, onDismissed: handleStartDismissed }}
+      onBack={navigation.goBack}
     />
   );
 };

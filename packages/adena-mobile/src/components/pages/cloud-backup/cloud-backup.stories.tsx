@@ -36,18 +36,8 @@ export const Outdated: Story = {
   args: { state: { kind: 'backedUp', outdated: true, items: ['Recovery phrase', 'Private key'] } },
 };
 
-export const BackupPassword: Story = {
-  args: {
-    backupForm: {
-      password: 'violet orbit lantern 42',
-      confirmPassword: '',
-      onChangePassword: fn(),
-      onChangeConfirmPassword: fn(),
-      strength: { label: 'Strong', color: 'success' },
-      submitting: false,
-      onSubmit: fn(),
-    },
-  },
+export const StartBackup: Story = {
+  args: { startSheet: { visible: true, onCancel: fn(), onContinue: fn() } },
 };
 
 export const ConfirmDelete: Story = {

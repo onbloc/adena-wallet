@@ -1,6 +1,7 @@
 import { toErrorMessage } from '../core/error-message';
 import { AppErrorCode, isAppError } from '../core/errors';
 import { CloudBackupProvider } from '../repositories/cloud-backup/cloud-backup-store';
+import { BackupPasswordStrength } from '../security/password-policy';
 import { CloudBackupStatus, RemoteChange } from '../services/cloud-backup.service';
 import { formatDateTime } from './activity.presenter';
 
@@ -11,6 +12,12 @@ export interface BackupNoticeView {
 
 export const cloudProviderName = (provider: CloudBackupProvider): string =>
   provider === CloudBackupProvider.GOOGLE_DRIVE ? 'Google Drive' : 'iCloud';
+
+// The line under the backup password while it is typed.
+export const backupPasswordStrengthView = (strength: BackupPasswordStrength): { label: string; color: 'error' | 'success' } => ({
+  label: { weak: 'This password is too weak', good: 'This is a good password', strong: 'This is a strong password' }[strength],
+  color: strength === 'weak' ? 'error' : 'success',
+});
 
 export const formatBackupTime = (epochMs: number): string =>
   (Number.isFinite(epochMs) ? formatDateTime(new Date(epochMs).toISOString()) : undefined) ?? '-';

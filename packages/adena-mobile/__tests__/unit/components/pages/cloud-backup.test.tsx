@@ -30,18 +30,31 @@ const props = (overrides: Partial<CloudBackupPageProps> = {}): CloudBackupPagePr
 });
 
 describe('CloudBackupPage', () => {
-  it('explains the backup and starts one', async () => {
+  it('explains the backup and starts one from the password field', async () => {
     const page = props();
 
     await renderPage(<CloudBackupPage {...page} />);
 
     expect(screen.getByText('iCloud backup')).toBeTruthy();
-    expect(screen.getByText('Back up your wallet')).toBeTruthy();
-    expect(screen.getByText('Keep your password safe')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Back up now' }));
+    expect(screen.getByText('Back up to iCloud')).toBeTruthy();
+    expect(screen.getByText('Setting a password will encrypt your recovery phrase backup, adding an extra level of protection if your iCloud account is ever compromised.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Create a password' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(page.onBackUp).toHaveBeenCalledTimes(1);
     expect(page.onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks whether to back up before the first backup', async () => {
+    const startSheet = { visible: true, onCancel: jest.fn(), onContinue: jest.fn() };
+
+    await renderPage(<CloudBackupPage {...props({ providerName: 'Google Drive', startSheet })} />);
+
+    expect(screen.getByText('Back up recovery phrase to Google Drive?')).toBeTruthy();
+    expect(screen.getByText('You haven’t backed up your recovery phrase to Google Drive yet. By doing so, you can recover your wallet just by being logged in to Google Drive on any device.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    await fireEvent.press(screen.getByTestId('cloud-backup-start-continue'));
+    expect(startSheet.onCancel).toHaveBeenCalledTimes(1);
+    expect(startSheet.onContinue).toHaveBeenCalledTimes(1);
   });
 
   it('shows a ready backup like the design', async () => {
@@ -79,32 +92,7 @@ describe('CloudBackupPage', () => {
     expect(page.onRetry).toHaveBeenCalledTimes(1);
 
     await renderPage(<CloudBackupPage {...props({ state: { kind: 'loading' } })} />);
-    expect(screen.queryByRole('button', { name: 'Back up now' })).toBeNull();
-  });
-
-  it('collects the backup password in place of the content', async () => {
-    const backupForm = {
-      password: 'abc',
-      confirmPassword: '',
-      onChangePassword: jest.fn(),
-      onChangeConfirmPassword: jest.fn(),
-      strength: { label: 'Strong', color: 'success' as const },
-      confirmError: 'Passwords do not match',
-      submitting: false,
-      onSubmit: jest.fn(),
-    };
-
-    await renderPage(<CloudBackupPage {...props({ backupForm })} />);
-
-    expect(screen.getByText('Create a backup password')).toBeTruthy();
-    expect(screen.getByText('Password strength: Strong')).toBeTruthy();
-    expect(screen.getByText('Passwords do not match')).toBeTruthy();
-    expect(screen.queryByText('Back up your wallet')).toBeNull();
-    await fireEvent.changeText(screen.getByTestId('backup-password-input'), 'abcd');
-    await fireEvent.changeText(screen.getByTestId('backup-password-confirm'), 'abcd');
-    expect(backupForm.onChangePassword).toHaveBeenCalledWith('abcd');
-    expect(backupForm.onChangeConfirmPassword).toHaveBeenCalledWith('abcd');
-    expect(screen.getByTestId('backup-password-submit').props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Create a password' })).toBeNull();
   });
 
   it('confirms deletion in a dialog', async () => {
@@ -127,40 +115,6 @@ describe('CloudBackupPage', () => {
     expect(screen.getByText('Changed elsewhere.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Back up again' }));
     expect(page.onBackUp).toHaveBeenCalledTimes(1);
-  });
-
-  it('lists every backup with a delete action each', async () => {
-    const page = props({
-      state: { kind: 'backedUp', outdated: false, items: [] },
-      backups: [{ id: 'mine', label: 'Backup from A', current: true }, { id: 'other', label: 'Backup from B', current: false }],
-      onDeleteBackup: jest.fn(),
-    });
-
-    await renderPage(<CloudBackupPage {...page} />);
-    expect(screen.getByText('This wallet')).toBeTruthy();
-    expect(screen.getByText('Another wallet or device')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Delete Backup from B' }));
-    expect(page.onDeleteBackup).toHaveBeenCalledWith('other');
-  });
-
-  it('shows the strength meter and asks before replacing a changed backup', async () => {
-    const overwriteDialog = { visible: true, description: 'Updated elsewhere.', onConfirm: jest.fn(), onCancel: jest.fn() };
-    const backupForm = {
-      password: 'sunshine2024!',
-      confirmPassword: '',
-      onChangePassword: jest.fn(),
-      onChangeConfirmPassword: jest.fn(),
-      strength: { label: 'Too weak', color: 'error' as const, level: 1 },
-      submitting: false,
-      onSubmit: jest.fn(),
-    };
-
-    await renderPage(<CloudBackupPage {...props({ backupForm, overwriteDialog })} />);
-    expect(screen.getByTestId('backup-password-meter')).toBeTruthy();
-    expect(screen.getByText('Password strength: Too weak')).toBeTruthy();
-    expect(screen.getByText('Replace the backup?')).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Replace' }));
-    expect(overwriteDialog.onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it('asks for the wallet password before a delete', async () => {
