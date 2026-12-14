@@ -58,10 +58,10 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   // Saved and own entries narrow by name or address as the user types.
   const needle = trimmed.toLowerCase();
   const matches = (item: RecipientItem): boolean => needle.length === 0 || item.label.toLowerCase().includes(needle) || item.address.includes(needle);
-  const nameOf = (target: string): string | undefined => addressBookService.findByAddress(target)?.name
-    ?? accounts.find(item => accountService.getAddress(item, network) === target)?.name;
-  const recent = recentRecipients(history.data?.pages, RECENT_LIMIT, currentAddress ? [currentAddress] : [])
-    .map(item => ({ key: item, label: nameOf(item) ?? formatAddress(item), address: item }))
+  // Own wallets are left to "Your wallets", so no recipient is listed twice.
+  const ownAddresses = [currentAddress, ...accounts.map(item => accountService.getAddress(item, network))].filter(Boolean);
+  const recent = recentRecipients(history.data?.pages, RECENT_LIMIT, ownAddresses)
+    .map(item => ({ key: item, label: addressBookService.findByAddress(item)?.name ?? formatAddress(item), address: item }))
     .filter(matches);
   const addressBook = addressBookService.getEntriesFor(network)
     .map(entry => ({ key: entry.id, label: entry.name, address: entry.address }))

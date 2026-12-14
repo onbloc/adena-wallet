@@ -11,13 +11,15 @@ const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top:
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
 const SAVED = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+const SAVINGS = { ...ACCOUNT, id: 'acc-2', name: 'Savings' };
+const SAVINGS_ADDRESS = 'g1q6k4hyrqf8dl2wqydahrtehfnlymxxk2lhqt5z';
 const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
   ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
 
 const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] = [], supported = true) => {
   const getActivities = jest.fn(async () => ({ items: history, cursor: null, hasNext: false }));
   const { Wrapper } = createWrapper({
-    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1self' },
+    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (item: { id: string }) => (item.id === SAVINGS.id ? SAVINGS_ADDRESS : 'g1self') },
     activityService: { isSupported: () => supported, getActivities },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
     addressBookService: { getEntriesFor: () => [], findByAddress: (value: string) => (value === SAVED ? { name: 'Alice' } : undefined) },
@@ -99,6 +101,7 @@ describe('SendRecipientScreen', () => {
       sent('h2', SAVED),
       sent('h3', ADDRESS),
       sent('h4', 'g1self'),
+      sent('h4b', SAVINGS_ADDRESS),
       sent('h5', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { status: 'FAIL' }),
       sent('h6', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { direction: 'in' }),
     ];
@@ -107,6 +110,10 @@ describe('SendRecipientScreen', () => {
     expect(await screen.findByText('Recent')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /g1manf/ })).toBeNull();
+    // An own wallet stays under "Your wallets" only.
+    expect(screen.getAllByText('Savings')).toHaveLength(1);
+    expect(screen.getAllByRole('button').filter(node => /^(g1jg8m|Alice|Savings)/.test(node.props.accessibilityLabel ?? '')).map(node => node.props.accessibilityLabel))
+      .toEqual(['g1jg8m...fvsqf5', 'Alice, g1us84...5anjlj', 'Savings, g1q6k4...lhqt5z']);
     await fireEvent.press(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' }));
     expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: SAVED, tokenId: 'ugnot' });
 
