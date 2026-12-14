@@ -1,0 +1,49 @@
+import React, { ReactElement } from 'react';
+import { ScrollView, View } from 'react-native';
+
+import { makeStyles, radius, spacing } from '../../../theme';
+import { Text } from '../../atoms';
+import { hostOf } from './dapp-requester';
+
+export interface DappSignMessageProps {
+  message: string;
+  purpose: string;
+  // The site the proof is bound to.
+  origin: string;
+}
+
+const useStyles = makeStyles(colors => ({
+  card: {
+    borderRadius: radius.surface,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
+    padding: spacing.space16,
+    gap: spacing.space12,
+  },
+  // Long messages scroll inside the card so the actions stay in reach.
+  message: { maxHeight: 200 },
+  row: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.space16 },
+  value: { flexShrink: 1 },
+}));
+
+// What a message signature covers: the text, its purpose and the site it is bound to.
+export const DappSignMessage = ({ message, purpose, origin }: DappSignMessageProps): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.card} testID='dapp-sign-message'>
+      <Text variant='meta' color='secondary'>Message</Text>
+      <ScrollView style={styles.message} nestedScrollEnabled>
+        <Text variant='body' selectable testID='dapp-sign-message-text'>{message}</Text>
+      </ScrollView>
+      <View style={styles.row}>
+        <Text variant='meta' color='secondary'>Purpose</Text>
+        <Text variant='meta' align='right' selectable style={styles.value}>{purpose}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text variant='meta' color='secondary'>Site</Text>
+        <Text variant='meta' align='right' numberOfLines={1} ellipsizeMode='head' style={styles.value}>{hostOf(origin)}</Text>
+      </View>
+    </View>
+  );
+};

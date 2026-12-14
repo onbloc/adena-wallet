@@ -10,7 +10,9 @@ export interface DappRequesterProps {
   origin?: string;
   // Android launching package reported by the system.
   callerPackage?: string;
-  // Off only when a fuller "Unverified app" notice follows.
+  // The site is on the verified list and bound to this request's answer.
+  verified?: boolean;
+  // Off when the site is verified or a fuller notice about the app follows.
   identityNotice?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -20,21 +22,22 @@ const HOST = /^[a-z][a-z\d+.-]*:\/\/(?:[^@/?#]*@)?([^/?#]+)/i;
 // "https://app.example.com" -> "app.example.com"; scheme-only origins ("exampleapp:") stay as they are.
 export const hostOf = (origin: string): string => HOST.exec(origin)?.[1] ?? origin;
 
-// URL bar with the requesting site's host, and the Android caller when the system reported one.
-export const DappRequester = ({ origin, callerPackage, identityNotice = true, style }: DappRequesterProps): ReactElement => {
+// The requesting site's host with its verified mark, and the Android caller when the system reported one.
+export const DappRequester = ({ origin, callerPackage, verified = false, identityNotice = true, style }: DappRequesterProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
 
   return (
     <View style={[styles.root, style]}>
-      <View style={styles.pill}>
+      <View style={styles.site}>
         {/* Truncated at the start, so the registrable domain at the end always shows. */}
-        <Text variant='body' color='inverse' numberOfLines={1} ellipsizeMode='head' style={styles.host} testID='dapp-origin'>
+        <Text variant='row' numberOfLines={1} ellipsizeMode='head' style={styles.host} testID='dapp-origin'>
           {origin ? hostOf(origin) : '-'}
         </Text>
+        {verified ? <Text variant='meta' color='secondary' testID='dapp-verified'>Verified</Text> : null}
       </View>
       {callerPackage ? <Text variant='meta' color='secondary' testID='dapp-caller'>{`Opened by ${callerPackage} (reported by Android)`}</Text> : null}
-      {identityNotice
+      {identityNotice && !verified
         ? (
             <View accessibilityRole='alert' style={styles.notice} testID='dapp-identity-notice'>
               <Icon name='info' size={NOTICE_ICON_SIZE} color={colors.icon.primary} />

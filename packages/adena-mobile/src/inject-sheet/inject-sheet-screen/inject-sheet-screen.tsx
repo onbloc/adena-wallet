@@ -6,9 +6,10 @@ import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMod
 import { toErrorMessage } from '../../core/error-message';
 import { AppError, AppErrorCode, isAppError } from '../../core/errors';
 import { useContainer } from '../../di/container-provider';
-import { DappMethod, DappRequest } from '../../domain/dapp';
+import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
 import { useDappRequestFlow } from '../../hooks/use-dapp-request-flow';
+import { TRANSACTION_AUTH_PROMPT } from '../../hooks/use-transaction-auth';
 import NativeAdenaInjectSheet from '../../native/NativeAdenaInjectSheet';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery, useWalletStatusQuery } from '../../queries/wallet.queries';
@@ -137,6 +138,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
 
       await walletService.unlock(password);
+
+      // With "Transactions" on, a password alone does not sign; a biometric unlock above already counts.
+      if (parsed.request?.method !== DappMethod.CONNECT) {
+        await walletService.confirmTransactionBiometrics(TRANSACTION_AUTH_PROMPT);
+      }
     },
     release: () => walletService.lock(),
   });
@@ -247,15 +253,18 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     <InjectSheetPage
       title={flow.title}
       origin={request?.callbackOrigin}
+      originVerified={flow.originVerified}
       callerPackage={request?.callerPackage}
-      network={flow.networkLabel}
+      // The overlay signs on the requested network without switching, so it names any other network.
+      network={flow.signMessage || context?.requiresNetworkSwitch ? flow.networkLabel : undefined}
       accountName={context?.account.name}
       risk={flow.risk}
       riskAcknowledged={flow.riskAcknowledged}
       onAcknowledgeRisk={flow.acknowledgeRisk}
       permissions={request?.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
+      signMessage={flow.signMessage}
       messages={flow.messages}
-      memo={request && request.method !== DappMethod.CONNECT ? request.memo : undefined}
+      memo={request && isDappTransactionRequest(request) ? request.memo : undefined}
       fee={flow.feeLabel}
       feeWarning={flow.feeWarning}
       expandedCode={flow.expandedCode}

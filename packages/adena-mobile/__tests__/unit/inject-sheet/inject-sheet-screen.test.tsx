@@ -99,7 +99,7 @@ describe('InjectSheetScreen', () => {
   const isProcessed = jest.fn((_request: unknown) => false);
   const answerDuplicate = jest.fn((_request: unknown) => 'cb://duplicate');
   const reconcile = jest.fn((_request: unknown) => Promise.resolve());
-  const walletService = { unlock: jest.fn(), unlockWithBiometrics: jest.fn(), lock: jest.fn() };
+  const walletService = { unlock: jest.fn(), unlockWithBiometrics: jest.fn(), lock: jest.fn(), confirmTransactionBiometrics: jest.fn() };
   const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, walletService } as unknown as AppContainer;
   let session: SheetSession;
 
@@ -129,7 +129,8 @@ describe('InjectSheetScreen', () => {
     expect(page()).toMatchObject({
       title: 'Confirm transaction',
       origin: 'exampleapp:',
-      network: 'Gno.land Mainnet',
+      // Signs on the selected network, so no network row.
+      network: undefined,
       accountName: 'Account 1',
       risk: { level: 'unverified', subject: 'contract' },
       permissions: undefined,
@@ -154,6 +155,41 @@ describe('InjectSheetScreen', () => {
     expect(walletService.lock).toHaveBeenCalled();
   });
 
+  it('names the network when the request signs on another one', async () => {
+    (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ context: { ...context, requiresNetworkSwitch: true } }));
+    await renderScreen('adena://request?payload=x');
+    expect(page().network).toBe('Gno.land Mainnet');
+  });
+
+  it('asks for transaction biometrics after a password unlock, but not for a connect', async () => {
+    const order: string[] = [];
+
+    walletService.unlock.mockImplementation(async () => {
+      order.push('unlock');
+    });
+    walletService.confirmTransactionBiometrics.mockImplementation(async () => {
+      order.push('biometrics');
+    });
+    await renderScreen('adena://request?payload=x');
+    await act(async () => page().auth?.onChangePassword('secret'));
+    await flowOptions().authorize?.();
+    expect(order).toEqual(['unlock', 'biometrics']);
+    expect(walletService.confirmTransactionBiometrics).toHaveBeenCalledWith({ title: 'Confirm transaction', cancel: 'Cancel' });
+
+    // A cancelled check rejects the approval.
+    walletService.confirmTransactionBiometrics.mockRejectedValueOnce(new Error('canceled'));
+    await expect(flowOptions().authorize?.()).rejects.toThrow('canceled');
+
+    walletService.confirmTransactionBiometrics.mockClear();
+    parseRequestUrl.mockReturnValueOnce({ requestId: 'c', method: 'connect' } as never);
+    await renderScreen('adena://request?payload=connect');
+    await act(async () => page().auth?.onChangePassword('secret'));
+    await flowOptions().authorize?.();
+    expect(walletService.confirmTransactionBiometrics).not.toHaveBeenCalled();
+    walletService.unlock.mockReset();
+    walletService.confirmTransactionBiometrics.mockReset();
+  });
+
   it('uses biometrics when enabled', async () => {
     (useBiometricStatusQuery as jest.Mock).mockReturnValue({ data: { enabled: true, kind: BiometryKind.FINGERPRINT } });
     await renderScreen('adena://request?payload=x');
@@ -162,6 +198,8 @@ describe('InjectSheetScreen', () => {
     await flowOptions().authorize?.();
     expect(walletService.unlockWithBiometrics).toHaveBeenCalledWith({ title: 'Confirm with biometrics', cancel: 'Cancel' });
     expect(walletService.unlock).not.toHaveBeenCalled();
+    // The biometric unlock already counts as the transaction check.
+    expect(walletService.confirmTransactionBiometrics).not.toHaveBeenCalled();
   });
 
   it('ignores biometrics that are not enabled', async () => {

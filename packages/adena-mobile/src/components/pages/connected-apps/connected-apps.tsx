@@ -40,10 +40,10 @@ export const ConnectedAppsPage = ({ apps, onDisconnect, onDisconnectAll, onBack 
     <PopoverMenu
       testID='connected-apps-menu'
       items={[
+        { key: 'edit', label: isEditing ? 'Done' : 'Edit', onPress: handleToggleEdit, testID: 'connected-apps-edit' },
         ...(onDisconnectAll
           ? [{ key: 'disconnect-all', label: 'Disconnect all', destructive: true, onPress: (): void => setConfirmAll(true), testID: 'connected-apps-disconnect-all' }]
           : []),
-        { key: 'edit', label: isEditing ? 'Done' : 'Edit', onPress: handleToggleEdit, testID: 'connected-apps-edit' },
       ]}
     />
   );

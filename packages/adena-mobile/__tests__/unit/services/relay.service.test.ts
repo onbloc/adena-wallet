@@ -114,6 +114,29 @@ describe('RelayService', () => {
     expect(client.acked).toContain('m-req');
   });
 
+  it('queues message signature requests from a session with the session origin', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm-sign', sealRelayMessage(sessionKey, {
+      type: 'request',
+      id: 's1',
+      method: 'sign-arbitrary',
+      expiresAt: NOW + 60_000,
+      params: { signer: 'g1abc', data: 'Sign in', purpose: 'auth/SignIn' },
+    }));
+
+    expect(received).toEqual([expect.objectContaining({
+      requestId: 's1',
+      method: DappMethod.SIGN_ARBITRARY,
+      callbackUrl: relayCallbackUrl(sessionTopic),
+      callbackOrigin: ORIGIN,
+      accountId: 'acc1',
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    })]);
+  });
+
   it('refuses a proposal whose key is not the one in the QR code', async () => {
     const dapp = createDapp();
     const pending = service.pair(dapp.url);

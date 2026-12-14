@@ -22,7 +22,7 @@ const meta = {
   args: {
     title: 'Transaction request',
     origin: 'https://gnoswap.io',
-    network: 'Gno.land Mainnet',
+    originVerified: true,
     accountName: '123123123',
     risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: SWAP_MESSAGES,
@@ -56,13 +56,42 @@ export const Connect: Story = {
   },
 };
 
+export const ConnectVerified: Story = {
+  args: { ...Connect.args, origin: 'https://app.gnoswap.io', originVerified: true, risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.APP } },
+};
+
+export const ConnectMalicious: Story = {
+  args: {
+    ...Connect.args,
+    origin: 'https://malicious.example.com',
+    originVerified: false,
+    risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.APP },
+    approveLabel: 'Connect',
+    canApprove: false,
+  },
+};
+
+export const SignMessage: Story = {
+  args: {
+    title: 'Request from GnoSwap',
+    approveLabel: 'Sign',
+    risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.APP },
+    signMessage: { message: 'Sign in to GnoSwap\n\nNonce: 8c1f2a', purpose: 'auth/SignIn', origin: 'https://app.gnoswap.io' },
+    network: 'Gno.land Mainnet',
+    messages: [],
+    fee: undefined,
+    memo: undefined,
+  },
+};
+
 export const Send: Story = { args: { risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP }, messages: [SEND_GNOT], memo: undefined } };
 
-export const LongHost: Story = { args: { origin: 'https://gnoswap.io.secure-login-verification-portal.attacker.com' } };
+export const LongHost: Story = { args: { origin: 'https://gnoswap.io.secure-login-verification-portal.attacker.com', originVerified: false } };
 
 export const UnverifiedContract: Story = {
   args: {
     origin: 'https://unverified.example.com',
+    originVerified: false,
     risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: [{ title: 'Call', details: [{ label: 'Function', value: 'Increment' }, { label: 'Package', value: 'gno.land/r/demo/counter' }] }],
     memo: undefined,
@@ -72,6 +101,7 @@ export const UnverifiedContract: Story = {
 export const MaliciousRequest: Story = {
   args: {
     origin: 'https://malicious.example.com',
+    originVerified: false,
     risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.CONTRACT },
     messages: [SEND_GNOT],
     memo: undefined,

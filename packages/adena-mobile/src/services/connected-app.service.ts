@@ -70,8 +70,10 @@ export class ConnectedAppService {
     this.notifyRemoved();
   }
 
-  disconnect(origin: string): void {
-    this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll().filter(app => app.origin !== origin));
+  // Every account and network of the origin, or only `accountId`'s.
+  disconnect(origin: string, accountId?: string): void {
+    this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll()
+      .filter(app => app.origin !== origin || (accountId !== undefined && app.accountId !== accountId)));
     this.notifyRemoved();
   }
 

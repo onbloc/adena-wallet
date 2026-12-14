@@ -15,6 +15,9 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  * expiresAt (ms since epoch) is optional for connect. Transaction requests must set it, at most
  * APP_CONFIG.dappRequestTtlMs (24 h) after the wallet receives them; otherwise INVALID_REQUEST.
  * This keeps every transaction request expired before its processed mark is forgotten.
+ *
+ * sign-arbitrary takes params { signer, data, purpose } and needs an https callback: its origin is bound
+ * into the signed document.
  */
 export const PROTOCOL_VERSION = 1;
 export const REQUEST_HOST = 'request';
@@ -38,7 +41,7 @@ interface RequestPayload {
   dapp: { name: string; url?: string; icon?: string };
   chainId?: string;
   expiresAt?: number;
-  params?: { messages?: unknown[]; memo?: string; gasWanted?: string; gasFee?: string };
+  params?: { messages?: unknown[]; memo?: string; gasWanted?: string; gasFee?: string; signer?: string; data?: string; purpose?: string };
 }
 
 const invalid = (message: string): never => {
@@ -171,7 +174,7 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
 
   if (payload.method !== DappMethod.CONNECT) {
     if (expiresAt === undefined) {
-      invalid('expiresAt is required for transaction requests');
+      invalid(payload.method === DappMethod.SIGN_ARBITRARY ? 'expiresAt is required for sign requests' : 'expiresAt is required for transaction requests');
     }
     else if (expiresAt > now + APP_CONFIG.dappRequestTtlMs) {
       invalid('expiresAt must be within 24 hours');
@@ -197,6 +200,27 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
   }
 
   const params = payload.params ?? invalid('params are required');
+
+  // Content rules (address, characters, purpose, size) are checked on review, so the dApp hears why.
+  if (payload.method === DappMethod.SIGN_ARBITRARY) {
+    const field = (value: unknown, name: string, maxLength: number): string => {
+      if (typeof value !== 'string' || value.length > maxLength) {
+        return invalid(`${name} must be a string up to ${maxLength} characters`);
+      }
+
+      return value;
+    };
+
+    return {
+      ...base,
+      method: DappMethod.SIGN_ARBITRARY,
+      signer: field(params.signer, 'params.signer', 128),
+      data: field(params.data, 'params.data', 16 * 1024),
+      purpose: params.purpose === undefined
+        ? invalid('purpose is required (e.g. "auth/SignIn"): SignArbitrary signs the gno sign-data format')
+        : field(params.purpose, 'params.purpose', 256),
+    };
+  }
 
   return {
     ...base,

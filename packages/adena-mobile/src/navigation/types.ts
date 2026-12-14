@@ -88,7 +88,8 @@ export type MainStackParamList = {
   // `start` goes straight to choosing the backup password (from the backup flow).
   CloudBackup: { start?: boolean } | undefined;
   NotificationSettings: undefined;
-  ConnectedApps: undefined;
+  // Scoped to one account's connections when set.
+  ConnectedApps: { accountId?: string } | undefined;
   Networks: undefined;
   AddNetwork: undefined;
   DappRequest: undefined;

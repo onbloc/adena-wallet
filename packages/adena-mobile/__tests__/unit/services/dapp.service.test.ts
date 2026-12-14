@@ -4,7 +4,7 @@ import { Tx } from '@gnolang/tm2-js-client';
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
-import { DappRequest, DappTransactionRequest } from '../../../src/domain/dapp';
+import { DappRequest, DappSignArbitraryRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
@@ -47,7 +47,15 @@ const setup = async ({ connected = true } = {}) => {
   const txRequest = (overrides: Partial<DappRequestPayload> = {}, params: DappRequestPayload['params'] = { messages: [call()] }) =>
     service.parseRequestUrl(buildDappRequestUrl(payload({ method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params, ...overrides }))) as DappTransactionRequest;
 
-  return { ...env, service, account, network, address, call, txRequest };
+  const signRequest = (params: Record<string, unknown> = {}, overrides: Partial<DappRequestPayload> = {}) =>
+    service.parseRequestUrl(buildDappRequestUrl(payload({
+      method: 'sign-arbitrary',
+      expiresAt: Date.now() + 600_000,
+      params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn', ...params } as DappRequestPayload['params'],
+      ...overrides,
+    }))) as DappSignArbitraryRequest;
+
+  return { ...env, service, account, network, address, call, txRequest, signRequest };
 };
 
 describe('DappService', () => {
@@ -154,6 +162,77 @@ describe('DappService', () => {
 
       expect(response).toEqual({ requestId: 'req-1', status: 'success', data: { address, publicKey: account.publicKey, chainId: 'onyx-1' } });
       expect(container.connectedAppService.find(ORIGIN, account.id, 'onyx-1')).toMatchObject({ name: 'Example', icon: `${ORIGIN}/icon.png` });
+    });
+  });
+
+  describe('sign-arbitrary', () => {
+    it('signs the message bound to the callback origin and answers the extension shape', async () => {
+      const { service, signRequest, network, container, account } = await setup();
+      const request = signRequest();
+      const response = readResponse(await service.approveSignArbitrary(request, service.resolveContext(request)));
+
+      expect(response).toMatchObject({
+        requestId: 'req-1',
+        status: 'success',
+        data: {
+          signed: {
+            chain_id: network.chainId,
+            account_number: '0',
+            sequence: '0',
+            fee: { amount: [], gas: '0' },
+            memo: '',
+            msgs: [{ type: 'sign/MsgSignData', value: { signer: request.signer, data: 'Sign in to Example', origin: ORIGIN, purpose: 'auth/SignIn' } }],
+          },
+          signature: { pubKey: { typeUrl: '/tm.PubKeySecp256k1', value: account.publicKey } },
+        },
+      });
+      expect(typeof response.data.signature.signature).toBe('string');
+      expect(container.connectedAppService.find(ORIGIN, account.id, network.id)?.lastUsedAt).toBeGreaterThan(0);
+      // Answered once: a repeat gets the duplicate answer instead of a new signature.
+      expect(service.isProcessed(request)).toBe(true);
+      expect(await codeOf(() => service.approveSignArbitrary(request, service.resolveContext(request)))).toBe('DUPLICATE_REQUEST');
+    });
+
+    it('refuses, before review, what the extension refuses', async () => {
+      const { service, signRequest } = await setup();
+      const reason = async (request: DappRequest) => {
+        const error = await catchError(() => service.resolveContext(request));
+
+        return isAppError(error) ? [error.code, error.message] : error;
+      };
+
+      expect(await reason(signRequest({ signer: RECIPIENT }))).toEqual(['ACCOUNT_MISMATCH', 'signer is not the account currently selected in Adena']);
+      expect(await reason(signRequest({ signer: 'cosmos1abc' }))).toEqual(['INVALID_REQUEST', 'signer must be a bech32 address']);
+      expect(await reason(signRequest({ data: '' }))).toEqual(['INVALID_REQUEST', 'Arbitrary message signing requires a non-empty message']);
+      expect(await reason(signRequest({ data: 'x'.repeat(4097) }))).toEqual(['INVALID_REQUEST', 'data is over 4096 UTF-8 bytes']);
+      expect((await reason(signRequest({ purpose: 'has space' })) as string[])[0]).toBe('INVALID_REQUEST');
+      expect(await reason(signRequest({}, { callback: 'exampleapp://cb' }))).toEqual(['NOT_CONNECTED', 'exampleapp: is not connected to this account. Connect the app first.']);
+    });
+
+    it('refuses an app without a web origin even once connected', async () => {
+      const { service, signRequest, container, account, network } = await setup();
+
+      container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+      const error = await catchError(() => service.resolveContext(signRequest({}, { callback: 'exampleapp://cb' })));
+
+      expect(isAppError(error, AppErrorCode.INVALID_REQUEST)).toBe(true);
+      expect((error as Error).message).toBe('The requesting app has no web origin, so the proof cannot be bound to a site');
+    });
+
+    it('needs a prior connect like transactions', async () => {
+      const { service, signRequest } = await setup({ connected: false });
+
+      expect(await codeOf(() => service.resolveContext(signRequest()))).toBe('NOT_CONNECTED');
+    });
+
+    it('lets a failed signature be approved again', async () => {
+      const { service, signRequest, container } = await setup();
+      const request = signRequest();
+      const context = service.resolveContext(request);
+
+      container.walletService.lock();
+      expect(await codeOf(() => service.approveSignArbitrary(request, context))).toBe('WALLET_LOCKED');
+      expect(service.isProcessed(request)).toBe(false);
     });
   });
 
