@@ -70,6 +70,9 @@ describe('HomeScreen balance filters', () => {
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
       nftService: { getPreferences: () => ({}) },
       swapService: { isSupported: () => false },
+      activityService: { isSupported: () => false },
+      marketDataService: { isSupported: () => false },
+      priceService: { isSupported: () => false },
       preferenceService,
     });
     const Screen = HomeScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;

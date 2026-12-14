@@ -4,7 +4,10 @@ import { Linking, Share } from 'react-native';
 
 import { ADENA_LINKS } from '../../../src/config/endpoints';
 import { HomeScreen } from '../../../src/containers/main/home-screen';
+import { Activity } from '../../../src/domain/activity';
+import { ChartRange } from '../../../src/domain/market';
 import { NftCollection } from '../../../src/domain/nft';
+import { SwapToken } from '../../../src/domain/swap';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
 import { getNativeTokenFor } from '../../../src/resources';
 import { anchorPopovers } from '../../helpers/popover';
@@ -33,6 +36,25 @@ const stubAssets = (env: TestEnv, { amount = '1500000', price }: { amount?: stri
     : { [tokenPriceKey(native.id, network.id)]: { tokenId: native.id, networkId: network.id, ...price } }));
   return native;
 };
+
+const sent = (hash: string): Activity => ({
+  hash,
+  type: 'CONTRACT_CALL',
+  typeName: 'Contract call',
+  title: 'Swap',
+  status: 'SUCCESS',
+  direction: 'none',
+  timestamp: '2026-11-20T10:00:00Z',
+});
+
+const stubHistory = (env: TestEnv, items: Activity[] | Error) =>
+  jest.spyOn(env.container.activityService, 'getActivities').mockImplementation(async () => {
+    if (items instanceof Error) {
+      throw items;
+    }
+
+    return { items, cursor: null, hasNext: false };
+  });
 
 const refresh = async (): Promise<void> => {
   const [scroll] = screen.root!.queryAll(node => typeof node.props.refreshControl?.props?.onRefresh === 'function');
@@ -279,6 +301,134 @@ describe('HomeScreen', () => {
     expect(screen.getByText('Gno.land Gnoswap', { exact: false })).toBeTruthy();
     await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
     expect(screen.getByText('NFTs are not available')).toBeTruthy();
+  });
+
+  it('opens the tab a route asks for, once, and lists the account history there', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    stubHistory(env, [sent('h1')]);
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    expect(await screen.findByRole('button', { name: /^Swap/ })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true);
+    expect(navigation.setParams).toHaveBeenCalledWith({ tab: undefined });
+
+    await fireEvent.press(screen.getByRole('button', { name: /^Swap/ }));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: sent('h1') });
+  });
+
+  it('shows the first-wallet setup cards and Explore tokens while the wallet has no balance and no history', async () => {
+    const { env, account, network } = await setupWallet();
+    const native = stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    const gns: SwapToken = {
+      id: 'gno.land/r/gnoswap/gns.GNS',
+      networkId: network.id,
+      family: network.family,
+      type: 'grc20',
+      name: 'Gnoswap',
+      symbol: 'GNS',
+      decimals: 6,
+      pkgPath: 'gno.land/r/gnoswap/gns',
+      isNative: false,
+      swapPath: 'gno.land/r/gnoswap/gns.GNS',
+      verified: true,
+      priceUsd: 0.5,
+      volume24hUsd: 9_000,
+    } as SwapToken;
+    const spam = { ...gns, id: 'gno.land/r/x/spam.SPAM', name: 'Spam', symbol: 'SPAM', verified: false, volume24hUsd: 1e9 };
+
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([{ ...native, swapPath: 'gno.land/r/gnoland/wugnot.wugnot', verified: true, volume24hUsd: 5_000 }, gns, spam]);
+    stubHistory(env, []);
+    env.container.backupReminder.require(account.keyringId);
+    jest.spyOn(env.container.cloudBackupService, 'getStatus').mockResolvedValue({ kind: 'none' });
+    const { navigation } = await renderScreen(HomeScreen, { env });
+
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
+    // Most traded first, unverified tokens left out; the feed's change wins, the DEX price fills in.
+    expect(await screen.findByText('Explore tokens')).toBeTruthy();
+    expect(screen.getAllByText('Gnoswap')).toHaveLength(1);
+    expect(screen.queryByText('Spam')).toBeNull();
+    expect(screen.getByText('$0.5')).toBeTruthy();
+    expect(screen.getByText('$2.00')).toBeTruthy();
+    expect(screen.getByText('▲ 1.00%')).toBeTruthy();
+
+    await fireEvent.press(screen.getByText('Gnoswap'));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('TokenDetails', { tokenId: gns.id });
+    await fireEvent.press(screen.getByTestId('home-backup-reminder'));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('RecoveryPhrase', { keyringId: account.keyringId });
+  });
+
+  it('keeps the regular home for an empty wallet with history or when history fails to load', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    const history = stubHistory(env, [sent('h1')]);
+
+    await renderScreen(HomeScreen, { env });
+    expect(await screen.findByTestId('home-guide-receive')).toBeTruthy();
+    expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+
+    history.mockRejectedValue(new Error('indexer down'));
+    await refresh();
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+  });
+
+  it('keeps the token skeleton for an empty wallet until its history settles', async () => {
+    const { env } = await setupWallet();
+    let release!: () => void;
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'getActivities').mockImplementation(() => new Promise((resolve) => {
+      release = () => resolve({ items: [], cursor: null, hasNext: false });
+    }));
+    await renderScreen(HomeScreen, { env });
+
+    await waitFor(() => expect(screen.getAllByText('$0.00').length).toBeGreaterThan(0));
+    expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
+    expect(screen.queryByTestId('home-guide-receive')).toBeNull();
+    expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+
+    await act(async () => release());
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+  });
+
+  it('ends the first-wallet layout once funds arrive', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    stubHistory(env, []);
+    await renderScreen(HomeScreen, { env });
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '1500000' });
+    await refresh();
+    await waitFor(() => expect(screen.queryByText('Welcome to ADENA')).toBeNull());
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+  });
+
+  it('draws the portfolio day line from the held tokens’ price history', async () => {
+    const { env, network } = await setupWallet();
+    const native = stubAssets(env, { price: { usd: 2, change24h: 1 } });
+
+    stubHistory(env, []);
+    const getMarketData = jest.spyOn(env.container.marketDataService, 'getMarketData').mockResolvedValue({
+      tokenId: native.id,
+      networkId: network.id,
+      range: ChartRange.ONE_DAY,
+      chart: [{ timestamp: 1, priceUsd: 1.8 }, { timestamp: 2, priceUsd: 1.9 }, { timestamp: 3, priceUsd: 2 }],
+    });
+
+    await renderScreen(HomeScreen, { env });
+
+    expect(await screen.findByLabelText('Portfolio value today')).toBeTruthy();
+    expect(getMarketData).toHaveBeenCalledWith(expect.objectContaining({ id: native.id }), expect.anything(), ChartRange.ONE_DAY);
   });
 
   it('renders without an account', async () => {

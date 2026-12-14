@@ -24,6 +24,7 @@ export const useStyles = makeStyles(colors => ({
     borderBottomColor: colors.border.subtle,
   },
   reminderTexts: { flex: 1, gap: spacing.space4 },
+  exploreSection: { gap: spacing.space8 },
   // The design sets guide descriptions a step above the 13pt meta text.
   reminderDescription: { fontSize: 15, lineHeight: 20 },
   assetList: { gap: spacing.space8 },

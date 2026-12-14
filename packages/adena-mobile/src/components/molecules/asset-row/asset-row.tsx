@@ -15,16 +15,19 @@ export interface AssetRowProps {
   loading?: boolean;
   // Only the USD value is pending; a fixed-size placeholder keeps the row from shifting.
   valueLoading?: boolean;
+  // Shorter row for quantity-only lists, e.g. hidden tokens.
+  compact?: boolean;
   onPress?: () => void;
 }
 
 export const VALUE_SKELETON = { width: 72, height: 16 };
 
 // Right-aligned values with full precision; a skeleton until the balance is known.
-export const AssetRow = ({ name, quantity, value, change, icon, loading = false, valueLoading = false, onPress }: AssetRowProps): ReactElement => {
+export const AssetRow = ({ name, quantity, value, change, icon, loading = false, valueLoading = false, compact = false, onPress }: AssetRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, { backgroundColor: pressed ? colors.background.pressed : colors.background.subtle }];
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> =>
+    [styles.row, compact && styles.compact, { backgroundColor: pressed ? colors.background.pressed : colors.background.subtle }];
 
   return (
     <Pressable

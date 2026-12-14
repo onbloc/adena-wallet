@@ -40,12 +40,19 @@ const setup = ({ pricesSupported = true } = {}) => {
   const prices = deferred<TokenPriceMap>();
   const tokenService = { getTokenList: jest.fn(() => list.promise), getBalances: jest.fn(() => balances.promise) };
   const priceService = { isSupported: () => pricesSupported, getPrices: jest.fn(() => prices.promise) };
-  const { Wrapper, client } = createWrapper({ tokenService, priceService, nftService: { getPreferences: () => ({}) }, swapService: { isSupported: () => false } });
-  const Screen = HomeScreen as unknown as React.ComponentType<{ navigation: unknown }>;
+  const { Wrapper, client } = createWrapper({
+    tokenService,
+    priceService,
+    nftService: { getPreferences: () => ({}) },
+    swapService: { isSupported: () => false },
+    activityService: { isSupported: () => false },
+    marketDataService: { isSupported: () => false },
+  });
+  const Screen = HomeScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   const view = render(
     <SafeAreaProvider initialMetrics={metrics}>
-      <Wrapper><Screen navigation={{ navigate: jest.fn() }} /></Wrapper>
+      <Wrapper><Screen navigation={{ navigate: jest.fn(), setParams: jest.fn() }} route={{ key: 'wallet', name: 'Wallet' }} /></Wrapper>
     </SafeAreaProvider>,
   );
 

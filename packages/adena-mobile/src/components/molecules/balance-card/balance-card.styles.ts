@@ -8,6 +8,9 @@ export const useStyles = makeStyles(colors => ({
     borderRadius: radius.surface,
     backgroundColor: colors.action.primary,
   },
+  plain: { gap: spacing.space4 },
   label: { letterSpacing: 0.2 },
+  valueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
+  value: { flexShrink: 1 },
   caption: { opacity: 0.7 },
 }));

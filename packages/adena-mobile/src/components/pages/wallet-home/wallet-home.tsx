@@ -1,13 +1,15 @@
 import React, { ReactElement, RefObject, useRef, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AvatarColor } from '../../../domain/account';
-import { useRefreshControlColors, useThemeColors } from '../../../theme';
+import { sizes, useRefreshControlColors, useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
 import { Badge, Button, Icon, IconButton, IconName, Text, TextColor } from '../../atoms';
 import {
   ActionGrid,
+  ActivityList,
+  ActivityListProps,
   AssetRow,
   AssetRowSkeleton,
   BalanceCard,
@@ -17,15 +19,26 @@ import {
   NftCard,
   PopoverMenu,
   PopoverMenuItem,
+  SectionLabel,
   Tabs,
   TokenImage,
   useFloatingNavigationClearance,
   WalletAvatar,
 } from '../../molecules';
-import { AssetItemView, NftCardView } from '../../view-models';
+import { AssetItemView, NftCardView, Trend } from '../../view-models';
 import { useStyles, VIEW_ONLY_ICON_SIZE } from './wallet-home.styles';
 
-export type HomeTab = 'tokens' | 'nfts';
+export type HomeTab = 'tokens' | 'nfts' | 'activity';
+
+// A token of the network shown to a brand-new wallet, with its market price and 24h change.
+export interface ExploreTokenView {
+  key: string;
+  name: string;
+  symbol: string;
+  price?: string;
+  change?: string;
+  trend: Trend;
+}
 
 export interface WalletHomePageProps {
   accountName: string;
@@ -39,6 +52,9 @@ export interface WalletHomePageProps {
   // `success` / `error` tint the caption on the balance card; other values keep it muted.
   headlineCaptionColor?: TextColor;
   headlineLoading: boolean;
+  // Portfolio value over the day, drawn on the balance card.
+  headlineSeries?: number[];
+  headlineSeriesTrend?: Trend;
   error?: string;
   // Until the list and balances are in, a skeleton list replaces the rows.
   assetsLoading?: boolean;
@@ -53,6 +69,13 @@ export interface WalletHomePageProps {
   emptyGuide?: boolean;
   // "Get started with ADENA" guide row; hidden when omitted.
   onGetStarted?: () => void;
+  // Brand-new wallet (no balance, no history): setup cards and Explore tokens replace the tabs.
+  firstWallet?: boolean;
+  exploreTokens?: ExploreTokenView[];
+  exploreTokensLoading?: boolean;
+  onOpenExploreToken?: (key: string) => void;
+  // Same list as the Activity screen.
+  activity: ActivityListProps;
   // Image-only cards, one per collection.
   collections: NftCardView[];
   nftSupported: boolean;
@@ -131,6 +154,7 @@ const NftGrid = ({ collections, viewportRef, imageRetryKey, onOpen, onShare, onH
 };
 
 const DEFAULT_PLACEHOLDER_ROWS = 3;
+const EXPLORE_PLACEHOLDER_ROWS = 4;
 
 // Grey pill with the eye pinned left and the label centered.
 const ViewOnlyFooter = (): ReactElement => {
@@ -182,6 +206,7 @@ const AssetList = ({ assets, onOpen, quantityOnly = false, testID }: AssetListPr
             change={!quantityOnly && asset.change ? { label: asset.change, trend: asset.trend } : undefined}
             loading={asset.loading}
             valueLoading={!quantityOnly && asset.valueLoading}
+            compact={quantityOnly}
             icon={<TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} />}
             onPress={handlePress}
           />
@@ -195,16 +220,32 @@ interface GuideRowProps {
   icon: IconName;
   title: string;
   description: string;
-  // Short status before the chevron, e.g. "Required".
+  // Short status before the chevron, e.g. "Required" or "Swipe".
   status?: string;
   accessibilityLabel?: string;
-  onPress: () => void;
+  // Without a handler the row is informational: no chevron, not pressable.
+  onPress?: () => void;
   testID?: string;
 }
 
 const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPress, testID }: GuideRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
+  const content = (
+    <>
+      <Icon name={icon} size={24} color={colors.icon.primary} />
+      <View style={styles.reminderTexts}>
+        <Text variant='row'>{title}</Text>
+        <Text variant='meta' color='secondary' style={styles.reminderDescription}>{description}</Text>
+      </View>
+      {status && <Text variant='meta' color='secondary'>{status}</Text>}
+      {onPress && <Icon name='chevronRight' size={20} color={colors.icon.primary} />}
+    </>
+  );
+
+  if (!onPress) {
+    return <View accessible accessibilityLabel={accessibilityLabel ?? `${title}. ${description}`} testID={testID} style={styles.reminder}>{content}</View>;
+  }
 
   return (
     <Pressable
@@ -214,13 +255,7 @@ const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPres
       testID={testID}
       style={({ pressed }) => [styles.reminder, pressed && styles.pressed]}
     >
-      <Icon name={icon} size={24} color={colors.icon.primary} />
-      <View style={styles.reminderTexts}>
-        <Text variant='row'>{title}</Text>
-        <Text variant='meta' color='secondary' style={styles.reminderDescription}>{description}</Text>
-      </View>
-      {status && <Text variant='meta' color='secondary'>{status}</Text>}
-      <Icon name='chevronRight' size={20} color={colors.icon.primary} />
+      {content}
     </Pressable>
   );
 };
@@ -237,6 +272,53 @@ const BackupReminder = ({ onPress }: { onPress: () => void }): ReactElement => (
   />
 );
 
+interface SetupCard extends GuideRowProps {
+  key: string;
+}
+
+// Swipeable first-wallet cards, one per page; the first hints at the swipe while more cards follow.
+const SetupCarousel = ({ cards }: { cards: SetupCard[] }): ReactElement => {
+  // Pages span the content column, which is inset from the window on both sides.
+  const width = useWindowDimensions().width - sizes.screenInset * 2;
+
+  return (
+    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled testID='home-setup-cards'>
+      {cards.map(({ key, ...card }, index) => (
+        <View key={key} style={{ width }}>
+          <GuideRow {...card} status={index === 0 && cards.length > 1 ? 'Swipe' : card.status} />
+        </View>
+      ))}
+    </ScrollView>
+  );
+};
+
+const ExploreTokenList = ({ tokens, loading, onOpen }: { tokens: ExploreTokenView[]; loading: boolean; onOpen?: (key: string) => void }): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <View style={styles.exploreSection} testID='home-explore-tokens'>
+      <SectionLabel label='Explore tokens' />
+      {loading
+        ? <AssetListSkeleton count={EXPLORE_PLACEHOLDER_ROWS} />
+        : (
+            <View style={styles.assetList}>
+              {tokens.map(token => (
+                <AssetRow
+                  key={token.key}
+                  name={token.name}
+                  quantity={token.symbol}
+                  value={token.price}
+                  change={token.change ? { label: token.change, trend: token.trend } : undefined}
+                  icon={null}
+                  onPress={onOpen ? (): void => onOpen(token.key) : undefined}
+                />
+              ))}
+            </View>
+          )}
+    </View>
+  );
+};
+
 export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const refreshColors = useRefreshControlColors();
   const styles = useStyles();
@@ -246,6 +328,41 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const hiddenCount = props.hiddenCount ?? 0;
   const [hiddenHelpVisible, setHiddenHelpVisible] = useState(false);
   const showGuide = Boolean(props.emptyGuide) && !props.viewOnly && !props.assetsLoading;
+  const firstWallet = Boolean(props.firstWallet) && !props.viewOnly && !props.assetsLoading;
+  const setupCards: SetupCard[] = [
+    { key: 'welcome', icon: 'info', title: 'Welcome to ADENA', description: 'Finish setting up your wallet to begin swapping in seconds.', testID: 'home-setup-welcome' },
+    ...(props.onBackUpPhrase
+      ? [{
+          key: 'backup',
+          icon: 'shield' as const,
+          title: 'Back up your wallet',
+          description: 'Set up a recovery plan if you ever lose your phone or get a new one.',
+          status: 'Required',
+          accessibilityLabel: 'Back up your wallet, required',
+          onPress: props.onBackUpPhrase,
+          testID: 'home-backup-reminder',
+        }]
+      : []),
+    {
+      key: 'receive',
+      icon: 'receive',
+      title: 'Receive funds',
+      description: 'Transfer tokens from another wallet or crypto exchange.',
+      onPress: props.onReceive,
+      testID: 'home-guide-receive',
+    },
+    ...(props.onGetStarted
+      ? [{
+          key: 'get-started',
+          icon: 'shield' as const,
+          title: 'Get started with ADENA',
+          description: 'Explore and learn the essentials of your new wallet.',
+          onPress: props.onGetStarted,
+          testID: 'home-guide-get-started',
+        }]
+      : []),
+  ];
+  const showExplore = firstWallet && (props.exploreTokensLoading || (props.exploreTokens?.length ?? 0) > 0);
 
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
@@ -267,7 +384,6 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
               style={({ pressed }) => [styles.address, pressed && styles.pressed]}
             >
               <Text variant='meta' color='secondary' numberOfLines={1}>{formatAddress(props.address)}</Text>
-              <Icon name='copy' size={12} color={colors.icon.secondary} />
             </Pressable>
           </View>
         </View>
@@ -287,7 +403,15 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
             <Badge label={props.networkName} tone='warning' />
           </View>
         )}
-        <BalanceCard value={props.headline} caption={props.headlineCaption} captionColor={props.headlineCaptionColor} loading={props.headlineLoading} />
+        <BalanceCard
+          value={props.headline}
+          caption={props.headlineCaption}
+          captionColor={props.headlineCaptionColor}
+          loading={props.headlineLoading}
+          series={firstWallet ? undefined : props.headlineSeries}
+          seriesTrend={props.headlineSeriesTrend}
+          plain={firstWallet}
+        />
         {props.error && <InlineAlert tone='error' title='Unable to load balances' description={props.error} />}
         {!props.viewOnly && (
           <ActionGrid
@@ -297,14 +421,19 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
             ]}
           />
         )}
-        {!props.viewOnly && props.onBackUpPhrase && <BackupReminder onPress={props.onBackUpPhrase} />}
-        <Tabs
-          fill
-          items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }]}
-          selected={props.tab}
-          onSelect={props.onTabChange}
-        />
-        {props.tab === 'tokens' && (
+        {firstWallet && <SetupCarousel cards={setupCards} />}
+        {showExplore && <ExploreTokenList tokens={props.exploreTokens ?? []} loading={Boolean(props.exploreTokensLoading)} onOpen={props.onOpenExploreToken} />}
+        {!firstWallet && !props.viewOnly && props.onBackUpPhrase && <BackupReminder onPress={props.onBackUpPhrase} />}
+        {!firstWallet && (
+          <Tabs
+            fill
+            items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }, { key: 'activity', label: 'Activity' }]}
+            selected={props.tab}
+            onSelect={props.onTabChange}
+          />
+        )}
+        {!firstWallet && props.tab === 'activity' && <ActivityList {...props.activity} timeline />}
+        {!firstWallet && props.tab === 'tokens' && (
           <>
             {props.assetsLoading
               ? <AssetListSkeleton count={props.assetPlaceholderCount || DEFAULT_PLACEHOLDER_ROWS} />
@@ -360,7 +489,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
             {!props.viewOnly && <Button label='Manage tokens' tone='tertiary' size='compact' onPress={props.onManageTokens} />}
           </>
         )}
-        {props.tab === 'nfts' && (
+        {!firstWallet && props.tab === 'nfts' && (
           !props.nftSupported
             ? <EmptyState title='NFTs are not available' description='This network does not provide NFT data.' />
             : props.nftLoading
@@ -380,7 +509,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                     />
                   )
         )}
-        {props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
+        {!firstWallet && props.tab === 'nfts' && props.nftSupported && props.onManageNfts && (
           <Button label='Manage NFTs' tone='tertiary' size='compact' onPress={props.onManageNfts} />
         )}
         {props.viewOnly && <ViewOnlyFooter />}

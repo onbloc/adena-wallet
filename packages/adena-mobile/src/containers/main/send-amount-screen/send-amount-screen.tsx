@@ -141,7 +141,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     sentRef.current = null;
     reviewingRef.current = false;
     setPrepared(null);
-    navigation.popTo('Main', { screen: 'Activity' });
+    navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } });
   }, [navigation, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);

@@ -122,7 +122,7 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
 
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
-    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Activity' }));
+    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('Sent 1 GNOT to Alice');
   });

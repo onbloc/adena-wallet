@@ -7,8 +7,11 @@ import { ADENA_LINKS } from '../../../config/endpoints';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
+import { ActivityFilterKind } from '../../../domain/activity';
+import { useActivityList } from '../../../hooks/use-activity-list';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useNftImages } from '../../../hooks/use-nft-images';
+import { usePortfolioSeries } from '../../../hooks/use-portfolio-series';
 import { usePreference } from '../../../hooks/use-preference';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
@@ -18,6 +21,7 @@ import { toAvatarColor } from '../../../presenters/account.presenter';
 import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
+import { useTopTokens } from '../../../queries/top-tokens.queries';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -26,8 +30,10 @@ import { realmExplorerUrl } from '../../../utils/explorer';
 import { changeTrend, formatBalanceChange, formatUSD, Trend } from '../../../utils/price';
 
 const MAX_PLACEHOLDER_ROWS = 6;
+const EXPLORE_TOKEN_LIMIT = 4;
+const ALL_ACTIVITY = { kind: ActivityFilterKind.ALL } as const;
 
-export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactElement => {
+export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>): ReactElement => {
   const { account, network, address } = useWalletSnapshot();
   const wallet = useWalletAssets();
   const hideSmallBalances = usePreference('hideSmallBalances');
@@ -65,22 +71,31 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   };
   const copy = useCopyToClipboard();
   const [tab, setTab] = useState<HomeTab>('tokens');
+  const requestedTab = route.params?.tab;
+  const [seenRequest, setSeenRequest] = useState<HomeTab | undefined>(undefined);
+
+  // A requested tab applies once and the param is cleared, so asking for the same tab again later still switches to it.
+  if (requestedTab !== seenRequest) {
+    setSeenRequest(requestedTab);
+
+    if (requestedTab) {
+      setTab(requestedTab);
+    }
+  }
+
+  useEffect(() => {
+    if (requestedTab) {
+      navigation.setParams({ tab: undefined });
+    }
+  }, [navigation, requestedTab]);
+
+  const activityList = useActivityList(ALL_ACTIVITY, wallet.allTokens, activity => navigation.navigate('ActivityDetail', { activity }));
   // Tokens switched off in Manage tokens; balances load only while the section is open.
   const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
   const [hiddenExpanded, setHiddenExpanded] = useState(false);
   const hiddenBalances = useTokenBalancesQuery(account, network, hiddenExpanded ? hiddenTokens : []);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
-  const pull = usePullToRefresh(() => {
-    setImageRetryKey(key => key + 1);
-    return Promise.all([
-      wallet.refetch(),
-      collectionsQuery.refetch(),
-      refetchUnresolvedNftUris(queryClient, network.id),
-      ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
-    ]);
-  });
-
   const thumbnails = useNftImages(network, (collections.data ?? []).map(collection => ({
     key: collection.id,
     packagePath: collection.packagePath,
@@ -105,6 +120,28 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   // Settled with every visible balance known and zero.
   const emptyWallet = wallet.status === 'ready' && !wallet.error
     && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
+  const viewOnly = isWatchAccount(account);
+  // First-wallet home: a signing account with no balance and no history (when the network keeps history).
+  // Derived from the chain each time, so it ends for good once funds or a transaction show up.
+  const history = activityList.listProps;
+  const historyPending = history.supported && history.loading;
+  const firstWallet = emptyWallet && !viewOnly && !historyPending && (!history.supported || (!history.error && history.sections.length === 0));
+  // An empty wallet waits for its history so the first-wallet layout does not swap in late.
+  const waitingForHistory = emptyWallet && !viewOnly && historyPending;
+  const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
+  const series = usePortfolioSeries(wallet.assets, network, !emptyWallet);
+  const seriesTrend = series.length > 1 ? changeTrend(series[0] > 0 ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : null) : Trend.NEUTRAL;
+  const pull = usePullToRefresh(() => {
+    setImageRetryKey(key => key + 1);
+    return Promise.all([
+      wallet.refetch(),
+      collectionsQuery.refetch(),
+      activityList.refetch(),
+      refetchUnresolvedNftUris(queryClient, network.id),
+      ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
+      ...(firstWallet ? [topTokens.refetch()] : []),
+    ]);
+  });
 
   const handleCopyAddress = (): void => copy(address);
 
@@ -162,6 +199,8 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
     Linking.openURL(ADENA_LINKS.help).catch(() => showToast('Couldn’t open the link', 'error'));
   };
 
+  const handleOpenExploreToken = (tokenId: string): void => navigation.navigate('TokenDetails', { tokenId });
+
   const handleRetryNfts = (): void => {
     collectionsQuery.refetch();
   };
@@ -180,8 +219,10 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
         : portfolio?.usd === 0 ? '0.00%' : undefined}
       headlineCaptionColor={headlineTrend === Trend.POSITIVE ? 'success' : headlineTrend === Trend.NEGATIVE ? 'error' : undefined}
       headlineLoading={headlineLoading}
+      headlineSeries={series}
+      headlineSeriesTrend={seriesTrend}
       error={wallet.error ? toErrorMessage(wallet.error) : undefined}
-      assetsLoading={assetsLoading}
+      assetsLoading={assetsLoading || waitingForHistory}
       assetPlaceholderCount={Math.min(wallet.tokens.length, MAX_PLACEHOLDER_ROWS)}
       assets={listedAssets.map(toAssetItem)}
       hiddenCount={hiddenTokens.length}
@@ -190,6 +231,18 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onToggleHidden={handleToggleHidden}
       emptyGuide={emptyWallet}
       onGetStarted={handleGetStarted}
+      firstWallet={firstWallet}
+      exploreTokens={topTokens.items.map(item => ({
+        key: item.key,
+        name: item.name,
+        symbol: item.symbol,
+        price: item.priceLabel,
+        change: item.changeLabel,
+        trend: item.trend,
+      }))}
+      exploreTokensLoading={topTokens.loading}
+      onOpenExploreToken={handleOpenExploreToken}
+      activity={activityList.listProps}
       collections={(collections.data ?? []).map(collection => ({
         key: collection.id,
         title: collection.name,
@@ -218,7 +271,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
       onSend={handleSend}
       onReceive={handleReceive}
       onBackUpPhrase={reminderActive ? handleBackUpPhrase : undefined}
-      viewOnly={isWatchAccount(account)}
+      viewOnly={viewOnly}
     />
   );
 };
