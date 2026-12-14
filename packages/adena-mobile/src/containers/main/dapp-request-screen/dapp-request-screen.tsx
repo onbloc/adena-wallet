@@ -121,7 +121,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       setActive(null);
 
       if (tx.committed === false) {
-        navigation.replace('Main', { screen: 'Activity' });
+        navigation.replace('Main', { screen: 'Wallet', params: { tab: 'activity' } });
       }
       else {
         navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });
