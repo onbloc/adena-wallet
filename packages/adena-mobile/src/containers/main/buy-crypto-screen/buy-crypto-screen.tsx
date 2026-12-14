@@ -10,7 +10,7 @@ import { MainStackParamList } from '../../../navigation/types';
 import { AssetView } from '../../../presenters/asset.presenter';
 import { formatSwapAmount } from '../../../presenters/swap.presenter';
 import { ONRAMP_CURRENCY } from '../../../services/onramp.service';
-import { isPositiveAmount } from '../../../utils/amount';
+import { formatTokenAmount, isPositiveAmount } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
 
 const FIAT_DECIMALS = 2;
@@ -30,7 +30,8 @@ const toTokenView = (asset: AssetView): BuyTokenView => ({
   name: asset.token.name,
   localIcon: asset.token.localIcon,
   imageUrl: asset.token.imageUrl,
-  balanceLabel: asset.quantityLabel ? `Balance: ${asset.quantityLabel}` : undefined,
+  quantity: asset.amount === undefined ? undefined : formatTokenAmount(asset.amount, asset.token.decimals),
+  valueLabel: asset.valueLabel,
 });
 
 // Fiat amount entry; the quote, payment and KYC happen on the provider's website.

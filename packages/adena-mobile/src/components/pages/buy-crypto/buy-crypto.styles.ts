@@ -16,6 +16,8 @@ export const useStyles = makeStyles(colors => ({
     borderRadius: radius.smallControl,
   },
   tokenRowPressed: { backgroundColor: colors.background.pressed },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12, paddingVertical: spacing.space12, borderRadius: radius.smallControl },
+  choiceTexts: { flex: 1, gap: 2 },
   estimate: { flexShrink: 1 },
   presets: { flexDirection: 'row', gap: spacing.space12 },
   preset: {
