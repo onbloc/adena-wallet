@@ -37,8 +37,6 @@ export const queryKeys = {
     [...queryKeys.all, 'nft-metadata', networkId, packagePath, nftId] as const,
   marketData: (networkId: string, tokenId: string, range: string) => [...queryKeys.all, 'market', networkId, tokenId, range] as const,
   tokenInfo: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-info', networkId, tokenId] as const,
-  exploreTokens: (networkId: string) => [...queryKeys.all, 'explore', 'tokens', networkId] as const,
-  exploreNfts: (networkId: string) => [...queryKeys.all, 'explore', 'nfts', networkId] as const,
   exploreToken: (networkId: string, tokenId: string) => [...queryKeys.all, 'explore', 'token', networkId, tokenId] as const,
   collectionItems: (networkId: string, collectionId: string) => [...queryKeys.all, 'explore', 'collection-items', networkId, collectionId] as const,
   // Any address, e.g. a profile opened from Search; separate from the wallet's own account caches.
