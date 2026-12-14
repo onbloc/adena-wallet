@@ -24,7 +24,7 @@ describe('toAssetView', () => {
       amount: '2500000',
       quantityLabel: '2.5 GNOT',
       valueLabel: '$5.00',
-      changeLabel: '+3.45%',
+      changeLabel: '▲ 3.45%',
       trend: Trend.POSITIVE,
       usdValue: 5,
       loading: false,
@@ -38,7 +38,7 @@ describe('toAssetView', () => {
     expect(view.quantityLabel).toBeUndefined();
     expect(view.valueLabel).toBeUndefined();
     expect(view.usdValue).toBeNull();
-    expect(view.changeLabel).toBe('-5.00%');
+    expect(view.changeLabel).toBe('▼ 5.00%');
     expect(view.trend).toBe(Trend.NEGATIVE);
     expect(view.loading).toBe(true);
   });
@@ -135,7 +135,7 @@ describe('toAssetItem', () => {
       imageUrl: 'https://x/i.png',
       quantity: '1 GNOT',
       value: '$1.00',
-      change: '+1.00%',
+      change: '▲ 1.00%',
       trend: Trend.POSITIVE,
       loading: false,
       valueLoading: false,
