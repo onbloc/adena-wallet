@@ -6,6 +6,7 @@ const sameCaller = (app: ConnectedApp, callerPackage?: string): boolean => (app.
 
 export class ConnectedAppService {
   private readonly listeners = new Set<() => void>();
+  private readonly connectListeners = new Set<(app: ConnectedApp, created: boolean) => void>();
 
   constructor(private readonly connectedAppRepository: ConnectedAppRepository) {}
 
@@ -14,6 +15,14 @@ export class ConnectedAppService {
     this.listeners.add(listener);
     return (): void => {
       this.listeners.delete(listener);
+    };
+  }
+
+  // Called on each connect approval with the connection it created or refreshed.
+  onConnected(listener: (app: ConnectedApp, created: boolean) => void): () => void {
+    this.connectListeners.add(listener);
+    return (): void => {
+      this.connectListeners.delete(listener);
     };
   }
 
@@ -35,8 +44,10 @@ export class ConnectedAppService {
   // Connect time: the only place the request's self-declared name and icon are stored.
   touch(origin: string, dapp: DappMetadata, accountId: string, networkId: string, callerPackage?: string): ConnectedApp {
     const existing = this.find(origin, accountId, networkId, callerPackage);
+    const app = this.save(existing, { origin, callerPackage, name: dapp.name, icon: dapp.icon, accountId, networkId });
 
-    return this.save(existing, { origin, callerPackage, name: dapp.name, icon: dapp.icon, accountId, networkId });
+    this.connectListeners.forEach(listener => listener(app, existing === undefined));
+    return app;
   }
 
   // Transaction time: refreshes lastUsedAt and keeps the metadata stored at connect time.
@@ -50,6 +61,13 @@ export class ConnectedAppService {
     }
 
     return this.save(existing, { origin, callerPackage, name: connected.name, icon: connected.icon, accountId, networkId });
+  }
+
+  // One connection without a launching package, e.g. one whose relay pairing failed after approval.
+  remove(origin: string, accountId: string, networkId: string): void {
+    this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll().filter(app =>
+      !(app.origin === origin && sameCaller(app) && app.accountId === accountId && app.networkId === networkId)));
+    this.notifyRemoved();
   }
 
   disconnect(origin: string): void {

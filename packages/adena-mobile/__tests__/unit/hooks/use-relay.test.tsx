@@ -4,7 +4,7 @@ import { AppState, AppStateStatus } from 'react-native';
 import { openDappCallback } from '../../../src/deeplink/open-dapp-callback';
 import { DappMethod, DappRequest } from '../../../src/domain/dapp';
 import { useRelay } from '../../../src/hooks/use-relay';
-import { RelayRequestHandler } from '../../../src/services/relay.service';
+import { RelayPairingError, RelayRequestHandler } from '../../../src/services/relay.service';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
@@ -84,6 +84,11 @@ describe('useRelay', () => {
     relayService.handleCallback.mockRejectedValueOnce(new Error('offline'));
     await act(() => openDappCallback(url));
     expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Could not reach the app yet. Adena will send the result once the connection is back.' });
+
+    // A failed pairing is not sent later, so the toast does not promise it.
+    relayService.handleCallback.mockRejectedValueOnce(new RelayPairingError());
+    await act(() => openDappCallback(url));
+    expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: new RelayPairingError().message });
   });
 
   it('re-registers push when sessions change', async () => {

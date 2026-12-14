@@ -1,3 +1,6 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
@@ -93,6 +96,28 @@ const processedKey = (request: DappRequest): string => {
   return topic ? JSON.stringify([callbackOrigin, requestId, 'topic', topic]) : `${callbackOrigin}\n${requestId}`;
 };
 
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(canonical);
+  }
+
+  return value !== null && typeof value === 'object'
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])]))
+    : value;
+};
+
+// What a relay session request asks to sign, whatever the key order; the fee is left out, so a retry with a new
+// estimate is still the same transaction. Deep link and pairing requests have none.
+const contentDigest = (request: DappRequest): string | undefined => (request.accountId !== undefined && 'messages' in request
+  ? bytesToHex(sha256(utf8ToBytes(JSON.stringify(canonical([request.method, request.chainId, request.messages, request.memo])))))
+  : undefined);
+
+// Its id was answered for another transaction: neither that answer nor a new prompt (which could broadcast twice) fits.
+const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was already used for another transaction. Send it with a new id.');
+
+const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
+  record?.digest !== undefined && record.digest !== contentDigest(request);
+
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
   const fee = parseCoin(requested.gasFee);
   const estimate = parseCoin(estimated.gasFee);
@@ -150,14 +175,14 @@ export class DappService {
   answerDuplicate(request: DappRequest): string | null {
     const record = this.processedRequests.get(processedKey(request)) ?? { state: ProcessedDappRequestState.DONE };
 
-    return answerUrl(request, fromProcessed(record));
+    return answerUrl(request, reusedId(request, record) ? REUSED_ID : fromProcessed(record));
   }
 
   // The tx a finished sign-and-broadcast approval sent, for showing it in the app.
   broadcastOf(request: DappRequest): ProcessedDappRequest['tx'] {
     const record = this.processedRequests.get(processedKey(request));
 
-    return record?.state === ProcessedDappRequestState.DONE ? record.tx : undefined;
+    return record?.state === ProcessedDappRequestState.DONE && !reusedId(request, record) ? record.tx : undefined;
   }
 
   // Settles a tx left unconfirmed by an interrupted approval from the chain only; it is never sent again.
@@ -186,7 +211,8 @@ export class DappService {
         ? { state: ProcessedDappRequestState.FAILED, error: { code: AppErrorCode.TRANSACTION_FAILED, message: 'The transaction failed on chain' } }
         : { state: ProcessedDappRequestState.PENDING, tx: { hash }, chainId: network.chainId, error: { code: AppErrorCode.TRANSACTION_PENDING, message: PENDING_MESSAGE } };
 
-    this.processedRequests.set(key, settled);
+    // The record keeps naming the request that was signed, even when a reused id asked for this.
+    this.processedRequests.set(key, record?.digest ? { ...settled, digest: record.digest } : settled);
   }
 
   resolveContext(request: DappRequest): DappRequestContext {
@@ -300,7 +326,7 @@ export class DappService {
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
-        onSigned: hash => this.processedRequests.set(key, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId }),
+        onSigned: hash => this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId }),
       });
 
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
@@ -308,7 +334,7 @@ export class DappService {
     catch (error) {
       // An unknown broadcast outcome keeps the mark with its hash, so the request cannot be broadcast again.
       if (error instanceof TransactionPendingError) {
-        this.processedRequests.set(key, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
+        this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
       }
       else {
         this.processedRequests.remove(key);
@@ -356,12 +382,19 @@ export class DappService {
       throw duplicateRequest();
     }
 
-    this.processedRequests.set(processedKey(request), { state: ProcessedDappRequestState.IN_PROGRESS });
+    this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS });
+  }
+
+  // Every record of a relay session request names what it signed, so a reused id is told apart.
+  private mark(request: DappRequest, record: ProcessedDappRequest): void {
+    const digest = contentDigest(request);
+
+    this.processedRequests.set(processedKey(request), digest ? { ...record, digest } : record);
   }
 
   // The outcome of this service's own approval; it replaces the in-progress mark.
   private respond(request: DappRequest, response: ResponseBody): string | null {
-    this.processedRequests.set(processedKey(request), toProcessed(response));
+    this.mark(request, toProcessed(response));
     return answerUrl(request, response);
   }
 

@@ -6,7 +6,9 @@ const DONE = { state: ProcessedDappRequestState.DONE };
 describe('StorageProcessedDappRequestRepository', () => {
   it('keeps the state of each request across instances', () => {
     const store = new MemoryKeyValueStore();
-    const pending = { state: ProcessedDappRequestState.PENDING, tx: { hash: 'HASH' }, error: { code: 'TRANSACTION_PENDING', message: 'pending' } };
+    const pending = {
+      state: ProcessedDappRequestState.PENDING, tx: { hash: 'HASH' }, error: { code: 'TRANSACTION_PENDING', message: 'pending' }, digest: 'ab'.repeat(32),
+    };
 
     new StorageProcessedDappRequestRepository(store).set('a', { state: ProcessedDappRequestState.IN_PROGRESS });
     new StorageProcessedDappRequestRepository(store).set('a', pending);

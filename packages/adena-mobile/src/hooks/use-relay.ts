@@ -3,6 +3,7 @@ import { AppState, AppStateStatus } from 'react-native';
 
 import { setRelayCallbackHandler } from '../deeplink/open-dapp-callback';
 import { useContainer } from '../di/container-provider';
+import { RelayPairingError } from '../services/relay.service';
 import { useDappRequestStore } from '../stores/dapp-request.store';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
@@ -19,8 +20,12 @@ export const useRelay = (): void => {
     }
 
     relayService.setRequestHandler(request => useDappRequestStore.getState().enqueue(request));
-    setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => undefined, () => {
-      useToastStore.getState().show('Could not reach the app yet. Adena will send the result once the connection is back.', 'error');
+    // Session answers are kept and sent later; a failed pairing is not, so it asks for a new QR code.
+    setRelayCallbackHandler(url => relayService.handleCallback(url).then(() => undefined, (error: unknown) => {
+      useToastStore.getState().show(
+        error instanceof RelayPairingError ? error.message : 'Could not reach the app yet. Adena will send the result once the connection is back.',
+        'error',
+      );
     }));
     const stopSessions = relayService.onSessionsChanged(() => {
       notificationService.sync().catch(() => undefined);

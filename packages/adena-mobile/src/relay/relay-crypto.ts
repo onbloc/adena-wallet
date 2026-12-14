@@ -12,6 +12,7 @@ export const RELAY_KEY_BYTES = 32;
 
 const ENVELOPE_TYPE = 0;
 const NONCE_BYTES = 12;
+const TAG_BYTES = 16;
 const SESSION_INFO = utf8ToBytes('adena-relay-session-v1');
 
 export interface RelayKeyPair {
@@ -52,6 +53,13 @@ export const sealRelayMessage = (key: Uint8Array, body: unknown): string => {
   envelope.set(sealed, 1 + NONCE_BYTES);
   return toBase64(envelope);
 };
+
+// The relay's default cap on one message, counted in base64 characters.
+export const RELAY_MAX_MESSAGE_CHARS = 96 * 1024;
+
+// Length of sealRelayMessage(key, body), without sealing it.
+export const sealedRelayLength = (body: unknown): number =>
+  4 * Math.ceil((1 + NONCE_BYTES + utf8ToBytes(JSON.stringify(body)).length + TAG_BYTES) / 3);
 
 // Throws when the message is not ours to read (wrong key, tampered or malformed).
 export const openRelayMessage = (key: Uint8Array, message: string): unknown => {

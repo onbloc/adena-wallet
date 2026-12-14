@@ -1,16 +1,18 @@
 import { toBase64 } from '@cosmjs/encoding';
-import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
+import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, parseDappRequestPayload } from '../deeplink/dapp-protocol';
-import { DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus } from '../domain/dapp';
+import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
 import { RelayClient, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
   deriveSessionKey,
   openRelayMessage,
+  RELAY_MAX_MESSAGE_CHARS,
   relayTopicOf,
+  sealedRelayLength,
   sealRelayMessage,
 } from '../relay/relay-crypto';
 import {
@@ -46,6 +48,31 @@ const MAX_OUTBOX = 50;
 const GIVE_UP_CODES = ['topic_full', 'storage_full', 'rate_limited'];
 
 const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
+
+// What encoding adds over the request's own JSON: signer fields the wallet fills in, fee, signature, public key, framing.
+const SIGNED_TX_OVERHEAD_BYTES = 2048;
+// Longer than any bech32 address a signed response names.
+const ADDRESS_PLACEHOLDER = 'a'.repeat(90);
+const TOO_LARGE_MESSAGE = 'The signed transaction is too large to send back over the relay.';
+const ANSWER_TOO_LARGE_MESSAGE = 'The answer is too large to send back over the relay.';
+
+// Whether a sign-transaction answer fits one relay message. The encoded tx is never larger than the request's JSON
+// for the same messages plus SIGNED_TX_OVERHEAD_BYTES, and it travels as base64 inside the base64 envelope.
+export const signedResponseFits = (request: DappTransactionRequest): boolean => {
+  const { requestId, messages, memo, gasWanted, gasFee } = request;
+  const txBytes = utf8ToBytes(JSON.stringify({ messages, memo, gasWanted, gasFee })).length + SIGNED_TX_OVERHEAD_BYTES;
+  const data = { signedTx: 'A'.repeat(4 * Math.ceil(txBytes / 3)), address: ADDRESS_PLACEHOLDER };
+
+  return sealedRelayLength({ type: RelayMessageType.RESPONSE, id: requestId, response: { requestId, status: DappResponseStatus.SUCCESS, data } })
+    <= RELAY_MAX_MESSAGE_CHARS;
+};
+
+// A pairing that could not be completed; unlike a session answer, nothing is sent later.
+export class RelayPairingError extends AppError {
+  constructor(options?: { cause?: unknown }) {
+    super(AppErrorCode.NETWORK_ERROR, 'Could not connect to the app. Show a new QR code in the app and scan it again.', options);
+  }
+}
 
 const bytesToBase64Url = (bytes: Uint8Array): string => toBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
@@ -98,6 +125,8 @@ export class RelayService {
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private requestHandler: RelayRequestHandler | null = null;
+  // The connection the latest connect approval created, if it created one; a pairing answer follows its approval directly.
+  private createdConnection: ConnectedApp | null = null;
 
   constructor(
     private readonly repository: RelaySessionRepository,
@@ -108,6 +137,9 @@ export class RelayService {
   ) {
     client?.onMessage(message => this.receive(message));
     connectedAppService.onRemoved(() => this.prune());
+    connectedAppService.onConnected((app, created) => {
+      this.createdConnection = created ? app : null;
+    });
   }
 
   isAvailable(): boolean {
@@ -209,7 +241,7 @@ export class RelayService {
     const pending = this.pairings.get(topic);
 
     if (pending?.proposal) {
-      await this.answerPairing(pending.pairing, pending.proposal, response);
+      await this.answerPairing(pending, pending.proposal, response);
       return true;
     }
 
@@ -220,7 +252,13 @@ export class RelayService {
       return true;
     }
 
-    const entry = { topic, response, createdAt: this.now() };
+    // An answer the relay would refuse is replaced by one it accepts, rather than retried for good.
+    const fits = sealedRelayLength({ type: RelayMessageType.RESPONSE, id: response.requestId, response }) <= RELAY_MAX_MESSAGE_CHARS;
+    const entry = {
+      topic,
+      response: fits ? response : failure(response.requestId, new AppError(AppErrorCode.INVALID_REQUEST, ANSWER_TOO_LARGE_MESSAGE)),
+      createdAt: this.now(),
+    };
 
     this.storeAnswer(entry);
     await this.deliverAnswer(session, entry);
@@ -258,12 +296,24 @@ export class RelayService {
     this.saveSessions(kept);
   }
 
-  private async answerPairing(pairing: RelayPairing, proposal: RelayProposal, response: DappResponse): Promise<void> {
+  private async answerPairing(pending: PendingPairing, proposal: RelayProposal, response: DappResponse): Promise<void> {
+    const { pairing } = pending;
     const account = this.accountService.getCurrentAccount();
+    // Taken before any await, while the approval of this answer is still the latest connect.
+    const created = this.createdConnection;
+
+    this.createdConnection = null;
 
     if (response.status !== DappResponseStatus.SUCCESS || !account) {
+      // Anyone who saw the QR reads the pairing topic: an approval without an account is sent as a failure, never with its data.
+      const answer = response.status === DappResponseStatus.SUCCESS
+        ? failure(response.requestId, new AppError(AppErrorCode.WALLET_NOT_FOUND, 'No account available'))
+        : response;
+
       this.dropPairing(pairing.topic);
-      await this.publish(pairing.key, pairing.topic, { type: RelayMessageType.PAIR_RESPONSE, id: proposal.id, response }, RelayTtl.PAIR_RESPONSE);
+      // Nothing was created; a dApp that cannot be told gives up at its own timeout.
+      await this.publish(pairing.key, pairing.topic, { type: RelayMessageType.PAIR_RESPONSE, id: proposal.id, response: answer }, RelayTtl.PAIR_RESPONSE)
+        .catch(() => undefined);
       return;
     }
 
@@ -305,7 +355,12 @@ export class RelayService {
       // The relay may have stored the key anyway, so the dApp is told to drop the session.
       this.sendSessionDelete(session).catch(() => undefined);
       this.saveSessions(this.repository.getSessions().filter(item => item.topic !== session.topic));
-      throw error;
+
+      if (created && created.origin === proposal.origin && created.accountId === account.id) {
+        this.undoConnect(created);
+      }
+
+      throw new RelayPairingError({ cause: error });
     }
 
     this.saveSessions(this.repository.getSessions().filter(item => !ended.some(old => old.topic === item.topic)));
@@ -474,6 +529,11 @@ export class RelayService {
         callbackUrl: relayCallbackUrl(session.topic),
         accountId: session.accountId,
       };
+
+      // Refused before the user is asked, not after signing.
+      if (request.method === DappMethod.SIGN_TRANSACTION && !signedResponseFits(request)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, TOO_LARGE_MESSAGE);
+      }
     }
     catch (error) {
       return requestId ? { refused: failure(requestId, error) } : 'done';
@@ -508,6 +568,16 @@ export class RelayService {
 
     if (this.storeAnswer(entry)) {
       this.deliverAnswer(session, entry).catch(() => undefined);
+    }
+  }
+
+  // Removes the connection a failed pairing's approval created, unless something used or refreshed it meanwhile.
+  private undoConnect(created: ConnectedApp): void {
+    const current = this.connectedAppService.getConnectedApps().find(app => app.origin === created.origin && app.accountId === created.accountId
+      && app.networkId === created.networkId && app.callerPackage === created.callerPackage);
+
+    if (current && current.callerPackage === undefined && current.lastUsedAt === created.lastUsedAt) {
+      this.connectedAppService.remove(current.origin, current.accountId, current.networkId);
     }
   }
 

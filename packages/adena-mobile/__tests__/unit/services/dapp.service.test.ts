@@ -4,7 +4,7 @@ import { Tx } from '@gnolang/tm2-js-client';
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
-import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { DappRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
@@ -562,6 +562,35 @@ describe('DappService', () => {
         topic: 'c'.repeat(64), response: { status: 'success', data: { hash: 'HASH' } },
       });
       expect(await codeOf(() => service.approveTransaction(repaired, context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it('refuses a relay request that reuses an id for another transaction, but not a retry of the same one', async () => {
+      const { container, txRequest, account, gno } = await setup();
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const first = { ...txRequest(), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const context = service.resolveContext(first);
+      const { draft } = await service.prepareTransaction(first, context);
+      const answerTo = (request: DappRequest) => parseRelayCallbackUrl(service.answerDuplicate(request) ?? '')?.response;
+      const reused = {
+        error: { code: 'INVALID_REQUEST', message: 'This request id was already used for another transaction. Send it with a new id.' },
+        status: 'failure',
+      };
+
+      await service.approveTransaction(first, context, draft);
+
+      for (const other of [{ ...first, memo: 'another' }, { ...first, messages: [...first.messages, ...first.messages] }, { ...first, chainId: 'other' }]) {
+        // Not asked again: approving it could broadcast a second transaction under the id.
+        expect(service.isProcessed(other)).toBe(true);
+        expect(answerTo(other)).toMatchObject(reused);
+        expect(parseRelayCallbackUrl(service.reject(other) ?? '')?.response).toMatchObject(reused);
+        expect(service.broadcastOf(other)).toBeUndefined();
+      }
+
+      // The same transaction, re-serialized or with a new fee, keeps its outcome.
+      const reordered = (first.messages as Record<string, unknown>[]).map(message => Object.fromEntries(Object.entries(message).reverse()));
+
+      expect(answerTo({ ...first, messages: reordered, gasFee: '2ugnot', gasWanted: '2' })).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
       expect(gno.state.broadcasts).toHaveLength(1);
     });
 
