@@ -7,7 +7,7 @@ import { ContainerProvider } from '../../../src/di/container-provider';
 import { Activity, ActivityFilterKind } from '../../../src/domain/activity';
 import { useActivityList } from '../../../src/hooks/use-activity-list';
 import { groupActivities } from '../../../src/presenters/activity.presenter';
-import { useActivitiesQuery } from '../../../src/queries/activity.queries';
+import { activitySwapQueryOptions, useActivitiesQuery } from '../../../src/queries/activity.queries';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
 
 jest.mock('../../../src/hooks/use-wallet-snapshot', () => ({ useWalletSnapshot: () => ({ account: { id: 'acc' }, network: { id: 'net' } }) }));
@@ -108,5 +108,34 @@ describe('useActivityList', () => {
     expect(getSwap).toHaveBeenCalledWith('unwrap', { id: 'net' }, 'UNWRAP');
     result.current.listProps.onOpen('unwrap');
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ hash: 'unwrap', swap: fetched }));
+  });
+
+  it('reads at most 20 missing details, newest first, and none for a failed row', async () => {
+    const swaps = Array.from({ length: 25 }, (_, index): Activity => ({ hash: `s${index}`, type: 'SWAP', title: 'Swapped', status: 'SUCCESS', direction: 'none' }));
+    const failed: Activity = { hash: 'failed', type: 'WRAP', title: 'Wrapped', status: 'FAIL', direction: 'none' };
+
+    getSwap.mockResolvedValue(null);
+    (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [failed, ...swaps] }] } }));
+    await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+
+    await waitFor(() => expect(getSwap).toHaveBeenCalledTimes(20));
+    expect(getSwap.mock.calls.map(call => call[0])).toEqual(swaps.slice(0, 20).map(item => item.hash));
+  });
+});
+
+describe('activitySwapQueryOptions', () => {
+  const service = { getSwap: jest.fn() } as never;
+  const network = { id: 'net' } as never;
+  const activity: Activity = { hash: 'h', type: 'SWAP', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
+
+  it('asks again later for a detail the indexer has not filled in, and never for a failed or known one', () => {
+    const { staleTime, enabled } = activitySwapQueryOptions(service, activity, network);
+    const stale = staleTime as (query: { state: { data: unknown } }) => number;
+
+    expect(enabled).toBe(true);
+    expect(stale({ state: { data: null } })).toBe(60_000);
+    expect(stale({ state: { data: { sent: {}, received: {} } } })).toBe(Infinity);
+    expect(activitySwapQueryOptions(service, { ...activity, status: 'FAIL' }, network).enabled).toBe(false);
+    expect(activitySwapQueryOptions(service, { ...activity, swap: { sent: { value: '1', denom: 'a' }, received: { value: '1', denom: 'b' } } }, network).enabled).toBe(false);
   });
 });

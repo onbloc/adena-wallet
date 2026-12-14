@@ -148,15 +148,17 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
       title: 'Swapped',
       direction: ActivityDirection.NONE,
       amount: isPositive(sent) ? sent : undefined,
-      swap: isPositive(sent) && isPositive(swapReceived) ? { sent, received: swapReceived } : undefined,
+      // A failed swap exchanged nothing.
+      swap: item.successYn && isPositive(sent) && isPositive(swapReceived) ? { sent, received: swapReceived } : undefined,
     };
   }
 
   // A lone wugnot Deposit / Withdraw; the list carries at most the GNOT sent, so an unwrap's amount comes from the detail.
   if (item.messageCount === 1 && messageType === MESSAGE.VM_CALL && WUGNOT_PATH.test(message?.pkgPath ?? '') && (message?.funcType === 'Deposit' || message?.funcType === 'Withdraw')) {
     const unwrap = message.funcType === 'Withdraw';
-    const moved = [toAmount(item.amountOut), toAmount(item.amountIn)].find(amount => isPositive(amount) && amount.denom === NATIVE_DENOM);
-    const swap = moved ? wrapSides(moved.value, message.pkgPath, unwrap) : undefined;
+    const moved = item.successYn ? [toAmount(item.amountOut), toAmount(item.amountIn)].find(amount => isPositive(amount) && amount.denom === NATIVE_DENOM) : undefined;
+    // The registry key, as the transaction detail reports the wrapped side.
+    const swap = moved ? wrapSides(moved.value, `${message.pkgPath}.wugnot`, unwrap) : undefined;
 
     return {
       ...base,

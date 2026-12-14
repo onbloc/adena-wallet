@@ -168,6 +168,7 @@ describe('mapApiHistoryItem', () => {
     it('omits the swap sides when an amount is missing or zero', () => {
       expect(mapApiHistoryItem(swapItem({ amountIn: { denom: '', value: '' } }), ME)).toMatchObject({ type: 'SWAP', amount: { value: '1000000' }, swap: undefined });
       expect(mapApiHistoryItem(swapItem({ amountOut: { denom: 'ugnot', value: '0' } }), ME)).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
+      expect(mapApiHistoryItem(swapItem({ successYn: false }), ME)).toMatchObject({ type: 'SWAP', status: 'FAIL', swap: undefined });
     });
 
     it('leaves other GnoSwap realms and look-alike paths as contract calls', () => {
@@ -199,14 +200,19 @@ describe('wugnot wraps', () => {
       title: 'Wrapped',
       direction: 'none',
       amount: { value: '2000000', denom: 'ugnot' },
-      swap: { sent: { value: '2000000', denom: 'ugnot' }, received: { value: '2000000', denom: WUGNOT } },
+      swap: { sent: { value: '2000000', denom: 'ugnot' }, received: { value: '2000000', denom: `${WUGNOT}.wugnot` } },
     });
+  });
+
+  it('leaves the amounts of a failed wrap or swap out', () => {
+    expect(mapApiHistoryItem(wrapItem('Deposit', { successYn: false, amountOut: { denom: 'ugnot', value: '2000000' } }), ME))
+      .toMatchObject({ type: 'WRAP', status: 'FAIL', amount: undefined, swap: undefined });
   });
 
   it('maps a Withdraw as an unwrap, leaving the sides to the detail when the list has no amount', () => {
     expect(mapApiHistoryItem(wrapItem('Withdraw'), ME)).toMatchObject({ type: 'UNWRAP', typeName: 'Unwrap', title: 'Unwrapped', amount: undefined, swap: undefined });
     expect(mapApiHistoryItem(wrapItem('Withdraw', { amountIn: { denom: 'ugnot', value: '7' } }), ME).swap)
-      .toEqual({ sent: { value: '7', denom: WUGNOT }, received: { value: '7', denom: 'ugnot' } });
+      .toEqual({ sent: { value: '7', denom: `${WUGNOT}.wugnot` }, received: { value: '7', denom: 'ugnot' } });
   });
 
   it('accepts the legacy demo path and ignores non-GNOT amounts', () => {

@@ -2,7 +2,7 @@ import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQu
 
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
-import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap, isExchangeActivity } from '../domain/activity';
+import { Activity, ActivityFilter, ActivityFilterKind, ActivityStatus, ActivitySwap, isExchangeActivity } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Page } from '../domain/nft';
 import { ActivityService } from '../services/activity.service';
@@ -27,8 +27,9 @@ export const useActivitiesQuery = (account: Account | null, network: Network, fi
 export const activitySwapQueryOptions = (activityService: ActivityService, activity: Activity, network: Network): UseQueryOptions<ActivitySwap | null, Error> => ({
   queryKey: queryKeys.activitySwap(network.id, activity.hash),
   queryFn: (): Promise<ActivitySwap | null> => activityService.getSwap(activity.hash, network, activity.type),
-  enabled: isExchangeActivity(activity.type) && !activity.swap,
-  staleTime: Infinity,
+  enabled: isExchangeActivity(activity.type) && !activity.swap && activity.status === ActivityStatus.SUCCESS,
+  // A detail the indexer has not filled in yet (null) is asked again a minute later.
+  staleTime: query => (query.state.data === null ? 60_000 : Infinity),
 });
 
 export const useActivitySwapQuery = (activity: Activity, network: Network): UseQueryResult<ActivitySwap | null, Error> => {
