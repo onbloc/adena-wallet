@@ -267,7 +267,10 @@ describe('SwapScreen', () => {
     expect(screen.queryByText('Min. received')).toBeNull();
     // ceil(962,929 x 1.005) = 967,744.
     expect(within(screen.getByTestId('swap-review-details')).getByText('0.967744 GNOT')).toBeTruthy();
-    expect(screen.getByText(/is wrapped for the swap; what it doesn’t use stays in your wallet as wugnot/)).toBeTruthy();
+    // The native-input warning names the maximum that is wrapped, without Show more.
+    await fireEvent.press(screen.getByTestId('swap-review-more'));
+    expect(screen.queryByText('Max. sent')).toBeNull();
+    expect(screen.getByText(/^0\.967744 GNOT is wrapped for the swap; what it doesn’t use stays in your wallet as wugnot/)).toBeTruthy();
   });
 
   it('shows the exact output in the review at full precision', async () => {
@@ -692,8 +695,9 @@ describe('SwapScreen', () => {
     expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toEqual([]);
   }, 15_000);
 
-  it('applies each valid slippage at once, without Save or a deadline', async () => {
+  it('stores the slippage when the editor is left, without Save or a deadline', async () => {
     const { env } = await setup();
+    const saved = (): number | null => env.container.preferenceService.get().swapSlippage;
 
     await fireEvent.press(screen.getByTestId('swap-settings'));
     expect(screen.getByText('Swap settings')).toBeTruthy();
@@ -702,31 +706,48 @@ describe('SwapScreen', () => {
 
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     expect(screen.getByText('Slippage Settings')).toBeTruthy();
-    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '80');
-    expect(screen.getByText('Enter 0.01% to 50% with up to two decimals.')).toBeTruthy();
-    expect(env.container.preferenceService.get().swapSlippage).toBeNull();
+    // Typing "10" passes through "1"; nothing is stored per keystroke.
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '1');
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '10');
     expect(screen.getByText(/may be front-run/)).toBeTruthy();
-    expect(env.container.preferenceService.get().swapSlippage).toBe(10);
+    expect(saved()).toBeNull();
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '100');
+    expect(screen.getByText('Enter 0.01% to 50% with up to two decimals.')).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '0.01');
     expect(screen.getByText('Very low slippage: the swap may fail.')).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '1');
-    expect(env.container.preferenceService.get().swapSlippage).toBe(1);
+    expect(saved()).toBeNull();
     await fireEvent.press(screen.getByTestId('swap-settings-back'));
+    expect(saved()).toBe(1);
     expect(screen.getByRole('button', { name: 'Max slippage, 1%' })).toBeTruthy();
 
-    // An invalid draft keeps the last valid value.
+    // An emptied field shows the value that stays in effect, and leaving it keeps that value.
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '');
+    expect(screen.getByTestId('swap-settings-slippage').props.placeholder).toBe('1.00');
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText('Slippage Settings')).toBeNull();
-    expect(env.container.preferenceService.get().swapSlippage).toBe(1);
+    expect(saved()).toBe(1);
 
+    // An invalid entry reverts on blur.
     await fireEvent.press(screen.getByTestId('swap-settings'));
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
-    await fireEvent.press(screen.getByTestId('swap-settings-auto'));
-    expect(env.container.preferenceService.get().swapSlippage).toBeNull();
+    expect(screen.getByTestId('swap-settings-slippage').props.value).toBe('1');
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '80');
+    await fireEvent(screen.getByTestId('swap-settings-slippage'), 'blur');
+    expect(screen.getByTestId('swap-settings-slippage').props.value).toBe('1');
+    expect(saved()).toBe(1);
+
+    // A high value keeps its warning on the rows once stored.
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '10');
     await fireEvent.press(screen.getByTestId('swap-settings-back'));
+    expect(saved()).toBe(10);
+    expect(screen.getByText(/may be front-run/)).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-auto'));
+    await fireEvent.press(screen.getByTestId('swap-settings-back'));
+    expect(saved()).toBeNull();
     expect(screen.getByRole('button', { name: 'Max slippage, Auto · 0.5%' })).toBeTruthy();
   });
 
@@ -737,10 +758,12 @@ describe('SwapScreen', () => {
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '0,75');
     expect(screen.queryByText('Enter 0.01% to 50% with up to two decimals.')).toBeNull();
+    await fireEvent(screen.getByTestId('swap-settings-slippage'), 'submitEditing');
     expect(env.container.preferenceService.get().swapSlippage).toBe(0.75);
+    expect(screen.getByRole('button', { name: 'Max slippage, 0.75%' })).toBeTruthy();
   });
 
-  it('recomputes the shown limit and the fee estimate when slippage changes under a quote', async () => {
+  it('previews the limit while editing and re-estimates the fee once the slippage is stored', async () => {
     const { env } = await setup();
     const prepare = jest.spyOn(env.container.swapService, 'prepare');
 
@@ -755,9 +778,17 @@ describe('SwapScreen', () => {
     // Auto 0.5% of 4,151,365.
     expect(screen.getByText('Receive at least 4.130608 GNS')).toBeTruthy();
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '1');
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '1.5');
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '1');
     expect(screen.getByText('Receive at least 4.109851 GNS')).toBeTruthy();
+    await act(() => new Promise<void>((done) => {
+      setTimeout(done, 100);
+    }));
+    expect(prepare.mock.calls.length).toBe(estimates);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(prepare.mock.calls.length).toBeGreaterThan(estimates), LOOKUP);
-    expect(prepare.mock.calls.at(-1)?.[0].settings).toEqual({ slippage: 1, deadlineMinutes: 10 });
+    expect(prepare.mock.calls.slice(estimates).map(call => call[0].settings)).toEqual([{ slippage: 1, deadlineMinutes: 10 }]);
   });
 
   it('signs the default deadline even when an older build saved another one', async () => {
@@ -787,22 +818,92 @@ describe('SwapScreen', () => {
     expect(within(screen.getByTestId('swap-review-details')).getByText('1%')).toBeTruthy();
   });
 
-  it('reopens the settings from the saved value after the sheet is dismissed', async () => {
+  it('stores a valid value and drops an invalid one when the sheet is dismissed', async () => {
     const { env } = await setup();
 
     await fireEvent.press(screen.getByTestId('swap-settings'));
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '2');
-    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '2.');
-
     // The inline test sheet has no scrim or drag; dismiss through the same onClose they call.
     await act(async () => mockSheetProps.get(' ')?.onClose());
     expect(screen.queryByText('Slippage Settings')).toBeNull();
     expect(env.container.preferenceService.get().swapSlippage).toBe(2);
+
     await fireEvent.press(screen.getByTestId('swap-settings'));
     expect(screen.getByRole('button', { name: 'Max slippage, 2%' })).toBeTruthy();
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     expect(screen.getByTestId('swap-settings-slippage').props.value).toBe('2');
+    await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '2.');
+    await act(async () => mockSheetProps.get(' ')?.onClose());
+    expect(env.container.preferenceService.get().swapSlippage).toBe(2);
+    await fireEvent.press(screen.getByTestId('swap-settings'));
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.getByTestId('swap-settings-slippage').props.value).toBe('2');
+  });
+
+  describe('a review prepared while a sheet is open', () => {
+    // Holds the signing prepare (the review) while the fee line's estimate runs through.
+    const holdReviewPrepare = (env: Wallet['env']) => {
+      const original = env.container.swapService.prepare.bind(env.container.swapService);
+      const held: { release: () => Promise<void> } = { release: async () => undefined };
+
+      jest.spyOn(env.container.swapService, 'prepare').mockImplementation((input, options) => {
+        if (options?.signing === false) {
+          return original(input, options);
+        }
+
+        return new Promise((resolve, reject) => {
+          held.release = async () => {
+            await original(input, options).then(resolve, reject);
+          };
+        });
+      });
+      return held;
+    };
+
+    it('drops a prepare that lands after the pair changed', async () => {
+      const { env } = await setup();
+      const held = holdReviewPrepare(env);
+
+      await pickGns();
+      await typeAmount('1');
+      await screen.findByText('4.15136', undefined, LOOKUP);
+      await feeShown();
+      await press('Review');
+      await fireEvent.press(screen.getByRole('button', { name: 'Token to buy, GNS' }));
+      await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+      await act(() => held.release());
+
+      expect(screen.queryByText('You’re swapping')).toBeNull();
+      expect(screen.queryByText('You’re wrapping')).toBeNull();
+    });
+
+    it('clears a finished review when the pair or the slippage changes before it is shown', async () => {
+      const { env } = await setup();
+
+      await pickGns();
+      await typeAmount('1');
+      await screen.findByText('4.15136', undefined, LOOKUP);
+      await press('Review');
+      await screen.findByText('You’re swapping', undefined, LOOKUP);
+      // The review waits behind a token sheet opened while it was preparing.
+      await fireEvent.press(screen.getByRole('button', { name: 'Token to buy, GNS' }));
+      await fireEvent.press(await screen.findByTestId(`swap-token-${WUGNOT}`, undefined, LOOKUP));
+      expect(screen.queryByText('You’re swapping')).toBeNull();
+
+      await fireEvent.press(screen.getByRole('button', { name: /^Token to buy, / }));
+      await fireEvent.press(await screen.findByTestId(`swap-token-${GNS}`, undefined, LOOKUP));
+      await screen.findByText('4.15136', undefined, LOOKUP);
+      await press('Review');
+      await screen.findByText('You’re swapping', undefined, LOOKUP);
+      await fireEvent.press(screen.getByTestId('swap-settings'));
+      await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+      await fireEvent.changeText(screen.getByTestId('swap-settings-slippage'), '3');
+      await fireEvent.press(screen.getByTestId('swap-settings-back'));
+      expect(env.container.preferenceService.get().swapSlippage).toBe(3);
+      expect(screen.queryByText('You’re swapping')).toBeNull();
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
   });
 
   it('explains that swap is unavailable on networks without GnoSwap', async () => {

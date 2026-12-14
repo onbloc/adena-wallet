@@ -19,6 +19,7 @@ const props = (overrides: Partial<SwapSettingsSheetProps> = {}): SwapSettingsShe
   onSelectAuto: jest.fn(),
   onSelectCustom: jest.fn(),
   onChangeSlippage: jest.fn(),
+  onCommitSlippage: jest.fn(),
   onClose: jest.fn(),
   ...overrides,
 });
@@ -89,6 +90,28 @@ describe('SwapSettingsSheet', () => {
     expect(screen.queryByText('Done')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores the edited value when the editor is left by back, blur or submit, with the in-effect value as placeholder', async () => {
+    const onCommitSlippage = jest.fn();
+
+    await renderSheet({ onCommitSlippage, autoSlippage: false, slippageText: '', slippagePlaceholder: '1.00' });
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.getByLabelText('Slippage (%)').props.placeholder).toBe('1.00');
+    await fireEvent(screen.getByLabelText('Slippage (%)'), 'blur');
+    expect(onCommitSlippage).toHaveBeenCalledTimes(1);
+    await fireEvent(screen.getByLabelText('Slippage (%)'), 'submitEditing');
+    expect(onCommitSlippage).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('Swap settings')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-back'));
+    expect(onCommitSlippage).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a high-slippage warning on the rows', async () => {
+    await renderSheet({ autoSlippage: false, slippageValueLabel: '10%', slippageWarning: 'High slippage: your swap may be front-run and fill at a worse price.' });
+
+    expect(screen.getByText(/may be front-run/)).toBeTruthy();
   });
 
   it('shows Auto in the stepper as plain text, without the accent pill', async () => {

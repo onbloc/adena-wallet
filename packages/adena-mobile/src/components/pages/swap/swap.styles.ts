@@ -105,13 +105,12 @@ export const useStyles = makeStyles(colors => ({
   sectionHeaderStrong: { paddingBottom: spacing.space12, borderBottomWidth: 1, borderBottomColor: colors.border.subtle },
   sectionHeaderTrailing: { flexShrink: 1 },
   quickTokens: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
-  // Text-only pills that share the row.
+  // Text-only pills, about a quarter of the row each as drawn.
   quickToken: {
-    flexGrow: 1,
-    minWidth: 64,
+    minWidth: 76,
     height: sizes.control - 4,
     borderRadius: radius.circle,
-    paddingHorizontal: spacing.space12,
+    paddingHorizontal: spacing.space16,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.background.subtle,

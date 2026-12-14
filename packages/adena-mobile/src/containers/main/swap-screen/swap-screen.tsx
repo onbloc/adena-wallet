@@ -15,7 +15,6 @@ import {
   DEFAULT_DEADLINE_MINUTES,
   effectiveSlippage,
   exactOutTarget,
-  HIGH_SLIPPAGE_PERCENT,
   isValidSlippage,
   isWrapKind,
   MAX_INT64,
@@ -60,6 +59,7 @@ import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
+import { useSlippageDraft } from './use-slippage-draft';
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
@@ -207,25 +207,6 @@ export const percentOfBalance = (balance: string, percent: number, cap?: string)
   return (share < limit ? share : limit > 0n ? limit : 0n).toString();
 };
 
-// Comma-decimal locales type "0,5" on the decimal pad.
-const parseSlippageText = (text: string): number | null => {
-  const normalized = text.trim().replace(',', '.');
-
-  return /^\d{1,2}(\.\d{1,2})?$/.test(normalized) ? Number(normalized) : null;
-};
-
-const slippageWarningOf = (slippage: number | null): string | undefined => {
-  if (slippage === null || !isValidSlippage(slippage)) {
-    return undefined;
-  }
-
-  if (slippage > HIGH_SLIPPAGE_PERCENT) {
-    return 'High slippage: your swap may be front-run and fill at a worse price.';
-  }
-
-  return slippage < 0.05 ? 'Very low slippage: the swap may fail.' : undefined;
-};
-
 // The settings sheet previews the limit the draft slippage would give the current quote.
 const draftLimitLabel = (quote: SwapQuote | undefined, input: SwapToken | undefined, output: SwapToken | undefined, slippage: number | null): string | undefined => {
   if (!quote || !input || !output || isWrapKind(quote.kind) || !isValidSlippage(slippage)) {
@@ -264,8 +245,6 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [sheetSide, setSheetSide] = useState<SwapSide | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
-  const [draftAuto, setDraftAuto] = useState(true);
-  const [slippageText, setSlippageText] = useState('');
   // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
@@ -482,13 +461,25 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     preparing: prepare.isPending,
   });
 
+  // Any edit of what is quoted also drops a finished review (e.g. one queued behind an open sheet), unless it is being sent.
   const resetQuoteState = (): void => {
     prepare.reset();
+
+    if (!sendingRef.current) {
+      setPrepared(null);
+    }
+
     maxEpochRef.current += 1;
     setMaxLoading(false);
     setMaxError(undefined);
     setMaxApproximate(false);
   };
+
+  // What a prepared review was built from; a prepare that lands after any of it changed is dropped.
+  const reviewKey = `${network.id}|${account?.id ?? ''}|${input?.id ?? ''}>${output?.id ?? ''}|${exactType}:${amountRaw}|${settings.slippage}`;
+  const reviewKeyRef = useRef(reviewKey);
+
+  reviewKeyRef.current = reviewKey;
 
   const maxKey = input ? `${network.id}|${account?.id ?? ''}|${input.id}|${output?.id ?? ''}|${inputBalance ?? ''}|${settings.slippage}` : '';
 
@@ -624,8 +615,15 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return;
     }
 
+    const requestedKey = reviewKey;
+
     prepare.mutate(undefined, {
       onSuccess: (result) => {
+        if (requestedKey !== reviewKeyRef.current) {
+          prepare.reset();
+          return;
+        }
+
         feeSelection.reset();
         setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
       },
@@ -699,39 +697,16 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     setPrepared(null);
   };
 
+  const slippageDraft = useSlippageDraft(settings.slippage, (next) => {
+    if (next !== settings.slippage) {
+      resetQuoteState();
+      preferenceService.update({ swapSlippage: next });
+    }
+  });
+
   const openSettings = (): void => {
-    setDraftAuto(settings.slippage === null);
-    setSlippageText(settings.slippage === null ? '' : String(settings.slippage));
+    slippageDraft.load();
     setSettingsVisible(true);
-  };
-
-  const parsedSlippage = parseSlippageText(slippageText);
-  const slippageError = !draftAuto && slippageText.length > 0 && !isValidSlippage(parsedSlippage) ? 'Enter 0.01% to 50% with up to two decimals.' : undefined;
-
-  // Settings have no Save: a valid change is stored at once, and the quote's limits and fee follow it.
-  const applySlippage = (next: number | null): void => {
-    if (next === settings.slippage) {
-      return;
-    }
-
-    resetQuoteState();
-    preferenceService.update({ swapSlippage: next });
-  };
-
-  const selectAutoSlippage = (): void => {
-    setDraftAuto(true);
-    setSlippageText('');
-    applySlippage(null);
-  };
-
-  const changeSlippage = (text: string): void => {
-    const parsed = parseSlippageText(text);
-
-    setSlippageText(text);
-
-    if (isValidSlippage(parsed)) {
-      applySlippage(parsed);
-    }
   };
 
   const review: SwapReviewView | undefined = useMemo(() => {
@@ -818,17 +793,22 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       }}
       settingsSheet={{
         visible: settingsVisible,
-        autoSlippage: draftAuto,
+        autoSlippage: slippageDraft.auto,
         autoSlippageLabel: formatPercent(AUTO_SLIPPAGE_PERCENT),
-        slippageValueLabel: formatSlippageSetting(settings.slippage),
-        slippageText,
-        slippageError,
-        slippageWarning: draftAuto ? undefined : slippageWarningOf(parsedSlippage),
-        receiveAtLeastLabel: draftLimitLabel(quote, input, output, draftAuto ? AUTO_SLIPPAGE_PERCENT : parsedSlippage),
-        onSelectAuto: selectAutoSlippage,
-        onSelectCustom: () => setDraftAuto(false),
-        onChangeSlippage: changeSlippage,
-        onClose: () => setSettingsVisible(false),
+        slippageValueLabel: formatSlippageSetting(slippageDraft.shown),
+        slippageText: slippageDraft.text,
+        slippagePlaceholder: (slippageDraft.shown ?? AUTO_SLIPPAGE_PERCENT).toFixed(2),
+        slippageError: slippageDraft.error,
+        slippageWarning: slippageDraft.warning,
+        receiveAtLeastLabel: draftLimitLabel(quote, input, output, slippageDraft.shown ?? AUTO_SLIPPAGE_PERCENT),
+        onSelectAuto: slippageDraft.selectAuto,
+        onSelectCustom: slippageDraft.selectCustom,
+        onChangeSlippage: slippageDraft.setText,
+        onCommitSlippage: slippageDraft.commit,
+        onClose: () => {
+          slippageDraft.commit();
+          setSettingsVisible(false);
+        },
       }}
       review={review}
       confirming={submit.isPending}

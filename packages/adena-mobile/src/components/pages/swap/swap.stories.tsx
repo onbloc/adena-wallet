@@ -18,6 +18,7 @@ const settingsSheet: SwapPageProps['settingsSheet'] = {
   onSelectAuto: fn(),
   onSelectCustom: fn(),
   onChangeSlippage: fn(),
+  onCommitSlippage: fn(),
   onClose: fn(),
 };
 

@@ -323,6 +323,7 @@ const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapR
           <ScrollView
             style={{ maxHeight: Math.round(height * REVIEW_BODY_MAX_RATIO) }}
             contentContainerStyle={styles.reviewBody}
+            keyboardShouldPersistTaps='handled'
             nestedScrollEnabled
             testID='swap-review'
           >
@@ -340,7 +341,7 @@ const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapR
           </ScrollView>
           <View style={styles.reviewActions}>
             {confirming
-              // Back leaves while the transaction is sent; only the progress shows.
+              // Back is hidden while the transaction is sent; only the progress shows.
               ? <Button label={current.confirmLabel} tone='secondary' loading loadingLabel={current.submittingLabel} testID='review-confirm' />
               : (
                   <>

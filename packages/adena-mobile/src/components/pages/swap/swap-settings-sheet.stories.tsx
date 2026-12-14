@@ -15,6 +15,7 @@ const meta = {
     onSelectAuto: fn(),
     onSelectCustom: fn(),
     onChangeSlippage: fn(),
+    onCommitSlippage: fn(),
     onClose: fn(),
   },
 } satisfies Meta<typeof SwapSettingsSheet>;

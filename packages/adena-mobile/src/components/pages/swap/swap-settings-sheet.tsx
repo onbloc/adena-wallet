@@ -11,17 +11,20 @@ export interface SwapSettingsSheetProps {
   autoSlippage: boolean;
   // e.g. "0.5%", the slippage Auto uses.
   autoSlippageLabel: string;
-  // The saved setting for the row, e.g. "Auto · 0.5%" or "1%".
+  // The value in effect for the row, e.g. "Auto · 0.5%" or "1%".
   slippageValueLabel: string;
   slippageText: string;
+  // Shown in the emptied field: the value that stays in effect, e.g. "1.00".
+  slippagePlaceholder?: string;
   slippageError?: string;
   slippageWarning?: string;
   // e.g. "Receive at least 4.1 GNS" for the current quote at the shown slippage.
   receiveAtLeastLabel?: string;
-  // Each valid change applies at once; there is no Save.
+  // There is no Save: the edited value is stored when the editor is left (back, blur or close).
   onSelectAuto: () => void;
   onSelectCustom: () => void;
   onChangeSlippage: (value: string) => void;
+  onCommitSlippage: () => void;
   onClose: () => void;
   // View each open starts on; the rows by default.
   initialView?: SwapSettingsView;
@@ -64,7 +67,7 @@ const SettingRow = ({ label, value, onPress, testID }: SettingRowProps): ReactEl
   );
 };
 
-// The slippage row opens its editor inside the same sheet; changes apply as they are made.
+// The slippage row opens its editor inside the same sheet; the value is stored when the editor is left.
 export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
@@ -82,7 +85,10 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
     }
   }
 
-  const back = (): void => setView('main');
+  const back = (): void => {
+    props.onCommitSlippage();
+    setView('main');
+  };
 
   const autoValue = parsePercentLabel(props.autoSlippageLabel);
   const slippageShown = props.autoSlippage ? autoValue.toFixed(2) : props.slippageText;
@@ -97,7 +103,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
   };
 
   const step = (direction: 1 | -1): void => {
-    const current = props.autoSlippage ? autoValue : parsePercentLabel(props.slippageText || props.autoSlippageLabel);
+    const current = props.autoSlippage ? autoValue : parsePercentLabel(props.slippageText || props.slippagePlaceholder || props.autoSlippageLabel);
 
     changeSlippage(steppedSlippage(current, direction));
   };
@@ -120,6 +126,7 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
               onPress={() => setView('slippage')}
               testID='swap-settings-slippage-row'
             />
+            {props.slippageWarning && <InlineAlert tone='warning' title={props.slippageWarning} />}
             <Button label='Close' tone='secondary' onPress={props.onClose} testID='swap-settings-close' />
           </>
         )}
@@ -144,12 +151,13 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
                   value={slippageShown}
                   onChangeText={changeSlippage}
                   onFocus={props.autoSlippage ? props.onSelectCustom : undefined}
-                  placeholder={autoValue.toFixed(2)}
+                  placeholder={props.slippagePlaceholder ?? autoValue.toFixed(2)}
                   placeholderTextColor={colors.text.disabled}
                   keyboardType='decimal-pad'
                   returnKeyType='done'
                   submitBehavior='blurAndSubmit'
-                  onSubmitEditing={props.slippageError ? undefined : back}
+                  onBlur={props.onCommitSlippage}
+                  onSubmitEditing={back}
                   style={[styles.stepperInput, slippageShown.length > 4 && styles.stepperInputLong]}
                   testID='swap-settings-slippage'
                 />
