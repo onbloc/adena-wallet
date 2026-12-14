@@ -214,7 +214,7 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     }
   };
 
-  const handleShowMyQr = (): void => navigation.replace('Receive');
+  const handleShowMyQr = (): void => navigation.replace('Receive', { view: 'qr' });
 
   const handleCameraError = (): void => setError('The camera stopped unexpectedly.');
 

@@ -15,7 +15,8 @@ export const useStyles = makeStyles(colors => ({
   },
   pressed: { backgroundColor: colors.background.pressed },
   networkName: { flexShrink: 1 },
-  identity: { gap: spacing.space4 },
+  account: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12, paddingVertical: spacing.space12 },
+  accountTexts: { flex: 1, gap: 2 },
   actions: { flexDirection: 'row', gap: spacing.space12 },
   action: { flex: 1 },
 }));

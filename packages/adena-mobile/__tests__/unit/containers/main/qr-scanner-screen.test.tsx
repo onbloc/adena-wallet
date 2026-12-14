@@ -140,13 +140,14 @@ describe('QrScannerScreen', () => {
     anchorPopovers();
     const { navigation } = await setup();
 
-    expect(screen.getByText('Gno.land wallet address')).toBeTruthy();
+    expect(screen.getByLabelText('Gno.land wallet address')).toBeTruthy();
+    expect(screen.queryByText('Gno.land wallet address')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Show my QR code' }));
     await fireEvent.press(screen.getByTestId('qr-scanner-menu'));
     await fireEvent.press(screen.getByTestId('qr-scanner-close'));
 
-    expect(navigation.replace).toHaveBeenCalledWith('Receive');
+    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr' });
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 

@@ -3,11 +3,16 @@ import { Pressable, PressableStateCallbackType, StyleProp, useWindowDimensions, 
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
-import { Button, Icon, Text } from '../../atoms';
+import { formatAddress } from '../../../utils/address';
+import { Button, Divider, Icon, Text } from '../../atoms';
 import { QrCode, SheetFrame, TokenImage } from '../../molecules';
 import { useStyles } from './receive.styles';
 
+// 'options': the account with Copy address / Show QR. 'qr': the address as a QR code.
+export type ReceiveView = 'options' | 'qr';
+
 export interface ReceivePageProps {
+  view: ReceiveView;
   accountName: string;
   address: string;
   networkName: string;
@@ -16,7 +21,7 @@ export interface ReceivePageProps {
   tokenLocalIcon?: LocalTokenIcon;
   tokenImageUrl?: string;
   onCopy: () => void;
-  onShare: () => void;
+  onShowQr: () => void;
   onClose: () => void;
   onOpenNetworks?: () => void;
   onScan?: () => void;
@@ -25,19 +30,33 @@ export interface ReceivePageProps {
 // Presented as a native form sheet (see the Receive route). The sheet does not scroll, so short screens get a smaller code to keep every action visible.
 const COMPACT_HEIGHT = 720;
 
-export const ReceivePage = ({
-  accountName,
-  address,
-  networkName,
-  tokenSymbol,
-  tokenLocalIcon,
-  tokenImageUrl,
-  onCopy,
-  onShare,
-  onClose,
-  onOpenNetworks,
-  onScan,
-}: ReceivePageProps): ReactElement => {
+type ViewProps = Omit<ReceivePageProps, 'view' | 'onClose'>;
+
+const ReceiveOptions = ({ accountName, address, onCopy, onShowQr }: ViewProps): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <View style={styles.body}>
+      <View>
+        <View style={styles.account} accessible accessibilityLabel={`${accountName}, ${formatAddress(address)}`}>
+          <Icon name='wallet' size={22} color={colors.icon.primary} />
+          <View style={styles.accountTexts}>
+            <Text variant='row' numberOfLines={1}>{accountName}</Text>
+            <Text variant='meta' color='secondary' tabular numberOfLines={1}>{formatAddress(address)}</Text>
+          </View>
+        </View>
+        <Divider />
+      </View>
+      <View style={styles.actions}>
+        <Button label='Copy address' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCopy} testID='receive-copy' />
+        <Button label='Show QR' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onShowQr} testID='receive-show-qr' />
+      </View>
+    </View>
+  );
+};
+
+const ReceiveQr = ({ address, networkName, tokenSymbol, tokenLocalIcon, tokenImageUrl, onOpenNetworks, onScan }: ViewProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { height } = useWindowDimensions();
@@ -52,24 +71,28 @@ export const ReceivePage = ({
   const styleNetwork = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.network, pressed && styles.pressed];
 
   return (
-    <SheetFrame title='Receive' description={`Only send ${networkName} assets to this address.`} hideClose onClose={onClose}>
-      <View style={styles.body}>
-        <View style={[styles.qr, compact && styles.qrCompact]}>
-          <QrCode value={address} size={compact ? 150 : 208} />
-        </View>
-        {onOpenNetworks
-          ? <Pressable accessibilityRole='button' accessibilityLabel={networkName} onPress={onOpenNetworks} style={styleNetwork}>{network}</Pressable>
-          : <View style={styles.network}>{network}</View>}
-        <View style={styles.identity}>
-          <Text variant='row' align='center' numberOfLines={1}>{accountName}</Text>
-          <Text variant='meta' color='secondary' align='center' tabular selectable>{address}</Text>
-        </View>
-        <View style={styles.actions}>
-          <Button label='Copy address' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCopy} />
-          <Button label='Share' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onShare} />
-        </View>
-        {onScan && <Button label='Scan a QR code' tone='secondary' onPress={onScan} />}
+    <View style={styles.body}>
+      <View style={[styles.qr, compact && styles.qrCompact]} accessible accessibilityLabel={`QR code of ${address}`}>
+        <QrCode value={address} size={compact ? 150 : 208} />
       </View>
-    </SheetFrame>
+      {onOpenNetworks
+        ? <Pressable accessibilityRole='button' accessibilityLabel={networkName} onPress={onOpenNetworks} style={styleNetwork}>{network}</Pressable>
+        : <View style={styles.network}>{network}</View>}
+      {onScan && <Button label='Scan a QR code' tone='secondary' onPress={onScan} />}
+    </View>
   );
 };
+
+export const ReceivePage = ({ view, onClose, ...props }: ReceivePageProps): ReactElement => (
+  view === 'qr'
+    ? (
+        <SheetFrame title='Receive' description={`Only send ${props.networkName} assets to this address.`} hideClose onClose={onClose}>
+          <ReceiveQr {...props} />
+        </SheetFrame>
+      )
+    : (
+        <SheetFrame title='Receive crypto' description='Fund your wallet by transferring crypto from another wallet or account.' hideClose onClose={onClose}>
+          <ReceiveOptions {...props} />
+        </SheetFrame>
+      )
+);

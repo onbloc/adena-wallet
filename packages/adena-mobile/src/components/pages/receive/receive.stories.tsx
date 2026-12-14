@@ -9,13 +9,14 @@ const meta = {
   component: ReceivePage,
   parameters: { layout: 'fullscreen' },
   args: {
+    view: 'options',
     accountName: 'Account 1',
     address: SAMPLE_ADDRESS,
     networkName: 'Gno.land Mainnet',
     tokenSymbol: 'GNOT',
     tokenLocalIcon: 'gnot',
     onCopy: fn(),
-    onShare: fn(),
+    onShowQr: fn(),
     onClose: fn(),
     onOpenNetworks: fn(),
     onScan: fn(),
@@ -28,4 +29,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-export const WithoutActions: Story = { args: { onOpenNetworks: undefined, onScan: undefined } };
+export const Qr: Story = { args: { view: 'qr' } };
+
+export const QrWithoutActions: Story = { args: { view: 'qr', onOpenNetworks: undefined, onScan: undefined } };
