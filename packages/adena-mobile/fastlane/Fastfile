@@ -1,4 +1,6 @@
 # Beta uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
+require_relative 'lib/beta_build_number'
+
 default_platform(:ios)
 
 IOS_APP_ID = 'app.adena.Adena'
@@ -19,12 +21,22 @@ end
 # Uploads are serialized per store (job concurrency in mobile-beta.yml), so a run
 # that is not above the store's latest build is stale: a later run already shipped.
 def ensure_newer_than(store, latest)
-  return if build_number.to_i > latest.to_i
+  return if BetaBuildNumber.newer?(build_number, latest)
   UI.user_error!("#{store} already has build #{latest}; #{build_number} would be older. Start a new run.")
 end
 
-def latest_ios_build(api_key)
-  latest_testflight_build_number(api_key: api_key, app_identifier: IOS_APP_ID, platform: 'ios', initial_build_number: 0)
+# All pages, not latest_testflight_build_number: that returns the most recent upload,
+# which can be a lower or failed one. Uses the token app_store_connect_api_key set.
+def latest_ios_build
+  require 'spaceship'
+  app = Spaceship::ConnectAPI::App.find(IOS_APP_ID)
+  UI.user_error!("#{IOS_APP_ID} is not on App Store Connect") unless app
+  uploads = Spaceship::ConnectAPI.get_build_uploads(
+    app_id: app.id,
+    filter: { state: BetaBuildNumber::TESTFLIGHT_STATES.join(','), platform: 'IOS' },
+    limit: 200
+  ).all_pages.flat_map(&:to_models)
+  BetaBuildNumber.highest_testflight(uploads)
 end
 
 def latest_android_build
@@ -41,7 +53,7 @@ platform :ios do
       issuer_id: ENV['ASC_ISSUER_ID'],
       key_filepath: ENV['ASC_KEY_PATH']
     )
-    ensure_newer_than('TestFlight', latest_ios_build(api_key))
+    ensure_newer_than('TestFlight', latest_ios_build)
 
     # Xcode cloud signing: the API key lets xcodebuild fetch certificates and profiles.
     auth = [
@@ -71,7 +83,7 @@ platform :ios do
     end
 
     # Checked again in case a build was uploaded outside this workflow meanwhile.
-    ensure_newer_than('TestFlight', latest_ios_build(api_key))
+    ensure_newer_than('TestFlight', latest_ios_build)
     upload_to_testflight(
       api_key: api_key,
       ipa: 'build/ios/AdenaMobile.ipa',
