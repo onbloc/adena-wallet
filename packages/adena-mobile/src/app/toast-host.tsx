@@ -1,6 +1,7 @@
 import React, { ReactElement, useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { getFloatingNavigationOffset, Toast } from '../components/molecules';
 import { HapticKind } from '../domain/haptics';
@@ -40,11 +41,14 @@ export const ToastHost = (): ReactElement | null => {
   }
 
   if (toast.placement === 'top') {
-    return (
+    const banner = (
       <View pointerEvents='box-none' style={[styles.host, { top: insets.top + spacing.space8 }]} testID='toast-banner'>
         <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' />
       </View>
     );
+
+    // iOS presents sheets and modals natively above the app view; the overlay window keeps the banner over them.
+    return Platform.OS === 'ios' ? <FullWindowOverlay>{banner}</FullWindowOverlay> : banner;
   }
 
   return (

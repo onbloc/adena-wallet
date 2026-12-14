@@ -37,13 +37,13 @@ describe('ToastHost', () => {
     expect(screen.queryByText('Copied')).toBeNull();
   });
 
-  it('restarts the timer for a new toast and dismisses on press', async () => {
+  it('restarts the timer for a new toast and dismisses a bottom toast on press', async () => {
     await renderHost();
     await act(async () => useToastStore.getState().show('First'));
     await act(async () => {
       jest.advanceTimersByTime(2000);
     });
-    await act(async () => useToastStore.getState().show('Second', 'error'));
+    await act(async () => useToastStore.getState().show('Second', 'error', { placement: 'bottom' }));
     await act(async () => {
       jest.advanceTimersByTime(2000);
     });
@@ -72,6 +72,15 @@ describe('ToastHost top banner', () => {
       jest.advanceTimersByTime(3000);
     });
     expect(screen.queryByText('Sent 1 GNOT to Alice')).toBeNull();
+  });
+
+  it('shows a toast without a placement as the top banner', async () => {
+    await renderHost();
+    await act(async () => useToastStore.getState().show('Address copied', 'success'));
+
+    expect(screen.getByTestId('toast-banner')).toBeTruthy();
+    expect(screen.getByText('Address copied')).toBeTruthy();
+    useToastStore.setState({ toast: null });
   });
 });
 
