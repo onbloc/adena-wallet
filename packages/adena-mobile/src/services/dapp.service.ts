@@ -2,10 +2,16 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
-import { getSignArbitraryParamsError, SIGN_ARBITRARY_NO_ORIGIN_ERROR, SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR, validateArbitraryOrigin } from '../crypto/sign-arbitrary';
+import {
+  getSignArbitraryParamsError,
+  SIGN_ARBITRARY_NO_ORIGIN_ERROR,
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
+  validateArbitraryOrigin,
+} from '../crypto/sign-arbitrary';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
-import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest } from '../domain/dapp';
+import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
@@ -167,6 +173,11 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
   // The proof binds the origin, so an app scheme (no web origin) cannot ask for one.
   if (!request.callbackOrigin.toLowerCase().startsWith('https://')) {
     invalidRequest(SIGN_ARBITRARY_NO_ORIGIN_ERROR);
+  }
+
+  // Only an origin the answer goes back to may be bound; a declared one could be replayed against that site.
+  if (!isOriginBound(request)) {
+    invalidRequest(SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR);
   }
 
   const originError = validateArbitraryOrigin(request.callbackOrigin);

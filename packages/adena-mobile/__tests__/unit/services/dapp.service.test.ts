@@ -219,6 +219,16 @@ describe('DappService', () => {
       expect((error as Error).message).toBe('The requesting app has no web origin, so the proof cannot be bound to a site');
     });
 
+    it('refuses an origin the answer does not go back to', async () => {
+      const { service, signRequest } = await setup();
+      // The origin only claimed: the answer would go elsewhere.
+      const claimed = { ...signRequest(), callbackUrl: 'https://elsewhere.example/cb' };
+      const error = await catchError(() => service.resolveContext(claimed));
+
+      expect(isAppError(error, AppErrorCode.INVALID_REQUEST)).toBe(true);
+      expect((error as Error).message).toBe('The answer does not go back to the requesting site, so the proof cannot be bound to it');
+    });
+
     it('needs a prior connect like transactions', async () => {
       const { service, signRequest } = await setup({ connected: false });
 

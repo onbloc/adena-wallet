@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { SendNftScreen } from '../../../src/containers/main/send-nft-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { NftCollection, NftItem } from '../../../src/domain/nft';
+import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
 
@@ -69,6 +70,24 @@ describe('SendNftScreen', () => {
     await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('NFT sent');
+  });
+
+  it('sends only after the transaction biometric check passes', async () => {
+    const { env } = await setup();
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    const { navigation } = await render(env);
+
+    await review();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm send' })).toBeEnabled());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+
+    env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
   it('shows broadcast failures and closes the review', async () => {

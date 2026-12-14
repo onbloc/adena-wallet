@@ -11,6 +11,7 @@ import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
@@ -35,6 +36,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const { account, accounts, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
+  const withTransactionAuth = useTransactionAuth();
   const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
   const [prepared, setPrepared] = useState<PreparedNftTransfer | null>(null);
@@ -137,7 +139,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     const { account: sender, network: sentNetwork } = prepared;
 
     sendingRef.current = true;
-    send.mutateAsync()
+    withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         if (result.committed) {
           handleCommitted();

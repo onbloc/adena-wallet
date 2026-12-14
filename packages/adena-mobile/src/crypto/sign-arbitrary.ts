@@ -15,6 +15,7 @@ const MAX_ARBITRARY_PURPOSE_BYTES = 64;
 // Reasons a dApp can tell apart, shared with the extension.
 export const SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR = 'signer is not the account currently selected in Adena';
 export const SIGN_ARBITRARY_NO_ORIGIN_ERROR = 'The requesting app has no web origin, so the proof cannot be bound to a site';
+export const SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR = 'The answer does not go back to the requesting site, so the proof cannot be bound to it';
 
 export interface ArbitraryMessageContent {
   chainId: string;
