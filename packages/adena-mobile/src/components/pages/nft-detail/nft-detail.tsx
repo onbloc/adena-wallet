@@ -34,7 +34,7 @@ const traitKeys = <T extends { label: string; value: string }>(traits: T[]): { k
   });
 };
 
-// Artwork beside the name and collection row, then description, detail rows and traits.
+// Full-width artwork above the name and collection row, then description, detail rows and traits.
 export const NftDetailPage = ({
   name,
   collectionName,

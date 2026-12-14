@@ -1,9 +1,9 @@
 import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
-  hero: { flexDirection: 'row', gap: spacing.space12 },
-  image: { width: '45%' },
-  heroTexts: { flex: 1, gap: spacing.space12 },
+  hero: { gap: spacing.space16 },
+  image: { width: '100%' },
+  heroTexts: { gap: spacing.space12 },
   collection: {
     flexDirection: 'row',
     alignItems: 'center',
