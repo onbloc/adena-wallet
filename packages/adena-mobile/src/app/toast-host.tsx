@@ -43,12 +43,16 @@ export const ToastHost = (): ReactElement | null => {
   if (toast.placement === 'top') {
     const banner = (
       <View pointerEvents='box-none' style={[styles.host, { top: insets.top + spacing.space8 }]} testID='toast-banner'>
-        <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' />
+        {/* An error can sit over the screen's back button, so it can be dismissed early. */}
+        <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' onDismiss={toast.tone === 'error' ? dismiss : undefined} />
       </View>
     );
 
-    // iOS presents sheets and modals natively above the app view; the overlay window keeps the banner over them.
-    return Platform.OS === 'ios' ? <FullWindowOverlay>{banner}</FullWindowOverlay> : banner;
+    // iOS presents sheets and modals natively above the app view; the overlay window keeps the banner over them
+    // without making it modal to VoiceOver, which only announces it.
+    return Platform.OS === 'ios'
+      ? <FullWindowOverlay unstable_accessibilityContainerViewIsModal={false}>{banner}</FullWindowOverlay>
+      : banner;
   }
 
   return (

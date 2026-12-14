@@ -80,7 +80,17 @@ describe('ToastHost top banner', () => {
 
     expect(screen.getByTestId('toast-banner')).toBeTruthy();
     expect(screen.getByText('Address copied')).toBeTruthy();
-    useToastStore.setState({ toast: null });
+    // iOS overlay window: shown over native sheets, but not modal to VoiceOver.
+    expect(screen.root!.queryAll(node => node.props.accessibilityContainerViewIsModal === false).length).toBeGreaterThan(0);
+    await act(async () => useToastStore.setState({ toast: null }));
+  });
+
+  it('lets an error banner be dismissed early', async () => {
+    await renderHost();
+    await act(async () => useToastStore.getState().show('Couldn’t open Gnoscan', 'error'));
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(useToastStore.getState().toast).toBeNull();
   });
 });
 
