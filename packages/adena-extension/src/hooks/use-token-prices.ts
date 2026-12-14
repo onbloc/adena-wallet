@@ -14,17 +14,35 @@ const QUOTE_WAIT_LIMIT = 5_000;
 
 const EMPTY_PRICES: TokenPriceMap = {};
 
-// Sources that answered, failed or ran out the wait limit. Kept per query cache
-// so a token-set change or a remount does not start the wait over.
-const settledSourcesByClient = new WeakMap<QueryClient, Set<string>>();
+interface QuoteWaitState {
+  // Sources the screen has stopped waiting on: answered, failed, paused
+  // offline or out of time. Once the balance fallback shows, it stays.
+  settled: Set<string>;
+  // Wait deadlines per source; the timer outlives a remount on purpose.
+  deadlineTimers: Map<string, ReturnType<typeof setTimeout>>;
+  listeners: Set<() => void>;
+}
 
-function getSettledSources(queryClient: QueryClient): Set<string> {
-  let settled = settledSourcesByClient.get(queryClient);
-  if (!settled) {
-    settled = new Set();
-    settledSourcesByClient.set(queryClient, settled);
+// Kept per query cache so a token-set change or a remount does not restart the wait.
+const quoteWaitStateByClient = new WeakMap<QueryClient, QuoteWaitState>();
+
+function getQuoteWaitState(queryClient: QueryClient): QuoteWaitState {
+  let state = quoteWaitStateByClient.get(queryClient);
+  if (!state) {
+    state = { settled: new Set(), deadlineTimers: new Map(), listeners: new Set() };
+    quoteWaitStateByClient.set(queryClient, state);
   }
-  return settled;
+  return state;
+}
+
+// Cache-scoped rather than component-scoped, so unmounting does not cancel it.
+function startQuoteDeadline(state: QuoteWaitState, sourceId: string): void {
+  if (state.deadlineTimers.has(sourceId)) return;
+  const timer = setTimeout(() => {
+    state.settled.add(sourceId);
+    state.listeners.forEach(listener => listener());
+  }, QUOTE_WAIT_LIMIT);
+  state.deadlineTimers.set(sourceId, timer);
 }
 
 /**
@@ -63,7 +81,7 @@ export const useTokenPrices = (
 } => {
   const { tokenPriceService } = useAdenaContext();
   const sourceId = tokenPriceService.sourceId;
-  const settledSources = getSettledSources(useQueryClient());
+  const waitState = getQuoteWaitState(useQueryClient());
 
   const requestKey = useMemo(
     () =>
@@ -95,31 +113,34 @@ export const useTokenPrices = (
       && requests.some(request => getTokenAssetBinding(request.tokenId, request.networkId) !== null);
 
   const isCurrentSource = data?.sourceId === sourceId;
-  // The settled set is not React state; this re-renders once the limit passes.
+  // The wait state is not React state; this re-renders once the deadline passes.
   const [, notifyExpired] = useReducer((count: number) => count + 1, 0);
 
-  useEffect(() => {
-    if (isCurrentSource || isError) {
-      settledSources.add(sourceId);
-    }
-  }, [settledSources, sourceId, isCurrentSource, isError]);
-
-  // Offline (paused) fetches never error, so they are not waited on either.
   const waiting
     = quotable
       && !isCurrentSource
       && !isError
       && fetchStatus !== 'paused'
-      && !settledSources.has(sourceId);
+      && !waitState.settled.has(sourceId);
 
   useEffect(() => {
-    if (!waiting) return;
-    const timer = setTimeout(() => {
-      settledSources.add(sourceId);
-      notifyExpired();
-    }, QUOTE_WAIT_LIMIT);
-    return (): void => clearTimeout(timer);
-  }, [waiting, settledSources, sourceId]);
+    waitState.listeners.add(notifyExpired);
+    return (): void => {
+      waitState.listeners.delete(notifyExpired);
+    };
+  }, [waitState]);
+
+  useEffect(() => {
+    if (quotable && !waiting) {
+      waitState.settled.add(sourceId);
+    }
+  }, [waitState, sourceId, quotable, waiting]);
+
+  useEffect(() => {
+    if (waiting) {
+      startQuoteDeadline(waitState, sourceId);
+    }
+  }, [waiting, waitState, sourceId]);
 
   return {
     tokenPrices: isCurrentSource ? data.prices : EMPTY_PRICES,

@@ -155,6 +155,76 @@ describe('useTokenPrices', () => {
       expect(result.current.isAwaitingQuotes).toBe(false);
     });
 
+    it('keeps the balance fallback when an offline fetch resumes', async () => {
+      onlineManager.setOnline(false);
+      let resolve: (prices: TokenPriceMap) => void = () => {};
+      const getTokenPrices = vi.fn().mockReturnValue(
+        new Promise<TokenPriceMap>((res) => {
+          resolve = res;
+        }),
+      );
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: { sourceId: 'https://api.onbloc.xyz', getTokenPrices },
+      });
+
+      const { result } = renderHook(() => useTokenPrices(REQUESTS), { wrapper: makeWrapper() });
+      expect(result.current.isAwaitingQuotes).toBe(false);
+      expect(getTokenPrices).not.toHaveBeenCalled();
+
+      // Let the resumed fetch publish its fetching state before checking.
+      await act(async () => {
+        onlineManager.setOnline(true);
+        await new Promise(res => setTimeout(res, 20));
+      });
+      expect(getTokenPrices).toHaveBeenCalled();
+      expect(result.current.isAwaitingQuotes).toBe(false);
+
+      await act(async () => {
+        resolve(MAINNET_PRICES);
+      });
+      await waitFor(() => expect(result.current.tokenPrices).toEqual(MAINNET_PRICES));
+      expect(result.current.isAwaitingQuotes).toBe(false);
+    });
+
+    it('keeps the first-quote deadline across a remount', () => {
+      vi.useFakeTimers();
+      const getTokenPrices = vi.fn().mockReturnValue(new Promise(() => {}));
+      (useAdenaContext as Mock).mockReturnValue({
+        tokenPriceService: { sourceId: 'https://api.onbloc.xyz', getTokenPrices },
+      });
+      const wrapper = makeWrapper();
+
+      const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      first.unmount();
+
+      const second = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      expect(second.result.current.isAwaitingQuotes).toBe(true);
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(second.result.current.isAwaitingQuotes).toBe(false);
+      expect(getTokenPrices).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not wait on remount when the deadline passed while unmounted', () => {
+      vi.useFakeTimers();
+      mockHangingService('https://api.onbloc.xyz');
+      const wrapper = makeWrapper();
+
+      const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      act(() => {
+        vi.advanceTimersByTime(4_000);
+      });
+      first.unmount();
+      vi.advanceTimersByTime(2_000);
+
+      const second = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+      expect(second.result.current.isAwaitingQuotes).toBe(false);
+    });
+
     it('does not wait again on remount once the limit has passed', () => {
       vi.useFakeTimers();
       mockHangingService('https://api.onbloc.xyz');
