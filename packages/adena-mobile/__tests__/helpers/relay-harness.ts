@@ -22,6 +22,8 @@ export class FakeRelayClient implements RelayClient {
   started = false;
   failPublish: boolean | Error = false;
   attempts = 0;
+  // Errors for the next publishes, one each, ahead of failPublish.
+  failures: Error[] = [];
   // Holds publishes until it settles, to act while an answer is on its way.
   publishGate: Promise<void> | null = null;
   private listener: ((message: RelayInboundMessage) => void) | null = null;
@@ -46,6 +48,12 @@ export class FakeRelayClient implements RelayClient {
 
     if (this.publishGate) {
       await this.publishGate;
+    }
+
+    const failure = this.failures.shift();
+
+    if (failure) {
+      throw failure;
     }
 
     if (this.failPublish) {

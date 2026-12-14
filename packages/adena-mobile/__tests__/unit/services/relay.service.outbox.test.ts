@@ -280,6 +280,41 @@ describe('RelayService: answers that cannot be sent yet', () => {
       expect(client.acked).toEqual(expect.arrayContaining(['m-1', 'm-3', 'm-bad']));
     });
 
+    it('goes on with the other stored answers when one publish times out, then sends that one again', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'm-1', signRequest(sessionKey, 'r1'));
+      client.deliver(sessionTopic, 'm-2', signRequest(sessionKey, 'r2'));
+      client.failPublish = true;
+      await expect(service.handleCallback(answer(received[0]))).rejects.toThrow('offline');
+      await expect(service.handleCallback(answer(received[1]))).rejects.toThrow('offline');
+
+      client.failPublish = false;
+      client.failures = [new RelayError('timeout', 'The relay did not answer')];
+      const before = client.published.length;
+
+      service.start();
+      await flush();
+
+      // r1 timed out; r2 still went, and its success let r1 go again without waiting for the back-off.
+      expect(client.published.slice(before).map(item => (openRelayMessage(sessionKey, item.message) as { id: string }).id)).toEqual(['r2', 'r1']);
+      expect(client.acked).toEqual(expect.arrayContaining(['m-1', 'm-2']));
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
+    it('sends a lone timed-out answer again after the back-off', async () => {
+      const { sessionKey, sessionTopic } = await connect();
+
+      client.deliver(sessionTopic, 'm-1', signRequest(sessionKey, 'r1'));
+      client.failures = [new RelayError('timeout', 'The relay did not answer')];
+      await expect(service.handleCallback(answer(received[0]))).rejects.toThrow('did not answer');
+      expect(client.acked).not.toContain('m-1');
+
+      await later(RATE_LIMIT_RETRY_MS);
+      expect(client.acked).toContain('m-1');
+      expect(repository.getOutbox()).toEqual([]);
+    });
+
     it('sends wallet results ahead of refusals on start', async () => {
       const { sessionKey, sessionTopic } = await connect();
 
@@ -355,5 +390,41 @@ describe('RelayService: answers that cannot be sent yet', () => {
 
     expect(received).toEqual([]);
     expect(client.acked).toContain('m-bad');
+  });
+  it('acks a waiting request sent again under a new message id, keeping the first for its answer', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm-first', signRequest(sessionKey));
+    client.deliver(sessionTopic, 'm-again', signRequest(sessionKey));
+
+    expect(client.acked).toContain('m-again');
+    expect(client.acked).not.toContain('m-first');
+
+    await service.handleCallback(answer(received[0]));
+    expect(client.acked).toContain('m-first');
+  });
+
+  it('acks a request whose id cannot be answered without replying', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+    const before = client.published.length;
+
+    client.deliver(sessionTopic, 'm-long-id', sealRelayMessage(sessionKey, { type: 'request', id: 'x'.repeat(129), method: 'connect', expiresAt: NOW + 1000 }));
+    await flush();
+
+    expect(client.published).toHaveLength(before);
+    expect(client.acked).toContain('m-long-id');
+    expect(repository.getOutbox()).toEqual([]);
+  });
+
+  it('bounds the message of a refusal that repeats what the dApp sent', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm-method', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'x'.repeat(5_000), expiresAt: NOW + 1000 }));
+    await flush();
+
+    const refusal = client.lastOn(sessionTopic, sessionKey) as { response: { error: { message: string } } };
+
+    expect(refusal.response.error.message).toHaveLength(256);
+    expect(client.acked).toContain('m-method');
   });
 });

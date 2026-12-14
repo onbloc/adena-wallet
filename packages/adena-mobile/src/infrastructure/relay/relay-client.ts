@@ -49,6 +49,14 @@ interface Pending {
   timer: ReturnType<typeof setTimeout>;
 }
 
+// Codes the client raises itself; the others come from the relay (docs/relay.md).
+export const RelayClientErrorCode = {
+  // The socket is not open: every publish fails the same way until it reconnects.
+  DISCONNECTED: 'disconnected',
+  // One call got no answer; the socket may still be open.
+  TIMEOUT: 'timeout',
+} as const;
+
 export class RelayError extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
@@ -159,7 +167,7 @@ export class WebSocketRelayClient implements RelayClient {
     }
 
     if (!this.started) {
-      return Promise.reject(new RelayError('unavailable', 'The relay is not connected'));
+      return Promise.reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'The relay is not connected'));
     }
 
     return new Promise((resolve, reject) => {
@@ -170,7 +178,7 @@ export class WebSocketRelayClient implements RelayClient {
       };
       const timer = setTimeout(() => {
         this.openWaiters.delete(done);
-        reject(new RelayError('unavailable', 'Could not reach the Adena relay. Check your connection and try again.'));
+        reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'Could not reach the Adena relay. Check your connection and try again.'));
       }, RPC_TIMEOUT_MS);
 
       this.openWaiters.add(done);
@@ -235,7 +243,7 @@ export class WebSocketRelayClient implements RelayClient {
   private failPending(): void {
     this.pending.forEach(({ reject, timer }) => {
       clearTimeout(timer);
-      reject(new RelayError('unavailable', 'The relay connection was closed'));
+      reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'The relay connection was closed'));
     });
     this.pending.clear();
   }
@@ -244,7 +252,7 @@ export class WebSocketRelayClient implements RelayClient {
     const socket = this.socket;
 
     if (!socket || socket.readyState !== OPEN) {
-      return Promise.reject(new RelayError('unavailable', 'The relay is not connected'));
+      return Promise.reject(new RelayError(RelayClientErrorCode.DISCONNECTED, 'The relay is not connected'));
     }
 
     const id = this.nextId++;
@@ -252,7 +260,7 @@ export class WebSocketRelayClient implements RelayClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new RelayError('unavailable', 'The relay did not answer'));
+        reject(new RelayError(RelayClientErrorCode.TIMEOUT, 'The relay did not answer'));
       }, RPC_TIMEOUT_MS);
 
       this.pending.set(id, { resolve, reject, timer });

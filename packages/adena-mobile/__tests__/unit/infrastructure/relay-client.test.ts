@@ -121,7 +121,18 @@ describe('WebSocketRelayClient', () => {
     const unreachable = client.publish(TOPIC_A, 'AA==', { ttl: 600 });
 
     jest.advanceTimersByTime(10_000);
-    await expect(unreachable).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(unreachable).rejects.toMatchObject({ code: 'disconnected' });
+  });
+
+  it('tells a call that got no answer apart from a closed socket', async () => {
+    client.start();
+    const unanswered = client.publish(TOPIC_A, 'AA==', { ttl: 600 });
+
+    sockets[0].open();
+    await Promise.resolve();
+    expect(sockets[0].sent).toHaveLength(1);
+    jest.advanceTimersByTime(10_000);
+    await expect(unanswered).rejects.toMatchObject({ code: 'timeout' });
   });
 
   it('reconnects with back-off and subscribes again', () => {
@@ -175,7 +186,7 @@ describe('WebSocketRelayClient', () => {
     sockets[0].reply(sockets[0].sent.find(item => item.method === 'publish')!.id, { result: { messageId: 'm1' } });
     await expect(published).resolves.toBe('m1');
     expect(sockets[0].closed).toBe(true);
-    await expect(client.publish(TOPIC_A, 'AA==', { ttl: 600 })).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(client.publish(TOPIC_A, 'AA==', { ttl: 600 })).rejects.toMatchObject({ code: 'disconnected' });
   });
 
   it('keeps the socket until an ack sent just before the last topic goes is answered', async () => {

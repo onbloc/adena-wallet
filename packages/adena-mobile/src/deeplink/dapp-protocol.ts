@@ -57,6 +57,9 @@ const optionalString = (value: unknown, field: string, maxLength = 512): string 
   return value;
 };
 
+// Longest request id a dApp may use; an answer repeats it.
+export const MAX_REQUEST_ID_LENGTH = 128;
+
 const requiredString = (value: unknown, field: string, maxLength?: number): string =>
   optionalString(value, field, maxLength) || invalid(`${field} is required`);
 
@@ -176,7 +179,7 @@ export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.no
   }
 
   const base = {
-    requestId: requiredString(payload.id, 'id', 128),
+    requestId: requiredString(payload.id, 'id', MAX_REQUEST_ID_LENGTH),
     ...(callbackUrl ? { callbackUrl } : {}),
     callbackOrigin: origin,
     dapp: {

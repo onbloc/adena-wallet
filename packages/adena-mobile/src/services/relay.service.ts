@@ -3,9 +3,9 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
-import { DappRequestPayload, parseDappRequestPayload } from '../deeplink/dapp-protocol';
+import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
-import { RelayClient, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
+import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
   deriveSessionKey,
@@ -46,10 +46,12 @@ const MAX_OUTBOX = 50;
 // A refusal is given up on these rather than retried: a full store clears only as stored requests are acked.
 const GIVE_UP_CODES = ['topic_full', 'storage_full'];
 const RATE_LIMITED = 'rate_limited';
-// Every stored answer would fail the same way: the socket is not open.
-const UNAVAILABLE = 'unavailable';
+// Retrying cannot help these: the socket is closed (retried once it reconnects) or the message itself is refused.
+const NO_RETRY_CODES: string[] = [RelayClientErrorCode.DISCONNECTED, 'invalid_argument'];
+// Failure messages are bounded: some repeat what the dApp sent.
+const MAX_ERROR_MESSAGE_LENGTH = 256;
 
-// After rate_limited, stored answers are sent again after this, doubling up to the max while the limit lasts.
+// After rate_limited or a failed publish, stored answers are sent again after this, doubling up to the max.
 export const RATE_LIMIT_RETRY_MS = 2_000;
 const RATE_LIMIT_RETRY_MAX_MS = 60_000;
 
@@ -86,7 +88,7 @@ const failure = (requestId: string, error: unknown): DappResponse => ({
   requestId,
   status: DappResponseStatus.FAILURE,
   error: isAppError(error)
-    ? { code: error.code, message: error.message }
+    ? { code: error.code, message: error.message.slice(0, MAX_ERROR_MESSAGE_LENGTH) }
     : { code: AppErrorCode.INVALID_REQUEST, message: 'The request could not be read' },
 });
 
@@ -457,7 +459,13 @@ export class RelayService {
         this.remember(messageId);
 
         if ('queued' in outcome) {
-          this.unacked.set(ackKey(topic, outcome.queued.requestId), messageId);
+          // The dApp sent a waiting request again: the first message stays the one acked with the answer.
+          if (this.unacked.has(ackKey(topic, outcome.queued.requestId))) {
+            this.client?.ack(topic, messageId);
+          }
+          else {
+            this.unacked.set(ackKey(topic, outcome.queued.requestId), messageId);
+          }
         }
         else {
           this.refuse(session, messageId, outcome.refused);
@@ -525,7 +533,8 @@ export class RelayService {
     }
 
     const message = body as Record<string, unknown>;
-    const requestId = typeof message.id === 'string' ? message.id : undefined;
+    // Only an id that passes validation is repeated in a refusal; a request without one is acked unanswered.
+    const requestId = typeof message.id === 'string' && message.id.length > 0 && message.id.length <= MAX_REQUEST_ID_LENGTH ? message.id : undefined;
     let request: DappRequest;
 
     try {
@@ -580,6 +589,12 @@ export class RelayService {
 
     // A request with this id still waits for the user; its answer covers this one.
     if (this.unacked.has(key)) {
+      this.client?.ack(session.topic, messageId);
+      return;
+    }
+
+    // A refusal the relay could not carry is never stored, or it would be retried for good.
+    if (sealedRelayLength({ type: RelayMessageType.RESPONSE, id: response.requestId, response }) > RELAY_MAX_MESSAGE_CHARS) {
       this.client?.ack(session.topic, messageId);
       return;
     }
@@ -682,8 +697,8 @@ export class RelayService {
         this.giveUpRefusals([entry]);
       }
 
-      // Acking frees no publish budget, so the answer stays and is sent again once the limit may have cleared.
-      if (error instanceof RelayError && error.code === RATE_LIMITED) {
+      // Acking frees no publish budget, and a timed-out call may succeed later: the answer stays and is sent again.
+      if (error instanceof RelayError && !NO_RETRY_CODES.includes(error.code)) {
         this.scheduleRetry();
       }
 
@@ -727,7 +742,7 @@ export class RelayService {
     return this.retryTimer !== null || this.draining;
   }
 
-  // Sends stored answers in turn, wallet results first, and stops at a rate limit, which schedules the next try.
+  // Sends stored answers in turn, wallet results first; stops at a rate limit (which schedules the next try) or a closed socket.
   private async drain(): Promise<void> {
     try {
       do {
@@ -753,7 +768,8 @@ export class RelayService {
             await this.deliverAnswer(session, current);
           }
           catch (error) {
-            if (error instanceof RelayError && (error.code === RATE_LIMITED || error.code === UNAVAILABLE)) {
+            // Another answer would hit the same limit or closed socket; one that only timed out lets the rest go on.
+            if (error instanceof RelayError && (error.code === RATE_LIMITED || error.code === RelayClientErrorCode.DISCONNECTED)) {
               return;
             }
           }
