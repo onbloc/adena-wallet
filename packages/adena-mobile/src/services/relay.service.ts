@@ -43,9 +43,15 @@ export const MAX_RELAY_SESSIONS = 20;
 const RESET_NOTICE_MS = 3_000;
 // Unsent answers kept at most; none outlives the request it answers.
 const MAX_OUTBOX = 50;
-// A refusal is given up on these rather than retried: a full store clears only as stored requests are acked, and
-// retried refusals would spend the publish budget wallet results need.
-const GIVE_UP_CODES = ['topic_full', 'storage_full', 'rate_limited'];
+// A refusal is given up on these rather than retried: a full store clears only as stored requests are acked.
+const GIVE_UP_CODES = ['topic_full', 'storage_full'];
+const RATE_LIMITED = 'rate_limited';
+// Every stored answer would fail the same way: the socket is not open.
+const UNAVAILABLE = 'unavailable';
+
+// After rate_limited, stored answers are sent again after this, doubling up to the max while the limit lasts.
+export const RATE_LIMIT_RETRY_MS = 2_000;
+const RATE_LIMIT_RETRY_MAX_MS = 60_000;
 
 const SESSION_METHODS: DappMethod[] = [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST];
 
@@ -127,6 +133,13 @@ export class RelayService {
   private requestHandler: RelayRequestHandler | null = null;
   // The connection the latest connect approval created, if it created one; a pairing answer follows its approval directly.
   private createdConnection: ConnectedApp | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryDelay = RATE_LIMIT_RETRY_MS;
+  // Stored answers are resent one at a time; a retry asked for meanwhile runs once the current one ends.
+  private draining = false;
+  private drainAgain = false;
+  // Set by stop() and reset(): a publish that ends after them schedules no retry.
+  private stopped = false;
 
   constructor(
     private readonly repository: RelaySessionRepository,
@@ -178,6 +191,7 @@ export class RelayService {
   }
 
   start(): void {
+    this.stopped = false;
     this.prune();
     this.syncTopics();
     this.client?.start();
@@ -185,6 +199,8 @@ export class RelayService {
   }
 
   stop(): void {
+    this.stopped = true;
+    this.clearRetry();
     this.client?.stop();
   }
 
@@ -261,7 +277,11 @@ export class RelayService {
     };
 
     this.storeAnswer(entry);
-    await this.deliverAnswer(session, entry);
+
+    if (!this.waitForRetry()) {
+      await this.deliverAnswer(session, entry);
+    }
+
     return true;
   }
 
@@ -274,6 +294,8 @@ export class RelayService {
       Promise.allSettled(sessions.map(session => this.sendSessionDelete(session))),
       new Promise(resolve => setTimeout(resolve, RESET_NOTICE_MS)),
     ]);
+    this.stopped = true;
+    this.clearRetry();
     this.unacked.clear();
     this.repository.saveOutbox([]);
     this.saveSessions([]);
@@ -566,7 +588,7 @@ export class RelayService {
 
     this.unacked.set(key, messageId);
 
-    if (this.storeAnswer(entry)) {
+    if (this.storeAnswer(entry) && !this.waitForRetry()) {
       this.deliverAnswer(session, entry).catch(() => undefined);
     }
   }
@@ -646,11 +668,23 @@ export class RelayService {
       await this.send(session, { type: RelayMessageType.RESPONSE, id: entry.response.requestId, response: entry.response }, RelayTtl.RESPONSE);
       this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
       this.ackRequest(entry.topic, entry.response.requestId);
+      this.retryDelay = RATE_LIMIT_RETRY_MS;
+
+      // The limit cleared: what waited for the retry goes now.
+      if (this.retryTimer) {
+        this.clearRetry();
+        this.retryAnswers();
+      }
     }
     catch (error) {
       if (entry.refused && error instanceof RelayError && GIVE_UP_CODES.includes(error.code)) {
         this.repository.saveOutbox(this.otherAnswers(entry.topic, entry.response.requestId));
         this.giveUpRefusals([entry]);
+      }
+
+      // Acking frees no publish budget, so the answer stays and is sent again once the limit may have cleared.
+      if (error instanceof RelayError && error.code === RATE_LIMITED) {
+        this.scheduleRetry();
       }
 
       throw error;
@@ -670,14 +704,87 @@ export class RelayService {
       this.giveUpRefusals(outbox.filter(entry => !live.includes(entry)));
     }
 
-    // A refusal waits for its request to be delivered again: sent first, the request would arrive unanswered and be
-    // asked anew. Wallet results go at once and ahead of refusals; a request already answered is caught as processed.
-    const results = live.filter(entry => !entry.refused);
-    const refusals = live.filter(entry => entry.refused && this.unacked.has(ackKey(entry.topic, entry.response.requestId)));
+    // A pending retry keeps its back-off; it sends everything stored once it fires.
+    if (this.retryTimer) {
+      return;
+    }
 
-    [...results, ...refusals].forEach((entry) => {
-      this.deliverAnswer(this.findSession(entry.topic)!, entry).catch(() => undefined);
-    });
+    if (this.draining) {
+      this.drainAgain = true;
+      return;
+    }
+
+    this.draining = true;
+    this.drain().catch(() => undefined);
+  }
+
+  // While rate limited or resending, a new answer is only stored: the retry sends wallet results first.
+  private waitForRetry(): boolean {
+    if (this.draining) {
+      this.drainAgain = true;
+    }
+
+    return this.retryTimer !== null || this.draining;
+  }
+
+  // Sends stored answers in turn, wallet results first, and stops at a rate limit, which schedules the next try.
+  private async drain(): Promise<void> {
+    try {
+      do {
+        this.drainAgain = false;
+
+        // A refusal waits for its request to be delivered again: sent first, the request would arrive unanswered and be
+        // asked anew. Wallet results go at once; a request already answered is caught as processed.
+        const live = this.repository.getOutbox().filter(entry => this.findSession(entry.topic));
+        const results = live.filter(entry => !entry.refused);
+        const refusals = live.filter(entry => entry.refused && this.unacked.has(ackKey(entry.topic, entry.response.requestId)));
+
+        for (const entry of [...results, ...refusals]) {
+          // Read again: an answer sent, given up or replaced since the list was taken is skipped.
+          const current = this.repository.getOutbox().find(item => item.topic === entry.topic
+            && item.response.requestId === entry.response.requestId && item.createdAt === entry.createdAt);
+          const session = this.findSession(entry.topic);
+
+          if (!current || !session || (current.refused && !this.unacked.has(ackKey(current.topic, current.response.requestId)))) {
+            continue;
+          }
+
+          try {
+            await this.deliverAnswer(session, current);
+          }
+          catch (error) {
+            if (error instanceof RelayError && (error.code === RATE_LIMITED || error.code === UNAVAILABLE)) {
+              return;
+            }
+          }
+        }
+      } while (this.drainAgain);
+    }
+    finally {
+      // Cleared in the same turn the loop ends, so an answer stored after it is sent directly.
+      this.draining = false;
+    }
+  }
+
+  private scheduleRetry(): void {
+    if (this.retryTimer || this.stopped) {
+      return;
+    }
+
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      this.retryAnswers();
+    }, this.retryDelay);
+    this.retryDelay = Math.min(this.retryDelay * 2, RATE_LIMIT_RETRY_MAX_MS);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+
+    this.retryDelay = RATE_LIMIT_RETRY_MS;
   }
 
   private ackRequest(topic: string, requestId: string): void {
