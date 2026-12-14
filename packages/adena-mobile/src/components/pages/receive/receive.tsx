@@ -39,7 +39,7 @@ const ReceiveOptions = ({ accountName, address, onCopy, onShowQr }: ViewProps): 
   return (
     <View style={styles.body}>
       <View>
-        <View style={styles.account} accessible accessibilityLabel={`${accountName}, ${formatAddress(address)}`}>
+        <View style={styles.account} accessible accessibilityLabel={`${accountName}, ${formatAddress(address)}`} testID='receive-account'>
           <Icon name='wallet' size={22} color={colors.icon.primary} />
           <View style={styles.accountTexts}>
             <Text variant='row' numberOfLines={1}>{accountName}</Text>

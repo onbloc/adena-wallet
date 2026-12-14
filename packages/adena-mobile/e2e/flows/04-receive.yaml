@@ -6,15 +6,22 @@ tags: [wallet]
 - tapOn:
     id: home-receive
 - assertVisible: Receive crypto
-- assertVisible: ${ADDRESS_HEAD}.*
+# The account row reads "<name>, g1xxxx...xxxxxx".
+- assertVisible:
+    id: receive-account
+    text: .*${ADDRESS_HEAD}\.\.\..*
 # Copying confirms at the top and closes the sheet.
-- tapOn: Copy address
+- tapOn:
+    id: receive-copy
 - assertVisible: Address copied
+- assertNotVisible:
+    id: receive-show-qr
 - assertVisible:
     id: home-send
 - tapOn:
     id: home-receive
-- tapOn: Show QR
+- tapOn:
+    id: receive-show-qr
 - assertVisible: Scan a QR code
 # The sheet has no X; it is dragged down by its handle.
 - swipe:
