@@ -23,4 +23,5 @@ appId: ${APP_ID}
     timeout: 20000
 - tapOn:
     id: select-accounts-submit
+- runFlow: skip-import-backup.yaml
 - runFlow: set-password.yaml

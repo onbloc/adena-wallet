@@ -69,5 +69,6 @@ tags: [onboarding, smoke]
     centerElement: true
 - tapOn:
     id: select-accounts-submit
+- runFlow: ../subflows/skip-import-backup.yaml
 - runFlow: ../subflows/set-password.yaml
 - assertVisible: ${ADDRESS_HEAD}.*

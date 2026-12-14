@@ -7,11 +7,12 @@ import { AddressBookEntry } from '../domain/address-book';
 import { NftCollection, NftItem } from '../domain/nft';
 
 // Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
-// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > PushNotifications? > ProtectWallet > CreatePassword,
+// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > (BackupMethod > BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword,
 // or ImportMethod > RestoreBackup > PushNotifications? > ProtectWallet > CreatePassword.
 export type OnboardingStackParamList = {
   Welcome: undefined;
-  BackupMethod: undefined;
+  // `imported` offers only the cloud backup, for a phrase the user already holds.
+  BackupMethod: { imported?: boolean } | undefined;
   BackupPhrase: undefined;
   VerifyPhrase: undefined;
   BackupPassword: undefined;

@@ -10,6 +10,7 @@ import { HdAccountCandidate, HdAccountPreview } from '../../../services/hd-accou
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../../utils/amount';
+import { useCloudProvider } from '../use-cloud-restore';
 
 export const ACCOUNT_PAGE_SIZE = 5;
 
@@ -25,6 +26,8 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const setHdIndexes = useOnboardingStore(state => state.setHdIndexes);
   const setPhraseSaved = useOnboardingStore(state => state.setPhraseSaved);
   const showToast = useToastStore(state => state.show);
+  // A cloud backup can still be added for the imported phrase; the step is skipped without a provider.
+  const cloudProvider = useCloudProvider({ forRestore: false });
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState<Set<number>>(() => new Set([0]));
   const [loadingMore, setLoadingMore] = useState(false);
@@ -136,7 +139,13 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
     setHdIndexes(indexes);
     // An imported phrase is one the user already has.
     setPhraseSaved(true);
-    navigation.navigate(AFTER_WALLET_SETUP);
+
+    if (cloudProvider) {
+      navigation.navigate('BackupMethod', { imported: true });
+    }
+    else {
+      navigation.navigate(AFTER_WALLET_SETUP);
+    }
   };
 
   const accounts: SelectAccountOption[] = candidates.map(candidate => ({

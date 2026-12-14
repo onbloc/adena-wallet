@@ -64,7 +64,29 @@ describe('SelectAccountsScreen', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(useOnboardingStore.getState().hdIndexes).toEqual([5, 7]);
+    // With a cloud provider the imported phrase may still be backed up there.
+    expect(navigation.navigate).toHaveBeenCalledWith('BackupMethod', { imported: true });
+  });
+
+  it('skips the backup step without a cloud provider', async () => {
+    const env = createTestContainer({ cloudBackup: { available: false } });
+    const { navigation } = await renderScreen(SelectAccountsScreen, { env });
+
+    await screen.findByTestId('select-account-4');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+  });
+
+  it('shows the search for wallets until the first accounts are derived', async () => {
+    await renderScreen(SelectAccountsScreen);
+
+    expect(screen.getByText('Searching for wallets')).toBeTruthy();
+    expect(screen.getByText('Your wallets will appear below.')).toBeTruthy();
+    expect(screen.getByTestId('select-accounts-searching')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    expect(await screen.findByText('Select wallets to import', undefined, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.queryByTestId('select-accounts-searching')).toBeNull();
   });
 
   it('holds Import until every listed balance has loaded', async () => {
