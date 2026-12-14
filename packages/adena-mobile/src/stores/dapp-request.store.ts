@@ -28,9 +28,10 @@ interface DappRequestState {
   requeueActive: () => void;
 }
 
+// Parsed requests are scoped by their callback too: two relay sessions of one origin may reuse an id.
 const sameItem = (a: QueuedDappRequest, b: QueuedDappRequest): boolean => (typeof a === 'string' || typeof b === 'string'
   ? a === b
-  : a.callbackOrigin === b.callbackOrigin && a.requestId === b.requestId);
+  : a.callbackOrigin === b.callbackOrigin && a.requestId === b.requestId && a.callbackUrl === b.callbackUrl);
 
 const itemOf = (active: ActiveDappRequest): QueuedDappRequest => active.url ?? active.request;
 

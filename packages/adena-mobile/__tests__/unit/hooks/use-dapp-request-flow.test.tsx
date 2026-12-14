@@ -231,6 +231,31 @@ describe('useDappRequestFlow', () => {
     expect(result.current).toMatchObject({ codeReviewPending: false, canApprove: true, expandedCode: ['0:1'] });
   });
 
+  it('asks to review the code again for another request with the same id', async () => {
+    const dapp = createDapp();
+    const code = [{ name: 'a.gno', body: 'package main' }];
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Run', details: [], code }] });
+    const container = { dappService: dapp } as unknown as AppContainer;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <ContainerProvider container={container}><QueryClientProvider client={client}>{children}</QueryClientProvider></ContainerProvider>
+    );
+    const relayed = (topic: string): DappRequest => ({ ...request(DappMethod.SIGN_AND_BROADCAST, '1'), callbackUrl: `adena://relay/${topic}` });
+    const { result, rerender } = await renderHook(
+      ({ req }: { req: DappRequest }) => useDappRequestFlow(req, { allowCrossNetwork: false }),
+      { wrapper, initialProps: { req: relayed('a'.repeat(64)) } },
+    );
+
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    await act(async () => result.current.toggleCode('0:0'));
+    expect(result.current.codeReviewPending).toBe(false);
+
+    await rerender({ req: relayed('b'.repeat(64)) });
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    expect(result.current).toMatchObject({ codeReviewPending: true, canApprove: false, expandedCode: [] });
+  });
+
   it('warns about a dApp fee far above the estimate', async () => {
     const dapp = createDapp();
 

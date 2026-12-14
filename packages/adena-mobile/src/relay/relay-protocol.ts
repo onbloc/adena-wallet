@@ -15,6 +15,8 @@ export const RELAY_CALLBACK_HOST = 'relay';
 
 // A pairing QR is valid for at most this long after it was made.
 export const PAIRING_MAX_AGE_MS = 10 * 60 * 1000;
+// How far the dApp's clock may run ahead of the phone's when it sets the QR deadline.
+export const PAIRING_CLOCK_SKEW_MS = 2 * 60 * 1000;
 export const RELAY_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Seconds the relay keeps each message for a peer that is offline.
@@ -102,7 +104,7 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
   const peerPublicKey = decodePublicKey(getQueryParam(url, 'pub') ?? invalid('pub is missing'), 'pub');
   const expiresAt = Number(getQueryParam(url, 'expiresAt') ?? Number.NaN);
 
-  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS) {
+  if (!Number.isSafeInteger(expiresAt) || expiresAt > now + PAIRING_MAX_AGE_MS + PAIRING_CLOCK_SKEW_MS) {
     invalid('expiresAt must be within 10 minutes');
   }
 
@@ -110,7 +112,8 @@ export const parseRelayPairingUrl = (url: string, now: number = Date.now()): Rel
     throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This QR code has expired');
   }
 
-  return { key, topic: relayTopicOf(key), peerPublicKey, expiresAt };
+  // A code from a clock running ahead is accepted, but never waited on longer than the pairing lifetime.
+  return { key, topic: relayTopicOf(key), peerPublicKey, expiresAt: Math.min(expiresAt, now + PAIRING_MAX_AGE_MS) };
 };
 
 const asObject = (value: unknown): Record<string, unknown> =>

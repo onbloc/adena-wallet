@@ -237,7 +237,8 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   const riskBlocks = risk?.level === DappRisk.MALICIOUS && !riskAcknowledged;
   const estimated = prepared.data?.estimatedFee ? parseCoin(prepared.data.estimatedFee.gasFee) : null;
   const codeIds = messages.flatMap((message, position) => (message.code ?? []).map((_, file) => `${position}:${file}`));
-  const reviewKey = request?.requestId ?? '';
+  // Another request may reuse the id (e.g. from another relay session), so its code is reviewed again.
+  const reviewKey = digest;
   const [review, setReview] = useState<{ key: string; expanded: string[]; viewed: string[] }>({ key: reviewKey, expanded: [], viewed: [] });
   const current = review.key === reviewKey ? review : { key: reviewKey, expanded: [], viewed: [] };
   const codeReviewPending = codeIds.some(id => !current.viewed.includes(id));

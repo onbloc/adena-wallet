@@ -5,6 +5,7 @@ import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { catchError } from '../../helpers/service-fakes';
@@ -522,6 +523,64 @@ describe('DappService', () => {
       expect(readResponse(service.answerDuplicate(txRequest({ method: 'sign-transaction' })))).toEqual({
         requestId: 'req-1', status: 'failure', error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' },
       });
+    });
+
+    it('keeps the outcome of a relay request to the account of its session', async () => {
+      const { container, txRequest, gno, account } = await setup();
+      // Without the relay session check: only the processed-request scoping is under test.
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const relayed = (topic: string, accountId: string) => ({ ...txRequest(), callbackUrl: relayCallbackUrl(topic), accountId });
+      const viaA = relayed('a'.repeat(64), account.id);
+      // The same app's session on another account reuses the id.
+      const otherAccount = relayed('b'.repeat(64), 'other-account');
+      const context = service.resolveContext(viaA);
+      const { draft } = await service.prepareTransaction(viaA, context);
+
+      expect(parseRelayCallbackUrl(await service.approveTransaction(viaA, context, draft) ?? '')?.response).toMatchObject({ status: 'success' });
+      expect(service.isProcessed(viaA)).toBe(true);
+
+      expect(service.isProcessed(otherAccount)).toBe(false);
+      expect(service.isProcessed(txRequest())).toBe(false);
+      expect(service.broadcastOf(otherAccount)).toBeUndefined();
+      expect(parseRelayCallbackUrl(service.reject(otherAccount) ?? '')?.response).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+      expect(parseRelayCallbackUrl(service.answerDuplicate(viaA) ?? '')?.response).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it('answers a request repeated after re-pairing with the first outcome instead of broadcasting again', async () => {
+      const { container, txRequest, gno, account } = await setup();
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const first = { ...txRequest(), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const repaired = { ...first, callbackUrl: relayCallbackUrl('c'.repeat(64)) };
+      const context = service.resolveContext(first);
+      const { draft } = await service.prepareTransaction(first, context);
+
+      await service.approveTransaction(first, context, draft);
+
+      expect(service.isProcessed(repaired)).toBe(true);
+      expect(parseRelayCallbackUrl(service.answerDuplicate(repaired) ?? '')).toMatchObject({
+        topic: 'c'.repeat(64), response: { status: 'success', data: { hash: 'HASH' } },
+      });
+      expect(await codeOf(() => service.approveTransaction(repaired, context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it('keeps connect requests of different pairings apart', async () => {
+      const { container, service } = await setup();
+      const connect = (topic: string) => ({ ...service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'p1' }))), callbackUrl: relayCallbackUrl(topic) });
+      const guarded = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+
+      guarded.reject(connect('a'.repeat(64)));
+      expect(guarded.isProcessed(connect('a'.repeat(64)))).toBe(true);
+      expect(guarded.isProcessed(connect('b'.repeat(64)))).toBe(false);
+    });
+
+    it('keeps the origin and id key for deep links', async () => {
+      const env = createTestContainer();
+      const request = env.container.dappService.parseRequestUrl(buildDappRequestUrl(payload()));
+
+      env.container.dappService.reject(request);
+      expect(JSON.parse(env.keyValueStore.getString('processed-dapp-requests') ?? '[]')).toMatchObject([{ key: `${ORIGIN}\nreq-1` }]);
     });
 
     it('persists processed requests in storage', async () => {

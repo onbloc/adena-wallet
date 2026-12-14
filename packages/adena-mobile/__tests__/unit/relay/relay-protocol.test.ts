@@ -27,6 +27,12 @@ describe('pairing links', () => {
     expect(parseRelayPairingUrl(url, NOW)).toEqual({ key: KEY, topic: relayTopicOf(KEY), peerPublicKey: PEER, expiresAt: NOW + 60_000 });
   });
 
+  it('accepts a code from a clock running up to 2 minutes ahead, capped at 10 minutes', () => {
+    const url = pairingUrl(`v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 12 * 60_000}`);
+
+    expect(parseRelayPairingUrl(url, NOW).expiresAt).toBe(NOW + 10 * 60_000);
+  });
+
   it('accepts only the exact pair host', () => {
     expect(isRelayPairingUrl('adena://pairing?v=1')).toBe(false);
     expect(isRelayPairingUrl('adena://pair.evil?v=1')).toBe(false);
@@ -39,7 +45,7 @@ describe('pairing links', () => {
     ['a short key', `v=1&key=${Buffer.alloc(16).toString('base64url')}&${PUB}&expiresAt=${NOW + 1000}`, 'key must be 32 bytes'],
     ['no dApp public key', `v=1&key=${KEY_PARAM}&expiresAt=${NOW + 1000}`, 'pub is missing'],
     ['a low-order dApp public key', `v=1&key=${KEY_PARAM}&pub=${LOW_ORDER}&expiresAt=${NOW + 1000}`, 'pub is not a usable X25519 key'],
-    ['a deadline too far ahead', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 11 * 60_000}`, 'expiresAt must be within 10 minutes'],
+    ['a deadline too far ahead', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW + 12 * 60_000 + 1}`, 'expiresAt must be within 10 minutes'],
     ['no deadline', `v=1&key=${KEY_PARAM}&${PUB}`, 'expiresAt must be within 10 minutes'],
     ['an expired code', `v=1&key=${KEY_PARAM}&${PUB}&expiresAt=${NOW - 1}`, 'This QR code has expired'],
   ])('rejects %s', (_, params, message) => {

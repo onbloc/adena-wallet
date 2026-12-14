@@ -4,6 +4,7 @@ import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
 import { Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
+import { relayCallbackTopic } from '../relay/relay-protocol';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
@@ -78,7 +79,19 @@ const fromProcessed = ({ state, tx, error }: ProcessedDappRequest): ResponseBody
 const answerUrl = (request: DappRequest, response: ResponseBody): string | null =>
   (request.callbackUrl ? buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...response }) : null);
 
-const processedKey = (request: DappRequest): string => `${request.callbackOrigin}\n${request.requestId}`;
+// Relay session requests are scoped to the session's account (a re-paired session keeps it), pairing requests
+// to their pairing topic; deep links keep the origin and id key. Relay keys are JSON, so no dApp-chosen id can collide.
+const processedKey = (request: DappRequest): string => {
+  const { callbackOrigin, requestId, accountId, callbackUrl } = request;
+
+  if (accountId !== undefined) {
+    return JSON.stringify([callbackOrigin, requestId, 'account', accountId]);
+  }
+
+  const topic = callbackUrl ? relayCallbackTopic(callbackUrl) : null;
+
+  return topic ? JSON.stringify([callbackOrigin, requestId, 'topic', topic]) : `${callbackOrigin}\n${requestId}`;
+};
 
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
   const fee = parseCoin(requested.gasFee);
