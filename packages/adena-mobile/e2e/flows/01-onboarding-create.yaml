@@ -57,24 +57,36 @@ tags: [onboarding, smoke]
       - evalScript: ${output.n = output.n + 1}
 - tapOn:
     id: backup-continue
-- assertVisible: Verify your recovery phrase
+- assertVisible: Let.s confirm you got it right
 - assertVisible:
     id: verify-phrase-continue
     enabled: false
-# Each field label reads "Word #N"; type the N-th word.
-- copyTextFrom:
-    id: verify-word-0-label
-- tapOn:
-    id: verify-word-0
-- inputText: "${output.words[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
-- copyTextFrom:
-    id: verify-word-1-label
-- tapOn:
-    id: verify-word-1
-- inputText: "${output.words[parseInt(maestro.copiedText.replace('Word #', ''), 10) - 1]}"
-- runFlow: ../subflows/dismiss-keyboard.yaml
+# Put the words back in order: each tap fills the next empty slot. A repeated word has one chip per occurrence,
+# and a placed chip is disabled, so the next enabled chip with that word is the one to tap.
+- evalScript: ${output.n = 0}
+- repeat:
+    times: 24
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: verify-chip-.*
+            text: ${output.words[output.n]}
+            enabled: true
+          visibilityPercentage: 100
+      - tapOn:
+          id: verify-chip-.*
+          text: ${output.words[output.n]}
+          enabled: true
+      - evalScript: ${output.n = output.n + 1}
+- assertVisible:
+    id: verify-phrase-continue
+    enabled: true
 - tapOn:
     id: verify-phrase-continue
+- assertVisible: Before you finish...
+- tapOn: I understand.*
+- tapOn:
+    id: verify-finish-continue
 - runFlow: ../subflows/skip-protect.yaml
 - assertVisible:
     id: password-input

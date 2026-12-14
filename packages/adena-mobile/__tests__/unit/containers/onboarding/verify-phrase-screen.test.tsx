@@ -1,41 +1,77 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 
+import { SHEET_EXIT_MS } from '../../../../src/components/molecules';
 import { VerifyPhraseScreen } from '../../../../src/containers/onboarding/verify-phrase-screen';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { renderScreen, resetStores } from '../../../helpers/render-screen';
 
 const PHRASE = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+const WORDS = PHRASE.split(' ');
+
+const pickInOrder = async (words: string[]): Promise<void> => {
+  for (const word of words) {
+    await fireEvent.press(screen.getByText(word, { exact: true }));
+  }
+};
 
 describe('VerifyPhraseScreen', () => {
   beforeEach(() => {
     resetStores();
     useOnboardingStore.setState({ mnemonic: PHRASE });
-    // Picks positions 3 and 8 (indexes 2 and 7).
-    jest.spyOn(Math, 'random').mockReturnValueOnce(2 / 12).mockReturnValueOnce(6 / 11);
+    jest.useFakeTimers();
   });
 
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
 
-  it('asks for two words and continues only when both match', async () => {
+  it('continues once the words are in order and the user acknowledges it', async () => {
     const { navigation } = await renderScreen(VerifyPhraseScreen);
 
-    expect(screen.getByText('Word #3')).toBeTruthy();
-    expect(screen.getByText('Word #8')).toBeTruthy();
+    expect(screen.getAllByText('Select word')).toHaveLength(12);
+    await pickInOrder(WORDS);
+    expect(screen.queryByTestId('verify-phrase-error')).toBeNull();
 
-    await fireEvent.changeText(screen.getByTestId('verify-word-0'), 'able');
-    await fireEvent.changeText(screen.getByTestId('verify-word-1'), 'absorb');
-    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-
-    expect(screen.getAllByText('Incorrect word. Check your recovery phrase.')).toHaveLength(1);
-    expect(navigation.navigate).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('verify-phrase-continue'));
+    expect(screen.getByText('Before you finish...')).toBeTruthy();
     expect(useOnboardingStore.getState().phraseSaved).toBe(false);
 
-    await fireEvent.changeText(screen.getByTestId('verify-word-1'), ' Abstract');
-    expect(screen.queryByText('Incorrect word. Check your recovery phrase.')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    await fireEvent.press(screen.getByRole('checkbox'));
+    await fireEvent.press(screen.getByTestId('verify-finish-continue'));
+    await act(() => jest.advanceTimersByTime(SHEET_EXIT_MS));
 
     expect(useOnboardingStore.getState().phraseSaved).toBe(true);
     expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+  });
+
+  it('keeps Continue off for a wrong order until it is fixed', async () => {
+    const { navigation } = await renderScreen(VerifyPhraseScreen);
+
+    await pickInOrder([WORDS[1], WORDS[0], ...WORDS.slice(2)]);
+    expect(screen.getByTestId('verify-phrase-error')).toBeTruthy();
+    expect(screen.getByTestId('verify-phrase-continue')).toBeDisabled();
+
+    // Clearing the first two slots and picking again fixes the order.
+    await fireEvent.press(screen.getByTestId('verify-slot-1'));
+    await fireEvent.press(screen.getByTestId('verify-slot-2'));
+    await pickInOrder([WORDS[0], WORDS[1]]);
+
+    expect(screen.queryByTestId('verify-phrase-error')).toBeNull();
+    expect(screen.getByTestId('verify-phrase-continue')).toBeEnabled();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it('stays when the acknowledgement is dismissed', async () => {
+    const { navigation } = await renderScreen(VerifyPhraseScreen);
+
+    await pickInOrder(WORDS);
+    await fireEvent.press(screen.getByTestId('verify-phrase-continue'));
+    await fireEvent.press(screen.getByTestId('verify-finish-back'));
+    await act(() => jest.advanceTimersByTime(SHEET_EXIT_MS));
+
+    expect(useOnboardingStore.getState().phraseSaved).toBe(false);
+    expect(navigation.navigate).not.toHaveBeenCalled();
   });
 
   it('goes back to the phrase', async () => {

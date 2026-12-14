@@ -1,4 +1,4 @@
-import React, { PropsWithChildren, ReactElement, use } from 'react';
+import React, { PropsWithChildren, ReactElement, ReactNode, use } from 'react';
 import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13,6 +13,8 @@ export interface SheetFrameProps {
   description?: string;
   // Glyph tile above the title; replaces the close button.
   icon?: IconName;
+  // Shown above the title in place of the icon, e.g. the value the sheet asks about.
+  lead?: ReactNode;
   hideClose?: boolean;
   // Shows the close button; omitted while the sheet cannot be dismissed.
   onClose?: () => void;
@@ -20,7 +22,7 @@ export interface SheetFrameProps {
 
 // Sheet chrome: grabber, title, close button, description and a 24px inset. The sheet runs under the home
 // indicator or navigation bar, so the bottom inset is kept clear, except above the iOS keyboard.
-export const SheetFrame = ({ title, description, icon, hideClose, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
+export const SheetFrame = ({ title, description, icon, lead, hideClose, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -42,7 +44,8 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
     >
       <View {...dragHandlers} style={styles.dragArea} testID='sheet-drag-area'>
         <View style={styles.handle} />
-        {icon && (
+        {lead}
+        {icon && !lead && (
           <View style={styles.iconTile}>
             <Icon name={icon} size={24} color={colors.icon.primary} />
           </View>
@@ -51,14 +54,14 @@ export const SheetFrame = ({ title, description, icon, hideClose, onClose, child
           {/* A blank title only keeps the row height (e.g. under an editor's own header), so it is not announced. */}
           <Text
             variant='largeTitle'
-            style={[styles.title, icon && styles.decisionTitle]}
+            style={[styles.title, (icon !== undefined || lead !== undefined) && styles.decisionTitle]}
             accessibilityRole={blankTitle ? undefined : 'header'}
             accessibilityElementsHidden={blankTitle}
             importantForAccessibility={blankTitle ? 'no-hide-descendants' : undefined}
           >
             {title}
           </Text>
-          {onClose && !icon && !hideClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
+          {onClose && !icon && !lead && !hideClose && <IconButton icon='close' variant='primary' accessibilityLabel='Close' onPress={onClose} />}
         </View>
       </View>
       {description && <Text variant='meta' color='secondary'>{description}</Text>}

@@ -4,53 +4,69 @@ import React from 'react';
 import { VerifyPhrasePage, VerifyPhrasePageProps } from '../../../../src/components/pages';
 import { renderPage } from './render-page';
 
+const WORDS = ['abandon', 'ability', 'able', 'about'];
+
 const props = (overrides: Partial<VerifyPhrasePageProps> = {}): VerifyPhrasePageProps => ({
-  words: [{ position: 3, value: '' }, { position: 8, value: '' }],
-  onChangeWord: jest.fn(),
+  slots: [null, null, null, null],
+  chips: [3, 1, 0, 2].map((position, key) => ({ key, word: WORDS[position], used: false })),
+  onPickChip: jest.fn(),
+  onClearSlot: jest.fn(),
+  incorrect: false,
+  canContinue: false,
   onContinue: jest.fn(),
   onBack: jest.fn(),
+  finishSheet: { visible: false, onBack: jest.fn(), onContinue: jest.fn() },
   ...overrides,
 });
 
 describe('VerifyPhrasePage', () => {
-  it('asks for each word by its position and reports edits by field', async () => {
+  it('shows an empty slot per word and the shuffled words', async () => {
     const page = props();
 
     await renderPage(<VerifyPhrasePage {...page} />);
 
-    expect(screen.getByText('Verify your recovery phrase')).toBeTruthy();
-    expect(screen.getByText('Word #3')).toBeTruthy();
-    expect(screen.getByText('Word #8')).toBeTruthy();
-    await fireEvent.changeText(screen.getByTestId('verify-word-1'), 'abstract');
-    expect(page.onChangeWord).toHaveBeenCalledWith(1, 'abstract');
+    expect(screen.getByText('Let’s confirm you got it right')).toBeTruthy();
+    expect(screen.getAllByText('Select word')).toHaveLength(4);
+    await fireEvent.press(screen.getByText('able'));
+    expect(page.onPickChip).toHaveBeenCalledWith(3);
+    expect(screen.getByTestId('verify-phrase-continue')).toBeDisabled();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     expect(page.onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps Continue off until every word is entered', async () => {
-    const page = props({ words: [{ position: 3, value: 'able' }, { position: 8, value: ' ' }] });
+  it('clears a filled slot and ignores used chips', async () => {
+    const page = props({
+      slots: ['abandon', null, null, null],
+      chips: [3, 1, 0, 2].map((position, key) => ({ key, word: WORDS[position], used: position === 0 })),
+    });
 
     await renderPage(<VerifyPhrasePage {...page} />);
-    await fireEvent.press(screen.getByTestId('verify-phrase-continue'));
-    await fireEvent(screen.getByTestId('verify-word-1'), 'submitEditing');
+    await fireEvent.press(screen.getByTestId('verify-slot-1'));
+    expect(page.onClearSlot).toHaveBeenCalledWith(0);
 
-    expect(page.onContinue).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByTestId('verify-chip-2'));
+    expect(page.onPickChip).not.toHaveBeenCalled();
   });
 
-  it('continues from the button or the last field once filled', async () => {
-    const page = props({ words: [{ position: 3, value: 'able' }, { position: 8, value: 'abstract' }] });
+  it('flags a wrong order', async () => {
+    await renderPage(<VerifyPhrasePage {...props({ slots: ['ability', 'abandon', 'able', 'about'], incorrect: true })} />);
 
-    await renderPage(<VerifyPhrasePage {...page} />);
-    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    await fireEvent(screen.getByTestId('verify-word-1'), 'submitEditing');
-
-    expect(page.onContinue).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('verify-phrase-error')).toBeTruthy();
+    expect(screen.getByTestId('verify-phrase-continue')).toBeDisabled();
   });
 
-  it('marks a wrong word', async () => {
-    await renderPage(<VerifyPhrasePage {...props({ words: [{ position: 3, value: 'able' }, { position: 8, value: 'absorb', incorrect: true }] })} />);
+  it('asks for the acknowledgement before finishing', async () => {
+    const finishSheet = { visible: true, onBack: jest.fn(), onContinue: jest.fn() };
 
-    expect(screen.getAllByText('Incorrect word. Check your recovery phrase.')).toHaveLength(1);
+    await renderPage(<VerifyPhrasePage {...props({ slots: WORDS, canContinue: true, finishSheet })} />);
+
+    expect(screen.getByText('Before you finish...')).toBeTruthy();
+    expect(screen.getByTestId('verify-finish-continue')).toBeDisabled();
+    await fireEvent.press(screen.getByRole('checkbox'));
+    await fireEvent.press(screen.getByTestId('verify-finish-continue'));
+    expect(finishSheet.onContinue).toHaveBeenCalledTimes(1);
+    await fireEvent.press(screen.getByTestId('verify-finish-back'));
+    expect(finishSheet.onBack).toHaveBeenCalledTimes(1);
   });
 });
