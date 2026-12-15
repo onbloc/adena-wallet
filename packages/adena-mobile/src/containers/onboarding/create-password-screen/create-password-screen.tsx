@@ -113,17 +113,31 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
   };
 
-  // Chosen on the protect step; a failure or cancel never blocks onboarding.
+  // Chosen on the protect step: turns on App access, then Transactions. A failure or cancel never blocks onboarding.
   const enableBiometricsIfChosen = async (): Promise<void> => {
+    let label: string;
+
     try {
-      if (enableBiometrics && await walletService.getBiometryKind()) {
-        await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
-        // Enabling protects opening the app and transacting alike.
-        await walletService.enableTransactionBiometrics(ENABLE_BIOMETRICS_PROMPT);
+      const kind = enableBiometrics ? await walletService.getBiometryKind() : null;
+
+      if (!kind) {
+        return;
       }
+
+      label = getBiometryLabel(kind) ?? 'Biometrics';
+      await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
     }
     catch {
       showToast('Biometric unlock could not be enabled', 'warning');
+      return;
+    }
+
+    // App access stays on when only this second prompt fails or is cancelled.
+    try {
+      await walletService.enableTransactionBiometrics(ENABLE_BIOMETRICS_PROMPT);
+    }
+    catch {
+      showToast(`${label} is on for unlocking, but not for transactions. You can turn it on in Settings.`, 'warning');
     }
   };
 

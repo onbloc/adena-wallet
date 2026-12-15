@@ -150,6 +150,39 @@ describe('CreatePasswordScreen', () => {
     expect(useOnboardingStore.getState().mnemonic).toBeNull();
     expect(walletService.lock).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled');
+    expect(walletService.enableTransactionBiometrics).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['is cancelled', new AppError(AppErrorCode.BIOMETRICS_CANCELED)],
+    ['fails', new Error('Keychain write failed')],
+  ])('keeps App access and says transactions are off when the second prompt %s', async (_case, error) => {
+    useOnboardingStore.setState({ enableBiometrics: true });
+    walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+    walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
+    walletService.enableTransactionBiometrics.mockRejectedValue(error);
+    await fillAndSubmit();
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    expect(walletService.enableBiometricUnlock).toHaveBeenCalledTimes(1);
+    expect(walletService.lock).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toast).toMatchObject({
+      tone: 'warning',
+      message: 'Face ID is on for unlocking, but not for transactions. You can turn it on in Settings.',
+    });
+  });
+
+  it('names the device biometrics when only transactions could not be turned on', async () => {
+    useOnboardingStore.setState({ enableBiometrics: true });
+    walletService.getBiometryKind.mockResolvedValue(BiometryKind.FINGERPRINT);
+    walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
+    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    await fillAndSubmit();
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    expect(useToastStore.getState().toast?.message).toBe('Touch ID is on for unlocking, but not for transactions. You can turn it on in Settings.');
   });
 
   it('still opens the wallet when the biometry check fails', async () => {
