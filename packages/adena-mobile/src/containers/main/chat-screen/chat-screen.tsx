@@ -17,6 +17,7 @@ import { useAiDraftReview } from '../../../hooks/use-ai-draft-review';
 import { ChatBalanceSet } from '../../../hooks/use-chat-balances';
 import { useChatCards } from '../../../hooks/use-chat-cards';
 import { ChatNftSet } from '../../../hooks/use-chat-nfts';
+import { useChatSessionReview } from '../../../hooks/use-chat-session-review';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -48,8 +49,9 @@ const mergeActivities = (current: ActivitySet | undefined, address: string | und
   return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')) };
 };
 
-const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken }: {
+const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken }: {
   wallet: WalletSnapshot;
+  navigation: NativeStackScreenProps<MainStackParamList, 'Chat'>['navigation'];
   onBack: () => void;
   onOpenHistory: () => void;
   onOpenActivity: () => void;
@@ -82,14 +84,34 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
   const [transactionSets, setTransactionSets] = useState<Record<string, Activity>>({});
   const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
   const scope = { networkId: network.id, accountId: account?.id ?? '' };
-  const isCurrentScope = (): boolean => {
+  const isCurrentScope = useCallback((): boolean => {
     const selectedAccount = accountService.getCurrentAccount();
     const selectedNetwork = networkService.getCurrentNetwork();
 
     return mountedRef.current && selectedAccount?.id === account?.id && (selectedAccount && account ? accountIdentity(selectedAccount) === accountIdentity(account) : selectedAccount === account)
       && selectedNetwork.id === network.id && selectedNetwork.chainId === network.chainId
       && selectedNetwork.rpcUrl === network.rpcUrl && assistant.isSupported(selectedNetwork);
-  };
+  }, [account, accountService, assistant, network, networkService]);
+
+  const approveChatSignIn = useCallback((signal: AbortSignal): Promise<boolean> => new Promise((resolve) => {
+    if (signal.aborted || !isCurrentScope()) {
+      resolve(false);
+      return;
+    }
+
+    const finish = (approved: boolean): void => {
+      signal.removeEventListener('abort', cancel);
+      resolve(approved && !signal.aborted && isCurrentScope());
+    };
+    const cancel = (): void => finish(false);
+
+    signal.addEventListener('abort', cancel, { once: true });
+    Alert.alert('Sign in to Chat', 'Prove you own this wallet to use Chat. This only signs a login message and does not submit a transaction.', [
+      { text: 'Cancel', style: 'cancel', onPress: cancel },
+      { text: 'Sign in', onPress: (): void => finish(true) },
+    ], { cancelable: true, onDismiss: cancel });
+  }), [isCurrentScope]);
+  const { mode: realmCallExecution, add: addSessionProposal, cancel: cancelSessionReview, refresh: refreshSession, props: sessionProps } = useChatSessionReview(wallet, isCurrentScope, approveChatSignIn);
 
   // What became of a draft: shown on its card and kept in the history, in the reply still running or already saved.
   const settled = useCallback((id: string, outcome: AiDraftOutcome, message?: string): void => {
@@ -122,15 +144,16 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
     }
   }, [invalidateReview, settled]);
 
-  const stop = useCallback((turnOnly = false): void => {
+  const stop = useCallback((turnOnly = false, discard = false): void => {
     activeRef.current?.abort();
+    cancelSessionReview(turnOnly ? recordRef.current?.id : undefined, discard);
 
     for (const id of draftsRef.current.keys()) {
       if (!turnOnly || turnDraftsRef.current.has(id)) {
         dismissDraft(id);
       }
     }
-  }, [dismissDraft]);
+  }, [cancelSessionReview, dismissDraft]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -138,9 +161,15 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
     // Only a real background ends the reply and cancels what is waiting; `inactive` also covers Face ID prompts, system
     // overlays and focus changes.
+    let wasBackgrounded = false;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
+        wasBackgrounded = true;
         stop();
+      }
+      else if (state === 'active' && wasBackgrounded) {
+        wasBackgrounded = false;
+        void refreshSession();
       }
     });
 
@@ -150,7 +179,15 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
       drafts.clear();
       subscription.remove();
     };
-  }, [stop]);
+  }, [refreshSession, stop]);
+
+  useEffect(() => {
+    void refreshSession();
+
+    return navigation.addListener('focus', (): void => {
+      void refreshSession();
+    });
+  }, [navigation, refreshSession]);
 
   const send = async (): Promise<void> => {
     const prompt = input.trim();
@@ -183,27 +220,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
         setMessages(current => current.map(message => message.id === id ? change(message) : message));
       }
     };
-    const approveSignIn = (): Promise<boolean> => new Promise((resolve) => {
-      const { signal } = controller;
-
-      if (signal.aborted || !isCurrentScope()) {
-        resolve(false);
-        return;
-      }
-
-      const finish = (approved: boolean): void => {
-        signal.removeEventListener('abort', cancel);
-        resolve(approved && !signal.aborted && isCurrentScope());
-      };
-      const cancel = (): void => finish(false);
-
-      signal.addEventListener('abort', cancel, { once: true });
-      Alert.alert('Sign in to Chat', 'Prove you own this wallet to use Chat. This only signs a login message and does not submit a transaction.', [
-        { text: 'Cancel', style: 'cancel', onPress: cancel },
-        { text: 'Sign in', onPress: (): void => finish(true) },
-      ], { cancelable: true, onDismiss: cancel });
-    });
-    const signInScope = { account, network, approveSignIn };
+    const signInScope = { account, network, approveSignIn: (): Promise<boolean> => approveChatSignIn(controller.signal) };
 
     try {
       const conversationId = conversationRef.current ?? await assistant.startConversation(signInScope, controller.signal);
@@ -214,7 +231,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
 
       conversationRef.current = conversationId;
 
-      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal })) {
+      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal, ...(realmCallExecution && { realmCallExecution }) })) {
         if (controller.signal.aborted || !isCurrentScope()) {
           break;
         }
@@ -250,6 +267,9 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
             break;
           }
 
+          case 'session-proposal':
+            addSessionProposal(event.proposal, conversationId, id, realmCallExecution);
+            break;
           case 'nfts':
             setNftSets(current => ({ ...current, [id]: { address: event.address, items: event.items } }));
             remember(turn => ({ ...turn, nfts: { address: event.address, items: event.items } }));
@@ -326,7 +346,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
   }), [messages, cards, prices.data]);
 
   const handleNewChat = (): void => {
-    stop();
+    stop(false, true);
     conversationRef.current = undefined;
     recordRef.current = undefined;
     setDraftTokens([]);
@@ -395,6 +415,7 @@ const Conversation = ({ wallet, onBack, onOpenHistory, onOpenActivity, onOpenNft
         }
       }}
       review={review}
+      sessions={sessionProps}
       onReviewDraft={handleReviewDraft}
       onDismissDraft={dismissDraft}
       onNewChat={handleNewChat}
@@ -422,6 +443,7 @@ export const ChatScreen = ({ navigation }: NativeStackScreenProps<MainStackParam
     <Conversation
       key={`${wallet.account.id}.${accountIdentity(wallet.account)}.${wallet.network.id}.${wallet.network.chainId}.${wallet.network.rpcUrl}`}
       wallet={wallet}
+      navigation={navigation}
       onBack={navigation.goBack}
       onOpenHistory={(): void => navigation.navigate('ChatHistory')}
       onOpenActivity={(): void => navigation.navigate('Main', { screen: 'Activity' })}

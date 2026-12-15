@@ -4,8 +4,9 @@ import { Alert, AppState, AppStateStatus, Linking } from 'react-native';
 
 import { AI_AGENT_SERVER } from '../../../../src/config/ai';
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
+import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../../src/domain/activity';
-import { AiApprovalDraft, AiRunEvent, AiTransferDraft } from '../../../../src/domain/ai';
+import { AiApprovalDraft, AiRunEvent, AiSessionProposal, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
 import { HttpRequest } from '../../../../src/infrastructure/http/http-client';
 import { ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../../src/services/ai-assistant.service';
@@ -905,5 +906,230 @@ describe('ChatScreen balance lookups', () => {
     await fireEvent.press(await screen.findByText('11 GNOT'));
 
     expect(navigation.navigate).not.toHaveBeenCalledWith('TokenDetails', expect.anything());
+  });
+});
+
+describe('ChatScreen session accounts and realm calls', () => {
+  const realm = 'gno.land/r/demo/records';
+  const hash = 'c'.repeat(64);
+
+  const setupOnyx = async () => {
+    const wallet = await setup();
+    const { env, address } = wallet;
+    const network = env.container.networkService.selectNetwork('onyx-1');
+    const service = env.container.aiSessionService;
+    const expiresAt = Date.now() + 300_000;
+    const base = { chainId: network.chainId, masterAddress: address, expiresAt };
+
+    jest.spyOn(service, 'refresh').mockResolvedValue(undefined);
+    jest.spyOn(service, 'activeSession').mockReturnValue(undefined);
+    const checkResult = jest.spyOn(service, 'checkResult').mockResolvedValue(undefined);
+    const report = jest.spyOn(env.container.aiAssistantService, 'reportSessionReview').mockResolvedValue(undefined);
+    const proposedSession: AiSessionProposal = {
+      ...base, id: 'issue', kind: 'session_create', realms: [realm, `${realm}/archive`], spendLimit: '100000', lifetimeSeconds: 900,
+    };
+    const proposedCall: AiSessionProposal = {
+      ...base,
+      id: 'call',
+      kind: 'session_call',
+      realm,
+      func: 'Save',
+      args: [{ name: 'message', type: 'string', value: '  hi, "wallet"  ' }, { name: 'count', type: 'int64', value: '9007199254740993' }],
+    };
+    const localSession = {
+      accountId: wallet.account.id,
+      masterAddress: address,
+      address: RECIPIENT,
+      publicKey: '',
+      expiresAt: Math.floor(expiresAt / 1000),
+      allowPaths: [`vm/exec:${realm}`],
+      spendLimit: '100000',
+      state: 'active' as const,
+    };
+
+    return { ...wallet, network, service, checkResult, report, proposedSession, proposedCall, localSession };
+  };
+
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  it('asks for an explicit realm signer and does not accept a mismatched proposal', async () => {
+    const { env, run, done, network, address, ask } = await setup();
+    const proposal: AiSessionProposal = {
+      id: 'realm',
+      kind: 'realm_call',
+      realm,
+      func: 'ReadRecord',
+      args: [],
+      expiresAt: Date.now() + 300_000,
+      chainId: network.chainId,
+      masterAddress: address,
+    };
+
+    run.mockImplementation(async function* () {
+      yield { type: 'session-proposal', proposal };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+
+    expect(screen.queryByRole('button', { name: 'Session' })).toBeNull();
+    await ask('Call the realm');
+    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeTruthy());
+    expect(run.mock.calls[0][0]).not.toHaveProperty('realmCallExecution');
+    expect(screen.queryByTestId('chat-session-proposal-realm')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Wallet' }));
+    await ask('Call the realm with my wallet');
+    expect(await screen.findByTestId('chat-session-proposal-realm')).toBeTruthy();
+    expect(run.mock.calls[1][0]).toMatchObject({ realmCallExecution: 'wallet' });
+  });
+
+  it('reviews session issuance once and reports confirmation only when it is known', async () => {
+    const { env, run, done, ask, proposedSession, service, checkResult, report } = await setupOnyx();
+    const execute = jest.fn(async (assertCurrent: () => void) => {
+      assertCurrent();
+      return { hash, confirmed: false };
+    });
+    const prepare = jest.spyOn(service, 'prepare').mockResolvedValue({ fee: '150000ugnot', storageDeposit: '10000', execute });
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'session-proposal', proposal: proposedSession };
+      yield { type: 'session-proposal', proposal: proposedSession };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('Create a session');
+    await fireEvent.press(await screen.findByTestId('chat-session-review-issue'));
+
+    const review = within(await screen.findByTestId('chat-session-review-details'));
+
+    expect(review.getByText(realm)).toBeTruthy();
+    expect(review.getByText(`${realm}/archive`)).toBeTruthy();
+    expect(review.getByText('100000 ugnot')).toBeTruthy();
+    expect(review.getByText('15 min')).toBeTruthy();
+    expect(review.getByText(new Date(proposedSession.expiresAt).toISOString())).toBeTruthy();
+    expect(await review.findByText('150000ugnot')).toBeTruthy();
+    expect(review.getByText('10000 ugnot')).toBeTruthy();
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('chat-session-confirm'));
+    expect(await screen.findByText('Submitted — not yet confirmed')).toBeTruthy();
+    expect(report).not.toHaveBeenCalled();
+
+    checkResult.mockResolvedValueOnce({ hash, confirmed: true });
+    await fireEvent.press(screen.getByRole('button', { name: 'Check confirmation' }));
+    expect(await screen.findByText('Confirmed')).toBeTruthy();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: 'thread-1', proposalId: 'issue', result: { status: 'confirmed', tx_hash: hash },
+    }));
+  });
+
+  it('shows exact raw session arguments and warnings, and never retries with the master wallet', async () => {
+    const { env, run, done, ask, proposedCall, service, report } = await setupOnyx();
+    const prepare = jest.spyOn(service, 'prepare').mockRejectedValue(new AppError(AppErrorCode.TRANSACTION_FAILED, 'Simulation failed before signing'));
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'session-proposal', proposal: { ...proposedCall, kind: 'realm_call', id: 'wrong-signer' } };
+      yield { type: 'session-proposal', proposal: proposedCall };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.press(screen.getByRole('button', { name: 'Session' }));
+    await ask('Call with my session');
+
+    expect(await screen.findByTestId('chat-session-proposal-call')).toBeTruthy();
+    expect(screen.queryByTestId('chat-session-proposal-wrong-signer')).toBeNull();
+    expect(run.mock.calls[0][0]).toMatchObject({ realmCallExecution: 'session' });
+
+    await fireEvent.press(screen.getByTestId('chat-session-review-call'));
+    const review = within(await screen.findByTestId('chat-session-review-details'));
+
+    expect(review.getByText('Save')).toBeTruthy();
+    expect(review.getByText('message (string)')).toBeTruthy();
+    expect(review.getByText('"  hi, \\"wallet\\"  "', { normalizer: text => text })).toBeTruthy();
+    expect(review.getByText('9007199254740993')).toBeTruthy();
+    expect(review.getByText('Unreviewed realm code')).toBeTruthy();
+    expect(review.getByText('Raw integer values')).toBeTruthy();
+    expect(await review.findByText('Simulation failed before signing')).toBeTruthy();
+    expect(screen.getByTestId('chat-session-confirm')).toBeDisabled();
+    expect(prepare).toHaveBeenCalledWith(proposedCall, expect.anything(), expect.objectContaining({ chainId: 'onyx-1' }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(report).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByTestId('chat-session-reject-call'));
+    expect(await screen.findByText('Rejected')).toBeTruthy();
+    expect(report).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'thread-1', proposalId: 'call', result: { status: 'rejected' } }));
+  });
+
+  it('blocks a previously approved call from signing after the network changes', async () => {
+    const { env, run, done, ask, proposedCall, service, report, localSession } = await setupOnyx();
+
+    jest.mocked(service.activeSession).mockReturnValue(localSession);
+
+    const signed = jest.fn();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const execute = jest.fn(async (assertCurrent: () => void) => {
+      await gate;
+      assertCurrent();
+      signed();
+      return { hash, confirmed: true };
+    });
+
+    jest.spyOn(service, 'prepare').mockResolvedValue({ fee: '150000ugnot', remaining: '500000', execute });
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'session-proposal', proposal: proposedCall };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.press(screen.getByRole('button', { name: 'Session' }));
+    await ask('Call with my session');
+    await fireEvent.press(await screen.findByTestId('chat-session-review-call'));
+    expect(await screen.findByText('500000 ugnot')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('chat-session-confirm'));
+    expect(execute).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      env.container.networkService.selectNetwork('gnoland-1');
+      useSessionStore.getState().bumpRevision();
+      release?.();
+    });
+
+    expect(screen.queryByTestId('chat-session-proposal-call')).toBeNull();
+    expect(signed).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('only revokes an active session from the explicit revoke confirmation', async () => {
+    const { env, service, localSession, account, network } = await setupOnyx();
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const active = jest.mocked(service.activeSession);
+    const revoke = jest.spyOn(service, 'revoke').mockImplementation(async (_account, _network, assertCurrent) => {
+      assertCurrent();
+      active.mockReturnValue(undefined);
+
+      return { hash, confirmed: true };
+    });
+
+    active.mockReturnValue(localSession);
+    await renderScreen(ChatScreen, { env });
+    const revokeButton = screen.getByRole('button', { name: 'Revoke session' });
+
+    expect(revoke).not.toHaveBeenCalled();
+
+    await fireEvent.press(revokeButton);
+    expect(revoke).not.toHaveBeenCalled();
+    await act(async () => {
+      alert.mock.calls[0][2]?.find(button => button.text === 'Revoke')?.onPress?.();
+    });
+
+    expect(revoke).toHaveBeenCalledWith(account, network, expect.any(Function));
+    expect(screen.queryByTestId('chat-session-status')).toBeNull();
   });
 });

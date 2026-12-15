@@ -12,7 +12,7 @@ import { GnoProvider } from './gno-provider';
 
 export interface GnoSimulation {
   gasUsed: bigint;
-  // Net storage deposit in the native denom's smallest unit.
+  // Storage deposit in the native denom's smallest unit. Session refunds do not restore budget.
   storageDeposit: string;
 }
 
@@ -75,19 +75,19 @@ const coinAmount = (coin: string, denom: string): BigNumber => {
   return parsed && parsed.denom === denom ? new BigNumber(parsed.amount) : new BigNumber(0);
 };
 
-export const netStorageDeposit = (events: Any[], denom: string): string => {
-  let net = new BigNumber(0);
+export const storageDepositCost = (events: Any[], denom: string, includeRefunds = true): string => {
+  let cost = new BigNumber(0);
 
   for (const event of events) {
     if (event.type_url === STORAGE_DEPOSIT_EVENT) {
-      net = net.plus(coinAmount(readEventFee(event.value), denom));
+      cost = cost.plus(coinAmount(readEventFee(event.value), denom));
     }
-    else if (event.type_url === STORAGE_UNLOCK_EVENT) {
-      net = net.minus(coinAmount(readEventFee(event.value), denom));
+    else if (includeRefunds && event.type_url === STORAGE_UNLOCK_EVENT) {
+      cost = cost.minus(coinAmount(readEventFee(event.value), denom));
     }
   }
 
-  return BigNumber.max(net, 0).toFixed(0);
+  return BigNumber.max(cost, 0).toFixed(0);
 };
 
 // tm2-js-client 3.3.0 `estimateGas` sends the base64 text of the tx instead of its bytes, so
@@ -118,9 +118,11 @@ export const simulateGnoTx = async (provider: GnoProvider, tx: Tx, denom: string
     throw toSimulationError(errorType, result.response_base?.log ?? '');
   }
 
+  const includeRefunds = !tx.signatures.some(signature => signature.session_addr);
+
   return {
     gasUsed: BigInt(result.gas_used),
-    storageDeposit: netStorageDeposit(result.response_base?.events ?? [], denom),
+    storageDeposit: storageDepositCost(result.response_base?.events ?? [], denom, includeRefunds),
   };
 };
 

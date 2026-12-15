@@ -113,6 +113,19 @@ describe('AgentServerClient', () => {
     expect(streams[0].headers).toEqual({ ...AUTH_HEADERS, 'Last-Event-ID': '0' });
   });
 
+  it('forwards the explicit realm signer and reports a confirmed session result using wallet authorization', async () => {
+    const { client, collect, requests } = setup([[end(1)]]);
+    const hash = 'a'.repeat(64);
+
+    await collect(client.run({ threadId: 'thread-1', prompt: 'Call Increment', account: ACCOUNT, chainId: 'onyx-1', authorize, realmCallExecution: 'session' }));
+    await client.reportSessionReview('thread-1', 'proposal-1', { status: 'confirmed', tx_hash: hash }, authorize);
+
+    expect(requests).toEqual([
+      expect.objectContaining({ init: expect.objectContaining({ body: expect.objectContaining({ context: { account: ACCOUNT, chain_id: 'onyx-1', locale: 'en', realm_call_execution: 'session' } }) }) }),
+      { url: `${BASE}/session-reviews/thread-1/proposal-1`, init: { method: 'PUT', body: { status: 'confirmed', tx_hash: hash }, headers: AUTH_HEADERS } },
+    ]);
+  });
+
   it('marks a tool result the server flagged as an error', async () => {
     const failed = values(5, { ...RESULT, content: '{"error":"lookup_unavailable"}', status: 'error' });
     const { run, collect } = setup([[failed, end(7)]]);

@@ -1,8 +1,19 @@
-import { Any, decodeTxMessages, MemFile, MemPackage, MsgAddPackage, MsgCall, MsgRun, MsgSend } from '@gnolang/gno-js-client';
+import {
+  Any,
+  decodeTxMessages,
+  MemFile,
+  MemPackage,
+  MsgAddPackage,
+  MsgCall,
+  MsgCreateSession,
+  MsgRevokeSession,
+  MsgRun,
+  MsgSend,
+  secp256k1PubKeyToAny,
+} from '@gnolang/gno-js-client';
 import {
   encodeCharacterSet,
   parseSignCoin,
-  PubKeySecp256k1,
   sortedJsonStringify,
   stringToUTF8,
   Tx,
@@ -13,7 +24,6 @@ import {
 import { TransactionFee } from '../../../domain/transaction';
 import { GnoMemPackage, GnoMessage, GnoMessageType } from './gno-messages';
 
-const SECP256K1_PUBKEY_TYPE = '/tm.PubKeySecp256k1';
 // secp256k1 signatures are r || s, 32 bytes each.
 const SECP256K1_SIGNATURE_LENGTH = 64;
 // Largest int64, the ceiling tm2 puts on both gas_wanted and coin amounts.
@@ -71,6 +81,27 @@ export const encodeGnoMessage = (message: GnoMessage): Any => {
 
       return Any.create({ type_url: message.type, value: MsgRun.encode(msg).finish() });
     }
+
+    case GnoMessageType.AUTH_CREATE_SESSION: {
+      const { value } = message;
+      const msg: MsgCreateSession = {
+        creator: value.creator,
+        session_key: secp256k1PubKeyToAny(value.session_key),
+        expires_at: BigInt(value.expires_at),
+        allow_paths: value.allow_paths,
+        spend_limit: value.spend_limit,
+        spend_period: 0n,
+      };
+
+      return Any.create({ type_url: message.type, value: MsgCreateSession.encode(msg).finish() });
+    }
+
+    case GnoMessageType.AUTH_REVOKE_SESSION: {
+      const { value } = message;
+      const msg: MsgRevokeSession = { creator: value.creator, session_key: secp256k1PubKeyToAny(value.session_key) };
+
+      return Any.create({ type_url: message.type, value: MsgRevokeSession.encode(msg).finish() });
+    }
   }
 };
 
@@ -85,14 +116,11 @@ export const buildUnsignedGnoTx = (messages: GnoMessage[], fee: TransactionFee, 
     memo,
   });
 
-export const buildGnoTxSignature = (publicKey: Uint8Array, signature: Uint8Array): TxSignature =>
-  TxSignature.create({
-    pub_key: {
-      type_url: SECP256K1_PUBKEY_TYPE,
-      value: PubKeySecp256k1.encode({ key: publicKey }).finish(),
-    },
-    signature,
-  });
+export const buildGnoTxSignature = (publicKey: Uint8Array, signature: Uint8Array, sessionAddress = ''): TxSignature => ({
+  pub_key: secp256k1PubKeyToAny(publicKey),
+  signature,
+  session_addr: sessionAddress,
+});
 
 // Same payload as tm2-js-client Wallet.signTransaction, but bound to the caller's chain id
 // instead of whatever the RPC reports at signing time.
@@ -120,9 +148,10 @@ export const buildSimulationGnoTx = (
   fee: TransactionFee,
   memo: string,
   publicKey: Uint8Array,
+  sessionAddress?: string,
 ): Tx => ({
   ...buildUnsignedGnoTx(messages, fee, memo),
-  signatures: [buildGnoTxSignature(publicKey, new Uint8Array(SECP256K1_SIGNATURE_LENGTH))],
+  signatures: [buildGnoTxSignature(publicKey, new Uint8Array(SECP256K1_SIGNATURE_LENGTH), sessionAddress)],
 });
 
 // Upper bound on how many bytes the final fee can add over the probe fee once encoded.

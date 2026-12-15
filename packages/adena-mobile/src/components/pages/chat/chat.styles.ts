@@ -7,4 +7,5 @@ export const useStyles = makeStyles(() => ({
   suggestions: { alignItems: 'center', gap: spacing.space8, marginTop: spacing.space8 },
   banner: { gap: spacing.space8 },
   trailing: { flexDirection: 'row' },
+  proposalMessage: { gap: spacing.space8 },
 }));

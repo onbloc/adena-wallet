@@ -5,6 +5,7 @@ import { Chip, IconButton, Text } from '../../atoms';
 import { ChatBubble, ChatComposer, Screen, TopBar, TransactionReviewSheet, TransactionReviewSheetProps } from '../../molecules';
 import { ChatMessageView, ChatSwapView } from '../../view-models';
 import { useStyles } from './chat.styles';
+import { ChatSessionCards, ChatSessionControls, ChatSessionProps, ChatSessionReview } from './chat-session';
 
 export interface ChatProps {
   messages: ChatMessageView[];
@@ -36,6 +37,7 @@ export interface ChatProps {
   onOpenExplorer: (url: string) => void;
   // When set, the review sheet is shown.
   review?: TransactionReviewSheetProps;
+  sessions?: ChatSessionProps;
   // Empty-state chips.
   suggestions?: string[];
   onSelectSuggestion?: (text: string) => void;
@@ -60,6 +62,7 @@ export const Chat = ({
   onReviewDraft,
   onDismissDraft,
   review,
+  sessions,
   onOpenActivity,
   onOpenNft,
   onOpenTransaction,
@@ -86,9 +89,26 @@ export const Chat = ({
     return (): void => clearTimeout(timer);
   }, [artworkKey]);
 
-  const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => (
-    <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />
-  );
+  const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => {
+    const bubble = <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />;
+    const entries = sessions?.entries.get(item.id);
+
+    return sessions && entries
+      ? (
+          <View style={styles.proposalMessage}>
+            {bubble}
+            <ChatSessionCards
+              entries={entries}
+              now={sessions.now}
+              busy={sessions.busy}
+              onReview={sessions.onReview}
+              onReject={sessions.onReject}
+              onCheckResult={sessions.onCheckResult}
+            />
+          </View>
+        )
+      : bubble;
+  };
 
   const header = (
     <TopBar
@@ -104,13 +124,16 @@ export const Chat = ({
   );
 
   const footer = (
-    <ChatComposer
-      value={input}
-      onChangeText={onChangeInput}
-      sending={sending}
-      onSend={onSend}
-      onStop={onStop}
-    />
+    <>
+      {sessions && <ChatSessionControls {...sessions} />}
+      <ChatComposer
+        value={input}
+        onChangeText={onChangeInput}
+        sending={sending}
+        onSend={onSend}
+        onStop={onStop}
+      />
+    </>
   );
 
   const empty = (
@@ -140,6 +163,7 @@ export const Chat = ({
         keyboardShouldPersistTaps='handled'
       />
       {review && <TransactionReviewSheet {...review} />}
+      {sessions?.review && <ChatSessionReview review={sessions.review} session={sessions.session} now={sessions.now} />}
     </Screen>
   );
 };

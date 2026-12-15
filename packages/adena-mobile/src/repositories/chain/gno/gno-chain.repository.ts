@@ -1,6 +1,6 @@
 import { ripemd160, Secp256k1, sha256 } from '@cosmjs/crypto';
 import { fromBase64, toBase64, toBech32, toHex } from '@cosmjs/encoding';
-import { KeySigner, TM2Error, TransactionEndpoint, Tx } from '@gnolang/tm2-js-client';
+import { KeySigner, SessionNotFoundError, TM2Error, TransactionEndpoint, Tx } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, PINNED_SEQUENCE_MISMATCH_MESSAGE, TransactionPendingError } from '../../../core/errors';
 import { TokenBalance } from '../../../domain/account';
@@ -27,6 +27,18 @@ import { parseGnoMessages } from './gno-message-parser';
 import { GnoMemPackage, GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
 import { GnoProvider, GnoProviderFactory } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
+import {
+  decodeGnoSessionAccount,
+  GnoSessionAccount,
+  GnoSessionIssueInput,
+  GnoSessionRevokeInput,
+  invalidSessionRequest,
+  isPositiveSessionCoin,
+  isSessionLive,
+  isSessionRealmRoute,
+  validateSessionIssue,
+  validateSessionPublicKey,
+} from './gno-session';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
 import {
   buildGnoSignBytes,
@@ -104,8 +116,42 @@ const tokenTransfer = ({ func, args, send, pkg_path }: VmCallValue): MessageTran
 const toNetworkError = (error: unknown): AppError =>
   error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message, { cause: error });
 
+const toSimulationFailure = (error: unknown): AppError =>
+  error instanceof AppError
+    ? error
+    : new AppError(AppErrorCode.TRANSACTION_FAILED, (error as Error)?.message ?? 'Transaction simulation failed', { cause: error });
+
 // tm2 NoTxResultForHashError, relayed by the RPC client inside the JSON-RPC error text.
 const isTxNotFound = (error: unknown): boolean => /could not find tx result for hash/i.test((error as Error)?.message ?? '');
+
+const assertGnoChainId = async (provider: GnoProvider, expected: string): Promise<void> => {
+  let chainId: string;
+
+  try {
+    chainId = (await provider.getStatus()).node_info.network;
+  }
+  catch (error) {
+    throw toNetworkError(error);
+  }
+
+  if (chainId !== expected) {
+    throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Expected chain ${expected} but RPC reports ${chainId}`);
+  }
+};
+
+const signGnoTxWithAccount = async (
+  draft: TransactionDraft<GnoMessage>,
+  signer: KeySigner,
+  publicKey: Uint8Array,
+  accountNumber: string,
+  sequence: string,
+  sessionAddress?: string,
+): Promise<Tx> => {
+  const tx = buildUnsignedGnoTx(draft.messages, draft.fee, draft.memo);
+  const signBytes = buildGnoSignBytes(tx, draft.chainId, accountNumber, sequence);
+
+  return { ...tx, signatures: [buildGnoTxSignature(publicKey, await signer.signData(signBytes), sessionAddress)] };
+};
 
 // Canonical name<->address store of gno.land usernames, deployed on every Gno network.
 export const GNO_USERS_REALM = 'gno.land/r/sys/users';
@@ -195,6 +241,189 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     return parseGnoMessages(raw, signerAddress);
   }
 
+  buildSessionIssueDraft(input: GnoSessionIssueInput, network: Network): TransactionDraft<GnoMessage> {
+    this.validateSessionAddress(input.masterAddress, network);
+    validateSessionPublicKey(input.publicKey);
+    validateSessionIssue(input, network.nativeToken.denom);
+
+    if (this.deriveAddress(input.publicKey, network) === input.masterAddress) {
+      invalidSessionRequest('Session key must differ from the master key');
+    }
+
+    return this.sessionDraft(network, input.fee, {
+      type: GnoMessageType.AUTH_CREATE_SESSION,
+      value: {
+        creator: input.masterAddress,
+        session_key: input.publicKey.slice(),
+        expires_at: input.expiresAt,
+        allow_paths: [...input.allowPaths],
+        spend_limit: input.spendLimit,
+      },
+    });
+  }
+
+  buildSessionRevokeDraft(input: GnoSessionRevokeInput, network: Network): TransactionDraft<GnoMessage> {
+    this.validateSessionAddress(input.masterAddress, network);
+    validateSessionPublicKey(input.publicKey);
+
+    if (this.deriveAddress(input.publicKey, network) !== input.sessionAddress) {
+      invalidSessionRequest('Session address does not match the session public key');
+    }
+
+    return this.sessionDraft(network, input.fee, {
+      type: GnoMessageType.AUTH_REVOKE_SESSION,
+      value: { creator: input.masterAddress, session_key: input.publicKey.slice() },
+    });
+  }
+
+  private sessionDraft(network: Network, fee: TransactionFee, message: GnoMessage): TransactionDraft<GnoMessage> {
+    return { networkId: network.id, chainId: network.chainId, memo: '', fee: { ...fee }, messages: [message] };
+  }
+
+  private validateSessionAddress(address: string, network: Network): void {
+    if (!this.isValidAddress(address, network)) {
+      invalidSessionRequest('Invalid address for this Gno network');
+    }
+  }
+
+  async getSessionAccount(masterAddress: string, sessionAddress: string, network: Network): Promise<GnoSessionAccount | null> {
+    this.validateSessionAddress(masterAddress, network);
+    this.validateSessionAddress(sessionAddress, network);
+
+    const provider = await this.provider(network).catch((error) => {
+      throw toNetworkError(error);
+    });
+
+    // An absent account is meaningful only on the chain that issued it.
+    await assertGnoChainId(provider, network.chainId);
+
+    try {
+      const { response: { ResponseBase: { Data } } } = await provider.abciQuery({
+        path: `auth/accounts/${masterAddress}/session/${sessionAddress}`,
+        data: new Uint8Array(),
+        height: 0,
+        prove: false,
+      });
+
+      if (Data === null || Data === '') {
+        return null;
+      }
+
+      const raw: unknown = JSON.parse(new TextDecoder().decode(fromBase64(Data)));
+
+      if (raw === null) {
+        return null;
+      }
+
+      const session = decodeGnoSessionAccount(raw);
+
+      if (session.masterAddress !== masterAddress || session.sessionAddress !== sessionAddress
+        || this.deriveAddress(session.publicKey, network) !== sessionAddress) {
+        throw new AppError(AppErrorCode.NETWORK_ERROR, 'Gno session account does not match the requested identity');
+      }
+
+      return session;
+    }
+    catch (error) {
+      if (error instanceof SessionNotFoundError) {
+        return null;
+      }
+
+      throw toNetworkError(error);
+    }
+  }
+
+  private validateSessionCall(
+    draft: TransactionDraft<GnoMessage>,
+    session: GnoSessionAccount,
+    network: Network,
+    phase: 'estimate' | 'final',
+  ): void {
+    if (draft.chainId !== network.chainId || draft.networkId !== network.id) {
+      throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Session transaction does not match the selected Gno network');
+    }
+
+    const [message] = draft.messages;
+
+    if (draft.messages.length !== 1 || message?.type !== GnoMessageType.VM_CALL) {
+      return invalidSessionRequest('A session can sign only one realm call');
+    }
+
+    if (message.value.caller !== session.masterAddress) {
+      invalidSessionRequest('Realm call caller does not match the session master');
+    }
+
+    const route = `vm/exec:${message.value.pkg_path}`;
+
+    if (!isSessionRealmRoute(route) || !session.allowPaths.includes(route)) {
+      invalidSessionRequest('Realm call is outside the exact session scope');
+    }
+
+    if (session.spendPeriod !== '0' || !isSessionLive(session.expiresAt)) {
+      invalidSessionRequest('Session must be unexpired and use a non-resetting spending limit');
+    }
+
+    if (message.value.send !== '') {
+      invalidSessionRequest('Onyx session calls cannot attach coins');
+    }
+
+    // Empty/zero means the chain default, not zero storage spend. Sign only an
+    // explicit positive cap so state changes cannot raise the reviewed outflow.
+    const { max_deposit: maxDeposit } = message.value;
+
+    if ((phase === 'final' || maxDeposit !== '') && !isPositiveSessionCoin(maxDeposit, network.nativeToken.denom)) {
+      invalidSessionRequest('Session call requires an explicit positive storage deposit cap');
+    }
+  }
+
+  async signSessionCall(
+    draft: TransactionDraft<GnoMessage>,
+    key: SigningKey,
+    session: GnoSessionAccount,
+    network: Network,
+  ): Promise<SignedTransaction> {
+    this.validateSessionCall(draft, session, network, 'final');
+
+    const { accountNumber, sequence, sessionAddress } = session;
+    const publicKey = Secp256k1.compressPubkey(Secp256k1.makeKeypair(key.privateKey).pubkey);
+
+    if (publicKey.length !== session.publicKey.length || !publicKey.every((byte, index) => byte === session.publicKey[index])
+      || this.deriveAddress(publicKey, network) !== sessionAddress) {
+      return invalidSessionRequest('Signing key does not match the on-chain session');
+    }
+
+    // Use the supplied fresh session account, not the master account. No RPC operation
+    // needs access to the biometric-unlocked key.
+    const signer = new KeySigner(key.privateKey, publicKey, network.addressPrefix);
+    const tx = await signGnoTxWithAccount(draft, signer, publicKey, accountNumber, sequence, sessionAddress);
+
+    return { encoded: toBase64(Tx.encode(tx).finish()), accountNumber, sequence };
+  }
+
+  async estimateSessionCallFee(draft: TransactionDraft<GnoMessage>, session: GnoSessionAccount, network: Network): Promise<FeeEstimate> {
+    this.validateSessionCall(draft, session, network, 'estimate');
+
+    return this.estimateGnoFee(draft, { publicKey: session.publicKey }, network, session.sessionAddress);
+  }
+
+  async preflightSessionCall(draft: TransactionDraft<GnoMessage>, session: GnoSessionAccount, network: Network): Promise<void> {
+    this.validateSessionCall(draft, session, network, 'final');
+
+    const provider = await this.provider(network).catch((error) => {
+      throw toNetworkError(error);
+    });
+
+    await assertGnoChainId(provider, draft.chainId);
+
+    // A session-aware simulation accounts for actual storage outflow as well
+    // as the final transaction fee. Never send a valid session signature to simulate.
+    const tx = buildSimulationGnoTx(draft.messages, draft.fee, draft.memo, session.publicKey, session.sessionAddress);
+
+    await simulateGnoTx(provider, tx, network.nativeToken.denom).catch((error) => {
+      throw toSimulationFailure(error);
+    });
+  }
+
   describeMessages(messages: GnoMessage[], network: Network): MessageSummary[] {
     const { denom, symbol, decimals } = network.nativeToken;
     const formatCoins = (coins: string): string =>
@@ -242,6 +471,25 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
           };
         }
 
+        case GnoMessageType.AUTH_CREATE_SESSION:
+          return {
+            title: 'Create session',
+            details: [
+              { label: 'Master account', value: message.value.creator },
+              { label: 'Session account', value: this.deriveAddress(message.value.session_key, network) },
+              { label: 'Allowed realms', value: message.value.allow_paths.join('\n') },
+              { label: 'Lifetime spending limit', value: formatCoins(message.value.spend_limit) },
+              { label: 'Expires', value: new Date(message.value.expires_at * 1000).toISOString() },
+            ],
+          };
+        case GnoMessageType.AUTH_REVOKE_SESSION:
+          return {
+            title: 'Revoke session',
+            details: [
+              { label: 'Master account', value: message.value.creator },
+              { label: 'Session account', value: this.deriveAddress(message.value.session_key, network) },
+            ],
+          };
         case GnoMessageType.VM_ADDPKG:
           return {
             title: 'Add package',
@@ -275,7 +523,16 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     });
   }
 
-  async estimateFee(draft: TransactionDraft<GnoMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate> {
+  estimateFee(draft: TransactionDraft<GnoMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate> {
+    return this.estimateGnoFee(draft, signer, network);
+  }
+
+  private async estimateGnoFee(
+    draft: TransactionDraft<GnoMessage>,
+    signer: SimulationSigner,
+    network: Network,
+    sessionAddress?: string,
+  ): Promise<FeeEstimate> {
     const provider = await this.provider(network).catch((error) => {
       throw toNetworkError(error);
     });
@@ -302,7 +559,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     try {
       const tx = signed && signer.withKey
         ? await signer.withKey(async key => (await this.signGnoTx(provider, { ...draft, fee: probeFee }, key, network)).tx)
-        : buildSimulationGnoTx(draft.messages, probeFee, draft.memo, signer.publicKey);
+        : buildSimulationGnoTx(draft.messages, probeFee, draft.memo, signer.publicKey, sessionAddress);
       const simulation = await simulateGnoTx(provider, tx, denom);
       // The final fee can encode longer than the probe fee, and tx bytes are charged as gas.
       const sizeHeadroom = BigInt(feeSizeHeadroomBytes(probeFee, network.feeToken.denom) * this.feePolicy.txSizeCostPerByte);
@@ -310,11 +567,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
       return toEstimate(simulation.gasUsed + sizeHeadroom, simulation.storageDeposit);
     }
     catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
-
-      throw new AppError(AppErrorCode.TRANSACTION_FAILED, (error as Error)?.message ?? 'Transaction simulation failed', { cause: error });
+      throw toSimulationFailure(error);
     }
   }
 
@@ -351,21 +604,17 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
       throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PINNED_SEQUENCE_MISMATCH_MESSAGE);
     }
 
-    const tx = buildUnsignedGnoTx(draft.messages, draft.fee, draft.memo);
-    const signBytes = buildGnoSignBytes(tx, draft.chainId, accountNumber, sequence);
+    const tx = await signGnoTxWithAccount(draft, signer, publicKey, accountNumber, sequence);
 
-    return { tx: { ...tx, signatures: [buildGnoTxSignature(publicKey, await signer.signData(signBytes))] }, accountNumber, sequence };
+    return { tx, accountNumber, sequence };
   }
 
   async signTransaction(draft: TransactionDraft<GnoMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
     const provider = await this.provider(network).catch((error) => {
       throw toNetworkError(error);
     });
-    const chainId = await this.getChainId(network);
 
-    if (chainId !== draft.chainId) {
-      throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Expected chain ${draft.chainId} but RPC reports ${chainId}`);
-    }
+    await assertGnoChainId(provider, draft.chainId);
 
     try {
       const { tx, accountNumber, sequence } = await this.signGnoTx(provider, draft, key, network, pin);

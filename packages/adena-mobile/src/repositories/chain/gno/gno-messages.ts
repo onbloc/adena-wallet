@@ -4,6 +4,8 @@ export const GnoMessageType = {
   VM_CALL: '/vm.m_call',
   VM_ADDPKG: '/vm.m_addpkg',
   VM_RUN: '/vm.m_run',
+  AUTH_CREATE_SESSION: '/auth.m_create_session',
+  AUTH_REVOKE_SESSION: '/auth.m_revoke_session',
 } as const;
 
 export type GnoMessageType = (typeof GnoMessageType)[keyof typeof GnoMessageType];
@@ -43,8 +45,22 @@ export interface VmRunValue {
   package: GnoMemPackage;
 }
 
+interface SessionKeyValue {
+  creator: string;
+  // Compressed secp256k1 bytes; wrapped as a TM2 Any when encoding.
+  session_key: Uint8Array;
+}
+
+interface CreateSessionValue extends SessionKeyValue {
+  expires_at: number;
+  allow_paths: string[];
+  spend_limit: string;
+}
+
 export type GnoMessage
   = | { type: typeof GnoMessageType.BANK_MSG_SEND; value: BankSendValue }
     | { type: typeof GnoMessageType.VM_CALL; value: VmCallValue }
     | { type: typeof GnoMessageType.VM_ADDPKG; value: VmAddPackageValue }
-    | { type: typeof GnoMessageType.VM_RUN; value: VmRunValue };
+    | { type: typeof GnoMessageType.VM_RUN; value: VmRunValue }
+    | { type: typeof GnoMessageType.AUTH_CREATE_SESSION; value: CreateSessionValue }
+    | { type: typeof GnoMessageType.AUTH_REVOKE_SESSION; value: SessionKeyValue };

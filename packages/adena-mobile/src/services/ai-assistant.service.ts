@@ -1,12 +1,12 @@
 import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account, requireKeyAccount } from '../domain/account';
-import { AiRunEvent } from '../domain/ai';
+import { AiRealmCallExecution, AiRunEvent, AiSessionReviewResult } from '../domain/ai';
 import { Network } from '../domain/network';
 import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { normalizeAddress } from '../utils/address';
 import { AccountService } from './account.service';
-import { isPreparedProposal } from './ai-proposal';
+import { isPreparedProposal, parseAiSessionProposal } from './ai-proposal';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
 import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
 import { AiWalletAuth, ApproveAiSignIn } from './ai-wallet-auth';
@@ -25,6 +25,7 @@ export interface AiRunInput extends AiSignInScope {
   conversationId: string;
   prompt: string;
   signal?: AbortSignal;
+  realmCallExecution?: AiRealmCallExecution;
 }
 
 // The chat's side of the AI agent server: it starts conversations and turns a run's stream into what the chat draws.
@@ -65,7 +66,22 @@ export class AiAssistantService implements AccountScopedData {
     }
   }
 
-  async* run({ conversationId, prompt, account, network, approveSignIn, signal }: AiRunInput): AsyncGenerator<AiRunEvent> {
+  async reportSessionReview({ conversationId, proposalId, account, network, approveSignIn, signal, result }: AiSignInScope & {
+    conversationId: string;
+    proposalId: string;
+    result: AiSessionReviewResult;
+    signal: AbortSignal;
+  }): Promise<void> {
+    if (getAiChainId(network) !== 'onyx-1') {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Session accounts require built-in Onyx');
+    }
+
+    const authorize = this.auth.authorization(requireKeyAccount(account), this.accountService.getAddress(account, network), network.chainId, approveSignIn, signal);
+
+    await this.client.reportSessionReview(conversationId, proposalId, result, authorize);
+  }
+
+  async* run({ conversationId, prompt, account, network, approveSignIn, signal, realmCallExecution }: AiRunInput): AsyncGenerator<AiRunEvent> {
     const chainId = getAiChainId(network);
 
     if (!chainId) {
@@ -90,7 +106,9 @@ export class AiAssistantService implements AccountScopedData {
     try {
       const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
 
-      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, authorize, signal: control.signal })) {
+      const execution = realmCallExecution === 'session' && chainId !== 'onyx-1' ? undefined : realmCallExecution;
+
+      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, authorize, signal: control.signal, realmCallExecution: execution })) {
         if (event.type === 'text') {
           yield { type: 'text', delta: event.delta };
           continue;
@@ -126,6 +144,12 @@ export class AiAssistantService implements AccountScopedData {
 
         if (card) {
           yield card;
+        }
+
+        if (!failed && (event.name === 'prepare_session' || event.name === 'prepare_realm_call')) {
+          const proposal = parseAiSessionProposal(event.name, event.content, event.artifact, chainId, address, execution, Date.now());
+
+          yield proposal ? { type: 'session-proposal', proposal } : { type: 'error', message: PROPOSAL_REFUSED_MESSAGE };
         }
 
         // What a prepare tool handed over is verified by the wallet before anything can be reviewed.

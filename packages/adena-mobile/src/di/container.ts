@@ -44,6 +44,7 @@ import { ActivityService } from '../services/activity.service';
 import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
 import { AiHistoryService } from '../services/ai-history.service';
+import { AiSessionService } from '../services/ai-session.service';
 import { AiWalletService } from '../services/ai-wallet.service';
 import { AiWalletAuth } from '../services/ai-wallet-auth';
 import { AppResetService } from '../services/app-reset.service';
@@ -144,6 +145,7 @@ export interface Services {
   notificationService: NotificationService;
   aiAssistantService: AiAssistantService;
   aiHistoryService: AiHistoryService;
+  aiSessionService: AiSessionService;
   relayService: RelayService;
 }
 
@@ -200,6 +202,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     new AiWalletAuth(AI_AGENT_SERVER.baseUrl, http, keyringSession, infra.now),
   );
   const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
+  const aiSessionService = overrides.aiSessionService ?? new AiSessionService(chainRegistry, accountService, transactionService, keyringSession, secureStore, keyValueStore, infra.now);
   const walletService = overrides.walletService
     ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
@@ -242,7 +245,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     nftService,
     addressBookService,
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
-    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
+    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker, () => aiSessionService.beforeWalletReset()),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,
@@ -262,6 +265,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     backupReminder,
     aiAssistantService,
     aiHistoryService,
+    aiSessionService,
     notificationService: overrides.notificationService ?? new NotificationService(
       new StorageNotificationSettingRepository(keyValueStore),
       infra.pushMessaging ?? UNAVAILABLE_PUSH_MESSAGING,

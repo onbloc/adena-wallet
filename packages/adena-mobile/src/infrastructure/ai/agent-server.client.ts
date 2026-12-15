@@ -1,4 +1,5 @@
 import { AppError, AppErrorCode } from '../../core/errors';
+import { AiRealmCallExecution, AiSessionReviewResult } from '../../domain/ai';
 import { isValidAddress } from '../../utils/address';
 import { createId } from '../../utils/id';
 import { HttpClient, HttpStatusError } from '../http/http-client';
@@ -13,6 +14,7 @@ export interface AgentRunInput {
   account: string;
   chainId: string;
   authorize: AgentAuthorization;
+  realmCallExecution?: AiRealmCallExecution;
   signal?: AbortSignal;
 }
 
@@ -133,7 +135,13 @@ export class AgentServerClient {
     return thread.thread_id;
   }
 
-  async* run({ threadId, prompt, account, chainId, authorize, signal }: AgentRunInput): AsyncGenerator<AgentStreamEvent> {
+  async reportSessionReview(threadId: string, proposalId: string, result: AiSessionReviewResult, authorize: AgentAuthorization): Promise<void> {
+    const url = `${this.baseUrl}/session-reviews/${encodeURIComponent(threadId)}/${encodeURIComponent(proposalId)}`;
+
+    await this.withAuthorization(authorize, Authorization => this.http.request(url, { method: 'PUT', body: result, headers: { Authorization } }));
+  }
+
+  async* run({ threadId, prompt, account, chainId, authorize, signal, realmCallExecution }: AgentRunInput): AsyncGenerator<AgentStreamEvent> {
     const thread = `${this.baseUrl}/threads/${encodeURIComponent(threadId)}`;
     const messageId = createId();
     let authorization = '';
@@ -147,7 +155,7 @@ export class AgentServerClient {
           assistant_id: this.assistantId,
           input: { messages: [{ role: 'user', content: prompt, id: messageId }] },
           // Chat's UI is English regardless of the device language.
-          context: { account, chain_id: chainId, locale: 'en' },
+          context: { account, chain_id: chainId, locale: 'en', ...(realmCallExecution && { realm_call_execution: realmCallExecution }) },
           stream_mode: ['values'],
         },
       });

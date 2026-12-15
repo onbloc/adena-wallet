@@ -55,6 +55,17 @@ export interface AiApprovalDraft extends AiDraftBase {
 // Anything the assistant hands over for the user to review and sign.
 export type AiDraft = AiTransferDraft | AiApprovalDraft;
 
+export type AiRealmCallExecution = 'wallet' | 'session';
+
+export type AiSessionProposal = { id: string; expiresAt: number; chainId: string; masterAddress: string } & (
+  | { kind: 'session_create'; realms: string[]; spendLimit: string; lifetimeSeconds: number }
+  | { kind: 'realm_call' | 'session_call'; realm: string; func: string; args: { name: string; type: string; value: string }[] }
+);
+
+export type AiSessionReviewResult
+  = | { status: 'rejected' | 'failed' }
+    | { status: 'confirmed'; tx_hash: string };
+
 // What became of a draft the assistant prepared.
 export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
@@ -64,6 +75,7 @@ export type AiRunEvent
     | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
     // A transaction the assistant prepared, to be reviewed before anything is signed.
     | { type: 'draft'; draft: AiDraft }
+    | { type: 'session-proposal'; proposal: AiSessionProposal }
     // The NFTs an account owns, as the lookup returned them.
     | { type: 'nfts'; address: string; items: AiNftRef[] }
     // An account's recent transactions, mapped like the Activity tab does.

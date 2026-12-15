@@ -1,3 +1,5 @@
+import { AiRealmCallExecution, AiSessionProposal } from '../domain/ai';
+
 // What the agent server hands over when the assistant prepares a transaction: the unsigned proposal that travels as the
 // tool message's artifact. It is checked field by field and only read for what the user asked for; the wallet then builds
 // the transaction itself and signs only if its own messages are exactly the proposal's.
@@ -88,3 +90,89 @@ const matches = (built: unknown, proposed: unknown): boolean => {
 };
 
 export const sameMessages = (built: readonly unknown[], proposed: readonly unknown[]): boolean => matches(built, proposed);
+
+const REALM = /^gno\.land\/r\/[a-z0-9_][a-z0-9_-]*(?:\/[a-z0-9_][a-z0-9_-]*)+$/;
+const IDENTIFIER = /^[A-Za-z_]\w*$/;
+
+export const parseAiSessionProposal = (
+  name: string,
+  content: string,
+  artifact: unknown,
+  chainId: string,
+  masterAddress: string,
+  execution: AiRealmCallExecution | undefined,
+  now: number,
+): AiSessionProposal | undefined => {
+  if (!isRecord(artifact) || artifact.chain_id !== chainId || artifact.from_address !== masterAddress) {
+    return undefined;
+  }
+
+  const { kind } = artifact;
+  const id = text(artifact.id, 32);
+  const expiresAt = typeof artifact.expires_at === 'string' ? Date.parse(artifact.expires_at) : Number.NaN;
+
+  if (!id || !/^[a-f0-9]{32}$/.test(id) || !(now < expiresAt && expiresAt <= now + 360_000)) {
+    return undefined;
+  }
+
+  try {
+    const summary: unknown = JSON.parse(content);
+
+    if (!isRecord(summary) || summary.status !== 'prepared' || summary.proposal_id !== id || summary.kind !== kind) {
+      return undefined;
+    }
+  }
+  catch {
+    return undefined;
+  }
+
+  const base = { id, chainId, masterAddress, expiresAt };
+
+  if (name === 'prepare_session' && kind === 'session_create' && chainId === 'onyx-1') {
+    const { allow_realms: realms, spend_limit_ugnot: spendLimit, session_lifetime_seconds: lifetimeSeconds } = artifact;
+
+    if (Array.isArray(realms) && realms.length >= 1 && realms.length <= 4 && new Set(realms).size === realms.length
+      && realms.every((realm: unknown) => typeof realm === 'string' && realm.length <= 512 && REALM.test(realm))
+      && typeof spendLimit === 'string' && /^[1-9]\d{0,6}$/.test(spendLimit) && Number(spendLimit) <= 1_000_000
+      && typeof lifetimeSeconds === 'number' && lifetimeSeconds >= 60 && lifetimeSeconds <= 3600 && lifetimeSeconds % 60 === 0) {
+      return { ...base, kind, realms, spendLimit, lifetimeSeconds };
+    }
+
+    return undefined;
+  }
+
+  if (name !== 'prepare_realm_call' || !((kind === 'realm_call' && execution === 'wallet')
+    || (kind === 'session_call' && execution === 'session' && chainId === 'onyx-1'))) {
+    return undefined;
+  }
+
+  const realm = text(artifact.pkg_path, 512);
+  const func = text(artifact.func, 256);
+
+  if (!realm || !REALM.test(realm) || !func || !/^[A-Z]\w*$/.test(func) || artifact.send !== ''
+    || !Array.isArray(artifact.args) || !Array.isArray(artifact.messages)
+    || !matches(['unreviewed_realm_code', 'raw_integers'], artifact.warnings)) {
+    return undefined;
+  }
+
+  const args: { name: string; type: string; value: string }[] = [];
+  const names = new Set<string>();
+
+  for (const arg of artifact.args as unknown[]) {
+    if (!isRecord(arg) || typeof arg.name !== 'string' || !IDENTIFIER.test(arg.name) || names.has(arg.name)
+      || typeof arg.type !== 'string' || !IDENTIFIER.test(arg.type)
+      || typeof arg.value !== 'string' || arg.value.length > 512 || /[\p{Cc}\p{Cf}]/u.test(arg.value)) {
+      return undefined;
+    }
+
+    names.add(arg.name);
+    args.push({ name: arg.name, type: arg.type, value: arg.value });
+  }
+
+  const message = {
+    type: '/vm.m_call',
+    value: { caller: masterAddress, send: '', max_deposit: '', pkg_path: realm, func, args: args.length ? args.map(arg => arg.value) : null },
+  };
+
+  return sameMessages([message], artifact.messages) ? { ...base, kind, realm, func, args } : undefined;
+};

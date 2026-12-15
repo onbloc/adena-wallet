@@ -3,11 +3,11 @@ import { Tx } from '@gnolang/tm2-js-client';
 
 import { GnoMessage } from '../../../../../src/repositories/chain/gno/gno-messages';
 import {
-  netStorageDeposit,
   readEventFee,
   requiresSignedSimulation,
   simulateGnoTx,
   staticCodeGasUsed,
+  storageDepositCost,
   toSimulationError,
 } from '../../../../../src/repositories/chain/gno/gno-simulation';
 import { buildUnsignedGnoTx } from '../../../../../src/repositories/chain/gno/gno-tx-encoder';
@@ -87,7 +87,7 @@ describe('readEventFee', () => {
   });
 });
 
-describe('netStorageDeposit', () => {
+describe('storageDepositCost', () => {
   it('sums deposits minus unlocks in the native denom', () => {
     const events = [
       storageEvent('/tm.StorageDepositEvent', '1500ugnot'),
@@ -95,11 +95,11 @@ describe('netStorageDeposit', () => {
       storageEvent('/tm.StorageUnlockEvent', '300ugnot'),
     ];
 
-    expect(netStorageDeposit(events, 'ugnot')).toBe('1700');
+    expect(storageDepositCost(events, 'ugnot')).toBe('1700');
   });
 
   it('never goes negative', () => {
-    expect(netStorageDeposit([storageEvent('/tm.StorageUnlockEvent', '300ugnot')], 'ugnot')).toBe('0');
+    expect(storageDepositCost([storageEvent('/tm.StorageUnlockEvent', '300ugnot')], 'ugnot')).toBe('0');
   });
 
   it('ignores other denoms, malformed coins and unrelated events', () => {
@@ -110,12 +110,12 @@ describe('netStorageDeposit', () => {
       Any.create({ type_url: '/tm.OtherEvent', value: new Uint8Array(lengthField(2, '999ugnot')) }),
     ];
 
-    expect(netStorageDeposit(events, 'ugnot')).toBe('0');
-    expect(netStorageDeposit([], 'ugnot')).toBe('0');
+    expect(storageDepositCost(events, 'ugnot')).toBe('0');
+    expect(storageDepositCost([], 'ugnot')).toBe('0');
   });
 
   it('keeps precision for huge amounts', () => {
-    expect(netStorageDeposit([storageEvent('/tm.StorageDepositEvent', '123456789012345678901234567890ugnot')], 'ugnot'))
+    expect(storageDepositCost([storageEvent('/tm.StorageDepositEvent', '123456789012345678901234567890ugnot')], 'ugnot'))
       .toBe('123456789012345678901234567890');
   });
 });
