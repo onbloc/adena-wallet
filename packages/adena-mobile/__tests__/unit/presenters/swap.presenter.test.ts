@@ -55,6 +55,12 @@ describe('swapActionState', () => {
     expect(swapActionState({ ...ready, quoteStatus: SwapQuoteStatus.LOADING })).toMatchObject({ disabled: true, loading: true });
     expect(swapActionState({ ...ready, insufficient: true }).disabled).toBe(true);
   });
+
+  it('holds review while a native Max estimate is about to replace the amount', () => {
+    expect(swapActionState({ ...ready, estimatingMax: true })).toEqual({ label: 'Fetching quote…', action: SwapAction.NONE, disabled: true, loading: true });
+    // Requirements the estimate cannot change still come first.
+    expect(swapActionState({ ...ready, estimatingMax: true, canSend: false }).label).toBe('Waiting for previous swap…');
+  });
 });
 
 describe('swap formatting', () => {

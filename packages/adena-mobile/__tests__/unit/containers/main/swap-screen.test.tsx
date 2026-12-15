@@ -443,6 +443,135 @@ describe('SwapScreen', () => {
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
+  describe('closing on confirmation', () => {
+    const SWAP = { key: 'test-route', name: 'Swap' };
+    const MAIN = { key: 'main', name: 'Main' };
+    const SHEET = { key: 'sheet', name: 'Sheet' };
+    const DAPP = { key: 'dapp', name: 'DappRequest' };
+
+    const confirm = async (): Promise<void> => {
+      await pickGns();
+      await typeAmount('1');
+      await screen.findByText('4.15136', undefined, LOOKUP);
+      await press('Review');
+      await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    };
+
+    it('leaves at once when only its own sheet covers the swap', async () => {
+      const { navigation } = await setup();
+
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ index: 2, routes: [MAIN, SWAP, SHEET] });
+      await confirm();
+      await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+    });
+
+    it.each([
+      ['a dApp request', [MAIN, SWAP, DAPP]],
+      ['a dApp request with its own sheet', [MAIN, SWAP, SHEET, DAPP, { ...SHEET, key: 'sheet-2' }]],
+    ])('announces at once but stays under %s, leaving once the swap is back on top', async (_, routes) => {
+      const { navigation } = await setup();
+
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ index: routes.length - 1, routes });
+      // A focus before any confirmation leaves nothing.
+      await act(async () => navigation.emit('focus'));
+      await confirm();
+      await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'success', placement: 'top' });
+      expect(navigation.popTo).not.toHaveBeenCalled();
+
+      navigation.isFocused.mockReturnValue(true);
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays under a dApp request when a mempool-only swap confirms while its pending view is up', async () => {
+      const { env, account, network, navigation } = await setup();
+      let committed = false;
+
+      jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+      jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
+        const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+        return committed && record
+          ? { status: 'none', settled: [{ id: record.id, status: 'committed', hash: 'SUBMITTED' }] }
+          : { status: 'pending', settled: [] };
+      });
+      await confirm();
+      expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ index: 2, routes: [MAIN, SWAP, DAPP] });
+      committed = true;
+      await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+      expect(navigation.popTo).not.toHaveBeenCalled();
+
+      navigation.isFocused.mockReturnValue(true);
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+    }, 15_000);
+  });
+
+  describe('completion toast amounts', () => {
+    const confirmAndRead = async (): Promise<string | undefined> => {
+      await press('Review');
+      await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+      await waitFor(() => expect(toastMessage()).toMatch(/^Swapped /), LOOKUP);
+
+      return toastMessage();
+    };
+
+    // GNS to sell, native GNOT to buy.
+    const pickGnsToGnot = async (): Promise<void> => {
+      await screen.findByTestId('swap-sell-balance', undefined, LOOKUP);
+      await press('Token to sell, GNOT');
+      await fireEvent.press(await screen.findByTestId(`swap-token-${GNS}`, undefined, LOOKUP));
+      await fireEvent.press(screen.getByTestId('swap-select-buy'));
+      await fireEvent.press(await screen.findByTestId('swap-token-ugnot', undefined, LOOKUP));
+      await screen.findByRole('button', { name: 'Token to buy, GNOT' }, LOOKUP);
+    };
+
+    it('names an exact input in full', async () => {
+      await setup();
+      await pickGns();
+      await typeAmount('12.345678');
+      await screen.findByText('Review', undefined, LOOKUP);
+
+      expect(await confirmAndRead()).toBe('Swapped 12.345678 GNOT for ~4.15136 GNS.');
+    });
+
+    it('names the GNOT an exact-input swap unwraps, not the wrapped output', async () => {
+      await setup({ grc20Balances: { [GNS]: '5000000' } });
+      await pickGnsToGnot();
+      await typeAmount('1');
+      await screen.findByText('Review', undefined, LOOKUP);
+
+      // Withdraw(minAmountOut): auto 0.5% below the 4,151,365 quoted, in full.
+      expect(await confirmAndRead()).toBe('Swapped 1 GNS for ~4.130608 GNOT.');
+    });
+
+    it('names the GNOT an exact-output swap unwraps, at full precision', async () => {
+      const { env } = await setup({ grc20Balances: { [GNS]: '5000000' } });
+      const prepare = jest.spyOn(env.container.swapService, 'prepare');
+
+      await pickGnsToGnot();
+      await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
+      await typeAmount('1');
+      await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
+      const message = await confirmAndRead();
+      const signed = await prepare.mock.results.at(-1)!.value;
+
+      // The requested 1 GNOT less the router's per-hop rounding tolerance is what Withdraw unwraps.
+      expect(signed.minAmountOut).not.toBe('1000000');
+      expect(message).toBe(`Swapped ~0.962929 GNS for ${Number(signed.minAmountOut) / 1e6} GNOT.`);
+    });
+  });
+
   it('hides Back and shows progress while the swap is submitted, and steps back to the form otherwise', async () => {
     const { env } = await setup();
     let resolveSubmit!: (value: { hash: string; height: string; committed: boolean }) => void;
@@ -1090,6 +1219,65 @@ describe('SwapScreen Max estimate', () => {
     expect(await screen.findByText('97.49868', undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByText(/The amount is approximate\./)).toBeNull();
     expect(maxInputAmount).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds Review while Max is estimating, so a review of the pre-Max amount is never prepared', async () => {
+    const { env } = await setup();
+    let resolve!: (value: SwapMaxResult) => void;
+
+    jest.spyOn(env.container.transactionService, 'estimateFee').mockResolvedValue(estimate);
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('Review', undefined, LOOKUP);
+    await feeShown();
+    const prepare = jest.spyOn(env.container.swapService, 'prepare');
+
+    jest.spyOn(env.container.swapService, 'maxInputAmount').mockReturnValue(new Promise((done) => {
+      resolve = done;
+    }));
+    await press('Max');
+    expect(screen.getByTestId('swap-action').props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    await fireEvent.press(screen.getByTestId('swap-action'));
+    expect(prepare.mock.calls.filter(call => call[1]?.signing !== false)).toHaveLength(0);
+
+    await act(async () => resolve({ amount: '97498680', approximate: false }));
+    expect(within(screen.getByTestId('swap-sell')).getByText('97.49868')).toBeTruthy();
+    await screen.findByText('Review', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    expect(screen.getByLabelText(/^You pay, 97\.49868 GNOT/)).toBeTruthy();
+  });
+
+  it('drops a review whose prepare finishes before a Max tapped during it lands', async () => {
+    const { env } = await setup();
+    let resolveMax!: (value: SwapMaxResult) => void;
+    let releasePrepare!: () => Promise<void>;
+    const original = env.container.swapService.prepare.bind(env.container.swapService);
+
+    jest.spyOn(env.container.transactionService, 'estimateFee').mockResolvedValue(estimate);
+    jest.spyOn(env.container.swapService, 'prepare').mockImplementation((input, options) => (options?.signing === false
+      ? original(input, options)
+      : new Promise((done, fail) => {
+          releasePrepare = async () => {
+            await original(input, options).then(done, fail);
+          };
+        })));
+    jest.spyOn(env.container.swapService, 'maxInputAmount').mockReturnValue(new Promise((done) => {
+      resolveMax = done;
+    }));
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('Review', undefined, LOOKUP);
+    await feeShown();
+    await press('Review');
+    await press('Max');
+    await act(() => releasePrepare());
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+
+    await act(async () => resolveMax({ amount: '97498680', approximate: false }));
+    expect(within(screen.getByTestId('swap-sell')).getByText('97.49868')).toBeTruthy();
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
   });
 
   it('estimates again when the swap settings that build the draft change', async () => {

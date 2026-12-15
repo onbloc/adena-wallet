@@ -59,6 +59,7 @@ import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
+import { useLeaveWhenOnTop } from './use-leave-when-on-top';
 import { useSlippageDraft } from './use-slippage-draft';
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -90,15 +91,26 @@ const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[
     : [];
 };
 
-// What the completion toast names: the quoted input and output (EXACT_OUT's output is the requested one).
-const completionOf = ({ input, output, quote }: PreparedSwap): string => {
-  const receivedRaw = quote.exactType === SwapType.EXACT_OUT ? exactOutTarget(quote) : quote.amountOut;
+const fullLabel = (raw: string, token: SwapToken): string => `${formatTokenAmount(raw, token.decimals)} ${token.symbol}`;
+const compactLabel = (raw: string, token: SwapToken): string => `${formatSwapAmount(displayAmount(raw, token.decimals))} ${token.symbol}`;
+
+// What the completion toast names: exact amounts in full, the estimated side compact. A native output names
+// what the signed Withdraw unwraps (the minimum), not the router's wrapped output.
+const completionOf = ({ input, output, quote, minAmountOut }: PreparedSwap): string => {
+  if (isWrapKind(quote.kind)) {
+    return swapCompletionMessage({ kind: quote.kind, exactType: quote.exactType, paid: fullLabel(quote.amountIn, input), received: fullLabel(quote.amountOut, output) });
+  }
+
+  const exactOut = quote.exactType === SwapType.EXACT_OUT;
+  const received = output.isNative
+    ? fullLabel(minAmountOut, output)
+    : exactOut ? fullLabel(exactOutTarget(quote), output) : compactLabel(quote.amountOut, output);
 
   return swapCompletionMessage({
     kind: quote.kind,
     exactType: quote.exactType,
-    paid: `${formatSwapAmount(displayAmount(quote.amountIn, input.decimals))} ${input.symbol}`,
-    received: `${formatSwapAmount(displayAmount(receivedRaw, output.decimals))} ${output.symbol}`,
+    paid: exactOut ? compactLabel(quote.amountIn, input) : fullLabel(quote.amountIn, input),
+    received,
   });
 };
 
@@ -366,11 +378,13 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     showToast(message, 'success', { placement: 'top' });
   }, [playHaptic, queryClient, showToast]);
 
-  // A landed swap closes the modal and lands on the wallet home, where the toast names it.
+  // A landed swap closes the modal and lands on the wallet home, where the toast names it; under another
+  // screen, it is announced now and leaves once the swap is back on top.
+  const leaveSwap = useLeaveWhenOnTop(navigation, route.key);
   const finishSwap = useCallback((message: string): void => {
     announceConfirmed(message);
-    navigation.popTo('Main', { screen: 'Wallet' });
-  }, [announceConfirmed, navigation]);
+    leaveSwap();
+  }, [announceConfirmed, leaveSwap]);
 
   // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
   // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.
@@ -459,16 +473,20 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     quoteStatus,
     canSend: pendingBroadcast.canSend,
     preparing: prepare.isPending,
+    estimatingMax: maxLoading,
   });
 
   // Any edit of what is quoted also drops a finished review (e.g. one queued behind an open sheet), unless it is being sent.
-  const resetQuoteState = (): void => {
+  const dropReview = (): void => {
     prepare.reset();
 
     if (!sendingRef.current) {
       setPrepared(null);
     }
+  };
 
+  const resetQuoteState = (): void => {
+    dropReview();
     maxEpochRef.current += 1;
     setMaxLoading(false);
     setMaxError(undefined);
@@ -523,6 +541,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     const apply = (result?: SwapMaxResult): void => {
       const raw = percentOfBalance(inputBalance, 100, result?.amount);
 
+      dropReview();
       setMaxApproximate(Boolean(result?.approximate) && raw === result?.amount);
       setExactSide('sell');
       setAmount(raw === '0' ? '' : toDisplayAmount(raw, input.decimals));
@@ -561,6 +580,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
           return;
         }
 
+        dropReview();
         setAmount('');
         setMaxError(toErrorMessage(failure));
       })
@@ -611,7 +631,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return;
     }
 
-    if (action.action !== SwapAction.REVIEW || !pendingBroadcast.canSend) {
+    if (action.action !== SwapAction.REVIEW || !pendingBroadcast.canSend || maxLoading) {
       return;
     }
 
