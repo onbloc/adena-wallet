@@ -21,7 +21,7 @@ import {
 import { useCloudBackupStatusQuery } from '../../../queries/cloud-backup.queries';
 import { queryKeys } from '../../../queries/query-keys';
 import { BACKUP_PASSWORD_ISSUE_MESSAGE, evaluateBackupPassword, PasswordIssue } from '../../../security/password-policy';
-import { CloudBackupStatus } from '../../../services/cloud-backup.service';
+import { CloudBackupStatus, isCloudBackupConfirmed } from '../../../services/cloud-backup.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 
@@ -111,7 +111,7 @@ export const CloudBackupScreen = ({ navigation, route }: NativeStackScreenProps<
   useEffect(() => {
     const reminderKeyringId = backupReminder.getKeyringId();
 
-    if (reminderKeyringId && status?.kind === 'backedUp' && !status.uploading && !status.outdated) {
+    if (reminderKeyringId && isCloudBackupConfirmed(status)) {
       backupReminder.clear(reminderKeyringId);
       bumpRevision();
     }
