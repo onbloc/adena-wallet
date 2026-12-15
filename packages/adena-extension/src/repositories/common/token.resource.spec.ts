@@ -98,6 +98,63 @@ describe('TokenRepository gno-token-resource documents', () => {
     expect(grc20.tokens.map(token => token.pkgPath)).toEqual(['gno.land/r/gnoswap/gns']);
   });
 
+  it.each([null, '', -1, 1.5, undefined])(
+    'keeps a GRC20 row whose decimals are %j without them and reports the document partial',
+    async (decimals) => {
+      const repository = makeRepository(async () => ({
+        data: [{ ...GRC20_DOCUMENT[0], decimals }],
+      }));
+
+      const { grc20 } = await repository.fetchTokenMetainfos();
+
+      // The curated logo and name stay; the unusable decimals do not reach the token.
+      expect(grc20.complete).toBe(false);
+      expect(grc20.tokens).toHaveLength(1);
+      expect(grc20.tokens[0].image).toContain('/gns.svg');
+      expect(grc20.tokens[0].decimals).toBeUndefined();
+    },
+  );
+
+  it.each([null, '', -1, undefined])(
+    'drops a native row whose decimals are %j and falls back to GNOT',
+    async (decimals) => {
+      const repository = makeRepository(
+        async () => ({ data: GRC20_DOCUMENT }),
+        NETWORK,
+        async () => ({ data: [{ ...NATIVE_DOCUMENT[0], decimals }] }),
+      );
+
+      const { native } = await repository.fetchTokenMetainfos();
+
+      expect(native.complete).toBe(false);
+      expect(native.tokens.map(token => [token.denom, token.decimals])).toEqual([['ugnot', 6]]);
+    },
+  );
+
+  it('stores digits-only string decimals of a native row as a number', async () => {
+    const repository = makeRepository(
+      async () => ({ data: GRC20_DOCUMENT }),
+      NETWORK,
+      async () => ({ data: [{ ...NATIVE_DOCUMENT[0], decimals: '6' }] }),
+    );
+
+    const { native } = await repository.fetchTokenMetainfos();
+
+    expect(native.complete).toBe(true);
+    expect(native.tokens[0].decimals).toBe(6);
+  });
+
+  it('stores digits-only string decimals as a number', async () => {
+    const repository = makeRepository(async () => ({
+      data: [{ ...GRC20_DOCUMENT[0], decimals: '6' }],
+    }));
+
+    const { grc20 } = await repository.fetchTokenMetainfos();
+
+    expect(grc20.complete).toBe(true);
+    expect(grc20.tokens[0].decimals).toBe(6);
+  });
+
   it('drops a native row missing its denom and falls back to GNOT when none is left', async () => {
     const repository = makeRepository(
       async () => ({ data: GRC20_DOCUMENT }),

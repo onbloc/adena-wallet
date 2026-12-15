@@ -1,6 +1,7 @@
 import { parseTokenPath } from '@common/utils/grc20-token-path';
+import { parseTokenDecimals } from '@common/utils/token-decimals';
 import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
-import { TokenModel } from '@types';
+import { GRC20TokenModel, TokenModel } from '@types';
 
 export function makeTokenKeyByDenom(denom: string): string {
   return `${denom.toLowerCase()}`;
@@ -26,8 +27,8 @@ export function makeTokenKey(token: TokenModel): string {
 /** Metadata by native denom, token path and package path; a realm's first token keeps the package key. */
 export function buildTokenMetaMap(tokens: TokenModel[]): Record<string, TokenModel> {
   return tokens.reduce<Record<string, TokenModel>>((acc, current) => {
-    // Shifting by a missing decimals throws; a numeric string still works.
-    if (!Number.isInteger(Number(current.decimals))) {
+    // Unusable decimals would throw or shift by 0, so such a token stays unresolved.
+    if (parseTokenDecimals(current.decimals) === null) {
       return acc;
     }
     if (isNativeTokenModel(current)) {
@@ -122,4 +123,24 @@ export function tokenResolutionRevision(
     }
   });
   return (hash >>> 0).toString(16);
+}
+
+/**
+ * Resource tokens first, then registry tokens they do not list. A resource row
+ * whose decimals were unusable takes the registry's, keeping its curated logo.
+ */
+export function mergeResourceAndRegistryTokens(
+  resourceTokens: TokenModel[],
+  registryTokens: GRC20TokenModel[],
+): TokenModel[] {
+  const registryById = new Map(registryTokens.map(token => [token.tokenId, token]));
+  const merged = resourceTokens.map((token) => {
+    const registry = isGRC20TokenModel(token) ? registryById.get(token.tokenId) : undefined;
+    return registry && parseTokenDecimals(token.decimals) === null
+      ? { ...token, decimals: registry.decimals }
+      : token;
+  });
+  // Dedupe by token key, not pkgPath, so two tokens from one realm stay distinct.
+  const listed = new Set(merged.filter(isGRC20TokenModel).map(token => token.tokenId));
+  return [...merged, ...registryTokens.filter(token => !listed.has(token.tokenId))];
 }

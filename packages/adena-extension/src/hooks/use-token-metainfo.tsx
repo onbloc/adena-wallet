@@ -1,5 +1,5 @@
 import { getWalletFundingAddress } from '@common/utils/account-address';
-import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
+import { isNativeTokenModel } from '@common/validation/validation-token';
 import { TOKEN_METAINFOS_RETRY_MS } from '@services/resource/token';
 import { TokenState } from '@states';
 import { useQuery } from '@tanstack/react-query';
@@ -17,6 +17,7 @@ import {
   makeTokenKey,
   makeTokenKeyByDenom,
   makeTokenKeyByPackagePath,
+  mergeResourceAndRegistryTokens,
   mergeTokenMetaMaps,
   resolveTransactionTokenImage,
   tokenResolutionRevision,
@@ -91,18 +92,10 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     queryFn: async (): Promise<{ tokenMetainfos: TokenModel[]; complete: boolean }> => {
       const { tokenMetainfos: fetchedTokenMetainfos, complete }
         = await tokenService.fetchTokenMetainfosResult({ waitForRetry: true });
-      const remainGRC20Tokens = grc20Tokens
-        ? grc20Tokens.filter(
-            token =>
-              !fetchedTokenMetainfos.find(
-                // Dedupe by token key (`{packagePath}.{symbol}`), not pkgPath, so
-                // two tokens from the same realm are treated as distinct.
-                meta => isGRC20TokenModel(meta) && meta?.tokenId === token?.tokenId,
-              ),
-          )
-        : [];
-
-      return { tokenMetainfos: [...fetchedTokenMetainfos, ...remainGRC20Tokens], complete };
+      return {
+        tokenMetainfos: mergeResourceAndRegistryTokens(fetchedTokenMetainfos, grc20Tokens ?? []),
+        complete,
+      };
     },
 
     select: data => data.tokenMetainfos,

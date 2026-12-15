@@ -5,6 +5,7 @@ import {
   buildTokenLogoMap,
   buildTokenMetaMap,
   fallbackDenomOf,
+  mergeResourceAndRegistryTokens,
   mergeTokenMetaMaps,
   resolveTransactionTokenImage,
   tokenResolutionRevision,
@@ -105,6 +106,21 @@ describe('token metainfo maps', () => {
     const broken = { ...SMLT, decimals: undefined } as unknown as TokenModel;
 
     expect(buildTokenMetaMap([broken])).toEqual({});
+  });
+
+  // Number(null) and Number('') are 0, which would show a raw amount unshifted.
+  it.each([null, '', '-1'])('leaves out a token whose decimals are %j', (decimals) => {
+    const broken = { ...SMLT, decimals } as unknown as TokenModel;
+
+    expect(buildTokenMetaMap([broken])).toEqual({});
+  });
+
+  // A curated row whose decimals were unusable still carries its logo.
+  it('keeps the logo of a token left out of the metadata for its decimals', () => {
+    const noDecimals = { ...GNS, decimals: undefined } as unknown as TokenModel;
+
+    expect(buildTokenMetaMap([noDecimals])).toEqual({});
+    expect(buildTokenLogoMap([noDecimals])[GNS.tokenId]).toBe(GNS.image);
   });
 
   it('keeps a token whose decimals were stored as a numeric string', () => {
@@ -208,5 +224,35 @@ describe('maps with a stored token missing its package path', () => {
   it('still keys the token by its token path without throwing', () => {
     expect(buildTokenMetaMap([legacy])[GNS.tokenId]).toBe(legacy);
     expect(buildTokenLogoMap([legacy])[GNS.tokenId]).toBe(GNS.image);
+  });
+});
+
+describe('mergeResourceAndRegistryTokens', () => {
+  const registryGns = { ...GNS, image: '', decimals: 6 };
+
+  it('lists resource tokens first and adds only registry tokens they do not list', () => {
+    const registryOnly = grc20('gno.land/r/demo/foo', 'FOO');
+
+    expect(mergeResourceAndRegistryTokens([gnot, GNS], [registryGns, registryOnly])).toEqual([
+      gnot,
+      GNS,
+      registryOnly,
+    ]);
+  });
+
+  it('fills unusable resource decimals from the registry and keeps the curated logo', () => {
+    const resourceGns = { ...GNS, decimals: undefined } as unknown as GRC20TokenModel;
+
+    const [merged] = mergeResourceAndRegistryTokens([resourceGns], [registryGns]);
+
+    expect(merged.decimals).toBe(6);
+    expect(merged.image).toBe(GNS.image);
+    expect(buildTokenLogoMap([merged])[GNS.tokenId]).toBe(GNS.image);
+  });
+
+  it('keeps usable resource decimals over the registry`s', () => {
+    const resourceGns = { ...GNS, decimals: 4 };
+
+    expect(mergeResourceAndRegistryTokens([resourceGns], [registryGns])[0].decimals).toBe(4);
   });
 });

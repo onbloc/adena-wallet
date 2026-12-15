@@ -21,6 +21,7 @@ import {
   resolveGrc721Events,
 } from '@common/utils/grc721-config';
 import { parseGrc721CollectionId } from '@common/utils/grc721-token-id';
+import { parseTokenDecimals } from '@common/utils/token-decimals';
 import {
   Grc20RouteMap,
   GRC20TokenModel,
@@ -1705,27 +1706,40 @@ export class TokenRepository implements ITokenRepository {
     return axios.isAxiosError(error) && error.response?.status === 404;
   }
 
-  // A row without its identifying fields would break every token map built from it.
-  private static isValidNativeRow(row: unknown): boolean {
-    const value = row as Partial<Record<'denom' | 'symbol', unknown>> | null;
-    return isNonEmptyString(value?.denom) && isNonEmptyString(value?.symbol);
+  // A native row is the main token, so it must be whole; otherwise GNOT falls back to the default.
+  private static readNativeRow(row: unknown): { row: unknown; clean: boolean } {
+    const value = row as Record<string, unknown> | null;
+    const decimals = parseTokenDecimals(value?.decimals);
+    if (!isNonEmptyString(value?.denom) || !isNonEmptyString(value?.symbol) || decimals === null) {
+      return { row: null, clean: false };
+    }
+    return { row: { ...value, decimals }, clean: true };
   }
 
-  private static isValidGRC20Row(row: unknown): boolean {
-    const value = row as Partial<Record<'pkg_path' | 'symbol', unknown>> | null;
-    return isNonEmptyString(value?.pkg_path) && isNonEmptyString(value?.symbol);
+  // A GRC20 row keeps its logo and name when only decimals are unusable; they are left out.
+  private static readGRC20Row(row: unknown): { row: unknown; clean: boolean } {
+    const value = row as Record<string, unknown> | null;
+    if (!isNonEmptyString(value?.pkg_path) || !isNonEmptyString(value?.symbol)) {
+      return { row: null, clean: false };
+    }
+    const decimals = parseTokenDecimals(value?.decimals);
+    return { row: { ...value, decimals: decimals ?? undefined }, clean: decimals !== null };
   }
 
-  /** Valid rows of a document body; complete only when every row is valid. */
-  private static validRows<T>(
+  /** Usable rows of a document body; complete only when every row was usable as-is. */
+  private static readRows<T>(
     body: unknown,
-    isValid: (row: unknown) => boolean,
+    readRow: (row: unknown) => { row: unknown; clean: boolean },
   ): { rows: T[]; complete: boolean; received: boolean } {
     if (!Array.isArray(body)) {
       return { rows: [], complete: false, received: false };
     }
-    const rows = body.filter(isValid) as T[];
-    return { rows, complete: rows.length === body.length, received: true };
+    const read = body.map(readRow);
+    return {
+      rows: read.filter(({ row }) => row !== null).map(({ row }) => row as T),
+      complete: read.every(({ clean }) => clean),
+      received: true,
+    };
   }
 
   private fetchNativeTokenAssets = async (): Promise<TokenResourceDocument<NativeTokenModel>> => {
@@ -1736,9 +1750,9 @@ export class TokenRepository implements ITokenRepository {
     return this.networkInstance
       .get<NativeTokenResponse>(requestUri)
       .then((response) => {
-        const { rows, complete, received } = TokenRepository.validRows<
+        const { rows, complete, received } = TokenRepository.readRows<
           NativeTokenResponse[number]
-        >(response.data, TokenRepository.isValidNativeRow);
+        >(response.data, TokenRepository.readNativeRow);
         const tokens = TokenMapper.fromNativeTokenMetainfos(this.networkId, rows);
         return { tokens: tokens.length > 0 ? tokens : fallback(), complete, received };
       })
@@ -1754,9 +1768,9 @@ export class TokenRepository implements ITokenRepository {
     return this.networkInstance
       .get<GRC20TokenResponse>(requestUri)
       .then((response) => {
-        const { rows, complete, received } = TokenRepository.validRows<
+        const { rows, complete, received } = TokenRepository.readRows<
           GRC20TokenResponse[number]
-        >(response.data, TokenRepository.isValidGRC20Row);
+        >(response.data, TokenRepository.readGRC20Row);
         const tokens = TokenMapper.fromGRC20TokenMetainfos(this.networkId, rows);
         return { tokens, complete, received };
       })
