@@ -1,17 +1,21 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useQuery } from '@tanstack/react-query';
 import React, { ReactElement, useMemo, useState } from 'react';
 
 import { SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView, TopTokensView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { ChainFamily } from '../../../domain/network';
 import { Token } from '../../../domain/token';
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftCollectionLogos, useNftCollectionsQuery } from '../../../queries/nft.queries';
+import { queryKeys } from '../../../queries/query-keys';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
+import { looksLikeTokenKey } from '../../../repositories/chain/gno/gno-token-key';
 import { NftService } from '../../../services/nft.service';
 import { isValidAddress } from '../../../utils/address';
 
@@ -31,14 +35,26 @@ const includes = (needle: string, ...values: (string | undefined)[]): boolean =>
   values.some(value => value?.toLowerCase().includes(needle));
 
 // Before a query: the network's most traded tokens. While typing: wallet tokens, registry tokens, held collections
-// and accounts by address.
+// and accounts by address. A full Gno token key also finds registry tokens beyond the loaded pages.
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
-  const { accountService, addressBookService, nftService } = useContainer();
+  const { accountService, addressBookService, chainRegistry, nftService } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
-  const needle = useDebouncedValue(query.trim().toLowerCase(), SEARCH_DEBOUNCE_MS);
+  const term = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
+  const needle = term.toLowerCase();
   const tokenList = useTokenListQuery(account, network);
   const registry = useTokenRegistryQuery(network);
+  const tokenKey = network.family === ChainFamily.GNO && looksLikeTokenKey(term) ? term : '';
+  const owned = useMemo(() => tokenList.data ?? [], [tokenList.data]);
+  const registryTokens = useMemo(() => (registry.data?.pages ?? []).flatMap(page => page.tokens), [registry.data]);
+  const listed = [...owned, ...registryTokens].some(token => token.id === tokenKey);
+  // Same query as Token Details, so opening the result reuses it.
+  const lookup = useQuery({
+    queryKey: queryKeys.tokenLookup(network.id, tokenKey),
+    queryFn: () => chainRegistry.assets(network).findToken(tokenKey, network),
+    enabled: Boolean(tokenKey && account) && !listed,
+  });
+  const lookedUp = lookup.data && lookup.data.id === tokenKey && lookup.data.networkId === network.id ? lookup.data : undefined;
   const collectionsQuery = useNftCollectionsQuery(account, network);
   const top = useTopTokens(network, TOP_TOKEN_LIMIT, !needle);
 
@@ -47,11 +63,12 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       return [];
     }
 
-    const owned = tokenList.data ?? [];
-    const registryOnly = (registry.data?.pages ?? []).flatMap(page => page.tokens).filter(token => !owned.some(own => own.id === token.id));
+    // A cached lookup can outlive the moment its token shows up in the lists.
+    const unseen = lookedUp && !registryTokens.some(token => token.id === lookedUp.id) ? [lookedUp] : [];
+    const notOwned = [...registryTokens, ...unseen].filter(token => !owned.some(own => own.id === token.id));
 
-    return [...owned.map(token => ({ token, inWallet: true })), ...registryOnly.map(token => ({ token, inWallet: false }))]
-      .filter(({ token }) => includes(needle, token.name, token.symbol))
+    return [...owned.map(token => ({ token, inWallet: true })), ...notOwned.map(token => ({ token, inWallet: false }))]
+      .filter(({ token }) => includes(needle, token.name, token.symbol) || token.id === tokenKey)
       .map(({ token, inWallet }) => ({
         view: {
           key: `token:${token.id}`,
@@ -63,7 +80,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
         },
         destination: { kind: 'token', token, inWallet },
       }));
-  }, [account, needle, registry.data, tokenList.data]);
+  }, [account, lookedUp, needle, owned, registryTokens, tokenKey]);
 
   // Accounts have no on-chain names, so lookup is by address: a full address opens any account,
   // a fragment matches the wallet's own accounts and saved contacts.
