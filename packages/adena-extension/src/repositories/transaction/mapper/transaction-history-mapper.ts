@@ -119,9 +119,10 @@ function titleFromMessageType(messageType: string | undefined): string {
 // `gno.land/r/gnoswap/gns.GNS.0000000`), while the wallet identifies a token by
 // the registry key `{packagePath}.{symbol}`. Strip the numeric sequence so the
 // amount resolves to the wallet's token metadata (decimals, symbol, logo).
-// Native denoms (`ugnot`) and bare package paths carry no such suffix and pass
-// through unchanged.
-const TOKEN_ID_SEQUENCE_SUFFIX = /^(.+\/[^/]+\.[^./]+)\.\d+$/;
+// The sequence is a lower-case cford32 seqid (7 or 13 chars, e.g. `000000c`); matching
+// that exact shape keeps a dotted symbol (`USDC.e`) intact.
+const TOKEN_ID_SEQUENCE_SUFFIX
+  = /^(.+\/[^/.]+\.[^/]+)\.(?:[0-9a-hjkmnp-tv-z]{7}|[0-9a-hjkmnp-tv-z]{13})$/;
 
 export function normalizeTokenDenom(denom: string): string {
   const matched = TOKEN_ID_SEQUENCE_SUFFIX.exec(denom);

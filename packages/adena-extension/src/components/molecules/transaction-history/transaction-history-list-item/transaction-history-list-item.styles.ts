@@ -45,6 +45,7 @@ export const TransactionHistoryListItemWrapper = styled.div`
   .title-wrapper {
     ${mixins.flex({ align: 'flex-start' })};
     width: 100%;
+    min-width: 0;
     margin: 0 12px;
 
     .title {
@@ -74,16 +75,57 @@ export const TransactionHistoryListItemWrapper = styled.div`
       ${fonts.body3Reg};
       color: ${getTheme('neutral', 'a')};
       line-height: 18px;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
   }
 
+  /* One line: the integer stays whole; the decimals, then the symbol, end in an ellipsis. */
   .value-wrapper {
     ${mixins.flex({ align: 'flex-end' })};
-    flex-wrap: wrap;
     width: fit-content;
+    min-width: 0;
     max-width: 150px;
     flex-shrink: 0;
-    word-break: break-all;
+    overflow: hidden;
+    white-space: nowrap;
+
+    & > div {
+      flex-wrap: nowrap;
+    }
+
+    .value.integer {
+      flex: none;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Keep room for an ellipsis so cut decimals never read as a whole number. */
+    .value.decimal:not(:empty) {
+      min-width: 0.8em;
+    }
+
+    .denom-wrapper {
+      flex: 0 1 auto;
+      min-width: 0;
+
+      .denom {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+
+    .value.more,
+    .value.grc721 {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
 
     .value.more {
       ${fonts.body2Reg};
@@ -93,7 +135,8 @@ export const TransactionHistoryListItemWrapper = styled.div`
       color: ${getTheme('green', '_5')};
     }
 
-    &.blur div * {
+    &.blur div *,
+    &.unresolved div * {
       color: ${getTheme('neutral', 'a')};
     }
   }

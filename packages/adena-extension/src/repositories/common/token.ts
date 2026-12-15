@@ -21,6 +21,7 @@ import {
   resolveGrc721Events,
 } from '@common/utils/grc721-config';
 import { parseGrc721CollectionId } from '@common/utils/grc721-token-id';
+import { parseTokenDecimals } from '@common/utils/token-decimals';
 import {
   Grc20RouteMap,
   GRC20TokenModel,
@@ -31,7 +32,7 @@ import {
   NetworkMetainfo,
   TokenModel,
 } from '@types';
-import { AxiosInstance } from 'axios';
+import axios, { AxiosInstance } from 'axios';
 
 import { TokenMapper } from './mapper/token-mapper';
 import {
@@ -58,7 +59,7 @@ import {
   NetworkGRC721Sync,
 } from './token.grc721-sync';
 import { makeAllTransferEventsQueryBy, makeGRC721NewTokenEventsQuery } from './token.queries';
-import { ITokenRepository } from './types';
+import { ITokenRepository, TokenResourceDocument, TokenResourceDocuments } from './types';
 
 enum LocalValueType {
   AccountTokenMetainfos = 'ACCOUNT_TOKEN_METAINFOS',
@@ -67,6 +68,9 @@ enum LocalValueType {
 }
 
 const DEFAULT_TOKEN_NETWORK_ID = '';
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
 
 // What identifies a realm as a GRC721 collection when looked up by path.
 const GRC721_REALM_READ_FUNCTIONS = ['Name', 'Symbol', 'BalanceOf', 'OwnerOf'];
@@ -243,14 +247,17 @@ export class TokenRepository implements ITokenRepository {
     this.networkMetainfo = networkMetainfo;
   }
 
-  public fetchTokenMetainfos = async (): Promise<TokenModel[]> => {
+  public fetchTokenMetainfos = async (): Promise<TokenResourceDocuments> => {
     if (!this.networkId) {
-      return [];
+      const empty = { tokens: [], complete: true, received: false };
+      return { native: empty, grc20: empty };
     }
 
-    return Promise.all([this.fetchNativeTokenAssets(), this.fetchGRC20TokenAssets()]).then(data =>
-      data.flat(),
-    );
+    const [native, grc20] = await Promise.all([
+      this.fetchNativeTokenAssets(),
+      this.fetchGRC20TokenAssets(),
+    ]);
+    return { native, grc20 };
   };
 
   public fetchAppInfos = async (): Promise<Array<AppInfoResponse>> => {
@@ -1694,23 +1701,84 @@ export class TokenRepository implements ITokenRepository {
     return true;
   }
 
-  private fetchNativeTokenAssets = async (): Promise<NativeTokenModel[]> => {
+  // 404 means the network has no document; any other failure may succeed on retry.
+  private static isMissingResource(error: unknown): boolean {
+    return axios.isAxiosError(error) && error.response?.status === 404;
+  }
+
+  // A native row is the main token, so it must be whole; otherwise GNOT falls back to the default.
+  private static readNativeRow(row: unknown): { row: unknown; clean: boolean } {
+    const value = row as Record<string, unknown> | null;
+    const decimals = parseTokenDecimals(value?.decimals);
+    if (!isNonEmptyString(value?.denom) || !isNonEmptyString(value?.symbol) || decimals === null) {
+      return { row: null, clean: false };
+    }
+    return { row: { ...value, decimals }, clean: true };
+  }
+
+  // A GRC20 row keeps its logo and name when only decimals are unusable; they are left out.
+  private static readGRC20Row(row: unknown): { row: unknown; clean: boolean } {
+    const value = row as Record<string, unknown> | null;
+    if (!isNonEmptyString(value?.pkg_path) || !isNonEmptyString(value?.symbol)) {
+      return { row: null, clean: false };
+    }
+    const decimals = parseTokenDecimals(value?.decimals);
+    return { row: { ...value, decimals: decimals ?? undefined }, clean: decimals !== null };
+  }
+
+  /** Usable rows of a document body; complete only when every row was usable as-is. */
+  private static readRows<T>(
+    body: unknown,
+    readRow: (row: unknown) => { row: unknown; clean: boolean },
+  ): { rows: T[]; complete: boolean; received: boolean } {
+    if (!Array.isArray(body)) {
+      return { rows: [], complete: false, received: false };
+    }
+    const read = body.map(readRow);
+    return {
+      rows: read.filter(({ row }) => row !== null).map(({ row }) => row as T),
+      complete: read.every(({ clean }) => clean),
+      received: true,
+    };
+  }
+
+  private fetchNativeTokenAssets = async (): Promise<TokenResourceDocument<NativeTokenModel>> => {
     const requestUri
       = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/gno-native/${this.networkId}.json`;
+    const fallback = (): NativeTokenModel[] =>
+      DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId }));
     return this.networkInstance
       .get<NativeTokenResponse>(requestUri)
-      .then(response => TokenMapper.fromNativeTokenMetainfos(this.networkId, response.data))
-      .catch(() =>
-        DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId })),
-      );
+      .then((response) => {
+        const { rows, complete, received } = TokenRepository.readRows<
+          NativeTokenResponse[number]
+        >(response.data, TokenRepository.readNativeRow);
+        const tokens = TokenMapper.fromNativeTokenMetainfos(this.networkId, rows);
+        return { tokens: tokens.length > 0 ? tokens : fallback(), complete, received };
+      })
+      .catch(error => ({
+        tokens: fallback(),
+        complete: TokenRepository.isMissingResource(error),
+        received: false,
+      }));
   };
 
-  private fetchGRC20TokenAssets = async (): Promise<GRC20TokenModel[]> => {
+  private fetchGRC20TokenAssets = async (): Promise<TokenResourceDocument<GRC20TokenModel>> => {
     const requestUri = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/grc20/${this.networkId}.json`;
     return this.networkInstance
       .get<GRC20TokenResponse>(requestUri)
-      .then(response => TokenMapper.fromGRC20TokenMetainfos(this.networkId, response.data))
-      .catch(() => []);
+      .then((response) => {
+        const { rows, complete, received } = TokenRepository.readRows<
+          GRC20TokenResponse[number]
+        >(response.data, TokenRepository.readGRC20Row);
+        const tokens = TokenMapper.fromGRC20TokenMetainfos(this.networkId, rows);
+        return { tokens, complete, received };
+      })
+      .catch(error => ({
+        tokens: [],
+        complete: TokenRepository.isMissingResource(error),
+        received: false,
+      }));
   };
 
   /**
