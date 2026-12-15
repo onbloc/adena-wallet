@@ -158,7 +158,7 @@ describe('HomeScreen', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
     expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
-    expect(screen.getByTestId('home-backup-reminder')).toBeTruthy();
+    expect(await screen.findByTestId('home-backup-reminder')).toBeTruthy();
   });
 
   it('colors a negative change and a zero-value portfolio', async () => {
