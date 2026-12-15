@@ -1,5 +1,6 @@
 import { getTokenAssetBinding } from '@common/constants/token-price.constant';
-import { keepPreviousData, QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { getTokenPriceKey } from '@common/utils/price-utils';
+import { QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TokenPriceMap, TokenPriceRequest } from '@types';
 import { useEffect, useMemo, useReducer } from 'react';
 
@@ -15,10 +16,10 @@ const QUOTE_WAIT_LIMIT = 5_000;
 const EMPTY_PRICES: TokenPriceMap = {};
 
 interface QuoteWaitState {
-  // Sources the screen has stopped waiting on: answered, failed, paused
-  // offline or out of time. Once the balance fallback shows, it stays.
+  // Sources the screen has stopped waiting on: failed, paused offline or out
+  // of time. Once the balance fallback shows for them, it stays.
   settled: Set<string>;
-  // Wait deadlines per source; the timer outlives a remount on purpose.
+  // Wait deadlines per query key; the timer outlives a remount on purpose.
   deadlineTimers: Map<string, ReturnType<typeof setTimeout>>;
   listeners: Set<() => void>;
 }
@@ -36,13 +37,37 @@ function getQuoteWaitState(queryClient: QueryClient): QuoteWaitState {
 }
 
 // Cache-scoped rather than component-scoped, so unmounting does not cancel it.
-function startQuoteDeadline(state: QuoteWaitState, sourceId: string): void {
-  if (state.deadlineTimers.has(sourceId)) return;
+// A wait that was answered in time does not settle the source.
+function startQuoteDeadline(
+  queryClient: QueryClient,
+  state: QuoteWaitState,
+  sourceId: string,
+  requestKey: string,
+): void {
+  const queryKey = ['token-prices', sourceId, requestKey];
+  const timerKey = JSON.stringify(queryKey);
+  if (state.deadlineTimers.has(timerKey)) return;
   const timer = setTimeout(() => {
+    state.deadlineTimers.delete(timerKey);
+    if (queryClient.getQueryData<SourcedPrices>(queryKey)?.sourceId === sourceId) return;
     state.settled.add(sourceId);
     state.listeners.forEach(listener => listener());
   }, QUOTE_WAIT_LIMIT);
-  state.deadlineTimers.set(sourceId, timer);
+  state.deadlineTimers.set(timerKey, timer);
+}
+
+// Quotes are per token, not per account, so the latest answer from the same
+// source can stand in for a token set this observer has never fetched.
+function findCachedPrices(queryClient: QueryClient, sourceId: string): SourcedPrices | undefined {
+  let latest: { data: SourcedPrices; updatedAt: number } | undefined;
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: ['token-prices', sourceId] })) {
+    const data = query.state.data as SourcedPrices | undefined;
+    if (data?.sourceId !== sourceId) continue;
+    if (!latest || query.state.dataUpdatedAt > latest.updatedAt) {
+      latest = { data, updatedAt: query.state.dataUpdatedAt };
+    }
+  }
+  return latest?.data;
 }
 
 /**
@@ -60,10 +85,10 @@ interface SourcedPrices {
  * it contains, not on the array reference.
  *
  * The key also carries the API source, because a network switch changes the
- * endpoint without necessarily changing the tokens on screen. `keepPreviousData`
- * smooths a change to the token set, but it would also hand back the previous
- * endpoint's quotes across such a switch, so a result is only read when its
- * stamp matches the source asking for it.
+ * endpoint without necessarily changing the tokens on screen. A change to the
+ * token set, or a remount (e.g. after switching accounts), is smoothed with the
+ * previous or latest cached quotes from the same source; a result is only read
+ * when its stamp matches the source asking for it.
  */
 export const useTokenPrices = (
   requests: TokenPriceRequest[],
@@ -81,7 +106,8 @@ export const useTokenPrices = (
 } => {
   const { tokenPriceService } = useAdenaContext();
   const sourceId = tokenPriceService.sourceId;
-  const waitState = getQuoteWaitState(useQueryClient());
+  const queryClient = useQueryClient();
+  const waitState = getQuoteWaitState(queryClient);
 
   const requestKey = useMemo(
     () =>
@@ -95,7 +121,7 @@ export const useTokenPrices = (
     [requests],
   );
 
-  const { data, isFetched, isError, fetchStatus } = useQuery<SourcedPrices>({
+  const { data, isFetched, isError, fetchStatus, isPlaceholderData } = useQuery<SourcedPrices>({
     queryKey: ['token-prices', sourceId, requestKey],
 
     queryFn: async () => ({
@@ -105,7 +131,8 @@ export const useTokenPrices = (
 
     refetchInterval: PRICE_REFETCH_INTERVAL,
     enabled: requests.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: previousData =>
+      previousData?.sourceId === sourceId ? previousData : findCachedPrices(queryClient, sourceId),
   });
 
   const quotable
@@ -113,12 +140,17 @@ export const useTokenPrices = (
       && requests.some(request => getTokenAssetBinding(request.tokenId, request.networkId) !== null);
 
   const isCurrentSource = data?.sourceId === sourceId;
+  // A stand-in that quotes none of the requested tokens cannot decide the layout.
+  const hasUsableQuotes
+    = isCurrentSource
+      && (!isPlaceholderData
+        || requests.some(request => !!data.prices[getTokenPriceKey(request.tokenId, request.networkId)]));
   // The wait state is not React state; this re-renders once the deadline passes.
   const [, notifyExpired] = useReducer((count: number) => count + 1, 0);
 
   const waiting
     = quotable
-      && !isCurrentSource
+      && !hasUsableQuotes
       && !isError
       && fetchStatus !== 'paused'
       && !waitState.settled.has(sourceId);
@@ -130,17 +162,20 @@ export const useTokenPrices = (
     };
   }, [waitState]);
 
+  // An answer does not settle the source: a later mount with no usable quotes
+  // must wait again instead of flashing the balance fallback.
+  const unreachable = isError || fetchStatus === 'paused';
   useEffect(() => {
-    if (quotable && !waiting) {
+    if (quotable && unreachable) {
       waitState.settled.add(sourceId);
     }
-  }, [waitState, sourceId, quotable, waiting]);
+  }, [waitState, sourceId, quotable, unreachable]);
 
   useEffect(() => {
     if (waiting) {
-      startQuoteDeadline(waitState, sourceId);
+      startQuoteDeadline(queryClient, waitState, sourceId, requestKey);
     }
-  }, [waiting, waitState, sourceId]);
+  }, [waiting, queryClient, waitState, sourceId, requestKey]);
 
   return {
     tokenPrices: isCurrentSource ? data.prices : EMPTY_PRICES,

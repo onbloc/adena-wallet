@@ -259,6 +259,96 @@ describe('useTokenPrices', () => {
       expect(result.current.isAwaitingQuotes).toBe(true);
     });
 
+    describe('remount after the source has answered', () => {
+      const GNOT_REQUEST = { tokenId: 'ugnot', networkId: 'gnoland-1' };
+      const GNOT_PRICE = { tokenId: 'ugnot', networkId: 'gnoland-1', usd: 2, change24h: null };
+      const ALL_PRICES: TokenPriceMap = { ...MAINNET_PRICES, 'ugnot:gnoland-1': GNOT_PRICE };
+
+      function mockDeferredService(sourceId: string): {
+        getTokenPrices: Mock;
+        resolveNext: (prices: TokenPriceMap) => void;
+      } {
+        const resolvers: ((prices: TokenPriceMap) => void)[] = [];
+        const getTokenPrices = vi.fn().mockImplementation(
+          () => new Promise<TokenPriceMap>(res => resolvers.push(res)),
+        );
+        (useAdenaContext as Mock).mockReturnValue({
+          tokenPriceService: { sourceId, getTokenPrices },
+        });
+        return { getTokenPrices, resolveNext: prices => resolvers.shift()?.(prices) };
+      }
+
+      it('shows cached quotes from the same source for a new token set', async () => {
+        mockService('https://api.onbloc.xyz', ALL_PRICES);
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices([...REQUESTS, GNOT_REQUEST]), { wrapper });
+        await waitFor(() => expect(first.result.current.tokenPrices).toEqual(ALL_PRICES));
+        first.unmount();
+
+        // Another account: a different token set, mounted fresh.
+        mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(false);
+        expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toEqual(GNOT_PRICE);
+      });
+
+      it('waits again when nothing cached quotes the new token set', async () => {
+        mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+        await waitFor(() => expect(first.result.current.tokenPrices).toEqual(MAINNET_PRICES));
+        first.unmount();
+
+        const { resolveNext } = mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(true);
+        await act(async () => {
+          resolveNext({ 'ugnot:gnoland-1': GNOT_PRICE });
+        });
+        await waitFor(() => expect(second.result.current.isAwaitingQuotes).toBe(false));
+        expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toEqual(GNOT_PRICE);
+      });
+
+      it('waits again after the first deadline has passed since an answer', async () => {
+        vi.useFakeTimers();
+        mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+        expect(first.result.current.tokenPrices).toEqual(MAINNET_PRICES);
+        first.unmount();
+        // The deadline armed by the first wait fires after it was answered.
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(6_000);
+        });
+
+        mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(true);
+      });
+
+      it('still gives up on a remount wait that does not answer in time', () => {
+        vi.useFakeTimers();
+        mockHangingService('https://api.onbloc.xyz');
+        const wrapper = makeWrapper();
+
+        const { result } = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+        expect(result.current.isAwaitingQuotes).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(5_000);
+        });
+        expect(result.current.isAwaitingQuotes).toBe(false);
+      });
+    });
+
     it('holds until the first quotes arrive', async () => {
       mockService('https://api.onbloc.xyz', MAINNET_PRICES);
 
