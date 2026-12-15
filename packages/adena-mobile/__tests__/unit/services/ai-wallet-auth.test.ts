@@ -86,6 +86,23 @@ describe('AI wallet authentication', () => {
     expect(verify).not.toHaveBeenCalled();
   });
 
+  it('does not return a passive response from an earlier wallet epoch', async () => {
+    const { account, address, auth, authorize, controller, keyringSession, network, verify } = await setup();
+
+    await authorize();
+
+    const pending = auth.withAuthorizationIfAvailable(account, address, network.chainId, controller.signal, undefined, async (cached) => {
+      const header = await cached();
+
+      keyringSession.close();
+
+      return header;
+    });
+
+    await expect(pending).rejects.toMatchObject({ code: 'WALLET_LOCKED' });
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+
   it('does not use a cached token after the wallet locks', async () => {
     const { authorize, keyringSession, verify } = await setup();
 

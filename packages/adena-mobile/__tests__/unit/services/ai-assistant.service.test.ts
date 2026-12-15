@@ -1,20 +1,25 @@
 import { AppErrorCode } from '../../../src/core/errors';
 import { AiRunEvent } from '../../../src/domain/ai';
 import { AgentServerClient, AgentStreamEvent } from '../../../src/infrastructure/ai/agent-server.client';
+import { HttpRequest, HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { AiAssistantService, ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../src/services/ai-assistant.service';
 import { AiWalletService, PROPOSAL_EXPIRED_MESSAGE, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from '../../../src/services/ai-wallet.service';
 import { AiWalletAuth } from '../../../src/services/ai-wallet-auth';
 import { setupWallet } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
 
+const ORIGIN = 'https://ai.test';
+const LIMITS_URL = `${ORIGIN}/me/run-limits`;
+
 const BALANCE = '{"assets":[{"asset_id":"ugnot","symbol":"GNOT","amount":"1500000","decimals":6,"vesting":null,"display":"1.5 GNOT"}],"complete":true}';
 
 const setup = async () => {
   const { env, account, network, address } = await setupWallet(createTestContainer());
   const stream = jest.fn<AsyncGenerator<AgentStreamEvent>, [Parameters<AgentServerClient['run']>[0]]>();
-  const client = { createThread: jest.fn(async () => 'thread-1'), run: stream } as unknown as AgentServerClient;
+  const server = new AgentServerClient(ORIGIN, 'gnoland', env.http, async () => undefined);
+  const client = { createThread: jest.fn(async () => 'thread-1'), run: stream, getRunLimits: server.getRunLimits.bind(server) } as unknown as AgentServerClient;
   const wallet = { createDraft: jest.fn() };
-  const auth = new AiWalletAuth('https://ai.test', env.http, env.container.keyringSession);
+  const auth = new AiWalletAuth(ORIGIN, env.http, env.container.keyringSession);
   const service = new AiAssistantService(client, env.container.accountService, wallet as unknown as AiWalletService, auth);
   const scripted = (events: AgentStreamEvent[], failure?: Error): void => {
     stream.mockImplementation(async function* () {
@@ -26,17 +31,30 @@ const setup = async () => {
     });
   };
   const approveSignIn = async (): Promise<boolean> => true;
-  const collect = async (signal?: AbortSignal, overrides: { network?: typeof network; prompt?: string } = {}): Promise<AiRunEvent[]> => {
+  const collect = async (signal?: AbortSignal, overrides: { network?: typeof network; prompt?: string; onAccepted?: () => void } = {}): Promise<AiRunEvent[]> => {
     const events: AiRunEvent[] = [];
 
-    for await (const event of service.run({ conversationId: 'thread-1', prompt: overrides.prompt ?? 'balance?', account, network: overrides.network ?? network, approveSignIn, signal })) {
+    for await (const event of service.run({ conversationId: 'thread-1', prompt: overrides.prompt ?? 'balance?', account, network: overrides.network ?? network, approveSignIn, signal, onAccepted: overrides.onAccepted })) {
       events.push(event);
     }
 
     return events;
   };
 
-  return { service, client, stream, scripted, collect, wallet, account, network, address, approveSignIn };
+  let issuance = 0;
+
+  env.http.on(`${ORIGIN}/auth/challenge`, {
+    signer: address,
+    chain_id: network.chainId,
+    origin: ORIGIN,
+    purpose: 'auth/SignIn',
+    challenge_id: 'challenge',
+    data: `Sign in to Onbloc AI Service at ${ORIGIN}. Nonce: challenge-nonce`,
+  }).on(`${ORIGIN}/auth/verify`, () => ({
+    access_token: `jwt.wallet.token${++issuance}`, token_type: 'Bearer', expires_in: 60,
+  }));
+
+  return { service, client, stream, scripted, collect, wallet, account, network, address, approveSignIn, http: env.http };
 };
 
 // A reply that is still being written until its signal fires.
@@ -52,6 +70,95 @@ describe('AiAssistantService', () => {
     expect(service.isSupported(network)).toBe(true);
     expect(service.isSupported({ ...network, isCustom: true })).toBe(false);
     expect(service.isSupported({ ...network, rpcUrl: 'https://rpc.example.test' })).toBe(false);
+  });
+
+  it('reads limits passively only with a cached, accepted token', async () => {
+    const { service, account, network, http } = await setup();
+    const { signal } = new AbortController();
+    const approve = jest.fn(async () => true);
+    const limits = jest.fn((_init?: HttpRequest) => ({ unlimited: true }));
+
+    http.on(LIMITS_URL, limits);
+    const callsBefore = http.calls.length;
+
+    await expect(service.getRunLimits(account, network, signal)).resolves.toBeUndefined();
+    expect(http.calls).toHaveLength(callsBefore);
+
+    await expect(service.getRunLimits(account, network, signal, approve)).resolves.toEqual({ unlimited: true });
+    await expect(service.getRunLimits(account, network, signal)).resolves.toEqual({ unlimited: true });
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(limits).toHaveBeenLastCalledWith({ method: 'GET', headers: { Authorization: 'Bearer jwt.wallet.token1' } });
+
+    limits.mockImplementation(() => {
+      throw new HttpStatusError(401);
+    });
+    await expect(service.getRunLimits(account, network, signal)).resolves.toBeUndefined();
+    expect(limits).toHaveBeenCalledTimes(3);
+    await expect(service.getRunLimits(account, network, signal)).resolves.toBeUndefined();
+    expect(limits).toHaveBeenCalledTimes(3);
+    expect(http.calls.filter(url => url.endsWith('/auth/verify'))).toHaveLength(1);
+  });
+
+  it('renews a rejected token with explicit approval, but propagates other HTTP errors', async () => {
+    const { service, account, network, http } = await setup();
+    const { signal } = new AbortController();
+    const approve = jest.fn(async () => true);
+    const limits = jest.fn((_init?: HttpRequest) => ({ unlimited: true }));
+
+    http.on(LIMITS_URL, limits);
+
+    await service.getRunLimits(account, network, signal, approve);
+    limits.mockImplementationOnce(() => {
+      throw new HttpStatusError(401);
+    });
+
+    await expect(service.getRunLimits(account, network, signal, approve)).resolves.toEqual({ unlimited: true });
+    expect(approve).toHaveBeenCalledTimes(2);
+    expect(limits).toHaveBeenLastCalledWith({ method: 'GET', headers: { Authorization: 'Bearer jwt.wallet.token2' } });
+
+    const failure = new HttpStatusError(503);
+
+    limits.mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(service.getRunLimits(account, network, signal, approve)).rejects.toBe(failure);
+    expect(approve).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['abort', 'remove'])('discards limits when the scope changes during the response: %s', async (action) => {
+    const { service, account, network, http, approveSignIn } = await setup();
+    const controller = new AbortController();
+
+    http.on(LIMITS_URL, () => ({ unlimited: true }));
+    await service.getRunLimits(account, network, controller.signal, approveSignIn);
+    http.on(LIMITS_URL, () => {
+      if (action === 'abort') {
+        controller.abort();
+      }
+      else {
+        service.removeAccount(account.id);
+      }
+
+      return { unlimited: true };
+    });
+
+    await expect(service.getRunLimits(account, network, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('forwards run acceptance without waiting for a reply', async () => {
+    const { collect, stream } = await setup();
+    const onAccepted = jest.fn();
+
+    stream.mockImplementation(async function* ({ onAccepted: accepted }): AsyncGenerator<AgentStreamEvent> {
+      accepted?.();
+      yield { type: 'text', delta: 'reply' };
+    });
+
+    await collect(undefined, { onAccepted });
+
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+    await collect();
+    expect(stream.mock.calls[1][0]).not.toHaveProperty('onAccepted');
   });
 
   it('starts a conversation on the server', async () => {

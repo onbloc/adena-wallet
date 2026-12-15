@@ -37,6 +37,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Conversation: Story = {};
 
+export const DailyUsage: Story = {
+  args: { usage: { state: 'limited', used: 12, limit: 30, remaining: 18, resetsAt: Date.UTC(2026, 11, 16) } },
+};
+
 export const Empty: Story = { args: { messages: [], suggestions: ['What can you do?', 'What is my GNOT balance?'] } };
 
 export const Streaming: Story = {

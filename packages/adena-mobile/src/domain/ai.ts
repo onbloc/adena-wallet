@@ -4,6 +4,11 @@ import { Network } from './network';
 import { Token } from './token';
 import { TransactionDraft } from './transaction';
 
+// The server's daily run allowance; resetsAt is in epoch milliseconds.
+export type AiRunLimits
+  = { unlimited: true }
+    | { unlimited: false; limit: number; used: number; remaining: number; resetsAt: number };
+
 export type AiToolStatus = 'running' | 'done' | 'error';
 
 // An NFT the assistant's lookup returned: ids only; the artwork and names come from the app's own NFT data.

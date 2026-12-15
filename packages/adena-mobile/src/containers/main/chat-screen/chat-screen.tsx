@@ -19,6 +19,7 @@ import { useChatCards } from '../../../hooks/use-chat-cards';
 import { ChatNftSet } from '../../../hooks/use-chat-nfts';
 import { useChatSessionReview } from '../../../hooks/use-chat-session-review';
 import { useChatSwaps } from '../../../hooks/use-chat-swaps';
+import { useChatUsage } from '../../../hooks/use-chat-usage';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -114,6 +115,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       { text: 'Sign in', onPress: (): void => finish(true) },
     ], { cancelable: true, onDismiss: cancel });
   }), [isCurrentScope]);
+  const { usage, signingIn: usageSigningIn, refresh: refreshUsage } = useChatUsage(wallet, isCurrentScope, approveChatSignIn);
   const { mode: realmCallExecution, add: addSessionProposal, cancel: cancelSessionReview, refresh: refreshSession, props: sessionProps } = useChatSessionReview(wallet, isCurrentScope, approveChatSignIn);
 
   // What became of a draft: shown on its card and kept in the history, in the reply still running or already saved.
@@ -173,6 +175,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       else if (state === 'active' && wasBackgrounded) {
         wasBackgrounded = false;
         void refreshSession();
+        void refreshUsage();
       }
     });
 
@@ -182,15 +185,17 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       drafts.clear();
       subscription.remove();
     };
-  }, [refreshSession, stop]);
+  }, [refreshSession, refreshUsage, stop]);
 
   useEffect(() => {
     void refreshSession();
+    void refreshUsage();
 
     return navigation.addListener('focus', (): void => {
       void refreshSession();
+      void refreshUsage();
     });
-  }, [navigation, refreshSession]);
+  }, [navigation, refreshSession, refreshUsage]);
 
   const retryAt = rateLimit?.retryAt;
 
@@ -219,7 +224,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   const send = async (): Promise<void> => {
     const prompt = input.trim();
 
-    if (activeRef.current || !account || !prompt || !isCurrentScope() || (retryAt !== undefined && Date.now() < retryAt)) {
+    if (activeRef.current || usageSigningIn || !account || !prompt || !isCurrentScope() || (retryAt !== undefined && Date.now() < retryAt)) {
       return;
     }
 
@@ -259,7 +264,11 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
 
       conversationRef.current = conversationId;
 
-      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal, ...(realmCallExecution && { realmCallExecution }) })) {
+      const onAccepted = (): void => {
+        void refreshUsage();
+      };
+
+      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal, onAccepted, ...(realmCallExecution && { realmCallExecution }) })) {
         if (controller.signal.aborted || !isCurrentScope()) {
           break;
         }
@@ -303,6 +312,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             remember(turn => turn.swap ? turn : { ...turn, swap: event.proposal });
             break;
           case 'rate-limited':
+            void refreshUsage();
             setRateLimit({ retryAt: event.retryAt });
             setInput(current => current || prompt);
             setMessages(current => current.filter(message => message.id !== id && message.id !== `${id}-user`));
@@ -469,7 +479,15 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       input={input}
       onChangeInput={setInput}
       sending={sending}
-      sendDisabled={retryAt !== undefined}
+      sendDisabled={retryAt !== undefined || usageSigningIn}
+      usage={usage}
+      onUsageAction={sending
+        ? undefined
+        : (): void => {
+            if (!activeRef.current) {
+              void refreshUsage(usage?.state === 'signed-out');
+            }
+          }}
       sendNotice={rateLimit && (retryAt === undefined
         ? 'Chat run limit reached. Try again later.'
         : `Chat run limit reached. Try again after ${new Date(retryAt).toLocaleString()}.`)}

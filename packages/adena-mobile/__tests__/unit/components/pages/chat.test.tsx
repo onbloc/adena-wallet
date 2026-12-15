@@ -34,6 +34,7 @@ describe('Chat', () => {
 
     await renderPage(<Chat {...page} />);
     expect(screen.getByText('What is my GNOT balance?')).toBeTruthy();
+    expect(screen.queryByTestId('chat-usage')).toBeNull();
     expect(screen.queryByText('I prepared the transfer. Review it before sending.')).toBeNull();
     expect(screen.getByText('This address has never received funds from you.')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('chat-send'));
@@ -47,6 +48,51 @@ describe('Chat', () => {
     expect(page.onDismissDraft).toHaveBeenCalledWith('draft-1');
     expect(page.onBack).toHaveBeenCalledTimes(1);
     expect(page.onNewChat).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { used: 12, limit: 30, percent: 40 },
+    { used: 12, limit: 10, percent: 100 },
+    { used: 0, limit: 0, percent: 0 },
+  ])('shows daily usage of $used / $limit without overflowing the meter', async ({ used, limit, percent }) => {
+    const resetsAt = new Date(2026, 11, 16, 15, 5).getTime();
+    const resetTime = new Date(resetsAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const remaining = Math.max(0, limit - used);
+
+    await renderPage(<Chat {...props({ usage: { state: 'limited', used, limit, remaining, resetsAt } })} />);
+
+    const countLabel = `${used} of ${limit} runs used`;
+
+    expect(screen.getByText(countLabel)).toBeTruthy();
+    expect(screen.getByText(`${remaining} left · Resets ${resetTime}`)).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Daily usage' })).toHaveAccessibilityValue({ min: 0, max: 100, now: percent, text: countLabel });
+  });
+
+  it.each([
+    { state: 'loading', label: 'Loading usage…' },
+    { state: 'unlimited', label: 'Unlimited daily usage' },
+  ] as const)('shows $state without a usage meter', async ({ state, label }) => {
+    await renderPage(<Chat {...props({ usage: { state } })} />);
+
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it.each([
+    { state: 'signed-out', label: 'Sign in to see usage' },
+    { state: 'unavailable', label: 'Retry' },
+  ] as const)('offers the usage action when $state', async ({ state, label }) => {
+    const onUsageAction = jest.fn();
+
+    await renderPage(<Chat {...props({ usage: { state }, onUsageAction })} />);
+
+    if (state === 'unavailable') {
+      expect(screen.getByText('Usage unavailable')).toBeTruthy();
+    }
+
+    await fireEvent.press(screen.getByRole('button', { name: label }));
+    expect(onUsageAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
   it('shows the empty state with suggestions that fill the composer', async () => {

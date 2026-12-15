@@ -16,6 +16,12 @@ interface Session {
   expiresAt: number;
 }
 
+interface SignInScope {
+  assertCurrent: () => void;
+  cached: (rejected?: string) => string | undefined;
+  authorize: (approve: ApproveAiSignIn) => AgentAuthorization;
+}
+
 const unavailable = (): AppError => new AppError(AppErrorCode.NETWORK_ERROR, 'Could not sign in to the assistant. Try again in a moment.');
 
 export class AiWalletAuth {
@@ -32,6 +38,35 @@ export class AiWalletAuth {
   }
 
   authorization(account: KeyAccount, signer: string, chainId: string, approve: ApproveAiSignIn, signal: AbortSignal): AgentAuthorization {
+    return this.signInScope(account, signer, chainId, signal).authorize(approve);
+  }
+
+  async withAuthorizationIfAvailable<T>(
+    account: KeyAccount,
+    signer: string,
+    chainId: string,
+    signal: AbortSignal,
+    approve: ApproveAiSignIn | undefined,
+    request: (authorize: (rejected?: string) => Promise<string | undefined>) => Promise<T>,
+  ): Promise<T> {
+    const scope = this.signInScope(account, signer, chainId, signal);
+
+    const cachedOnly = async (rejected?: string): Promise<string | undefined> => {
+      const header = scope.cached(rejected);
+
+      // Do not retry a passive read, even if another request has already renewed the token.
+      return rejected === undefined ? header : undefined;
+    };
+
+    try {
+      return await request(approve ? scope.authorize(approve) : cachedOnly);
+    }
+    finally {
+      scope.assertCurrent();
+    }
+  }
+
+  private signInScope(account: KeyAccount, signer: string, chainId: string, signal: AbortSignal): SignInScope {
     const epoch = this.keyring.epoch;
     const key = `${chainId}:${signer}`;
     const assertCurrent = (): void => {
@@ -49,15 +84,28 @@ export class AiWalletAuth {
       this.epoch = epoch;
     }
 
-    return async (rejected) => {
+    const cached = (rejected?: string): string | undefined => {
       assertCurrent();
       const session = this.sessions.get(key);
 
-      if (session?.accountId === account.id && session.header !== rejected && this.now() < session.expiresAt) {
-        return session.header;
+      if (session?.accountId !== account.id) {
+        return undefined;
       }
 
-      this.sessions.delete(key);
+      if (session.header === rejected || this.now() >= session.expiresAt) {
+        this.sessions.delete(key);
+        return undefined;
+      }
+
+      return session.header;
+    };
+
+    const authorize = (approve: ApproveAiSignIn): AgentAuthorization => async (rejected) => {
+      const header = cached(rejected);
+
+      if (header) {
+        return header;
+      }
 
       if (!await approve()) {
         throw new AppError(AppErrorCode.USER_REJECTED, 'Assistant sign-in was canceled.');
@@ -108,11 +156,13 @@ export class AiWalletAuth {
         throw unavailable();
       }
 
-      const header = `Bearer ${access_token}`;
+      const issuedHeader = `Bearer ${access_token}`;
 
-      this.sessions.set(key, { accountId: account.id, header, expiresAt: issuedAt + expires_in * 1000 });
-      return header;
+      this.sessions.set(key, { accountId: account.id, header: issuedHeader, expiresAt: issuedAt + expires_in * 1000 });
+      return issuedHeader;
     };
+
+    return { assertCurrent, authorize, cached };
   }
 
   removeAccount(accountId: string): void {

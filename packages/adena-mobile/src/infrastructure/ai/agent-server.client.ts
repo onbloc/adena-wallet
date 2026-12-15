@@ -1,5 +1,5 @@
 import { AppError, AppErrorCode } from '../../core/errors';
-import { AiRealmCallExecution, AiSessionReviewResult } from '../../domain/ai';
+import { AiRealmCallExecution, AiRunLimits, AiSessionReviewResult } from '../../domain/ai';
 import { isValidAddress } from '../../utils/address';
 import { createId } from '../../utils/id';
 import { HttpClient, HttpStatusError } from '../http/http-client';
@@ -23,6 +23,7 @@ export interface AgentRunInput {
   authorize: AgentAuthorization;
   realmCallExecution?: AiRealmCallExecution;
   signal?: AbortSignal;
+  onAccepted?: () => void;
 }
 
 // What a run reports, in order: the model's text, the tools it called, and what they returned.
@@ -56,6 +57,27 @@ const runRetryAt = (retryAfter: string | null | undefined): number | undefined =
 };
 
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const RUN_RESET_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+const parseRunLimits = (body: unknown): AiRunLimits => {
+  if (isRecord(body)) {
+    if (body.unlimited === true) {
+      return { unlimited: true };
+    }
+
+    const { unlimited, limit, used, remaining, resets_at } = body;
+    const resetsAt = typeof resets_at === 'string' && RUN_RESET_TIMESTAMP.test(resets_at) ? Date.parse(resets_at) : NaN;
+
+    if (unlimited === false && isCount(limit) && isCount(used) && isCount(remaining)
+      && remaining === Math.max(0, limit - used) && Number.isFinite(resetsAt)) {
+      return { unlimited: false, limit, used, remaining, resetsAt };
+    }
+  }
+
+  throw new AppError(AppErrorCode.NETWORK_ERROR, 'The assistant returned invalid run limits');
+};
 
 // A message's text: a plain string, or the text blocks of a structured content.
 const contentText = (content: unknown): string => {
@@ -163,7 +185,39 @@ export class AgentServerClient {
     await this.withAuthorization(authorize, Authorization => this.http.request(url, { method: 'PUT', body: result, headers: { Authorization } }));
   }
 
-  async* run({ threadId, prompt, account, chainId, authorize, signal, realmCallExecution }: AgentRunInput): AsyncGenerator<AgentStreamEvent> {
+  async getRunLimits(authorize: (rejected?: string) => Promise<string | undefined>): Promise<AiRunLimits | undefined> {
+    const request = (Authorization: string): Promise<unknown> => this.http.request(`${this.baseUrl}/me/run-limits`, {
+      method: 'GET', headers: { Authorization },
+    });
+    const authorization = await authorize();
+
+    if (!authorization) {
+      return undefined;
+    }
+
+    let body: unknown;
+
+    try {
+      body = await request(authorization);
+    }
+    catch (error) {
+      if (!(error instanceof HttpStatusError) || error.status !== 401) {
+        throw error;
+      }
+
+      const renewed = await authorize(authorization);
+
+      if (!renewed) {
+        return undefined;
+      }
+
+      body = await request(renewed);
+    }
+
+    return parseRunLimits(body);
+  }
+
+  async* run({ threadId, prompt, account, chainId, authorize, signal, realmCallExecution, onAccepted }: AgentRunInput): AsyncGenerator<AgentStreamEvent> {
     const thread = `${this.baseUrl}/threads/${encodeURIComponent(threadId)}`;
     const messageId = createId();
     let authorization = '';
@@ -189,7 +243,7 @@ export class AgentServerClient {
       });
     });
 
-    if (typeof run.run_id !== 'string' || run.run_id === '') {
+    if (!isRecord(run) || typeof run.run_id !== 'string' || run.run_id.trim() === '') {
       throw new AppError(AppErrorCode.NETWORK_ERROR, 'The assistant did not start a reply');
     }
 
@@ -301,9 +355,10 @@ export class AgentServerClient {
       notify();
     };
 
-    const reading = read();
-
     try {
+      onAccepted?.();
+      const reading = read();
+
       for (;;) {
         const next = queue.shift();
 

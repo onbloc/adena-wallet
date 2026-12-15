@@ -1,7 +1,7 @@
 import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account, requireKeyAccount } from '../domain/account';
-import { AiRealmCallExecution, AiRunEvent, AiSessionReviewResult } from '../domain/ai';
+import { AiRealmCallExecution, AiRunEvent, AiRunLimits, AiSessionReviewResult } from '../domain/ai';
 import { Network } from '../domain/network';
 import { AgentRunRateLimitError, AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { normalizeAddress } from '../utils/address';
@@ -26,12 +26,13 @@ export interface AiRunInput extends AiSignInScope {
   prompt: string;
   signal?: AbortSignal;
   realmCallExecution?: AiRealmCallExecution;
+  onAccepted?: () => void;
 }
 
 // The chat's side of the AI agent server: it starts conversations and turns a run's stream into what the chat draws.
 // The server reads public chain data for the account; it never signs, and nothing it says is acted on without the user.
 export class AiAssistantService implements AccountScopedData {
-  private readonly activeRuns = new Map<string, Set<AbortController>>();
+  private readonly activeRequests = new Map<string, Set<AbortController>>();
 
   constructor(
     private readonly client: AgentServerClient,
@@ -81,7 +82,26 @@ export class AiAssistantService implements AccountScopedData {
     await this.client.reportSessionReview(conversationId, proposalId, result, authorize);
   }
 
-  async* run({ conversationId, prompt, account, network, approveSignIn, signal, realmCallExecution }: AiRunInput): AsyncGenerator<AiRunEvent> {
+  async getRunLimits(account: Account, network: Network, signal: AbortSignal, approveSignIn?: ApproveAiSignIn): Promise<AiRunLimits | undefined> {
+    const chainId = getAiChainId(network);
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The assistant is only available on built-in Gno Mainnet and Onyx');
+    }
+
+    const keyAccount = requireKeyAccount(account);
+    const address = this.accountService.getAddress(account, network);
+    const { control, release } = this.trackRequest(account.id, signal);
+
+    try {
+      return await this.auth.withAuthorizationIfAvailable(keyAccount, address, chainId, control.signal, approveSignIn, authorize => this.client.getRunLimits(authorize));
+    }
+    finally {
+      release();
+    }
+  }
+
+  async* run({ conversationId, prompt, account, network, approveSignIn, signal, realmCallExecution, onAccepted }: AiRunInput): AsyncGenerator<AiRunEvent> {
     const chainId = getAiChainId(network);
 
     if (!chainId) {
@@ -89,26 +109,16 @@ export class AiAssistantService implements AccountScopedData {
     }
 
     const address = this.accountService.getAddress(account, network);
-    const control = new AbortController();
-    const forward = (): void => control.abort();
-    const running = this.activeRuns.get(account.id) ?? new Set<AbortController>();
+    const { control, release } = this.trackRequest(account.id, signal);
     const announced = new Set<string>();
     let asksForAnotherAddress: boolean | undefined;
-
-    running.add(control);
-    this.activeRuns.set(account.id, running);
-    signal?.addEventListener('abort', forward, { once: true });
-
-    if (signal?.aborted) {
-      forward();
-    }
 
     try {
       const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
 
       const execution = realmCallExecution === 'session' && chainId !== 'onyx-1' ? undefined : realmCallExecution;
 
-      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, authorize, signal: control.signal, realmCallExecution: execution })) {
+      for await (const event of this.client.run({ threadId: conversationId, prompt, account: address, chainId, authorize, signal: control.signal, realmCallExecution: execution, ...(onAccepted && { onAccepted }) })) {
         if (event.type === 'text') {
           yield { type: 'text', delta: event.delta };
           continue;
@@ -185,12 +195,7 @@ export class AiAssistantService implements AccountScopedData {
       yield { type: 'error', message: error instanceof AppError && error.code === AppErrorCode.USER_REJECTED ? error.message : ASSISTANT_UNAVAILABLE_MESSAGE };
     }
     finally {
-      signal?.removeEventListener('abort', forward);
-      running.delete(control);
-
-      if (running.size === 0) {
-        this.activeRuns.delete(account.id);
-      }
+      release();
     }
   }
 
@@ -204,9 +209,35 @@ export class AiAssistantService implements AccountScopedData {
     }
   }
 
-  // A removed account's replies stop with it.
+  private trackRequest(accountId: string, signal?: AbortSignal): { control: AbortController; release: () => void } {
+    const control = new AbortController();
+    const forward = (): void => control.abort();
+    const requests = this.activeRequests.get(accountId) ?? new Set<AbortController>();
+
+    requests.add(control);
+    this.activeRequests.set(accountId, requests);
+    signal?.addEventListener('abort', forward, { once: true });
+
+    if (signal?.aborted) {
+      forward();
+    }
+
+    return {
+      control,
+      release: (): void => {
+        signal?.removeEventListener('abort', forward);
+        requests.delete(control);
+
+        if (requests.size === 0) {
+          this.activeRequests.delete(accountId);
+        }
+      },
+    };
+  }
+
+  // A removed account's requests stop with it.
   removeAccount(accountId: string): void {
-    this.activeRuns.get(accountId)?.forEach(control => control.abort());
+    this.activeRequests.get(accountId)?.forEach(control => control.abort());
     this.auth.removeAccount(accountId);
   }
 }

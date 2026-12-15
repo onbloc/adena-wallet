@@ -33,7 +33,7 @@ const setup = (script: SseEvent[][] | ((request: SseRequest, attempt: number) =>
   const streams: SseRequest[] = [];
   let messageId = '';
   const http = {
-    request: jest.fn(async (url: string, init?: HttpRequest) => {
+    request: jest.fn(async (url: string, init?: HttpRequest): Promise<unknown> => {
       requests.push({ url, init });
 
       if (url.endsWith('/threads')) {
@@ -60,7 +60,7 @@ const setup = (script: SseEvent[][] | ((request: SseRequest, attempt: number) =>
     (script[streams.length - 1] ?? []).forEach(emit);
   };
   const client = new AgentServerClient(BASE, 'gnoland', http as unknown as HttpClient, transport, 0);
-  const run = (signal?: AbortSignal) => client.run({ threadId: 'thread-1', prompt: 'What is my GNOT balance?', account: ACCOUNT, chainId: 'gnoland-1', authorize, signal });
+  const run = (signal?: AbortSignal, onAccepted?: () => void) => client.run({ threadId: 'thread-1', prompt: 'What is my GNOT balance?', account: ACCOUNT, chainId: 'gnoland-1', authorize, signal, onAccepted });
   const collect = async (generator: AsyncGenerator<AgentStreamEvent>): Promise<AgentStreamEvent[]> => {
     const events: AgentStreamEvent[] = [];
 
@@ -88,6 +88,56 @@ describe('AgentServerClient', () => {
     await expect(client.createThread(authorize)).rejects.toMatchObject({ code: AppErrorCode.NETWORK_ERROR });
   });
 
+  it('gets daily limits using Bearer auth and accepts usage above a lowered limit', async () => {
+    const { client, http } = setup([]);
+
+    http.request.mockResolvedValueOnce({ unlimited: false, limit: 5, used: 7, remaining: 0, resets_at: '2026-12-16T00:00:00+00:00' });
+
+    await expect(client.getRunLimits(authorize)).resolves.toEqual({
+      unlimited: false, limit: 5, used: 7, remaining: 0, resetsAt: Date.UTC(2026, 11, 16),
+    });
+    expect(http.request).toHaveBeenCalledWith(`${BASE}/me/run-limits`, { method: 'GET', headers: AUTH_HEADERS });
+  });
+
+  it.each([
+    null,
+    { unlimited: 'true' },
+    { unlimited: false, limit: 5, used: 1, remaining: 3, resets_at: '2026-12-16T00:00:00Z' },
+    { unlimited: false, limit: 5, used: -1, remaining: 6, resets_at: '2026-12-16T00:00:00Z' },
+    { unlimited: false, limit: 5, used: 1, remaining: 4, resets_at: '2026-12-16' },
+  ])('rejects invalid daily limits: %j', async (body) => {
+    const { client, http } = setup([]);
+
+    http.request.mockResolvedValueOnce(body);
+
+    await expect(client.getRunLimits(authorize)).rejects.toMatchObject({ code: AppErrorCode.NETWORK_ERROR });
+  });
+
+  it('notifies acceptance before opening the SSE stream', async () => {
+    const order: string[] = [];
+    const { collect, run } = setup(async (stream) => {
+      order.push('stream');
+      stream.onEvent(end(1));
+    });
+
+    await collect(run(undefined, () => {
+      order.push('accepted');
+    }));
+
+    expect(order).toEqual(['accepted', 'stream']);
+  });
+
+  it('does not notify acceptance without a run id', async () => {
+    const { http, run, streams } = setup([]);
+    const onAccepted = jest.fn();
+
+    http.request.mockResolvedValueOnce({ run_id: '' });
+
+    await expect(run(undefined, onAccepted).next()).rejects.toMatchObject({ code: AppErrorCode.NETWORK_ERROR });
+    expect(onAccepted).not.toHaveBeenCalled();
+    expect(streams).toEqual([]);
+  });
+
   it.each([
     ['60', 1_700_000_060_000],
     ['0', 1_700_000_000_000],
@@ -107,9 +157,11 @@ describe('AgentServerClient', () => {
     }));
 
     try {
-      const pending = run().next();
+      const onAccepted = jest.fn();
+      const pending = run(undefined, onAccepted).next();
 
       await expect(pending).rejects.toBeInstanceOf(AgentRunRateLimitError);
+      expect(onAccepted).not.toHaveBeenCalled();
       await expect(pending).rejects.toMatchObject({ retryAt });
       expect(http.request).toHaveBeenCalledTimes(1);
       expect(http.request).toHaveBeenCalledWith(`${BASE}/threads/thread-1/runs`, expect.objectContaining({ method: 'POST' }));

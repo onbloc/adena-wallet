@@ -6,8 +6,13 @@ import { ChatBubble, ChatComposer, Screen, TopBar, TransactionReviewSheet, Trans
 import { ChatMessageView, ChatSwapView } from '../../view-models';
 import { useStyles } from './chat.styles';
 import { ChatSessionCards, ChatSessionControls, ChatSessionProps, ChatSessionReview } from './chat-session';
+import { ChatUsage, ChatUsageView } from './chat-usage';
+
+export type { ChatUsageView } from './chat-usage';
 
 export interface ChatProps {
+  usage?: ChatUsageView;
+  onUsageAction?: () => void;
   messages: ChatMessageView[];
   input: string;
   onChangeInput: (value: string) => void;
@@ -52,6 +57,8 @@ const ARTWORK_SCROLL_DELAY_MS = 150;
 
 // Assistant conversation: transcript and composer, plus the review sheet.
 export const Chat = ({
+  usage,
+  onUsageAction,
   messages,
   input,
   onChangeInput,
@@ -115,16 +122,19 @@ export const Chat = ({
   };
 
   const header = (
-    <TopBar
-      title='Assistant'
-      onBack={onBack}
-      trailing={(
-        <View style={styles.trailing}>
-          <IconButton icon='activity' accessibilityLabel='Chat history' onPress={onOpenHistory} testID='chat-history' />
-          <IconButton icon='edit' accessibilityLabel='New chat' disabled={messages.length === 0 || sending} onPress={onNewChat} testID='chat-new' />
-        </View>
-      )}
-    />
+    <>
+      <TopBar
+        title='Assistant'
+        onBack={onBack}
+        trailing={(
+          <View style={styles.trailing}>
+            <IconButton icon='activity' accessibilityLabel='Chat history' onPress={onOpenHistory} testID='chat-history' />
+            <IconButton icon='edit' accessibilityLabel='New chat' disabled={messages.length === 0 || sending} onPress={onNewChat} testID='chat-new' />
+          </View>
+        )}
+      />
+      {usage && <ChatUsage usage={usage} onAction={onUsageAction} />}
+    </>
   );
 
   const footer = (

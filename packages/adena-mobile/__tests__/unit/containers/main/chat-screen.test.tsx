@@ -19,11 +19,12 @@ import { createTestContainer } from '../../../helpers/test-container';
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
 const BASE = AI_AGENT_SERVER.baseUrl;
-const setupAgent = async (messages: () => unknown[]) => {
+const setupAgent = async (messages: () => unknown[], beforeStream?: () => Promise<void>) => {
   let messageId = '';
   const env = createTestContainer({
     aiTransport: async ({ onEvent, headers }) => {
       expect(headers?.Authorization).toBe('Bearer jwt.wallet.token');
+      await beforeStream?.();
       onEvent({ event: 'values', id: 'run_event_1', data: JSON.stringify({ messages: [{ type: 'human', id: messageId }, ...messages()] }) });
       onEvent({ event: 'end', id: 'run_event_2', data: '{"status":"success"}' });
     },
@@ -104,10 +105,103 @@ const setup = async () => {
 describe('ChatScreen', () => {
   beforeEach(resetStores);
 
+  it('checks signed-in usage on focus without requesting another signature', async () => {
+    const { env } = await setupAgent(() => []);
+    const endpoint = `${BASE}/me/run-limits`;
+    const response = { unlimited: false, limit: 30, used: 12, remaining: 18, resets_at: '2026-12-16T00:00:00Z' };
+
+    env.http.on(endpoint, (request?: HttpRequest) => {
+      expect(request?.headers?.Authorization).toBe('Bearer jwt.wallet.token');
+
+      return response;
+    });
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await screen.findByRole('button', { name: 'Sign in to see usage' });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(env.http.calls).not.toContain(endpoint);
+
+    await fireEvent.press(screen.getByTestId('chat-usage-action'));
+    expect(await screen.findByText('12 of 30 runs used')).toBeTruthy();
+    expect(env.http.calls).not.toContain(`${BASE}/threads`);
+
+    env.http.on(endpoint, { ...response, used: 13, remaining: 17 });
+    await act(async () => navigation.emit('focus'));
+    expect(await screen.findByText('13 of 30 runs used')).toBeTruthy();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a late usage response when switching to a view-only account', async () => {
+    const { env, network } = await setupAgent(() => []);
+    const endpoint = `${BASE}/me/run-limits`;
+    let respond: (value: { unlimited: true }) => void = () => undefined;
+    const pending = new Promise<{ unlimited: true }>((resolve) => {
+      respond = resolve;
+    });
+
+    env.http.on(endpoint, () => pending);
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
+    await waitFor(() => expect(env.http.calls).toContain(endpoint));
+
+    await act(async () => {
+      await env.container.accountService.addWatchAccount(RECIPIENT, network);
+      useSessionStore.getState().bumpRevision();
+      respond({ unlimited: true });
+    });
+
+    expect(screen.queryByTestId('chat-usage')).toBeNull();
+    expect(env.http.calls.filter(url => url === endpoint)).toHaveLength(1);
+  });
+
+  it('refreshes usage as soon as a run is accepted, while its reply is still streaming', async () => {
+    let release: () => void = () => undefined;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { env } = await setupAgent(() => [], () => waiting);
+    const endpoint = `${BASE}/me/run-limits`;
+
+    env.http.on(endpoint, { unlimited: false, limit: 30, used: 1, remaining: 29, resets_at: '2026-12-16T00:00:00Z' });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Show my balance');
+    await fireEvent.press(screen.getByTestId('chat-send'));
+
+    try {
+      expect(await screen.findByText('1 of 30 runs used')).toBeTruthy();
+      expect(screen.getByTestId('chat-stop')).toBeTruthy();
+      expect(env.http.calls.indexOf(endpoint)).toBeGreaterThan(env.http.calls.indexOf(`${BASE}/threads/thread-1/runs`));
+    }
+    finally {
+      await act(async () => release());
+    }
+  });
+
+  it('retries a failed usage lookup without another sign-in or blocking Chat', async () => {
+    const { env } = await setupAgent(() => []);
+    const endpoint = `${BASE}/me/run-limits`;
+
+    env.http.on(endpoint, () => {
+      throw new HttpStatusError(503);
+    });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
+    expect(await screen.findByText('Usage unavailable')).toBeTruthy();
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Ask a question');
+    expect(screen.getByTestId('chat-send')).toBeEnabled();
+
+    env.http.on(endpoint, { unlimited: true });
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Unlimited daily usage')).toBeTruthy();
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the unsent question after a 429 and does not retry or save a rejected turn', async () => {
     const { env, account, network } = await setupAgent(() => []);
     const url = `${BASE}/threads/thread-1/runs`;
+    const endpoint = `${BASE}/me/run-limits`;
 
+    env.http.on(endpoint, { unlimited: false, limit: 30, used: 30, remaining: 0, resets_at: '2026-12-16T00:00:00Z' });
     env.http.on(url, () => {
       throw new HttpStatusError(429, { error: 'rate_limit_exceeded' }, undefined, new Headers({ 'Retry-After': '60' }));
     });
@@ -116,6 +210,7 @@ describe('ChatScreen', () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
 
     expect(await screen.findByText(/Chat run limit reached\. Try again after/)).toBeTruthy();
+    expect(await screen.findByText('30 of 30 runs used')).toBeTruthy();
     expect(screen.getByDisplayValue('Show my balance')).toBeTruthy();
     expect(screen.getByTestId('chat-send')).toBeDisabled();
     expect(env.http.calls.filter(request => request === url)).toHaveLength(1);
