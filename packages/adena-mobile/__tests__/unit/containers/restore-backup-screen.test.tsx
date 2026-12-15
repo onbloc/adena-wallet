@@ -6,7 +6,7 @@ import { RestoreWalletsScreen } from '../../../src/containers/onboarding/restore
 import { RestorableBackup } from '../../../src/services/cloud-backup.service';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
 import { formatAddress } from '../../../src/utils/address';
-import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
+import { createQueryClient, renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
 const BACKUP_PASSWORD = 'violet orbit lantern 42';
@@ -40,6 +40,74 @@ describe('RestoreBackupScreen', () => {
     expect(screen.getByText('Searching for backups…')).toBeTruthy();
     expect(screen.getByTestId('restore-backup-searching')).toBeTruthy();
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('RestoreBackupPassword', { backup }));
+  });
+
+  describe('on return with a single backup cached from the last visit', () => {
+    // The first visit finds one backup and moves on; the user then comes back to this screen.
+    const revisit = async () => {
+      const { env } = await createEnvWithBackup();
+      const client = createQueryClient();
+      const first = await renderScreen(RestoreBackupScreen, { env, client });
+
+      await waitFor(() => expect(first.navigation.replace).toHaveBeenCalledTimes(1));
+      await first.unmount();
+
+      const find = env.container.cloudBackupService.findBackups.bind(env.container.cloudBackupService);
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+
+      jest.spyOn(env.container.cloudBackupService, 'findBackups').mockImplementation(async (...args) => {
+        await held;
+        return find(...args);
+      });
+      return { env, client, release, find };
+    };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('waits for the new search and lists a backup it adds', async () => {
+      const { env, client, release } = await revisit();
+
+      env.cloudBackupStore.files.set(`adena-backup-${'2'.repeat(32)}.json`, { contents: 'garbage', modifiedAt: 1 });
+      const { navigation } = await renderScreen(RestoreBackupScreen, { env, client });
+
+      expect(screen.getByTestId('restore-backup-searching')).toBeTruthy();
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+      expect(navigation.replace).not.toHaveBeenCalled();
+
+      await act(async () => release());
+      expect(await screen.findByText('Select a backup to restore')).toBeTruthy();
+      expect(screen.getByText('Wallet backup')).toBeTruthy();
+      expect(navigation.replace).not.toHaveBeenCalled();
+    });
+
+    it('opens the backup the new search still finds', async () => {
+      const { env, client, release, find } = await revisit();
+      const [backup] = await find();
+      const { navigation } = await renderScreen(RestoreBackupScreen, { env, client });
+
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      });
+      expect(navigation.replace).not.toHaveBeenCalled();
+      await act(async () => release());
+      await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('RestoreBackupPassword', { backup }));
+    });
+
+    it('shows a failed search here instead of the cached backup', async () => {
+      const { env, client, release } = await revisit();
+
+      env.cloudBackupStore.available = false;
+      const { navigation } = await renderScreen(RestoreBackupScreen, { env, client });
+
+      await act(async () => release());
+      expect(await screen.findByText('iCloud is not available')).toBeTruthy();
+      expect(navigation.replace).not.toHaveBeenCalled();
+    });
   });
 
   it('lists several backups by address and date', async () => {
