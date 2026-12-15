@@ -359,6 +359,23 @@ describe('useTokenPrices', () => {
         expect(second.result.current.tokenPrices).toEqual(ALL_PRICES);
       });
 
+      it('marks partial when the cached answer quoted only another holding', async () => {
+        // e.g. the send screen asked about ATONE alone.
+        mockService('https://api.onbloc.xyz', MAINNET_PRICES);
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+        await waitFor(() => expect(first.result.current.isFetched).toBe(true));
+        first.unmount();
+
+        mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST, ...REQUESTS]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(false);
+        expect(second.result.current.isQuotePartial).toBe(true);
+        expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toBeUndefined();
+      });
+
       it('does not mark partial for a token the cached answer left unquoted', async () => {
         mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
         const wrapper = makeWrapper();
