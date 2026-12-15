@@ -5,10 +5,12 @@ tags: [security]
 - runFlow: ../subflows/import-wallet.yaml
 - runFlow: ../subflows/open-settings.yaml
 - tapOn: Recovery phrase.*
-# The words stay masked until Reveal opens the password sheet.
-- assertVisible: Write down your recovery phrase
+# A privacy notice comes first; the words stay masked until View opens the password sheet.
+- extendedWaitUntil:
+    visible: View this in a private place
+    timeout: 10000
 - tapOn:
-    id: recovery-phrase-reveal
+    id: recovery-privacy-view
 - assertVisible: Enter your password to show the recovery phrase.
 - assertVisible:
     text: Reveal phrase

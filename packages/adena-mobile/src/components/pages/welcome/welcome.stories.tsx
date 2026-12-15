@@ -7,7 +7,7 @@ const meta = {
   title: 'Pages/Onboarding/Welcome',
   component: WelcomePage,
   parameters: { layout: 'fullscreen' },
-  args: { onCreateWallet: fn(), onImportWallet: fn() },
+  args: { onCreateWallet: fn(), onImportWallet: fn(), onOpenTerms: fn(), onOpenPrivacy: fn() },
 } satisfies Meta<typeof WelcomePage>;
 
 export default meta;

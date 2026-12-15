@@ -2,7 +2,7 @@ import { toBase64 } from '@cosmjs/encoding';
 
 import { AppErrorCode, isAppError } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
-import { BACKUP_FORMAT, BACKUP_KDF_LIMITS, BACKUP_KDF_SETTINGS, BACKUP_VERSION, BackupCodec, BackupContent } from '../../../src/security/backup-codec';
+import { addressLabelOf, BACKUP_FORMAT, BACKUP_KDF_LIMITS, BACKUP_KDF_SETTINGS, BACKUP_VERSION, BackupCodec, BackupContent } from '../../../src/security/backup-codec';
 import { ScryptXChaChaVaultCipher } from '../../../src/security/vault-cipher';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestBackupCodec, TEST_MNEMONIC } from '../../helpers/test-container';
@@ -52,6 +52,20 @@ describe('BackupCodec', () => {
     expect(raw).not.toContain('Savings');
     expect(JSON.parse(raw)).toMatchObject({ format: BACKUP_FORMAT, version: 3, backupId: 'a'.repeat(32), createdAt: 1_700_000_000_000, revision: 1 });
     await expect(codec.decode(raw, BACKUP_PASSWORD)).resolves.toEqual(content());
+  });
+
+  it('writes a valid address label in plaintext and drops anything else', async () => {
+    const address = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+    const labeled = JSON.parse(await codec.encode(content(), BACKUP_PASSWORD, address));
+
+    expect(labeled.address).toBe(address);
+    expect(addressLabelOf(codec.parseEnvelope(JSON.stringify(labeled)))).toBe(address);
+    expect(JSON.parse(await codec.encode(content(), BACKUP_PASSWORD, 'not an address'))).not.toHaveProperty('address');
+    // A label edited in the file is ignored, and the backup still decodes.
+    const edited = JSON.stringify({ ...labeled, address: 'cosmos1xyz' });
+
+    expect(addressLabelOf(codec.parseEnvelope(edited))).toBeUndefined();
+    await expect(codec.decode(edited, BACKUP_PASSWORD)).resolves.toEqual(content());
   });
 
   it('uses a costlier scrypt for the cloud file than the vault, bounded on read', () => {

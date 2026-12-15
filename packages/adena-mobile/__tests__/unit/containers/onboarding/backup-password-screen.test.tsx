@@ -1,5 +1,6 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen } from '@testing-library/react-native';
 
+import { SHEET_EXIT_MS } from '../../../../src/components/molecules';
 import { BackupPasswordScreen } from '../../../../src/containers/onboarding/backup-password-screen';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { renderScreen, resetStores } from '../../../helpers/render-screen';
@@ -46,7 +47,33 @@ describe('BackupPasswordScreen', () => {
 
     await fill(STRONG, STRONG);
     expect(screen.getByText('Confirm your backup password')).toBeTruthy();
+    // The password is kept only after the user acknowledges it cannot be reset.
+    expect(screen.getByText('Save this password')).toBeTruthy();
+    expect(useOnboardingStore.getState().backupPassword).toBeNull();
+    expect(screen.getByTestId('save-password-continue')).toBeDisabled();
+
+    jest.useFakeTimers();
+    await fireEvent.press(screen.getByRole('checkbox'));
+    await fireEvent.press(screen.getByTestId('save-password-continue'));
+    await act(() => jest.advanceTimersByTime(SHEET_EXIT_MS));
+    jest.useRealTimers();
+
     expect(useOnboardingStore.getState().backupPassword).toBe(STRONG);
     expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+  });
+
+  it('stays on the confirmation when the save reminder is closed', async () => {
+    const { navigation } = await renderScreen(BackupPasswordScreen);
+
+    await fill(STRONG, STRONG);
+    jest.useFakeTimers();
+    await fireEvent.press(screen.getByTestId('save-password-back'));
+    await act(() => jest.advanceTimersByTime(SHEET_EXIT_MS));
+    jest.useRealTimers();
+
+    expect(screen.queryByText('Save this password')).toBeNull();
+    expect(screen.getByTestId('backup-password-confirm')).toBeTruthy();
+    expect(useOnboardingStore.getState().backupPassword).toBeNull();
+    expect(navigation.navigate).not.toHaveBeenCalled();
   });
 });

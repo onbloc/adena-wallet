@@ -1,4 +1,4 @@
-import { sha256 } from '@cosmjs/crypto';
+import { ripemd160, sha256 } from '@cosmjs/crypto';
 import { fromBech32, toBech32 } from '@cosmjs/encoding';
 
 const ADDRESS_BYTE_LENGTH = 20;
@@ -21,6 +21,9 @@ export const isValidAddress = (address: string, prefix = 'g'): boolean => normal
 // Realm address as the VM derives it: the first 20 bytes of sha256("pkgPath:" + path).
 export const derivePackageAddress = (pkgPath: string, prefix = 'g'): string =>
   toBech32(prefix, sha256(new TextEncoder().encode(`pkgPath:${pkgPath}`)).slice(0, ADDRESS_BYTE_LENGTH));
+
+// Address of a secp256k1 public key as Gno derives it.
+export const publicKeyToAddress = (publicKey: Uint8Array, prefix = 'g'): string => toBech32(prefix, ripemd160(sha256(publicKey)));
 
 // Display-only truncation; copy and signing always use the full string.
 export const formatAddress = (address: string, length = 6): string =>

@@ -1,10 +1,21 @@
-import React, { ReactElement } from 'react';
+import React, { ReactElement, ReactNode } from 'react';
+import { View } from 'react-native';
 
-import { Button, Text, TextColor } from '../../atoms';
-import { PageHeading, Screen, TextField, TopBar } from '../../molecules';
-import { styles } from './backup-password.styles';
+import { useThemeColors } from '../../../theme';
+import { Button, Icon, Text, TextColor } from '../../atoms';
+import { AcknowledgeSheet, PageHeading, Screen, TextField, TopBar } from '../../molecules';
+import { useStyles } from './backup-password.styles';
 
 export type BackupPasswordStep = 'create' | 'confirm';
+
+export interface SavePasswordSheetProps {
+  visible: boolean;
+  // Only its length is shown.
+  password: string;
+  onBack: () => void;
+  onContinue: () => void;
+  onDismissed?: () => void;
+}
 
 export interface BackupPasswordPageProps {
   // e.g. "iCloud" or "Google Drive".
@@ -20,9 +31,42 @@ export interface BackupPasswordPageProps {
   confirmError?: string;
   onSubmit: () => void;
   onBack: () => void;
+  // Asked after the confirmation, before the password is used.
+  savePasswordSheet?: SavePasswordSheetProps;
+  // While the backup itself runs (settings), the button shows progress and the fields lock.
+  submitting?: boolean;
+  submittingLabel?: string;
+  // Extra sheets or dialogs of the caller.
+  children?: ReactNode;
 }
 
 const DESCRIPTION = 'You\'ll need to enter this to recover your funds. If you ever forget it, we can\'t retrieve it for you.';
+const MAX_MASK = 16;
+
+// Reminds the user that a lost backup password cannot be reset, showing it masked.
+export const SavePasswordSheet = ({ visible, password, onBack, onContinue, onDismissed }: SavePasswordSheetProps): ReactElement => {
+  const styles = useStyles();
+  const colors = useThemeColors();
+
+  return (
+    <AcknowledgeSheet
+      visible={visible}
+      lead={(
+        <View style={styles.savedPassword} accessible accessibilityLabel='Your recovery password, hidden'>
+          <Text variant='body' style={styles.savedPasswordMask}>{'•'.repeat(Math.min(Math.max(password.length, 1), MAX_MASK))}</Text>
+          <Icon name='check' size={20} color={colors.icon.primary} />
+        </View>
+      )}
+      title='Save this password'
+      description='If you ever forget it, we can’t reset it for you. Write it down in a safe place or store it securely in a password manager.'
+      checkLabel='I understand that ADENA cannot reset my recovery password.'
+      onBack={onBack}
+      onContinue={onContinue}
+      onDismissed={onDismissed}
+      testID='save-password'
+    />
+  );
+};
 
 export const BackupPasswordPage = ({
   providerName,
@@ -36,14 +80,28 @@ export const BackupPasswordPage = ({
   confirmError,
   onSubmit,
   onBack,
+  savePasswordSheet,
+  submitting = false,
+  submittingLabel,
+  children,
 }: BackupPasswordPageProps): ReactElement => {
+  const styles = useStyles();
   const creating = step === 'create';
   const value = creating ? password : confirmPassword;
 
   return (
     <Screen
       header={<TopBar onBack={onBack} />}
-      footer={<Button label='Continue' disabled={!value} onPress={onSubmit} testID='backup-password-submit' />}
+      footer={(
+        <Button
+          label='Continue'
+          disabled={!value}
+          loading={submitting}
+          loadingLabel={submittingLabel}
+          onPress={onSubmit}
+          testID='backup-password-submit'
+        />
+      )}
     >
       <PageHeading
         title={creating ? 'Create your recovery password' : 'Confirm your backup password'}
@@ -55,13 +113,14 @@ export const BackupPasswordPage = ({
             <TextField
               key='create'
               label={`${providerName} recovery password`}
+              hideLabel
               value={password}
               onChangeText={onChangePassword}
-              placeholder='At least 12 characters'
               secure
               autoFocus
               returnKeyType='next'
               onSubmitEditing={() => password && onSubmit()}
+              disabled={submitting}
               error={passwordError}
               testID='backup-password-input'
             />
@@ -70,13 +129,14 @@ export const BackupPasswordPage = ({
             <TextField
               key='confirm'
               label='Confirm recovery password'
+              hideLabel
               value={confirmPassword}
               onChangeText={onChangeConfirmPassword}
-              placeholder='Enter the password again'
               secure
               autoFocus
               returnKeyType='done'
-              onSubmitEditing={() => confirmPassword && onSubmit()}
+              onSubmitEditing={() => confirmPassword && !submitting && onSubmit()}
+              disabled={submitting}
               error={confirmError}
               testID='backup-password-confirm'
             />
@@ -84,6 +144,8 @@ export const BackupPasswordPage = ({
       {creating && strength && !passwordError && (
         <Text variant='meta' color={strength.color} align='center' style={styles.strength} testID='backup-password-strength'>{strength.label}</Text>
       )}
+      {savePasswordSheet && <SavePasswordSheet {...savePasswordSheet} />}
+      {children}
     </Screen>
   );
 };

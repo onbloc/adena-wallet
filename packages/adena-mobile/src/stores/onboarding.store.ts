@@ -7,6 +7,8 @@ interface OnboardingState {
   mnemonic: string | null;
   // Decrypted cloud backup waiting for a new wallet password; dropped as soon as the flow ends.
   restoreBackup: BackupContent | null;
+  // Keyrings of the backup picked for the restore; null restores all of them.
+  restoreKeyringIds: string[] | null;
   // HD indexes picked on the import account list; null creates only the first account.
   hdIndexes: number[] | null;
   // Cloud backup password chosen before the wallet exists; the backup is written once it is created.
@@ -17,6 +19,7 @@ interface OnboardingState {
   phraseSaved: boolean;
   setMnemonic: (mnemonic: string | null) => void;
   setRestoreBackup: (backup: BackupContent | null) => void;
+  setRestoreKeyringIds: (keyringIds: string[] | null) => void;
   setHdIndexes: (hdIndexes: number[] | null) => void;
   setBackupPassword: (backupPassword: string | null) => void;
   setEnableBiometrics: (enableBiometrics: boolean) => void;
@@ -24,13 +27,14 @@ interface OnboardingState {
   clear: () => void;
 }
 
-const EMPTY = { mnemonic: null, restoreBackup: null, hdIndexes: null, backupPassword: null, enableBiometrics: false, phraseSaved: false };
+const EMPTY = { mnemonic: null, restoreBackup: null, restoreKeyringIds: null, hdIndexes: null, backupPassword: null, enableBiometrics: false, phraseSaved: false };
 
 export const useOnboardingStore = create<OnboardingState>(set => ({
   ...EMPTY,
   // A new phrase or backup starts a new flow, so the choices made for the previous one are dropped.
   setMnemonic: (mnemonic): void => set({ ...EMPTY, mnemonic }),
   setRestoreBackup: (restoreBackup): void => set({ ...EMPTY, restoreBackup }),
+  setRestoreKeyringIds: (restoreKeyringIds): void => set({ restoreKeyringIds }),
   setHdIndexes: (hdIndexes): void => set({ hdIndexes }),
   setBackupPassword: (backupPassword): void => set({ backupPassword }),
   setEnableBiometrics: (enableBiometrics): void => set({ enableBiometrics }),

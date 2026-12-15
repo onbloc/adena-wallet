@@ -5,13 +5,16 @@ import { SecretImportMode } from '../domain/account';
 import { Activity } from '../domain/activity';
 import { AddressBookEntry } from '../domain/address-book';
 import { NftCollection, NftItem } from '../domain/nft';
+import type { RestorableBackup } from '../services/cloud-backup.service';
 
 // Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
-// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > PushNotifications? > ProtectWallet > CreatePassword,
-// or ImportMethod > RestoreBackup > PushNotifications? > ProtectWallet > CreatePassword.
+// Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > (BackupMethod > BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword,
+// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword
+// (RestoreBackup continues to SelectAccounts when the user types a phrase because no backup was found).
 export type OnboardingStackParamList = {
   Welcome: undefined;
-  BackupMethod: undefined;
+  // `imported` offers only the cloud backup, for a phrase the user already holds.
+  BackupMethod: { imported?: boolean } | undefined;
   BackupPhrase: undefined;
   VerifyPhrase: undefined;
   BackupPassword: undefined;
@@ -22,6 +25,10 @@ export type OnboardingStackParamList = {
   ProtectWallet: undefined;
   CreatePassword: undefined;
   RestoreBackup: undefined;
+  // Listing metadata only (file names and dates); nothing secret.
+  RestoreBackupPassword: { backup: RestorableBackup };
+  // Reads the decrypted backup from the onboarding store.
+  RestoreWallets: undefined;
   Sheet: SheetRouteParams;
 };
 
@@ -71,9 +78,13 @@ export type MainStackParamList = {
   // without one the scanner continues to the send flow.
   QrScanner: { returnKey?: string } | undefined;
   Settings: undefined;
-  RecoveryPhrase: { keyringId: string };
+  // `backup` is the backup flow from Home: the phrase is verified before the backup counts as done.
+  RecoveryPhrase: { keyringId: string; backup?: boolean };
+  // How to back up the keyring Home asks about.
+  BackupMethod: { keyringId: string };
   ChangePassword: undefined;
-  CloudBackup: undefined;
+  // `start` goes straight to choosing the backup password (from the backup flow).
+  CloudBackup: { start?: boolean } | undefined;
   NotificationSettings: undefined;
   ConnectedApps: undefined;
   Networks: undefined;

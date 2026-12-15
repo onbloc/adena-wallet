@@ -84,6 +84,8 @@ describe('CreatePasswordScreen', () => {
 
     await fill(TEST_PASSWORD, TEST_PASSWORD);
 
+    await screen.findByText('Backed up to iCloud', undefined, { timeout: 30_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Account 1'], [2, 'Account 3']]);
     await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);

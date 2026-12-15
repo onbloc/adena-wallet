@@ -7,6 +7,7 @@ import { HomeScreen } from '../../../src/containers/main/home-screen';
 import { NftCollection } from '../../../src/domain/nft';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
 import { getNativeTokenFor } from '../../../src/resources';
+import { RemoteChange } from '../../../src/services/cloud-backup.service';
 import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 
@@ -98,7 +99,8 @@ describe('HomeScreen', () => {
     const { navigation } = await renderScreen(HomeScreen, { env });
 
     await fireEvent.press(await screen.findByTestId('home-backup-reminder'));
-    expect(navigation.navigate).toHaveBeenCalledWith('RecoveryPhrase', { keyringId: account.keyringId });
+    // The backup flow starts with the method choice.
+    expect(navigation.navigate).toHaveBeenCalledWith('BackupMethod', { keyringId: account.keyringId });
     expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
   });
 
@@ -114,6 +116,25 @@ describe('HomeScreen', () => {
 
     await waitFor(() => expect(env.container.backupReminder.getKeyringId()).toBeNull());
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+  });
+
+  it.each([RemoteChange.ROLLED_BACK, RemoteChange.UNREADABLE, RemoteChange.UPDATED_ELSEWHERE])('keeps the reminder while the cloud copy is %s', async (remoteChange) => {
+    const { env, account } = await setupWallet();
+
+    stubAssets(env);
+    env.container.backupReminder.require(account.keyringId);
+    const getStatus = jest.spyOn(env.container.cloudBackupService, 'getStatus').mockResolvedValue({
+      kind: 'backedUp', fileName: 'f', backedUpAt: 1, outdated: false, mnemonicCount: 1, privateKeyCount: 0, remoteChange,
+    });
+
+    await renderScreen(HomeScreen, { env });
+
+    await waitFor(() => expect(getStatus).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
+    expect(await screen.findByTestId('home-backup-reminder')).toBeTruthy();
   });
 
   it('colors a negative change and a zero-value portfolio', async () => {

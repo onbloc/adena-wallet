@@ -83,7 +83,7 @@ class SceneDelegate: RCTDefaultReactNativeFactoryDelegate, UIWindowSceneDelegate
     guard let window, privacyCover == nil else {
       return
     }
-    // Its own assets, unlike the always-dark launch screen, so it can follow the status bar (see syncPrivacyCover).
+    // Its own assets, apart from the launch screen (which follows the system appearance), so it can follow the status bar (see syncPrivacyCover).
     let cover = UIView(frame: window.bounds)
     cover.backgroundColor = UIColor(named: "PrivacyBackground") ?? .systemBackground
     cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]

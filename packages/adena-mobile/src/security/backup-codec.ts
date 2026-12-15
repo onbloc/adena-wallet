@@ -4,6 +4,7 @@ import { AppError, AppErrorCode } from '../core/errors';
 import { HD_INDEX_LIMIT, isHdIndex } from '../crypto/key-pair';
 import { isValidPrivateKeyHex, KeyringType } from '../crypto/keyring';
 import { isValidMnemonic, normalizeMnemonic } from '../crypto/mnemonic';
+import { isValidAddress } from '../utils/address';
 import { EncryptedPayload, KdfSettings, VaultCipher } from './vault-cipher';
 
 export const BACKUP_FORMAT = 'adena-wallet-backup';
@@ -59,7 +60,7 @@ export interface BackupContent {
   keyrings: BackupKeyring[];
 }
 
-// What the cloud file holds. Only the id, date and revision are readable without the backup password.
+// What the cloud file holds. Only the id, date, revision and address label are readable without the backup password.
 export interface BackupEnvelope {
   format: typeof BACKUP_FORMAT;
   version: number;
@@ -67,6 +68,9 @@ export interface BackupEnvelope {
   createdAt: number;
   // Absent in v1 files (read as 0).
   revision?: number;
+  // Gno address of the wallet's first account, so a restore can tell backups apart before the password.
+  // A display label only: not authenticated, and absent in files written before it.
+  address?: string;
   encryption: EncryptedPayload;
 }
 
@@ -118,6 +122,10 @@ const assertVersion = (version: unknown): void => {
   }
 };
 
+// The envelope's address label, or undefined when it is missing or not a Gno address.
+export const addressLabelOf = (envelope: BackupEnvelope): string | undefined =>
+  typeof envelope.address === 'string' && isValidAddress(envelope.address) ? envelope.address : undefined;
+
 export const headerOf = (envelope: BackupEnvelope): BackupHeader => ({
   version: envelope.version,
   backupId: envelope.backupId,
@@ -132,7 +140,8 @@ export class BackupCodec {
     private readonly limits: BackupKdfLimits = BACKUP_KDF_LIMITS,
   ) {}
 
-  async encode(content: BackupContent, password: string): Promise<string> {
+  // `addressLabel` is written in plaintext next to the header (see BackupEnvelope.address).
+  async encode(content: BackupContent, password: string, addressLabel?: string): Promise<string> {
     if (content.version !== BACKUP_VERSION || !isRevision(content.revision)) {
       throw corrupted('version');
     }
@@ -144,6 +153,7 @@ export class BackupCodec {
       backupId: content.backupId,
       createdAt: content.createdAt,
       revision: content.revision,
+      ...(addressLabel !== undefined && isValidAddress(addressLabel) && { address: addressLabel }),
       encryption: await this.cipher.encrypt(JSON.stringify(content), password),
     };
 

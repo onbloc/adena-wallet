@@ -1,8 +1,10 @@
-import { StyleSheet } from 'react-native';
+import { makeStyles, spacing } from '../../../theme';
 
-import { fontFamily, spacing } from '../../../theme';
+// welcome-arc.png is 390 x 330; it spans the screen width from the top edge.
+export const ARC_ASPECT = 390 / 330;
 
-export const styles = StyleSheet.create({
-  brand: { marginBottom: spacing.space8 },
-  wordmark: { fontFamily: fontFamily.bold, fontSize: 30, lineHeight: 36, letterSpacing: 0.2 },
-});
+export const useStyles = makeStyles(() => ({
+  brand: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: spacing.space32 },
+  tokens: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space24, marginBottom: spacing.space24 },
+  terms: { paddingHorizontal: spacing.space16, paddingTop: spacing.space4 },
+}));

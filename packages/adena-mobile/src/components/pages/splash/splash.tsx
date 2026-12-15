@@ -2,16 +2,21 @@ import React, { ReactElement } from 'react';
 import { Image, StatusBar, View } from 'react-native';
 
 import { assets } from '../../../assets';
-import { styles } from './splash.styles';
+import { useAppTheme } from '../../../hooks/use-app-theme';
+import { LAUNCH_BACKGROUND, styles } from './splash.styles';
 
 export interface SplashPageProps {
   accessibilityLabel?: string;
 }
 
-// Same dark canvas as the native launch screen in both themes, so the hand-off shows no change.
-export const SplashPage = ({ accessibilityLabel = 'Adena' }: SplashPageProps): ReactElement => (
-  <View style={styles.container} accessible accessibilityRole='image' accessibilityLabel={accessibilityLabel} testID='splash'>
-    <StatusBar barStyle='light-content' />
-    <Image source={assets.adenaLogo} style={styles.logo} />
-  </View>
-);
+// Same canvas and logo as the native launch screen of the same theme, so the hand-off shows no change.
+export const SplashPage = ({ accessibilityLabel = 'Adena' }: SplashPageProps): ReactElement => {
+  const { scheme } = useAppTheme();
+
+  return (
+    <View style={[styles.container, { backgroundColor: LAUNCH_BACKGROUND[scheme] }]} accessible accessibilityRole='image' accessibilityLabel={accessibilityLabel} testID='splash'>
+      <StatusBar barStyle={scheme === 'dark' ? 'light-content' : 'dark-content'} />
+      <Image source={scheme === 'dark' ? assets.adenaLogo : assets.adenaLogoLight} style={styles.logo} testID='splash-logo' />
+    </View>
+  );
+};

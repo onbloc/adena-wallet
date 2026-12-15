@@ -35,4 +35,17 @@ describe('Screen', () => {
     expect(screen.getByText('Fixed')).toBeTruthy();
     expect(container.queryAll(node => node.type === 'RCTScrollView')).toHaveLength(0);
   });
+
+  it('draws a backdrop behind the content from the top edge, ignoring touches', async () => {
+    await render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <Screen backdrop={<Text>Backdrop</Text>}><Text>Body</Text></Screen>
+      </SafeAreaProvider>,
+    );
+
+    const backdrop = screen.getByText('Backdrop').parent!;
+
+    expect(backdrop.props.pointerEvents).toBe('none');
+    expect(backdrop).toHaveStyle({ position: 'absolute', top: 0 });
+  });
 });

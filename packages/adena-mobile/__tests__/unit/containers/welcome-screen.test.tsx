@@ -1,5 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
+import { Linking } from 'react-native';
 
+import { ADENA_LINKS } from '../../../src/config/endpoints';
 import { WelcomeScreen } from '../../../src/containers/onboarding/welcome-screen';
 import { isValidMnemonic } from '../../../src/crypto/mnemonic';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
@@ -29,7 +31,7 @@ describe('WelcomeScreen', () => {
     const { navigation } = await renderScreen(WelcomeScreen);
 
     await settle();
-    await fireEvent.press(screen.getByRole('button', { name: 'Import a wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
 
     expect(useOnboardingStore.getState().mnemonic).toBeNull();
     expect(navigation.navigate).toHaveBeenCalledWith('ImportMethod');
@@ -40,7 +42,7 @@ describe('WelcomeScreen', () => {
     const { navigation } = await renderScreen(WelcomeScreen, { env });
 
     await settle();
-    await fireEvent.press(screen.getByRole('button', { name: 'Import a wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
 
     expect(navigation.navigate).toHaveBeenCalledWith('ImportWallet');
   });
@@ -50,7 +52,7 @@ describe('WelcomeScreen', () => {
     const first = await renderScreen(WelcomeScreen, { env: empty });
 
     await settle();
-    await fireEvent.press(screen.getByRole('button', { name: 'Import a wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
     expect(first.navigation.navigate).toHaveBeenCalledWith('ImportWallet');
     await first.unmount();
 
@@ -62,7 +64,7 @@ describe('WelcomeScreen', () => {
 
     await settle();
     await settle();
-    await fireEvent.press(screen.getByRole('button', { name: 'Import a wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
     expect(second.navigation.navigate).toHaveBeenCalledWith('ImportMethod');
   });
 
@@ -72,8 +74,21 @@ describe('WelcomeScreen', () => {
 
     await settle();
     await settle();
-    await fireEvent.press(screen.getByRole('button', { name: 'Import a wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
     expect(navigation.navigate).toHaveBeenCalledWith('ImportMethod');
     expect(env.cloudBackupStore.signInCalls).toBe(0);
+  });
+
+  it('opens the terms and the privacy policy', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    await renderScreen(WelcomeScreen);
+    await settle();
+    await fireEvent.press(screen.getByText('Terms of Service'));
+    await fireEvent.press(screen.getByText('Privacy Policy'));
+
+    expect(openURL).toHaveBeenNthCalledWith(1, ADENA_LINKS.termsOfService);
+    expect(openURL).toHaveBeenNthCalledWith(2, ADENA_LINKS.privacyPolicy);
+    openURL.mockRestore();
   });
 });

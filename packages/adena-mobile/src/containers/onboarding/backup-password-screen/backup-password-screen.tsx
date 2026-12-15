@@ -1,19 +1,13 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, useRef, useState } from 'react';
 
 import { BackupPasswordPage, BackupPasswordStep } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
 import { AFTER_WALLET_SETUP } from '../../../navigation/onboarding-routes';
 import { OnboardingStackParamList } from '../../../navigation/types';
-import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
-import { BACKUP_PASSWORD_ISSUE_MESSAGE, BackupPasswordStrength, evaluateBackupPassword, findBackupPasswordIssue, PasswordIssue } from '../../../security/password-policy';
+import { backupPasswordStrengthView, cloudProviderName } from '../../../presenters/cloud-backup.presenter';
+import { BACKUP_PASSWORD_ISSUE_MESSAGE, evaluateBackupPassword, findBackupPasswordIssue, PasswordIssue } from '../../../security/password-policy';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
-
-const STRENGTH_LABEL: Record<BackupPasswordStrength, string> = {
-  weak: 'This password is too weak',
-  good: 'This is a good password',
-  strong: 'This is a strong password',
-};
 
 // The password is kept in memory until the wallet exists; the backup is written right after it is created.
 export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'BackupPassword'>): ReactElement => {
@@ -24,6 +18,8 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordError, setPasswordError] = useState<string>();
   const [confirmError, setConfirmError] = useState<string>();
+  const [saveSheetVisible, setSaveSheetVisible] = useState(false);
+  const acceptedRef = useRef(false);
   const strength = password ? evaluateBackupPassword(password).strength : undefined;
 
   const handleSubmit = (): void => {
@@ -54,8 +50,22 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       return;
     }
 
-    setBackupPassword(password);
-    navigation.navigate(AFTER_WALLET_SETUP);
+    acceptedRef.current = false;
+    setSaveSheetVisible(true);
+  };
+
+  const handleSaveContinue = (): void => {
+    acceptedRef.current = true;
+    setSaveSheetVisible(false);
+  };
+
+  // Moves on once the sheet is gone, so the next screen is not pushed under it.
+  const handleSaveDismissed = (): void => {
+    if (acceptedRef.current) {
+      acceptedRef.current = false;
+      setBackupPassword(password);
+      navigation.navigate(AFTER_WALLET_SETUP);
+    }
   };
 
   // Back from the confirm step returns to choosing the password.
@@ -82,11 +92,18 @@ export const BackupPasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         setConfirmPassword(value);
         setConfirmError(undefined);
       }}
-      strength={strength && { label: STRENGTH_LABEL[strength], color: strength === 'weak' ? 'error' : 'success' }}
+      strength={strength && backupPasswordStrengthView(strength)}
       passwordError={passwordError}
       confirmError={confirmError}
       onSubmit={handleSubmit}
       onBack={handleBack}
+      savePasswordSheet={{
+        visible: saveSheetVisible,
+        password,
+        onBack: () => setSaveSheetVisible(false),
+        onContinue: handleSaveContinue,
+        onDismissed: handleSaveDismissed,
+      }}
     />
   );
 };
