@@ -44,6 +44,11 @@ export type CloudBackupStatus
       uploading?: { error?: unknown };
     };
 
+// The cloud holds this device's latest backup, uploaded and covering every account.
+// A remote change (another device's copy, a rollback, an unreadable file) is not confirmed.
+export const isCloudBackupConfirmed = (status: CloudBackupStatus | undefined): boolean =>
+  status?.kind === 'backedUp' && !status.uploading && !status.outdated && !status.remoteChange;
+
 // One stored file of a backup. Each write may use a different backup password.
 export interface RestorableBackupVersion {
   fileName: string;

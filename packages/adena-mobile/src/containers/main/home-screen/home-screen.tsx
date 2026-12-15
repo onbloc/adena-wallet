@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useMemo, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Share } from 'react-native';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
@@ -22,6 +22,7 @@ import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../pr
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
+import { isCloudBackupConfirmed } from '../../../services/cloud-backup.service';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -55,9 +56,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   });
 
   useEffect(() => {
-    const status = cloudStatus.data;
-
-    if (reminderKeyringId && (!reminderActive || (status?.kind === 'backedUp' && !status.uploading && !status.outdated))) {
+    if (reminderKeyringId && (!reminderActive || isCloudBackupConfirmed(cloudStatus.data))) {
       backupReminder.clear(reminderKeyringId);
       bumpRevision();
     }
@@ -73,6 +72,8 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const [tab, setTab] = useState<HomeTab>('tokens');
   const requestedTab = route.params?.tab;
   const [seenRequest, setSeenRequest] = useState<HomeTab | undefined>(undefined);
+  // Activity selected by a request (a send, a notification) rather than by the user.
+  const [activityRequested, setActivityRequested] = useState(false);
 
   // A requested tab applies once and the param is cleared, so asking for the same tab again later still switches to it.
   if (requestedTab !== seenRequest) {
@@ -80,6 +81,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
 
     if (requestedTab) {
       setTab(requestedTab);
+      setActivityRequested(requestedTab === 'activity');
     }
   }
 
@@ -133,6 +135,34 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   // Until balances (and, for an empty wallet, history) settle, either layout could follow.
   const layoutPending = !viewOnly && (assetsLoading || waitingForHistory);
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
+
+  // The first-wallet layout has no tabs, so Activity asked of Home (a send, a notification) opens the Activity tab of the app.
+  // A user-picked Activity tab, or a layout that turns first-wallet while Home is in the background, just drops the selection.
+  const [activityRedirects, setActivityRedirects] = useState(0);
+
+  if (firstWallet && tab === 'activity') {
+    setTab('tokens');
+    setActivityRequested(false);
+
+    if (activityRequested) {
+      setActivityRedirects(count => count + 1);
+    }
+  }
+
+  const handledRedirectsRef = useRef(0);
+
+  useEffect(() => {
+    if (activityRedirects === handledRedirectsRef.current) {
+      return;
+    }
+
+    handledRedirectsRef.current = activityRedirects;
+
+    if (navigation.isFocused()) {
+      navigation.navigate('Activity');
+    }
+  }, [activityRedirects, navigation]);
+
   const { series, refetch: refetchSeries } = usePortfolioSeries(wallet.assets, network, !emptyWallet);
   const seriesTrend = series.length > 1 ? changeTrend(series[0] > 0 ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : null) : Trend.NEUTRAL;
   const pull = usePullToRefresh(() => {
@@ -264,7 +294,10 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       refreshing={pull.refreshing}
       imageRetryKey={imageRetryKey}
       onRefresh={pull.onRefresh}
-      onTabChange={setTab}
+      onTabChange={(next) => {
+        setTab(next);
+        setActivityRequested(false);
+      }}
       onCopyAddress={handleCopyAddress}
       onOpenAccounts={handleOpenAccounts}
       onOpenSettings={handleOpenSettings}

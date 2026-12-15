@@ -12,6 +12,7 @@ import { SwapToken } from '../../../src/domain/swap';
 import { ManagedToken, tokenPriceKey, TokenSource } from '../../../src/domain/token';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { getNativeTokenFor } from '../../../src/resources';
+import { RemoteChange } from '../../../src/services/cloud-backup.service';
 import { anchorPopovers } from '../../helpers/popover';
 import { createQueryClient, renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 
@@ -139,6 +140,25 @@ describe('HomeScreen', () => {
 
     await waitFor(() => expect(env.container.backupReminder.getKeyringId()).toBeNull());
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+  });
+
+  it.each([RemoteChange.ROLLED_BACK, RemoteChange.UNREADABLE, RemoteChange.UPDATED_ELSEWHERE])('keeps the reminder while the cloud copy is %s', async (remoteChange) => {
+    const { env, account } = await setupWallet();
+
+    stubAssets(env);
+    env.container.backupReminder.require(account.keyringId);
+    const getStatus = jest.spyOn(env.container.cloudBackupService, 'getStatus').mockResolvedValue({
+      kind: 'backedUp', fileName: 'f', backedUpAt: 1, outdated: false, mnemonicCount: 1, privateKeyCount: 0, remoteChange,
+    });
+
+    await renderScreen(HomeScreen, { env });
+
+    await waitFor(() => expect(getStatus).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
+    expect(screen.getByTestId('home-backup-reminder')).toBeTruthy();
   });
 
   it('colors a negative change and a zero-value portfolio', async () => {
@@ -321,6 +341,85 @@ describe('HomeScreen', () => {
     expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: sent('h1') });
   });
 
+  it('opens the app’s Activity tab for an Activity request the first-wallet layout cannot show', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    stubHistory(env, []);
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Activity'));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(navigation.setParams).toHaveBeenCalledWith({ tab: undefined });
+    expect(screen.queryByRole('tab')).toBeNull();
+
+    // Once the wallet gets funds, Home opens on Tokens rather than the earlier request.
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '1500000' });
+    await refresh();
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    expect(screen.getByRole('tab', { name: 'Tokens' }).props.accessibilityState.selected).toBe(true);
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows to the app’s Activity tab when a send without history support leaves the Activity tab on a first wallet', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    // Cached balances still show the funds when the send completes.
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Activity'));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an Activity tab the user picked when the wallet turns into a first wallet, without leaving Home', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    const { navigation } = await renderScreen(HomeScreen, { env });
+
+    fireEvent.press(await screen.findByRole('tab', { name: 'Activity' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+  });
+
+  it('does not pull a backgrounded Home to the Activity tab when it turns into a first wallet', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    navigation.isFocused.mockReturnValue(false);
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+
+    // Funds coming back show Tokens, not the stale Activity selection.
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '1500000' });
+    await refresh();
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    expect(screen.getByRole('tab', { name: 'Tokens' }).props.accessibilityState.selected).toBe(true);
+  });
+
   it('shows the first-wallet setup cards and Explore tokens while the wallet has no balance and no history', async () => {
     const { env, account, network } = await setupWallet();
     const native = stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
@@ -485,7 +584,7 @@ describe('HomeScreen', () => {
       tokenId: native.id,
       networkId: network.id,
       range: ChartRange.ONE_DAY,
-      chart: [{ timestamp: 1, priceUsd: 1.8 }, { timestamp: 2, priceUsd: 1.9 }, { timestamp: 3, priceUsd: 2 }],
+      chart: [{ timestamp: 0, priceUsd: 1.8 }, { timestamp: 900_000, priceUsd: 1.9 }, { timestamp: 1_000_000, priceUsd: 2 }],
     });
 
     await renderScreen(HomeScreen, { env });

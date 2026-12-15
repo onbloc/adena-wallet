@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { CloudBackupScreen } from '../../../src/containers/main/cloud-backup-screen';
 import { AppError, AppErrorCode } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
-import { backupFileName, backupVersionFileName } from '../../../src/repositories/cloud-backup/cloud-backup-store';
+import { backupFileName, backupVersionFileName, parseBackupFileName } from '../../../src/repositories/cloud-backup/cloud-backup-store';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 import { createTestContainer, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -228,6 +228,34 @@ describe('CloudBackupScreen', () => {
     await screen.findByText('Backed up to iCloud', undefined, AFTER_SHEET);
 
     expect(env.container.backupReminder.getKeyringId()).toBeNull();
+  });
+
+  // The cloud no longer holds the copy this device wrote, so the wallet is not confirmed recoverable.
+  it.each([
+    ['rolled back to an older version', 'Older backup found', (files: Map<string, { contents: string; modifiedAt: number }>): void => {
+      const newest = [...files.keys()].sort((a, b) => (parseBackupFileName(b)?.revision ?? 0) - (parseBackupFileName(a)?.revision ?? 0))[0];
+
+      files.delete(newest);
+    }],
+    ['unreadable', 'Backup can\'t be read', (files: Map<string, { contents: string; modifiedAt: number }>): void => {
+      const [[name, file]] = [...files];
+
+      files.set(name.replace('.1-', '.5-'), file);
+    }],
+  ])('keeps the Home reminder while the cloud copy is %s', async (_case, title, change) => {
+    let clock = 1_700_000_000_000;
+    const { env, account } = await setupWallet(createTestContainer({ now: () => clock }));
+
+    await env.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+    clock += 1000;
+    await env.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+    change(env.cloudBackupStore.files);
+    env.container.backupReminder.require(account.keyringId);
+    await renderScreen(CloudBackupScreen, { env });
+
+    expect((await screen.findAllByText(title)).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Back up again' })).toBeTruthy();
+    expect(env.container.backupReminder.getKeyringId()).toBe(account.keyringId);
   });
 
   it('keeps nothing from a wallet password check or a save reminder cut short by the background', async () => {

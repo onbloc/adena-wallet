@@ -1,3 +1,4 @@
+import { useIsFocused } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useEffect, useState } from 'react';
 
@@ -19,19 +20,22 @@ export const RestoreBackupScreen = ({ navigation }: NativeStackScreenProps<Onboa
   const provider = cloudBackupService.provider;
   // The user asked to restore, so Google Drive may ask for access here.
   const backupsQuery = useRestorableBackupsQuery({ interactive: true });
-  const backups = backupsQuery.data;
+  // Only a search run by this screen and finished counts; a cached list from an earlier visit may be stale.
+  const settled = backupsQuery.isFetchedAfterMount && !backupsQuery.isFetching;
+  const backups = settled && backupsQuery.isSuccess ? backupsQuery.data : undefined;
   const single = backups?.length === 1 ? backups[0] : null;
+  const focused = useIsFocused();
   const [phrase, setPhrase] = useState('');
   const [phraseError, setPhraseError] = useState<string>();
   const { hidden, reveal } = useHideWhenInactive();
 
   useEffect(() => {
-    if (single && navigation.isFocused()) {
+    if (single && focused) {
       navigation.replace('RestoreBackupPassword', { backup: single });
     }
-  }, [navigation, single]);
+  }, [navigation, single, focused]);
 
-  const state: RestoreBackupPageState = backupsQuery.isFetching || single
+  const state: RestoreBackupPageState = !settled || single
     ? { kind: 'loading' }
     : backups
       ? backups.length === 0
@@ -44,7 +48,7 @@ export const RestoreBackupScreen = ({ navigation }: NativeStackScreenProps<Onboa
               subtitle: formatBackupTime(backup.modifiedAt),
             })),
           }
-      : backupsQuery.error
+      : backupsQuery.isError
         ? { kind: 'error', ...describeBackupError(backupsQuery.error, provider) }
         : { kind: 'loading' };
 
