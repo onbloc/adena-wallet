@@ -104,7 +104,7 @@ describe('AgentServerClient', () => {
         body: {
           assistant_id: 'gnoland',
           input: { messages: [{ role: 'user', content: 'What is my GNOT balance?', id: expect.any(String) }] },
-          context: { account: ACCOUNT, chain_id: 'gnoland-1' },
+          context: { account: ACCOUNT, chain_id: 'gnoland-1', locale: 'en' },
           stream_mode: ['values'],
         },
       },

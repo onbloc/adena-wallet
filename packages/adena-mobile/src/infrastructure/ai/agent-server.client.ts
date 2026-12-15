@@ -146,7 +146,8 @@ export class AgentServerClient {
         body: {
           assistant_id: this.assistantId,
           input: { messages: [{ role: 'user', content: prompt, id: messageId }] },
-          context: { account, chain_id: chainId },
+          // Chat's UI is English regardless of the device language.
+          context: { account, chain_id: chainId, locale: 'en' },
           stream_mode: ['values'],
         },
       });
