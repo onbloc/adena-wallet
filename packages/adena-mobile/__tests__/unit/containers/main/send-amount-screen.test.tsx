@@ -763,7 +763,7 @@ describe('SendAmountScreen when the selected network or account changes under th
 
   it('signs nothing when the network changes while the funds check runs', async () => {
     const { transactionService, navigation, rerender } = await setup();
-    const funds = deferred<void>();
+    const funds = deferred<undefined>();
     let signed = false;
 
     await openReview();
@@ -775,7 +775,7 @@ describe('SendAmountScreen when the selected network or account changes under th
     });
     await fireEvent.press(screen.getByTestId('review-confirm'));
     await switchTo(rerender);
-    await act(async () => funds.resolve());
+    await act(async () => funds.resolve(undefined));
 
     expect(signed).toBe(false);
     expect(screen.queryByTestId('review-confirm')).toBeNull();
