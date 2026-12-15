@@ -1,37 +1,57 @@
-import { useEffect, useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 
+import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
-import { ActivityFilterKind } from '../domain/activity';
+import { Activity, ActivityFilterKind } from '../domain/activity';
 import { Network } from '../domain/network';
+import { Page } from '../domain/nft';
 import { recentRecipients } from '../presenters/activity.presenter';
-import { useActivitiesQuery } from '../queries/activity.queries';
+import { queryKeys } from '../queries/query-keys';
 
 const ALL_ACTIVITY = { kind: ActivityFilterKind.ALL } as const;
 
-// History pages looked through for recipients; pages Activity loaded beyond this are ignored, so the result does not depend on them.
+// History pages looked through for recipients.
 export const RECENT_RECIPIENT_PAGES = 5;
 
-// Latest distinct recipients of the account's successful sends, reading further history pages (shared with Activity)
-// until `limit` are found or the lookup bound is reached.
+// Latest distinct recipients of the account's successful sends. Its own bounded lookup, so Activity's paging neither
+// changes the result nor gets extra pages to refresh.
 export const useRecentRecipients = (account: Account | null, network: Network, limit: number, exclude: string[]): string[] => {
-  const history = useActivitiesQuery(account, network, ALL_ACTIVITY);
-  const pages = history.data?.pages;
-  const excludeKey = exclude.join('\n');
-  const recipients = useMemo(
-    () => recentRecipients(pages?.slice(0, RECENT_RECIPIENT_PAGES), limit, excludeKey ? excludeKey.split('\n') : []),
-    [pages, limit, excludeKey],
-  );
-  const loadedPages = pages?.length ?? 0;
-  // Idle (not fetching or paused) and not failed, so an error or an offline wait never turns into a request loop.
-  const lookFurther = recipients.length < limit && loadedPages > 0 && loadedPages < RECENT_RECIPIENT_PAGES
-    && history.hasNextPage && history.fetchStatus === 'idle' && !history.isError;
-  const { fetchNextPage } = history;
+  const { activityService } = useContainer();
+  const excludeKey = [...exclude].sort().join(',');
+  const query = useQuery({
+    queryKey: [...queryKeys.activities(network.id, account?.id ?? '', 'recent-recipients'), limit, excludeKey],
+    queryFn: async ({ signal }): Promise<string[]> => {
+      const pages: Page<Activity>[] = [];
+      let cursor: string | null = null;
 
-  useEffect(() => {
-    if (lookFurther) {
-      void fetchNextPage({ cancelRefetch: false });
-    }
-  }, [lookFurther, loadedPages, fetchNextPage]);
+      while (pages.length < RECENT_RECIPIENT_PAGES && !signal.aborted) {
+        let page: Page<Activity>;
 
-  return recipients;
+        try {
+          page = await activityService.getActivities(account as Account, network, ALL_ACTIVITY, cursor);
+        }
+        catch (error) {
+          // A later page failing keeps what the earlier ones found.
+          if (pages.length === 0) {
+            throw error;
+          }
+
+          break;
+        }
+
+        pages.push(page);
+
+        if (recentRecipients(pages, limit, exclude).length >= limit || !page.hasNext || !page.cursor) {
+          break;
+        }
+
+        cursor = page.cursor;
+      }
+
+      return recentRecipients(pages, limit, exclude);
+    },
+    enabled: Boolean(account) && activityService.isSupported(network),
+  });
+
+  return query.data ?? [];
 };

@@ -21,14 +21,14 @@ const historyOf = (pages: Activity[][]) => jest.fn(async (_account: unknown, _ne
 
 type GetActivities = (account: unknown, network: unknown, filter: unknown, cursor?: string | null) => Promise<Page<Activity>>;
 
-const setup = (getActivities: GetActivities, limit = 3, seed?: Page<Activity>[]) => {
+const setup = async (getActivities: GetActivities, limit = 3, seed?: Page<Activity>[]) => {
   const { Wrapper, client } = createWrapper({ activityService: { isSupported: () => true, getActivities } });
 
   if (seed) {
     client.setQueryData(queryKeys.activities(NETWORK.id, ACCOUNT.id, 'all'), { pages: seed, pageParams: seed.map((_, index) => (index === 0 ? null : `c${index}`)) });
   }
 
-  return renderHook(() => useRecentRecipients(ACCOUNT, NETWORK, limit, ['g1self']), { wrapper: Wrapper });
+  return { ...(await renderHook(() => useRecentRecipients(ACCOUNT, NETWORK, limit, ['g1self']), { wrapper: Wrapper })), client };
 };
 
 const cursorsOf = (mock: jest.Mock): (string | null | undefined)[] => mock.mock.calls.map(args => args[3]);
@@ -76,23 +76,16 @@ describe('useRecentRecipients', () => {
     expect(short).toHaveBeenCalledTimes(2);
   });
 
-  it('gives the same recipients whether or not Activity paged further before', async () => {
-    const pages = [[call('p0')], [call('p1')], [call('p2')], [call('p3')], [sent('s4', 'g1a')], [sent('s5', 'g1b')], [sent('s6', 'g1c')], [sent('s7', 'g1d')]];
-    const fresh = historyOf(pages);
-    const { result } = await setup(fresh);
+  it('does not read or add pages to the Activity history', async () => {
+    const pages = [[call('p0')], [sent('s1', 'g1a')], [sent('s2', 'g1b')]];
+    const getActivities = historyOf(pages);
+    // Activity loaded only its first page.
+    const { result, client } = await setup(getActivities, 3, [page(pages[0], 0, pages.length - 1)]);
 
-    await waitFor(() => expect(fresh).toHaveBeenCalledTimes(RECENT_RECIPIENT_PAGES));
+    await waitFor(() => expect(result.current).toEqual(['g1a', 'g1b']));
     await settle();
-    expect(result.current).toEqual(['g1a']);
-
-    // Activity already loaded seven pages: recipients past the lookup bound are not used, and no page is added.
-    const paged = historyOf(pages);
-    const seeded = await setup(paged, 3, pages.slice(0, 7).map((items, index) => page(items, index, pages.length - 1)));
-
-    expect(seeded.result.current).toEqual(['g1a']);
-    await settle();
-    expect(seeded.result.current).toEqual(['g1a']);
-    expect(cursorsOf(paged)).not.toContain('c7');
+    expect(cursorsOf(getActivities)).toEqual([null, 'c1', 'c2']);
+    expect(client.getQueryData<{ pages: unknown[] }>(queryKeys.activities(NETWORK.id, ACCOUNT.id, 'all'))?.pages).toHaveLength(1);
   });
 
   it('stops looking after a failed page instead of retrying in a loop', async () => {
@@ -105,10 +98,9 @@ describe('useRecentRecipients', () => {
     });
     const { result } = await setup(getActivities);
 
-    await waitFor(() => expect(getActivities).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current).toEqual(['g1a']));
     await settle();
     expect(getActivities).toHaveBeenCalledTimes(2);
-    expect(result.current).toEqual(['g1a']);
   });
 
   it('requests nothing further once unmounted during a page fetch', async () => {
