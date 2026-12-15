@@ -66,6 +66,14 @@ export class VaultService {
     await this.open(password);
   }
 
+  // Resolves with the revision of the vault the password was checked against, read before any later queued write or wipe.
+  verifyPasswordRevision(password: string): Promise<number> {
+    return this.queue.run(async () => {
+      await this.openChecked(password);
+      return this.writes;
+    });
+  }
+
   addKeyring(keyring: KeyringRecord, password: string): Promise<VaultContent> {
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
@@ -150,6 +158,8 @@ export class VaultService {
 
   destroy(): Promise<void> {
     this.forgetSessionKey();
+    // Also bumped at once, so work checking the revision stops before the queued wipe runs.
+    this.writes += 1;
 
     return this.queue.run(async () => {
       this.forgetSessionKey();

@@ -257,8 +257,9 @@ export class CloudBackupService {
     });
   }
 
-  // Removes one Adena backup (every stored version of it) from the cloud; the wallet on this device is untouched.
-  // While a wallet exists the wallet password is required; before setup the caller must have confirmed the deletion explicitly.
+  // Removes this wallet's Adena backup (every stored version of it) from the cloud; the wallet on this device is untouched.
+  // Needs the wallet password and a backup this wallet made or restored: after a reset (no wallet, or a new one made
+  // without the backup password) nothing can be deleted, so the only recovery copy stays.
   deleteBackup(fileName: string, options: { walletPassword?: string } = {}): Promise<void> {
     const backupId = parseBackupFileName(fileName)?.backupId;
 
@@ -266,19 +267,29 @@ export class CloudBackupService {
       return Promise.reject(new AppError(AppErrorCode.INVALID_REQUEST, 'Invalid backup file name'));
     }
 
-    return this.queue.run(async () => {
-      if (await this.vaultService.exists()) {
-        if (options.walletPassword === undefined) {
-          throw new AppError(AppErrorCode.INVALID_REQUEST, 'Enter your wallet password to delete a backup');
-        }
+    const { walletPassword } = options;
 
-        await this.vaultService.verifyPassword(options.walletPassword);
+    if (walletPassword === undefined) {
+      return Promise.reject(new AppError(AppErrorCode.INVALID_REQUEST, 'Enter your wallet password to delete a backup'));
+    }
+
+    return this.queue.run(async () => {
+      if (!this.isOwnBackup(backupId)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'Only the backup of this wallet can be deleted');
       }
 
+      // Fails with WALLET_NOT_FOUND when no wallet exists. The verified wallet must still be the stored one
+      // when each file goes, so a reset meanwhile stops the deletion.
+      const vaultRevision = await this.vaultService.verifyPasswordRevision(walletPassword);
+
       await this.store.signIn();
-      const names = new Set([fileName, ...versionFilesOf(await this.store.list(), backupId).map(file => file.name)]);
+      // Oldest first, so a deletion stopped midway leaves the newest version in place.
+      const names = [...new Set([fileName, ...versionFilesOf(await this.store.list(), backupId).map(file => file.name)])]
+        .sort((a, b) => (parseBackupFileName(a)?.revision ?? 0) - (parseBackupFileName(b)?.revision ?? 0));
 
       for (const name of names) {
+        this.assertSameVault(vaultRevision, 'The wallet changed while deleting the backup');
+
         try {
           await this.store.remove(name);
         }
@@ -398,6 +409,12 @@ export class CloudBackupService {
       password: walletPassword,
       ...(!partial && { backupId: content.backupId, onRestored: saveState }),
     });
+  }
+
+  private isOwnBackup(backupId: string): boolean {
+    const state = this.stateRepository.get();
+
+    return state?.backupId === backupId || this.pendingWriteFor(state)?.backupId === backupId;
   }
 
   // A pending write only counts for the backup this device tracks (or for a first backup).
@@ -542,9 +559,9 @@ export class CloudBackupService {
   }
 
   // Keyrings and accounts are read together on the account queue, so the backup matches one consistent state.
-  private assertSameVault(revision: number): void {
+  private assertSameVault(revision: number, message = 'The wallet changed while backing up'): void {
     if (this.vaultService.revision !== revision) {
-      throw new AppError(AppErrorCode.WALLET_LOCKED, 'The wallet changed while backing up');
+      throw new AppError(AppErrorCode.WALLET_LOCKED, message);
     }
   }
 
