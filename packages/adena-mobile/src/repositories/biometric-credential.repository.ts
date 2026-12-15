@@ -6,6 +6,8 @@ export interface BiometricCredentialRepository {
   readonly promptsOnSave?: boolean;
   getBiometryKind(): Promise<BiometryKind | null>;
   hasCredential(): Promise<boolean>;
+  // Without a prompt: a stored credential whose key can still be used.
+  hasUsableCredential(): Promise<boolean>;
   saveCredential(password: string, prompt?: SecurePrompt): Promise<void>;
   readCredential(prompt: SecurePrompt): Promise<string | null>;
   clear(): Promise<void>;
@@ -20,6 +22,11 @@ export class SecureBiometricCredentialRepository implements BiometricCredentialR
 
   hasCredential(): Promise<boolean> {
     return this.secureStore.hasItem(this.key);
+  }
+
+  // The Keychain offers no prompt-free validity check, so presence is all that is known here.
+  hasUsableCredential(): Promise<boolean> {
+    return this.hasCredential();
   }
 
   saveCredential(password: string, prompt?: SecurePrompt): Promise<void> {

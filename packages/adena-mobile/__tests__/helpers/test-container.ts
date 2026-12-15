@@ -1,4 +1,5 @@
 import { createContainer } from '../../src/di/container';
+import { BiometricCredentialRepository } from '../../src/repositories/biometric-credential.repository';
 import { createCosmosModule } from '../../src/repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../../src/repositories/chain/gno/gno-module';
 import { CloudBackupStore } from '../../src/repositories/cloud-backup/cloud-backup-store';
@@ -31,6 +32,8 @@ export const createTestContainer = (options: {
   cloudBackupStoreOverride?: CloudBackupStore;
   relaunch?: { secureStore: MemorySecureStore; keyValueStore: MemoryKeyValueStore };
   sameRuntime?: boolean;
+  // Replaces the default (keychain-style) Transactions credential, e.g. with the Android vault one.
+  transactionBiometrics?: (secureStore: MemorySecureStore) => BiometricCredentialRepository;
 } = {}) => {
   const secureStore = options.relaunch?.secureStore ?? new MemorySecureStore();
   const keyValueStore = options.relaunch?.keyValueStore ?? new MemoryKeyValueStore();
@@ -45,6 +48,7 @@ export const createTestContainer = (options: {
     now: options.now,
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
+    transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),
     chainModules: [createGnoModule({ providerFactory: gno.factory, http }), createCosmosModule({ http })],
   });

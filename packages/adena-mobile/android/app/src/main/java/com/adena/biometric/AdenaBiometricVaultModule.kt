@@ -85,6 +85,23 @@ class AdenaBiometricVaultModule(reactContext: ReactApplicationContext) :
     }
   }
 
+  // Prompt-free: a per-use biometric key initializes without authentication until enrollment invalidates it.
+  override fun isKeyValid(alias: String, promise: Promise) {
+    try {
+      val key = keyStore().getKey(alias, null) as? SecretKey
+      if (key == null) {
+        promise.resolve(false)
+        return
+      }
+      Cipher.getInstance(TRANSFORMATION).init(Cipher.ENCRYPT_MODE, key)
+      promise.resolve(true)
+    } catch (error: KeyPermanentlyInvalidatedException) {
+      promise.resolve(false)
+    } catch (error: Exception) {
+      promise.reject(E_FAILED, "Could not check the biometric key", error)
+    }
+  }
+
   override fun deleteKey(alias: String, promise: Promise) {
     try {
       keyStore().deleteEntry(alias)

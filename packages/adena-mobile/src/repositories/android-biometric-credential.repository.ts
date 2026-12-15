@@ -62,6 +62,19 @@ export class AndroidBiometricCredentialRepository implements BiometricCredential
     return this.secureStore.hasItem(this.key);
   }
 
+  async hasUsableCredential(): Promise<boolean> {
+    const stored = await this.secureStore.getItem(this.key);
+    const value = stored ? parseSealed(stored) : null;
+
+    if (!value) {
+      return false;
+    }
+
+    return this.requireVault().isKeyValid(this.aliases[value.slot]).catch((error) => {
+      throw toAppError(error);
+    });
+  }
+
   async saveCredential(password: string, prompt: SecurePrompt = this.savePrompt): Promise<void> {
     const vault = this.requireVault();
     const { title, subtitle, cancel } = prompt;

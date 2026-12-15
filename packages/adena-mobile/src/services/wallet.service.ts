@@ -490,13 +490,16 @@ export class WalletService {
   }
 
   // Without a prompt, for a sign whose biometric unlock already counts: rejects as confirmTransactionBiometrics would
-  // for a lost credential. A key invalidated in place still shows as present here.
+  // for a lost or invalidated credential, and drops the stale one.
   async assertTransactionBiometricsAvailable(): Promise<void> {
     if (!this.isTransactionBiometricsEnabled()) {
       return;
     }
 
-    if (!(await this.requireTransactionBiometrics().hasCredential())) {
+    const repository = this.requireTransactionBiometrics();
+
+    if (!(await repository.hasUsableCredential())) {
+      await repository.clear().catch(() => undefined);
       throw new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
     }
   }
