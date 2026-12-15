@@ -76,6 +76,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
   }, { biometrics: false });
 
   // Turning either setting off is confirmed like other sensitive actions; it works even after a biometric change.
+  // Transactions take the typed password: the escrowed one behind App access must not stand in for it.
   const disableGate = usePasswordGate(async (password) => {
     await walletService.verifyPassword(password);
 
@@ -89,7 +90,7 @@ export const SettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackP
     }
 
     done(`${label} turned off for ${turningOff === 'appAccess' ? 'app access' : 'transactions'}`);
-  }, { prompt: { title: `Turn off ${label}`, cancel: 'Use password' } });
+  }, { prompt: { title: `Turn off ${label}`, cancel: 'Use password' }, biometrics: turningOff !== 'transactions' });
 
   const enableTransactions = async (): Promise<void> => {
     if (enablingRef.current) {

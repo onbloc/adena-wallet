@@ -63,6 +63,38 @@ describe('SettingsScreen', () => {
       expect(toastMessage()).toBe('Face ID turned off for transactions');
     });
 
+    it('takes only the typed password to turn Transactions off, while App access still offers biometrics', async () => {
+      const { env } = await setupWallet();
+
+      await env.container.walletService.enableBiometricUnlock(TEST_PASSWORD);
+      await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+      const readBiometricPassword = jest.spyOn(env.container.walletService, 'readBiometricPassword');
+
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+
+      const input = await screen.findByTestId('password-sheet-input');
+
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+      expect(readBiometricPassword).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Use Face ID' })).toBeNull();
+      expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
+
+      await fireEvent.changeText(input, TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+      await waitFor(() => expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false));
+      expect(readBiometricPassword).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId('password-sheet-input')).toBeNull());
+
+      // App access is turned off by the biometric prompt alone, as before.
+      await openSheet();
+      await fireEvent.press(await screen.findByRole('switch', { name: 'App access' }));
+      await waitFor(() => expect(readBiometricPassword).toHaveBeenCalledTimes(1));
+      await waitFor(async () => expect(await env.container.walletService.isBiometricUnlockEnabled()).toBe(false));
+      expect(toastMessage()).toBe('Face ID turned off for app access');
+    });
+
     it('turns App access on with the password, then biometrics', async () => {
       const { env } = await setupWallet();
 
