@@ -362,6 +362,22 @@ describe('HomeScreen', () => {
     expect(navigation.navigate).toHaveBeenCalledTimes(1);
   });
 
+  it('drops an Activity tab the user picked when the wallet turns into a first wallet, without leaving Home', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    const { navigation } = await renderScreen(HomeScreen, { env });
+
+    fireEvent.press(await screen.findByRole('tab', { name: 'Activity' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+  });
+
   it('does not pull a backgrounded Home to the Activity tab when it turns into a first wallet', async () => {
     const { env } = await setupWallet();
 

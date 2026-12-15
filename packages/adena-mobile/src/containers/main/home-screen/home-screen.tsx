@@ -73,6 +73,8 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const [tab, setTab] = useState<HomeTab>('tokens');
   const requestedTab = route.params?.tab;
   const [seenRequest, setSeenRequest] = useState<HomeTab | undefined>(undefined);
+  // Activity selected by a request (a send, a notification) rather than by the user.
+  const [activityRequested, setActivityRequested] = useState(false);
 
   // A requested tab applies once and the param is cleared, so asking for the same tab again later still switches to it.
   if (requestedTab !== seenRequest) {
@@ -80,6 +82,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
 
     if (requestedTab) {
       setTab(requestedTab);
+      setActivityRequested(requestedTab === 'activity');
     }
   }
 
@@ -135,12 +138,16 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
 
   // The first-wallet layout has no tabs, so Activity asked of Home (a send, a notification) opens the Activity tab of the app.
-  // A layout that turns first-wallet while Home is in the background just drops the selection.
+  // A user-picked Activity tab, or a layout that turns first-wallet while Home is in the background, just drops the selection.
   const [activityRedirects, setActivityRedirects] = useState(0);
 
   if (firstWallet && tab === 'activity') {
     setTab('tokens');
-    setActivityRedirects(count => count + 1);
+    setActivityRequested(false);
+
+    if (activityRequested) {
+      setActivityRedirects(count => count + 1);
+    }
   }
 
   const handledRedirectsRef = useRef(0);
@@ -288,7 +295,10 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       refreshing={pull.refreshing}
       imageRetryKey={imageRetryKey}
       onRefresh={pull.onRefresh}
-      onTabChange={setTab}
+      onTabChange={(next) => {
+        setTab(next);
+        setActivityRequested(false);
+      }}
       onCopyAddress={handleCopyAddress}
       onOpenAccounts={handleOpenAccounts}
       onOpenSettings={handleOpenSettings}
