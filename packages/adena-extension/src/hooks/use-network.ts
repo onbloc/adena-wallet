@@ -1,5 +1,4 @@
 import { toGnoNetworkProfile } from '@common/mapper/network-profile-mapper';
-import { getDappVisibleAddress } from '@common/utils/account-address';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import {
   pickDefaultByMode,
@@ -298,27 +297,10 @@ export const useNetwork = (): NetworkResponse => {
       return false;
     }
 
-    const prevAccount = currentAccount;
     await accountService.changeCurrentAccount(nextAccount);
     setCurrentAccount(nextAccount);
-
-    const nextAddress = await getDappVisibleAddress(nextAccount, chain.bech32Prefix);
-    const prevAddress = prevAccount
-      ? await getDappVisibleAddress(prevAccount, chain.bech32Prefix)
-      : null;
-    if (prevAddress !== nextAddress) {
-      dispatchEvent(EventMessage.event('changedAccount', nextAddress));
-    }
     return true;
-  }, [
-    accountService,
-    chain.bech32Prefix,
-    currentAccount,
-    dispatchEvent,
-    findSessionMasterAccount,
-    setCurrentAccount,
-    wallet,
-  ]);
+  }, [accountService, findSessionMasterAccount, setCurrentAccount]);
 
   const ensureSessionCanSwitchNetwork = useCallback(
     async (targetChainId: string): Promise<boolean> => {
