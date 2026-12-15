@@ -1,14 +1,18 @@
 import React, { ReactElement } from 'react';
-import { ScrollView, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { AiRealmCallExecution, AiSessionProposal } from '../../../domain/ai';
-import { makeStyles, radius, spacing } from '../../../theme';
-import { Button, Chip, Text } from '../../atoms';
+import { HapticKind } from '../../../domain/haptics';
+import { useHaptics } from '../../../hooks/use-haptics';
+import { makeStyles, radius, sizes, spacing, useThemeColors } from '../../../theme';
+import { Button, Icon, Text } from '../../atoms';
 import { BottomSheet, InlineAlert, KeyValueRow } from '../../molecules';
+import { useStyles as useChatStyles } from './chat.styles';
 
 interface SessionSummary {
   address: string;
   expiresAt: number;
+  spendLimit: string;
   state: 'issuing' | 'active' | 'revoking';
 }
 
@@ -46,8 +50,28 @@ export interface ChatSessionProps {
 }
 
 const useStyles = makeStyles(colors => ({
-  controls: { gap: spacing.space4, paddingVertical: spacing.space8 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
+  signingOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
+  signingOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexBasis: 112,
+    flexGrow: 1,
+    flexShrink: 1,
+    gap: spacing.space8,
+    minHeight: sizes.touchTarget,
+    paddingHorizontal: spacing.space12,
+    paddingVertical: spacing.space8,
+    borderWidth: 1,
+    borderColor: colors.border.input,
+    borderRadius: radius.input,
+    backgroundColor: colors.background.surface,
+  },
+  signingOptionPressed: { backgroundColor: colors.background.pressed },
+  signingOptionSelected: { backgroundColor: colors.action.primary, borderColor: colors.action.primary },
+  signingOptionSelectedPressed: { backgroundColor: colors.action.primaryPressed, borderColor: colors.action.primaryPressed },
+  signingLabel: { flexShrink: 1 },
+  sessionStatus: { paddingTop: spacing.space12, borderTopWidth: 1, borderTopColor: colors.border.subtle },
   card: { gap: spacing.space8, padding: spacing.space12, borderRadius: radius.surface, backgroundColor: colors.background.surface },
   attachments: { gap: spacing.space8 },
   actions: { flexDirection: 'row', gap: spacing.space8 },
@@ -81,21 +105,57 @@ const ugnot = (amount: string): string => `${amount} ugnot`;
 
 export const ChatSessionControls = ({ allowSession, mode, onSelectMode, session, now, busy, onRevoke, onRefresh }: ChatSessionProps): ReactElement => {
   const styles = useStyles();
+  const chatStyles = useChatStyles();
+  const colors = useThemeColors();
+  const playHaptic = useHaptics();
   const canCall = session?.state === 'active' && session.expiresAt > now;
 
+  const renderOption = (value: AiRealmCallExecution, label: string): ReactElement => {
+    const checked = mode === value;
+
+    return (
+      <Pressable
+        accessibilityRole='radio'
+        accessibilityLabel={label}
+        aria-checked={checked}
+        onPress={(): void => {
+          if (!checked) {
+            playHaptic(HapticKind.SELECTION);
+          }
+
+          onSelectMode(value);
+        }}
+        style={({ pressed }) => [
+          styles.signingOption,
+          checked && styles.signingOptionSelected,
+          pressed && (checked ? styles.signingOptionSelectedPressed : styles.signingOptionPressed),
+        ]}
+      >
+        <Text variant='row' color={checked ? 'inverse' : 'primary'} style={styles.signingLabel}>{label}</Text>
+        {checked && <Icon name='check' size={16} color={colors.text.inverse} />}
+      </Pressable>
+    );
+  };
+
   return (
-    <View style={styles.controls}>
-      <Text variant='meta' color='secondary'>Signer for realm calls (optional)</Text>
-      <View style={styles.chips}>
-        <Chip label='Wallet' selected={mode === 'wallet'} onPress={() => onSelectMode('wallet')} />
-        {allowSession && <Chip label='Session' selected={mode === 'session'} onPress={() => onSelectMode('session')} />}
+    <View style={chatStyles.settingsCard}>
+      <View style={chatStyles.settingsHeading}>
+        <Text variant='section' accessibilityRole='header'>Signing mode</Text>
+        <Text variant='meta' color='secondary'>Choose a signer for realm calls. Every transaction still requires approval.</Text>
       </View>
-      {mode === 'session' && !canCall && <Text variant='meta' color='secondary'>Session calls require an active session. Chat will not switch to wallet signing.</Text>}
+      <View style={styles.signingOptions} accessibilityRole='radiogroup' accessibilityLabel='Signing mode'>
+        {renderOption('wallet', 'Wallet')}
+        {allowSession && renderOption('session', 'Session')}
+      </View>
+      {mode === 'session' && !canCall
+        ? <Text variant='meta' color='warning'>Session calls require an active session. Chat will not switch to wallet signing.</Text>
+        : allowSession && !session && <Text variant='meta' color='secondary'>No Onyx session set up.</Text>}
       {session && (
-        <View style={styles.card} testID='chat-session-status'>
-          <Text variant='row'>{session.state === 'issuing' ? 'Session creation pending' : session.state === 'revoking' ? 'Session revocation pending' : canCall ? 'Active session' : 'Session expired'}</Text>
+        <View style={styles.sessionStatus} testID='chat-session-status'>
+          <Text variant='row' color={canCall ? 'success' : 'primary'}>{session.state === 'issuing' ? 'Session creation pending' : session.state === 'revoking' ? 'Session revocation pending' : canCall ? 'Active session' : 'Session expired'}</Text>
           <KeyValueRow label='Session address' value={session.address} multiline />
-          <KeyValueRow label='Session expires (UTC)' value={expiresUtc(session.expiresAt)} />
+          <KeyValueRow label='Session lifetime spend limit' value={session.spendLimit} multiline />
+          <KeyValueRow label='Session expires (UTC)' value={expiresUtc(session.expiresAt)} multiline />
           {session.state === 'active'
             ? <Button label='Revoke session' tone='destructiveOutline' size='compact' disabled={busy} onPress={onRevoke} />
             : <Button label='Check session status' tone='secondary' size='compact' disabled={busy} onPress={onRefresh} />}

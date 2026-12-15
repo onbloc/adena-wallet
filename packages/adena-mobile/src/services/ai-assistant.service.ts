@@ -1,18 +1,21 @@
 import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account, requireKeyAccount } from '../domain/account';
-import { AiRealmCallExecution, AiRunEvent, AiRunLimits, AiSessionReviewResult } from '../domain/ai';
+import { AiRealmCallExecution, AiRunEvent, AiRunLimits, AiSessionReviewResult, AiSwapProposal } from '../domain/ai';
+import { AiHistoryPage, AiHistoryTurn } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { AgentRunRateLimitError, AgentServerClient } from '../infrastructure/ai/agent-server.client';
-import { normalizeAddress } from '../utils/address';
 import { AccountService } from './account.service';
+import { restoreHistoryTurns, summarizeThread } from './ai-history.service';
 import { isPreparedProposal, parseAiSessionProposal, parseAiSwapProposal } from './ai-proposal';
-import { isToolFailure, toToolResultEvent } from './ai-tool-results';
+import { isToolFailure, shouldDrawLookup, toToolResultEvent } from './ai-tool-results';
 import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
 import { AiWalletAuth, ApproveAiSignIn } from './ai-wallet-auth';
 import { AccountScopedData } from './wallet.service';
 
 export const ASSISTANT_UNAVAILABLE_MESSAGE = 'The assistant is unavailable right now. Try again in a moment.';
+
+const HISTORY_PAGE_SIZE = 10;
 
 interface AiSignInScope {
   account: Account;
@@ -67,6 +70,51 @@ export class AiAssistantService implements AccountScopedData {
     }
   }
 
+  async listHistory({ account, network, approveSignIn }: AiSignInScope, signal: AbortSignal, offset: number): Promise<AiHistoryPage> {
+    const chainId = getAiChainId(network);
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The assistant is only available on built-in Gno Mainnet and Onyx');
+    }
+
+    const address = this.accountService.getAddress(account, network);
+    const { control, release } = this.trackRequest(account.id, signal);
+
+    try {
+      const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
+      const threads = await this.client.searchThreads(authorize, offset, HISTORY_PAGE_SIZE);
+      const summaries = await Promise.all(threads.map(async thread => summarizeThread(thread, await this.client.getThreadMessages(authorize, thread.id))));
+
+      return {
+        conversations: summaries.filter(summary => summary !== undefined),
+        nextOffset: threads.length === HISTORY_PAGE_SIZE ? offset + threads.length : undefined,
+      };
+    }
+    finally {
+      release();
+    }
+  }
+
+  async readHistory({ account, network, approveSignIn }: AiSignInScope, signal: AbortSignal, conversationId: string, reviewedSwap: (id: string) => AiSwapProposal | undefined): Promise<AiHistoryTurn[]> {
+    const chainId = getAiChainId(network);
+
+    if (!chainId) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'The assistant is only available on built-in Gno Mainnet and Onyx');
+    }
+
+    const address = this.accountService.getAddress(account, network);
+    const { control, release } = this.trackRequest(account.id, signal);
+
+    try {
+      const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
+
+      return restoreHistoryTurns(await this.client.getThreadMessages(authorize, conversationId), address, reviewedSwap);
+    }
+    finally {
+      release();
+    }
+  }
+
   async reportSessionReview({ conversationId, proposalId, account, network, approveSignIn, signal, result }: AiSignInScope & {
     conversationId: string;
     proposalId: string;
@@ -111,7 +159,6 @@ export class AiAssistantService implements AccountScopedData {
     const address = this.accountService.getAddress(account, network);
     const { control, release } = this.trackRequest(account.id, signal);
     const announced = new Set<string>();
-    let asksForAnotherAddress: boolean | undefined;
 
     try {
       const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
@@ -140,15 +187,7 @@ export class AiAssistantService implements AccountScopedData {
 
         const { lookup } = event;
 
-        if (lookup && !lookup.address) {
-          asksForAnotherAddress ??= prompt.match(/\bg1[0-9a-z]{38}\b/gi)?.some((candidate) => {
-            const target = normalizeAddress(candidate);
-
-            return target !== null && target !== address;
-          }) ?? false;
-        }
-
-        const card = failed || lookup === null || (lookup && !lookup.address && asksForAnotherAddress)
+        const card = failed || !shouldDrawLookup(lookup, prompt, address)
           ? null
           : toToolResultEvent(event.name, event.content, lookup?.address ?? address);
 

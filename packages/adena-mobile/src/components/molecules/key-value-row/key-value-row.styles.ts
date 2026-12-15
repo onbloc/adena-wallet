@@ -7,6 +7,7 @@ export const styles = StyleSheet.create({
   stacked: { flexDirection: 'column', gap: spacing.space4 },
   centered: { alignItems: 'center', paddingVertical: spacing.space4 },
   valueGroup: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: spacing.space4 },
-  valueGroupStacked: { justifyContent: 'flex-start' },
+  valueGroupStacked: { justifyContent: 'flex-start', maxWidth: '100%' },
   value: { flexShrink: 1 },
+  valueStacked: { minWidth: 0 },
 });

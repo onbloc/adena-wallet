@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
+import { useState } from 'react';
+import { useWindowDimensions, View } from 'react-native';
 import { fn } from 'storybook/test';
 
 import { CHAT_APPROVAL_REVIEW, CHAT_MESSAGES, CHAT_REALM_REVIEW, CHAT_REVIEW } from '../../../stories/fixtures';
+import { PHONE_FRAME } from '../../../stories/story-frame';
 import { Chat } from './chat';
 
 const meta = {
@@ -37,8 +40,52 @@ type Story = StoryObj<typeof meta>;
 
 export const Conversation: Story = {};
 
-export const DailyUsage: Story = {
-  args: { usage: { state: 'limited', used: 12, limit: 30, remaining: 18, resetsAt: Date.UTC(2026, 11, 16) } },
+export const AssistantSettings: Story = {
+  args: {
+    usage: { state: 'limited', used: 12, limit: 30, remaining: 18, resetsAt: Date.UTC(2026, 11, 16) },
+    sessions: {
+      entries: new Map(),
+      allowSession: true,
+      mode: 'session',
+      session: {
+        address: 'g1nf5f04rk9t56pzdwve6rhe5gvneq6gvk2vc2pz',
+        state: 'active',
+        expiresAt: Date.UTC(2026, 11, 15, 12, 30),
+        spendLimit: '100000ugnot',
+      },
+      now: Date.UTC(2026, 11, 15, 12),
+      busy: false,
+      onSelectMode: fn(),
+      onRevoke: fn(),
+      onRefresh: fn(),
+      onReview: fn(),
+      onReject: fn(),
+      onCheckResult: fn(),
+    },
+  },
+  render: function Settings({ sessions, ...args }) {
+    const [mode, setMode] = useState(sessions?.mode);
+    const { height, width } = useWindowDimensions();
+
+    return (
+      <View style={{ height: Math.min(height, PHONE_FRAME.height), width: Math.min(width, PHONE_FRAME.width) }}>
+        <Chat
+          {...args}
+          sessions={sessions && {
+            ...sessions,
+            mode,
+            onSelectMode: (nextMode): void => {
+              setMode(nextMode);
+              sessions.onSelectMode(nextMode);
+            },
+          }}
+        />
+      </View>
+    );
+  },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('button', { name: 'Assistant settings' }));
+  },
 };
 
 export const Empty: Story = { args: { messages: [], suggestions: ['What can you do?', 'What is my GNOT balance?'] } };

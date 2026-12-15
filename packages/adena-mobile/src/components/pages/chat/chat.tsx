@@ -1,8 +1,9 @@
-import React, { ReactElement, useEffect, useRef } from 'react';
-import { FlatList, View } from 'react-native';
+import React, { ReactElement, useEffect, useRef, useState } from 'react';
+import { FlatList, Keyboard, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Chip, IconButton, Text } from '../../atoms';
-import { ChatBubble, ChatComposer, Screen, TopBar, TransactionReviewSheet, TransactionReviewSheetProps } from '../../molecules';
+import { BottomSheet, ChatBubble, ChatComposer, Screen, TopBar, TransactionReviewSheet, TransactionReviewSheetProps } from '../../molecules';
 import { ChatMessageView, ChatSwapView } from '../../view-models';
 import { useStyles } from './chat.styles';
 import { ChatSessionCards, ChatSessionControls, ChatSessionProps, ChatSessionReview } from './chat-session';
@@ -13,6 +14,7 @@ export type { ChatUsageView } from './chat-usage';
 export interface ChatProps {
   usage?: ChatUsageView;
   onUsageAction?: () => void;
+  onOpenSettings?: () => void;
   messages: ChatMessageView[];
   input: string;
   onChangeInput: (value: string) => void;
@@ -55,10 +57,15 @@ const keyExtractor = (message: ChatMessageView): string => message.id;
 // Lets a card finish laying out its image before the list scrolls to the end.
 const ARTWORK_SCROLL_DELAY_MS = 150;
 
-// Assistant conversation: transcript and composer, plus the review sheet.
+// Keep room for the grabber, a two-line title and the sheet's padding on short screens.
+const SETTINGS_SHEET_CHROME_HEIGHT = 144;
+const SETTINGS_BODY_HEIGHT_RATIO = 0.58;
+
+// Assistant conversation: transcript and composer, plus the settings and review sheets.
 export const Chat = ({
   usage,
   onUsageAction,
+  onOpenSettings,
   messages,
   input,
   onChangeInput,
@@ -86,6 +93,10 @@ export const Chat = ({
 }: ChatProps): ReactElement => {
   const styles = useStyles();
   const listRef = useRef<FlatList<ChatMessageView>>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const { height } = useWindowDimensions();
+  const { top, bottom } = useSafeAreaInsets();
+  const settingsMaxHeight = Math.max(0, Math.min(height * SETTINGS_BODY_HEIGHT_RATIO, height - top - bottom - SETTINGS_SHEET_CHROME_HEIGHT));
 
   // The artwork fills in after the cards appear and can push the end further; follow it once each image has settled.
   const artworkKey = messages.at(-1)?.nfts?.map(nft => `${nft.imageUri ?? ''}|${nft.imageLoading}`).join(',');
@@ -122,24 +133,32 @@ export const Chat = ({
   };
 
   const header = (
-    <>
-      <TopBar
-        title='Assistant'
-        onBack={onBack}
-        trailing={(
-          <View style={styles.trailing}>
-            <IconButton icon='activity' accessibilityLabel='Chat history' onPress={onOpenHistory} testID='chat-history' />
-            <IconButton icon='edit' accessibilityLabel='New chat' disabled={messages.length === 0 || sending} onPress={onNewChat} testID='chat-new' />
-          </View>
-        )}
-      />
-      {usage && <ChatUsage usage={usage} onAction={onUsageAction} />}
-    </>
+    <TopBar
+      title='Assistant'
+      onBack={onBack}
+      trailing={(
+        <View style={styles.trailing}>
+          <IconButton icon='activity' accessibilityLabel='Chat history' onPress={onOpenHistory} testID='chat-history' />
+          <IconButton icon='edit' accessibilityLabel='New chat' disabled={messages.length === 0 || sending} onPress={onNewChat} testID='chat-new' />
+          {(usage || sessions) && (
+            <IconButton
+              icon='settings'
+              accessibilityLabel='Assistant settings'
+              testID='chat-settings'
+              onPress={(): void => {
+                Keyboard.dismiss();
+                setSettingsOpen(true);
+                onOpenSettings?.();
+              }}
+            />
+          )}
+        </View>
+      )}
+    />
   );
 
   const footer = (
     <>
-      {sessions && <ChatSessionControls {...sessions} />}
       {sendNotice && <Text variant='meta' color='secondary' align='center' accessibilityLiveRegion='polite' testID='chat-send-notice'>{sendNotice}</Text>}
       <ChatComposer
         value={input}
@@ -166,7 +185,7 @@ export const Chat = ({
   );
 
   return (
-    <Screen scrollable={false} header={header} footer={footer} testID='chat-page'>
+    <Screen scrollable={false} header={header} footer={settingsOpen ? undefined : footer} testID='chat-page'>
       <FlatList
         ref={listRef}
         style={styles.list}
@@ -178,6 +197,17 @@ export const Chat = ({
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
         keyboardShouldPersistTaps='handled'
       />
+      <BottomSheet visible={settingsOpen} title='Assistant settings' onClose={(): void => setSettingsOpen(false)}>
+        <ScrollView
+          style={[styles.settingsScroll, { maxHeight: settingsMaxHeight }]}
+          contentContainerStyle={styles.settingsContent}
+          keyboardShouldPersistTaps='handled'
+          nestedScrollEnabled
+        >
+          {usage && <ChatUsage usage={usage} onAction={onUsageAction} />}
+          {sessions && <ChatSessionControls {...sessions} />}
+        </ScrollView>
+      </BottomSheet>
       {review && <TransactionReviewSheet {...review} />}
       {sessions?.review && <ChatSessionReview review={sessions.review} session={sessions.session} now={sessions.now} />}
     </Screen>

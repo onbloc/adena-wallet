@@ -1,7 +1,7 @@
 import { ActivityDetailRowView, ChatDraftView, ChatMessageView, ChatSwapView, ChatTransactionView } from '../components/view-models';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
 import { AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
-import { AiHistoryConversation } from '../domain/ai-history';
+import { AiHistoryTurn } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { Token } from '../domain/token';
 import type { ChatCardSets } from '../hooks/use-chat-cards';
@@ -141,9 +141,9 @@ export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress
 };
 
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
-export const toChatTranscript = (conversation: AiHistoryConversation): { messages: ChatMessageView[]; sets: ChatCardSets } => {
+export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessageView[]; sets: ChatCardSets } => {
   const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {} };
-  const messages = conversation.turns.flatMap((turn): ChatMessageView[] => {
+  const messages = turns.flatMap((turn): ChatMessageView[] => {
     if (turn.nfts) {
       sets.nfts[turn.id] = turn.nfts;
     }
@@ -167,11 +167,7 @@ export const toChatTranscript = (conversation: AiHistoryConversation): { message
         role: 'assistant',
         text: turn.text,
         tools: turn.tools,
-        warnings: turn.warnings,
-        error: turn.error,
         swap: turn.swap && chatSwapView(turn.swap, undefined, false),
-        // A draft nobody settled can no longer be reviewed, so it reads as dismissed.
-        drafts: turn.drafts?.map(draft => draft.state === 'pending' ? { ...draft, state: 'dismissed' } : draft),
       },
     ];
   });

@@ -3,15 +3,16 @@ import { View } from 'react-native';
 
 import { makeStyles, radius, spacing } from '../../../theme';
 import { Button, Text } from '../../atoms';
+import { useStyles as useChatStyles } from './chat.styles';
 
 export type ChatUsageView
   = | { state: 'signed-out' | 'loading' | 'unavailable' | 'unlimited' }
     | { state: 'limited'; used: number; limit: number; remaining: number; resetsAt: number };
 
 const useStyles = makeStyles(colors => ({
-  card: { gap: spacing.space8, padding: spacing.space12, marginBottom: spacing.space8, borderRadius: radius.surface, backgroundColor: colors.background.surface },
-  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8 },
-  track: { height: 4, borderRadius: 2, overflow: 'hidden', backgroundColor: colors.action.secondary },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: spacing.space8, rowGap: spacing.space4 },
+  wrap: { flexShrink: 1 },
+  track: { height: 6, borderRadius: radius.circle, overflow: 'hidden', backgroundColor: colors.border.subtle },
   fill: { height: '100%', backgroundColor: colors.action.primary },
 }));
 
@@ -24,21 +25,21 @@ const statusText = {
 
 export const ChatUsage = ({ usage, onAction }: { usage: ChatUsageView; onAction?: () => void }): ReactElement => {
   const styles = useStyles();
+  const chatStyles = useChatStyles();
 
   if (usage.state !== 'limited') {
-    const actionLabel = usage.state === 'signed-out' ? statusText['signed-out'] : 'Retry';
-    const action = onAction && (usage.state === 'signed-out' || usage.state === 'unavailable')
-      ? <Button label={actionLabel} onPress={onAction} tone='secondary' size='compact' fullWidth={false} testID='chat-usage-action' />
-      : null;
+    const signedOut = usage.state === 'signed-out';
+    const actionLabel = signedOut ? statusText['signed-out'] : 'Retry';
+    const canAct = onAction && (signedOut || usage.state === 'unavailable');
 
     return (
-      <View style={styles.card} testID='chat-usage'>
-        <View style={styles.row}>
-          {!(usage.state === 'signed-out' && action) && (
-            <Text variant='meta' color='secondary' accessibilityLiveRegion='polite'>{statusText[usage.state]}</Text>
-          )}
-          {action}
+      <View style={chatStyles.settingsCard} testID='chat-usage'>
+        <View style={chatStyles.settingsHeading}>
+          <Text variant='section' accessibilityRole='header'>Daily usage</Text>
+          {!(signedOut && canAct) && <Text variant='meta' color='secondary' accessibilityLiveRegion='polite'>{statusText[usage.state]}</Text>}
+          {signedOut && <Text variant='meta' color='secondary'>Sign in with your wallet to check its daily run limit. This does not submit a transaction.</Text>}
         </View>
+        {canAct && <Button label={actionLabel} onPress={onAction} tone='secondary' size='compact' testID='chat-usage-action' />}
       </View>
     );
   }
@@ -49,21 +50,20 @@ export const ChatUsage = ({ usage, onAction }: { usage: ChatUsageView; onAction?
   const resetTime = new Date(resetsAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   return (
-    <View style={styles.card} testID='chat-usage'>
+    <View style={chatStyles.settingsCard} testID='chat-usage'>
       <View style={styles.row}>
-        <Text variant='meta'>Daily usage</Text>
-        <Text variant='meta'>{countLabel}</Text>
+        <Text variant='section' accessibilityRole='header' style={styles.wrap}>Daily usage</Text>
+        <Text variant='row' tabular style={styles.wrap}>{countLabel}</Text>
       </View>
       <View accessible accessibilityRole='progressbar' accessibilityLabel='Daily usage' accessibilityValue={{ min: 0, max: 100, now: Math.round(percent), text: countLabel }} style={styles.track} testID='chat-usage-progress'>
         <View style={[styles.fill, { width: `${percent}%` }]} />
       </View>
-      <Text variant='meta' color='secondary'>
-        {remaining}
-        {' '}
-        left · Resets
-        {' '}
-        {resetTime}
-      </Text>
+      <View style={styles.row}>
+        <Text variant='meta' color={remaining > 0 ? 'primary' : 'warning'} tabular style={styles.wrap}>
+          {remaining > 0 ? `${remaining} ${remaining === 1 ? 'run' : 'runs'} left` : 'No runs left'}
+        </Text>
+        <Text variant='meta' color='secondary' tabular style={styles.wrap}>{`Resets ${resetTime}`}</Text>
+      </View>
     </View>
   );
 };

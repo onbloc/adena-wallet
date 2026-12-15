@@ -64,8 +64,6 @@ const setup = async () => {
   const done: AiRunEvent = { type: 'done', aborted: false };
   const start = jest.spyOn(service, 'startConversation').mockResolvedValue('thread-1');
   const run = jest.spyOn(service, 'run');
-  const history = env.container.aiHistoryService;
-  const scope = { networkId: network.id, accountId: account.id };
   const token = { ...network.nativeToken, name: 'Gno.land', family: network.family, type: 'native' as const, isNative: true, networkId: network.id };
   const draftFor = async (id: string): Promise<AiTransferDraft> => ({
     kind: 'transfer',
@@ -99,7 +97,7 @@ const setup = async () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
   };
 
-  return { env, account, network, address, draftFor, approvalFor, done, start, run, history, scope, ask };
+  return { env, account, network, address, draftFor, approvalFor, done, start, run, ask };
 };
 
 describe('ChatScreen', () => {
@@ -117,6 +115,8 @@ describe('ChatScreen', () => {
     });
     const { navigation } = await renderScreen(ChatScreen, { env });
 
+    expect(screen.queryByTestId('chat-usage')).toBeNull();
+    await fireEvent.press(screen.getByTestId('chat-settings'));
     await screen.findByRole('button', { name: 'Sign in to see usage' });
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(env.http.calls).not.toContain(endpoint);
@@ -128,6 +128,10 @@ describe('ChatScreen', () => {
     env.http.on(endpoint, { ...response, used: 13, remaining: 17 });
     await act(async () => navigation.emit('focus'));
     expect(await screen.findByText('13 of 30 runs used')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    env.http.on(endpoint, { ...response, used: 14, remaining: 16 });
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(await screen.findByText('14 of 30 runs used')).toBeTruthy();
     expect(Alert.alert).toHaveBeenCalledTimes(1);
   });
 
@@ -141,6 +145,7 @@ describe('ChatScreen', () => {
 
     env.http.on(endpoint, () => pending);
     await renderScreen(ChatScreen, { env });
+    await fireEvent.press(screen.getByTestId('chat-settings'));
     await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
     await waitFor(() => expect(env.http.calls).toContain(endpoint));
 
@@ -150,6 +155,7 @@ describe('ChatScreen', () => {
       respond({ unlimited: true });
     });
 
+    expect(screen.queryByTestId('chat-settings')).toBeNull();
     expect(screen.queryByTestId('chat-usage')).toBeNull();
     expect(env.http.calls.filter(url => url === endpoint)).toHaveLength(1);
   });
@@ -168,7 +174,10 @@ describe('ChatScreen', () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
 
     try {
+      await waitFor(() => expect(env.http.calls).toContain(endpoint));
+      await fireEvent.press(screen.getByTestId('chat-settings'));
       expect(await screen.findByText('1 of 30 runs used')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
       expect(screen.getByTestId('chat-stop')).toBeTruthy();
       expect(env.http.calls.indexOf(endpoint)).toBeGreaterThan(env.http.calls.indexOf(`${BASE}/threads/thread-1/runs`));
     }
@@ -185,19 +194,22 @@ describe('ChatScreen', () => {
       throw new HttpStatusError(503);
     });
     await renderScreen(ChatScreen, { env });
+    await fireEvent.press(screen.getByTestId('chat-settings'));
     await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
     expect(await screen.findByText('Usage unavailable')).toBeTruthy();
-    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Ask a question');
-    expect(screen.getByTestId('chat-send')).toBeEnabled();
 
     env.http.on(endpoint, { unlimited: true });
     await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Unlimited daily usage')).toBeTruthy();
     expect(Alert.alert).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Ask a question');
+    expect(screen.getByTestId('chat-send')).toBeEnabled();
   });
 
-  it('keeps the unsent question after a 429 and does not retry or save a rejected turn', async () => {
-    const { env, account, network } = await setupAgent(() => []);
+  it('keeps the unsent question after a 429 without retrying', async () => {
+    const { env } = await setupAgent(() => []);
     const url = `${BASE}/threads/thread-1/runs`;
     const endpoint = `${BASE}/me/run-limits`;
 
@@ -210,11 +222,13 @@ describe('ChatScreen', () => {
     await fireEvent.press(screen.getByTestId('chat-send'));
 
     expect(await screen.findByText(/Chat run limit reached\. Try again after/)).toBeTruthy();
+    await waitFor(() => expect(env.http.calls).toContain(endpoint));
+    await fireEvent.press(screen.getByTestId('chat-settings'));
     expect(await screen.findByText('30 of 30 runs used')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     expect(screen.getByDisplayValue('Show my balance')).toBeTruthy();
     expect(screen.getByTestId('chat-send')).toBeDisabled();
     expect(env.http.calls.filter(request => request === url)).toHaveLength(1);
-    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toEqual([]);
   });
 
   it('hands off to Swap and shows the two steps before allowing an exact unwrap review', async () => {
@@ -282,8 +296,8 @@ describe('ChatScreen', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('answers a question as it streams in, with the lookups it made, and keeps the reply in the history', async () => {
-    const { env, done, start, run, history, scope, ask } = await setup();
+  it('answers a question as it streams in, with the lookups it made', async () => {
+    const { env, done, start, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
       yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'running' };
@@ -301,8 +315,7 @@ describe('ChatScreen', () => {
     expect(screen.getByText('Balance')).toBeTruthy();
     expect(start).toHaveBeenCalledTimes(1);
     expect(run.mock.calls[0][0]).toMatchObject({ conversationId: 'thread-1', prompt: 'What is my GNOT balance?' });
-    await waitFor(() => expect(history.list(scope)).toEqual([expect.objectContaining({ id: 'thread-1', title: 'What is my GNOT balance?', turnCount: 1 })]));
-    expect(history.get(scope, 'thread-1')?.turns[0]).toMatchObject({ prompt: 'What is my GNOT balance?', text: 'You hold 10 GNOT.', tools: [{ id: 'c1', label: 'Balance', status: 'done' }] });
+    expect(screen.getByLabelText('Balance, done')).toBeTruthy();
   });
 
   it('shows the balance card instead of the assistant repeating its amount', async () => {
@@ -337,8 +350,8 @@ describe('ChatScreen', () => {
   });
 
   it('shows the coin and the token transfers of one reply as one list, newest first, without repeating a transaction', async () => {
-    const { env, done, run, address, history, scope, ask } = await setup();
-    const transfer = (hash: string, timestamp: string): Activity => ({ hash, type: ActivityType.TRANSFER, title: 'Received', status: ActivityStatus.SUCCESS, direction: ActivityDirection.IN, amount: { value: '1', denom: 'ugnot' }, timestamp });
+    const { env, done, run, address, ask } = await setup();
+    const transfer = (hash: string, timestamp: string): Activity => ({ hash, type: ActivityType.TRANSFER, title: `Received ${hash}`, status: ActivityStatus.SUCCESS, direction: ActivityDirection.IN, amount: { value: '1', denom: 'ugnot' }, timestamp });
 
     run.mockImplementationOnce(async function* () {
       yield { type: 'activities', address, activities: [transfer('a', '2026-09-17T15:43:17Z'), transfer('b', '2026-09-17T15:40:00Z')] };
@@ -348,8 +361,9 @@ describe('ChatScreen', () => {
     await renderScreen(ChatScreen, { env });
     await ask('my transfers');
 
-    expect(await screen.findByTestId('chat-activities')).toBeTruthy();
-    await waitFor(() => expect(history.get(scope, 'thread-1')?.turns[0].activities?.activities.map(item => item.hash)).toEqual(['c', 'a', 'b']));
+    const rows = within(await screen.findByTestId('chat-activities')).getAllByText(/^Received [abc]$/);
+
+    expect(rows.map(row => row.props.children)).toEqual(['Received c', 'Received a', 'Received b']);
   });
 
   it('continues in the same server conversation for the next question, and starts a new one after "New chat"', async () => {
@@ -374,8 +388,8 @@ describe('ChatScreen', () => {
     expect(run.mock.calls[2][0].conversationId).toBe('thread-2');
   });
 
-  it('shows the error under the reply and keeps it in the history when the assistant is unavailable', async () => {
-    const { env, run, history, scope, ask } = await setup();
+  it('shows the error under the reply when the assistant is unavailable', async () => {
+    const { env, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
       yield { type: 'error', message: ASSISTANT_UNAVAILABLE_MESSAGE };
@@ -384,11 +398,10 @@ describe('ChatScreen', () => {
     await ask('hello');
 
     expect(await screen.findByText(ASSISTANT_UNAVAILABLE_MESSAGE)).toBeTruthy();
-    await waitFor(() => expect(history.get(scope, 'thread-1')?.turns[0].error).toBe(ASSISTANT_UNAVAILABLE_MESSAGE));
   });
 
   it('shows an error and leaves no conversation behind when the server cannot start one', async () => {
-    const { env, start, run, history, scope, ask } = await setup();
+    const { env, start, run, ask } = await setup();
 
     start.mockRejectedValueOnce(new Error('offline'));
     await renderScreen(ChatScreen, { env });
@@ -396,7 +409,6 @@ describe('ChatScreen', () => {
 
     expect(await screen.findByText('offline')).toBeTruthy();
     expect(run).not.toHaveBeenCalled();
-    expect(history.list(scope)).toEqual([]);
     expect(screen.getByTestId('chat-send')).toBeTruthy();
   });
 
@@ -434,7 +446,7 @@ describe('ChatScreen', () => {
   });
 
   it('stops the running reply on Stop and says so when nothing had arrived', async () => {
-    const { env, run, history, scope, ask } = await setup();
+    const { env, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* ({ signal }) {
       await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve()));
@@ -445,7 +457,6 @@ describe('ChatScreen', () => {
     await fireEvent.press(await screen.findByTestId('chat-stop'));
 
     expect(await screen.findByText('Response stopped.')).toBeTruthy();
-    await waitFor(() => expect(history.get(scope, 'thread-1')?.turns[0].text).toBe('Response stopped.'));
   });
 
   it('stops the reply once the app is backgrounded, but not for a transient inactive state', async () => {
@@ -762,7 +773,7 @@ describe('ChatScreen NFT lookups', () => {
   });
 
   it('shows an NFT of another address without opening a detail screen that could send it', async () => {
-    const { env, account, network } = await setupAgent(() => [
+    const { env } = await setupAgent(() => [
       { type: 'ai', content: '', tool_calls: [{ id: 'call_1', name: 'get_nfts', args: { address: FOREIGN } }] },
       {
         type: 'tool',
@@ -780,7 +791,6 @@ describe('ChatScreen NFT lookups', () => {
     await fireEvent.changeText(screen.getByTestId('chat-input'), `${FOREIGN} 주소가 소유한 NFT 보여줘`);
     await fireEvent.press(screen.getByTestId('chat-send'));
     expect(await screen.findByText('g1jg8m...fvsqf5')).toBeTruthy();
-    await waitFor(() => expect(env.container.aiHistoryService.get({ networkId: network.id, accountId: account.id }, 'thread-1')?.turns[0]?.nfts?.address).toBe(FOREIGN));
 
     await fireEvent.press(await screen.findByRole('button', { name: 'Gnoswap NFT #4' }));
 
@@ -849,8 +859,8 @@ describe('ChatScreen conversations', () => {
   beforeEach(resetStores);
   afterEach(() => jest.restoreAllMocks());
 
-  it('opens empty each time, forgetting the last conversation, which stays in the history', async () => {
-    const { env, account, network, done, run, ask } = await setup();
+  it('opens an empty conversation each time', async () => {
+    const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
       yield { type: 'text', delta: 'You hold 11 GNOT.' };
@@ -865,74 +875,6 @@ describe('ChatScreen conversations', () => {
     await renderScreen(ChatScreen, { env });
     expect(await screen.findByTestId('chat-empty')).toBeTruthy();
     expect(screen.queryByText('You hold 11 GNOT.')).toBeNull();
-    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toMatchObject([{ title: 'what do I hold?', turnCount: 1 }]);
-  });
-
-  it('saves each reply with what its lookups returned, so it can be drawn again', async () => {
-    const { env, account, network, run, ask } = await setup();
-    const activity: Activity = { hash: 'a'.repeat(64), type: 'TRANSFER', title: 'Receive', status: 'SUCCESS', direction: 'in', timestamp: '2025-01-02T10:00:00Z' };
-
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'tool', id: 't', name: 'list_transactions', status: 'done' };
-      yield { type: 'activities', address: RECIPIENT, activities: [activity] };
-      yield { type: 'text', delta: 'Here are your transactions.' };
-      yield { type: 'done', aborted: false };
-    });
-    await renderScreen(ChatScreen, { env });
-    await ask('show my transactions');
-    await screen.findByTestId('chat-activities');
-    expect(screen.queryByText('Here are your transactions.')).toBeNull();
-    await waitFor(() => expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toHaveLength(1));
-
-    const [summary] = env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id });
-    const turns = env.container.aiHistoryService.get({ networkId: network.id, accountId: account.id }, summary.id)!.turns;
-
-    expect(turns).toHaveLength(1);
-    expect(turns[0]).toMatchObject({
-      prompt: 'show my transactions',
-      text: 'Here are your transactions.',
-      tools: [{ label: 'Transactions', status: 'done' }],
-      activities: { address: RECIPIENT, activities: [activity] },
-    });
-  });
-
-  it('starts a new conversation with New chat, leaving the one before in the history', async () => {
-    const { env, account, network, done, start, run, ask } = await setup();
-
-    start.mockResolvedValueOnce('thread-1').mockResolvedValueOnce('thread-2');
-
-    run.mockImplementation(async function* () {
-      yield { type: 'text', delta: 'ok' };
-      yield done;
-    });
-    await renderScreen(ChatScreen, { env });
-    await ask('first question');
-    await screen.findAllByText('ok');
-    await fireEvent.press(screen.getByTestId('chat-new'));
-    await ask('second question');
-    await waitFor(() => expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toHaveLength(2));
-
-    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id }).map(item => [item.title, item.turnCount])).toEqual([['second question', 1], ['first question', 1]]);
-  });
-
-  it('records what became of a transfer the user confirmed after its reply was saved', async () => {
-    const { env, account, network, draftFor, done, run, ask } = await setup();
-    const draft = await draftFor('transfer');
-
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'draft', draft };
-      yield done;
-    });
-    await renderScreen(ChatScreen, { env });
-    await ask('send 1 GNOT');
-    await fireEvent.press(await screen.findByTestId('chat-draft-review-transfer'));
-    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
-    await waitFor(() => expect(within(screen.getByTestId('chat-draft-transfer')).getByText('Sent')).toBeTruthy());
-
-    const scope = { networkId: network.id, accountId: account.id };
-    const [summary] = env.container.aiHistoryService.list(scope);
-
-    expect(env.container.aiHistoryService.get(scope, summary.id)!.turns[0].drafts).toMatchObject([{ id: 'transfer', state: 'sent' }]);
   });
 
   it('opens the history from the top bar', async () => {
@@ -1120,7 +1062,7 @@ describe('ChatScreen session accounts and realm calls', () => {
       publicKey: '',
       expiresAt: Math.floor(expiresAt / 1000),
       allowPaths: [`vm/exec:${realm}`],
-      spendLimit: '100000',
+      spendLimit: '100000ugnot',
       state: 'active' as const,
     };
 
@@ -1149,13 +1091,17 @@ describe('ChatScreen session accounts and realm calls', () => {
     });
     await renderScreen(ChatScreen, { env });
 
-    expect(screen.queryByRole('button', { name: 'Session' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Session' })).toBeNull();
     await ask('Call the realm');
     await waitFor(() => expect(screen.getByTestId('chat-send')).toBeTruthy());
     expect(run.mock.calls[0][0]).not.toHaveProperty('realmCallExecution');
     expect(screen.queryByTestId('chat-session-proposal-realm')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Wallet' }));
+    expect(screen.queryByRole('radio', { name: 'Wallet' })).toBeNull();
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(screen.queryByRole('radio', { name: 'Session' })).toBeNull();
+    await fireEvent.press(screen.getByRole('radio', { name: 'Wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await ask('Call the realm with my wallet');
     expect(await screen.findByTestId('chat-session-proposal-realm')).toBeTruthy();
     expect(run.mock.calls[1][0]).toMatchObject({ realmCallExecution: 'wallet' });
@@ -1213,7 +1159,9 @@ describe('ChatScreen session accounts and realm calls', () => {
       yield done;
     });
     await renderScreen(ChatScreen, { env });
-    await fireEvent.press(screen.getByRole('button', { name: 'Session' }));
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await ask('Call with my session');
 
     expect(await screen.findByTestId('chat-session-proposal-call')).toBeTruthy();
@@ -1265,7 +1213,9 @@ describe('ChatScreen session accounts and realm calls', () => {
       yield done;
     });
     await renderScreen(ChatScreen, { env });
-    await fireEvent.press(screen.getByRole('button', { name: 'Session' }));
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    await fireEvent.press(screen.getByRole('radio', { name: 'Session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await ask('Call with my session');
     await fireEvent.press(await screen.findByTestId('chat-session-review-call'));
     expect(await screen.findByText('500000 ugnot')).toBeTruthy();
@@ -1296,6 +1246,10 @@ describe('ChatScreen session accounts and realm calls', () => {
 
     active.mockReturnValue(localSession);
     await renderScreen(ChatScreen, { env });
+    expect(screen.queryByTestId('chat-session-status')).toBeNull();
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(screen.getByText('Session lifetime spend limit')).toBeTruthy();
+    expect(screen.getByText('100000ugnot')).toBeTruthy();
     const revokeButton = screen.getByRole('button', { name: 'Revoke session' });
 
     expect(revoke).not.toHaveBeenCalled();

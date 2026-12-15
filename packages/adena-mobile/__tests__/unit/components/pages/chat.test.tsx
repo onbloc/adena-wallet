@@ -51,20 +51,25 @@ describe('Chat', () => {
   });
 
   it.each([
-    { used: 12, limit: 30, percent: 40 },
-    { used: 12, limit: 10, percent: 100 },
-    { used: 0, limit: 0, percent: 0 },
-  ])('shows daily usage of $used / $limit without overflowing the meter', async ({ used, limit, percent }) => {
+    { used: 12, limit: 30, percent: 40, remainingLabel: '18 runs left' },
+    { used: 9, limit: 10, percent: 90, remainingLabel: '1 run left' },
+    { used: 12, limit: 10, percent: 100, remainingLabel: 'No runs left' },
+    { used: 0, limit: 0, percent: 0, remainingLabel: 'No runs left' },
+  ])('shows daily usage of $used / $limit without overflowing the meter', async ({ used, limit, percent, remainingLabel }) => {
     const resetsAt = new Date(2026, 11, 16, 15, 5).getTime();
     const resetTime = new Date(resetsAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
     const remaining = Math.max(0, limit - used);
 
     await renderPage(<Chat {...props({ usage: { state: 'limited', used, limit, remaining, resetsAt } })} />);
 
+    expect(screen.queryByTestId('chat-usage')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Assistant settings' }));
+
     const countLabel = `${used} of ${limit} runs used`;
 
     expect(screen.getByText(countLabel)).toBeTruthy();
-    expect(screen.getByText(`${remaining} left · Resets ${resetTime}`)).toBeTruthy();
+    expect(screen.getByText(remainingLabel)).toBeTruthy();
+    expect(screen.getByText(`Resets ${resetTime}`)).toBeTruthy();
     expect(screen.getByRole('progressbar', { name: 'Daily usage' })).toHaveAccessibilityValue({ min: 0, max: 100, now: percent, text: countLabel });
   });
 
@@ -73,6 +78,7 @@ describe('Chat', () => {
     { state: 'unlimited', label: 'Unlimited daily usage' },
   ] as const)('shows $state without a usage meter', async ({ state, label }) => {
     await renderPage(<Chat {...props({ usage: { state } })} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Assistant settings' }));
 
     expect(screen.getByText(label)).toBeTruthy();
     expect(screen.queryByRole('progressbar')).toBeNull();
@@ -85,6 +91,7 @@ describe('Chat', () => {
     const onUsageAction = jest.fn();
 
     await renderPage(<Chat {...props({ usage: { state }, onUsageAction })} />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Assistant settings' }));
 
     if (state === 'unavailable') {
       expect(screen.getByText('Usage unavailable')).toBeTruthy();
@@ -93,6 +100,35 @@ describe('Chat', () => {
     await fireEvent.press(screen.getByRole('button', { name: label }));
     expect(onUsageAction).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  it('shows the chosen signer and warns before using an inactive session', async () => {
+    const sessions: NonNullable<ChatProps['sessions']> = {
+      entries: new Map(),
+      allowSession: true,
+      mode: 'wallet',
+      now: Date.UTC(2026, 11, 15),
+      busy: false,
+      onSelectMode: jest.fn(),
+      onRevoke: jest.fn(),
+      onRefresh: jest.fn(),
+      onReview: jest.fn(),
+      onReject: jest.fn(),
+      onCheckResult: jest.fn(),
+    };
+    const { rerender } = await renderPage(<Chat {...props({ sessions })} />);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Assistant settings' }));
+    expect(screen.getByRole('radio', { name: 'Wallet', checked: true })).toBeTruthy();
+    expect(screen.getByText('No Onyx session set up.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('radio', { name: 'Session', checked: false }));
+    expect(sessions.onSelectMode).toHaveBeenCalledWith('session');
+
+    await rerender(wrapPage(<Chat {...props({ sessions: { ...sessions, mode: 'session' } })} />));
+
+    expect(screen.getByRole('radio', { name: 'Session', checked: true })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Wallet', checked: false })).toBeTruthy();
+    expect(screen.getByText('Session calls require an active session. Chat will not switch to wallet signing.')).toBeTruthy();
   });
 
   it('shows the empty state with suggestions that fill the composer', async () => {

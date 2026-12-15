@@ -1,7 +1,9 @@
 import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
 import { AiBalanceAsset, AiNftRef, AiRunEvent } from '../domain/ai';
+import { AgentStreamEvent } from '../infrastructure/ai/agent-server.client';
 import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
 import { toHexHash } from '../repositories/chain/gno/history/gno-api-history.mapper';
+import { normalizeAddress } from '../utils/address';
 
 // The agent server's tool results are JSON texts built for the model, not the indexer's records. Each lookup that the
 // chat draws as the app does is checked here shape by shape; anything that does not fit is not drawn.
@@ -34,7 +36,7 @@ const amountOf = (value: unknown): ActivityAmount | undefined => {
 
 const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => amount !== undefined && amount.value.replace(/^0+/, '') !== '';
 
-const parse = (content: string): Json | undefined => {
+export const parseToolResult = (content: string): Json | undefined => {
   try {
     const parsed = JSON.parse(content) as unknown;
 
@@ -46,7 +48,7 @@ const parse = (content: string): Json | undefined => {
 };
 
 // A read the server could not finish answers with an `error` code instead of data; a text result (a skill) is no failure.
-export const isToolFailure = (content: string): boolean => typeof parse(content)?.error === 'string';
+export const isToolFailure = (content: string): boolean => typeof parseToolResult(content)?.error === 'string';
 
 const toBalances = (data: Json, account: string): AiRunEvent | null => {
   const assets = list(data.assets, MAX_ASSETS).flatMap((item): AiBalanceAsset[] => {
@@ -210,6 +212,35 @@ const toTransaction = (data: Json, account: string): AiRunEvent | null => {
   };
 };
 
+type BalanceSet = Pick<Extract<AiRunEvent, { type: 'balances' }>, 'account' | 'assets'>;
+
+export type ActivitySet = { address?: string; activities: Activity[] };
+
+export const mergeChatBalances = (current: BalanceSet | undefined, account: string, assets: AiBalanceAsset[]): BalanceSet =>
+  current?.account !== account
+    ? { account, assets }
+    : { account, assets: [...current.assets, ...assets.filter(asset => !current.assets.some(known => known.assetId === asset.assetId))] };
+
+export const mergeChatActivities = (current: ActivitySet | undefined, address: string | undefined, activities: Activity[]): ActivitySet => {
+  if (!current || current.address !== address) {
+    return { address, activities };
+  }
+
+  const added = activities.filter(activity => !current.activities.some(known => known.hash === activity.hash));
+
+  return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')) };
+};
+
+export const shouldDrawLookup = (
+  lookup: Extract<AgentStreamEvent, { type: 'tool-result' }>['lookup'],
+  prompt: string,
+  address: string,
+): boolean => lookup !== null && !(lookup && !lookup.address && prompt.match(/\bg1[0-9a-z]{38}\b/gi)?.some((candidate) => {
+  const target = normalizeAddress(candidate);
+
+  return target !== null && target !== address;
+}));
+
 const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => AiRunEvent | null>>> = {
   get_balance: toBalances,
   get_nfts: toNfts,
@@ -221,7 +252,7 @@ const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => 
 // Account-scoped cards use the address the tool queried. A hash lookup uses the active wallet for direction.
 export const toToolResultEvent = (name: string, content: string, account: string): AiRunEvent | null => {
   const draw = DRAWERS[name];
-  const data = draw ? parse(content) : undefined;
+  const data = draw ? parseToolResult(content) : undefined;
 
   return draw && data && typeof data.error !== 'string' ? draw(data, account) : null;
 };

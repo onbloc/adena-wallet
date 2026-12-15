@@ -35,6 +35,11 @@ export type AgentStreamEvent
 
 type Json = Record<string, unknown>;
 
+export interface AgentThread {
+  id: string;
+  createdAt: string;
+}
+
 const ADDRESS_LOOKUPS = { get_balance: true, get_nfts: true, list_transactions: true, list_transfers: true };
 
 // How often a dropped stream is picked up again where it stopped, before the run is reported as lost.
@@ -89,6 +94,28 @@ const contentText = (content: unknown): string => {
     ? content.map(block => (isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('')
     : '';
 };
+
+export const agentUserText = (message: unknown): string | undefined =>
+  isRecord(message) && message.type === 'human' ? contentText(message.content).trim() : undefined;
+
+export function* replayAgentMessages(messages: unknown[]): Generator<AgentStreamEvent | { type: 'question'; prompt: string }> {
+  const lookups = new Map<string, { address?: string } | null>();
+  const queue: AgentStreamEvent[] = [];
+
+  for (const message of messages) {
+    const prompt = agentUserText(message);
+
+    if (prompt !== undefined) {
+      lookups.clear();
+      yield { type: 'question', prompt };
+    }
+    else {
+      appendMessageEvents(message, queue, lookups);
+      yield* queue;
+      queue.length = 0;
+    }
+  }
+}
 
 const parseJson = (data: string): unknown => {
   try {
@@ -177,6 +204,46 @@ export class AgentServerClient {
     }
 
     return thread.thread_id;
+  }
+
+  async searchThreads(authorize: AgentAuthorization, offset: number, limit: number): Promise<AgentThread[]> {
+    const threads = await this.withAuthorization(authorize, Authorization => this.http.request<unknown>(`${this.baseUrl}/threads/search`, {
+      method: 'POST', body: { offset, limit, sort_by: 'created_at', sort_order: 'desc' }, headers: { Authorization },
+    }));
+
+    if (!Array.isArray(threads)) {
+      throw new AppError(AppErrorCode.NETWORK_ERROR, 'Could not load conversation history.');
+    }
+
+    return threads.map((thread: unknown) => {
+      if (!isRecord(thread) || typeof thread.thread_id !== 'string' || typeof thread.created_at !== 'string') {
+        throw new AppError(AppErrorCode.NETWORK_ERROR, 'Could not load conversation history.');
+      }
+
+      return { id: thread.thread_id, createdAt: thread.created_at };
+    });
+  }
+
+  async getThreadMessages(authorize: AgentAuthorization, threadId: string): Promise<unknown[]> {
+    try {
+      const { values } = await this.withAuthorization(authorize, Authorization => this.http.request<{ values: Json }>(
+        `${this.baseUrl}/threads/${encodeURIComponent(threadId)}/state`,
+        { headers: { Authorization } },
+      ));
+
+      if (isRecord(values) && (!Object.hasOwn(values, 'messages') || Array.isArray(values.messages))) {
+        return (values.messages as unknown[] | undefined) ?? [];
+      }
+
+      throw new AppError(AppErrorCode.NETWORK_ERROR, 'Could not load conversation history.');
+    }
+    catch (error) {
+      if (error instanceof HttpStatusError && error.status === 404) {
+        return [];
+      }
+
+      throw error;
+    }
   }
 
   async reportSessionReview(threadId: string, proposalId: string, result: AiSessionReviewResult, authorize: AgentAuthorization): Promise<void> {

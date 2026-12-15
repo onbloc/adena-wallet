@@ -38,7 +38,13 @@ export class AiWalletAuth {
   }
 
   authorization(account: KeyAccount, signer: string, chainId: string, approve: ApproveAiSignIn, signal: AbortSignal): AgentAuthorization {
-    return this.signInScope(account, signer, chainId, signal).authorize(approve);
+    const authorize = this.signInScope(account, signer, chainId, signal).authorize(approve);
+    let pending: Promise<string> | undefined;
+
+    // Concurrent history reads share one token refresh.
+    return rejected => pending ??= authorize(rejected).finally(() => {
+      pending = undefined;
+    });
   }
 
   async withAuthorizationIfAvailable<T>(

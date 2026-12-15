@@ -50,7 +50,7 @@ export class AiSwapService {
     private readonly now = Date.now,
   ) {}
 
-  getProgress(proposalId: string, accountId: string, network: Network): AiSwapProgress | undefined {
+  getProgress(proposalId: string, accountId: string, network: Network): (AiSwapProgress & { proposal: AiSwapProposal }) | undefined {
     const flow = this.read(proposalId);
 
     return flow?.accountId === accountId && flow.networkId === network.id && flow.chainId === network.chainId ? flow : undefined;

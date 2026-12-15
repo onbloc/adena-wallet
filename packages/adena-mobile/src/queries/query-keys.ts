@@ -51,4 +51,6 @@ export const queryKeys = {
   addressActivities: (networkId: string, address: string) => [...queryKeys.all, 'address-activities', networkId, address] as const,
   activities: (networkId: string, accountId: string, filterKey: string) =>
     [...queryKeys.all, 'activities', networkId, accountId, filterKey] as const,
+  aiHistory: (chainId: string, address: string, accountId: string, available: boolean) =>
+    [...queryKeys.all, 'ai-history', chainId, address, accountId, available] as const,
 };

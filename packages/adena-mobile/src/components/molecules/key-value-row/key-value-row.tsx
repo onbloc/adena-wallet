@@ -29,7 +29,7 @@ export const KeyValueRow = ({ label, value, emphasis = false, labelEmphasis = fa
         tabular
         selectable
         align={multiline ? 'left' : 'right'}
-        style={styles.value}
+        style={[styles.value, multiline && styles.valueStacked]}
       >
         {value}
       </Text>

@@ -62,7 +62,9 @@ export const useChatSessionReview = (
   const canSign = account !== null && !isWatchAccount(account);
   const allowSession = canSign && chainId === 'onyx-1';
   const activeSession = allowSession && account ? service.activeSession(account, network) : undefined;
-  const session = activeSession && { address: activeSession.address, state: activeSession.state, expiresAt: activeSession.expiresAt * 1000 };
+  const session = activeSession && {
+    address: activeSession.address, state: activeSession.state, expiresAt: activeSession.expiresAt * 1000, spendLimit: activeSession.spendLimit,
+  };
 
   const replaceEntries = useCallback((next: ReadonlyMap<string, Entry>): void => {
     entriesRef.current = next;

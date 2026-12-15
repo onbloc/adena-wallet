@@ -11,7 +11,6 @@ import { RelayClient, WebSocketRelayClient } from '../infrastructure/relay/relay
 import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
-import { StorageAiHistoryRepository } from '../repositories/ai-history.repository';
 import { BiometricCredentialRepository, SecureBiometricCredentialRepository } from '../repositories/biometric-credential.repository';
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
 import { createCosmosModule } from '../repositories/chain/cosmos/cosmos-module';
@@ -43,7 +42,6 @@ import { AccountPhotoService } from '../services/account-photo.service';
 import { ActivityService } from '../services/activity.service';
 import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
-import { AiHistoryService } from '../services/ai-history.service';
 import { AiSessionService } from '../services/ai-session.service';
 import { AiSwapService } from '../services/ai-swap.service';
 import { AiWalletService } from '../services/ai-wallet.service';
@@ -145,7 +143,6 @@ export interface Services {
   backupReminder: BackupReminder;
   notificationService: NotificationService;
   aiAssistantService: AiAssistantService;
-  aiHistoryService: AiHistoryService;
   aiSessionService: AiSessionService;
   aiSwapService: AiSwapService;
   relayService: RelayService;
@@ -203,13 +200,12 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     new AiWalletService(accountService, chainRegistry, transactionService, addressBookService, infra.now),
     new AiWalletAuth(AI_AGENT_SERVER.baseUrl, http, keyringSession, infra.now),
   );
-  const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const aiSessionService = overrides.aiSessionService ?? new AiSessionService(chainRegistry, accountService, transactionService, keyringSession, secureStore, keyValueStore, infra.now);
   const activityService = overrides.activityService ?? new ActivityService(chainRegistry, accountService);
   const swapService = overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now);
   const aiSwapService = overrides.aiSwapService ?? new AiSwapService(swapService, activityService, transactionService, keyValueStore, infra.now);
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService, aiSwapService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiSwapService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),
@@ -269,7 +265,6 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     cloudBackupService,
     backupReminder,
     aiAssistantService,
-    aiHistoryService,
     aiSessionService,
     aiSwapService,
     notificationService: overrides.notificationService ?? new NotificationService(

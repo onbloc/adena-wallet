@@ -115,5 +115,5 @@ export type MainStackParamList = {
   } | undefined;
   Chat: undefined;
   ChatHistory: undefined;
-  ChatHistoryDetail: { conversationId: string };
+  ChatHistoryDetail: { conversationId: string; startedAt: string };
 };

@@ -9,6 +9,7 @@ export interface ChatHistoryDetailPageProps {
   // e.g. "Dec 4, 2026, 6:06 PM".
   title: string;
   messages: ChatMessageView[];
+  empty: ReactElement;
   onBack: () => void;
   // The cards open what they show, as in the live chat.
   onOpenActivity: () => void;
@@ -23,7 +24,7 @@ export interface ChatHistoryDetailPageProps {
 const keyExtractor = (message: ChatMessageView): string => message.id;
 
 // An earlier conversation, drawn as it was in the chat but read-only: no composer, nothing to review or send.
-export const ChatHistoryDetailPage = ({ title, messages, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatHistoryDetailPageProps): ReactElement => {
+export const ChatHistoryDetailPage = ({ title, messages, empty, onBack, onOpenActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatHistoryDetailPageProps): ReactElement => {
   const styles = useStyles();
 
   return (
@@ -34,6 +35,7 @@ export const ChatHistoryDetailPage = ({ title, messages, onBack, onOpenActivity,
         data={messages}
         keyExtractor={keyExtractor}
         keyboardShouldPersistTaps='handled'
+        ListEmptyComponent={empty}
         renderItem={({ item }) => (
           <ChatBubble
             message={item}

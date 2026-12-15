@@ -1,74 +1,88 @@
-import { AiHistoryConversation, AiHistoryDraft, AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
-import { AiChatScope, AiHistoryRepository } from '../repositories/ai-history.repository';
+import { AiSwapProposal } from '../domain/ai';
+import { AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
+import { AgentThread, agentUserText, replayAgentMessages } from '../infrastructure/ai/agent-server.client';
+import { toolLabel } from '../presenters/chat.presenter';
+import { isToolFailure, mergeChatActivities, mergeChatBalances, parseToolResult, shouldDrawLookup, toToolResultEvent } from './ai-tool-results';
 
-// Past conversations are kept to the most recent ones, each to its most recent replies.
-export const MAX_HISTORY_CONVERSATIONS = 30;
-export const MAX_HISTORY_TURNS = 100;
-const TITLE_LENGTH = 80;
+export const summarizeThread = (thread: AgentThread, messages: unknown[]): AiHistorySummary | undefined => {
+  let title = '';
+  let turnCount = 0;
 
-// What the assistant chat showed, kept per account and network so an earlier conversation can be read again.
-// The chat itself starts empty every time it is opened; this is where the earlier ones are.
-export class AiHistoryService {
-  constructor(private readonly repository: AiHistoryRepository) {}
+  for (const message of messages) {
+    const prompt = agentUserText(message);
 
-  saveTurn(scope: AiChatScope, conversationId: string, turn: AiHistoryTurn): void {
-    const conversations = this.repository.load(scope);
-    const existing = conversations.find(conversation => conversation.id === conversationId);
-    const turns = [...(existing?.turns ?? []).filter(item => item.id !== turn.id), turn].slice(-MAX_HISTORY_TURNS);
-    const updated: AiHistoryConversation = { id: conversationId, startedAt: existing?.startedAt ?? turn.at, turns };
-    const others = conversations.filter(conversation => conversation.id !== conversationId);
+    if (prompt) {
+      if (turnCount === 0) {
+        title = prompt.slice(0, 80);
+      }
 
-    // A conversation keeps its place; a new one goes first.
-    const next = existing ? conversations.map(conversation => conversation.id === conversationId ? updated : conversation) : [updated, ...others];
-
-    this.repository.save(scope, next.slice(0, MAX_HISTORY_CONVERSATIONS));
-  }
-
-  // A draft the user settled after its reply was saved.
-  settleDraft(scope: AiChatScope, conversationId: string, draftId: string, state: AiHistoryDraft['state'], message?: string): void {
-    const conversations = this.repository.load(scope);
-    let changed = false;
-    const next = conversations.map(conversation => conversation.id !== conversationId
-      ? conversation
-      : {
-          ...conversation,
-          turns: conversation.turns.map(turn => turn.drafts?.some(draft => draft.id === draftId)
-            ? {
-                ...turn,
-                drafts: turn.drafts.map((draft) => {
-                  changed = changed || draft.id === draftId;
-
-                  return draft.id === draftId ? { ...draft, state, message } : draft;
-                }),
-              }
-            : turn),
-        });
-
-    if (changed) {
-      this.repository.save(scope, next);
+      turnCount += 1;
     }
   }
 
-  list(scope: AiChatScope): AiHistorySummary[] {
-    return this.repository.load(scope)
-      .filter(conversation => conversation.turns.length > 0)
-      .map(conversation => ({
-        id: conversation.id,
-        startedAt: conversation.startedAt,
-        title: conversation.turns[0].prompt.trim().slice(0, TITLE_LENGTH),
-        turnCount: conversation.turns.length,
-      }));
+  return turnCount === 0 ? undefined : { id: thread.id, startedAt: thread.createdAt, title, turnCount };
+};
+
+export const restoreHistoryTurns = (messages: unknown[], account: string, reviewedSwap: (id: string) => AiSwapProposal | undefined): AiHistoryTurn[] => {
+  const turns: AiHistoryTurn[] = [];
+  let turn: AiHistoryTurn | undefined;
+  const tools = new Map<string, NonNullable<AiHistoryTurn['tools']>[number]>();
+  const finishTurn = (): void => {
+    if (turn) {
+      if (tools.size) {
+        turn.tools = [...tools.values()];
+      }
+
+      turns.push(turn);
+    }
+
+    tools.clear();
+  };
+
+  for (const event of replayAgentMessages(messages)) {
+    if (event.type === 'question') {
+      finishTurn();
+      turn = event.prompt ? { id: String(turns.length), prompt: event.prompt, text: '' } : undefined;
+    }
+    else if (turn && event.type === 'text') {
+      turn.text += event.delta;
+    }
+    else if (turn && event.type === 'tool-result') {
+      const failed = event.failed || isToolFailure(event.content);
+
+      tools.set(event.id, { id: event.id, label: toolLabel(event.name), status: failed ? 'error' : 'done' });
+
+      if (!failed && event.name === 'prepare_swap') {
+        // Resume only a swap reviewed on this device; never rebuild it from a server artifact.
+        const summary = parseToolResult(event.content);
+
+        if (summary?.status === 'prepared' && summary.kind === 'swap' && typeof summary.proposal_id === 'string' && /^[a-f0-9]{32}$/.test(summary.proposal_id)) {
+          turn.swap ??= reviewedSwap(summary.proposal_id);
+        }
+      }
+
+      // Other historical cards only show public lookup data.
+      const card = !failed && shouldDrawLookup(event.lookup, turn.prompt, account)
+        ? toToolResultEvent(event.name, event.content, event.lookup?.address ?? account)
+        : null;
+
+      switch (card?.type) {
+        case 'balances':
+          turn.balances = mergeChatBalances(turn.balances, card.account, card.assets);
+          break;
+        case 'activities':
+          turn.activities = mergeChatActivities(turn.activities, card.address, card.activities);
+          break;
+        case 'nfts':
+          turn.nfts = { address: card.address, items: card.items };
+          break;
+        case 'transaction':
+          turn.transaction = card.activity;
+          break;
+      }
+    }
   }
 
-  get(scope: AiChatScope, conversationId: string): AiHistoryConversation | undefined {
-    return this.repository.load(scope).find(conversation => conversation.id === conversationId);
-  }
-
-  clear(scope: AiChatScope): void {
-    this.repository.clear(scope);
-  }
-
-  removeAccount(accountId: string): void {
-    this.repository.removeAccount(accountId);
-  }
-}
+  finishTurn();
+  return turns;
+};
