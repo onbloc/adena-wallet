@@ -489,6 +489,18 @@ export class WalletService {
     }
   }
 
+  // Without a prompt, for a sign whose biometric unlock already counts: rejects as confirmTransactionBiometrics would
+  // for a lost credential. A key invalidated in place still shows as present here.
+  async assertTransactionBiometricsAvailable(): Promise<void> {
+    if (!this.isTransactionBiometricsEnabled()) {
+      return;
+    }
+
+    if (!(await this.requireTransactionBiometrics().hasCredential())) {
+      throw new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
+    }
+  }
+
   private requireTransactionBiometrics(): BiometricCredentialRepository {
     if (!this.transactionBiometricRepository) {
       throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
@@ -536,6 +548,8 @@ export class WalletService {
     catch (error) {
       if (isAppError(error, AppErrorCode.BIOMETRICS_INVALIDATED)) {
         await this.disableBiometricUnlock().catch(() => undefined);
+        // The same enrollment change voids the Transactions key; dropping it keeps a check without a prompt honest.
+        await this.transactionBiometricRepository?.clear().catch(() => undefined);
       }
 
       throw error;
