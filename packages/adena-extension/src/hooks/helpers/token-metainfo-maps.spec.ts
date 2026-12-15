@@ -1,0 +1,179 @@
+import { GRC20TokenModel, NativeTokenModel, TokenModel } from '@types';
+
+import {
+  buildAccountTokenLogoMap,
+  buildTokenLogoMap,
+  buildTokenMetaMap,
+  fallbackDenomOf,
+  mergeTokenMetaMaps,
+  resolveTransactionTokenImage,
+} from './token-metainfo-maps';
+
+const NETWORK_ID = 'gnoland-1';
+
+function grc20(
+  pkgPath: string,
+  symbol: string,
+  overrides: Partial<GRC20TokenModel> = {},
+): GRC20TokenModel {
+  return {
+    main: false,
+    display: true,
+    tokenId: `${pkgPath}.${symbol}`,
+    networkId: NETWORK_ID,
+    type: 'grc20',
+    pkgPath,
+    name: symbol,
+    symbol,
+    decimals: 6,
+    image: '',
+    ...overrides,
+  };
+}
+
+const gnot: NativeTokenModel = {
+  main: true,
+  display: true,
+  tokenId: 'GNOT',
+  networkId: NETWORK_ID,
+  type: 'gno-native',
+  name: 'Gno.land',
+  symbol: 'GNOT',
+  denom: 'ugnot',
+  decimals: 6,
+  image: 'https://resource.example/ugnot.svg',
+};
+
+const atone: TokenModel = {
+  main: false,
+  display: true,
+  tokenId: 'atomone-1:uatone',
+  networkId: 'atomone-1',
+  type: 'cosmos-native',
+  name: 'AtomOne',
+  symbol: 'ATONE',
+  decimals: 6,
+  image: 'atomone.example',
+};
+
+const GNS = grc20('gno.land/r/gnoswap/gns', 'GNS', { image: 'https://resource.example/gns.svg' });
+const SMLT = grc20('gno.land/r/nym-smelt001/demo_grc20', 'SMLT', {
+  image: 'https://api.example/smlt.svg',
+  decimals: 4,
+});
+
+describe('token metainfo maps', () => {
+  it('lets the resource metadata win over the account`s for the same token', () => {
+    const resourceGns = { ...GNS, symbol: 'GNS', decimals: 6 };
+    const accountGns = { ...GNS, symbol: 'stale', decimals: 0 };
+
+    const merged = mergeTokenMetaMaps(
+      buildTokenMetaMap([resourceGns]),
+      buildTokenMetaMap([accountGns]),
+    );
+
+    expect(merged[GNS.tokenId]).toBe(resourceGns);
+    expect(merged[GNS.pkgPath]).toBe(resourceGns);
+  });
+
+  it('fills in an account token the resource and the registry do not list', () => {
+    const merged = mergeTokenMetaMaps(buildTokenMetaMap([gnot, GNS]), buildTokenMetaMap([SMLT]));
+
+    expect(merged[SMLT.tokenId]).toBe(SMLT);
+    expect(merged[SMLT.pkgPath]).toBe(SMLT);
+    expect(merged.ugnot).toBe(gnot);
+  });
+
+  // getTokenAmount is also called with a balance's symbol as the denom; a symbol
+  // key would make it shift the already-shifted balance a second time.
+  it('never keys metadata by symbol', () => {
+    const map = buildTokenMetaMap([gnot, GNS, SMLT, atone]);
+
+    expect(Object.keys(map).sort()).toEqual(
+      [
+        'ugnot',
+        GNS.tokenId,
+        GNS.pkgPath,
+        SMLT.tokenId,
+        SMLT.pkgPath,
+      ].sort(),
+    );
+  });
+
+  it('leaves out a token whose decimals are unknown instead of failing on it', () => {
+    const broken = { ...SMLT, decimals: undefined } as unknown as TokenModel;
+
+    expect(buildTokenMetaMap([broken])).toEqual({});
+  });
+
+  it('keeps a token whose decimals were stored as a numeric string', () => {
+    const stringDecimals = { ...SMLT, decimals: '4' } as unknown as TokenModel;
+
+    expect(buildTokenMetaMap([stringDecimals])[SMLT.tokenId]).toBe(stringDecimals);
+  });
+
+  it('keeps the first token of a realm on the package-path key', () => {
+    const first = grc20('gno.land/r/demo/pad', 'AAA');
+    const sibling = grc20('gno.land/r/demo/pad', 'BBB');
+
+    expect(buildTokenMetaMap([first, sibling])['gno.land/r/demo/pad']).toBe(first);
+    expect(buildTokenLogoMap([first, sibling])['gno.land/r/demo/pad']).toBe(first.image || null);
+  });
+
+  it('leaves cosmos tokens out of the account logo fallback', () => {
+    const logos = buildAccountTokenLogoMap([gnot, SMLT, atone]);
+
+    expect(Object.values(logos)).not.toContain(atone.image);
+    expect(logos[SMLT.tokenId]).toBe(SMLT.image);
+    expect(logos.ugnot).toBe(gnot.image);
+  });
+});
+
+describe('resolveTransactionTokenImage', () => {
+  const resourceLogos = buildTokenLogoMap([gnot, GNS, { ...SMLT, image: '' }]);
+  const accountLogos = buildAccountTokenLogoMap([
+    { ...GNS, image: 'https://api.example/gns.svg' },
+    SMLT,
+  ]);
+
+  it('prefers the curated logo', () => {
+    expect(resolveTransactionTokenImage(GNS.tokenId, resourceLogos, accountLogos)).toBe(
+      GNS.image,
+    );
+  });
+
+  it('falls back to the account token`s logo when the curated one is empty', () => {
+    expect(resolveTransactionTokenImage(SMLT.tokenId, resourceLogos, accountLogos)).toBe(
+      SMLT.image,
+    );
+  });
+
+  it('returns null for a token neither source knows', () => {
+    expect(
+      resolveTransactionTokenImage('gno.land/r/demo/unknown.UNK', resourceLogos, accountLogos),
+    ).toBeNull();
+  });
+});
+
+describe('fallbackDenomOf', () => {
+  it('shows the symbol of an unknown token path', () => {
+    expect(fallbackDenomOf('gno.land/r/nym-smelt001/demo_grc20.SMLT')).toBe('SMLT');
+  });
+
+  it('shows the last segment of a bare package path', () => {
+    expect(fallbackDenomOf('gno.land/r/gnoswap/gns')).toBe('gns');
+  });
+
+  // Balance rows pass a symbol, which must come back unchanged.
+  it('leaves a plain denom or symbol untouched, dots included', () => {
+    expect(fallbackDenomOf('ugnot')).toBe('ugnot');
+    expect(fallbackDenomOf('GNS')).toBe('GNS');
+    expect(fallbackDenomOf('a.b')).toBe('a.b');
+  });
+
+  it('keeps the old last-segment behavior for slash denoms that are not token paths', () => {
+    expect(fallbackDenomOf('ibc/27394FB092D2ECCD56123C74F36E4C1F926001CEADA9CA97EA622B25F41E5EB2')).toBe(
+      '27394FB092D2ECCD56123C74F36E4C1F926001CEADA9CA97EA622B25F41E5EB2',
+    );
+  });
+});

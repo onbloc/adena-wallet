@@ -31,7 +31,7 @@ import {
   NetworkMetainfo,
   TokenModel,
 } from '@types';
-import { AxiosInstance } from 'axios';
+import axios, { AxiosInstance } from 'axios';
 
 import { TokenMapper } from './mapper/token-mapper';
 import {
@@ -58,7 +58,7 @@ import {
   NetworkGRC721Sync,
 } from './token.grc721-sync';
 import { makeAllTransferEventsQueryBy, makeGRC721NewTokenEventsQuery } from './token.queries';
-import { ITokenRepository } from './types';
+import { ITokenRepository, TokenMetainfosResult } from './types';
 
 enum LocalValueType {
   AccountTokenMetainfos = 'ACCOUNT_TOKEN_METAINFOS',
@@ -243,14 +243,19 @@ export class TokenRepository implements ITokenRepository {
     this.networkMetainfo = networkMetainfo;
   }
 
-  public fetchTokenMetainfos = async (): Promise<TokenModel[]> => {
+  public fetchTokenMetainfos = async (): Promise<TokenMetainfosResult> => {
     if (!this.networkId) {
-      return [];
+      return { tokenMetainfos: [], complete: true };
     }
 
-    return Promise.all([this.fetchNativeTokenAssets(), this.fetchGRC20TokenAssets()]).then(data =>
-      data.flat(),
-    );
+    const [native, grc20] = await Promise.all([
+      this.fetchNativeTokenAssets(),
+      this.fetchGRC20TokenAssets(),
+    ]);
+    return {
+      tokenMetainfos: [...native.tokens, ...grc20.tokens],
+      complete: native.complete && grc20.complete,
+    };
   };
 
   public fetchAppInfos = async (): Promise<Array<AppInfoResponse>> => {
@@ -1694,23 +1699,41 @@ export class TokenRepository implements ITokenRepository {
     return true;
   }
 
-  private fetchNativeTokenAssets = async (): Promise<NativeTokenModel[]> => {
+  // 404 means the network has no document; any other failure may succeed on retry.
+  private static isMissingResource(error: unknown): boolean {
+    return axios.isAxiosError(error) && error.response?.status === 404;
+  }
+
+  private fetchNativeTokenAssets = async (): Promise<{
+    tokens: NativeTokenModel[];
+    complete: boolean;
+  }> => {
     const requestUri
       = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/gno-native/${this.networkId}.json`;
     return this.networkInstance
       .get<NativeTokenResponse>(requestUri)
-      .then(response => TokenMapper.fromNativeTokenMetainfos(this.networkId, response.data))
-      .catch(() =>
-        DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId })),
-      );
+      .then(response => ({
+        tokens: TokenMapper.fromNativeTokenMetainfos(this.networkId, response.data),
+        complete: true,
+      }))
+      .catch(error => ({
+        tokens: DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId })),
+        complete: TokenRepository.isMissingResource(error),
+      }));
   };
 
-  private fetchGRC20TokenAssets = async (): Promise<GRC20TokenModel[]> => {
+  private fetchGRC20TokenAssets = async (): Promise<{
+    tokens: GRC20TokenModel[];
+    complete: boolean;
+  }> => {
     const requestUri = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/grc20/${this.networkId}.json`;
     return this.networkInstance
       .get<GRC20TokenResponse>(requestUri)
-      .then(response => TokenMapper.fromGRC20TokenMetainfos(this.networkId, response.data))
-      .catch(() => []);
+      .then(response => ({
+        tokens: TokenMapper.fromGRC20TokenMetainfos(this.networkId, response.data),
+        complete: true,
+      }))
+      .catch(error => ({ tokens: [], complete: TokenRepository.isMissingResource(error) }));
   };
 
   /**

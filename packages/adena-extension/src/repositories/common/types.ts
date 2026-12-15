@@ -10,13 +10,19 @@ import {
 
 import { AppInfoResponse } from './response';
 
+/** gno-token-resource documents; `complete` is false when one failed to load (not 404). */
+export interface TokenMetainfosResult {
+  tokenMetainfos: TokenModel[];
+  complete: boolean;
+}
+
 export interface ITokenRepository extends IGRC721TokenRepository {
   supported: boolean;
   apiUrl: string | null;
   queryUrl: string | null;
 
   setNetworkMetainfo: (networkMetainfo: NetworkMetainfo) => void;
-  fetchTokenMetainfos: () => Promise<TokenModel[]>;
+  fetchTokenMetainfos: () => Promise<TokenMetainfosResult>;
   fetchGrc20Routes: () => Promise<Grc20RouteMap>;
   fetchAppInfos: () => Promise<AppInfoResponse[]>;
   fetchAllGRC20Tokens: () => Promise<GRC20TokenModel[]>;

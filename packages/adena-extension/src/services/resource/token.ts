@@ -2,7 +2,7 @@ import { parseTokenIdentifier } from '@common/utils/grc20-token-path';
 import { parseReamPathItemsByPath } from '@common/utils/parse-utils';
 import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
 import { AppInfoResponse } from '@repositories/common/response';
-import { ITokenRepository } from '@repositories/common/types';
+import { ITokenRepository, TokenMetainfosResult } from '@repositories/common/types';
 import {
   AccountTokenBalance,
   Grc20RouteMap,
@@ -14,10 +14,20 @@ import {
   TokenModel,
 } from '@types';
 
+// How long a partial gno-token-resource read is served before it is retried.
+export const TOKEN_METAINFOS_RETRY_MS = 60_000;
+
 export class TokenService {
   private tokenRepository: ITokenRepository;
 
   private tokenMetaInfos: TokenModel[];
+
+  // A complete read is kept for good; a partial one is retried once retryAt passes.
+  private tokenMetaInfosComplete = false;
+
+  private tokenMetaInfosRetryAt = 0;
+
+  private tokenMetaInfosInFlight: Promise<TokenMetainfosResult> | null = null;
 
   constructor(tokenRepository: ITokenRepository) {
     this.tokenRepository = tokenRepository;
@@ -32,19 +42,58 @@ export class TokenService {
     return this.tokenMetaInfos;
   }
 
-  /**
-   * Fetch token metainfos
-   *
-   * @returns
-   */
+  /** A partial read due a retry is returned at once and refreshed in the background. */
   public async fetchTokenMetainfos(): Promise<TokenModel[]> {
-    if (this.tokenMetaInfos.length > 0) {
-      return this.tokenMetaInfos;
+    return (await this.fetchTokenMetainfosResult()).tokenMetainfos;
+  }
+
+  /** The documents with their completeness; `waitForRetry` waits for a due retry. */
+  public async fetchTokenMetainfosResult(options?: {
+    waitForRetry?: boolean;
+  }): Promise<TokenMetainfosResult> {
+    if (this.tokenMetaInfos.length === 0) {
+      return this.refreshTokenMetainfos();
+    }
+    if (this.tokenMetaInfosComplete || Date.now() < this.tokenMetaInfosRetryAt) {
+      return this.currentTokenMetainfosResult();
     }
 
-    const tokenMetaInfos = await this.tokenRepository.fetchTokenMetainfos();
-    this.tokenMetaInfos = tokenMetaInfos;
-    return this.tokenMetaInfos;
+    const refreshed = this.refreshTokenMetainfos();
+    if (options?.waitForRetry) {
+      return refreshed;
+    }
+    refreshed.catch(() => undefined);
+    return this.currentTokenMetainfosResult();
+  }
+
+  private currentTokenMetainfosResult(): TokenMetainfosResult {
+    return { tokenMetainfos: this.tokenMetaInfos, complete: this.tokenMetaInfosComplete };
+  }
+
+  private refreshTokenMetainfos(): Promise<TokenMetainfosResult> {
+    if (!this.tokenMetaInfosInFlight) {
+      this.tokenMetaInfosInFlight = this.loadTokenMetainfos().finally(() => {
+        this.tokenMetaInfosInFlight = null;
+      });
+    }
+    return this.tokenMetaInfosInFlight;
+  }
+
+  private async loadTokenMetainfos(): Promise<TokenMetainfosResult> {
+    const { tokenMetainfos, complete } = await this.tokenRepository.fetchTokenMetainfos();
+    if (complete) {
+      this.tokenMetaInfos = tokenMetainfos;
+      this.tokenMetaInfosComplete = true;
+      return this.currentTokenMetainfosResult();
+    }
+
+    this.tokenMetaInfosComplete = false;
+    this.tokenMetaInfosRetryAt = Date.now() + TOKEN_METAINFOS_RETRY_MS;
+    // A retry that reads no more than the last partial read does not replace it.
+    if (tokenMetainfos.length > this.tokenMetaInfos.length) {
+      this.tokenMetaInfos = tokenMetainfos;
+    }
+    return this.currentTokenMetainfosResult();
   }
 
   /**

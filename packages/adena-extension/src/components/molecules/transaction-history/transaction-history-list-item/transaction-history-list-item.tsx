@@ -148,6 +148,7 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
                   minimumFontSize='11px'
                   orientation='HORIZONTAL'
                   withSign={withSignAmount}
+                  truncateDecimal
                 />
               )}
       </div>

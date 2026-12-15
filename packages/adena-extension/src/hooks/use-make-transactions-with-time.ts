@@ -1,6 +1,7 @@
 import { TransactionHistoryMapper } from '@repositories/transaction/mapper/transaction-history-mapper';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { TransactionInfo } from '@types';
+import { useMemo } from 'react';
 
 import { useGetAllGRC721Collections } from './nft/use-get-all-grc721-collections';
 import { useAdenaContext } from './use-context';
@@ -22,18 +23,33 @@ export const useMakeTransactionsWithTime = (
 ): UseMakeTransactionsWithTimeReturn => {
   const { currentNetwork } = useNetwork();
   const { transactionHistoryService } = useAdenaContext();
-  const { allTokenMetainfos, tokenLogoMap, getTokenAmount } = useTokenMetainfo();
+  const {
+    allTokenMetainfos,
+    currentTokenMetainfos,
+    tokenLogoMap,
+    getTokenAmount,
+    getTransactionTokenImage,
+  } = useTokenMetainfo();
   const { isFetched: isFetchedTokens } = useGRC20Tokens();
   const { data: grc721Collections = [], isFetched: isFetchedGRC721Collections }
     = useGetAllGRC721Collections();
 
   const queryClient = useQueryClient();
 
+  // Rebuild the rows when either token source changes what it resolves.
+  const tokenSourceKey = useMemo(() => {
+    const resourceLogoCount = Object.values(tokenLogoMap).filter(Boolean).length;
+    const accountTokens = currentTokenMetainfos
+      .map(token => `${token.tokenId}:${token.symbol}:${token.decimals}:${token.image}`)
+      .join('|');
+    return `${resourceLogoCount}/${Object.keys(tokenLogoMap).length}/${accountTokens}`;
+  }, [tokenLogoMap, currentTokenMetainfos]);
+
   const { status, isPending: isLoading, isFetched, isFetching, data } = useQuery({
     queryKey: [
       'useMakeTransactionsWithTime',
       currentNetwork.chainId,
-      Object.values(tokenLogoMap).length,
+      tokenSourceKey,
       transactions?.length,
       key || '',
     ],
@@ -85,7 +101,7 @@ export const useMakeTransactionsWithTime = (
                 denom: 'GNOT',
               },
             ),
-            logo: tokenLogoMap?.[transaction.amount.denom] || '',
+            logo: getTransactionTokenImage(transaction.amount.denom) || '',
             date: time || '',
           };
         }),
