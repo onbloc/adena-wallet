@@ -1,9 +1,11 @@
 import { QueryClient } from '@tanstack/react-query';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Share } from 'react-native';
 
 import { TokenDetailsScreen } from '../../../src/containers/main/token-details-screen';
 import { ChartRange, TokenMarketData, TokenMarketInfo } from '../../../src/domain/market';
+import { SwapToken } from '../../../src/domain/swap';
+import { TokenType } from '../../../src/domain/token';
 import { anchorPopovers } from '../../helpers/popover';
 import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
 import { API_URL, RESOURCE_BASE } from '../../helpers/test-container';
@@ -49,6 +51,7 @@ jest.setTimeout(30_000);
 describe('TokenDetailsScreen', () => {
   beforeEach(() => {
     resetStores();
+    jest.restoreAllMocks();
   });
 
   it('shows native market data with the colored period change and switches ranges', async () => {
@@ -123,6 +126,69 @@ describe('TokenDetailsScreen', () => {
       { title: expect.stringMatching(/^Get \S+ on ADENA$/), message: expect.stringContaining(`/tokens/${PERUN}?`) },
       expect.objectContaining({ subject: expect.stringMatching(/^Get \S+ on ADENA$/) }),
     );
+  });
+
+  it('shows a token known only to the network’s DEX, as Search and Home recommend it, without offering Add', async () => {
+    const { env, network } = await setup();
+    const gns: SwapToken = {
+      id: 'gno.land/r/gnoswap/gns.GNS',
+      networkId: network.id,
+      family: network.family,
+      type: TokenType.GRC20,
+      name: 'Gnoswap',
+      symbol: 'GNS',
+      decimals: 6,
+      pkgPath: 'gno.land/r/gnoswap/gns',
+      isNative: false,
+      swapPath: 'gno.land/r/gnoswap/gns.GNS',
+      verified: true,
+      volume24hUsd: 9_000,
+    } as SwapToken;
+
+    // Not in the chain registry.
+    jest.spyOn(env.container.chainRegistry.assets(network), 'findToken').mockResolvedValue(null);
+    jest.spyOn(env.container.swapService, 'isSupported').mockReturnValue(true);
+    let releaseList!: () => void;
+    const getTokens = jest.spyOn(env.container.swapService, 'getTokens').mockReturnValue(new Promise((resolve) => {
+      releaseList = () => resolve([gns]);
+    }));
+    const getToken = jest.spyOn(env.container.exploreService, 'getToken');
+    const getMarketData = jest.spyOn(env.container.marketDataService, 'getMarketData').mockResolvedValue(market('1D', 2, { tokenId: gns.id }));
+
+    jest.spyOn(env.container.marketDataService, 'getTokenInfo').mockResolvedValue({ ...info, tokenId: gns.id, about: 'Gnoswap governance token.' });
+    await renderScreen(TokenDetailsScreen, { env, client: client(), params: { tokenId: gns.id } });
+
+    // While the DEX list loads the lookup keeps waiting instead of reporting the token missing.
+    await waitFor(() => expect(getTokens).toHaveBeenCalled());
+    expect(screen.queryByText('Token not found')).toBeNull();
+    expect(getToken).not.toHaveBeenCalled();
+    await act(async () => releaseList());
+    expect(await screen.findByText('About Gnoswap')).toBeTruthy();
+    expect(screen.queryByText('Token not found')).toBeNull();
+    expect(getTokens).toHaveBeenCalledWith(expect.objectContaining({ id: network.id }));
+    // The chart gets a plain token, not the DEX entry.
+    expect(getMarketData.mock.calls[0][0]).not.toHaveProperty('swapPath');
+    expect(getMarketData.mock.calls[0][0]).toMatchObject({ id: gns.id, symbol: 'GNS' });
+    expect(getToken).not.toHaveBeenCalled();
+    // Adding still needs the chain registry; the DEX list alone does not qualify.
+    expect(screen.queryByTestId('token-add')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  });
+
+  it('falls back to the explore API for a token missing from the DEX list, and ignores other networks’ DEX entries', async () => {
+    const { env, network } = await setup();
+    const other = { id: 'gno.land/r/demo/foo.FOO', networkId: 'other-net', name: 'Foo', symbol: 'FOO', decimals: 6, type: TokenType.GRC20, swapPath: 'x', verified: true } as unknown as SwapToken;
+
+    jest.spyOn(env.container.chainRegistry.assets(network), 'findToken').mockResolvedValue(null);
+    jest.spyOn(env.container.swapService, 'isSupported').mockReturnValue(true);
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([other]);
+    jest.spyOn(env.container.exploreService, 'isSupported').mockReturnValue(true);
+    const getToken = jest.spyOn(env.container.exploreService, 'getToken').mockResolvedValue(null);
+
+    await renderScreen(TokenDetailsScreen, { env, client: client(), params: { tokenId: other.id } });
+
+    expect(await screen.findByText('Token not found')).toBeTruthy();
+    expect(getToken).toHaveBeenCalledWith(expect.objectContaining({ id: network.id }), other.id);
   });
 
   it('shows the unavailable state for an unknown token', async () => {
