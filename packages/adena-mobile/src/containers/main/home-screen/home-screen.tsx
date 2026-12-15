@@ -22,6 +22,7 @@ import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../pr
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
+import { isCloudBackupConfirmed } from '../../../services/cloud-backup.service';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -55,9 +56,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   });
 
   useEffect(() => {
-    const status = cloudStatus.data;
-
-    if (reminderKeyringId && (!reminderActive || (status?.kind === 'backedUp' && !status.uploading && !status.outdated))) {
+    if (reminderKeyringId && (!reminderActive || isCloudBackupConfirmed(cloudStatus.data))) {
       backupReminder.clear(reminderKeyringId);
       bumpRevision();
     }
