@@ -143,8 +143,8 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const holdsNothing = !holdsNfts && !holdsHidden;
   const checksPending = historyPending || nftsPending || hiddenPending;
   const firstWallet = emptyWallet && !viewOnly && holdsNothing && !checksPending && historyEmpty;
-  // An empty wallet waits for these checks so the first-wallet layout does not swap in late.
-  const waitingForHoldings = emptyWallet && !viewOnly && holdsNothing && checksPending;
+  // An empty wallet waits for these checks so the first-wallet layout does not swap in late; settled history with entries rules it out.
+  const waitingForHoldings = emptyWallet && !viewOnly && holdsNothing && (historyPending || historyEmpty) && checksPending;
   // Until balances (and, for an empty wallet, the checks above) settle, either layout could follow.
   const layoutPending = !viewOnly && (assetsLoading || waitingForHoldings);
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);

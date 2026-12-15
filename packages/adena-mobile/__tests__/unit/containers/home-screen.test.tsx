@@ -627,6 +627,20 @@ describe('HomeScreen', () => {
       expect(screen.queryByText('Welcome to ADENA')).toBeNull();
     });
 
+    it('stops waiting for holdings once history with entries rules out the first-wallet layout', async () => {
+      const hiddenAmount = new Promise<string>(() => undefined);
+      const { env } = await setupEmpty({ hidden: true, hiddenAmount });
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockReturnValue(new Promise(() => undefined));
+      stubHistory(env, [sent('h1')]);
+      const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+      expect(await screen.findByRole('button', { name: /^Swap/ })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true);
+      expect(screen.queryByLabelText('Loading tokens')).toBeNull();
+      expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+    });
+
     it('decides without collections when they fail to load or the network has no NFT support', async () => {
       const { env } = await setupEmpty();
       const getCollections = jest.spyOn(env.container.nftService, 'getCollections').mockRejectedValue(new Error('api down'));
