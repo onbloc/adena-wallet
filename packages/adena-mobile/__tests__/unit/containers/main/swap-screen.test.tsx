@@ -1496,6 +1496,27 @@ describe('SwapScreen when the selected network or account changes under the revi
     expect(screen.queryByText('You’re swapping')).toBeNull();
   });
 
+  it('signs nothing when the network is switched while the swap’s pre-sign checks run', async () => {
+    const { env, navigation } = await setup();
+    let releaseFunds!: () => void;
+    const funds = jest.spyOn(env.container.transactionService, 'assertSufficientFunds').mockImplementationOnce(() => new Promise<void>((done) => {
+      releaseFunds = done;
+    }));
+    const sign = jest.spyOn(env.container.transactionService, 'sign');
+
+    await openReview();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(funds).toHaveBeenCalled(), LOOKUP);
+    await switchNetwork(env);
+    await act(async () => releaseFunds());
+
+    await waitFor(() => expect(screen.queryByText('You’re swapping')).toBeNull(), LOOKUP);
+    expect(sign).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    expect(toastMessage()).toBeUndefined();
+  });
+
   it('submits normally when the wallet re-renders without a switch', async () => {
     const { env, navigation } = await setup();
     const submit = jest.spyOn(env.container.swapService, 'submit');

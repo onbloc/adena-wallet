@@ -66,6 +66,8 @@ export interface SignAndBroadcastOptions {
   replacePending?: boolean;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
+  // Called after any preflight, right before signing starts; throwing stops the send with nothing signed.
+  beforeSign?: () => void;
 }
 
 export interface EstimateFeeOptions {
@@ -287,8 +289,10 @@ export class TransactionService {
     draft: TransactionDraft,
     account: Account,
     network: Network,
-    { replacePending = false, onSigned }: SignAndBroadcastOptions = {},
+    { replacePending = false, onSigned, beforeSign }: SignAndBroadcastOptions = {},
   ): Promise<BroadcastResult> {
+    beforeSign?.();
+
     const { records: replaced, pin } = replacePending ? this.replacementTarget(account, network) : {};
 
     if (!replacePending) {
