@@ -10,6 +10,9 @@ export const parseRegistryKey = (key: string): { pkgPath: string; symbol: string
   return { pkgPath: key.slice(0, dot), symbol: key.slice(dot + 1) };
 };
 
+// A typed value worth a registry lookup: a package path ending in ".{symbol}".
+export const looksLikeTokenKey = (value: string): boolean => /\/[^/]+\.[^./]+$/.test(value);
+
 export const toRegistryKey = (pkgPath: string, symbol: string): string => `${pkgPath}.${symbol}`;
 
 // On-chain token ids carry a numeric sequence: "{pkgPath}.{symbol}.{seq}".
