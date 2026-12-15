@@ -7,6 +7,7 @@ import {
   fallbackDenomOf,
   mergeTokenMetaMaps,
   resolveTransactionTokenImage,
+  tokenResolutionRevision,
 } from './token-metainfo-maps';
 
 const NETWORK_ID = 'gnoland-1';
@@ -175,5 +176,37 @@ describe('fallbackDenomOf', () => {
     expect(fallbackDenomOf('ibc/27394FB092D2ECCD56123C74F36E4C1F926001CEADA9CA97EA622B25F41E5EB2')).toBe(
       '27394FB092D2ECCD56123C74F36E4C1F926001CEADA9CA97EA622B25F41E5EB2',
     );
+  });
+});
+
+describe('tokenResolutionRevision', () => {
+  const revisionOf = (tokens: TokenModel[]): string =>
+    tokenResolutionRevision(buildTokenMetaMap(tokens), buildTokenLogoMap(tokens));
+
+  it('is stable for the same metadata', () => {
+    expect(revisionOf([gnot, GNS])).toBe(revisionOf([{ ...gnot }, { ...GNS }]));
+  });
+
+  // The same keys and logo count, only the decimals differ.
+  it('changes when only the decimals change', () => {
+    expect(revisionOf([gnot, GNS])).not.toBe(revisionOf([gnot, { ...GNS, decimals: 4 }]));
+  });
+
+  it('changes when a symbol or a logo changes', () => {
+    const base = revisionOf([gnot, GNS]);
+
+    expect(revisionOf([gnot, { ...GNS, symbol: 'GNSX' }])).not.toBe(base);
+    expect(revisionOf([gnot, { ...GNS, image: 'https://resource.example/other.svg' }])).not.toBe(
+      base,
+    );
+  });
+});
+
+describe('maps with a stored token missing its package path', () => {
+  const legacy = { ...GNS, pkgPath: undefined } as unknown as TokenModel;
+
+  it('still keys the token by its token path without throwing', () => {
+    expect(buildTokenMetaMap([legacy])[GNS.tokenId]).toBe(legacy);
+    expect(buildTokenLogoMap([legacy])[GNS.tokenId]).toBe(GNS.image);
   });
 });

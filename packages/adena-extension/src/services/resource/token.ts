@@ -2,7 +2,11 @@ import { parseTokenIdentifier } from '@common/utils/grc20-token-path';
 import { parseReamPathItemsByPath } from '@common/utils/parse-utils';
 import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
 import { AppInfoResponse } from '@repositories/common/response';
-import { ITokenRepository, TokenMetainfosResult } from '@repositories/common/types';
+import {
+  ITokenRepository,
+  TokenResourceDocument,
+  TokenResourceDocuments,
+} from '@repositories/common/types';
 import {
   AccountTokenBalance,
   Grc20RouteMap,
@@ -17,13 +21,23 @@ import {
 // How long a partial gno-token-resource read is served before it is retried.
 export const TOKEN_METAINFOS_RETRY_MS = 60_000;
 
+/** The resource documents merged into one list, with whether both are complete. */
+export interface TokenMetainfosResult {
+  tokenMetainfos: TokenModel[];
+  complete: boolean;
+}
+
+type ResourceDocumentKey = keyof TokenResourceDocuments;
+
 export class TokenService {
   private tokenRepository: ITokenRepository;
 
   private tokenMetaInfos: TokenModel[];
 
-  // A complete read is kept for good; a partial one is retried once retryAt passes.
-  private tokenMetaInfosComplete = false;
+  // Each document is kept on its own; a failed request never replaces one that was received.
+  private resourceDocuments: {
+    [K in ResourceDocumentKey]: TokenResourceDocuments[K] | null;
+  } = { native: null, grc20: null };
 
   private tokenMetaInfosRetryAt = 0;
 
@@ -54,7 +68,7 @@ export class TokenService {
     if (this.tokenMetaInfos.length === 0) {
       return this.refreshTokenMetainfos();
     }
-    if (this.tokenMetaInfosComplete || Date.now() < this.tokenMetaInfosRetryAt) {
+    if (this.isTokenMetainfosComplete() || Date.now() < this.tokenMetaInfosRetryAt) {
       return this.currentTokenMetainfosResult();
     }
 
@@ -66,8 +80,13 @@ export class TokenService {
     return this.currentTokenMetainfosResult();
   }
 
+  private isTokenMetainfosComplete(): boolean {
+    const { native, grc20 } = this.resourceDocuments;
+    return !!native?.complete && !!grc20?.complete;
+  }
+
   private currentTokenMetainfosResult(): TokenMetainfosResult {
-    return { tokenMetainfos: this.tokenMetaInfos, complete: this.tokenMetaInfosComplete };
+    return { tokenMetainfos: this.tokenMetaInfos, complete: this.isTokenMetainfosComplete() };
   }
 
   private refreshTokenMetainfos(): Promise<TokenMetainfosResult> {
@@ -80,20 +99,24 @@ export class TokenService {
   }
 
   private async loadTokenMetainfos(): Promise<TokenMetainfosResult> {
-    const { tokenMetainfos, complete } = await this.tokenRepository.fetchTokenMetainfos();
-    if (complete) {
-      this.tokenMetaInfos = tokenMetainfos;
-      this.tokenMetaInfosComplete = true;
-      return this.currentTokenMetainfosResult();
-    }
+    const documents = await this.tokenRepository.fetchTokenMetainfos();
+    const native = TokenService.keepDocument(this.resourceDocuments.native, documents.native);
+    const grc20 = TokenService.keepDocument(this.resourceDocuments.grc20, documents.grc20);
+    this.resourceDocuments = { native, grc20 };
+    this.tokenMetaInfos = [...native.tokens, ...grc20.tokens];
 
-    this.tokenMetaInfosComplete = false;
-    this.tokenMetaInfosRetryAt = Date.now() + TOKEN_METAINFOS_RETRY_MS;
-    // A retry that reads no more than the last partial read does not replace it.
-    if (tokenMetainfos.length > this.tokenMetaInfos.length) {
-      this.tokenMetaInfos = tokenMetainfos;
+    if (!this.isTokenMetainfosComplete()) {
+      this.tokenMetaInfosRetryAt = Date.now() + TOKEN_METAINFOS_RETRY_MS;
     }
     return this.currentTokenMetainfosResult();
+  }
+
+  /** A document the server returned (or a 404) replaces the kept one; a failed request does not. */
+  private static keepDocument<T extends TokenModel>(
+    kept: TokenResourceDocument<T> | null,
+    next: TokenResourceDocument<T>,
+  ): TokenResourceDocument<T> {
+    return next.complete || next.received || !kept ? next : kept;
   }
 
   /**

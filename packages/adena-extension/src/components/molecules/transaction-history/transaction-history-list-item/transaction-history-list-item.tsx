@@ -44,7 +44,8 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
     queryGRC721TokenUri,
     onClickItem,
   } = args;
-  const [hasLogoError, setHasLogoError] = useState(false);
+  // The source that failed, not a row-wide flag, so a new logo URL is still tried.
+  const [failedLogoSrc, setFailedLogoSrc] = useState<string | null>(null);
   const [isLoadedLogo, setIsLoadedLogo] = useState(false);
 
   const tokenUriQuery
@@ -52,11 +53,7 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
       ? queryGRC721TokenUri(logo || '', '0')
       : null;
 
-  const logoImage = useMemo(() => {
-    if (hasLogoError) {
-      return `${UnknownTokenIcon}`;
-    }
-
+  const sourceImage = useMemo(() => {
     if (type === 'TRANSFER_GRC721' && tokenUriQuery) {
       if (!isLoadedLogo) {
         return `${UnknownTokenIcon}`;
@@ -82,10 +79,12 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
     }
 
     return `${logo}`;
-  }, [isLoadedLogo, hasLogoError, type, logo, tokenUriQuery]);
+  }, [isLoadedLogo, type, logo, tokenUriQuery]);
 
-  const handleLogoError = (): void => {
-    setHasLogoError(true);
+  const logoImage = sourceImage === failedLogoSrc ? `${UnknownTokenIcon}` : sourceImage;
+
+  const handleLogoError = (event: React.SyntheticEvent<HTMLImageElement>): void => {
+    setFailedLogoSrc(event.currentTarget.getAttribute('src'));
   };
 
   const handleLoadLogo = (): void => {

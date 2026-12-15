@@ -19,6 +19,7 @@ import {
   makeTokenKeyByPackagePath,
   mergeTokenMetaMaps,
   resolveTransactionTokenImage,
+  tokenResolutionRevision,
 } from './helpers/token-metainfo-maps';
 import { useChain } from './use-chain';
 import { useAdenaContext } from './use-context';
@@ -63,6 +64,8 @@ export type UseTokenMetainfoReturn = {
   getTokenImageByDenom: (denom: string) => string | null;
   getTokenImageByPkgPath: (pkgPath: string) => string | null;
   getTransactionTokenImage: (denom: string) => string | null;
+  /** Changes whenever what getTokenAmount / getTransactionTokenImage resolve changes. */
+  tokenResolutionRevision: string;
 };
 
 export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
@@ -188,6 +191,11 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
   const accountTokenLogoMap = useMemo(
     () => buildAccountTokenLogoMap(currentTokenMetainfos),
     [currentTokenMetainfos],
+  );
+
+  const resolutionRevision = useMemo(
+    () => tokenResolutionRevision(tokenMetaMap, tokenLogoMap, accountTokenLogoMap),
+    [tokenMetaMap, tokenLogoMap, accountTokenLogoMap],
   );
 
   const initTokenMetainfos = async (): Promise<void> => {
@@ -463,6 +471,7 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     getTokenImageByDenom,
     getTokenImageByPkgPath,
     getTransactionTokenImage,
+    tokenResolutionRevision: resolutionRevision,
     updateTokenMetainfos,
   };
 };

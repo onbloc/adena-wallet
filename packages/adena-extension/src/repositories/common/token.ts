@@ -58,7 +58,7 @@ import {
   NetworkGRC721Sync,
 } from './token.grc721-sync';
 import { makeAllTransferEventsQueryBy, makeGRC721NewTokenEventsQuery } from './token.queries';
-import { ITokenRepository, TokenMetainfosResult } from './types';
+import { ITokenRepository, TokenResourceDocument, TokenResourceDocuments } from './types';
 
 enum LocalValueType {
   AccountTokenMetainfos = 'ACCOUNT_TOKEN_METAINFOS',
@@ -67,6 +67,9 @@ enum LocalValueType {
 }
 
 const DEFAULT_TOKEN_NETWORK_ID = '';
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
 
 // What identifies a realm as a GRC721 collection when looked up by path.
 const GRC721_REALM_READ_FUNCTIONS = ['Name', 'Symbol', 'BalanceOf', 'OwnerOf'];
@@ -243,19 +246,17 @@ export class TokenRepository implements ITokenRepository {
     this.networkMetainfo = networkMetainfo;
   }
 
-  public fetchTokenMetainfos = async (): Promise<TokenMetainfosResult> => {
+  public fetchTokenMetainfos = async (): Promise<TokenResourceDocuments> => {
     if (!this.networkId) {
-      return { tokenMetainfos: [], complete: true };
+      const empty = { tokens: [], complete: true, received: false };
+      return { native: empty, grc20: empty };
     }
 
     const [native, grc20] = await Promise.all([
       this.fetchNativeTokenAssets(),
       this.fetchGRC20TokenAssets(),
     ]);
-    return {
-      tokenMetainfos: [...native.tokens, ...grc20.tokens],
-      complete: native.complete && grc20.complete,
-    };
+    return { native, grc20 };
   };
 
   public fetchAppInfos = async (): Promise<Array<AppInfoResponse>> => {
@@ -1704,36 +1705,66 @@ export class TokenRepository implements ITokenRepository {
     return axios.isAxiosError(error) && error.response?.status === 404;
   }
 
-  private fetchNativeTokenAssets = async (): Promise<{
-    tokens: NativeTokenModel[];
-    complete: boolean;
-  }> => {
+  // A row without its identifying fields would break every token map built from it.
+  private static isValidNativeRow(row: unknown): boolean {
+    const value = row as Partial<Record<'denom' | 'symbol', unknown>> | null;
+    return isNonEmptyString(value?.denom) && isNonEmptyString(value?.symbol);
+  }
+
+  private static isValidGRC20Row(row: unknown): boolean {
+    const value = row as Partial<Record<'pkg_path' | 'symbol', unknown>> | null;
+    return isNonEmptyString(value?.pkg_path) && isNonEmptyString(value?.symbol);
+  }
+
+  /** Valid rows of a document body; complete only when every row is valid. */
+  private static validRows<T>(
+    body: unknown,
+    isValid: (row: unknown) => boolean,
+  ): { rows: T[]; complete: boolean; received: boolean } {
+    if (!Array.isArray(body)) {
+      return { rows: [], complete: false, received: false };
+    }
+    const rows = body.filter(isValid) as T[];
+    return { rows, complete: rows.length === body.length, received: true };
+  }
+
+  private fetchNativeTokenAssets = async (): Promise<TokenResourceDocument<NativeTokenModel>> => {
     const requestUri
       = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/gno-native/${this.networkId}.json`;
+    const fallback = (): NativeTokenModel[] =>
+      DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId }));
     return this.networkInstance
       .get<NativeTokenResponse>(requestUri)
-      .then(response => ({
-        tokens: TokenMapper.fromNativeTokenMetainfos(this.networkId, response.data),
-        complete: true,
-      }))
+      .then((response) => {
+        const { rows, complete, received } = TokenRepository.validRows<
+          NativeTokenResponse[number]
+        >(response.data, TokenRepository.isValidNativeRow);
+        const tokens = TokenMapper.fromNativeTokenMetainfos(this.networkId, rows);
+        return { tokens: tokens.length > 0 ? tokens : fallback(), complete, received };
+      })
       .catch(error => ({
-        tokens: DEFAULT_TOKEN_METAINFOS.map(token => ({ ...token, networkId: this.networkId })),
+        tokens: fallback(),
         complete: TokenRepository.isMissingResource(error),
+        received: false,
       }));
   };
 
-  private fetchGRC20TokenAssets = async (): Promise<{
-    tokens: GRC20TokenModel[];
-    complete: boolean;
-  }> => {
+  private fetchGRC20TokenAssets = async (): Promise<TokenResourceDocument<GRC20TokenModel>> => {
     const requestUri = TokenRepository.GNO_TOKEN_RESOURCE_URI + `/grc20/${this.networkId}.json`;
     return this.networkInstance
       .get<GRC20TokenResponse>(requestUri)
-      .then(response => ({
-        tokens: TokenMapper.fromGRC20TokenMetainfos(this.networkId, response.data),
-        complete: true,
-      }))
-      .catch(error => ({ tokens: [], complete: TokenRepository.isMissingResource(error) }));
+      .then((response) => {
+        const { rows, complete, received } = TokenRepository.validRows<
+          GRC20TokenResponse[number]
+        >(response.data, TokenRepository.isValidGRC20Row);
+        const tokens = TokenMapper.fromGRC20TokenMetainfos(this.networkId, rows);
+        return { tokens, complete, received };
+      })
+      .catch(error => ({
+        tokens: [],
+        complete: TokenRepository.isMissingResource(error),
+        received: false,
+      }));
   };
 
   /**

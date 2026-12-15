@@ -35,7 +35,7 @@ export function buildTokenMetaMap(tokens: TokenModel[]): Record<string, TokenMod
     }
     if (isGRC20TokenModel(current)) {
       acc[current.tokenId] = current;
-      if (!(current.pkgPath in acc)) {
+      if (typeof current.pkgPath === 'string' && !(current.pkgPath in acc)) {
         acc[current.pkgPath] = current;
       }
     }
@@ -49,6 +49,9 @@ export function buildTokenLogoMap(tokens: TokenModel[]): Record<string, string |
     const image = current.image || null;
     if (isGRC20TokenModel(current)) {
       accum[current.tokenId] = image;
+      if (typeof current.pkgPath !== 'string') {
+        return accum;
+      }
       const pkgKey = makeTokenKeyByPackagePath(current.pkgPath);
       if (!(pkgKey in accum)) {
         accum[pkgKey] = image;
@@ -94,4 +97,29 @@ export function resolveTransactionTokenImage(
   accountLogoMap: Record<string, string | null>,
 ): string | null {
   return resourceLogoMap[denom] || accountLogoMap[denom] || null;
+}
+
+/** Content revision of what history rows resolve (keys, symbols, decimals, logos). */
+export function tokenResolutionRevision(
+  metaMap: Record<string, TokenModel>,
+  ...logoMaps: Record<string, string | null>[]
+): string {
+  // FNV-1a (32-bit); 0x1e separates entries.
+  let hash = 0x811c9dc5;
+  const add = (text: string): void => {
+    for (let i = 0; i < text.length; i++) {
+      hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+    }
+    hash = Math.imul(hash ^ 0x1e, 0x01000193);
+  };
+  for (const [key, token] of Object.entries(metaMap)) {
+    add(`${key}\u0000${token.symbol}\u0000${token.decimals}`);
+  }
+  logoMaps.forEach((logoMap, index) => {
+    add(`#${index}`);
+    for (const [key, image] of Object.entries(logoMap)) {
+      add(`${key}\u0000${image ?? ''}`);
+    }
+  });
+  return (hash >>> 0).toString(16);
 }
