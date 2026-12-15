@@ -56,7 +56,7 @@ export interface DappRequestFlow {
   isTransaction: boolean;
   // Set for a sign-arbitrary request.
   signMessage: DappSignMessageView | undefined;
-  // The requester's site is on the verified list and bound to this request's answer.
+  // The requester's site is on the verified list and bound to this request's answer; never for transactions.
   originVerified: boolean;
   title: string;
   approveLabel: string;

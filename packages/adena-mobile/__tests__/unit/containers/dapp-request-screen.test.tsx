@@ -111,6 +111,17 @@ describe('DappRequestScreen', () => {
     expect(screen.queryByText('Unverified app')).toBeNull();
   });
 
+  it('shows a transaction from a listed site as unverified', async () => {
+    const { env, address } = await setupWallet();
+
+    activate({ ...callRequest(address), callback: 'https://app.gnoswap.io/cb' });
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByText('app.gnoswap.io')).toBeTruthy();
+    expect(screen.queryByTestId('dapp-verified')).toBeNull();
+    expect(screen.getByTestId('dapp-identity-notice')).toHaveTextContent(/^Unverified app\./);
+  });
+
   it('signs a message for a connected site after the transaction biometric check', async () => {
     const { env, address } = await setupWallet();
     const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics')

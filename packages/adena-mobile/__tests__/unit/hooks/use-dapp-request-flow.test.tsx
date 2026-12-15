@@ -346,6 +346,23 @@ describe('useDappRequestFlow', () => {
     expect(blocked.result.current).toMatchObject({ risk: { level: 'malicious', subject: 'app' }, canApprove: false });
   });
 
+  it('never marks a transaction site verified, even from a listed callback', async () => {
+    const at = (method: DappMethod): DappRequest =>
+      ({ ...request(method), callbackOrigin: 'https://app.gnoswap.io', callbackUrl: 'https://app.gnoswap.io/cb' } as DappRequest);
+
+    for (const method of [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST]) {
+      const dapp = createDapp();
+
+      dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+      const { result } = await setup(dapp, at(method));
+
+      expect(result.current.originVerified).toBe(false);
+      // The realm policy still decides the transaction's own risk.
+      await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
+      expect(result.current.originVerified).toBe(false);
+    }
+  });
+
   it('flags any request from a blocked site before it is prepared', async () => {
     const dapp = createDapp();
     const { result } = await setup(dapp, { ...request(DappMethod.SIGN_AND_BROADCAST), callbackOrigin: 'https://app.evil.example' } as DappRequest);

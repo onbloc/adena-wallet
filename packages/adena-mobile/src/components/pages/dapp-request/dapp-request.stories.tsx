@@ -22,7 +22,8 @@ const meta = {
   args: {
     title: 'Transaction request',
     origin: 'https://gnoswap.io',
-    originVerified: true,
+    // Transactions never verify the site; only connect and message signatures can.
+    originVerified: false,
     accountName: '123123123',
     risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.CONTRACT },
     messages: SWAP_MESSAGES,
@@ -75,6 +76,8 @@ export const SignMessage: Story = {
   args: {
     title: 'Request from GnoSwap',
     approveLabel: 'Sign',
+    origin: 'https://app.gnoswap.io',
+    originVerified: true,
     risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.APP },
     signMessage: { message: 'Sign in to GnoSwap\n\nNonce: 8c1f2a', purpose: 'auth/SignIn', origin: 'https://app.gnoswap.io' },
     network: 'Gno.land Mainnet',

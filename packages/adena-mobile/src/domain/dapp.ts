@@ -167,13 +167,24 @@ export const isOriginBound = (request: Pick<DappRequest, 'callbackOrigin' | 'cal
   return callbackHost !== undefined && `https://${callbackHost.toLowerCase()}` === request.callbackOrigin.toLowerCase();
 };
 
-// Blocked sites are malicious even when only claimed; verified needs an https origin the transport binds to the answer.
-export const classifyOrigin = (request: Pick<DappRequest, 'callbackOrigin' | 'callbackUrl'>, policy: OriginPolicy): DappRisk => {
+// Methods whose only output is the answer itself, so a callback bound to the site can vouch for it.
+// A transaction signature takes effect (or can be broadcast) wherever the answer goes, so it never verifies the site.
+const ANSWER_ONLY: Record<DappMethod, boolean> = {
+  [DappMethod.CONNECT]: true,
+  [DappMethod.SIGN_ARBITRARY]: true,
+  [DappMethod.SIGN_TRANSACTION]: false,
+  [DappMethod.SIGN_AND_BROADCAST]: false,
+};
+
+// Blocked sites are malicious even when only claimed; verified needs an answer-only method and an https origin the transport binds to the answer.
+export const classifyOrigin = (request: Pick<DappRequest, 'method' | 'callbackOrigin' | 'callbackUrl'>, policy: OriginPolicy): DappRisk => {
   const host = HTTPS_HOST.exec(request.callbackOrigin)?.[1]?.toLowerCase();
 
   if (host && matchesDomain(host, policy.blocked)) {
     return DappRisk.MALICIOUS;
   }
 
-  return host && isOriginBound(request) && matchesDomain(host, policy.verified) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
+  const vouchable = ANSWER_ONLY[request.method] === true && isOriginBound(request);
+
+  return host && vouchable && matchesDomain(host, policy.verified) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
 };
