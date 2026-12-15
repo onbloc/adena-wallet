@@ -355,6 +355,7 @@ describe('useTokenPrices', () => {
           resolveNext(ALL_PRICES);
         });
         await waitFor(() => expect(second.result.current.isQuotePartial).toBe(false));
+        expect(second.result.current.isQuoteIncomplete).toBe(false);
         expect(second.result.current.tokenPrices).toEqual(ALL_PRICES);
       });
 
@@ -417,7 +418,36 @@ describe('useTokenPrices', () => {
           vi.advanceTimersByTime(1);
         });
         expect(second.result.current.isQuotePartial).toBe(false);
+        // Still pending: the total must stay withheld, not read as complete.
+        expect(second.result.current.isQuoteIncomplete).toBe(true);
         expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toEqual(GNOT_PRICE);
+      });
+
+      it('keeps a partial stand-in incomplete after the timeout until the answer', async () => {
+        vi.useFakeTimers();
+        mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+        first.unmount();
+
+        const { resolveNext } = mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST, ...REQUESTS]), { wrapper });
+        act(() => {
+          vi.advanceTimersByTime(5_000);
+        });
+        expect(second.result.current.isQuotePartial).toBe(false);
+        expect(second.result.current.isQuoteIncomplete).toBe(true);
+
+        await act(async () => {
+          resolveNext(ALL_PRICES);
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(second.result.current.isQuoteIncomplete).toBe(false);
+        expect(second.result.current.tokenPrices).toEqual(ALL_PRICES);
       });
 
       it('does not let another token set\'s deadline end a remount wait', () => {

@@ -264,8 +264,10 @@ export const WalletMain = (): JSX.Element => {
   // Until the first quotes land, the screen cannot tell whether it is in USD
   // mode, so the headline and rows stay on skeletons instead of flipping.
   // Quotes reused from before a remount may miss a holding; the total and that
-  // row wait for the current answer rather than show a partial sum.
-  const { tokenPrices, isAwaitingQuotes, isQuotePartial } = useTokenPrices(priceRequests);
+  // row wait for the current answer, and past the wait limit the total is
+  // withheld rather than shown as a partial sum.
+  const { tokenPrices, isAwaitingQuotes, isQuoteIncomplete, isQuotePartial }
+    = useTokenPrices(priceRequests);
 
   const tokens = useMemo<MainToken[]>(() => {
     return displayedBalances.map((tokenBalance) => {
@@ -420,7 +422,7 @@ export const WalletMain = (): JSX.Element => {
           ? (
               <MainTotalPrice
                 value={portfolioValue}
-                unavailable={portfolioUnavailable}
+                unavailable={portfolioUnavailable || isQuoteIncomplete}
                 loading={portfolioIncomplete || isQuotePartial}
               />
             )

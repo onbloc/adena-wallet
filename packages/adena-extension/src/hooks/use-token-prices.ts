@@ -121,8 +121,11 @@ export const useTokenPrices = (
   isAwaitingQuotes: boolean;
   /**
    * The quotes are a stand-in that never asked about some requested token, so
-   * a total summed from them would be partial (bounded by QUOTE_WAIT_LIMIT).
+   * a total summed from them would be partial. Holds until the current query
+   * answers, whatever the wait limit.
    */
+  isQuoteIncomplete: boolean;
+  /** `isQuoteIncomplete` while still worth waiting on (bounded by QUOTE_WAIT_LIMIT). */
   isQuotePartial: boolean;
 } => {
   const { tokenPriceService } = useAdenaContext();
@@ -182,11 +185,12 @@ export const useTokenPrices = (
       && !waitState.settled.has(sourceId)
       && !waitState.timedOut.has(toWaitKey(sourceId, requestKey));
   const waiting = canWait && !hasUsableQuotes;
-  const partial
-    = canWait
-      && hasUsableQuotes
+  const incomplete
+    = quotable
+      && isCurrentSource
       && isPlaceholderData
       && quotableRequests.some(request => !data.requestIds.includes(toRequestId(request)));
+  const partial = canWait && hasUsableQuotes && incomplete;
 
   useEffect(() => {
     waitState.listeners.add(notifyExpired);
@@ -215,6 +219,7 @@ export const useTokenPrices = (
     isFetched: isFetched && isCurrentSource,
     isError,
     isAwaitingQuotes: waiting,
+    isQuoteIncomplete: incomplete,
     isQuotePartial: partial,
   };
 };

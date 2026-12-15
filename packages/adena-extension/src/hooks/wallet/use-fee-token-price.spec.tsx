@@ -45,6 +45,7 @@ beforeEach(() => {
     isFetched: true,
     isError: false,
     isAwaitingQuotes: false,
+    isQuoteIncomplete: false,
     isQuotePartial: false,
   });
 });
@@ -92,7 +93,7 @@ describe('useFeeTokenPrice', () => {
 
   it('reports a quote that has not arrived yet as loading', () => {
     setNetwork('gnoland-1');
-    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: false, isAwaitingQuotes: true, isQuotePartial: false });
+    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: false, isAwaitingQuotes: true, isQuoteIncomplete: false, isQuotePartial: false });
 
     const { result } = renderHook(() => useFeeTokenPrice('GNOT'));
 
@@ -103,7 +104,7 @@ describe('useFeeTokenPrice', () => {
   // waiting on a quote that is not coming.
   it('stops waiting once the quote request has failed', () => {
     setNetwork('gnoland-1');
-    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: true, isAwaitingQuotes: false, isQuotePartial: false });
+    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: true, isAwaitingQuotes: false, isQuoteIncomplete: false, isQuotePartial: false });
 
     const { result } = renderHook(() => useFeeTokenPrice('GNOT'));
 
@@ -113,7 +114,7 @@ describe('useFeeTokenPrice', () => {
   // An unquotable token has nothing to wait for, so the amount shows at once.
   it('never waits for a token nothing can quote', () => {
     setNetwork('gnoland-1');
-    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: false, isAwaitingQuotes: false, isQuotePartial: false });
+    mockedUseTokenPrices.mockReturnValue({ tokenPrices: {}, isFetched: false, isError: false, isAwaitingQuotes: false, isQuoteIncomplete: false, isQuotePartial: false });
 
     const { result } = renderHook(() => useFeeTokenPrice('PHOTON'));
 
