@@ -113,31 +113,32 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
   };
 
-  // Chosen on the protect step: turns on App access, then Transactions. A failure or cancel never blocks onboarding.
-  const enableBiometricsIfChosen = async (): Promise<void> => {
+  // Chosen on the protect step: turns on App access, then Transactions. A failure or cancel never blocks onboarding;
+  // it returns the warning to show once the backup outcome is known too.
+  const enableBiometricsIfChosen = async (): Promise<string | null> => {
     let label: string;
 
     try {
       const kind = enableBiometrics ? await walletService.getBiometryKind() : null;
 
       if (!kind) {
-        return;
+        return null;
       }
 
       label = getBiometryLabel(kind) ?? 'Biometrics';
       await walletService.enableBiometricUnlock(password, ENABLE_BIOMETRICS_PROMPT);
     }
     catch {
-      showToast('Biometric unlock could not be enabled', 'warning');
-      return;
+      return 'Biometric unlock could not be enabled';
     }
 
     // App access stays on when only this second prompt fails or is cancelled.
     try {
       await walletService.enableTransactionBiometrics(ENABLE_BIOMETRICS_PROMPT);
+      return null;
     }
     catch {
-      showToast(`${label} is on for unlocking, but not for transactions. You can turn it on in Settings.`, 'warning');
+      return `${label} is on for unlocking, but not for transactions. You can turn it on in Settings.`;
     }
   };
 
@@ -219,7 +220,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         }
       }
 
-      await enableBiometricsIfChosen();
+      const biometricWarning = await enableBiometricsIfChosen();
       const backup = await createCloudBackupIfChosen();
       const provider = cloudProviderName(cloudBackupService.provider);
 
@@ -227,15 +228,22 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         backupReminder.clear(keyringToBackUp);
       }
 
+      const backupNotice = backup === 'failed'
+        ? `${provider} backup did not finish. Back up your recovery phrase from Home.`
+        : backup === 'pending' ? `${provider} is still uploading your backup.` : null;
+      // There is one toast slot, so both outcomes share it rather than one replacing the other.
+      const notices = [biometricWarning, backupNotice].filter((notice): notice is string => notice !== null);
+
+      if (notices.length > 0) {
+        showToast(
+          notices.length === 1 ? notices[0] : notices.map(notice => (/[.!?]$/.test(notice) ? notice : `${notice}.`)).join(' '),
+          biometricWarning || backup === 'failed' ? 'warning' : 'info',
+        );
+      }
+
       if (backup === 'confirmed') {
         setBackedUpTo(provider);
         return;
-      }
-      else if (backup === 'failed') {
-        showToast(`${provider} backup did not finish. Back up your recovery phrase from Home.`, 'warning');
-      }
-      else if (backup === 'pending') {
-        showToast(`${provider} is still uploading your backup.`, 'info');
       }
 
       await leave();

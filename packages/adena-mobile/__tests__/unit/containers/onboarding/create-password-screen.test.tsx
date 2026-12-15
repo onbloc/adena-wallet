@@ -253,6 +253,53 @@ describe('CreatePasswordScreen', () => {
     }
   });
 
+  it.each([
+    ['fails', () => cloudBackupService.createBackup.mockRejectedValue(new Error('offline')), 'iCloud backup did not finish. Back up your recovery phrase from Home.'],
+    ['is still uploading', () => cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp', uploading: {} }), 'iCloud is still uploading your backup.'],
+  ])('reports both outcomes when the Transactions prompt is cancelled and the backup %s', async (_case, arrange, backupNotice) => {
+    useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
+    walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+    walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
+    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    arrange();
+    await fillAndSubmit();
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    expect(useToastStore.getState().toast).toMatchObject({
+      tone: 'warning',
+      message: `Face ID is on for unlocking, but not for transactions. You can turn it on in Settings. ${backupNotice}`,
+    });
+  });
+
+  it('ends both failed biometric unlock and a failed backup with a sentence each', async () => {
+    useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
+    walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+    walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+    walletService.enableBiometricUnlock.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    cloudBackupService.createBackup.mockRejectedValue(new Error('offline'));
+    await fillAndSubmit();
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    expect(useToastStore.getState().toast?.message).toBe('Biometric unlock could not be enabled. iCloud backup did not finish. Back up your recovery phrase from Home.');
+  });
+
+  it('shows the Transactions warning with the backup confirmation when the backup succeeds', async () => {
+    useOnboardingStore.setState({ enableBiometrics: true, backupPassword: 'violet orbit lantern 42' });
+    walletService.getBiometryKind.mockResolvedValue(BiometryKind.FACE);
+    walletService.createWallet.mockResolvedValue({ keyringId: 'hd-1' });
+    walletService.enableBiometricUnlock.mockResolvedValue(undefined);
+    walletService.enableTransactionBiometrics.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED));
+    cloudBackupService.createBackup.mockResolvedValue({ kind: 'backedUp' });
+    await fillAndSubmit();
+
+    expect(await screen.findByText('Backed up to iCloud')).toBeTruthy();
+    expect(useToastStore.getState().toast).toMatchObject({
+      tone: 'warning',
+      message: 'Face ID is on for unlocking, but not for transactions. You can turn it on in Settings.',
+    });
+  });
+
   it('clears the reminder once the cloud upload is confirmed, and sets none when the phrase was already saved', async () => {
     const backupReminder = { require: jest.fn(), clear: jest.fn() };
 
