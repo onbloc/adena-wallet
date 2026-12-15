@@ -321,6 +321,69 @@ describe('HomeScreen', () => {
     expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: sent('h1') });
   });
 
+  it('opens the app’s Activity tab for an Activity request the first-wallet layout cannot show', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    stubHistory(env, []);
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Activity'));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(navigation.setParams).toHaveBeenCalledWith({ tab: undefined });
+    expect(screen.queryByRole('tab')).toBeNull();
+
+    // Once the wallet gets funds, Home opens on Tokens rather than the earlier request.
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '1500000' });
+    await refresh();
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    expect(screen.getByRole('tab', { name: 'Tokens' }).props.accessibilityState.selected).toBe(true);
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows to the app’s Activity tab when a send without history support leaves the Activity tab on a first wallet', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    // Cached balances still show the funds when the send completes.
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Activity'));
+    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not pull a backgrounded Home to the Activity tab when it turns into a first wallet', async () => {
+    const { env } = await setupWallet();
+
+    stubAssets(env, { price: { usd: 2, change24h: 1 } });
+    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+    jest.spyOn(env.container.activityService, 'isSupported').mockReturnValue(false);
+    const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+    navigation.isFocused.mockReturnValue(false);
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '0' });
+    await refresh();
+    expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+
+    // Funds coming back show Tokens, not the stale Activity selection.
+    jest.spyOn(env.container.tokenService, 'getBalances').mockResolvedValue({ ugnot: '1500000' });
+    await refresh();
+    await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+    expect(screen.getByRole('tab', { name: 'Tokens' }).props.accessibilityState.selected).toBe(true);
+  });
+
   it('shows the first-wallet setup cards and Explore tokens while the wallet has no balance and no history', async () => {
     const { env, account, network } = await setupWallet();
     const native = stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });

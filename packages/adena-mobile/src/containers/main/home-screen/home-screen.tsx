@@ -133,6 +133,20 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   // Until balances (and, for an empty wallet, history) settle, either layout could follow.
   const layoutPending = !viewOnly && (assetsLoading || waitingForHistory);
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
+
+  // The first-wallet layout has no tabs, so Activity asked of Home (a send, a notification) opens the Activity tab of the app.
+  // A layout that turns first-wallet while Home is in the background just drops the selection.
+  useEffect(() => {
+    if (!firstWallet || tab !== 'activity') {
+      return;
+    }
+
+    setTab('tokens');
+
+    if (navigation.isFocused()) {
+      navigation.navigate('Activity');
+    }
+  }, [firstWallet, navigation, tab]);
   const { series, refetch: refetchSeries } = usePortfolioSeries(wallet.assets, network, !emptyWallet);
   const seriesTrend = series.length > 1 ? changeTrend(series[0] > 0 ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : null) : Trend.NEUTRAL;
   const pull = usePullToRefresh(() => {
