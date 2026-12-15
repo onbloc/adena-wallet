@@ -548,7 +548,7 @@ describe('HomeScreen', () => {
       tokenId: native.id,
       networkId: network.id,
       range: ChartRange.ONE_DAY,
-      chart: [{ timestamp: 1, priceUsd: 1.8 }, { timestamp: 2, priceUsd: 1.9 }, { timestamp: 3, priceUsd: 2 }],
+      chart: [{ timestamp: 0, priceUsd: 1.8 }, { timestamp: 900_000, priceUsd: 1.9 }, { timestamp: 1_000_000, priceUsd: 2 }],
     });
 
     await renderScreen(HomeScreen, { env });

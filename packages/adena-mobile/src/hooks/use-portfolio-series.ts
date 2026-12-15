@@ -7,10 +7,12 @@ import { Network } from '../domain/network';
 import { AssetView } from '../presenters/asset.presenter';
 import { buildPortfolioSeries } from '../presenters/portfolio.presenter';
 import { queryKeys } from '../queries/query-keys';
+import { RANGE_WINDOWS } from '../repositories/market-data.repository';
 
 const MARKET_STALE_MS = 60_000;
 // The 1D chart moves in 15-minute candles; a few minutes keeps the line current without polling each candle.
 const MARKET_REFRESH_MS = 5 * 60_000;
+const CANDLE_MS = RANGE_WINDOWS[ChartRange.ONE_DAY].interval * 1000;
 
 export interface UsePortfolioSeriesReturn {
   series: number[];
@@ -53,7 +55,7 @@ export const usePortfolioSeries = (assets: AssetView[], network: Network, enable
         quantity: Number(asset.amount) / 10 ** asset.token.decimals,
         currentUsd: asset.usdValue ?? 0,
         chart: charts[index] ?? [],
-      })))), [charts, holdings, pending]);
+      })), CANDLE_MS)), [charts, holdings, pending]);
 
   const refetch = (): Promise<unknown> => Promise.all(holdings.map(asset => queryClient.refetchQueries({
     queryKey: queryKeys.marketData(network.id, asset.token.id, ChartRange.ONE_DAY),
