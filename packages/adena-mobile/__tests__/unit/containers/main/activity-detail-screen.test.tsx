@@ -1,5 +1,5 @@
 import Clipboard from '@react-native-clipboard/clipboard';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Linking } from 'react-native';
 
@@ -137,6 +137,30 @@ describe('ActivityDetailScreen', () => {
     expect(await screen.findByText('4.550753 GNS')).toBeTruthy();
     expect(screen.getByText('1 GNOT')).toBeTruthy();
     expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK, 'SWAP');
+  });
+
+  it('fills in a swap the indexer had not detailed yet while the screen stays open', async () => {
+    jest.useFakeTimers();
+
+    try {
+      const getSwap = jest.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sent: { value: '1000000', denom: 'ugnot' }, received: { value: '4550753', denom: 'gno.land/r/gnoswap/gns.GNS' } });
+      const swap: Activity = { hash: 'ABC', type: 'SWAP', typeName: 'Swap', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
+
+      await setup({ tokens: [GNOT, GNS], activity: swap, services: { activityService: { getSwap } } });
+      await waitFor(() => expect(getSwap).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText('4.550753 GNS')).toBeNull();
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(await screen.findByText('4.550753 GNS')).toBeTruthy();
+      expect(getSwap).toHaveBeenCalledTimes(2);
+    }
+    finally {
+      jest.useRealTimers();
+    }
   });
 
   it('loads an unwrap from the detail and shows it without a provider', async () => {
