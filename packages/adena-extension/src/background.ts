@@ -39,7 +39,7 @@ import {
 } from '@inject/message/methods/transaction-event';
 import { clearSessionStorageKeepingSettledPopups } from '@inject/message/settled-result-popups';
 
-import { initAccountChangeNotifier } from './inject/account-change/account-change-notifier';
+import { initWalletEventNotifier } from './inject/events/wallet-event-notifier';
 import { InjectionMessage, MessageHandler } from './inject/message';
 import {
   handleSidePanelOpenMessage,
@@ -52,7 +52,7 @@ const inMemoryProvider = new MemoryProvider();
 inMemoryProvider.init();
 initAgentHostBridge(inMemoryProvider);
 initSidePanelHost();
-initAccountChangeNotifier(inMemoryProvider);
+initWalletEventNotifier(inMemoryProvider);
 
 const transactionEventStore = new TransactionEventStore();
 
