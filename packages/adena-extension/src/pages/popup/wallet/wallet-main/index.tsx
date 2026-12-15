@@ -5,9 +5,10 @@ import IconSign from '@assets/icon-sign';
 import { CHAIN_ICON_MAP, COSMOS_TOKEN_ICON_MAP } from '@assets/icons/cosmos-icons';
 import {
   aggregateTokenValues,
-  getTokenPriceKey,
+  getTokenPriceKeyOf,
   makeTokenValue,
   PortfolioValue,
+  toTokenPriceRequest,
 } from '@common/utils/price-utils';
 import { MainActionButton, OfflineBanner } from '@components/atoms';
 import MainManageTokenButton from '@components/pages/main/main-manage-token-button/main-manage-token-button';
@@ -256,12 +257,7 @@ export const WalletMain = (): JSX.Element => {
   // `decimals` rides along because a token quoted under another asset (wugnot
   // under GNOT) needs it to restate that asset's price in its own unit.
   const priceRequests = useMemo<TokenPriceRequest[]>(
-    () =>
-      displayedBalances.map(({ tokenId, networkId, decimals }) => ({
-        tokenId,
-        networkId,
-        decimals,
-      })),
+    () => displayedBalances.map(toTokenPriceRequest),
     [displayedBalances],
   );
 
@@ -281,7 +277,7 @@ export const WalletMain = (): JSX.Element => {
       const tokenValue = parsed?.isFinite()
         ? makeTokenValue(
             displayValue,
-            tokenPrices[getTokenPriceKey(tokenBalance.tokenId, tokenBalance.networkId)],
+            tokenPrices[getTokenPriceKeyOf(tokenBalance)],
           )
         : null;
       return {
