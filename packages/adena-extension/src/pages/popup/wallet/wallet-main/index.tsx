@@ -16,6 +16,7 @@ import MainNetworkLabel from '@components/pages/main/main-network-label/main-net
 import MainTokenBalance from '@components/pages/main/main-token-balance/main-token-balance';
 import MainTotalPrice from '@components/pages/main/main-total-price/main-total-price';
 import TokenList, { TokenListItemState } from '@components/pages/wallet-main/token-list/token-list';
+import { getMainHeadlineState } from '@hooks/helpers/main-headline-state';
 import { getPortfolioBalanceState } from '@hooks/helpers/portfolio-balance-state';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useCurrentAccount } from '@hooks/use-current-account';
@@ -263,7 +264,11 @@ export const WalletMain = (): JSX.Element => {
 
   // Until the first quotes land, the screen cannot tell whether it is in USD
   // mode, so the headline and rows stay on skeletons instead of flipping.
-  const { tokenPrices, isAwaitingQuotes } = useTokenPrices(priceRequests);
+  // Quotes reused from before a remount may miss a holding; the total and that
+  // row wait for the current answer, and past the wait limit the total is
+  // withheld rather than shown as a partial sum.
+  const { tokenPrices, isAwaitingQuotes, isQuoteIncomplete, isQuotePartial }
+    = useTokenPrices(priceRequests);
 
   const tokens = useMemo<MainToken[]>(() => {
     return displayedBalances.map((tokenBalance) => {
@@ -335,13 +340,21 @@ export const WalletMain = (): JSX.Element => {
     for (const tokenBalance of currentBalances) {
       const key = `${tokenBalance.tokenId}:${tokenBalance.networkId}`;
       const error = errorNetworkIds.has(tokenBalance.networkId);
+      const quoteMissing = isQuotePartial && !tokenPrices[getTokenPriceKeyOf(tokenBalance)];
       map[tokenBalance.tokenId] = {
-        loading: !error && (isAwaitingQuotes || loadingTokenKeys.has(key)),
+        loading: !error && (isAwaitingQuotes || quoteMissing || loadingTokenKeys.has(key)),
         error,
       };
     }
     return map;
-  }, [currentBalances, loadingTokenKeys, errorNetworkIds, isAwaitingQuotes]);
+  }, [
+    currentBalances,
+    loadingTokenKeys,
+    errorNetworkIds,
+    isAwaitingQuotes,
+    isQuotePartial,
+    tokenPrices,
+  ]);
 
   const tokenImages = useMemo(() => {
     return tokens.map(token => token.logo);
@@ -394,6 +407,17 @@ export const WalletMain = (): JSX.Element => {
     return parsed.isFinite() ? parsed.toFormat() : '-';
   })();
 
+  const headline = getMainHeadlineState({
+    hasPortfolioValue: portfolioValue !== null,
+    portfolioUnavailable,
+    portfolioIncomplete,
+    isAwaitingQuotes,
+    isQuotePartial,
+    isQuoteIncomplete,
+    isMainBalanceLoading,
+    mainBalanceUnavailable: gnoBalanceUnavailable,
+  });
+
   return (
     <Wrapper $dimmed={sessionRevoked}>
       <div className='offline-banner-slot'>
@@ -406,12 +430,12 @@ export const WalletMain = (): JSX.Element => {
         />
       </div>
       <div className='token-balance-wrapper'>
-        {portfolioValue
+        {portfolioValue && headline.mode === 'usd'
           ? (
               <MainTotalPrice
                 value={portfolioValue}
-                unavailable={portfolioUnavailable}
-                loading={portfolioIncomplete}
+                unavailable={headline.unavailable}
+                loading={headline.loading}
               />
             )
           : (
@@ -420,7 +444,7 @@ export const WalletMain = (): JSX.Element => {
                   value: mainBalanceValue,
                   denom: mainTokenBalance === null ? '' : mainTokenBalance.denom,
                 }}
-                loading={isMainBalanceLoading || (isAwaitingQuotes && !gnoBalanceUnavailable)}
+                loading={headline.loading}
               />
             )}
       </div>

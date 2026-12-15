@@ -42,6 +42,8 @@ beforeEach(() => {
     isFetched: true,
     isError: false,
     isAwaitingQuotes: false,
+    isQuoteIncomplete: false,
+    isQuotePartial: false,
   });
 });
 
