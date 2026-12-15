@@ -68,6 +68,18 @@ describe('buildSwapMessages', () => {
     expect(approve).toEqual(call('gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '1000000']));
   });
 
+  it('approves through the registry when the route does not bind exactly the spender and the amount', () => {
+    for (const args of [['$spender'], ['$amount'], [ROUTER_ADDRESS, '$amount'], ['$spender', '1000000000000'], ['$spender', '$amount', '$spender'], ['$to', '$amount']]) {
+      const [approve] = buildSwapMessages(base({
+        input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args } },
+        output: { native: false, swapPath: WUGNOT },
+      }));
+
+      expect(approve.type).toBe(GnoMessageType.VM_RUN);
+      expect(JSON.stringify(approve)).toContain(`grc20reg0.Approve(0, cur, \\"${GNS}\\", address(\\"${ROUTER_ADDRESS}\\"), 1000000)`);
+    }
+  });
+
   describe('EXACT_OUT', () => {
     const GNOMIC = 'gno.land/r/nym-thegnomic001/gnomic.GNOMIC';
     const exactOut = (overrides: Partial<SwapMessagesInput>): SwapMessagesInput =>

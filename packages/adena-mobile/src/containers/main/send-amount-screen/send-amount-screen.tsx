@@ -33,6 +33,7 @@ interface PreparedTransfer {
   account: Account;
   network: Network;
   token: Token;
+  toAddress: string;
   amount: string;
   memo: string;
   draft: TransactionDraft;
@@ -90,8 +91,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const balance = asset?.amount;
   const baseAmount = useMemo(() => (isPositiveAmount(amount) ? toBaseUnit(amount, decimals) : '0'), [amount, decimals]);
   const exceedsBalance = balance !== undefined && compareAmount(baseAmount, balance) > 0;
-  const recipientName = addressBookService.findByAddress(toAddress)?.name
-    ?? accountService.getAccounts().find(item => accountService.getAddress(item, network) === toAddress)?.name;
+  const recipientNameOf = useCallback((address: string, of: Network): string | undefined => addressBookService.findByAddress(address)?.name
+    ?? accountService.getAccounts().find(item => accountService.getAddress(item, of) === address)?.name, [addressBookService, accountService]);
+  const recipientName = recipientNameOf(toAddress, network);
 
   // Read from the activity cache only, so opening Send never fetches history.
   const history = queryClient.getQueryData<InfiniteData<Page<Activity>>>(queryKeys.activities(network.id, account?.id ?? NO_ID_KEY, ActivityFilterKind.ALL));
@@ -115,8 +117,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         throw new Error('Select an account and token');
       }
 
-      const input = { account, network, token, amount: baseAmount, memo };
-      const draft = await transactionService.createTransferDraft({ ...input, toAddress });
+      const input = { account, network, token, toAddress, amount: baseAmount, memo };
+      const draft = await transactionService.createTransferDraft(input);
       const estimate = await transactionService.estimateFee(draft, account, network);
 
       return { ...input, draft, estimate };
@@ -185,21 +187,21 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return undefined;
     }
 
-    const { token: sent, amount: sentAmount, network: sentNetwork } = prepared;
+    const { token: sent, amount: sentAmount, network: sentNetwork, toAddress: recipient } = prepared;
     const fee = totalFee(feeSelection.fee.gasFee, prepared.estimate.storageDeposit);
 
     return {
       amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
       amountValue: formatTokenAmount(sentAmount, sent.decimals),
       amountFiatLabel: fiatOf(sentAmount, sent),
-      recipientName,
-      recipientAddress: toAddress,
+      recipientName: recipientNameOf(recipient, sentNetwork),
+      recipientAddress: recipient,
       fromName: prepared.account.name,
       memo: prepared.memo,
       feeLabel: feeLabelOf(fee, sentNetwork),
       fee: feeSelection.selectorProps,
     };
-  }, [feeSelection.fee, feeSelection.selectorProps, prepared, toAddress, recipientName, fiatOf, feeLabelOf]);
+  }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf]);
 
   const reviewing = prepared !== null;
 
@@ -255,9 +257,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return;
     }
 
-    const { account: sender, network: sentNetwork } = prepared;
+    const { account: sender, network: sentNetwork, toAddress: recipient } = prepared;
 
-    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientName ?? formatAddress(toAddress)}` };
+    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientNameOf(recipient, sentNetwork) ?? formatAddress(recipient)}` };
 
     sentRef.current = sent;
     sendingRef.current = true;

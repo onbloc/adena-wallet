@@ -1,11 +1,10 @@
-import { buildGrc20TransferMessage, resolveRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
+import { buildGrc20TransferMessage, resolveBoundRouteArgs, resolveRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
 import { getGrc20RegistryConfig } from '../../../../../src/resources';
 
 const config = getGrc20RegistryConfig('gnoland-1');
 const base = {
   caller: 'g1caller',
   registryKey: 'gno.land/r/demo/foo.FOO',
-  pkgPath: 'gno.land/r/demo/foo',
   toAddress: 'g1to',
   amount: '1500',
   config,
@@ -34,12 +33,49 @@ describe('resolveRouteArgs', () => {
   });
 });
 
+describe('resolveBoundRouteArgs', () => {
+  const values = { to: 'g1to', amount: '1500' };
+
+  it('resolves a route that binds every value exactly once, in any order and with literals', () => {
+    expect(resolveBoundRouteArgs({ name: 'T', args: ['$to', '$amount'] }, values)).toEqual(['g1to', '1500']);
+    expect(resolveBoundRouteArgs({ name: 'T', args: ['$amount', 'memo', '$$to', '$to'] }, values)).toEqual(['1500', 'memo', '$to', 'g1to']);
+  });
+
+  it('rejects a route that drops, repeats or adds a binding', () => {
+    for (const args of [['$to'], ['$amount'], [], ['g1attacker', '$amount'], ['$to', '1000000'], ['$to', '$amount', '$to'], ['$to', '$amount', '$amount'], ['$to', '$amount', '$owner'], ['$to', '$$amount']]) {
+      expect(resolveBoundRouteArgs({ name: 'T', args }, values)).toBeNull();
+    }
+  });
+
+  it('rejects empty values', () => {
+    expect(resolveBoundRouteArgs({ name: 'T', args: ['$to', '$amount'] }, { to: '', amount: '1500' })).toBeNull();
+  });
+});
+
 describe('buildGrc20TransferMessage', () => {
   it('uses a resolvable token route on the token package', () => {
     expect(buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args: ['$to', '$amount'] } })).toEqual({
       type: '/vm.m_call',
       value: { caller: 'g1caller', send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo', func: 'Transfer', args: ['g1to', '1500'] },
     });
+  });
+
+  it('never calls a route that leaves the recipient or the amount out of the call', () => {
+    for (const args of [['$to'], ['$amount'], ['g1attacker', '$amount'], ['$to', '1000000'], ['$amount', '$amount', '$to'], ['$to', '$amount', '$owner']]) {
+      const message = buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args } });
+
+      expect(message.type).toBe('/vm.m_run');
+      expect(runBody(message)).toContain(`grc20reg0.Transfer(0, cur, "${base.registryKey}", address("g1to"), 1500); return`);
+      expect(buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args }, config: { ...config, helperPath: 'gno.land/r/helper' } }))
+        .toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/helper', func: 'Transfer', args: [base.registryKey, 'g1to', '1500'] } });
+    }
+  });
+
+  it('calls the realm of the registry key and rejects keys without one', () => {
+    expect(buildGrc20TransferMessage({ ...base, registryKey: 'gno.land/r/demo/bar.BAR', route: { name: 'Transfer', args: ['$to', '$amount'] } }))
+      .toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/demo/bar' } });
+    expect(() => buildGrc20TransferMessage({ ...base, registryKey: 'weird', route: { name: 'Transfer', args: ['$to', '$amount'] } })).toThrow('invalid GRC20 token key');
+    expect(() => buildGrc20TransferMessage({ ...base, registryKey: 'gno.land/r/demo/foo' })).toThrow('invalid GRC20 token key');
   });
 
   it('skips an unresolvable route', () => {
@@ -68,10 +104,10 @@ describe('buildGrc20TransferMessage', () => {
   });
 
   it('escapes user-controlled values in the MsgRun body', () => {
-    const body = runBody(buildGrc20TransferMessage({ ...base, toAddress: 'g1"); panic("x', registryKey: 'k"\n' }));
+    const body = runBody(buildGrc20TransferMessage({ ...base, toAddress: 'g1"); panic("x', registryKey: 'gno.land/r/demo/foo.k"\n' }));
 
     expect(body).toContain('address("g1\\"); panic(\\"x")');
-    expect(body).toContain('Get("k\\"\\n")');
+    expect(body).toContain('Get("gno.land/r/demo/foo.k\\"\\n")');
   });
 
   it('keeps huge amounts as integer literals', () => {

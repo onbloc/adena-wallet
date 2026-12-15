@@ -159,12 +159,18 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
       }];
     }
 
+    // The review formats the raw amount with the listed decimals, so they must be the token's on-chain ones.
+    const onChain = await this.findChainToken(token.id, network);
+
+    if (!onChain || onChain.type !== TokenType.GRC20 || onChain.decimals !== token.decimals) {
+      throw new AppError(AppErrorCode.INVALID_TOKEN, `${token.symbol} details don’t match the chain. Sending is blocked for this token.`);
+    }
+
     const { routes } = await this.tokenResources.get(network).catch(() => ({ routes: {} as Record<string, never> }));
 
     return [buildGrc20TransferMessage({
       caller: fromAddress,
       registryKey: token.id,
-      pkgPath: token.pkgPath ?? parseRegistryKey(token.id)?.pkgPath ?? '',
       toAddress,
       amount,
       route: routes[token.id]?.transfer,

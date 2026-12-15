@@ -36,7 +36,6 @@ describe('GRC20 transfer messages', () => {
   const base = {
     caller: 'g1caller',
     registryKey: 'gno.land/r/demo/foo.FOO',
-    pkgPath: 'gno.land/r/demo/foo',
     toAddress: 'g1to',
     amount: '1500',
     config: getGrc20RegistryConfig('gnoland-1'),

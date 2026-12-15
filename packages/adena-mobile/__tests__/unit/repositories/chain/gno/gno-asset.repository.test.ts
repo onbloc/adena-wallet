@@ -228,6 +228,14 @@ describe('GnoAssetRepository', () => {
 
   describe('buildTransferMessages', () => {
     const params = { network, fromAddress: ADDRESS, toAddress: 'g1to', amount: '1000' };
+    // The registry entry of FOO, as findChainToken reads it.
+    const onChainFoo = (decimals = 6) => () => `("Foo" string)\n("FOO" string)\n(${decimals} int)`;
+    const setupFoo = (decimals?: number) => {
+      const context = setup();
+
+      context.gno.state.evaluate = onChainFoo(decimals);
+      return context;
+    };
 
     it('sends native coins with MsgSend', async () => {
       await expect(setup().repository.buildTransferMessages({ ...params, token: native })).resolves.toEqual([
@@ -236,7 +244,7 @@ describe('GnoAssetRepository', () => {
     });
 
     it('uses the curated transfer route', async () => {
-      const { repository, http } = setup();
+      const { repository, http } = setupFoo();
 
       withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'SafeTransfer', args: ['$to', '$amount'] } } } }]);
       await expect(repository.buildTransferMessages({ ...params, token: fooToken })).resolves.toEqual([{
@@ -245,35 +253,73 @@ describe('GnoAssetRepository', () => {
       }]);
     });
 
-    it('derives the package path from the token id when missing', async () => {
-      const { repository, http } = setup();
+    it('calls the realm named by the token id, whatever pkgPath the token carries', async () => {
+      const { repository, http } = setupFoo();
 
       withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
-      const [message] = await repository.buildTransferMessages({ ...params, token: { ...fooToken, pkgPath: undefined } });
 
-      expect(message).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/demo/foo' } });
+      for (const pkgPath of [undefined, 'gno.land/r/evil/foo']) {
+        const [message] = await repository.buildTransferMessages({ ...params, token: { ...fooToken, pkgPath } });
+
+        expect(message).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/demo/foo', args: ['g1to', '1000'] } });
+      }
     });
 
     it('falls back to a registry MsgRun without a route or when resources fail', async () => {
-      const { repository } = setup();
+      const { repository } = setupFoo();
       const [message] = await repository.buildTransferMessages({ ...params, token: fooToken });
 
       expect(message.type).toBe('/vm.m_run');
       expect(message.type === '/vm.m_run' && message.value.package.files[0].body).toContain(`grc20reg0.Transfer(0, cur, "${FOO}", address("g1to"), 1000)`);
 
-      const failing = setup();
+      const failing = setupFoo();
 
       jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockRejectedValueOnce(new Error('offline'));
       await expect(failing.repository.buildTransferMessages({ ...params, token: fooToken })).resolves.toMatchObject([{ type: '/vm.m_run' }]);
     });
 
-    it('uses an empty package path for unparseable ids without pkgPath', async () => {
-      const { repository, http } = setup();
-      const odd = { ...fooToken, id: 'weird', pkgPath: undefined };
+    it('falls back to the registry when the curated route leaves the recipient or amount out', async () => {
+      for (const args of [['$to'], ['$amount'], ['g1attacker', '$amount'], ['$to', '999999999'], ['$to', '$amount', '$to']]) {
+        const { repository, http } = setupFoo();
 
-      http.on(`${BASE}/grc20/${network.id}.json`, []);
-      jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockResolvedValueOnce({ tokens: [], complete: true, routes: { weird: { transfer: { name: 'Transfer', args: ['$to'] } } } });
-      await expect(repository.buildTransferMessages({ ...params, token: odd })).resolves.toMatchObject([{ type: '/vm.m_call', value: { pkg_path: '' } }]);
+        withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args } } } }]);
+        const [message] = await repository.buildTransferMessages({ ...params, token: fooToken });
+
+        expect(message.type).toBe('/vm.m_run');
+        expect(message.type === '/vm.m_run' && message.value.package.files[0].body).toContain(`grc20reg0.Transfer(0, cur, "${FOO}", address("g1to"), 1000)`);
+      }
+    });
+
+    it('blocks a token whose listed decimals differ from the chain', async () => {
+      const { repository, http } = setupFoo(4);
+
+      withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
+      await expect(repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toMatchObject({
+        code: 'INVALID_TOKEN',
+        message: 'FOO details don’t match the chain. Sending is blocked for this token.',
+      });
+    });
+
+    it('blocks a token the registry does not know, and unparseable ids', async () => {
+      const unknown = setup();
+
+      unknown.gno.state.evaluate = () => '("" string)\n("" string)\n(0 int)';
+      await expect(unknown.repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+
+      const odd = setupFoo();
+
+      jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockResolvedValue({ tokens: [], complete: true, routes: { weird: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } });
+      await expect(odd.repository.buildTransferMessages({ ...params, token: { ...fooToken, id: 'weird', pkgPath: undefined } })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+    });
+
+    it('builds nothing when the chain check fails', async () => {
+      const { repository, gno } = setup();
+
+      gno.state.evaluate = () => {
+        throw new Error('rpc down');
+      };
+
+      await expect(repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toThrow('rpc down');
     });
   });
 });

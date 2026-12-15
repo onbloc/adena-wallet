@@ -99,7 +99,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, rerender: () => rerender(tree()) };
+  return { transactionService, navigation, route, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen', () => {
@@ -676,6 +676,47 @@ describe('SendAmountScreen', () => {
     expect(await screen.findByText('insufficient funds')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('review-confirm'));
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows and sends the recipient the reviewed draft was built for, even if the params change under it', async () => {
+    const { transactionService, route, rerender } = await setup();
+    const other = 'g1other0000000000000000000000000000000000';
+
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByRole('button', { name: 'Send 1 GNOT' });
+    expect(transactionService.createTransferDraft).toHaveBeenCalledWith(expect.objectContaining({ toAddress: RECIPIENT, amount: '1000000', token: GNOT }));
+
+    route.params.toAddress = other;
+    await rerender();
+
+    expect(screen.getByLabelText(`To, ${RECIPIENT}`)).toBeTruthy();
+    expect(screen.queryByLabelText(`To, ${other}`)).toBeNull();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    const built = await transactionService.createTransferDraft.mock.results[0].value;
+
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(transactionService.signAndBroadcast.mock.calls[0][0]).toMatchObject({ messages: built.messages, memo: built.memo });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5' });
+  });
+
+  it('keeps the review closed when the token cannot be verified against the chain', async () => {
+    const FOO: Token = { id: 'gno.land/r/demo/foo.FOO', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'Foo', symbol: 'FOO', decimals: 6, pkgPath: 'gno.land/r/demo/foo', isNative: false };
+    const assets = walletAssets();
+
+    const { transactionService } = await setup(undefined, { tokenId: FOO.id });
+
+    jest.mocked(useWalletAssets).mockReturnValue({ ...assets, assets: [...assets.assets, { ...assets.assets[0], token: FOO, quantityLabel: '100 FOO' }] });
+    transactionService.createTransferDraft.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_TOKEN, 'FOO details don’t match the chain. Sending is blocked for this token.'));
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByText('FOO details don’t match the chain. Sending is blocked for this token.')).toBeTruthy();
+    expect(transactionService.createTransferDraft).toHaveBeenCalledWith(expect.objectContaining({ token: FOO, amount: '1000000' }));
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
   });
 
   it('reports a requested token that is not listed instead of sending the native coin', async () => {

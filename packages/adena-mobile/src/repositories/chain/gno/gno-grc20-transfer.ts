@@ -1,12 +1,13 @@
 import { Grc20RegistryConfig } from '../../../resources';
 import { GnoMessage, GnoMessageType } from './gno-messages';
 import { gnoLiteral } from './gno-qeval';
+import { parseRegistryKey } from './gno-token-key';
 import { Grc20RouteFunc } from './gno-token-resource.repository';
 
 export interface Grc20TransferInput {
   caller: string;
+  // "{pkgPath}.{symbol}": the only source of the realm a route calls.
   registryKey: string;
-  pkgPath: string;
   toAddress: string;
   amount: string;
   route?: Grc20RouteFunc;
@@ -43,11 +44,29 @@ export const resolveRouteArgs = (route: Grc20RouteFunc, values: Record<string, s
   return resolved;
 };
 
+type RouteValues = Partial<Record<'to' | 'from' | 'spender' | 'owner' | 'amount', string>>;
+
+// A route is used only when every given value is bound exactly once and no other placeholder appears,
+// so the call carries exactly the values the user reviewed.
+export const resolveBoundRouteArgs = (route: Grc20RouteFunc, values: RouteValues): string[] | null => {
+  const placeholders = route.args.filter(arg => arg.startsWith('$') && !arg.startsWith('$$')).map(arg => arg.slice(1));
+  const keys = Object.keys(values) as (keyof RouteValues)[];
+  const bound = placeholders.length === keys.length
+    && keys.every(key => Boolean(values[key]) && placeholders.filter(placeholder => placeholder === key).length === 1);
+
+  return bound ? resolveRouteArgs(route, values) : null;
+};
+
 // Same precedence as the extension: token route, chain helper realm, then a registry MsgRun.
 export const buildGrc20TransferMessage = (input: Grc20TransferInput): GnoMessage => {
-  const { caller, registryKey, pkgPath, toAddress, amount, route, config } = input;
+  const { caller, registryKey, toAddress, amount, route, config } = input;
+  const pkgPath = parseRegistryKey(registryKey)?.pkgPath;
 
-  const routeArgs = route ? resolveRouteArgs(route, { to: toAddress, amount }) : null;
+  if (!pkgPath) {
+    throw new Error('invalid GRC20 token key');
+  }
+
+  const routeArgs = route ? resolveBoundRouteArgs(route, { to: toAddress, amount }) : null;
 
   if (route && routeArgs) {
     return {
