@@ -95,7 +95,6 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   // Tokens switched off in Manage tokens; balances load only while the section is open.
   const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
   const [hiddenExpanded, setHiddenExpanded] = useState(false);
-  const hiddenBalances = useTokenBalancesQuery(account, network, hiddenExpanded ? hiddenTokens : []);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const thumbnails = useNftImages(network, (collections.data ?? []).map(collection => ({
@@ -123,17 +122,31 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const emptyWallet = wallet.status === 'ready' && !wallet.error
     && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
   const viewOnly = isWatchAccount(account);
-  // First-wallet home: a signing account with no balance and no history (when the network keeps history).
-  // Derived from the chain each time, so it ends for good once funds or a transaction show up.
-  // History counts once a page arrived (a failed refetch keeps it); offline before that it is unknown, not loading.
+  // An empty wallet also checks its hidden tokens, which are otherwise loaded only while the section is open.
+  const hiddenQueried = hiddenTokens.length > 0 && (hiddenExpanded || (emptyWallet && !viewOnly));
+  const hiddenBalances = useTokenBalancesQuery(account, network, hiddenQueried ? hiddenTokens : []);
+  // First-wallet home: a signing account with no balance (hidden tokens included), no NFT collection (hidden ones included)
+  // and no history (when the network keeps history). Derived from the chain each time, so it ends once anything shows up.
+  // Each check counts once it arrived (a failed refetch keeps it); failed or offline before that it is unknown, not loading.
   const history = activityList.listProps;
   const historyPending = history.supported && history.loading && !activityList.paused;
   const historyEmpty = !history.supported || (activityList.loaded && history.sections.length === 0);
-  const firstWallet = emptyWallet && !viewOnly && !historyPending && historyEmpty;
-  // An empty wallet waits for its history so the first-wallet layout does not swap in late.
-  const waitingForHistory = emptyWallet && !viewOnly && historyPending;
-  // Until balances (and, for an empty wallet, history) settle, either layout could follow.
-  const layoutPending = !viewOnly && (assetsLoading || waitingForHistory);
+  const nftsPending = collectionsQuery.isPending && collectionsQuery.fetchStatus === 'fetching';
+  const holdsNfts = (collectionsQuery.data?.length ?? 0) > 0;
+  const hiddenPending = hiddenQueried && hiddenBalances.fetchStatus === 'fetching'
+    && (hiddenBalances.isPending || hiddenBalances.isPlaceholderData);
+  const holdsHidden = !hiddenPending && hiddenTokens.some((token) => {
+    const amount = hiddenBalances.data?.[token.id];
+
+    return amount !== undefined && compareAmount(amount, '0') > 0;
+  });
+  const holdsNothing = !holdsNfts && !holdsHidden;
+  const checksPending = historyPending || nftsPending || hiddenPending;
+  const firstWallet = emptyWallet && !viewOnly && holdsNothing && !checksPending && historyEmpty;
+  // An empty wallet waits for these checks so the first-wallet layout does not swap in late.
+  const waitingForHoldings = emptyWallet && !viewOnly && holdsNothing && checksPending;
+  // Until balances (and, for an empty wallet, the checks above) settle, either layout could follow.
+  const layoutPending = !viewOnly && (assetsLoading || waitingForHoldings);
   const topTokens = useTopTokens(network, EXPLORE_TOKEN_LIMIT, firstWallet);
 
   // The first-wallet layout has no tabs, so Activity asked of Home (a send, a notification) opens the Activity tab of the app.
@@ -172,7 +185,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       collectionsQuery.refetch(),
       activityList.refetch(),
       refetchUnresolvedNftUris(queryClient, network.id),
-      ...(hiddenExpanded && hiddenTokens.length > 0 ? [hiddenBalances.refetch()] : []),
+      ...(hiddenQueried ? [hiddenBalances.refetch()] : []),
       ...(firstWallet ? [topTokens.refetch()] : [refetchSeries()]),
     ]);
   });
@@ -256,7 +269,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       headlineSeries={series}
       headlineSeriesTrend={seriesTrend}
       error={wallet.error ? toErrorMessage(wallet.error) : undefined}
-      assetsLoading={assetsLoading || waitingForHistory}
+      assetsLoading={assetsLoading || waitingForHoldings}
       assetPlaceholderCount={Math.min(wallet.tokens.length, MAX_PLACEHOLDER_ROWS)}
       assets={listedAssets.map(toAssetItem)}
       hiddenCount={hiddenTokens.length}
