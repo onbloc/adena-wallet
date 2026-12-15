@@ -1,5 +1,5 @@
 import Clipboard from '@react-native-clipboard/clipboard';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { AddWatchAccountScreen } from '../../../src/containers/main/add-watch-account-screen';
 import { isWatchAccount } from '../../../src/domain/account';
@@ -58,6 +58,41 @@ describe('AddWatchAccountScreen', () => {
     await fireEvent.press(screen.getByTestId('watch-submit'));
     await waitFor(() => expect(screen.getByTestId('watch-error')).toHaveTextContent('This wallet is already added'));
     expect(env.container.accountService.getAccounts()).toHaveLength(1);
+  });
+
+  it('shows a registered username as valid, like an address, once it resolves', async () => {
+    await setup();
+
+    await fireEvent.changeText(screen.getByTestId('watch-input'), 'nobody');
+    await act(() => new Promise(resolve => setTimeout(resolve, 600)));
+    expect(screen.getByTestId('watch-paste')).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByTestId('watch-input'), 'moul');
+    await waitFor(() => expect(screen.queryByTestId('watch-paste')).toBeNull());
+
+    // Editing drops the valid state right away, before the next lookup.
+    await fireEvent.changeText(screen.getByTestId('watch-input'), 'mou');
+    expect(screen.getByTestId('watch-paste')).toBeTruthy();
+  });
+
+  it('applies only the latest input’s lookup when answers arrive out of order', async () => {
+    const { env } = await setup();
+    const pending: Record<string, (value: string) => void> = {};
+    const evaluate = jest.fn((_pkgPath: string, expression: string) => new Promise<string>((resolve) => {
+      pending[expression] = resolve;
+    }));
+
+    env.gno.state.evaluate = evaluate as unknown as typeof env.gno.state.evaluate;
+    await fireEvent.changeText(screen.getByTestId('watch-input'), 'moul');
+    await waitFor(() => expect(pending[buildResolveUsernameExpression('moul')]).toBeDefined());
+    await fireEvent.changeText(screen.getByTestId('watch-input'), 'nobody');
+    await waitFor(() => expect(pending[buildResolveUsernameExpression('nobody')]).toBeDefined());
+
+    // The newer lookup fails first; the older one then resolves but belongs to text that is gone.
+    await act(async () => pending[buildResolveUsernameExpression('nobody')]('("" string)'));
+    await act(async () => pending[buildResolveUsernameExpression('moul')](`("${WATCHED}" string)`));
+    expect(screen.getByTestId('watch-input').props.value).toBe('nobody');
+    expect(screen.getByTestId('watch-paste')).toBeTruthy();
   });
 
   it('pastes from the clipboard', async () => {

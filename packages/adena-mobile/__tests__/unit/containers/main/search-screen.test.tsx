@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SearchScreen } from '../../../../src/containers/main/search-screen';
 import { Account } from '../../../../src/domain/account';
-import { Network } from '../../../../src/domain/network';
+import { ChainFamily, Network } from '../../../../src/domain/network';
 import { NftCollection } from '../../../../src/domain/nft';
 import { ManagedToken, Token, TokenSource, TokenType } from '../../../../src/domain/token';
+import { useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
+import { useSessionStore } from '../../../../src/stores/session.store';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
@@ -23,29 +25,37 @@ const COLLECTION: NftCollection = { id: 'gno.land/r/demo/gnomes', packagePath: '
 
 const HIDDEN: NftCollection = { ...COLLECTION, id: 'gno.land/r/demo/gnomes2', packagePath: 'gno.land/r/demo/gnomes2', name: 'Gnome Hidden' };
 
-// Three days before now, so the relative label does not depend on the clock.
-const EXPLORE_TOKEN = { id: 'gno.land/r/demo/foo.FOO', packagePath: 'gno.land/r/demo/foo', name: 'Foo', symbol: 'FOO', createdAt: new Date(Date.now() - 3 * 86_400_000 - 60_000).toISOString() };
-const MINT = { collectionId: 'gno.land/r/gnoswap/gnft.GNFT.0000000', packagePath: 'gno.land/r/gnoswap/gnft', collectionName: 'GNOSWAP NFT', nftId: '7', mintedAt: '2026-11-29T08:58:52Z' };
+const GNS = { ...REGISTRY_TOKEN, id: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', swapPath: 'gno.land/r/gnoswap/gns.GNS', verified: true, priceUsd: 0.3851, volume24hUsd: 481_680 };
+const SWAP_GNOT = { ...token(NETWORK.id), swapPath: 'gno.land/r/gnoland/wugnot.wugnot', verified: true, priceUsd: 1, volume24hUsd: 1_020_000 };
 
-const RISING = { collectionId: MINT.collectionId, packagePath: MINT.packagePath, name: 'GNOSWAP NFT', mints24h: 1, newHolders24h: 0, transfers24h: 2 };
-const RISING_COLLECTION = {
-  id: MINT.collectionId,
-  packagePath: MINT.packagePath,
-  name: 'GNOSWAP NFT',
-  symbol: 'GNFT',
-  ownedCount: 0,
-  supportsTokenUri: true,
-  supportsMetadata: true,
+// Beyond the loaded registry pages; only a full key finds it.
+const FOO_KEY = 'gno.land/r/demo/foo20.FOO';
+const FOO: Token = { ...REGISTRY_TOKEN, id: FOO_KEY, name: 'Foo Token', symbol: 'FOO' };
+const COSMOS: Network = { ...NETWORK, id: 'cosmos-test', family: ChainFamily.COSMOS, addressPrefix: 'cosmos' };
+
+const deferred = <T, >() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+
+  return { promise, resolve };
 };
 
-const setup = async () => {
+const lookupMock = (impl: (tokenId: string, network: Network) => Promise<Token | null> = async () => null) => jest.fn(impl);
+
+const setup = async ({
+  current = { network: NETWORK },
+  findToken = lookupMock(),
+  getTokenList = async (): Promise<ManagedToken[]> => [token(NETWORK.id)],
+} = {}) => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}` },
-    networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK, OTHER, CUSTOM], selectNetwork },
+    networkService: { getCurrentNetwork: () => current.network, getNetworks: () => [NETWORK, OTHER, CUSTOM], selectNetwork },
     tokenService: {
-      getTokenList: async () => [token(NETWORK.id)],
+      getTokenList,
       getCachedTokenList,
       searchRegistry: async () => ({ tokens: [REGISTRY_TOKEN, token(NETWORK.id)], total: 2 }),
     },
@@ -53,17 +63,17 @@ const setup = async () => {
       getEntries: () => [{ id: 'c1', name: 'Gnad', address: CONTACT_ADDRESS, createdAt: 0 }],
       getEntriesFor: () => [{ id: 'c1', name: 'Gnad', address: CONTACT_ADDRESS, createdAt: 0 }],
     },
-    chainRegistry: { forNetwork: () => ({ isValidAddress: () => true }) },
+    chainRegistry: { forNetwork: () => ({ isValidAddress: () => true }), assets: () => ({ findToken }) },
     nftService: {
       isSupported: () => true,
       getCollections: async () => [COLLECTION, HIDDEN],
       getPreferences: () => ({ hidden: [HIDDEN.packagePath], pinned: [] }),
       getTokenUri: async () => null,
     },
-    exploreService: {
+    swapService: { isSupported: () => true, getTokens: async () => [GNS, SWAP_GNOT] },
+    priceService: {
       isSupported: () => true,
-      getTokenHighlights: async () => ({ newlyAdded: [EXPLORE_TOKEN], mostActive: [{ ...EXPLORE_TOKEN, id: 'ugnot', name: 'Gno.land', symbol: 'GNOT', transfers24h: 3, deltaPct: null }] }),
-      getNftHighlights: async () => ({ justMinted: [MINT], rising: [RISING] }),
+      getPrices: async () => ({ [`ugnot:${NETWORK.id}`]: { tokenId: 'ugnot', networkId: NETWORK.id, usd: 1.24, change24h: 0.83 } }),
     },
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
@@ -75,15 +85,19 @@ const setup = async () => {
     </SafeAreaProvider>,
   );
 
-  return { navigation, selectNetwork, getCachedTokenList };
+  return { navigation, selectNetwork, getCachedTokenList, findToken, Wrapper };
 };
 
+const type = (value: string): Promise<void> => fireEvent.changeText(screen.getByLabelText('Search tokens, NFTs, and wallets'), value);
+
+const settle = (): Promise<void> => act(() => new Promise<void>((done) => {
+  setTimeout(done, 250);
+}));
+
 const search = async (value: string): Promise<void> => {
-  await fireEvent.changeText(screen.getByLabelText('Tokens, collections or address'), value);
+  await type(value);
   // Debounce plus the query cache settling.
-  await act(() => new Promise<void>((done) => {
-    setTimeout(done, 250);
-  }));
+  await settle();
 };
 
 describe('SearchScreen', () => {
@@ -91,31 +105,24 @@ describe('SearchScreen', () => {
     setTimeout(done, 0);
   })));
 
-  it('starts with the network highlights', async () => {
+  it('starts with the most traded tokens by volume and closes from the field', async () => {
     const { navigation } = await setup();
 
-    expect(await screen.findByText('Foo')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Gno.land, GNOT · New, 3 transfers' })).toBeTruthy();
-    await fireEvent.press(screen.getByRole('button', { name: 'Foo, FOO · Not added, 3d ago' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT · New, 3 transfers' }));
-    await fireEvent.press(screen.getByRole('tab', { name: 'NFTs' }));
+    expect(await screen.findByText('Top tokens')).toBeTruthy();
+    expect(screen.getByText('Volume')).toBeTruthy();
+    expect(await screen.findByText('▲ 0.83%')).toBeTruthy();
+    expect(screen.getByText('$1.24')).toBeTruthy();
+    expect(screen.getByText('$1.02M Vol')).toBeTruthy();
+    expect(screen.getByText('$0.3851')).toBeTruthy();
+    // No top bar; the field's close button leaves the page.
+    expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+    expect(screen.getAllByText(/^(Gno\.land|Gnoswap)$/).map(node => node.props.children)).toEqual(['Gno.land', 'Gnoswap']);
 
-    expect(await screen.findByText('GNOSWAP NFT #7')).toBeTruthy();
-    await fireEvent.press(screen.getByText('GNOSWAP NFT #7'));
-    await fireEvent.press(screen.getByText('GNOSWAP NFT'));
+    await fireEvent.press(screen.getByText('Gnoswap'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close search' }));
 
-    const collection = { ...RISING_COLLECTION };
-
-    expect(navigation.navigate.mock.calls).toEqual([
-      ['TokenDetails', { tokenId: EXPLORE_TOKEN.id }],
-      ['TokenDetails', { tokenId: 'ugnot' }],
-      ['NftDetail', {
-        collection,
-        item: { collectionId: MINT.collectionId, packagePath: MINT.packagePath, nftId: '7', name: 'GNOSWAP NFT', symbol: 'GNFT' },
-        viewOnly: true,
-      }],
-      ['NftCollection', { collection, allItems: true }],
-    ]);
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: GNS.id });
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
   it('searches only the current network', async () => {
@@ -149,7 +156,7 @@ describe('SearchScreen', () => {
     const { navigation } = await setup();
 
     await search('gnome sav');
-    expect(screen.queryByText('Accounts')).toBeNull();
+    expect(screen.queryByText('Wallets')).toBeNull();
 
     await search('g1acc');
     expect(screen.getByRole('button', { name: 'g1acc-1, Your account · A' })).toBeTruthy();
@@ -175,5 +182,171 @@ describe('SearchScreen', () => {
     await search('zzz');
 
     expect(screen.getByText('No results for "zzz"')).toBeTruthy();
+  });
+  describe('by full token key', () => {
+    it('finds a registry token beyond the loaded pages and opens its details with the lookup reused', async () => {
+      const findToken = lookupMock(async () => FOO);
+      const { navigation, Wrapper } = await setup({ findToken });
+
+      await search(`  ${FOO_KEY} `);
+      await fireEvent.press(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' }));
+
+      expect(findToken).toHaveBeenCalledTimes(1);
+      expect(findToken).toHaveBeenCalledWith(FOO_KEY, NETWORK);
+      expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: FOO_KEY });
+
+      // Token Details resolves the same token from the shared cache and offers Add.
+      const { result } = await renderHook(() => useUnlistedToken(ACCOUNT, NETWORK, FOO_KEY, true), { wrapper: Wrapper });
+
+      expect(result.current.token).toEqual(FOO);
+      expect(result.current.onAdd).toBeDefined();
+      expect(findToken).toHaveBeenCalledTimes(1);
+    });
+
+    it('matches the key exactly, keeping its case', async () => {
+      const findToken = lookupMock(async tokenId => (tokenId === FOO_KEY ? FOO : null));
+
+      await setup({ findToken });
+      await search(FOO_KEY.toLowerCase());
+
+      expect(findToken).toHaveBeenCalledWith(FOO_KEY.toLowerCase(), NETWORK);
+      expect(screen.queryByText('Foo Token')).toBeNull();
+      expect(screen.getByText(`No results for "${FOO_KEY.toLowerCase()}"`)).toBeTruthy();
+    });
+
+    it('shows the no-result state when the key is not registered or the lookup fails', async () => {
+      const findToken = lookupMock(async (tokenId) => {
+        if (tokenId === 'gno.land/r/demo/broken.BRK') {
+          throw new Error('rpc down');
+        }
+
+        return null;
+      });
+
+      await setup({ findToken });
+      await search(FOO_KEY);
+
+      expect(screen.getByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
+      expect(screen.queryByText('Tokens')).toBeNull();
+
+      await search('gno.land/r/demo/broken.BRK');
+
+      expect(findToken).toHaveBeenCalledWith('gno.land/r/demo/broken.BRK', NETWORK);
+      expect(screen.getByText('No results for "gno.land/r/demo/broken.BRK"')).toBeTruthy();
+    });
+
+    it('looks nothing up for text that is not a full key, nor per keystroke', async () => {
+      const { findToken } = await setup();
+
+      for (const text of ['gno', 'gno.land', 'gno.land/r/demo/foo20', 'gno.land/r/demo/foo20.', 'foo.FOO']) {
+        await search(text);
+      }
+
+      expect(findToken).not.toHaveBeenCalled();
+
+      await type('gno.land/r/demo/foo20.F');
+      await type('gno.land/r/demo/foo20.FO');
+      await type(FOO_KEY);
+      await settle();
+
+      expect(findToken.mock.calls).toEqual([[FOO_KEY, NETWORK]]);
+    });
+
+    it('does not look keys up on a network that is not Gno', async () => {
+      const { findToken } = await setup({ current: { network: COSMOS } });
+
+      await search(FOO_KEY);
+
+      expect(findToken).not.toHaveBeenCalled();
+    });
+
+    it('lists a token already in the wallet or the registry once, without a lookup', async () => {
+      const owned: ManagedToken = { ...token(NETWORK.id), ...FOO, source: TokenSource.CUSTOM };
+      const { findToken } = await setup({ getTokenList: async () => [token(NETWORK.id), owned] });
+
+      await search(FOO_KEY);
+
+      expect(screen.getAllByText('Foo Token')).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy();
+
+      await search(REGISTRY_TOKEN.id);
+
+      expect(screen.getAllByText('Gnome Token')).toHaveLength(1);
+      expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
+      expect(findToken).not.toHaveBeenCalled();
+    });
+
+    it('drops the looked-up row once the wallet list turns out to hold the token', async () => {
+      const list = deferred<ManagedToken[]>();
+      const owned: ManagedToken = { ...token(NETWORK.id), ...FOO, source: TokenSource.CUSTOM };
+
+      await setup({ findToken: lookupMock(async () => FOO), getTokenList: () => list.promise });
+      await search(FOO_KEY);
+
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+
+      await act(async () => list.resolve([token(NETWORK.id), owned]));
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy());
+      expect(screen.getAllByText('Foo Token')).toHaveLength(1);
+    });
+
+    it('ignores a lookup that resolves after the query moved on', async () => {
+      const BAR_KEY = 'gno.land/r/demo/bar.BAR';
+      const foo = deferred<Token | null>();
+      const bar = deferred<Token | null>();
+      const findToken = lookupMock(tokenId => (tokenId === FOO_KEY ? foo.promise : bar.promise));
+
+      await setup({ findToken });
+      await search(FOO_KEY);
+      await search(BAR_KEY);
+      // Both lookups in flight; the older one lands first.
+      await act(async () => foo.resolve(FOO));
+      await settle();
+
+      expect(screen.queryByText('Foo Token')).toBeNull();
+      expect(screen.getByText(`No results for "${BAR_KEY}"`)).toBeTruthy();
+
+      await act(async () => bar.resolve(null));
+      await settle();
+
+      expect(screen.queryByText('Foo Token')).toBeNull();
+
+      await search('zzz');
+
+      expect(screen.queryByText('Foo Token')).toBeNull();
+
+      // The late result was kept for its own key.
+      await search(FOO_KEY);
+
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+    });
+
+    it('ignores a lookup that resolves after the network changed', async () => {
+      const current = { network: NETWORK };
+      const pending = deferred<Token | null>();
+      const findToken = lookupMock((_tokenId, network) => (network.id === NETWORK.id ? pending.promise : Promise.resolve(null)));
+
+      await setup({ current, findToken });
+      await search(FOO_KEY);
+
+      current.network = OTHER;
+      await act(async () => useSessionStore.getState().bumpRevision());
+      await act(async () => pending.resolve(FOO));
+      await settle();
+
+      expect(findToken.mock.calls).toEqual([[FOO_KEY, NETWORK], [FOO_KEY, OTHER]]);
+      expect(screen.queryByText('Foo Token')).toBeNull();
+      expect(screen.getByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
+    });
+
+    it('leaves the wallet and collection sections to their own matching', async () => {
+      await setup({ findToken: lookupMock(async () => FOO) });
+      await search(FOO_KEY);
+
+      expect(await screen.findByText('Tokens')).toBeTruthy();
+      expect(screen.queryByText('Wallets')).toBeNull();
+      expect(screen.queryByText('NFT Collections')).toBeNull();
+    });
   });
 });

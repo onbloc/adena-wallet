@@ -12,6 +12,10 @@ import { useWalletSnapshot } from './use-wallet-snapshot';
 // Paged activity for the current account/network, ready for ActivityList.
 export interface UseActivityListReturn {
   listProps: ActivityListProps;
+  // A first page arrived at some point; a later failed refetch keeps it.
+  loaded: boolean;
+  // Waiting for the network to come back (offline) before the first page.
+  paused: boolean;
   refreshing: boolean;
   refetch: () => Promise<unknown>;
 }
@@ -40,5 +44,11 @@ export const useActivityList = (filter: ActivityFilter, tokens: Token[], onOpen:
     },
   };
 
-  return { listProps, refreshing: query.isRefetching, refetch: (): Promise<unknown> => query.refetch() };
+  return {
+    listProps,
+    loaded: query.data !== undefined,
+    paused: query.fetchStatus === 'paused',
+    refreshing: query.isRefetching,
+    refetch: (): Promise<unknown> => query.refetch(),
+  };
 };

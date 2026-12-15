@@ -109,6 +109,6 @@ export const useNotificationSync = (navigationReady: boolean): void => {
       useSessionStore.getState().bumpRevision();
     }
 
-    navigationRef.navigate('Main', { screen: 'Activity' });
+    navigationRef.navigate('Main', { screen: 'Wallet', params: { tab: 'activity' } });
   }, [accountService, navigationReady, networkService, opened, unlocked]);
 };

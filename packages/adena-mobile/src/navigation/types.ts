@@ -42,7 +42,8 @@ export type LockedStackParamList = {
 
 // Root tabs are siblings; switching tabs never pushes onto the stack.
 export type MainTabParamList = {
-  Wallet: undefined;
+  // `tab` opens that home tab, e.g. Activity after a send.
+  Wallet: { tab?: 'tokens' | 'nfts' | 'activity' } | undefined;
   Activity: undefined;
 };
 

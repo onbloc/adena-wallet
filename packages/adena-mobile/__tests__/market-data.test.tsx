@@ -54,7 +54,7 @@ describe('TokenDetailsPage', () => {
           about='Gno.land is a platform for smart contracts.'
           market={{
             priceLabel: '$0.0509',
-            changeLabel: '+0.71%',
+            changeLabel: '▲ 0.71%',
             changeColor: 'success',
             chart: [1, 2, 3],
             loading: false,
@@ -72,7 +72,7 @@ describe('TokenDetailsPage', () => {
       </SafeAreaProvider>,
     );
     expect(screen.getByText('About Gno.land')).toBeTruthy();
-    expect(screen.getByText('+0.71%')).toBeTruthy();
+    expect(screen.getByText('▲ 0.71%')).toBeTruthy();
     await fireEvent.press(screen.getByRole('tab', { name: '1W' }));
     expect(onRangeChange).toHaveBeenCalledWith('1W');
     await fireEvent.press(screen.getByRole('button', { name: 'Buy' }));

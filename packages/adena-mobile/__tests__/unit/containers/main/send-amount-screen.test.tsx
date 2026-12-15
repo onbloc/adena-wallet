@@ -187,7 +187,7 @@ describe('SendAmountScreen', () => {
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(navigation.popTo).toHaveBeenCalledTimes(1);
-    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', tone: 'success', placement: 'top' });
   });
 

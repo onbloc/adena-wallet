@@ -86,6 +86,15 @@ const USERNAME_MAX_LENGTH = 64;
 // r/sys/users rejects names shaped like a Gno address, so such input (or any valid bech32) is read as an address.
 const ADDRESS_LIKE_PATTERN = /^g1[a-z0-9]{20,}$/;
 
+// Input the view-only lookup would send to the username registry (not an address, shaped like a name).
+export const looksLikeUsername = (input: string): boolean => {
+  const trimmed = input.trim();
+  const username = trimmed.replace(/^@/, '').toLowerCase();
+
+  return !ADDRESS_LIKE_PATTERN.test(trimmed.toLowerCase()) && addressBytes(trimmed) === null
+    && username.length <= USERNAME_MAX_LENGTH && USERNAME_PATTERN.test(username);
+};
+
 export interface ResolvedWatchTarget {
   address: string;
   // Set when the input was a username, so the account can be named after it.

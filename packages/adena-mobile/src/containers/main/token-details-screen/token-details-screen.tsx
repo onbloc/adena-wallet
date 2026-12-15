@@ -19,7 +19,7 @@ import { queryKeys } from '../../../queries/query-keys';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../queries/token.queries';
 import { useToastStore } from '../../../stores/toast.store';
 import { tokenExplorerUrl } from '../../../utils/explorer';
-import { formatChangeRate, formatTokenPriceUSD } from '../../../utils/price';
+import { formatTokenChange, formatTokenPriceUSD } from '../../../utils/price';
 
 export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'TokenDetails'>): ReactElement => {
   const { tokenId } = route.params;
@@ -54,7 +54,7 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
   const shareUrl = info.data?.links[0]?.url ?? (token.type === TokenType.GRC20 ? tokenExplorerUrl(network, token.id) : null);
   const marketView: TokenMarketView = {
     priceLabel: priceUsd === undefined ? undefined : formatTokenPriceUSD(priceUsd),
-    changeLabel: change === undefined ? undefined : formatChangeRate(change),
+    changeLabel: change === undefined ? undefined : formatTokenChange(change),
     changeColor: change === undefined || Math.abs(change) < 0.01 ? 'secondary' : change > 0 ? 'success' : 'error',
     chart: data?.chart.map(point => point.priceUsd) ?? [],
     loading: firstLoad,
@@ -81,7 +81,10 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
 
   const handleShare = (): void => {
     if (shareUrl) {
-      Share.share({ message: shareUrl }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
+      const title = `Get ${token.symbol} on ADENA`;
+
+      // `title` heads Android's share text, `subject` the iOS mail subject, `dialogTitle` the Android chooser.
+      Share.share({ title, message: shareUrl }, { subject: title, dialogTitle: title }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
     }
   };
 

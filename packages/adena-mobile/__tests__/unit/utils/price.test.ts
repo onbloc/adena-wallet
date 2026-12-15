@@ -2,6 +2,8 @@ import {
   changeTrend,
   formatBalanceChange,
   formatChangeRate,
+  formatCompactUSD,
+  formatTokenChange,
   formatTokenPriceUSD,
   formatUSD,
   Trend,
@@ -59,6 +61,43 @@ describe('formatChangeRate', () => {
 
   it('returns - for non-finite rates', () => {
     expect(formatChangeRate(NaN)).toBe('-');
+  });
+});
+
+describe('formatTokenChange', () => {
+  it('leads with a direction triangle and an unsigned rate', () => {
+    expect(formatTokenChange(0.839)).toBe('▲ 0.83%');
+    expect(formatTokenChange(-1.931)).toBe('▼ 1.93%');
+    expect(formatTokenChange(12)).toBe('▲ 12.00%');
+  });
+
+  it('shows flat and tiny rates as 0.00% without a triangle', () => {
+    expect(formatTokenChange(0)).toBe('0.00%');
+    expect(formatTokenChange(0.009)).toBe('0.00%');
+    expect(formatTokenChange(-0.009)).toBe('0.00%');
+  });
+
+  it('returns - for non-finite rates', () => {
+    expect(formatTokenChange(NaN)).toBe('-');
+    expect(formatTokenChange(-Infinity)).toBe('-');
+  });
+});
+
+describe('formatCompactUSD', () => {
+  it('abbreviates thousands, millions, billions and trillions, rounded down', () => {
+    expect(formatCompactUSD(1_024_999_999)).toBe('$1.02B');
+    expect(formatCompactUSD(481_689_000)).toBe('$481.68M');
+    expect(formatCompactUSD(12_345)).toBe('$12.34K');
+    expect(formatCompactUSD(3.2e12)).toBe('$3.20T');
+  });
+
+  it('keeps plain dollars below a thousand', () => {
+    expect(formatCompactUSD(950.129)).toBe('$950.12');
+    expect(formatCompactUSD(0)).toBe('$0.00');
+  });
+
+  it('returns - for non-finite values', () => {
+    expect(formatCompactUSD(NaN)).toBe('-');
   });
 });
 

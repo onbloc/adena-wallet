@@ -19,3 +19,7 @@ export const Negative: Story = { args: { caption: '▼ $9.55 (2.42%)', captionCo
 export const Flat: Story = { args: { value: '$0.00', caption: '0.00%', captionColor: undefined } };
 
 export const Loading: Story = { args: { loading: true } };
+
+export const WithSparkline: Story = { args: { series: [2010, 2004, 2021, 2018, 2035, 2042, 2038, 2056, 2065.97], seriesTrend: 'positive' } };
+
+export const Plain: Story = { args: { value: '$0.00', caption: '0.00%', captionColor: undefined, plain: true } };

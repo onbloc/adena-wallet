@@ -11,9 +11,8 @@ import { MainStackParamList } from '../../../navigation/types';
 import { isHiddenAsUnknown } from '../../../presenters/asset.presenter';
 import { queryKeys } from '../../../queries/query-keys';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
+import { looksLikeTokenKey } from '../../../repositories/chain/gno/gno-token-key';
 import { useToastStore } from '../../../stores/toast.store';
-
-const looksLikeTokenKey = (value: string): boolean => /\/[^/]+\.[^./]+$/.test(value);
 
 export const AddTokenScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AddToken'>): ReactElement => {
   const { tokenService, chainRegistry } = useContainer();

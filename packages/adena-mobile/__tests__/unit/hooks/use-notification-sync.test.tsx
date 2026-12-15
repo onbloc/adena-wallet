@@ -72,7 +72,7 @@ describe('useNotificationSync', () => {
     await act(async () => open({ messageId: 'm1', data: { chainId: 'gnoland-1', address: 'g1abc' } }));
 
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+    expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
 
     await act(async () => open({ messageId: 'm2', data: {} }));
     expect(navigate).toHaveBeenCalledTimes(2);

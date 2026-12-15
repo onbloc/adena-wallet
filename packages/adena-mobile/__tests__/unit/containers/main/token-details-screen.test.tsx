@@ -115,7 +115,10 @@ describe('TokenDetailsScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
 
-    expect(Share.share).toHaveBeenCalledWith({ message: 'https://site.example' });
+    expect(Share.share).toHaveBeenCalledWith(
+      { title: 'Get GNOT on ADENA', message: 'https://site.example' },
+      { subject: 'Get GNOT on ADENA', dialogTitle: 'Get GNOT on ADENA' },
+    );
     await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Couldn’t open the share sheet', tone: 'error' }));
   });
 
@@ -137,7 +140,7 @@ describe('TokenDetailsScreen', () => {
     jest.mocked(useTokenInfoQuery).mockReturnValue(query({ stats: { marketCapUsd: 1000 }, links: [], about: 'About text' }) as unknown as ReturnType<typeof useTokenInfoQuery>);
     await rerender();
     expect(screen.getByText('$2.00')).toBeTruthy();
-    expect(screen.getByText('+5.00%')).toBeTruthy();
+    expect(screen.getByText('▲ 5.00%')).toBeTruthy();
     expect(screen.getByText('About text')).toBeTruthy();
     expect(screen.queryByText('Market cap')).toBeNull();
     expect(screen.queryByLabelText('Loading')).toBeNull();
