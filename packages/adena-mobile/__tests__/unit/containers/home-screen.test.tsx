@@ -252,8 +252,9 @@ describe('HomeScreen', () => {
     const empty = { ...hidden, id: 'gno.land/r/demo/zero.ZERO', name: 'Zero Token', symbol: 'ZERO', visible: true } as ManagedToken;
 
     jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([native, hidden, empty]);
+    // A funded wallet loads hidden balances only on expand.
     const getBalances = jest.spyOn(env.container.tokenService, 'getBalances').mockImplementation(async (_account, _network, tokens) =>
-      Object.fromEntries(tokens.map(token => [token.id, token.id === hidden.id ? '2500000' : '0'])));
+      Object.fromEntries(tokens.map(token => [token.id, token.id === hidden.id ? '2500000' : token.id === native.id ? '1000000' : '0'])));
 
     jest.spyOn(env.container.priceService, 'getPrices').mockResolvedValue({});
     const { navigation } = await renderScreen(HomeScreen, { env });
@@ -497,6 +498,150 @@ describe('HomeScreen', () => {
 
     await act(async () => release());
     expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+  });
+
+  describe('first-wallet layout with holdings outside the visible balances', () => {
+    const hiddenToken = (network: ReturnType<TestEnv['container']['networkService']['getCurrentNetwork']>): ManagedToken => ({
+      ...getNativeTokenFor(network),
+      id: 'gno.land/r/demo/bar.BAR',
+      type: 'grc20',
+      name: 'Bar Token',
+      symbol: 'BAR',
+      denom: undefined,
+      decimals: 6,
+      isNative: false,
+      visible: false,
+      source: TokenSource.DISCOVERED,
+    } as ManagedToken);
+
+    // Zero native balance, no history, no DEX tokens; NFTs and hidden tokens are set by each case.
+    const setupEmpty = async ({ hidden, hiddenAmount = '0' }: { hidden?: boolean; hiddenAmount?: string | Promise<string> } = {}) => {
+      const setup = await setupWallet();
+      const { env, network } = setup;
+      const native = stubAssets(env, { amount: '0', price: { usd: 2, change24h: 1 } });
+      const bar = hiddenToken(network);
+
+      if (hidden) {
+        jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([native, bar]);
+        jest.spyOn(env.container.tokenService, 'getBalances').mockImplementation(async (_account, _network, tokens) =>
+          Object.fromEntries(await Promise.all(tokens.map(async token => [token.id, token.id === bar.id ? await hiddenAmount : '0']))));
+      }
+
+      jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
+      stubHistory(env, []);
+      return { ...setup, native, bar };
+    };
+
+    it('keeps the tabs and Manage NFTs for an account whose only holding is a hidden collection', async () => {
+      const { env, account, network } = await setupEmpty();
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+      env.container.nftService.setHidden(account, network, collection().packagePath, true);
+      const { navigation } = await renderScreen(HomeScreen, { env });
+
+      await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+      await fireEvent.press(await screen.findByRole('button', { name: 'Manage NFTs' }));
+      expect(navigation.navigate).toHaveBeenLastCalledWith('ManageNfts');
+    });
+
+    it('keeps the tabs for an account whose only holding is a visible collection', async () => {
+      const { env } = await setupEmpty();
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+      await renderScreen(HomeScreen, { env });
+
+      await fireEvent.press(await screen.findByRole('tab', { name: 'NFTs' }));
+      expect(await screen.findByRole('button', { name: 'Demo' })).toBeTruthy();
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    });
+
+    it('keeps the tabs and Hidden tokens for an account whose only balance is in a hidden token', async () => {
+      const { env } = await setupEmpty({ hidden: true, hiddenAmount: '2500000' });
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
+      await renderScreen(HomeScreen, { env });
+
+      await fireEvent.press(await screen.findByText('Hidden tokens (1)'));
+      expect(await screen.findByText('2.5 BAR')).toBeTruthy();
+      expect(screen.getAllByRole('tab')).toHaveLength(3);
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    });
+
+    it('keeps an Activity request on Home when a hidden collection keeps the tabs', async () => {
+      const { env, account, network } = await setupEmpty();
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([collection()]);
+      env.container.nftService.setHidden(account, network, collection().packagePath, true);
+      const { navigation } = await renderScreen(HomeScreen, { env, params: { tab: 'activity' } });
+
+      await waitFor(() => expect(screen.getByRole('tab', { name: 'Activity' }).props.accessibilityState.selected).toBe(true));
+      expect(navigation.navigate).not.toHaveBeenCalledWith('Activity');
+    });
+
+    it('shows the first-wallet layout when hidden tokens are empty and there is no collection', async () => {
+      const { env } = await setupEmpty({ hidden: true });
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
+      await renderScreen(HomeScreen, { env });
+
+      expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+      expect(screen.queryByRole('tab')).toBeNull();
+    });
+
+    it('keeps the token skeleton until the collections arrive', async () => {
+      const { env } = await setupEmpty();
+      let release!: (value: NftCollection[]) => void;
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockImplementation(() => new Promise((resolve) => {
+        release = resolve;
+      }));
+      await renderScreen(HomeScreen, { env });
+
+      await waitFor(() => expect(screen.getAllByText('$0.00').length).toBeGreaterThan(0));
+      await waitFor(() => expect(env.container.activityService.getActivities).toHaveBeenCalled());
+      expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+      expect(screen.queryByRole('tab')).toBeNull();
+
+      await act(async () => release([]));
+      expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+    });
+
+    it('keeps the token skeleton until the hidden token balances arrive', async () => {
+      let release!: (value: string) => void;
+      const hiddenAmount = new Promise<string>((resolve) => {
+        release = resolve;
+      });
+      const { env } = await setupEmpty({ hidden: true, hiddenAmount });
+
+      jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
+      await renderScreen(HomeScreen, { env });
+
+      await waitFor(() => expect(screen.getAllByText('$0.00').length).toBeGreaterThan(0));
+      expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+
+      await act(async () => release('2500000'));
+      await waitFor(() => expect(screen.getAllByRole('tab')).toHaveLength(3));
+      expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    });
+
+    it('decides without collections when they fail to load or the network has no NFT support', async () => {
+      const { env } = await setupEmpty();
+      const getCollections = jest.spyOn(env.container.nftService, 'getCollections').mockRejectedValue(new Error('api down'));
+      const first = await renderScreen(HomeScreen, { env });
+
+      expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+      expect(getCollections).toHaveBeenCalled();
+      await first.unmount();
+
+      getCollections.mockClear();
+      jest.spyOn(env.container.nftService, 'isSupported').mockReturnValue(false);
+      await renderScreen(HomeScreen, { env });
+      expect(await screen.findByText('Welcome to ADENA')).toBeTruthy();
+      expect(getCollections).not.toHaveBeenCalled();
+    });
   });
 
   it('does not price the cached top tokens outside the first-wallet layout', async () => {
