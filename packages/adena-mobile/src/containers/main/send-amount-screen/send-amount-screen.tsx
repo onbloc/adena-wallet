@@ -50,7 +50,6 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const { account, network } = wallet;
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
-  const withTransactionAuth = useTransactionAuth();
 
   const requestedTokenId = route.params.tokenId;
   const [tokenId, setTokenId] = useState(requestedTokenId ?? network.nativeToken.id);
@@ -59,6 +58,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const [memo, setMemo] = useState('');
   const [amount, setAmount] = useState('');
   const [prepared, setPrepared] = useState<PreparedTransfer | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   const sendingRef = useRef(false);
   // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
   const reviewingRef = useRef(false);

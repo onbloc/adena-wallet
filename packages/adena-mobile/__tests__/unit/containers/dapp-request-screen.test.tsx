@@ -301,6 +301,45 @@ describe('DappRequestScreen', () => {
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
   });
 
+  it.each([
+    ['cleared', false],
+    ['replaced by another request', true],
+  ])('signs nothing when the request is %s while the biometric prompt is up', async (_name, replace) => {
+    const { env, address } = await setupWallet();
+    let pass: () => void = () => undefined;
+    const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      pass = resolve;
+    }));
+
+    connect(env);
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      if (replace) {
+        activate({ ...callRequest(address), id: 'req-2' });
+      }
+      else {
+        useDappRequestStore.getState().setActive(null);
+      }
+    });
+
+    if (replace) {
+      // The new request is ready to sign, so only the binding keeps the old prompt from signing it.
+      await waitFor(() => expect(pageProps().loading).toBe(false), { timeout: 10_000 });
+      await waitFor(() => expect(pageProps().fee).toBeDefined(), { timeout: 10_000 });
+    }
+
+    await act(async () => pass());
+
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(openURL).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toast).toBeNull();
+  });
+
   it('opens the transaction in the app when the request has no callback', async () => {
     const { env, address } = await setupWallet();
 

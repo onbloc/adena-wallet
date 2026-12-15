@@ -490,6 +490,37 @@ describe('SwapScreen', () => {
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
+  it('does not submit when the review closed while the biometric prompt was up', async () => {
+    const { env } = await setup();
+    let pass: () => void = () => undefined;
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      pass = resolve;
+    }));
+    const submit = jest.spyOn(env.container.swapService, 'submit');
+
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByTestId('review-back'));
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    // Reviewed again before the first prompt settles: that prompt must not submit this one either.
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await act(async () => pass());
+    expect(submit).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
   it('clears a moved-quote review error once the quote is fetched again', async () => {
     const { env, dryExpressions } = await setup();
     const message = 'The quote is inconsistent. Fetch a new one.';

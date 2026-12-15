@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import { toErrorMessage } from '../core/error-message';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
@@ -12,15 +12,35 @@ export const TRANSACTION_AUTH_PROMPT: SecurePrompt = { title: 'Confirm transacti
 // rejects without calling `run`; failures other than a cancel are also shown as a toast.
 export type TransactionAuth = <T>(run: () => Promise<T>) => Promise<T>;
 
-export const useTransactionAuth = (): TransactionAuth => {
+// `confirmation` identifies the confirmation on screen (null when none). A check that outlives it, because the
+// confirmation was closed or replaced or the screen unmounted while the prompt was up, rejects without running.
+export const useTransactionAuth = (confirmation: unknown): TransactionAuth => {
   const { walletService } = useContainer();
   const showToast = useToastStore(state => state.show);
   // A second confirm while the prompt is up must not open another prompt or run twice.
   const promptingRef = useRef(false);
+  const confirmationRef = useRef(confirmation);
+  const mountedRef = useRef(true);
+
+  confirmationRef.current = confirmation;
+
+  useEffect(() => {
+    mountedRef.current = true;
+
+    return (): void => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   return useCallback(async <T>(run: () => Promise<T>): Promise<T> => {
     if (promptingRef.current) {
       throw new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Already confirming');
+    }
+
+    const started = confirmationRef.current;
+
+    if (started === null || started === undefined) {
+      throw new AppError(AppErrorCode.USER_REJECTED, 'Nothing to confirm');
     }
 
     promptingRef.current = true;
@@ -37,6 +57,10 @@ export const useTransactionAuth = (): TransactionAuth => {
     }
     finally {
       promptingRef.current = false;
+    }
+
+    if (!mountedRef.current || confirmationRef.current !== started) {
+      throw new AppError(AppErrorCode.USER_REJECTED, 'The confirmation was closed');
     }
 
     return run();

@@ -49,7 +49,8 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
   const { setActive, setInFlight } = useDappRequestStore.getState();
   const [switchDismissed, setSwitchDismissed] = useState(false);
   const flow = useDappRequestFlow(request, { allowCrossNetwork: false });
-  const withTransactionAuth = useTransactionAuth();
+  // Bound to the request on screen: a biometric result for one replaced meanwhile does not sign.
+  const withTransactionAuth = useTransactionAuth(request);
   const showToast = useToastStore(state => state.show);
 
   // Clearing the active request lets the next queued one be presented.

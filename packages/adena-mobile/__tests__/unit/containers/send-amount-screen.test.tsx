@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SendAmountScreen } from '../../../src/containers/main/send-amount-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
@@ -145,6 +145,34 @@ describe('SendAmountScreen', () => {
     expect(navigation.popTo).not.toHaveBeenCalled();
 
     env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+    await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
+    await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
+  });
+
+  it('does not send when the review closed while the biometric prompt was up', async () => {
+    const { env } = await setup();
+    let pass: () => void = () => undefined;
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      pass = resolve;
+    }));
+    const { navigation } = await render(env);
+
+    await waitForBalance('2.5 GNOT');
+    await press('1');
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send [0-9]/ }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+    await screen.findByRole('button', { name: 'Review transfer' });
+    // Reviewed again before the first prompt settles: that prompt must not send this one either.
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+    await screen.findByRole('button', { name: /^Send [0-9]/ });
+    await act(async () => pass());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
     await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
   });

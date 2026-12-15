@@ -36,10 +36,11 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const { account, accounts, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
-  const withTransactionAuth = useTransactionAuth();
   const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
   const [prepared, setPrepared] = useState<PreparedNftTransfer | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   const [appliedScan, setAppliedScan] = useState<string>();
   const sendingRef = useRef(false);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);

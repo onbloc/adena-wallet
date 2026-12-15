@@ -230,7 +230,6 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const { account, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
-  const withTransactionAuth = useTransactionAuth();
   const playHaptic = useHaptics();
   const supported = swapService.isSupported(network);
   const swapConfig = swapService.getSwapConfig(network);
@@ -249,6 +248,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [settingsVisible, setSettingsVisible] = useState(false);
   // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
   const [pendingVerb, setPendingVerb] = useState<string | null>(null);
   // Completion toasts of the swaps this screen sent and still waits for, by tx hash (a replacement shares the record).
