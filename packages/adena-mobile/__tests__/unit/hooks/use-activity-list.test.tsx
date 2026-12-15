@@ -176,10 +176,13 @@ describe('activitySwapQueryOptions', () => {
     expect(enabled).toBe(true);
     expect(stale({ state: { data: null } })).toBe(60_000);
     expect(stale({ state: { data: { sent: {}, received: {} } } })).toBe(Infinity);
-    const interval = activitySwapQueryOptions(service, activity, network).refetchInterval as (query: { state: { data: unknown } }) => number | false;
+    const interval = activitySwapQueryOptions(service, activity, network).refetchInterval as (query: { state: { data: unknown; dataUpdateCount: number } }) => number | false;
 
-    expect(interval({ state: { data: null } })).toBe(60_000);
-    expect(interval({ state: { data: { sent: {}, received: {} } } })).toBe(false);
+    expect(interval({ state: { data: null, dataUpdateCount: 1 } })).toBe(60_000);
+    expect(interval({ state: { data: null, dataUpdateCount: 9 } })).toBe(60_000);
+    // A detail that stays empty stops being polled.
+    expect(interval({ state: { data: null, dataUpdateCount: 10 } })).toBe(false);
+    expect(interval({ state: { data: { sent: {}, received: {} }, dataUpdateCount: 1 } })).toBe(false);
     expect(activitySwapQueryOptions(service, { ...activity, status: 'FAIL' }, network).enabled).toBe(false);
     expect(activitySwapQueryOptions(service, { ...activity, swap: { sent: { value: '1', denom: 'a' }, received: { value: '1', denom: 'b' } } }, network).enabled).toBe(false);
   });

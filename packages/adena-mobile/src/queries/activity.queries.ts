@@ -24,6 +24,8 @@ export const useActivitiesQuery = (account: Account | null, network: Network, fi
 };
 
 const DETAIL_RETRY_MS = 60_000;
+// A detail still empty after this many answers (e.g. a route the API does not summarize) is left alone while shown.
+const DETAIL_RETRY_LIMIT = 10;
 
 // Swap and wrap amounts missing from the history list are read once from the transaction detail.
 export const activitySwapQueryOptions = (activityService: ActivityService, activity: Activity, network: Network): UseQueryOptions<ActivitySwap | null, Error> => ({
@@ -32,7 +34,7 @@ export const activitySwapQueryOptions = (activityService: ActivityService, activ
   enabled: isExchangeActivity(activity.type) && !activity.swap && activity.status === ActivityStatus.SUCCESS,
   // A transaction detail the API has not filled in yet (null) is asked again every minute while shown, and on the next mount.
   staleTime: query => (query.state.data === null ? DETAIL_RETRY_MS : Infinity),
-  refetchInterval: query => (query.state.data === null ? DETAIL_RETRY_MS : false),
+  refetchInterval: query => (query.state.data === null && query.state.dataUpdateCount < DETAIL_RETRY_LIMIT ? DETAIL_RETRY_MS : false),
 });
 
 export const useActivitySwapQuery = (activity: Activity, network: Network): UseQueryResult<ActivitySwap | null, Error> => {
