@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { CreatePasswordScreen } from '../../../src/containers/onboarding/create-password-screen';
+import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { useOnboardingStore } from '../../../src/stores/onboarding.store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { renderScreen, resetStores, toastMessage } from '../../helpers/render-screen';
@@ -102,6 +103,49 @@ describe('CreatePasswordScreen', () => {
 
     await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
     expect(toastMessage()).toBe('Biometric unlock could not be enabled');
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(false);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
+  });
+
+  it('turns on both App access and transactions without a warning', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    const { env } = await renderScreen(CreatePasswordScreen);
+
+    await fill(TEST_PASSWORD, TEST_PASSWORD);
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
+    expect(toastMessage()).toBeUndefined();
+  });
+
+  it('keeps App access on and says transactions are off when the transactions prompt is cancelled', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    const env = createTestContainer();
+
+    // Saving App access does not prompt here; the transactions read-back is the prompt the user cancels.
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    await renderScreen(CreatePasswordScreen, { env });
+    await fill(TEST_PASSWORD, TEST_PASSWORD);
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
+    expect(toastMessage()).toBe('Face ID is on for unlocking, but not for transactions. You can turn it on in Settings.');
+  });
+
+  it('keeps App access on and says transactions are off when turning on transactions fails', async () => {
+    useOnboardingStore.setState({ mnemonic: TEST_MNEMONIC, enableBiometrics: true });
+    const env = createTestContainer();
+
+    jest.spyOn(env.container.walletService, 'enableTransactionBiometrics').mockRejectedValue(new Error('Keychain write failed'));
+    await renderScreen(CreatePasswordScreen, { env });
+    await fill(TEST_PASSWORD, TEST_PASSWORD);
+
+    await waitFor(() => expect(useSessionStore.getState().status).toBe(SessionStatus.UNLOCKED));
+    await expect(env.container.walletService.isBiometricUnlockEnabled()).resolves.toBe(true);
+    expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
+    expect(toastMessage()).toBe('Face ID is on for unlocking, but not for transactions. You can turn it on in Settings.');
   });
 
   it('skips biometrics without hardware and surfaces creation errors', async () => {

@@ -1,9 +1,20 @@
-import { fromBase64 } from '@cosmjs/encoding';
+import { ripemd160, sha256 } from '@cosmjs/crypto';
+import { fromBase64, toBase64, toBech32 } from '@cosmjs/encoding';
+import { KeySigner } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, TransactionPendingError } from '../core/errors';
+import {
+  ArbitraryMessageContent,
+  getArbitraryMessageSignBytes,
+  makeArbitraryMessageDoc,
+  SECP256K1_PUBKEY_TYPE_URL,
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SignArbitraryResult,
+  validateArbitraryMessageContent,
+} from '../crypto/sign-arbitrary';
 import { Account, requireKeyAccount } from '../domain/account';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, FeeSelection } from '../domain/fee';
-import { Network } from '../domain/network';
+import { ChainFamily, Network } from '../domain/network';
 import { Token } from '../domain/token';
 import {
   BroadcastResult,
@@ -231,6 +242,36 @@ export class TransactionService {
 
     return this.keyringSession.withKeyPair(keyringId, hdIndex, keyPair =>
       chain.signTransaction(draft, keyPair, network, pin));
+  }
+
+  // Gno sign-data proof bound to the network's chain id; the key must derive `signer`.
+  async signArbitrary(account: Account, network: Network, content: Omit<ArbitraryMessageContent, 'chainId'>): Promise<SignArbitraryResult> {
+    if (network.family !== ChainFamily.GNO) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Arbitrary message signing is available on Gno networks only');
+    }
+
+    const doc = { ...content, chainId: network.chainId };
+    const invalid = validateArbitraryMessageContent(doc);
+
+    if (invalid) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, invalid);
+    }
+
+    const { keyringId, hdIndex } = requireKeyAccount(account);
+
+    return this.keyringSession.withKeyPair(keyringId, hdIndex, async (keyPair) => {
+      if (toBech32(network.addressPrefix, ripemd160(sha256(keyPair.publicKey))) !== content.signer) {
+        throw new AppError(AppErrorCode.ACCOUNT_MISMATCH, SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR);
+      }
+
+      const signed = makeArbitraryMessageDoc(doc);
+      const signature = await new KeySigner(keyPair.privateKey, keyPair.publicKey, network.addressPrefix).signData(getArbitraryMessageSignBytes(signed));
+
+      return {
+        signed,
+        signature: { pubKey: { typeUrl: SECP256K1_PUBKEY_TYPE_URL, value: toBase64(keyPair.publicKey) }, signature: toBase64(signature) },
+      };
+    });
   }
 
   broadcast(signed: SignedTransaction, network: Network): Promise<BroadcastResult> {

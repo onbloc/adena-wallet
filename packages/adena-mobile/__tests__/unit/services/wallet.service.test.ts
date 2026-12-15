@@ -1,10 +1,11 @@
-import { isAppError } from '../../../src/core/errors';
+import { AppError, AppErrorCode, isAppError } from '../../../src/core/errors';
 import { deriveKeyPair } from '../../../src/crypto/key-pair';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { isValidMnemonic, mnemonicToSeed } from '../../../src/crypto/mnemonic';
 import { isAvatarColor } from '../../../src/domain/account';
 import { StorageKey } from '../../../src/migration/storage-keys';
 import { StorageAccountRepository } from '../../../src/repositories/account.repository';
+import { AndroidBiometricCredentialRepository, TRANSACTION_KEY_ALIASES } from '../../../src/repositories/android-biometric-credential.repository';
 import { SecureBiometricCredentialRepository } from '../../../src/repositories/biometric-credential.repository';
 import { StoragePreferenceRepository } from '../../../src/repositories/preference.repository';
 import { BiometricOutcome, MemorySecureStore } from '../../../src/security/memory-secure-store';
@@ -12,8 +13,9 @@ import { SecureKey } from '../../../src/security/secure-keys';
 import { AccountService } from '../../../src/services/account.service';
 import { KeyringSession } from '../../../src/services/keyring-session';
 import { VaultService } from '../../../src/services/vault.service';
-import { ENABLE_BIOMETRICS_PROMPT, WalletService } from '../../../src/services/wallet.service';
+import { ENABLE_BIOMETRICS_PROMPT, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE, WalletService } from '../../../src/services/wallet.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { createFakeBiometricVault, FakeBiometricVault } from '../../helpers/fake-biometric-vault';
 import { catchError, createFakeRegistry } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -171,6 +173,219 @@ describe('WalletService', () => {
       wallet.lock();
       await wallet.unlock(TEST_PASSWORD);
       expect(accounts.getKeyAccounts()).toEqual(before);
+    });
+  });
+
+  describe('transaction biometrics', () => {
+    const prompt = { title: 'Confirm transaction' };
+
+    it('is off by default and lets transactions through without a prompt', async () => {
+      const { wallet, secureStore } = await setup();
+
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('turns on only after biometrics pass, independent of biometric unlock', async () => {
+      const { wallet, secureStore } = await setup();
+
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(await codeOf(() => wallet.enableTransactionBiometrics(prompt))).toBe('BIOMETRICS_CANCELED');
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+
+      secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      secureStore.biometryKind = null;
+      expect(await codeOf(() => wallet.enableTransactionBiometrics(prompt))).toBe('BIOMETRICS_UNAVAILABLE');
+
+      secureStore.biometryKind = 'face';
+      await wallet.enableTransactionBiometrics(prompt);
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+      expect(await wallet.isBiometricUnlockEnabled()).toBe(false);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('rejects a cancelled check and stays on when the credential is lost', async () => {
+      const { wallet, secureStore } = await setup();
+
+      await wallet.enableTransactionBiometrics(prompt);
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_CANCELED');
+
+      // A biometric change drops the item; transactions stay blocked until it is turned on again.
+      secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      await secureStore.removeItem(SecureKey.TRANSACTION_BIOMETRIC);
+      expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_INVALIDATED');
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+
+      await wallet.disableTransactionBiometrics();
+      await wallet.enableTransactionBiometrics(prompt);
+      await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+    });
+
+    it('checks without a prompt that a turned-on credential is still there', async () => {
+      const { wallet, secureStore } = await setup();
+
+      // Off: nothing to check, even with biometrics refused.
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+
+      secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      await wallet.enableTransactionBiometrics(prompt);
+      const getItem = jest.spyOn(secureStore, 'getItem');
+
+      secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+      expect(getItem).not.toHaveBeenCalled();
+
+      await secureStore.removeItem(SecureKey.TRANSACTION_BIOMETRIC);
+      const error = await catchError(() => wallet.assertTransactionBiometricsAvailable());
+
+      expect(error).toMatchObject({ code: 'BIOMETRICS_INVALIDATED', message: TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE });
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+    });
+
+    it('leaves the Transactions credential to its own checks when the App access key turns out invalidated', async () => {
+      const { wallet, secureStore, container } = await setup();
+
+      await wallet.enableBiometricUnlock(TEST_PASSWORD);
+      await wallet.enableTransactionBiometrics(prompt);
+      wallet.lock();
+
+      const biometricRepository = (container.walletService as unknown as { biometricRepository: SecureBiometricCredentialRepository }).biometricRepository;
+
+      jest.spyOn(biometricRepository, 'readCredential').mockRejectedValueOnce(new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, 'changed'));
+      expect(await codeOf(() => wallet.unlockWithBiometrics({ title: 'Unlock' }))).toBe('BIOMETRICS_INVALIDATED');
+      expect(await wallet.isBiometricUnlockEnabled()).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+    });
+
+    it('turns off and forgets the token', async () => {
+      const { wallet, secureStore } = await setup();
+
+      await wallet.enableTransactionBiometrics(prompt);
+      await wallet.disableTransactionBiometrics();
+      expect(wallet.isTransactionBiometricsEnabled()).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+    });
+
+    describe('with the Android vault key', () => {
+      const setupAndroid = async () => {
+        const vault = createFakeBiometricVault();
+        const env = createTestContainer({
+          transactionBiometrics: secureStore => new AndroidBiometricCredentialRepository(
+            secureStore, vault, prompt, SecureKey.TRANSACTION_BIOMETRIC, TRANSACTION_KEY_ALIASES,
+          ),
+        });
+        const wallet = env.container.walletService;
+
+        await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+        await wallet.enableTransactionBiometrics(prompt);
+        jest.clearAllMocks();
+        return { ...env, wallet, vault };
+      };
+      const prompts = (vault: FakeBiometricVault): number => vault.seal.mock.calls.length + vault.unseal.mock.calls.length;
+
+      it('passes a valid key without a prompt', async () => {
+        const { wallet, vault, secureStore } = await setupAndroid();
+
+        await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+        expect(vault.isKeyValid).toHaveBeenCalledWith(TRANSACTION_KEY_ALIASES[0]);
+        expect(prompts(vault)).toBe(0);
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
+      });
+
+      it.each([
+        ['invalidated by an enrollment change', (vault: FakeBiometricVault) => vault.invalidateAll()],
+        ['missing from the Keystore', (vault: FakeBiometricVault) => vault.dropKey(TRANSACTION_KEY_ALIASES[0])],
+      ])('rejects and drops the stored credential when the key is %s', async (_label, breakKey) => {
+        const { wallet, vault, secureStore } = await setupAndroid();
+
+        breakKey(vault);
+        const error = await catchError(() => wallet.assertTransactionBiometricsAvailable());
+
+        expect(error).toMatchObject({ code: 'BIOMETRICS_INVALIDATED', message: TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE });
+        expect(prompts(vault)).toBe(0);
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+        expect(vault.deleteKey).toHaveBeenCalledWith(TRANSACTION_KEY_ALIASES[0]);
+        // Still on, so signing stays blocked until it is turned on again.
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+        expect(await codeOf(() => wallet.assertTransactionBiometricsAvailable())).toBe('BIOMETRICS_INVALIDATED');
+        expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_INVALIDATED');
+
+        await wallet.disableTransactionBiometrics();
+        await wallet.enableTransactionBiometrics(prompt);
+        await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+      });
+
+      const appAccessRepository = (container: { walletService: unknown }): SecureBiometricCredentialRepository =>
+        (container.walletService as { biometricRepository: SecureBiometricCredentialRepository }).biometricRepository;
+
+      it('keeps a Transactions key re-enabled after an enrollment change when the stale App access key fails', async () => {
+        const { wallet, vault, secureStore, container } = await setupAndroid();
+
+        await wallet.enableBiometricUnlock(TEST_PASSWORD);
+        vault.invalidateAll();
+        // Back in with the password, the user turns Transactions on again but not App access.
+        await wallet.disableTransactionBiometrics();
+        await wallet.enableTransactionBiometrics(prompt);
+        wallet.lock();
+
+        jest.spyOn(appAccessRepository(container), 'readCredential')
+          .mockRejectedValueOnce(new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, 'changed'));
+        expect(await codeOf(() => wallet.unlockWithBiometrics({ title: 'Unlock' }))).toBe('BIOMETRICS_INVALIDATED');
+
+        expect(await wallet.isBiometricUnlockEnabled()).toBe(false);
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
+        await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+        await expect(wallet.confirmTransactionBiometrics(prompt)).resolves.toBeUndefined();
+      });
+
+      it('still blocks signing when the stale App access key fails and Transactions was not re-enabled', async () => {
+        const { wallet, vault, secureStore, container } = await setupAndroid();
+
+        await wallet.enableBiometricUnlock(TEST_PASSWORD);
+        vault.invalidateAll();
+        wallet.lock();
+
+        jest.spyOn(appAccessRepository(container), 'readCredential')
+          .mockRejectedValueOnce(new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, 'changed'));
+        expect(await codeOf(() => wallet.unlockWithBiometrics({ title: 'Unlock' }))).toBe('BIOMETRICS_INVALIDATED');
+
+        expect(await codeOf(() => wallet.assertTransactionBiometricsAvailable())).toBe('BIOMETRICS_INVALIDATED');
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+        expect(wallet.isTransactionBiometricsEnabled()).toBe(true);
+        expect(await codeOf(() => wallet.confirmTransactionBiometrics(prompt))).toBe('BIOMETRICS_INVALIDATED');
+      });
+
+      it('blocks without clearing when the key check itself fails', async () => {
+        const { wallet, vault, secureStore } = await setupAndroid();
+
+        vault.isKeyValid.mockRejectedValueOnce(Object.assign(new Error('keystore'), { code: 'E_FAILED' }));
+        expect(await codeOf(() => wallet.assertTransactionBiometricsAvailable())).toBe('STORAGE_ERROR');
+        expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
+        await expect(wallet.assertTransactionBiometricsAvailable()).resolves.toBeUndefined();
+      });
+    });
+
+    it('does not read back on a platform whose save already prompted', async () => {
+      const secureStore = new MemorySecureStore();
+      const repository = new SecureBiometricCredentialRepository(secureStore, SecureKey.TRANSACTION_BIOMETRIC);
+      const readCredential = jest.spyOn(repository, 'readCredential');
+      const store = new MemoryKeyValueStore();
+      const preferences = new StoragePreferenceRepository(store);
+      const session = new KeyringSession();
+      const accountService = new AccountService(new StorageAccountRepository(store), session, createFakeRegistry().registry);
+      const wallet = new WalletService(
+        {} as VaultService, session, accountService, [], new SecureBiometricCredentialRepository(secureStore), preferences,
+        undefined, undefined, undefined, undefined, Object.assign(repository, { promptsOnSave: true }),
+      );
+
+      await wallet.enableTransactionBiometrics(prompt);
+      expect(readCredential).not.toHaveBeenCalled();
+      expect(preferences.get().biometricTransactionsEnabled).toBe(true);
     });
   });
 

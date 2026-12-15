@@ -41,6 +41,5 @@ tags: [dapp]
     id: dapp-reject
 - runFlow: ../subflows/return-from-callback.yaml
 - runFlow: ../subflows/open-settings.yaml
-- assertVisible: Connected apps, 1
-- tapOn: Connected apps.*
+- tapOn: Permissions
 - assertVisible: ${DAPP_ORIGIN}.*

@@ -55,6 +55,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK] },
     addressBookService: { getEntriesFor: () => [] },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
+    walletService: { confirmTransactionBiometrics: async () => undefined },
   });
   const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
   const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };

@@ -8,12 +8,14 @@ import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages'
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
-import { DappMethod } from '../../../domain/dapp';
+import { DappMethod, isDappTransactionRequest } from '../../../domain/dapp';
 import { useDappRequestFlow } from '../../../hooks/use-dapp-request-flow';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
 import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useSessionStore } from '../../../stores/session.store';
+import { useToastStore } from '../../../stores/toast.store';
 import { parseCoin } from '../../../utils/amount';
 
 type Props = NativeStackScreenProps<MainStackParamList, 'DappRequest'>;
@@ -47,6 +49,9 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
   const { setActive, setInFlight } = useDappRequestStore.getState();
   const [switchDismissed, setSwitchDismissed] = useState(false);
   const flow = useDappRequestFlow(request, { allowCrossNetwork: false });
+  // Bound to the request on screen: a biometric result for one replaced meanwhile does not sign.
+  const withTransactionAuth = useTransactionAuth(request);
+  const showToast = useToastStore(state => state.show);
 
   // Clearing the active request lets the next queued one be presented.
   const finish = async (callbackUrl: string | null): Promise<void> => {
@@ -94,7 +99,8 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
 
     setInFlight(true);
     // Wrapped so a request without a callback (null URL) still counts as approved.
-    const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), () => null);
+    const approved = await (request.method === DappMethod.CONNECT ? flow.approve() : withTransactionAuth(flow.approve))
+      .then(callbackUrl => ({ callbackUrl }), () => null);
 
     setInFlight(false);
 
@@ -104,6 +110,10 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
 
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
 
+    if (request.method === DappMethod.CONNECT) {
+      showToast('Connected', 'success', { placement: 'top' });
+    }
+
     // Nobody to answer: show the committed tx in the app, or Activity while it is still unconfirmed.
     const tx = approved.callbackUrl ? undefined : dappService.broadcastOf(request);
 
@@ -112,7 +122,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       setActive(null);
 
       if (tx.committed === false) {
-        navigation.replace('Main', { screen: 'Activity' });
+        navigation.replace('Main', { screen: 'Wallet', params: { tab: 'activity' } });
       }
       else {
         navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });
@@ -129,15 +139,18 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       <DappRequestPage
         title={flow.title}
         origin={request.callbackOrigin}
+        originVerified={flow.originVerified}
         callerPackage={request.callerPackage}
-        network={flow.networkLabel ?? '-'}
+        // Other networks are switched to first, so only a message signature names its network.
+        network={flow.signMessage ? flow.networkLabel ?? '-' : undefined}
         accountName={context?.account.name ?? '-'}
         risk={flow.risk}
         riskAcknowledged={flow.riskAcknowledged}
         onAcknowledgeRisk={flow.acknowledgeRisk}
         permissions={request.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
+        signMessage={flow.signMessage}
         messages={flow.messages}
-        memo={request.method !== DappMethod.CONNECT ? request.memo : undefined}
+        memo={isDappTransactionRequest(request) ? request.memo : undefined}
         fee={flow.feeLabel}
         feeWarning={flow.feeWarning}
         expandedCode={flow.expandedCode}

@@ -1,8 +1,9 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SendNftScreen } from '../../../src/containers/main/send-nft-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { NftCollection, NftItem } from '../../../src/domain/nft';
+import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
 
@@ -69,6 +70,52 @@ describe('SendNftScreen', () => {
     await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('NFT sent');
+  });
+
+  it('sends only after the transaction biometric check passes', async () => {
+    const { env } = await setup();
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    const { navigation } = await render(env);
+
+    await review();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm send' })).toBeEnabled());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+
+    env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('does not send when the review closed while the biometric prompt was up', async () => {
+    const { env } = await setup();
+    let pass: () => void = () => undefined;
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      pass = resolve;
+    }));
+    const { navigation } = await render(env);
+
+    await review();
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByText('Review NFT transfer')).toBeNull());
+    // Reviewed again before the first prompt settles: that prompt must not send this one either.
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+    await screen.findByText('Review NFT transfer');
+    await act(async () => pass());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(navigation.popToTop).not.toHaveBeenCalled();
+
+    // The open review still sends after its own check.
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
+    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
   it('shows broadcast failures and closes the review', async () => {

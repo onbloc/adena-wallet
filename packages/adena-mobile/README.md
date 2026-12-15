@@ -220,6 +220,8 @@ node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to
 node scripts/dapp-request.mjs decode '<callback url from the browser>'
 ```
 
+`node scripts/dapp-request.mjs sign --caller <g1 signer> --data '<message>' --purpose auth/SignIn` builds a `sign-arbitrary` request: params `{ signer, data, purpose }`, answered with `{ signed, signature: { pubKey: { typeUrl, value }, signature } }` like the extension's `SignArbitrary` (gno sign-data, bound to the chain id and the callback's https origin; `purpose` is required). It needs a prior connect, an https callback on the declared origin and `expiresAt` (relay sessions cannot ask for it: their origin is only declared), and the signer must be the selected account (`ACCOUNT_MISMATCH` otherwise).
+
 Add `--sign-only` for `sign-transaction` (signed, not broadcast). Transaction requests (`sign-transaction`, `sign-and-broadcast`) must set `expiresAt` (ms since epoch) no more than 24 hours after the wallet receives them, or they are answered `INVALID_REQUEST`; the script sets one hour (`--expires-in <seconds>`). `expiresAt` stays optional for `connect`. `tx` builds one multi-message transaction (up to 16 messages); repeat `--send` / `--call` in the order the messages should run.
 
 

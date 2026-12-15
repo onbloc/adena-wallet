@@ -32,6 +32,7 @@ import { useHaptics } from '../../../hooks/use-haptics';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import {
@@ -260,6 +261,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [settingsVisible, setSettingsVisible] = useState(false);
   // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
   const [pendingVerb, setPendingVerb] = useState<string | null>(null);
   // Completion toasts of the swaps this screen sent and still waits for, by tx hash (a replacement shares the record).
@@ -676,7 +679,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     const completion = completionOf(prepared);
 
     sendingRef.current = true;
-    submit.mutateAsync()
+    withTransactionAuth(() => submit.mutateAsync())
       .then((result) => {
         if (result.committed) {
           resetQuoteState();

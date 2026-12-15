@@ -24,6 +24,8 @@ export const DappMethod = {
   CONNECT: 'connect',
   SIGN_TRANSACTION: 'sign-transaction',
   SIGN_AND_BROADCAST: 'sign-and-broadcast',
+  // Signs a text message (gno sign-data) as proof of control; nothing broadcastable is produced.
+  SIGN_ARBITRARY: 'sign-arbitrary',
 } as const;
 
 export type DappMethod = (typeof DappMethod)[keyof typeof DappMethod];
@@ -66,7 +68,19 @@ export interface DappTransactionRequest extends DappRequestBase {
   gasFee?: string;
 }
 
-export type DappRequest = DappConnectRequest | DappTransactionRequest;
+export interface DappSignArbitraryRequest extends DappRequestBase {
+  method: typeof DappMethod.SIGN_ARBITRARY;
+  // Address the dApp expects to sign with; must be the selected account.
+  signer: string;
+  data: string;
+  // The use as the service names it, e.g. "auth/SignIn".
+  purpose: string;
+}
+
+export type DappRequest = DappConnectRequest | DappTransactionRequest | DappSignArbitraryRequest;
+
+export const isDappTransactionRequest = (request: DappRequest): request is DappTransactionRequest =>
+  request.method === DappMethod.SIGN_TRANSACTION || request.method === DappMethod.SIGN_AND_BROADCAST;
 
 export interface DappResponse {
   requestId: string;
@@ -128,4 +142,49 @@ export const classifyTransaction = (
     message.kind === MessageKind.CALL && message.packagePath !== undefined && listed(message.packagePath, policy.verified);
 
   return trustedNetwork && messages.length > 0 && messages.every(trusted) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
+};
+
+// Registrable domains, matched with their subdomains, e.g. "gnoswap.io" covers "app.gnoswap.io".
+export interface OriginPolicy {
+  verified: readonly string[];
+  blocked: readonly string[];
+}
+
+const HTTPS_HOST = /^https:\/\/([^/:?#]+)(?::\d+)?$/i;
+
+const matchesDomain = (host: string, domains: readonly string[]): boolean =>
+  domains.some((domain) => {
+    const normalized = domain.trim().toLowerCase();
+
+    return normalized.length > 0 && (host === normalized || host.endsWith(`.${normalized}`));
+  });
+
+// True when the answer only reaches the declared origin: an https callback on that same origin.
+// Relay sessions answer over the relay and sign-and-broadcast may skip the callback, so their origin stays self-declared.
+export const isOriginBound = (request: Pick<DappRequest, 'callbackOrigin' | 'callbackUrl'>): boolean => {
+  const callbackHost = request.callbackUrl ? /^https:\/\/([^/?#]+)/i.exec(request.callbackUrl)?.[1] : undefined;
+
+  return callbackHost !== undefined && `https://${callbackHost.toLowerCase()}` === request.callbackOrigin.toLowerCase();
+};
+
+// Methods whose only output is the answer itself, so a callback bound to the site can vouch for it.
+// A transaction signature takes effect (or can be broadcast) wherever the answer goes, so it never verifies the site.
+const ANSWER_ONLY: Record<DappMethod, boolean> = {
+  [DappMethod.CONNECT]: true,
+  [DappMethod.SIGN_ARBITRARY]: true,
+  [DappMethod.SIGN_TRANSACTION]: false,
+  [DappMethod.SIGN_AND_BROADCAST]: false,
+};
+
+// Blocked sites are malicious even when only claimed; verified needs an answer-only method and an https origin the transport binds to the answer.
+export const classifyOrigin = (request: Pick<DappRequest, 'method' | 'callbackOrigin' | 'callbackUrl'>, policy: OriginPolicy): DappRisk => {
+  const host = HTTPS_HOST.exec(request.callbackOrigin)?.[1]?.toLowerCase();
+
+  if (host && matchesDomain(host, policy.blocked)) {
+    return DappRisk.MALICIOUS;
+  }
+
+  const vouchable = ANSWER_ONLY[request.method] === true && isOriginBound(request);
+
+  return host && vouchable && matchesDomain(host, policy.verified) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
 };

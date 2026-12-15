@@ -13,11 +13,14 @@ import { DappRequestRows } from './dapp-request-rows';
 import { DappRequestTitle } from './dapp-request-title';
 import { DappRequester } from './dapp-requester';
 import { DappRiskNotice, DappRiskSubject, DappRiskView } from './dapp-risk-notice';
+import { DappSignMessage, DappSignMessageProps } from './dapp-sign-message';
 
 export interface DappRequestBodyProps {
   origin?: string;
   callerPackage?: string;
-  // Network the request signs on.
+  // The site is on the verified list and bound to this request's answer.
+  originVerified?: boolean;
+  // Network the request signs on; callers pass it only where the sheet shows it.
   network?: string;
   accountName?: string;
   // Absent while the request is still being classified.
@@ -26,6 +29,8 @@ export interface DappRequestBodyProps {
   onAcknowledgeRisk?: (acknowledged: boolean) => void;
   // Connect requests list what approving grants.
   permissions?: DappPermissionView[];
+  // A sign-arbitrary request: the text to sign instead of transaction messages.
+  signMessage?: DappSignMessageProps;
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
@@ -40,11 +45,17 @@ export interface DappRequestBodyProps {
 // Review content shared by the in-app sheet and the Android overlay.
 export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: number }): ReactElement => (
   <>
-    <DappRequester origin={props.origin} callerPackage={props.callerPackage} identityNotice={props.risk?.subject !== DappRiskSubject.APP} />
+    <DappRequester
+      origin={props.origin}
+      callerPackage={props.callerPackage}
+      verified={props.originVerified}
+      identityNotice={props.risk?.subject !== DappRiskSubject.APP}
+    />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.risk && <DappRiskNotice risk={props.risk} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
-    {props.permissions && <DappPermissions permissions={props.permissions} />}
+    {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}
+    {props.signMessage && <DappSignMessage {...props.signMessage} />}
     {props.loading && <Skeleton height={props.loadingHeight ?? 120} />}
     <DappMessageList
       messages={props.messages}

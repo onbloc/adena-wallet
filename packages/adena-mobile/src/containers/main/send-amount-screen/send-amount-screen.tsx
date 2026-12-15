@@ -17,6 +17,7 @@ import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
@@ -58,6 +59,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const [memo, setMemo] = useState('');
   const [amount, setAmount] = useState('');
   const [prepared, setPrepared] = useState<PreparedTransfer | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   const sendingRef = useRef(false);
   // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
   const reviewingRef = useRef(false);
@@ -258,7 +261,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     sentRef.current = sent;
     sendingRef.current = true;
-    send.mutateAsync()
+    withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
 

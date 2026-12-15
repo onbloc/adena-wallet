@@ -5,6 +5,8 @@ import { KeyValueStore, readJson, writeJson } from '../storage/key-value-store';
 
 export interface Preferences {
   biometricUnlockEnabled: boolean;
+  // Biometrics before every send, swap and dApp signature.
+  biometricTransactionsEnabled: boolean;
   hapticsEnabled: boolean;
   currency: CurrencyCode;
   language: LanguageCode;
@@ -18,6 +20,7 @@ export interface Preferences {
 
 export const DEFAULT_PREFERENCES: Preferences = {
   biometricUnlockEnabled: false,
+  biometricTransactionsEnabled: false,
   hapticsEnabled: true,
   currency: CurrencyCode.USD,
   language: LanguageCode.EN,

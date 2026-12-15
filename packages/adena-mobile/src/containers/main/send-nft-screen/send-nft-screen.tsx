@@ -11,6 +11,7 @@ import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
@@ -38,6 +39,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
   const [prepared, setPrepared] = useState<PreparedNftTransfer | null>(null);
+  // Bound to this review: a biometric result for one that closed meanwhile does not send.
+  const withTransactionAuth = useTransactionAuth(prepared);
   const [appliedScan, setAppliedScan] = useState<string>();
   const sendingRef = useRef(false);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
@@ -137,7 +140,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     const { account: sender, network: sentNetwork } = prepared;
 
     sendingRef.current = true;
-    send.mutateAsync()
+    withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         if (result.committed) {
           handleCommitted();

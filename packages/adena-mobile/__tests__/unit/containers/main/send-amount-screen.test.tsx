@@ -86,6 +86,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
+    walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
   const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };

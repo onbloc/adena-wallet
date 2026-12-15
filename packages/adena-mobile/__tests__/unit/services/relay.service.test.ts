@@ -114,6 +114,21 @@ describe('RelayService', () => {
     expect(client.acked).toContain('m-req');
   });
 
+  it('refuses message signatures over a session, whose origin is only declared', async () => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    client.deliver(sessionTopic, 'm-sign', sealRelayMessage(sessionKey, {
+      type: 'request',
+      id: 's1',
+      method: 'sign-arbitrary',
+      expiresAt: NOW + 60_000,
+      params: { signer: 'g1abc', data: 'Sign in', purpose: 'auth/SignIn' },
+    }));
+
+    expect(received).toHaveLength(0);
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method sign-arbitrary' } } });
+  });
+
   it('refuses a proposal whose key is not the one in the QR code', async () => {
     const dapp = createDapp();
     const pending = service.pair(dapp.url);

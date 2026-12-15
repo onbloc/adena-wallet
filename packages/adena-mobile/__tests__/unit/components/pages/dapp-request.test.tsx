@@ -123,6 +123,62 @@ describe('DappRequestPage', () => {
     expect(page.onApprove).toHaveBeenCalledTimes(1);
   });
 
+  it('marks a verified site and drops the identity notice', async () => {
+    await renderPage(<DappRequestPage {...props({ originVerified: true, risk: { level: DappRisk.VERIFIED, subject: DappRiskSubject.APP }, networkSwitch: undefined })} />);
+
+    expect(screen.getByTestId('dapp-origin')).toHaveTextContent('gnoswap.io');
+    expect(screen.getByTestId('dapp-verified')).toHaveTextContent('Verified');
+    expect(screen.queryByTestId('dapp-identity-notice')).toBeNull();
+    expect(screen.queryByTestId('dapp-risk-unverified')).toBeNull();
+  });
+
+  it('outlines the permissions of a malicious site and collapses them from the header', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Connect request',
+        risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.APP },
+        permissions: CONNECT_PERMISSIONS,
+        messages: [],
+        fee: undefined,
+        network: undefined,
+        canApprove: false,
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByText('Malicious app detected')).toBeTruthy();
+    expect(screen.getByTestId('dapp-permissions')).toHaveStyle({ borderColor: '#B42318' });
+    expect(screen.queryByText('Network')).toBeNull();
+    await fireEvent.press(screen.getByTestId('dapp-permissions-toggle'));
+    expect(screen.queryByText('View your balance and activity')).toBeNull();
+    expect(screen.getByTestId('dapp-reject')).toHaveTextContent('Reject');
+  });
+
+  it('shows the message, purpose and site of a message signature', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Request from Example',
+        risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
+        signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
+        messages: [],
+        fee: undefined,
+        memo: undefined,
+        approveLabel: 'Sign',
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByText('Request from Example')).toBeTruthy();
+    expect(screen.getByTestId('dapp-sign-message-text')).toHaveTextContent('Sign in to Example');
+    expect(screen.getByText('auth/SignIn')).toBeTruthy();
+    expect(screen.getByText('app.example.com')).toBeTruthy();
+    expect(screen.getByText('Network')).toBeTruthy();
+    expect(screen.getByText('Wallet')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sign' })).toBeTruthy();
+  });
+
   it('shows loading and error states and blocks approval', async () => {
     const page = props({ risk: undefined, messages: [], fee: undefined, memo: '', loading: true, error: 'Insufficient balance', canApprove: false, networkSwitch: undefined });
 

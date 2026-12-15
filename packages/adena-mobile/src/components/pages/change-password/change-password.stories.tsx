@@ -14,8 +14,6 @@ const meta = {
     onChangeCurrentPassword: fn(),
     onChangeNewPassword: fn(),
     onChangeConfirmPassword: fn(),
-    biometricEnabled: false,
-    onToggleBiometric: fn(),
     submitting: false,
     onSubmit: fn(),
     onBack: fn(),
@@ -28,7 +26,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Empty: Story = {};
 
-export const WithBiometrics: Story = { args: { biometricLabel: 'Face ID', biometricEnabled: true } };
+export const VerifiedWithBiometrics: Story = { args: { currentVerifiedWith: 'Face ID' } };
 
 export const StrongStrength: Story = {
   args: { currentPassword: 'current password', newPassword: 'correct horse battery', strength: { label: 'Strong', color: 'success' } },

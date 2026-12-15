@@ -2,10 +2,17 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
+import {
+  getSignArbitraryParamsError,
+  SIGN_ARBITRARY_NO_ORIGIN_ERROR,
+  SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
+  SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
+  validateArbitraryOrigin,
+} from '../crypto/sign-arbitrary';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
-import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
-import { Network } from '../domain/network';
+import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
+import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
 import {
@@ -14,6 +21,7 @@ import {
   ProcessedDappRequestRepository,
   ProcessedDappRequestState,
 } from '../repositories/processed-dapp-request.repository';
+import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { AccountService } from './account.service';
@@ -142,6 +150,47 @@ export interface PreparedDappTransaction {
   estimatedFee?: TransactionFee;
 }
 
+// What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
+const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
+  const invalidRequest = (message: string): never => {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, message);
+  };
+
+  if (network.family !== ChainFamily.GNO) {
+    throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Arbitrary message signing is available on Gno networks only');
+  }
+
+  if (!isValidAddress(request.signer, network.addressPrefix)) {
+    invalidRequest('signer must be a bech32 address');
+  }
+
+  const paramsError = getSignArbitraryParamsError(request);
+
+  if (paramsError) {
+    invalidRequest(paramsError);
+  }
+
+  // The proof binds the origin, so an app scheme (no web origin) cannot ask for one.
+  if (!request.callbackOrigin.toLowerCase().startsWith('https://')) {
+    invalidRequest(SIGN_ARBITRARY_NO_ORIGIN_ERROR);
+  }
+
+  // Only an origin the answer goes back to may be bound; a declared one could be replayed against that site.
+  if (!isOriginBound(request)) {
+    invalidRequest(SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR);
+  }
+
+  const originError = validateArbitraryOrigin(request.callbackOrigin);
+
+  if (originError) {
+    invalidRequest(originError);
+  }
+
+  if (address !== request.signer) {
+    throw new AppError(AppErrorCode.ACCOUNT_MISMATCH, SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR);
+  }
+};
+
 // Handles external dApp requests received through deep links.
 export class DappService {
   // Transaction approvals running in this process; an in-progress mark outside it was interrupted.
@@ -247,12 +296,13 @@ export class DappService {
       throw new AppError(AppErrorCode.NOT_CONNECTED, `${request.callbackOrigin} is not connected to this account. Connect the app first.`);
     }
 
-    return {
-      network,
-      account,
-      address: this.accountService.getAddress(account, network),
-      requiresNetworkSwitch: network.id !== current.id,
-    };
+    const address = this.accountService.getAddress(account, network);
+
+    if (request.method === DappMethod.SIGN_ARBITRARY) {
+      assertSignable(request, network, address);
+    }
+
+    return { network, account, address, requiresNetworkSwitch: network.id !== current.id };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {
@@ -297,6 +347,28 @@ export class DappService {
           chainId: context.network.chainId,
         },
       });
+    }
+    catch (error) {
+      this.processedRequests.remove(processedKey(request));
+      throw error;
+    }
+  }
+
+  async approveSignArbitrary(request: DappSignArbitraryRequest, context: DappRequestContext): Promise<string | null> {
+    const { account, network } = context;
+
+    this.begin(request);
+
+    try {
+      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
+      const result = await this.transactionService.signArbitrary(account, network, {
+        signer: request.signer,
+        data: request.data,
+        origin: request.callbackOrigin,
+        purpose: request.purpose,
+      });
+
+      return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
     }
     catch (error) {
       this.processedRequests.remove(processedKey(request));

@@ -11,8 +11,12 @@ import { DappRequestFlowOptions, useDappRequestFlow } from '../../../src/hooks/u
 import { createSheetSession, finishSheet, InjectSheetScreen, SheetSession } from '../../../src/inject-sheet/inject-sheet-screen';
 import { queryKeys } from '../../../src/queries/query-keys';
 import { useBiometricStatusQuery, useWalletStatusQuery } from '../../../src/queries/wallet.queries';
+import { AndroidBiometricCredentialRepository, TRANSACTION_KEY_ALIASES } from '../../../src/repositories/android-biometric-credential.repository';
+import { SecureKey } from '../../../src/security/secure-keys';
 import { BiometryKind } from '../../../src/security/secure-store';
-import { WalletStatus } from '../../../src/services/wallet.service';
+import { TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE, WalletStatus } from '../../../src/services/wallet.service';
+import { createFakeBiometricVault } from '../../helpers/fake-biometric-vault';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
 type MockNative = { complete: jest.Mock; dismiss: jest.Mock; setBusy: jest.Mock };
 const createNative = (): MockNative => ({ complete: jest.fn(), dismiss: jest.fn(), setBusy: jest.fn() });
@@ -99,7 +103,13 @@ describe('InjectSheetScreen', () => {
   const isProcessed = jest.fn((_request: unknown) => false);
   const answerDuplicate = jest.fn((_request: unknown) => 'cb://duplicate');
   const reconcile = jest.fn((_request: unknown) => Promise.resolve());
-  const walletService = { unlock: jest.fn(), unlockWithBiometrics: jest.fn(), lock: jest.fn() };
+  const walletService = {
+    unlock: jest.fn(),
+    unlockWithBiometrics: jest.fn(),
+    lock: jest.fn(),
+    confirmTransactionBiometrics: jest.fn(),
+    assertTransactionBiometricsAvailable: jest.fn(),
+  };
   const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, walletService } as unknown as AppContainer;
   let session: SheetSession;
 
@@ -129,7 +139,8 @@ describe('InjectSheetScreen', () => {
     expect(page()).toMatchObject({
       title: 'Confirm transaction',
       origin: 'exampleapp:',
-      network: 'Gno.land Mainnet',
+      // Signs on the selected network, so no network row.
+      network: undefined,
       accountName: 'Account 1',
       risk: { level: 'unverified', subject: 'contract' },
       permissions: undefined,
@@ -154,6 +165,41 @@ describe('InjectSheetScreen', () => {
     expect(walletService.lock).toHaveBeenCalled();
   });
 
+  it('names the network when the request signs on another one', async () => {
+    (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ context: { ...context, requiresNetworkSwitch: true } }));
+    await renderScreen('adena://request?payload=x');
+    expect(page().network).toBe('Gno.land Mainnet');
+  });
+
+  it('asks for transaction biometrics after a password unlock, but not for a connect', async () => {
+    const order: string[] = [];
+
+    walletService.unlock.mockImplementation(async () => {
+      order.push('unlock');
+    });
+    walletService.confirmTransactionBiometrics.mockImplementation(async () => {
+      order.push('biometrics');
+    });
+    await renderScreen('adena://request?payload=x');
+    await act(async () => page().auth?.onChangePassword('secret'));
+    await flowOptions().authorize?.();
+    expect(order).toEqual(['unlock', 'biometrics']);
+    expect(walletService.confirmTransactionBiometrics).toHaveBeenCalledWith({ title: 'Confirm transaction', cancel: 'Cancel' });
+
+    // A cancelled check rejects the approval.
+    walletService.confirmTransactionBiometrics.mockRejectedValueOnce(new Error('canceled'));
+    await expect(flowOptions().authorize?.()).rejects.toThrow('canceled');
+
+    walletService.confirmTransactionBiometrics.mockClear();
+    parseRequestUrl.mockReturnValueOnce({ requestId: 'c', method: 'connect' } as never);
+    await renderScreen('adena://request?payload=connect');
+    await act(async () => page().auth?.onChangePassword('secret'));
+    await flowOptions().authorize?.();
+    expect(walletService.confirmTransactionBiometrics).not.toHaveBeenCalled();
+    walletService.unlock.mockReset();
+    walletService.confirmTransactionBiometrics.mockReset();
+  });
+
   it('uses biometrics when enabled', async () => {
     (useBiometricStatusQuery as jest.Mock).mockReturnValue({ data: { enabled: true, kind: BiometryKind.FINGERPRINT } });
     await renderScreen('adena://request?payload=x');
@@ -162,6 +208,120 @@ describe('InjectSheetScreen', () => {
     await flowOptions().authorize?.();
     expect(walletService.unlockWithBiometrics).toHaveBeenCalledWith({ title: 'Confirm with biometrics', cancel: 'Cancel' });
     expect(walletService.unlock).not.toHaveBeenCalled();
+    // The biometric unlock already counts as the transaction check, so it is the only prompt.
+    expect(walletService.confirmTransactionBiometrics).not.toHaveBeenCalled();
+    expect(walletService.assertTransactionBiometricsAvailable).toHaveBeenCalledTimes(2);
+  });
+
+  describe('with Transactions on but its credential gone', () => {
+    const lost = (): AppError => new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
+
+    beforeEach(() => {
+      (useBiometricStatusQuery as jest.Mock).mockReturnValue({ data: { enabled: true, kind: BiometryKind.FINGERPRINT } });
+    });
+
+    afterEach(() => {
+      walletService.assertTransactionBiometricsAvailable.mockReset();
+      walletService.unlockWithBiometrics.mockReset();
+    });
+
+    it('fails a biometric sign closed before prompting', async () => {
+      walletService.assertTransactionBiometricsAvailable.mockRejectedValueOnce(lost());
+      await renderScreen('adena://request?payload=x');
+      await expect(flowOptions().authorize?.()).rejects.toMatchObject({ code: AppErrorCode.BIOMETRICS_INVALIDATED });
+      expect(walletService.unlockWithBiometrics).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when the credential goes while the unlock prompt is up', async () => {
+      walletService.assertTransactionBiometricsAvailable.mockResolvedValueOnce(undefined).mockRejectedValueOnce(lost());
+      await renderScreen('adena://request?payload=x');
+      await expect(flowOptions().authorize?.()).rejects.toMatchObject({ message: TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE });
+      expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(1);
+    });
+
+    it('still connects, which signs nothing', async () => {
+      walletService.assertTransactionBiometricsAvailable.mockRejectedValue(lost());
+      parseRequestUrl.mockReturnValueOnce({ requestId: 'c', method: 'connect' } as never);
+      await renderScreen('adena://request?payload=connect');
+      await flowOptions().authorize?.();
+      expect(walletService.assertTransactionBiometricsAvailable).not.toHaveBeenCalled();
+      expect(walletService.unlockWithBiometrics).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the error instead of offering the password, which is blocked as well', async () => {
+      const failing = flow({ approve: jest.fn().mockRejectedValue(lost()) });
+
+      (useDappRequestFlow as jest.Mock).mockReturnValue(failing);
+      await renderScreen('adena://request?payload=x');
+      await act(async () => page().onApprove());
+      expect(page().auth?.mode).toBe(SheetAuthMode.BIOMETRIC);
+      expect(failing.resetApproval).toHaveBeenCalledTimes(1);
+      expect(mockNative.current?.complete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('with the real wallet and an Android Transactions key', () => {
+    const setupWallet = async () => {
+      const vault = createFakeBiometricVault();
+      const env = createTestContainer({
+        transactionBiometrics: secureStore => new AndroidBiometricCredentialRepository(
+          secureStore, vault, { title: 'Turn on Transactions' }, SecureKey.TRANSACTION_BIOMETRIC, TRANSACTION_KEY_ALIASES,
+        ),
+      });
+      const wallet = env.container.walletService;
+
+      await wallet.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      await wallet.enableBiometricUnlock(TEST_PASSWORD);
+      await wallet.enableTransactionBiometrics({ title: 'Turn on Transactions' });
+      wallet.lock();
+      (useBiometricStatusQuery as jest.Mock).mockReturnValue({ data: { enabled: true, kind: BiometryKind.FINGERPRINT } });
+      const real = { ...container, walletService: wallet } as unknown as AppContainer;
+
+      await render(
+        <ContainerProvider container={real}>
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } })}>
+            <InjectSheetScreen requestUrl='adena://request?payload=x' session={session} />
+          </QueryClientProvider>
+        </ContainerProvider>,
+      );
+      [vault.seal, vault.unseal, vault.isKeyValid, vault.deleteKey].forEach(mock => mock.mockClear());
+      const appAccessPrompts = jest.spyOn(env.secureStore, 'getItem');
+      const prompts = (): number => appAccessPrompts.mock.calls.filter(call => call[0] === SecureKey.BIOMETRIC_PASSWORD).length
+        + vault.seal.mock.calls.length + vault.unseal.mock.calls.length;
+
+      return { ...env, wallet, vault, prompts };
+    };
+
+    it('signs after a single App access prompt while the key is valid', async () => {
+      const { wallet, prompts } = await setupWallet();
+
+      await act(async () => {
+        await flowOptions().authorize?.();
+      });
+      expect(prompts()).toBe(1);
+      expect(await wallet.getStatus()).toBe(WalletStatus.UNLOCKED);
+      wallet.lock();
+    });
+
+    it('blocks signing when App access was turned on again but the Transactions key was invalidated', async () => {
+      const { wallet, vault, secureStore, prompts } = await setupWallet();
+
+      // An enrollment change voids both keys; App access is turned off and on again without reading the Transactions one.
+      vault.invalidateAll();
+      await wallet.unlock(TEST_PASSWORD);
+      await wallet.disableBiometricUnlock();
+      await wallet.enableBiometricUnlock(TEST_PASSWORD);
+      wallet.lock();
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(true);
+      const before = prompts();
+
+      await act(async () => {
+        await expect(flowOptions().authorize?.()).rejects.toMatchObject({ message: TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE });
+      });
+      expect(prompts()).toBe(before);
+      expect(await wallet.getStatus()).toBe(WalletStatus.LOCKED);
+      expect(await secureStore.hasItem(SecureKey.TRANSACTION_BIOMETRIC)).toBe(false);
+    });
   });
 
   it('ignores biometrics that are not enabled', async () => {

@@ -8,6 +8,7 @@ import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../../src/queries/query-keys';
+import { BiometricOutcome } from '../../../../src/security/memory-secure-store';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
@@ -596,6 +597,58 @@ describe('SwapScreen', () => {
     expect(screen.queryByTestId('review-back')).toBeNull();
     expect(screen.getByTestId('review-confirm').props.accessibilityState).toMatchObject({ busy: true });
     await act(async () => resolveSubmit({ hash: 'DONE', height: '10', committed: true }));
+  });
+
+  it('submits the swap only after the transaction biometric check passes', async () => {
+    const { env } = await setup();
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    expect(await screen.findByText('You’re swapping', undefined, LOOKUP)).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(screen.getByTestId('review-confirm')).toBeEnabled());
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(screen.getByText('You’re swapping')).toBeTruthy();
+
+    env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('does not submit when the review closed while the biometric prompt was up', async () => {
+    const { env } = await setup();
+    let pass: () => void = () => undefined;
+
+    await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+    const confirm = jest.spyOn(env.container.walletService, 'confirmTransactionBiometrics').mockImplementationOnce(() => new Promise<void>((resolve) => {
+      pass = resolve;
+    }));
+    const submit = jest.spyOn(env.container.swapService, 'submit');
+
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await fireEvent.press(screen.getByTestId('review-back'));
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    // Reviewed again before the first prompt settles: that prompt must not submit this one either.
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+    await act(async () => pass());
+    expect(submit).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
   it('clears a moved-quote review error once the quote is fetched again', async () => {

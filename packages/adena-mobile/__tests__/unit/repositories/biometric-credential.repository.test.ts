@@ -40,6 +40,16 @@ describe('SecureBiometricCredentialRepository', () => {
     expect(isAppError(error, 'BIOMETRICS_CANCELED')).toBe(true);
   });
 
+  it('reports a stored credential as usable without a prompt', async () => {
+    await expect(repository.hasUsableCredential()).resolves.toBe(false);
+    await repository.saveCredential('pw');
+    const getSpy = jest.spyOn(secureStore, 'getItem');
+
+    secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+    await expect(repository.hasUsableCredential()).resolves.toBe(true);
+    expect(getSpy).not.toHaveBeenCalled();
+  });
+
   it('clear removes the credential', async () => {
     await repository.saveCredential('pw');
     await repository.clear();

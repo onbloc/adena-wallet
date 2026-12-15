@@ -5,12 +5,13 @@ import { createFirebaseAppCheckTokenSource } from '../infrastructure/push/fireba
 import { createFirebasePushMessaging } from '../infrastructure/push/firebase-push-messaging';
 import NativeAdenaBiometricVault from '../native/NativeAdenaBiometricVault';
 import NativeAdenaCloudBackup from '../native/NativeAdenaCloudBackup';
-import { AndroidBiometricCredentialRepository } from '../repositories/android-biometric-credential.repository';
+import { AndroidBiometricCredentialRepository, TRANSACTION_KEY_ALIASES } from '../repositories/android-biometric-credential.repository';
 import { CloudBackupProvider } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
 import { BACKUP_KDF_SETTINGS, BackupCodec } from '../security/backup-codec';
 import { KeychainSecureStore } from '../security/keychain-secure-store';
 import { createNativeScryptKdf } from '../security/native-scrypt-kdf';
+import { SecureKey } from '../security/secure-keys';
 import { DEFAULT_KDF_SETTINGS, ScryptXChaChaVaultCipher } from '../security/vault-cipher';
 import { createEncryptedMmkvStore, resetEncryptedMmkvStore } from '../storage/mmkv-key-value-store';
 import { AppContainer, createContainer } from './container';
@@ -33,6 +34,15 @@ export const createNativeContainer = async (): Promise<AppContainer> => {
     // iOS keeps react-native-keychain (BIOMETRY_CURRENT_SET is enforced by the Keychain there).
     biometricRepository: Platform.OS === 'android'
       ? new AndroidBiometricCredentialRepository(secureStore, NativeAdenaBiometricVault)
+      : undefined,
+    transactionBiometricRepository: Platform.OS === 'android'
+      ? new AndroidBiometricCredentialRepository(
+          secureStore,
+          NativeAdenaBiometricVault,
+          { title: 'Turn on Transactions', cancel: 'Cancel' },
+          SecureKey.TRANSACTION_BIOMETRIC,
+          TRANSACTION_KEY_ALIASES,
+        )
       : undefined,
     cloudBackupStore: new NativeCloudBackupStore(
       NativeAdenaCloudBackup ?? null,

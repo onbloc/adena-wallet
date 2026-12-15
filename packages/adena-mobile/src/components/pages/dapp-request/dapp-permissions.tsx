@@ -17,7 +17,14 @@ export const CONNECT_PERMISSIONS: DappPermissionView[] = [
   { label: 'Move funds without permission', allowed: false },
 ];
 
-export const DappPermissions = ({ permissions }: { permissions: DappPermissionView[] }): ReactElement => {
+export interface DappPermissionsProps {
+  permissions: DappPermissionView[];
+  // Red outline for a site flagged as malicious.
+  danger?: boolean;
+}
+
+// The header collapses the list; the design keeps its chevron pointing right either way.
+export const DappPermissions = ({ permissions, danger = false }: DappPermissionsProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const [expanded, setExpanded] = useState(true);
@@ -25,7 +32,7 @@ export const DappPermissions = ({ permissions }: { permissions: DappPermissionVi
   const handleToggle = (): void => setExpanded(value => !value);
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, danger && styles.danger]} testID='dapp-permissions'>
       <Pressable
         accessibilityRole='button'
         accessibilityLabel='App permissions'
@@ -34,21 +41,23 @@ export const DappPermissions = ({ permissions }: { permissions: DappPermissionVi
         style={styles.header}
         testID='dapp-permissions-toggle'
       >
-        <Icon name='globe' size={22} color={colors.icon.primary} />
-        <Text variant='body' style={styles.title}>App permissions</Text>
-        {/* The design keeps the chevron pointing down whether open or not. */}
-        <Icon name='chevronDown' size={20} color={colors.icon.primary} />
+        <Text variant='row' style={styles.title}>App permissions</Text>
+        <Icon name='chevronRight' size={20} color={colors.icon.primary} />
       </Pressable>
-      {expanded && permissions.map(permission => (
-        <View key={permission.label} style={styles.item}>
-          <Icon
-            name={permission.allowed ? 'check' : 'close'}
-            size={20}
-            color={permission.allowed ? colors.status.success : colors.status.error}
-          />
-          <Text variant='body' style={styles.title}>{permission.label}</Text>
+      {expanded && (
+        <View style={styles.list}>
+          {permissions.map(permission => (
+            <View key={permission.label} style={styles.item}>
+              <Icon
+                name={permission.allowed ? 'check' : 'close'}
+                size={16}
+                color={permission.allowed ? colors.status.success : colors.status.error}
+              />
+              <Text variant='body' color={permission.allowed ? 'success' : 'error'} style={styles.title}>{permission.label}</Text>
+            </View>
+          ))}
         </View>
-      ))}
+      )}
     </View>
   );
 };

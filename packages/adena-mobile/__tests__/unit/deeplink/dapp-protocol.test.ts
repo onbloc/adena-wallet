@@ -326,3 +326,35 @@ describe('parseDappRequestPayload', () => {
     expect(() => parseDappRequestPayload(payload, { now: NOW, origin: 'https://app.example' })).toThrow('expiresAt is required for transaction requests');
   });
 });
+
+describe('sign-arbitrary requests', () => {
+  const signArbitrary = (params: Record<string, unknown>, overrides: Partial<DappRequestPayload> = {}): DappRequestPayload => connect({
+    method: DappMethod.SIGN_ARBITRARY,
+    expiresAt: NOW + 60_000,
+    params: params as DappRequestPayload['params'],
+    ...overrides,
+  });
+
+  it('reads the signer, data and purpose', () => {
+    const request = parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ signer: 'g1abc', data: 'Sign in', purpose: 'auth/SignIn' })), NOW);
+
+    expect(request).toMatchObject({
+      method: DappMethod.SIGN_ARBITRARY,
+      callbackOrigin: 'https://app.example.com',
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    });
+  });
+
+  it('requires a purpose, a callback and a deadline', () => {
+    expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ signer: 'g1abc', data: 'x' })), NOW), /purpose is required/);
+    expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ signer: 'g1abc', data: 'x', purpose: 'p' }, { callback: undefined, dapp: { name: 'Ex', url: 'https://app.example.com' } })), NOW), 'callback is required');
+    expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ signer: 'g1abc', data: 'x', purpose: 'p' }, { expiresAt: undefined })), NOW), 'expiresAt is required for sign requests');
+  });
+
+  it('refuses fields that are not strings', () => {
+    expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ signer: 'g1abc', data: 42, purpose: 'p' })), NOW), /params.data must be a string/);
+    expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(signArbitrary({ data: 'x', purpose: 'p' })), NOW), /params.signer must be a string/);
+  });
+});

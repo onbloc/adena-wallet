@@ -119,6 +119,15 @@ describe('ConnectedAppService', () => {
     expect(service.getConnectedApps().map(app => app.origin)).toEqual([OTHER]);
   });
 
+  it('disconnects an origin for one account only', () => {
+    service.touch(ORIGIN, { name: 'Example' }, 'a', 'net-1');
+    service.touch(ORIGIN, { name: 'Example' }, 'a', 'net-2');
+    service.touch(ORIGIN, { name: 'Example' }, 'b', 'net-1');
+    service.disconnect(ORIGIN, 'a');
+
+    expect(service.getConnectedApps().map(app => [app.origin, app.accountId])).toEqual([[ORIGIN, 'b']]);
+  });
+
   it('drops the connections of a removed account', () => {
     service.touch(ORIGIN, { name: 'Example' }, 'a', 'net-1');
     service.touch(ORIGIN, { name: 'Example' }, 'b', 'net-1');

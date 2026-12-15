@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 //   node scripts/dapp-request.mjs call --caller g1... --pkg gno.land/r/demo/counter --func Increment
 //   node scripts/dapp-request.mjs tx --caller g1... --send g1...:1ugnot --call gno.land/r/gnoswap/gns:Transfer:g1...,1000
 //   node scripts/dapp-request.mjs doc <document.json | '<json>'>
+//   node scripts/dapp-request.mjs sign --caller g1... --data 'Sign in to Example' --purpose auth/SignIn
 //   node scripts/dapp-request.mjs decode '<callback url>'
 //
 // `doc` converts an extension/adena-module Document ({ msgs, fee, chain_id, memo }) as-is.
@@ -152,11 +153,20 @@ switch (command) {
     break;
   }
 
+  // Gno sign-data: the proof is bound to the callback's https origin.
+  case 'sign':
+    payload = {
+      ...base,
+      method: 'sign-arbitrary',
+      params: { signer: caller(), data: flag('data') ?? fail('--data <message> is required'), purpose: flag('purpose', 'auth/SignIn') },
+    };
+    break;
+
   default:
-    fail('Commands: connect | send | call | tx | doc | decode');
+    fail('Commands: connect | send | call | tx | doc | sign | decode');
 }
 
-// Transaction requests must expire within 24 hours of reaching the wallet.
+// Transaction and sign requests must expire within 24 hours of reaching the wallet.
 if (payload.method !== 'connect') {
   payload.expiresAt = Date.now() + Number(flag('expires-in', '3600')) * 1000;
 }

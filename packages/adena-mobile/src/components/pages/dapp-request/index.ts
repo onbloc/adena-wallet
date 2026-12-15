@@ -5,3 +5,4 @@ export * from './dapp-request-rows';
 export * from './dapp-request-title';
 export * from './dapp-requester';
 export * from './dapp-risk-notice';
+export * from './dapp-sign-message';

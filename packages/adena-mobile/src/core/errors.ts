@@ -43,10 +43,12 @@ export const AppErrorCode = {
   BACKUP_UNSUPPORTED_VERSION: 'BACKUP_UNSUPPORTED_VERSION',
   BACKUP_CONFLICT: 'BACKUP_CONFLICT',
   VIEW_ONLY_ACCOUNT: 'VIEW_ONLY_ACCOUNT',
+  // The account a dApp named is not the selected one.
+  ACCOUNT_MISMATCH: 'ACCOUNT_MISMATCH',
 } as const;
 
 export const BIOMETRICS_INVALIDATED_MESSAGE
-  = 'Biometrics changed on this device. Unlock with your password and turn biometric unlock on again from Change password.';
+  = 'Biometrics changed on this device. Unlock with your password and turn App access on again in Settings.';
 
 // Also sent to dApps, so it never names the account.
 export const VIEW_ONLY_ACCOUNT_MESSAGE = 'The selected account is view-only. Switch to an account that can sign in Adena.';

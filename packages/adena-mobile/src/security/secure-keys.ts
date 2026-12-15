@@ -6,6 +6,8 @@ export const SecureKey = {
   VAULT_STAGING: 'vault-staging',
   // Wallet password guarded by biometric access control.
   BIOMETRIC_PASSWORD: 'biometric-password',
+  // Random token guarded by biometric access control; reading it is the transaction biometric check.
+  TRANSACTION_BIOMETRIC: 'transaction-biometric',
   // Encryption key for the general MMKV storage.
   STORAGE_ENCRYPTION_KEY: 'storage-encryption-key',
   // Failed password attempts and back-off deadline, shared by every password prompt.
