@@ -31,6 +31,7 @@ import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
+import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -448,11 +449,16 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     ? networkFeeLabelOf(computeFee(feeQuery.data.estimate, DEFAULT_FEE_SELECTION).gasFee, feeQuery.data.estimate, network, nativePriceUsd)
     : undefined;
 
+  // A switched network or account drops the review; one being sent is left to the check before signing.
+  const selection = useSelectionGuard(network, account, () => resetQuoteState());
+
   const submit = useMutation({
     mutationFn: async () => {
       if (!prepared || !feeSelection.fee) {
         throw new Error('Nothing to swap');
       }
+
+      selection.assertCurrent(prepared);
 
       return swapService.submit(
         prepared,
@@ -484,6 +490,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     prepare.reset();
 
     if (!sendingRef.current) {
+      submit.reset();
       setPrepared(null);
     }
   };
@@ -694,6 +701,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         if (pendingBroadcast.track(error, sender, sentNetwork)) {
           pendingCompletionsRef.current.set((error as TransactionPendingError).hash, completion);
           setPendingVerb(swapVerbOf(prepared.quote.kind));
+          submit.reset();
+          setPrepared(null);
+        }
+        // Reviewed on a network or account that is no longer selected: nothing was signed.
+        else if (error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
           submit.reset();
           setPrepared(null);
         }
