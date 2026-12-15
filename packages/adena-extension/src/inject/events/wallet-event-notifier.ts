@@ -1,3 +1,4 @@
+import { EventKeyType } from '@common/constants/event-key.constant';
 import { MemoryProvider } from '@common/provider/memory/memory-provider';
 import { getDappVisibleAddress } from '@common/utils/account-address';
 import { getSiteName } from '@common/utils/client-utils';
@@ -74,13 +75,15 @@ export const readStoredWallet = (blob: unknown): StoredWallet => {
   }
 };
 
-const getTabSiteName = (url: string | undefined): string | null => {
+type TabPage = { protocol: string; hostname: string; siteName: string };
+
+const getTabPage = (url: string | undefined): TabPage | null => {
   if (!url) {
     return null;
   }
   try {
     const { protocol, hostname } = new URL(url);
-    return getSiteName(protocol, hostname);
+    return { protocol, hostname, siteName: getSiteName(protocol, hostname) };
   }
   catch {
     return null;
@@ -90,26 +93,31 @@ const getTabSiteName = (url: string | undefined): string | null => {
 const isWebPage = (url: string | undefined): boolean => /^https?:\/\//.test(url ?? '');
 
 /**
- * Sends a per-tab message to tabs on the given sites and to the active tab of
+ * Sends a per-tab event to tabs on the given sites and to the active tab of
  * the focused window, which may belong to a site disconnected in the wallet.
+ * Each event names the page it was built for; the content script drops it if
+ * the tab has navigated elsewhere since.
  */
 const sendToTabs = async (
   sites: Set<string>,
-  messageFor: (siteName: string) => EventMessageData,
+  eventKey: EventKeyType,
+  dataFor: (siteName: string) => string,
   deps: WalletEventDeps,
 ): Promise<void> => {
   const [tabs, focusedWindowId] = await Promise.all([deps.queryTabs(), deps.getFocusedWindowId()]);
   await Promise.all(
     tabs.map((tab) => {
-      const siteName = getTabSiteName(tab.url);
-      if (tab.id === undefined || !siteName) {
+      const page = getTabPage(tab.url);
+      if (tab.id === undefined || !page) {
         return undefined;
       }
       const isFocusedTab = tab.active && tab.windowId === focusedWindowId && isWebPage(tab.url);
-      if (!sites.has(siteName) && !isFocusedTab) {
+      if (!sites.has(page.siteName) && !isFocusedTab) {
         return undefined;
       }
-      return deps.sendToTab(tab.id, messageFor(siteName)).catch(() => undefined);
+      const { protocol, hostname } = page;
+      const message = EventMessage.event(eventKey, dataFor(page.siteName), { protocol, hostname });
+      return deps.sendToTab(tab.id, message).catch(() => undefined);
     }),
   );
 };
@@ -147,8 +155,8 @@ export const notifyAccountChange = async (
   const connectedToNext = new Set(nextSites);
   await sendToTabs(
     new Set([...prevSites, ...nextSites]),
-    siteName =>
-      EventMessage.event('changedAccount', connectedToNext.has(siteName) ? nextAddress : ''),
+    'changedAccount',
+    siteName => (connectedToNext.has(siteName) ? nextAddress : ''),
     deps,
   );
   return true;
@@ -168,8 +176,7 @@ export const notifyNetworkChange = async (
     return;
   }
   const sites = accountId ? await deps.getEstablishedSites(accountId) : [];
-  const message = EventMessage.event('changedNetwork', nextNetworkId);
-  await sendToTabs(new Set(sites), () => message, deps);
+  await sendToTabs(new Set(sites), 'changedNetwork', () => nextNetworkId, deps);
 };
 
 type AccountSwitch = { prevAccountId: string; nextAccountId: string; attempts: number };

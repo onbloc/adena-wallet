@@ -1,3 +1,5 @@
+import { EventMessageData } from '@inject/message/event-message';
+
 import {
   createWalletEventListener,
   MAX_UNRESOLVED_ATTEMPTS,
@@ -442,5 +444,26 @@ describe('notifyNetworkChange', () => {
     await notifyNetworkChange('gnoland-1', 'onyx-1', '', deps);
 
     expect(networkSent).toEqual([{ tabId: 2, data: 'onyx-1' }]);
+  });
+
+  it('binds each event to the page its tab showed when it was checked', async () => {
+    const messages: { tabId: number; message: EventMessageData }[] = [];
+    const tabs = [
+      { id: 1, url: 'https://gnoswap.io/swap', windowId: 10, active: false },
+      { id: 2, url: 'http://localhost:8080/', windowId: 10, active: true },
+    ] as chrome.tabs.Tab[];
+    const { deps } = setup({
+      queryTabs: async () => tabs,
+      sendToTab: async (tabId, message) => {
+        messages.push({ tabId, message });
+      },
+    });
+
+    await notifyNetworkChange('gnoland-1', 'onyx-1', 'a1', deps);
+
+    expect(messages.map(({ tabId, message }) => [tabId, message.protocol, message.hostname])).toEqual([
+      [1, 'https:', 'gnoswap.io'],
+      [2, 'http:', 'localhost'],
+    ]);
   });
 });
