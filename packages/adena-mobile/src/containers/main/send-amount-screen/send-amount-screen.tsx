@@ -16,6 +16,7 @@ import { Token, tokenPriceKey } from '../../../domain/token';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
@@ -146,11 +147,24 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
+  // A switched network or account drops the review; one being sent is left to the check before signing.
+  const selection = useSelectionGuard(network, account, () => {
+    prepare.reset();
+    max.reset();
+
+    if (!sendingRef.current) {
+      send.reset();
+      setPrepared(null);
+    }
+  });
+
   const send = useMutation({
     mutationFn: async () => {
       if (!prepared || !feeSelection.fee) {
         throw new Error('Nothing to send');
       }
+
+      selection.assertCurrent(prepared);
 
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
       const transfer = { token: prepared.token, amount: prepared.amount };
@@ -259,8 +273,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
           sent.hash = error.hash;
         }
 
-        // Unknown outcome: close the review so the same draft cannot be confirmed again.
-        if (pendingBroadcast.track(error, sender, sentNetwork)) {
+        // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
+        // network or account that is no longer selected closes too, as nothing was signed.
+        if (pendingBroadcast.track(error, sender, sentNetwork) || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
           send.reset();
           setPrepared(null);
         }

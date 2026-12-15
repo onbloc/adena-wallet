@@ -3,6 +3,7 @@ import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { KeyringType } from '../../../../src/crypto/keyring';
 import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
@@ -1314,5 +1315,146 @@ describe('swap screen helpers', () => {
     expect(percentOfBalance('100000000', 50, '97498680')).toBe('50000000');
     expect(percentOfBalance('100000000', 75, '60000000')).toBe('60000000');
     expect(percentOfBalance('3', 50)).toBe('1');
+  });
+});
+
+describe('SwapScreen when the selected network or account changes under the review', () => {
+  beforeEach(resetStores);
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  const OTHER_NETWORK_ID = 'gnoswap';
+
+  const openReview = async (): Promise<void> => {
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+  };
+
+  // What a dApp request's network switch does: select, then re-render the wallet.
+  const switchNetwork = async (env: Wallet['env'], networkId = OTHER_NETWORK_ID): Promise<void> => {
+    await act(async () => {
+      env.container.networkService.selectNetwork(networkId);
+      useSessionStore.getState().bumpRevision();
+    });
+  };
+
+  it('closes an open review when the network is switched', async () => {
+    const { env } = await setup();
+    const submit = jest.spyOn(env.container.swapService, 'submit');
+
+    await openReview();
+    await switchNetwork(env);
+
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
+
+  it('closes an open review when the account is switched', async () => {
+    const { env, account } = await setup();
+
+    await openReview();
+    await act(async () => {
+      const second = await env.container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET);
+
+      env.container.accountService.selectAccount(second.id);
+      useSessionStore.getState().bumpRevision();
+    });
+
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
+
+  it('signs nothing when the network was switched after Swap was tapped but before the swap is submitted', async () => {
+    const { env, navigation } = await setup();
+    const submit = jest.spyOn(env.container.swapService, 'submit');
+
+    await openReview();
+    // Selected, but the wallet has not re-rendered yet (e.g. behind an authentication prompt).
+    env.container.networkService.selectNetwork(OTHER_NETWORK_ID);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    await waitFor(() => expect(screen.queryByText('You’re swapping')).toBeNull(), LOOKUP);
+    expect(submit).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    expect(toastMessage()).toBeUndefined();
+  });
+
+  it('keeps a review whose swap is already being submitted and finishes it on the reviewed network', async () => {
+    const { env, network, navigation } = await setup();
+    let resolveSubmit!: (value: { hash: string; height: string; committed: boolean }) => void;
+    const submit = jest.spyOn(env.container.swapService, 'submit').mockReturnValueOnce(new Promise((done) => {
+      resolveSubmit = done;
+    }));
+
+    await openReview();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await screen.findByText('Submitting swap…', undefined, LOOKUP);
+    await switchNetwork(env);
+
+    expect(screen.getByText('Submitting swap…')).toBeTruthy();
+    await act(async () => resolveSubmit({ hash: 'DONE', height: '10', committed: true }));
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(submit.mock.calls[0][0].network.id).toBe(network.id);
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+  });
+
+  it('closes the review without its error when a swap being submitted fails after the network was switched', async () => {
+    const { env } = await setup();
+    let rejectSubmit!: (error: Error) => void;
+
+    jest.spyOn(env.container.swapService, 'submit').mockReturnValueOnce(new Promise((_, fail) => {
+      rejectSubmit = fail;
+    }));
+    await openReview();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await screen.findByText('Submitting swap…', undefined, LOOKUP);
+    await switchNetwork(env);
+    await act(async () => rejectSubmit(new Error('node rejected the tx')));
+
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(screen.queryByText('node rejected the tx')).toBeNull();
+  });
+
+  it('drops a review prepare that lands after the network was switched', async () => {
+    const { env } = await setup();
+    const original = env.container.swapService.prepare.bind(env.container.swapService);
+    let release!: () => Promise<void>;
+
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await feeShown();
+    jest.spyOn(env.container.swapService, 'prepare').mockImplementationOnce((input, options) => new Promise((resolve, reject) => {
+      release = () => original(input, options).then(resolve, reject);
+    }));
+    await press('Review');
+    await switchNetwork(env);
+    await act(() => release());
+
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+  });
+
+  it('submits normally when the wallet re-renders without a switch', async () => {
+    const { env, navigation } = await setup();
+    const submit = jest.spyOn(env.container.swapService, 'submit');
+
+    await openReview();
+    await act(async () => useSessionStore.getState().bumpRevision());
+    expect(screen.getByText('You’re swapping')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), LOOKUP);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
   });
 });
