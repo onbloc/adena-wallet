@@ -165,8 +165,34 @@ describe('notifyAccountChange', () => {
     expect(sent).toEqual([]);
   });
 
-  it('skips a switch that keeps the dApp-visible address', async () => {
+  it('tells a site connected only to the master that it lost the connection after a switch to its session', async () => {
+    // a1 and its session share an address but not their site connections.
     const { deps, sent } = setup();
+
+    await notifyAccountChange('a1', 'session', WALLET, deps);
+
+    expect(sent).toEqual([{ tabId: 1, data: '' }]);
+  });
+
+  it('gives a site connected only to the session the shared address after a switch from the master', async () => {
+    const { deps, sent } = setup({
+      getEstablishedSites: async id => (id === 'session' ? ['https://gnoscan.io'] : []),
+    });
+
+    await notifyAccountChange('a1', 'session', WALLET, deps);
+
+    expect(sent).toEqual([{ tabId: 2, data: 'g1-a1' }]);
+  });
+
+  it('skips sites whose view does not change across a master/session switch', async () => {
+    const tabs = [
+      { id: 1, url: 'https://gnoswap.io/', windowId: 10, active: false },
+      { id: 2, url: 'https://unrelated.example/', windowId: 10, active: true },
+    ] as chrome.tabs.Tab[];
+    const { deps, sent } = setup({
+      getEstablishedSites: async () => ['https://gnoswap.io'],
+      queryTabs: async () => tabs,
+    });
 
     await notifyAccountChange('a1', 'session', WALLET, deps);
 
@@ -240,7 +266,8 @@ describe('createWalletEventListener', () => {
     await flush();
 
     expect(deps.resolveAddresses).toHaveBeenCalledWith(['session', 'a1'], WALLET);
-    expect(sent).toEqual([]);
+    // gnoswap.io is connected to a1 only, so it now sees the shared address.
+    expect(sent).toEqual([{ tabId: 1, data: 'g1-a1' }]);
   });
 
   it('delivers rapid switches in order even when an earlier lookup is slower', async () => {

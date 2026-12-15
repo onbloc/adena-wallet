@@ -93,15 +93,14 @@ const getTabPage = (url: string | undefined): TabPage | null => {
 const isWebPage = (url: string | undefined): boolean => /^https?:\/\//.test(url ?? '');
 
 /**
- * Sends a per-tab event to tabs on the given sites and to the active tab of
- * the focused window, which may belong to a site disconnected in the wallet.
- * Each event names the page it was built for; the content script drops it if
- * the tab has navigated elsewhere since.
+ * Sends a per-tab event; `dataFor` returns null to skip a tab. `isFocusedTab`
+ * marks the active tab of the focused window, which may belong to a site
+ * disconnected in the wallet. Each event names the page it was built for; the
+ * content script drops it if the tab has navigated elsewhere since.
  */
 const sendToTabs = async (
-  sites: Set<string>,
   eventKey: EventKeyType,
-  dataFor: (siteName: string) => string,
+  dataFor: (siteName: string, isFocusedTab: boolean) => string | null,
   deps: WalletEventDeps,
 ): Promise<void> => {
   const [tabs, focusedWindowId] = await Promise.all([deps.queryTabs(), deps.getFocusedWindowId()]);
@@ -112,20 +111,24 @@ const sendToTabs = async (
         return undefined;
       }
       const isFocusedTab = tab.active && tab.windowId === focusedWindowId && isWebPage(tab.url);
-      if (!sites.has(page.siteName) && !isFocusedTab) {
+      const data = dataFor(page.siteName, isFocusedTab);
+      if (data === null) {
         return undefined;
       }
       const { protocol, hostname } = page;
-      const message = EventMessage.event(eventKey, dataFor(page.siteName), { protocol, hostname });
+      const message = EventMessage.event(eventKey, data, { protocol, hostname });
       return deps.sendToTab(tab.id, message).catch(() => undefined);
     }),
   );
 };
 
 /**
- * Sends `changedAccount` to tabs on sites connected to the previous or the new
- * account and to the focused tab. Only sites connected to the new account
- * receive its address; others get ''.
+ * Sends `changedAccount` to each site whose view of the account changes: a
+ * site connected to the new account gets its address, others get ''. A site
+ * compares what it saw before (the previous address if it was connected to the
+ * previous account, else '') with what it sees now, since a master account and
+ * its session share an address but not their site connections. The focused tab
+ * of an unconnected site gets '' when the dApp-visible address changes.
  * Resolves false when the new account is not in the given wallet yet.
  */
 export const notifyAccountChange = async (
@@ -143,20 +146,26 @@ export const notifyAccountChange = async (
   if (!nextAddress) {
     return false;
   }
-  // Switching between a master account and its own session account keeps the dApp-visible address.
-  if (prevAccountId && addresses.get(prevAccountId) === nextAddress) {
-    return true;
-  }
+  const prevAddress = addresses.get(prevAccountId);
 
   const [prevSites, nextSites] = await Promise.all([
     prevAccountId ? deps.getEstablishedSites(prevAccountId) : [],
     deps.getEstablishedSites(nextAccountId),
   ]);
+  const connectedToPrev = new Set(prevSites);
   const connectedToNext = new Set(nextSites);
   await sendToTabs(
-    new Set([...prevSites, ...nextSites]),
     'changedAccount',
-    siteName => (connectedToNext.has(siteName) ? nextAddress : ''),
+    (siteName, isFocusedTab) => {
+      const wasConnected = connectedToPrev.has(siteName);
+      const isConnected = connectedToNext.has(siteName);
+      if (wasConnected || isConnected) {
+        const before = wasConnected ? prevAddress : '';
+        const after = isConnected ? nextAddress : '';
+        return before === after ? null : after;
+      }
+      return isFocusedTab && prevAccountId && prevAddress !== nextAddress ? '' : null;
+    },
     deps,
   );
   return true;
@@ -176,7 +185,12 @@ export const notifyNetworkChange = async (
     return;
   }
   const sites = accountId ? await deps.getEstablishedSites(accountId) : [];
-  await sendToTabs(new Set(sites), 'changedNetwork', () => nextNetworkId, deps);
+  const connected = new Set(sites);
+  await sendToTabs(
+    'changedNetwork',
+    (siteName, isFocusedTab) => (connected.has(siteName) || isFocusedTab ? nextNetworkId : null),
+    deps,
+  );
 };
 
 type AccountSwitch = { prevAccountId: string; nextAccountId: string; attempts: number };
