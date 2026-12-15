@@ -752,4 +752,20 @@ describe('TransactionService.signAndBroadcast onSigned', () => {
     expect(env.gno.state.broadcasts).toEqual([]);
     expect(recordOf(env)).toBeUndefined();
   });
+
+  it('signs, journals and sends nothing when the pre-sign check throws', async () => {
+    const env = await setup();
+    const draft = await signedDraft(env);
+    const sign = jest.spyOn(env.service, 'sign');
+    const error = await catchError(async () => env.service.signAndBroadcast(draft, env.account, env.network, {
+      beforeSign: () => {
+        throw new Error('selection changed');
+      },
+    }));
+
+    expect((error as Error).message).toBe('selection changed');
+    expect(sign).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toEqual([]);
+    expect(recordOf(env)).toBeUndefined();
+  });
 });

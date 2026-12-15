@@ -170,7 +170,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const transfer = { token: prepared.token, amount: prepared.amount };
 
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
-      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
+      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
+        replacePending: prepared.replacesPending,
+        beforeSign: () => selection.assertCurrent(prepared),
+      });
     },
   });
 

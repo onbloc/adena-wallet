@@ -457,10 +457,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
       selection.assertCurrent(prepared);
 
+      // Checked again after the price and funds checks, so a switch while they run signs nothing.
       return swapService.submit(
         prepared,
         { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending },
+        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared) },
       );
     },
   });

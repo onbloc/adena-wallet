@@ -25,7 +25,7 @@ import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
-import { PendingReconciliation, TransactionService } from '../../../../src/services/transaction.service';
+import { PendingReconciliation, SignAndBroadcastOptions, TransactionService } from '../../../../src/services/transaction.service';
 import { writeJson } from '../../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
@@ -530,7 +530,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
@@ -548,7 +548,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
     });
 
@@ -756,6 +756,27 @@ describe('SendAmountScreen when the selected network or account changes under th
 
     expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
     expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo).not.toHaveBeenCalled();
+  });
+
+  it('signs nothing when the network changes while the funds check runs', async () => {
+    const { transactionService, navigation, rerender } = await setup();
+    const funds = deferred<void>();
+    let signed = false;
+
+    await openReview();
+    transactionService.assertSufficientFunds.mockImplementationOnce(() => funds.promise);
+    transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+      (options as SignAndBroadcastOptions).beforeSign?.();
+      signed = true;
+      return { hash: 'h', height: '1', committed: true };
+    });
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo(rerender);
+    await act(async () => funds.resolve());
+
+    expect(signed).toBe(false);
     expect(screen.queryByTestId('review-confirm')).toBeNull();
     expect(navigation.popTo).not.toHaveBeenCalled();
   });
