@@ -30,7 +30,7 @@ export const activitySwapQueryOptions = (activityService: ActivityService, activ
   queryKey: queryKeys.activitySwap(network.id, activity.hash),
   queryFn: (): Promise<ActivitySwap | null> => activityService.getSwap(activity.hash, network, activity.type),
   enabled: isExchangeActivity(activity.type) && !activity.swap && activity.status === ActivityStatus.SUCCESS,
-  // A detail the indexer has not filled in yet (null) is asked again every minute while shown, and on the next mount.
+  // A transaction detail the API has not filled in yet (null) is asked again every minute while shown, and on the next mount.
   staleTime: query => (query.state.data === null ? DETAIL_RETRY_MS : Infinity),
   refetchInterval: query => (query.state.data === null ? DETAIL_RETRY_MS : false),
 });

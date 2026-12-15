@@ -139,7 +139,7 @@ describe('ActivityDetailScreen', () => {
     expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK, 'SWAP');
   });
 
-  it('fills in a swap the indexer had not detailed yet while the screen stays open', async () => {
+  it('fills in a swap whose transaction detail the API had not filled in yet while the screen stays open', async () => {
     jest.useFakeTimers();
 
     try {

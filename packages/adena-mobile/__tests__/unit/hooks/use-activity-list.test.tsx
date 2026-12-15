@@ -122,7 +122,7 @@ describe('useActivityList', () => {
     expect(getSwap.mock.calls.map(call => call[0])).toEqual(swaps.slice(0, 20).map(item => item.hash));
   });
 
-  it('asks again every minute while the indexer has no detail, and stops once the amounts arrive', async () => {
+  it('asks again every minute while the API has no transaction detail yet, and stops once the amounts arrive', async () => {
     jest.useFakeTimers();
 
     try {
@@ -169,7 +169,7 @@ describe('activitySwapQueryOptions', () => {
   const network = { id: 'net' } as never;
   const activity: Activity = { hash: 'h', type: 'SWAP', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
 
-  it('asks again later for a detail the indexer has not filled in, and never for a failed or known one', () => {
+  it('asks again later for a transaction detail the API has not filled in yet, and never for a failed or known one', () => {
     const { staleTime, enabled } = activitySwapQueryOptions(service, activity, network);
     const stale = staleTime as (query: { state: { data: unknown } }) => number;
 
