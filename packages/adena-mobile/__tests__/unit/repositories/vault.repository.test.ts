@@ -1,6 +1,8 @@
+import { VaultWriteUnconfirmedError } from '../../../src/core/errors';
 import { SecureVaultRepository, VaultRecord } from '../../../src/repositories/vault.repository';
 import { MemorySecureStore } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
+import { SecureStore } from '../../../src/security/secure-store';
 
 const record: VaultRecord = {
   contentVersion: 2,
@@ -79,7 +81,8 @@ describe('SecureVaultRepository', () => {
 
       return original(key, value);
     });
-    await expect(repository.write(next)).rejects.toThrow('killed');
+    // The staging copy landed first, so the write is stored and reported as such.
+    await expect(repository.write(next)).resolves.toBeUndefined();
     await expect(repository.read()).resolves.toEqual(next);
   });
 
@@ -104,7 +107,7 @@ describe('SecureVaultRepository', () => {
 
     await repository.write(record);
     interruptAt(2);
-    await expect(repository.write(versions[0])).rejects.toThrow('killed');
+    await expect(repository.write(versions[0])).resolves.toBeUndefined();
     await expect(repository.read()).resolves.toEqual(versions[0]);
 
     interruptAt(1);
@@ -112,8 +115,128 @@ describe('SecureVaultRepository', () => {
     await expect(repository.read()).resolves.toEqual(versions[0]);
 
     interruptAt(2);
-    await expect(repository.write(versions[2])).rejects.toThrow('killed');
+    await expect(repository.write(versions[2])).resolves.toBeUndefined();
     await expect(repository.read()).resolves.toEqual(versions[2]);
+  });
+
+  describe('reports exactly what was stored', () => {
+    const next = { ...record, contentVersion: 3 };
+    let original: SecureStore['setItem'];
+
+    beforeEach(async () => {
+      await repository.write(record);
+      original = secureStore.setItem.bind(secureStore);
+    });
+
+    // `fail(call, key, value)` decides how the given setItem call of the next write fails, if at all.
+    const failing = (fail: (call: number, key: SecureKey, value: string) => Promise<void> | null): void => {
+      let calls = 0;
+
+      jest.spyOn(secureStore, 'setItem').mockImplementation(async (key, value) => {
+        calls += 1;
+        return fail(calls, key, value) ?? original(key, value);
+      });
+    };
+
+    it('resolves when only the second copy fails, and every later read returns the new record', async () => {
+      failing(call => (call === 2 ? Promise.reject(new Error('keychain busy')) : null));
+      await expect(repository.write(next)).resolves.toBeUndefined();
+      await expect(repository.read()).resolves.toEqual(next);
+      // A fresh repository on the same store, as after an app restart.
+      await expect(new SecureVaultRepository(secureStore).read()).resolves.toEqual(next);
+    });
+
+    it('rejects when the first copy is not stored, and every later read returns the old record', async () => {
+      failing(call => (call === 1 ? Promise.reject(new Error('keychain busy')) : null));
+      await expect(repository.write(next)).rejects.toThrow('keychain busy');
+      await expect(new SecureVaultRepository(secureStore).read()).resolves.toEqual(record);
+    });
+
+    it('resolves when the first copy was stored before its write reported an error', async () => {
+      failing((call, key, value) => (call === 1 ? original(key, value).then(() => Promise.reject(new Error('late error'))) : null));
+      await expect(repository.write(next)).resolves.toBeUndefined();
+      await expect(new SecureVaultRepository(secureStore).read()).resolves.toEqual(next);
+    });
+
+    it.each([
+      ['was not stored', false, record],
+      ['was stored', true, next],
+    ])('reports an unconfirmed write when the first copy failed, cannot be read back and %s', async (_name, landed, stored) => {
+      failing((call, key, value) => (call === 1 ? (landed ? original(key, value) : Promise.resolve()).then(() => Promise.reject(new Error('keychain busy'))) : null));
+      const getItem = jest.spyOn(secureStore, 'getItem');
+
+      // The reads before the write succeed; the read-back after the failure does not.
+      getItem.mockImplementation(async (key) => {
+        if (getItem.mock.calls.length > 2) {
+          throw new Error('keychain locked');
+        }
+
+        return MemorySecureStore.prototype.getItem.call(secureStore, key);
+      });
+      const error = await repository.write(next).catch((reason: unknown) => reason);
+
+      expect(error).toBeInstanceOf(VaultWriteUnconfirmedError);
+      expect((error as VaultWriteUnconfirmedError).cause).toEqual(new Error('keychain busy'));
+      getItem.mockRestore();
+      await expect(repository.read()).resolves.toEqual(stored);
+    });
+
+    it.each([1, 2])('matches the outcome when call %i is killed mid delete-then-add', async (call) => {
+      failing((current, key) => (current === call ? secureStore.removeItem(key).then(() => Promise.reject(new Error('killed'))) : null));
+      const result = await repository.write(next).then(() => 'stored', () => 'not stored');
+
+      expect(result).toBe(call === 1 ? 'not stored' : 'stored');
+      await expect(new SecureVaultRepository(secureStore).read()).resolves.toEqual(result === 'stored' ? next : record);
+    });
+  });
+
+  describe('sync', () => {
+    const next = { ...record, contentVersion: 3 };
+    const recordsOf = async (): Promise<VaultRecord[]> => Promise.all(
+      [SecureKey.VAULT_STAGING, SecureKey.VAULT].map(async key => JSON.parse((await secureStore.getItem(key))!).record),
+    );
+
+    it('replaces the copy a failed second write left with the newest record', async () => {
+      await repository.write(record);
+      const original = secureStore.setItem.bind(secureStore);
+      let calls = 0;
+
+      jest.spyOn(secureStore, 'setItem').mockImplementation(async (key, value) => {
+        calls += 1;
+
+        if (calls === 2) {
+          throw new Error('keychain busy');
+        }
+
+        return original(key, value);
+      });
+      await repository.write(next);
+      jest.restoreAllMocks();
+      expect(await recordsOf()).toEqual([next, record]);
+
+      await repository.sync();
+      expect(await recordsOf()).toEqual([next, next]);
+      await expect(repository.read()).resolves.toEqual(next);
+
+      // The sequence continues from the synced copy.
+      await repository.write(record);
+      await expect(repository.read()).resolves.toEqual(record);
+      expect(await recordsOf()).toEqual([record, record]);
+    });
+
+    it('leaves matching copies, a missing copy and an empty store alone', async () => {
+      await repository.sync();
+      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+
+      await repository.write(record);
+      const setItem = jest.spyOn(secureStore, 'setItem');
+
+      await repository.sync();
+      await secureStore.removeItem(SecureKey.VAULT);
+      await repository.sync();
+      expect(setItem).not.toHaveBeenCalled();
+      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+    });
   });
 
   it('continues the sequence from the newest copy', async () => {

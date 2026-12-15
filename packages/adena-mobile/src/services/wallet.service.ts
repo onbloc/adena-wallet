@@ -3,7 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
-import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError } from '../core/errors';
+import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../core/errors';
 import { deriveKeyPair, isHdIndex, keyPairFromPrivateKey, wipeKeyPair } from '../crypto/key-pair';
 import { isValidPrivateKeyHex, KeyringRecord, KeyringType } from '../crypto/keyring';
 import { generateMnemonic, isValidMnemonic, mnemonicToSeed, normalizeMnemonic } from '../crypto/mnemonic';
@@ -33,6 +33,9 @@ export const WalletStatus = {
 } as const;
 
 export type WalletStatus = (typeof WalletStatus)[keyof typeof WalletStatus];
+
+export const PASSWORD_CHANGE_UNCONFIRMED_MESSAGE
+  = 'Could not confirm the password change. If your current password stops working, unlock with the new one.';
 
 export const ENABLE_BIOMETRICS_PROMPT: SecurePrompt = {
   title: 'Enable biometric unlock',
@@ -247,7 +250,7 @@ export class WalletService {
           throw error;
         }
 
-        // A failed second slot write still leaves a readable vault, so it is undone like a later failure.
+        // A write whose outcome could not be read back may still have left a readable vault, so it is undone too.
         await this.undoRestore().catch(() => undefined);
         throw error;
       }
@@ -329,6 +332,8 @@ export class WalletService {
     return this.accountService.runExclusive(async () => {
       this.assertNoPendingReset();
       await this.openSession(await this.vaultService.open(password), epoch);
+      // Runs under the cross-root wallet lock, like every password change and keyring write.
+      await this.vaultService.sync();
     });
   }
 
@@ -347,6 +352,7 @@ export class WalletService {
       const password = await this.readEscrowedPassword(prompt);
 
       await this.openSession(await this.vaultService.openWithEscrowedPassword(password), epoch);
+      await this.vaultService.sync();
     });
   }
 
@@ -513,9 +519,26 @@ export class WalletService {
   }
 
   // The biometric credential (plaintext password) is removed before re-encrypting, so an interruption can
-  // never leave the old password stored; callers re-enable biometrics with the new password afterwards.
+  // never leave the old password stored; callers re-enable biometrics with the new password afterwards, or with
+  // the current one on PasswordNotChangedError. VaultWriteUnconfirmedError: either password may open the vault.
   changePassword(currentPassword: string, nextPassword: string): Promise<void> {
-    return this.runCurrent(() => this.vaultService.changePassword(currentPassword, nextPassword, () => this.biometricRepository.clear()));
+    return this.runCurrent(async () => {
+      let cleared = false;
+
+      try {
+        await this.vaultService.changePassword(currentPassword, nextPassword, async () => {
+          await this.biometricRepository.clear();
+          cleared = true;
+        });
+      }
+      catch (error) {
+        if (error instanceof VaultWriteUnconfirmedError) {
+          throw new VaultWriteUnconfirmedError(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE, { cause: error });
+        }
+
+        throw cleared ? new PasswordNotChangedError(error) : error;
+      }
+    });
   }
 
   // Counts against the shared attempt limit like every other typed password.

@@ -1,3 +1,4 @@
+import { VaultWriteUnconfirmedError } from '../core/errors';
 import { SecureKey } from '../security/secure-keys';
 import { SecureStore } from '../security/secure-store';
 import { EncryptedPayload } from '../security/vault-cipher';
@@ -11,7 +12,11 @@ export interface VaultRecord {
 export interface VaultRepository {
   exists(): Promise<boolean>;
   read(): Promise<VaultRecord | null>;
+  // Resolves once the record is stored, i.e. every later read returns it. Rejects with VaultWriteUnconfirmedError
+  // when that cannot be told, otherwise only when it is not stored.
   write(record: VaultRecord): Promise<void>;
+  // Replaces a copy an interrupted write left behind with the newest one. Callers serialize it with writes.
+  sync(): Promise<void>;
   clear(): Promise<void>;
 }
 
@@ -41,10 +46,43 @@ export class SecureVaultRepository implements VaultRepository {
     const seq = (latest?.seq ?? 0) + 1;
     // The item that does not hold the newest copy (absent or older) is replaced first.
     const [first, second] = latest?.key === SecureKey.VAULT_STAGING ? [SecureKey.VAULT, SecureKey.VAULT_STAGING] : [SecureKey.VAULT_STAGING, SecureKey.VAULT];
+    const value = JSON.stringify({ seq, record });
 
-    await this.secureStore.setItem(first, JSON.stringify({ seq, record }));
-    // The other item gets the same record too, so the replaced secrets survive nowhere.
-    await this.secureStore.setItem(second, JSON.stringify({ seq: seq + 1, record }));
+    // The commit point: once the first item holds the record, every read returns it.
+    try {
+      await this.secureStore.setItem(first, value);
+    }
+    catch (error) {
+      const stored = await this.secureStore.getItem(first).then(raw => raw === value, () => null);
+
+      if (stored === null) {
+        throw new VaultWriteUnconfirmedError(undefined, { cause: error });
+      }
+
+      if (!stored) {
+        throw error;
+      }
+    }
+
+    // The other item gets the same record too, so the replaced secrets survive nowhere. Failing here
+    // does not undo the commit; `sync` replaces the stale copy later.
+    await this.secureStore.setItem(second, JSON.stringify({ seq: seq + 1, record })).catch(() => undefined);
+  }
+
+  async sync(): Promise<void> {
+    const latest = await this.latest();
+
+    if (!latest) {
+      return;
+    }
+
+    const other = latest.key === SecureKey.VAULT ? SecureKey.VAULT_STAGING : SecureKey.VAULT;
+    const raw = await this.secureStore.getItem(other);
+
+    // A missing copy holds nothing stale, and a vault being cleared must not be copied back.
+    if (raw && JSON.stringify((JSON.parse(raw) as Omit<VaultCopy, 'key'>).record) !== JSON.stringify(latest.record)) {
+      await this.secureStore.setItem(other, JSON.stringify({ seq: latest.seq + 1, record: latest.record }));
+    }
   }
 
   async clear(): Promise<void> {

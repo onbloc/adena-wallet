@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import React from 'react';
 
 import { ChangePasswordScreen } from '../../../../src/containers/main/change-password-screen';
-import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../../src/core/errors';
 import { BiometryKind } from '../../../../src/security/secure-store';
+import { PASSWORD_CHANGE_UNCONFIRMED_MESSAGE } from '../../../../src/services/wallet.service';
+import { SessionStatus, useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { focusedTestIds, focusMock } from '../../../helpers/focus';
 import { createWrapper } from '../../../helpers/query-wrapper';
@@ -61,6 +63,7 @@ describe('ChangePasswordScreen', () => {
     walletService.readBiometricPassword.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED, 'canceled'));
     focusMock().mockClear();
     useToastStore.getState().dismiss();
+    useSessionStore.getState().setStatus(SessionStatus.UNLOCKED);
   });
 
   it('changes the password, re-escrows it for biometrics and goes back', async () => {
@@ -115,6 +118,113 @@ describe('ChangePasswordScreen', () => {
     expect(await screen.findByText('Incorrect password.')).toBeTruthy();
     expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
     expect(navigation.goBack).not.toHaveBeenCalled();
+  });
+
+  describe('when the change fails', () => {
+    const notSaved = (): void => {
+      walletService.changePassword.mockRejectedValue(new PasswordNotChangedError(new AppError(AppErrorCode.STORAGE_ERROR, 'Secure storage access failed')));
+    };
+    const ready = async (): Promise<void> => {
+      await setup();
+      await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
+    };
+
+    it('re-arms biometric unlock with the current password when nothing was saved', async () => {
+      notSaved();
+      await ready();
+      await fill();
+      await submit();
+
+      expect(await screen.findByText('Secure storage access failed')).toBeTruthy();
+      await waitFor(() => expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(TEST_PASSWORD));
+      expect(walletService.enableBiometricUnlock).toHaveBeenCalledTimes(1);
+      expect(walletService.disableBiometricUnlock).not.toHaveBeenCalled();
+      expect(navigation.goBack).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast).toBeNull();
+      await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
+    });
+
+    it('turns biometric unlock off and says so when re-arming it fails', async () => {
+      notSaved();
+      walletService.enableBiometricUnlock.mockRejectedValue(new AppError(AppErrorCode.BIOMETRICS_CANCELED, 'Cancelled'));
+      await ready();
+      await fill();
+      await submit();
+
+      await waitFor(() => expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1));
+      expect(walletService.enableBiometricUnlock).toHaveBeenCalledWith(TEST_PASSWORD);
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'warning', message: 'Face ID turned off for app access' });
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['an incorrect current password', new AppError(AppErrorCode.INVALID_PASSWORD, 'Incorrect password'), 'Incorrect password.'],
+      ['a lockout', new AppError(AppErrorCode.PASSWORD_ATTEMPTS_EXCEEDED, 'Too many attempts. Try again in 30 seconds.'), 'Too many attempts. Try again in 30 seconds.'],
+      ['a lock', new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet was locked'), 'Wallet was locked'],
+      ['a storage error before saving', new AppError(AppErrorCode.STORAGE_ERROR, 'Secure storage access failed'), 'Secure storage access failed'],
+    ])('does not touch biometrics after %s, even with a stale status', async (_name, error, message) => {
+      walletService.changePassword.mockRejectedValue(error);
+      await ready();
+      // The credential went missing earlier; the cached status still says on.
+      walletService.isBiometricUnlockEnabled.mockResolvedValue(false);
+      await fill();
+      await submit();
+
+      expect(await screen.findByText(message)).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
+      expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+      expect(walletService.disableBiometricUnlock).not.toHaveBeenCalled();
+    });
+
+    it('explains an unconfirmed change and does not re-arm with either password', async () => {
+      walletService.changePassword.mockRejectedValue(new VaultWriteUnconfirmedError(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE));
+      await ready();
+      await fill();
+      await submit();
+
+      expect(await screen.findByText(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE)).toBeTruthy();
+      await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
+      expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it('does not prompt for biometrics once the wallet locked during the change', async () => {
+      let fail!: () => void;
+
+      walletService.changePassword.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new PasswordNotChangedError(new Error('keychain write failed')));
+      }));
+      await ready();
+      await fill();
+      await act(async () => {
+        fireEvent.press(screen.getByTestId('change-password-submit'));
+      });
+      useSessionStore.getState().setStatus(SessionStatus.LOCKED);
+      await act(async () => fail());
+
+      await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
+      expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not prompt for biometrics after a change that finished once the wallet locked', async () => {
+    let finish!: () => void;
+
+    walletService.changePassword.mockImplementationOnce(() => new Promise<void>((done) => {
+      finish = done;
+    }));
+    await setup();
+    await waitFor(() => expect(walletService.isBiometricUnlockEnabled).toHaveBeenCalled());
+    await fill();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('change-password-submit'));
+    });
+    useSessionStore.getState().setStatus(SessionStatus.LOCKED);
+    await act(async () => finish());
+
+    await waitFor(() => expect(navigation.goBack).toHaveBeenCalledTimes(1));
+    expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toast?.message).toMatch(/^Password changed, but .+ unlock was turned off$/);
   });
 
   it('shows the lockout message after too many attempts', async () => {

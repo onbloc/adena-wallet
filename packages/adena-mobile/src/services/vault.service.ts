@@ -1,9 +1,9 @@
-import { AppError, AppErrorCode } from '../core/errors';
+import { AppError, AppErrorCode, VaultWriteUnconfirmedError } from '../core/errors';
 import { hasCachedSeed, KeyringRecord, KeyringType, withCachedSeed } from '../crypto/keyring';
 import { normalizeMnemonic } from '../crypto/mnemonic';
 import { migrateData } from '../migration/migration-runner';
 import { VAULT_CONTENT_VERSION, VAULT_MIGRATIONS, VaultContent } from '../migration/vault-migrations';
-import { VaultRepository } from '../repositories/vault.repository';
+import { VaultRecord, VaultRepository } from '../repositories/vault.repository';
 import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-policy';
 import { VaultCipher, VaultKey, wipeVaultKey } from '../security/vault-cipher';
 import { SerialQueue } from '../utils/serial-queue';
@@ -90,6 +90,8 @@ export class VaultService {
   }
 
   // `beforeSave` runs after the current password is verified and before re-encrypting; a rejection aborts the change.
+  // Resolves once the new password is stored. After `beforeSave`, a rejection means the current one still opens the vault,
+  // except VaultWriteUnconfirmedError: then either may.
   changePassword(currentPassword: string, nextPassword: string, beforeSave?: () => Promise<void>): Promise<void> {
     const issue = findPasswordIssue(nextPassword, { current: currentPassword });
 
@@ -104,6 +106,12 @@ export class VaultService {
       await beforeSave?.();
       await this.save(content, nextPassword, generation);
     });
+  }
+
+  // Replaces a vault copy an interrupted write left behind (e.g. one still under an old password).
+  // Callers run it where vault writes of every root are serialized.
+  sync(): Promise<void> {
+    return this.queue.run(() => this.vaultRepository.sync().catch(() => undefined));
   }
 
   hasSessionKey(): boolean {
@@ -143,7 +151,7 @@ export class VaultService {
       const payload = this.cipher.encryptWithKey(JSON.stringify(seeded), key);
 
       this.writes += 1;
-      await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
+      await this.writeRecord({ contentVersion: VAULT_CONTENT_VERSION, payload });
       return seeded;
     });
   }
@@ -214,7 +222,7 @@ export class VaultService {
     this.writes += 1;
 
     try {
-      await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
+      await this.writeRecord({ contentVersion: VAULT_CONTENT_VERSION, payload });
     }
     catch (error) {
       wipeVaultKey(key);
@@ -222,6 +230,20 @@ export class VaultService {
     }
 
     this.rememberKey(key, generation);
+  }
+
+  // When the stored vault is unknown, the session key may not open it; the next unlock caches the right one.
+  private async writeRecord(record: VaultRecord): Promise<void> {
+    try {
+      await this.vaultRepository.write(record);
+    }
+    catch (error) {
+      if (error instanceof VaultWriteUnconfirmedError) {
+        this.forgetSessionKey();
+      }
+
+      throw error;
+    }
   }
 
   // A key derived across a lock is dropped, so no session key outlives the session it was made for.
