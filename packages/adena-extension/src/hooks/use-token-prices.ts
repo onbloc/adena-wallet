@@ -16,9 +16,11 @@ const QUOTE_WAIT_LIMIT = 5_000;
 const EMPTY_PRICES: TokenPriceMap = {};
 
 interface QuoteWaitState {
-  // Sources the screen has stopped waiting on: failed, paused offline or out
-  // of time. Once the balance fallback shows for them, it stays.
+  // Sources the screen has stopped waiting on: failed or paused offline. Once
+  // the balance fallback shows for them, it stays.
   settled: Set<string>;
+  // Queries that ran out of time; a different token set keeps its own budget.
+  timedOut: Set<string>;
   // Wait deadlines per query key; the timer outlives a remount on purpose.
   deadlineTimers: Map<string, ReturnType<typeof setTimeout>>;
   listeners: Set<() => void>;
@@ -30,30 +32,34 @@ const quoteWaitStateByClient = new WeakMap<QueryClient, QuoteWaitState>();
 function getQuoteWaitState(queryClient: QueryClient): QuoteWaitState {
   let state = quoteWaitStateByClient.get(queryClient);
   if (!state) {
-    state = { settled: new Set(), deadlineTimers: new Map(), listeners: new Set() };
+    state = { settled: new Set(), timedOut: new Set(), deadlineTimers: new Map(), listeners: new Set() };
     quoteWaitStateByClient.set(queryClient, state);
   }
   return state;
 }
 
+function toWaitKey(sourceId: string, requestKey: string): string {
+  return JSON.stringify([sourceId, requestKey]);
+}
+
 // Cache-scoped rather than component-scoped, so unmounting does not cancel it.
-// A wait that was answered in time does not settle the source.
+// It ends only its own query's wait, and not if that query answered in time.
 function startQuoteDeadline(
   queryClient: QueryClient,
   state: QuoteWaitState,
   sourceId: string,
   requestKey: string,
 ): void {
-  const queryKey = ['token-prices', sourceId, requestKey];
-  const timerKey = JSON.stringify(queryKey);
-  if (state.deadlineTimers.has(timerKey)) return;
+  const waitKey = toWaitKey(sourceId, requestKey);
+  if (state.deadlineTimers.has(waitKey)) return;
   const timer = setTimeout(() => {
-    state.deadlineTimers.delete(timerKey);
-    if (queryClient.getQueryData<SourcedPrices>(queryKey)?.sourceId === sourceId) return;
-    state.settled.add(sourceId);
+    state.deadlineTimers.delete(waitKey);
+    const answered = queryClient.getQueryData<SourcedPrices>(['token-prices', sourceId, requestKey]);
+    if (answered?.sourceId === sourceId) return;
+    state.timedOut.add(waitKey);
     state.listeners.forEach(listener => listener());
   }, QUOTE_WAIT_LIMIT);
-  state.deadlineTimers.set(timerKey, timer);
+  state.deadlineTimers.set(waitKey, timer);
 }
 
 // Quotes are per token, not per account, so the latest answer from the same
@@ -77,6 +83,16 @@ function findCachedPrices(queryClient: QueryClient, sourceId: string): SourcedPr
 interface SourcedPrices {
   sourceId: string;
   prices: TokenPriceMap;
+  // Identities this answer covered, quoted or not, so a stand-in can tell an
+  // unquoted token from one it never asked about.
+  requestIds: string[];
+}
+
+// Decimals are part of the identity: they decide how a quote in another
+// asset's unit is restated, so a row whose metadata arrived late must re-ask
+// rather than keep a price computed without them.
+function toRequestId(request: TokenPriceRequest): string {
+  return `${request.tokenId}:${request.networkId}:${request.decimals ?? ''}`;
 }
 
 /**
@@ -103,23 +119,18 @@ export const useTokenPrices = (
    * quotes should wait on this.
    */
   isAwaitingQuotes: boolean;
+  /**
+   * The quotes are a stand-in that never asked about some requested token, so
+   * a total summed from them would be partial (bounded by QUOTE_WAIT_LIMIT).
+   */
+  isQuotePartial: boolean;
 } => {
   const { tokenPriceService } = useAdenaContext();
   const sourceId = tokenPriceService.sourceId;
   const queryClient = useQueryClient();
   const waitState = getQuoteWaitState(queryClient);
 
-  const requestKey = useMemo(
-    () =>
-      requests
-        // Decimals are part of the identity: they decide how a quote in another
-        // asset's unit is restated, so a row whose metadata arrived late must
-        // re-ask rather than keep a price computed without them.
-        .map(request => `${request.tokenId}:${request.networkId}:${request.decimals ?? ''}`)
-        .sort()
-        .join('|'),
-    [requests],
-  );
+  const requestKey = useMemo(() => requests.map(toRequestId).sort().join('|'), [requests]);
 
   const { data, isFetched, isError, fetchStatus, isPlaceholderData } = useQuery<SourcedPrices>({
     queryKey: ['token-prices', sourceId, requestKey],
@@ -127,6 +138,7 @@ export const useTokenPrices = (
     queryFn: async () => ({
       sourceId,
       prices: await tokenPriceService.getTokenPrices(requests),
+      requestIds: requests.map(toRequestId),
     }),
 
     refetchInterval: PRICE_REFETCH_INTERVAL,
@@ -135,25 +147,46 @@ export const useTokenPrices = (
       previousData?.sourceId === sourceId ? previousData : findCachedPrices(queryClient, sourceId),
   });
 
-  const quotable
-    = sourceId !== ''
-      && requests.some(request => getTokenAssetBinding(request.tokenId, request.networkId) !== null);
+  const quotableRequests = requests.filter(
+    request => getTokenAssetBinding(request.tokenId, request.networkId) !== null,
+  );
+  const quotable = sourceId !== '' && quotableRequests.length > 0;
 
   const isCurrentSource = data?.sourceId === sourceId;
+  // A stand-in only lends quotes it was asked for with the same decimals: a
+  // unit-adjusted quote (wugnot) differs between metadata versions.
+  const tokenPrices = useMemo<TokenPriceMap>(() => {
+    if (!isCurrentSource) return EMPTY_PRICES;
+    if (!isPlaceholderData) return data.prices;
+    const prices: TokenPriceMap = {};
+    for (const request of requests) {
+      const priceKey = getTokenPriceKey(request.tokenId, request.networkId);
+      if (data.prices[priceKey] && data.requestIds.includes(toRequestId(request))) {
+        prices[priceKey] = data.prices[priceKey];
+      }
+    }
+    return prices;
+    // `requests` is tracked through `requestKey`.
+    // eslint-disable-next-line @eslint-react/exhaustive-deps
+  }, [isCurrentSource, isPlaceholderData, data, requestKey]);
   // A stand-in that quotes none of the requested tokens cannot decide the layout.
   const hasUsableQuotes
-    = isCurrentSource
-      && (!isPlaceholderData
-        || requests.some(request => !!data.prices[getTokenPriceKey(request.tokenId, request.networkId)]));
+    = isCurrentSource && (!isPlaceholderData || Object.keys(tokenPrices).length > 0);
   // The wait state is not React state; this re-renders once the deadline passes.
   const [, notifyExpired] = useReducer((count: number) => count + 1, 0);
 
-  const waiting
+  const canWait
     = quotable
-      && !hasUsableQuotes
       && !isError
       && fetchStatus !== 'paused'
-      && !waitState.settled.has(sourceId);
+      && !waitState.settled.has(sourceId)
+      && !waitState.timedOut.has(toWaitKey(sourceId, requestKey));
+  const waiting = canWait && !hasUsableQuotes;
+  const partial
+    = canWait
+      && hasUsableQuotes
+      && isPlaceholderData
+      && quotableRequests.some(request => !data.requestIds.includes(toRequestId(request)));
 
   useEffect(() => {
     waitState.listeners.add(notifyExpired);
@@ -172,15 +205,16 @@ export const useTokenPrices = (
   }, [waitState, sourceId, quotable, unreachable]);
 
   useEffect(() => {
-    if (waiting) {
+    if (waiting || partial) {
       startQuoteDeadline(queryClient, waitState, sourceId, requestKey);
     }
-  }, [waiting, queryClient, waitState, sourceId, requestKey]);
+  }, [waiting, partial, queryClient, waitState, sourceId, requestKey]);
 
   return {
-    tokenPrices: isCurrentSource ? data.prices : EMPTY_PRICES,
+    tokenPrices,
     isFetched: isFetched && isCurrentSource,
     isError,
     isAwaitingQuotes: waiting,
+    isQuotePartial: partial,
   };
 };

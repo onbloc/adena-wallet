@@ -263,7 +263,9 @@ export const WalletMain = (): JSX.Element => {
 
   // Until the first quotes land, the screen cannot tell whether it is in USD
   // mode, so the headline and rows stay on skeletons instead of flipping.
-  const { tokenPrices, isAwaitingQuotes } = useTokenPrices(priceRequests);
+  // Quotes reused from before a remount may miss a holding; the total and that
+  // row wait for the current answer rather than show a partial sum.
+  const { tokenPrices, isAwaitingQuotes, isQuotePartial } = useTokenPrices(priceRequests);
 
   const tokens = useMemo<MainToken[]>(() => {
     return displayedBalances.map((tokenBalance) => {
@@ -335,13 +337,21 @@ export const WalletMain = (): JSX.Element => {
     for (const tokenBalance of currentBalances) {
       const key = `${tokenBalance.tokenId}:${tokenBalance.networkId}`;
       const error = errorNetworkIds.has(tokenBalance.networkId);
+      const quoteMissing = isQuotePartial && !tokenPrices[getTokenPriceKeyOf(tokenBalance)];
       map[tokenBalance.tokenId] = {
-        loading: !error && (isAwaitingQuotes || loadingTokenKeys.has(key)),
+        loading: !error && (isAwaitingQuotes || quoteMissing || loadingTokenKeys.has(key)),
         error,
       };
     }
     return map;
-  }, [currentBalances, loadingTokenKeys, errorNetworkIds, isAwaitingQuotes]);
+  }, [
+    currentBalances,
+    loadingTokenKeys,
+    errorNetworkIds,
+    isAwaitingQuotes,
+    isQuotePartial,
+    tokenPrices,
+  ]);
 
   const tokenImages = useMemo(() => {
     return tokens.map(token => token.logo);
@@ -411,7 +421,7 @@ export const WalletMain = (): JSX.Element => {
               <MainTotalPrice
                 value={portfolioValue}
                 unavailable={portfolioUnavailable}
-                loading={portfolioIncomplete}
+                loading={portfolioIncomplete || isQuotePartial}
               />
             )
           : (

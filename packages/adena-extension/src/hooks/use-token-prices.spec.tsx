@@ -335,6 +335,170 @@ describe('useTokenPrices', () => {
         expect(second.result.current.isAwaitingQuotes).toBe(true);
       });
 
+      it('marks a remount partial when cached quotes cover only some tokens', async () => {
+        mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+        await waitFor(() => expect(first.result.current.isFetched).toBe(true));
+        first.unmount();
+
+        // The next account also holds ATONE, which the cached answer never asked about.
+        const { resolveNext } = mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST, ...REQUESTS]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(false);
+        expect(second.result.current.isQuotePartial).toBe(true);
+        expect(second.result.current.tokenPrices['uatone:atomone-1']).toBeUndefined();
+
+        await act(async () => {
+          resolveNext(ALL_PRICES);
+        });
+        await waitFor(() => expect(second.result.current.isQuotePartial).toBe(false));
+        expect(second.result.current.tokenPrices).toEqual(ALL_PRICES);
+      });
+
+      it('does not mark partial for a token the cached answer left unquoted', async () => {
+        mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices([GNOT_REQUEST, ...REQUESTS]), { wrapper });
+        await waitFor(() => expect(first.result.current.isFetched).toBe(true));
+        first.unmount();
+
+        mockDeferredService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([...REQUESTS, GNOT_REQUEST]), { wrapper });
+
+        expect(second.result.current.isAwaitingQuotes).toBe(false);
+        expect(second.result.current.isQuotePartial).toBe(false);
+      });
+
+      it('marks partial when a new token joins the set before it is quoted', async () => {
+        mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
+        let requests = [GNOT_REQUEST];
+
+        const { result, rerender } = renderHook(() => useTokenPrices(requests), {
+          wrapper: makeWrapper(),
+        });
+        await waitFor(() => expect(result.current.isFetched).toBe(true));
+
+        const { resolveNext } = mockDeferredService('https://api.onbloc.xyz');
+        requests = [GNOT_REQUEST, ...REQUESTS];
+        rerender();
+
+        expect(result.current.isAwaitingQuotes).toBe(false);
+        expect(result.current.isQuotePartial).toBe(true);
+        await act(async () => {
+          resolveNext(ALL_PRICES);
+        });
+        await waitFor(() => expect(result.current.isQuotePartial).toBe(false));
+      });
+
+      it('stops marking partial when the source does not answer in time', async () => {
+        vi.useFakeTimers();
+        mockService('https://api.onbloc.xyz', { 'ugnot:gnoland-1': GNOT_PRICE });
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(10);
+        });
+        expect(first.result.current.isFetched).toBe(true);
+        first.unmount();
+
+        mockHangingService('https://api.onbloc.xyz');
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST, ...REQUESTS]), { wrapper });
+        expect(second.result.current.isQuotePartial).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(4_999);
+        });
+        expect(second.result.current.isQuotePartial).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(second.result.current.isQuotePartial).toBe(false);
+        expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toEqual(GNOT_PRICE);
+      });
+
+      it('does not let another token set\'s deadline end a remount wait', () => {
+        vi.useFakeTimers();
+        mockHangingService('https://api.onbloc.xyz');
+        const wrapper = makeWrapper();
+
+        const first = renderHook(() => useTokenPrices(REQUESTS), { wrapper });
+        act(() => {
+          vi.advanceTimersByTime(4_000);
+        });
+        first.unmount();
+
+        const second = renderHook(() => useTokenPrices([GNOT_REQUEST]), { wrapper });
+        expect(second.result.current.isAwaitingQuotes).toBe(true);
+        // The first token set runs out of time here.
+        act(() => {
+          vi.advanceTimersByTime(1_000);
+        });
+        expect(second.result.current.isAwaitingQuotes).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(3_999);
+        });
+        expect(second.result.current.isAwaitingQuotes).toBe(true);
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(second.result.current.isAwaitingQuotes).toBe(false);
+      });
+
+      describe('decimals', () => {
+        const WUGNOT_ID = 'gno.land/r/gnoland/wugnot.wugnot';
+        const WUGNOT_PRICE = { tokenId: WUGNOT_ID, networkId: 'gnoland-1', usd: 2, change24h: null };
+
+        it('does not reuse a quote computed with other decimals', async () => {
+          mockService('https://api.onbloc.xyz', {
+            [`${WUGNOT_ID}:gnoland-1`]: WUGNOT_PRICE,
+            'ugnot:gnoland-1': GNOT_PRICE,
+          });
+          const wrapper = makeWrapper();
+
+          const first = renderHook(
+            () => useTokenPrices([GNOT_REQUEST, { tokenId: WUGNOT_ID, networkId: 'gnoland-1', decimals: 6 }]),
+            { wrapper },
+          );
+          await waitFor(() => expect(first.result.current.isFetched).toBe(true));
+          first.unmount();
+
+          mockDeferredService('https://api.onbloc.xyz');
+          const second = renderHook(
+            () => useTokenPrices([GNOT_REQUEST, { tokenId: WUGNOT_ID, networkId: 'gnoland-1', decimals: 18 }]),
+            { wrapper },
+          );
+
+          expect(second.result.current.tokenPrices[`${WUGNOT_ID}:gnoland-1`]).toBeUndefined();
+          expect(second.result.current.tokenPrices['ugnot:gnoland-1']).toEqual(GNOT_PRICE);
+          expect(second.result.current.isQuotePartial).toBe(true);
+        });
+
+        it('waits when the only cached quote has other decimals', async () => {
+          mockService('https://api.onbloc.xyz', { [`${WUGNOT_ID}:gnoland-1`]: WUGNOT_PRICE });
+          const wrapper = makeWrapper();
+
+          const first = renderHook(
+            () => useTokenPrices([{ tokenId: WUGNOT_ID, networkId: 'gnoland-1', decimals: 6 }]),
+            { wrapper },
+          );
+          await waitFor(() => expect(first.result.current.isFetched).toBe(true));
+          first.unmount();
+
+          mockDeferredService('https://api.onbloc.xyz');
+          const second = renderHook(
+            () => useTokenPrices([{ tokenId: WUGNOT_ID, networkId: 'gnoland-1', decimals: 18 }]),
+            { wrapper },
+          );
+
+          expect(second.result.current.tokenPrices).toEqual({});
+          expect(second.result.current.isAwaitingQuotes).toBe(true);
+        });
+      });
+
       it('still gives up on a remount wait that does not answer in time', () => {
         vi.useFakeTimers();
         mockHangingService('https://api.onbloc.xyz');
