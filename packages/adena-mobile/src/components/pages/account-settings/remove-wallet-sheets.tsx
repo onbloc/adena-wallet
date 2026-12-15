@@ -48,11 +48,20 @@ const acknowledgeDescription = ({ secret, cloudProviderName }: RemoveWalletView)
 export const RemoveWalletSheets = ({ wallet, step, removing, onContinue, onRemove, onCancel, onDismissed }: RemoveWalletSheetsProps): ReactElement => {
   const styles = useStyles();
   const [backedUp, setBackedUp] = useState(false);
+  const [shownStep, setShownStep] = useState(step);
   const secretName = SECRET_NAMES[wallet.secret === 'key' ? 'key' : 'phrase'];
+
+  // Each removal attempt starts unchecked: moving on to the password sheet hides this one without a cancel.
+  if (step !== shownStep) {
+    setShownStep(step);
+
+    if (step === 'acknowledge') {
+      setBackedUp(false);
+    }
+  }
 
   const handleCancel = (): void => {
     if (!removing) {
-      setBackedUp(false);
       onCancel();
     }
   };

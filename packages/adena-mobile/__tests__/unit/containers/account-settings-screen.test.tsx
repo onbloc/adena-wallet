@@ -126,6 +126,30 @@ describe('AccountSettingsScreen', () => {
     expect(env.container.accountService.getKeyAccounts()).toHaveLength(2);
   });
 
+  it('asks for the backup acknowledgement again after the password step is cancelled', async () => {
+    const { env } = await setupWallet();
+    const imported = await env.container.walletService.importPrivateKey(PRIVATE_KEY, 'Imported');
+    const { navigation } = await renderScreen(AccountSettingsScreen, { env, params: { accountId: imported.id } });
+    const startRemoval = async (): Promise<void> => {
+      await fireEvent.press(screen.getAllByRole('button', { name: 'Remove wallet' })[0]);
+      await fireEvent.press(await screen.findByTestId('remove-wallet-continue', undefined, { timeout: 3000 }));
+      expect(await screen.findByRole('checkbox', { name: 'I backed up my private key' }, { timeout: 3000 })).not.toBeChecked();
+      expect(screen.getByTestId('remove-wallet-confirm')).toBeDisabled();
+    };
+
+    await startRemoval();
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'I backed up my private key' }));
+    await fireEvent.press(screen.getByTestId('remove-wallet-confirm'));
+    await screen.findByTestId('password-sheet-input', undefined, { timeout: 3000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByTestId('password-sheet-input')).toBeNull());
+
+    // A new attempt after cancelling at the password step.
+    await startRemoval();
+    expect(navigation.popToTop).not.toHaveBeenCalled();
+    expect(env.container.accountService.getKeyAccounts()).toHaveLength(2);
+  });
+
   it('renders nothing for an unknown account', async () => {
     const { env } = await setupWallet();
 
