@@ -8,6 +8,7 @@ import {
 } from '@common/utils/network-default';
 import { createRegisterUrl } from '@common/utils/register-url';
 import { makeScannerParameters, toScannerNetworkInfo } from '@common/utils/scanner-utils';
+import { closeUnlessSidePanel } from '@common/utils/side-panel';
 import { EventMessage } from '@inject/message';
 import CHAIN_DATA from '@resources/chains/chains.json';
 import { NetworkState, WalletState } from '@states';
@@ -293,7 +294,7 @@ export const useNetwork = (): NetworkResponse => {
     const nextAccount = await findSessionMasterAccount();
     if (!nextAccount) {
       window.open(createRegisterUrl(RoutePath.WebAccountAdd), '_blank');
-      window.close();
+      closeUnlessSidePanel();
       return false;
     }
 

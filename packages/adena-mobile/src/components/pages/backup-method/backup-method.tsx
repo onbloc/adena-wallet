@@ -6,11 +6,14 @@ import { BottomSheet, OptionCard, PageHeading, Screen, TopBar, TopBarTextButton 
 import { styles } from './backup-method.styles';
 
 export interface BackupMethodPageProps {
+  title?: string;
   // e.g. "iCloud"; the cloud option is hidden without it.
   cloudProviderName?: string;
   onCloudBackup?: () => void;
-  onManualBackup: () => void;
-  onBackUpLater: () => void;
+  // Hidden without it, e.g. after importing a phrase the user already holds.
+  onManualBackup?: () => void;
+  // Shows Skip; without it only the back arrow leaves.
+  onBackUpLater?: () => void;
   onBack: () => void;
   // Words in the phrase being backed up.
   wordCount?: number;
@@ -50,7 +53,7 @@ export const BackupNoticeSheet = ({ visible, onClose, onContinue, onDismissed }:
   </BottomSheet>
 );
 
-export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBackup, onBackUpLater, onBack, wordCount = 12 }: BackupMethodPageProps): ReactElement => {
+export const BackupMethodPage = ({ title = 'Choose your backup method', cloudProviderName, onCloudBackup, onManualBackup, onBackUpLater, onBack, wordCount = 12 }: BackupMethodPageProps): ReactElement => {
   const [helpVisible, setHelpVisible] = useState(false);
   const [noticeVisible, setNoticeVisible] = useState(false);
   const continueRef = useRef(false);
@@ -63,7 +66,7 @@ export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBac
   const handleNoticeDismissed = (): void => {
     if (continueRef.current) {
       continueRef.current = false;
-      onManualBackup();
+      onManualBackup?.();
     }
   };
 
@@ -72,12 +75,12 @@ export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBac
       header={(
         <TopBar
           onBack={onBack}
-          trailing={<TopBarTextButton label='Skip' onPress={onBackUpLater} testID='backup-later' />}
+          trailing={onBackUpLater && <TopBarTextButton label='Skip' onPress={onBackUpLater} testID='backup-later' />}
         />
       )}
     >
       <PageHeading
-        title='Choose your backup method'
+        title={title}
         icon='shield'
         description='This is how you will recover your wallet if you delete the app or lose your device.'
       />
@@ -93,14 +96,16 @@ export const BackupMethodPage = ({ cloudProviderName, onCloudBackup, onManualBac
             testID='backup-method-cloud'
           />
         )}
-        <OptionCard
-          variant='row'
-          icon='edit'
-          title='Write down recovery phrase'
-          description={`Record your ${wordCount} secret words on a piece of paper and store it in a safe place.`}
-          onPress={() => setNoticeVisible(true)}
-          testID='backup-method-manual'
-        />
+        {onManualBackup && (
+          <OptionCard
+            variant='row'
+            icon='edit'
+            title='Write down recovery phrase'
+            description={`Record your ${wordCount} secret words on a piece of paper and store it in a safe place.`}
+            onPress={() => setNoticeVisible(true)}
+            testID='backup-method-manual'
+          />
+        )}
       </View>
       <Button label='What’s a recovery phrase?' tone='tertiary' onPress={() => setHelpVisible(true)} testID='backup-learn-more' />
       <BackupNoticeSheet

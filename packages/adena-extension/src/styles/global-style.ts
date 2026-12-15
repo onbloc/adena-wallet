@@ -50,7 +50,7 @@ export const GlobalWebStyle = createGlobalStyle`
   }
 `;
 
-export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean }>`
+export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean; $sidePanel?: boolean }>`
   html, body {
     ${({ $pinPanelSize }): ReturnType<typeof css> =>
       $pinPanelSize
@@ -64,7 +64,8 @@ export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean }>`
             width: 100%;
             height: 100%;
           `}
-    min-width: 360px;
+    /* The side panel can be dragged narrower than the popup; mirrored in sidepanel.html. */
+    min-width: ${({ $sidePanel }): string => ($sidePanel ? '320px' : '360px')};
     min-height: 540px;
     padding: 0;
     margin: 0;
@@ -91,7 +92,7 @@ export const GlobalPopupStyle = createGlobalStyle<{ $pinPanelSize?: boolean }>`
     position: relative;
     width: 100%;
     height: 100%;
-    min-width: 360px;
+    min-width: ${({ $sidePanel }): string => ($sidePanel ? '320px' : '360px')};
     min-height: 540px;
     min-height: 492px;
     height: 100%;

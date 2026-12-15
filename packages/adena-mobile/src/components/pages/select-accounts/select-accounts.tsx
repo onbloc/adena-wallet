@@ -4,7 +4,7 @@ import { Pressable, View } from 'react-native';
 import { useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
 import { Avatar, Button, Icon, Skeleton, Text } from '../../atoms';
-import { PageHeading, Screen, TopBar } from '../../molecules';
+import { ListSkeleton, PageHeading, Screen, TopBar } from '../../molecules';
 import { useStyles } from './select-accounts.styles';
 
 export interface SelectAccountOption {
@@ -70,9 +70,11 @@ export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBal
       header={<TopBar onBack={onBack} />}
       footer={(
         <>
-          <Text variant='meta' color='secondary' align='center' testID='select-accounts-count'>
-            {`${plural(selectedCount)} selected. Accounts with a balance are selected for you.`}
-          </Text>
+          {!loading && (
+            <Text variant='meta' color='secondary' align='center' testID='select-accounts-count'>
+              {`${plural(selectedCount)} selected. Accounts with a balance are selected for you.`}
+            </Text>
+          )}
           <Button
             label='Continue'
             disabled={selectedCount === 0 || checkingBalances}
@@ -84,12 +86,21 @@ export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBal
         </>
       )}
     >
-      <PageHeading title='Select wallets to import' icon='wallet' />
-      <View style={styles.list}>
-        {loading
-          ? [0, 1, 2].map(key => <Skeleton key={key} height={80} />)
-          : accounts.map(option => <AccountOptionRow key={option.hdIndex} option={option} onToggle={onToggle} />)}
-      </View>
+      {loading
+        ? (
+            <>
+              <PageHeading title='Searching for wallets' description='Your wallets will appear below.' />
+              <ListSkeleton testID='select-accounts-searching' />
+            </>
+          )
+        : (
+            <>
+              <PageHeading title='Select wallets to import' icon='wallet' />
+              <View style={styles.list}>
+                {accounts.map(option => <AccountOptionRow key={option.hdIndex} option={option} onToggle={onToggle} />)}
+              </View>
+            </>
+          )}
       {!loading && (
         <Button label='Load 5 more' tone='tertiary' leadingIcon='plus' loading={loadingMore} loadingLabel='Loading…' onPress={onLoadMore} testID='select-accounts-more' />
       )}

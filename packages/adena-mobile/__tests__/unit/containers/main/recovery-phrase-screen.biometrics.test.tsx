@@ -22,8 +22,11 @@ const setup = async ({ enabled = true, readBiometricPassword = jest.fn(async () 
   const navigation = {
     goBack: jest.fn(),
     getState: jest.fn(),
-    addListener: jest.fn((_event: string, handler: () => void) => {
-      blurListener = handler;
+    addListener: jest.fn((event: string, handler: () => void) => {
+      if (event === 'blur') {
+        blurListener = handler;
+      }
+
       return jest.fn();
     }),
   };
@@ -37,6 +40,7 @@ const setup = async ({ enabled = true, readBiometricPassword = jest.fn(async () 
   );
   await act(async () => undefined);
   await fireEvent.press(screen.getByRole('button', { name: 'Reveal' }));
+  await fireEvent.press(screen.getByRole('button', { name: 'View' }));
   await act(async () => undefined);
 
   return { walletService, blur: () => blurListener() };

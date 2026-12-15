@@ -24,7 +24,7 @@
     "networkId": "onyx-1",
     "networkName": "Onyx",
     "addressPrefix": "g",
-    "rpcUrl": "https://rpc.onyx.testnets.gno.land:443",
+    "rpcUrl": "https://onyx.rpc.onbloc.xyz",
     "indexerUrl": "https://onyx.indexer.onbloc.xyz",
     "gnoUrl": "https://onyx.testnets.gno.land",
     "apiUrl": "https://onyx.api.onbloc.xyz",

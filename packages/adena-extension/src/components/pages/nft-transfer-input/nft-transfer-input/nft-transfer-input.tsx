@@ -29,6 +29,7 @@ export interface NFTTransferInputProps {
     onClickInputIcon: (selected: boolean) => void;
     onChangeAddress: (address: string) => void;
     onClickAddressBook: (addressBookId: string) => void;
+    onCloseList?: () => void;
   };
   memoInput: {
     memo: string;

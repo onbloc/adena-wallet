@@ -1,0 +1,14 @@
+appId: ${APP_ID}
+---
+# After importing a phrase, the cloud backup step shows only where iCloud or Google Drive is usable.
+- extendedWaitUntil:
+    visible:
+      id: backup-later|password-input|protect-skip
+    timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: backup-later
+    commands:
+      - tapOn:
+          id: backup-later

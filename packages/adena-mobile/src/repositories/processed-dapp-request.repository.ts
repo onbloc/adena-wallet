@@ -22,6 +22,8 @@ export interface ProcessedDappRequest {
   error?: { code: string; message: string };
   // Chain of `tx`, to look it up again after a restart.
   chainId?: string;
+  // Digest of what a relay session request asked to sign; a reused id with other content is not this request.
+  digest?: string;
 }
 
 // Remembers answered dApp requests so reopening the same link cannot prompt again.
@@ -42,12 +44,13 @@ export const MAX_PROCESSED_REQUESTS = 500;
 
 const STATES: string[] = Object.values(ProcessedDappRequestState);
 
-const toRecord = ({ state, tx, error, chainId }: ProcessedEntry): ProcessedDappRequest => ({
+const toRecord = ({ state, tx, error, chainId, digest }: ProcessedEntry): ProcessedDappRequest => ({
   // Entries written before states existed only say the request was answered.
   state: state && STATES.includes(state) ? state : ProcessedDappRequestState.DONE,
   ...(typeof tx?.hash === 'string' ? { tx } : {}),
   ...(typeof error?.code === 'string' && typeof error.message === 'string' ? { error } : {}),
   ...(typeof chainId === 'string' ? { chainId } : {}),
+  ...(typeof digest === 'string' ? { digest } : {}),
 });
 
 export class StorageProcessedDappRequestRepository implements ProcessedDappRequestRepository {

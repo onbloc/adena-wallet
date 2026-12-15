@@ -1,4 +1,4 @@
-import React, { ReactElement, useState } from 'react';
+import React, { ReactElement, RefObject, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -89,13 +89,15 @@ export interface WalletHomePageProps {
 
 interface NftGridProps {
   collections: NftCardView[];
+  // Scroll view the cards move in; a long-pressed card's lit copy is clipped to it.
+  viewportRef?: RefObject<React.ComponentRef<typeof ScrollView> | null>;
   imageRetryKey?: number;
   onOpen: (key: string) => void;
   onShare?: (key: string) => void;
   onHide?: (key: string) => void;
 }
 
-const NftGrid = ({ collections, imageRetryKey, onOpen, onShare, onHide }: NftGridProps): ReactElement => {
+const NftGrid = ({ collections, viewportRef, imageRetryKey, onOpen, onShare, onHide }: NftGridProps): ReactElement => {
   const styles = useStyles();
 
   return (
@@ -120,7 +122,7 @@ const NftGrid = ({ collections, imageRetryKey, onOpen, onShare, onHide }: NftGri
 
         return (
           <View key={collection.key} style={styles.gridCell}>
-            {menuItems.length > 0 ? <PopoverMenu items={menuItems} renderTrigger={renderCard} /> : renderCard()}
+            {menuItems.length > 0 ? <PopoverMenu items={menuItems} renderTrigger={renderCard} clipRef={viewportRef} /> : renderCard()}
           </View>
         );
       })}
@@ -240,6 +242,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const bottomClearance = useFloatingNavigationClearance();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const hiddenCount = props.hiddenCount ?? 0;
   const [hiddenHelpVisible, setHiddenHelpVisible] = useState(false);
   const showGuide = Boolean(props.emptyGuide) && !props.viewOnly && !props.assetsLoading;
@@ -274,6 +277,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         </View>
       </View>
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[styles.content, { paddingBottom: bottomClearance }]}
         keyboardShouldPersistTaps='handled'
         refreshControl={<RefreshControl {...refreshColors} refreshing={props.refreshing} onRefresh={props.onRefresh} />}
@@ -368,6 +372,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                 : (
                     <NftGrid
                       collections={props.collections}
+                      viewportRef={scrollRef}
                       imageRetryKey={props.imageRetryKey}
                       onOpen={props.onOpenCollection}
                       onShare={props.onShareCollection}

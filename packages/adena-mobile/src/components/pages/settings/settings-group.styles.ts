@@ -14,6 +14,7 @@ export const useStyles = makeStyles(colors => ({
     paddingBottom: spacing.space4,
   },
   title: { paddingBottom: spacing.space4 },
+  // Switch rows keep 48pt; navigation rows are 56pt, as drawn.
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -21,6 +22,7 @@ export const useStyles = makeStyles(colors => ({
     minHeight: 48,
     paddingVertical: spacing.space8,
   },
+  linkRow: { minHeight: 56 },
   // Hairlines only between rows; the card's own edge closes the last one.
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border.subtle },
   pressed: { opacity: 0.6 },

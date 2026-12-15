@@ -10,16 +10,16 @@
 //   node scripts/release.mjs pin-commit --files a,b   exits 1 unless the repo paths are pin files only
 //   node scripts/release.mjs moves-pin --version X.Y.Z  exits 3 when the files pin a newer release than X.Y.Z
 //
-// Tags are adena-wallet/mcp-v<version>. qa and rc versions are X.Y.Z-qa.<unix
-// seconds> and X.Y.Z-rc.<unix seconds>, X.Y.Z from package.json; a
-// release is the core of an rc.
-import { execFileSync } from 'node:child_process';
+// Tags are adena-wallet/mcp-v<version>. The version math is shared with the
+// SDK in scripts/release/versions.mjs; this file adds the plugin pins.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const TAG_PREFIX = 'adena-wallet/mcp-v';
-const PRERELEASE_CHANNELS = ['qa', 'rc'];
+import * as shared from '../../../scripts/release/versions.mjs';
+
+export const TAG_PREFIX = shared.PRODUCTS.mcp.tagPrefix;
+export const { compareVersions, highestForChannel, parseVersion, unixTimestamp } = shared;
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const moduleDir = path.dirname(scriptsDir);
@@ -66,71 +66,7 @@ export function onlyPinFiles(changed) {
   return changed.length > 0 && changed.every((file) => PIN_PATHS.includes(file));
 }
 
-const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
-
-export function parseVersion(version) {
-  const match = SEMVER.exec(version ?? '');
-  if (!match) return null;
-  return { core: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ?? '' };
-}
-
-const isNumeric = (s) => /^\d+$/.test(s);
-
-function compareIdentifier(a, b) {
-  if (isNumeric(a) && isNumeric(b)) {
-    return a.length !== b.length ? a.length - b.length : a.localeCompare(b);
-  }
-  if (isNumeric(a)) return -1;
-  if (isNumeric(b)) return 1;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-// Semver precedence: core first, a release above its prereleases, then the
-// prerelease identifiers one by one.
-export function compareVersions(a, b) {
-  const left = parseVersion(a);
-  const right = parseVersion(b);
-  for (let i = 0; i < 3; i += 1) {
-    if (left.core[i] !== right.core[i]) return left.core[i] - right.core[i];
-  }
-  if (!left.pre || !right.pre) return (left.pre ? -1 : 0) - (right.pre ? -1 : 0);
-  const l = left.pre.split('.');
-  const r = right.pre.split('.');
-  for (let i = 0; i < l.length && i < r.length; i += 1) {
-    const c = compareIdentifier(l[i], r[i]);
-    if (c !== 0) return c;
-  }
-  return l.length - r.length;
-}
-
-// Ten digits until 2286, so builds also sort as plain numbers.
-export function unixTimestamp(date = new Date()) {
-  return String(Math.floor(date.getTime() / 1000));
-}
-
-const versionsOf = (tags) =>
-  tags.filter((tag) => tag.startsWith(TAG_PREFIX)).map((tag) => tag.slice(TAG_PREFIX.length)).filter(parseVersion);
-
-const highest = (versions) => versions.sort(compareVersions).at(-1) ?? null;
-
-export const latestRelease = (tags) => highest(versionsOf(tags).filter((v) => !parseVersion(v).pre));
-
-// Channel builds carry exactly one stamp, X.Y.Z-rc.<n> or X.Y.Z-qa.<n>, so a
-// tag such as X.Y.Z-rc.1-qa.x is neither.
-const RC_PRERELEASE = /^rc\.[1-9]\d*$/;
-
-export const latestRc = (tags) => highest(versionsOf(tags).filter((v) => RC_PRERELEASE.test(parseVersion(v).pre)));
-
-function requireCore(version, name) {
-  const parsed = parseVersion(version);
-  if (!parsed || parsed.pre) throw new Error(`${name} must be X.Y.Z, got ${JSON.stringify(version)}`);
-  return version;
-}
-
-function isRunVersion(version, channel, timestamp) {
-  const parsed = parseVersion(version);
-  return Boolean(parsed) && parsed.pre === `${channel}.${timestamp}`;
-}
+export const latestRelease = (tags) => shared.latestRelease(tags, TAG_PREFIX);
 
 // Decides the version, tag and npm dist-tags for a run. qa and rc build next,
 // the version in package.json, stamped with the run's timestamp. next
@@ -141,79 +77,14 @@ function isRunVersion(version, channel, timestamp) {
 // its pin only forward, so while it pins a version not released yet, an rc
 // must be at least that version, or its release would leave main's pin on an
 // unpublished version.
-export function planRelease({ channel, tags, next, rcTag, timestamp = unixTimestamp(), pinned }) {
-  const released = latestRelease(tags);
-
-  if (channel === 'qa' || channel === 'rc') {
-    if (!/^\d+$/.test(timestamp)) throw new Error(`timestamp must be digits, got ${JSON.stringify(timestamp)}`);
-    // A run tags its version before uploading anything, so a re-run of the
-    // same run finds it and finishes that version, as long as it is still
-    // above the latest release; otherwise it plans a new one above it.
-    const reserved = highest(
-      tags
-        .filter((t) => t.startsWith(TAG_PREFIX))
-        .map((t) => t.slice(TAG_PREFIX.length))
-        .filter((v) => isRunVersion(v, channel, timestamp) && (!released || compareVersions(v, released) > 0)),
-    );
-    if (reserved) {
-      const core = parseVersion(reserved).core.join('.');
-      return { version: reserved, core, tag: `${TAG_PREFIX}${reserved}`, npmTag: channel, fromTag: '', retry: true };
-    }
-    const core = requireCore(next, 'the package.json version');
-    if (released && compareVersions(core, released) <= 0) {
-      throw new Error(`${core} is not above the latest release ${released}; bump the version first`);
-    }
-    const awaited = parseVersion(pinned) && !parseVersion(pinned).pre && (!released || compareVersions(pinned, released) > 0);
-    if (channel === 'rc' && awaited && compareVersions(core, pinned) < 0) {
-      throw new Error(`the plugin files pin ${pinned}, which is not released yet; an rc must be ${pinned} or above`);
-    }
-    const full = `${core}-${channel}.${timestamp}`;
-    return { version: full, core, tag: `${TAG_PREFIX}${full}`, npmTag: channel, fromTag: '', retry: false };
+export function planRelease({ pinned, ...args }) {
+  const plan = shared.planRelease({ tagPrefix: TAG_PREFIX, ...args });
+  const released = latestRelease(args.tags);
+  const awaited = parseVersion(pinned) && !parseVersion(pinned).pre && (!released || compareVersions(pinned, released) > 0);
+  if (args.channel === 'rc' && !plan.retry && awaited && compareVersions(plan.core, pinned) < 0) {
+    throw new Error(`the plugin files pin ${pinned}, which is not released yet; an rc must be ${pinned} or above`);
   }
-
-  if (channel === 'release') {
-    // Named explicitly, so a re-run releases the same rc even if a newer one
-    // was published meanwhile.
-    if (!rcTag) {
-      const newest = latestRc(tags);
-      throw new Error(`rc_tag is required${newest ? `; the newest rc tag is ${TAG_PREFIX}${newest} (check it is on npm)` : '; there is no rc yet'}`);
-    }
-    const rc = rcTag.startsWith(TAG_PREFIX) ? rcTag.slice(TAG_PREFIX.length) : rcTag;
-    if (!RC_PRERELEASE.test(parseVersion(rc)?.pre ?? '')) {
-      throw new Error(`${rcTag} is not an rc tag`);
-    }
-    if (!tags.includes(`${TAG_PREFIX}${rc}`)) throw new Error(`tag ${TAG_PREFIX}${rc} does not exist`);
-    const core = parseVersion(rc).core.join('.');
-    // latest must never move back to an older version. The latest release
-    // itself passes only as a retry, which the workflow accepts when its tag
-    // is on the rc's commit.
-    const retry = tags.includes(`${TAG_PREFIX}${core}`);
-    if (released && compareVersions(core, released) < (retry ? 0 : 1)) {
-      throw new Error(`${core} must be above the latest release ${released}`);
-    }
-    return { version: core, core, tag: `${TAG_PREFIX}${core}`, npmTag: 'latest', fromTag: `${TAG_PREFIX}${rc}`, retry };
-  }
-
-  throw new Error(`unknown channel ${channel}; use qa, rc or release`);
-}
-
-// The newest version a dist-tag should point at: qa and rc follow their own
-// builds, latest follows releases. Setting the tag to this, rather than to the
-// run's own version, keeps a late or concurrent run from moving it back.
-export function highestForChannel(versions, channel) {
-  const release = channel === 'latest' || channel === 'release';
-  // An allowlist, not a pattern built from the argument.
-  if (!release && !PRERELEASE_CHANNELS.includes(channel)) {
-    throw new Error(`unknown channel ${channel}; use qa, rc or latest`);
-  }
-  const matches = (version) => {
-    const parsed = parseVersion(version);
-    if (!parsed) return false;
-    if (release) return !parsed.pre;
-    const [name, stamp, ...rest] = parsed.pre.split('.');
-    return name === channel && /^\d+$/.test(stamp ?? '') && rest.length === 0;
-  };
-  return highest(versions.filter(matches));
+  return plan;
 }
 
 const read = (file) => fs.readFileSync(file, 'utf8');
@@ -248,65 +119,33 @@ export function pinVersion(version, files = pluginFiles(), marketplace = MARKETP
   }
 }
 
-function parseFlags(argv) {
-  const flags = {};
-  for (let i = 0; i < argv.length; i += 2) {
-    if (!argv[i].startsWith('--')) throw new Error(`unexpected argument ${argv[i]}`);
-    flags[argv[i].slice(2)] = argv[i + 1] ?? '';
-  }
-  return flags;
-}
-
-function gitTags() {
-  return execFileSync('git', ['tag', '--list', `${TAG_PREFIX}*`], { cwd: repoRoot, encoding: 'utf8' })
-    .split('\n')
-    .filter(Boolean);
-}
-
 function main([command, ...rest]) {
-  const flags = parseFlags(rest);
+  const flags = shared.parseFlags(rest);
   if (command === 'plan') {
     const plan = planRelease({
       channel: flags.channel,
-      tags: gitTags(),
+      tags: shared.gitTags(TAG_PREFIX),
       next: JSON.parse(read(VERSION_FILE)).version,
       rcTag: flags['rc-tag'] || undefined,
       timestamp: flags.timestamp || undefined,
       pinned: pinnedVersion(),
     });
-    // GITHUB_OUTPUT lines.
-    console.log(`version=${plan.version}`);
-    console.log(`core=${plan.core}`);
-    console.log(`tag=${plan.tag}`);
-    console.log(`npm_tag=${plan.npmTag}`);
-    console.log(`from_tag=${plan.fromTag}`);
-    console.log(`retry=${plan.retry}`);
+    shared.printPlan(plan);
     return 0;
   }
-  if (command === 'highest') {
-    const versions = JSON.parse(flags.versions || '[]');
-    const list = Array.isArray(versions) ? versions : [versions];
-    if (flags.include) list.push(flags.include);
-    console.log(highestForChannel(list, flags.channel) ?? '');
-    return 0;
-  }
-  if (command === 'newer') {
-    if (!parseVersion(flags.version)) throw new Error(`--version must be a semver, got ${JSON.stringify(flags.version)}`);
-    if (!flags.than) return 0;
-    if (!parseVersion(flags.than)) throw new Error(`--than must be a semver, got ${JSON.stringify(flags.than)}`);
-    return compareVersions(flags.version, flags.than) > 0 ? 0 : 1;
-  }
+  const code = shared.sharedCommand(command, flags);
+  if (code !== undefined) return code;
   if (command === 'pinned') {
-    const problems = pinProblems(requireCore(flags.version, '--version'));
+    const problems = pinProblems(shared.requireCore(flags.version, '--version'));
     for (const problem of problems) console.error(problem);
     return problems.length === 0 ? 0 : 1;
   }
   if (command === 'pin') {
-    pinVersion(requireCore(flags.version, '--version'));
+    pinVersion(shared.requireCore(flags.version, '--version'));
     return 0;
   }
   if (command === 'moves-pin') {
-    return movesPinForward(requireCore(flags.version, '--version'), pinnedVersion()) ? 0 : 3;
+    return movesPinForward(shared.requireCore(flags.version, '--version'), pinnedVersion()) ? 0 : 3;
   }
   if (command === 'pin-commit') {
     return onlyPinFiles((flags.files ?? '').split(',').filter(Boolean)) ? 0 : 1;

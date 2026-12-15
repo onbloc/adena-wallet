@@ -18,6 +18,7 @@ import { toAvatarColor } from '../../../presenters/account.presenter';
 import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
+import { isCloudBackupConfirmed } from '../../../services/cloud-backup.service';
 import { NftService } from '../../../services/nft.service';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -49,9 +50,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
   });
 
   useEffect(() => {
-    const status = cloudStatus.data;
-
-    if (reminderKeyringId && (!reminderActive || (status?.kind === 'backedUp' && !status.uploading && !status.outdated))) {
+    if (reminderKeyringId && (!reminderActive || isCloudBackupConfirmed(cloudStatus.data))) {
       backupReminder.clear(reminderKeyringId);
       bumpRevision();
     }
@@ -112,7 +111,7 @@ export const HomeScreen = ({ navigation }: MainTabScreenProps<'Wallet'>): ReactE
 
   const handleBackUpPhrase = (): void => {
     if (reminderKeyringId) {
-      navigation.navigate('RecoveryPhrase', { keyringId: reminderKeyringId });
+      navigation.navigate('BackupMethod', { keyringId: reminderKeyringId });
     }
   };
 

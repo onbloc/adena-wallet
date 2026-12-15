@@ -18,7 +18,7 @@ export const useStyles = makeStyles(colors => ({
   label: { fontSize: 15, lineHeight: 20 },
   amountRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   amount: { flex: 1 },
-  toggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12, minHeight: 40 },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8, minHeight: 40 },
   toggleLabel: { flex: 1 },
   file: { gap: spacing.space4, paddingTop: spacing.space4 },
   fileHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8 },

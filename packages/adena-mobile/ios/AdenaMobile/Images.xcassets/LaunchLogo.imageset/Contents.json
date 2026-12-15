@@ -1,17 +1,35 @@
 {
   "images" : [
     {
-      "filename" : "LaunchLogo.png",
+      "filename" : "LaunchLogo-Light.png",
       "idiom" : "universal",
       "scale" : "1x"
     },
     {
-      "filename" : "LaunchLogo@2x.png",
+      "appearances" : [ { "appearance" : "luminosity", "value" : "dark" } ],
+      "filename" : "LaunchLogo-Dark.png",
+      "idiom" : "universal",
+      "scale" : "1x"
+    },
+    {
+      "filename" : "LaunchLogo-Light@2x.png",
       "idiom" : "universal",
       "scale" : "2x"
     },
     {
-      "filename" : "LaunchLogo@3x.png",
+      "appearances" : [ { "appearance" : "luminosity", "value" : "dark" } ],
+      "filename" : "LaunchLogo-Dark@2x.png",
+      "idiom" : "universal",
+      "scale" : "2x"
+    },
+    {
+      "filename" : "LaunchLogo-Light@3x.png",
+      "idiom" : "universal",
+      "scale" : "3x"
+    },
+    {
+      "appearances" : [ { "appearance" : "luminosity", "value" : "dark" } ],
+      "filename" : "LaunchLogo-Dark@3x.png",
       "idiom" : "universal",
       "scale" : "3x"
     }

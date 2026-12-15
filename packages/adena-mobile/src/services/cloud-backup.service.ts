@@ -1,3 +1,4 @@
+import { fromBase64 } from '@cosmjs/encoding';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
@@ -6,8 +7,9 @@ import { KeyringRecord, KeyringType } from '../crypto/keyring';
 import { Account, isAvatarColor, isKeyAccount, KeyAccount } from '../domain/account';
 import { CloudBackupState, CloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { backupFileName, backupVersionFileName, CloudBackupFile, CloudBackupProvider, CloudBackupStore, parseBackupFileName, UploadState } from '../repositories/cloud-backup/cloud-backup-store';
-import { BACKUP_VERSION, BackupAccount, BackupCodec, BackupContent, BackupHeader, BackupKeyring, headerOf, PLACEHOLDER_ACCOUNT_VERSION } from '../security/backup-codec';
+import { addressLabelOf, BACKUP_VERSION, BackupAccount, BackupCodec, BackupContent, BackupHeader, BackupKeyring, headerOf, PLACEHOLDER_ACCOUNT_VERSION } from '../security/backup-codec';
 import { BACKUP_PASSWORD_ISSUE_MESSAGE, findBackupPasswordIssue } from '../security/password-policy';
+import { publicKeyToAddress } from '../utils/address';
 import { createId, randomBytes } from '../utils/id';
 import { SerialQueue } from '../utils/serial-queue';
 import { AccountService } from './account.service';
@@ -42,6 +44,11 @@ export type CloudBackupStatus
       uploading?: { error?: unknown };
     };
 
+// The cloud holds this device's latest backup, uploaded and covering every account.
+// A remote change (another device's copy, a rollback, an unreadable file) is not confirmed.
+export const isCloudBackupConfirmed = (status: CloudBackupStatus | undefined): boolean =>
+  status?.kind === 'backedUp' && !status.uploading && !status.outdated && !status.remoteChange;
+
 // One stored file of a backup. Each write may use a different backup password.
 export interface RestorableBackupVersion {
   fileName: string;
@@ -56,6 +63,8 @@ export interface RestorableBackup {
   // The default version: the newest readable one.
   fileName: string;
   modifiedAt: number;
+  // The default version's plaintext label: the Gno address of the wallet's first account, when it was written.
+  address?: string;
   // The backup this device last wrote or restored.
   current: boolean;
   // Every version a restore can open, newest first; the first is the default.
@@ -224,10 +233,10 @@ export class CloudBackupService {
       const fileName = backupVersionFileName(backupId, revision, bytesToHex(randomBytes(8)));
 
       this.assertSameVault(vaultRevision);
-      const { content, fingerprint } = await this.snapshot(walletPassword, backupId, revision);
+      const { content, fingerprint, addressLabel } = await this.snapshot(walletPassword, backupId, revision);
       // Opening the vault may cache its seed, which is a write; compare against the vault as read here.
       const snapshotRevision = this.vaultService.revision;
-      const encoded = await this.codec.encode(content, backupPassword);
+      const encoded = await this.codec.encode(content, backupPassword, addressLabel);
       const next: CloudBackupState = { backupId, fileName, backedUpAt: content.createdAt, revision, fingerprint, ...countKeyrings(content.keyrings) };
 
       this.assertSameVault(snapshotRevision);
@@ -320,7 +329,14 @@ export class CloudBackupService {
       });
     }
 
-    return backups.sort((a, b) => b.modifiedAt - a.modifiedAt);
+    // Labels are read together; one that cannot be read leaves its backup unlabeled.
+    const labeled = await Promise.all(backups.map(async (backup) => {
+      const address = await this.readAddressLabel(backup.fileName);
+
+      return address ? { ...backup, address } : backup;
+    }));
+
+    return labeled.sort((a, b) => b.modifiedAt - a.modifiedAt);
   }
 
   // Throttled like the wallet password, with its own counter that a factory reset keeps.
@@ -342,9 +358,18 @@ export class CloudBackupService {
 
   // Rebuilds the wallet through WalletService, then records the backup as current for this device.
   // A keyring without account rows gets index 0 there, unless its key already has an account.
-  async restoreWallet(content: BackupContent, walletPassword: string): Promise<KeyAccount> {
-    const keyrings: KeyringRecord[] = content.keyrings.map(toKeyringRecord);
-    const accounts = content.keyrings
+  // With `keyringIds` only those keyrings are restored. Such a partial restore is not recorded as this device's
+  // backup, so backing up later starts a new backup instead of replacing the fuller copy in the cloud.
+  async restoreWallet(content: BackupContent, walletPassword: string, options: { keyringIds?: string[] } = {}): Promise<KeyAccount> {
+    const picked = options.keyringIds ? content.keyrings.filter(keyring => options.keyringIds!.includes(keyring.id)) : content.keyrings;
+
+    if (picked.length === 0) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Select a wallet to restore');
+    }
+
+    const partial = picked.length < content.keyrings.length;
+    const keyrings: KeyringRecord[] = picked.map(toKeyringRecord);
+    const accounts = picked
       .flatMap(keyring => accountRowsOf(keyring, content.version).map(account => ({ keyringId: keyring.id, account })))
       .map((entry, order) => ({ ...entry, order: entry.account.position ?? order }))
       .sort((a, b) => a.order - b.order)
@@ -366,7 +391,13 @@ export class CloudBackupService {
       uploading: true,
     });
 
-    return this.walletService.restoreWallet({ keyrings, accounts, selected: content.selected, password: walletPassword, backupId: content.backupId, onRestored: saveState });
+    return this.walletService.restoreWallet({
+      keyrings,
+      accounts,
+      selected: content.selected,
+      password: walletPassword,
+      ...(!partial && { backupId: content.backupId, onRestored: saveState }),
+    });
   }
 
   // A pending write only counts for the backup this device tracks (or for a first backup).
@@ -500,6 +531,16 @@ export class CloudBackupService {
     }
   }
 
+  // Best effort: a file that cannot be read (yet) just lists without its label.
+  private async readAddressLabel(fileName: string): Promise<string | undefined> {
+    try {
+      return addressLabelOf(this.codec.parseEnvelope(await this.store.read(fileName)));
+    }
+    catch {
+      return undefined;
+    }
+  }
+
   // Keyrings and accounts are read together on the account queue, so the backup matches one consistent state.
   private assertSameVault(revision: number): void {
     if (this.vaultService.revision !== revision) {
@@ -507,7 +548,7 @@ export class CloudBackupService {
     }
   }
 
-  private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string }> {
+  private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string; addressLabel?: string }> {
     return this.accountService.runExclusive(async () => {
       const vault = await this.vaultService.open(walletPassword);
       const accounts = this.accountService.getKeyAccounts();
@@ -518,8 +559,11 @@ export class CloudBackupService {
         : undefined;
 
       assignPositions(keyrings, accounts);
+      // The account listed first, which a restore lists the backup by.
+      const first = accounts.find(account => keyrings.some(keyring => keyring.id === account.keyringId && keyring.accounts.some(item => item.hdIndex === account.hdIndex && item.position === 0)));
 
       return {
+        addressLabel: first && publicKeyToAddress(fromBase64(first.publicKey)),
         content: {
           version: BACKUP_VERSION,
           backupId,

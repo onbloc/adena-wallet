@@ -11,6 +11,8 @@ export interface ScreenProps {
   scrollable?: boolean;
   // Pull-to-refresh control for the scrollable content.
   refreshControl?: ReactElement<RefreshControlProps>;
+  // Drawn behind everything from the top edge of the screen, e.g. a hero image.
+  backdrop?: ReactNode;
   testID?: string;
 }
 
@@ -18,13 +20,14 @@ export interface ScreenProps {
 const SAFE_AREA_EDGES = { top: 'maximum', bottom: 'additive' } as const;
 
 // Page template: safe area, 24px screen inset, optional pinned header and footer.
-export const Screen = ({ header, footer, scrollable = true, refreshControl, testID, children }: PropsWithChildren<ScreenProps>): ReactElement => {
+export const Screen = ({ header, footer, scrollable = true, refreshControl, backdrop, testID, children }: PropsWithChildren<ScreenProps>): ReactElement => {
   const styles = useStyles();
   const scrollRef = useRef<ScrollViewInstance>(null);
   const keepFocusedInputVisible = useKeepFocusedInputVisible(scrollRef);
 
   return (
     <SafeAreaView testID={testID} style={[styles.root, styles.minTop]} edges={SAFE_AREA_EDGES}>
+      {backdrop && <View style={styles.backdrop} pointerEvents='none'>{backdrop}</View>}
       <KeyboardAvoidingView
         style={styles.root}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

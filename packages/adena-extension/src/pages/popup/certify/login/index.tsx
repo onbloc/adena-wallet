@@ -1,5 +1,6 @@
+import { PasswordValidationError } from '@common/errors';
 import { validateEmptyPassword } from '@common/validation';
-import { Button, DefaultInput, Text } from '@components/atoms';
+import { Button, CapsLockWarning, DefaultInput, ErrorText, Text } from '@components/atoms';
 import useAppNavigate from '@hooks/use-app-navigate';
 import { useAdenaContext } from '@hooks/use-context';
 import { useLoadAccounts } from '@hooks/use-load-accounts';
@@ -12,6 +13,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router';
 import styled, { useTheme } from 'styled-components';
 
+const invalidPasswordMessage = new PasswordValidationError('INVALID_PASSWORD').message;
 const text = 'Enter\nYour Password';
 
 const Wrapper = styled.main`
@@ -40,6 +42,7 @@ export const Login = (): JSX.Element => {
   const { walletService } = useAdenaContext();
   const location = useLocation();
   const [password, setPassword] = useState('');
+  const latestPasswordRef = useRef(password);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [validateState, setValidateState] = useState(true);
   const { loadAccounts } = useLoadAccounts();
@@ -66,6 +69,7 @@ export const Login = (): JSX.Element => {
   }, [existWallet]);
 
   useEffect(() => {
+    latestPasswordRef.current = password;
     setValidateState(true);
   }, [password]);
 
@@ -84,7 +88,7 @@ export const Login = (): JSX.Element => {
       if (validateEmptyPassword(password)) {
         const result = await walletService.equalsPassword(password);
         if (!result) {
-          setValidateState(false);
+          if (latestPasswordRef.current === password) setValidateState(false);
           return;
         }
         await walletService.updatePassword(password);
@@ -95,7 +99,7 @@ export const Login = (): JSX.Element => {
       }
     }
     catch (e) {
-      setValidateState(false);
+      if (latestPasswordRef.current === password) setValidateState(false);
       console.log(e);
     }
   };
@@ -128,8 +132,11 @@ export const Login = (): JSX.Element => {
             onChange={onChangePasswordInput}
             onKeyDown={onKeyEventUnLockButton}
             error={!validateState}
+            margin={!validateState ? '0 0 12px' : undefined}
             ref={inputRef}
           />
+          {!validateState && <ErrorText text={invalidPasswordMessage} />}
+          <CapsLockWarning />
           <ForgetPwd onClick={onClickForgotButton}>
             <Text type='body2Reg' color={theme.neutral.a}>
               Forgot Password?

@@ -4,6 +4,11 @@ import {
   WalletResponseSuccessType,
 } from '@adena-wallet/sdk';
 import { decodeParameter, parseParameters } from '@common/utils/client-utils';
+import {
+  beginAnsweringApproval,
+  closeApprovalSurface,
+  leaveIfApprovalEnded,
+} from '@common/utils/side-panel-approval';
 import { CommonFullContentLayout } from '@components/atoms';
 import ApproveChangingNetwork from '@components/pages/approve-changing-network/approve-changing-network/approve-changing-network';
 import { useAdenaContext } from '@hooks/use-context';
@@ -13,7 +18,7 @@ import { InjectionMessage, InjectionMessageInstance } from '@inject/message';
 import { createSessionAccountUnsupportedResponse } from '@inject/message/session-account-response';
 import { RoutePath } from '@types';
 import { isSessionAccount } from 'adena-module';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 const ApproveChangingNetworkContainer: React.FC = () => {
@@ -27,6 +32,8 @@ const ApproveChangingNetworkContainer: React.FC = () => {
   const [processing, setProcessing] = useState(false);
   const [response, setResponse] = useState<InjectionMessage>();
   const [done, setDone] = useState(false);
+  // Set before the first await so a repeated click cannot start a second attempt.
+  const changingRef = useRef(false);
 
   const changeable = useMemo(() => chainId.length > 0, [chainId]);
 
@@ -46,7 +53,7 @@ const ApproveChangingNetworkContainer: React.FC = () => {
     }
     if (isSessionAccount(currentAccount)) {
       chrome.runtime.sendMessage(createSessionAccountUnsupportedResponse(requestData.key));
-      window.close();
+      closeApprovalSurface(requestData.key);
     }
   }, [currentAccount, requestData]);
 
@@ -62,6 +69,10 @@ const ApproveChangingNetworkContainer: React.FC = () => {
   };
 
   const onClickChangeNetwork = useCallback(async () => {
+    if (changingRef.current || leaveIfApprovalEnded(requestData?.key)) {
+      return;
+    }
+    changingRef.current = true;
     setProcessing(true);
     const network = networks.find(
       network => network.chainId === chainId && network.deleted !== true,
@@ -76,8 +87,13 @@ const ApproveChangingNetworkContainer: React.FC = () => {
       );
       return;
     }
+    // The background may already have replaced this request; it must agree first.
+    if (!(await beginAnsweringApproval(requestData?.key))) {
+      return;
+    }
     const changed = await changeNetwork(network.id);
     if (!changed) {
+      changingRef.current = false;
       setProcessing(false);
       return;
     }

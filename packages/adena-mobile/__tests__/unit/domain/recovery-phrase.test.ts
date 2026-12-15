@@ -1,41 +1,43 @@
-import { isPhraseWordAt, pickVerifyIndexes } from '../../../src/domain/recovery-phrase';
+import { isPhraseOrderCorrect, shuffleWordOrder } from '../../../src/domain/recovery-phrase';
 
-describe('pickVerifyIndexes', () => {
-  it('returns two distinct sorted indexes within the phrase', () => {
-    for (let run = 0; run < 200; run += 1) {
-      const [first, second] = pickVerifyIndexes(12);
+const sequence = (...values: number[]) => {
+  let index = 0;
 
-      expect(first).toBeGreaterThanOrEqual(0);
-      expect(second).toBeLessThan(12);
-      expect(first).toBeLessThan(second);
+  return (): number => values[index++ % values.length];
+};
+
+describe('shuffleWordOrder', () => {
+  it('returns every position once', () => {
+    for (const total of [12, 24]) {
+      const order = shuffleWordOrder(total);
+
+      expect([...order].sort((a, b) => a - b)).toEqual(Array.from({ length: total }, (_, index) => index));
     }
   });
 
-  it('skips past the first pick so both ends stay reachable', () => {
-    const sequence = (...values: number[]) => () => values.shift() ?? 0;
-
-    expect(pickVerifyIndexes(12, sequence(0, 0))).toEqual([0, 1]);
-    expect(pickVerifyIndexes(12, sequence(0.99, 0.99))).toEqual([10, 11]);
-    expect(pickVerifyIndexes(24, sequence(0.5, 0.99))).toEqual([12, 23]);
+  it('never keeps the original order', () => {
+    // A random source that always picks the last slot leaves every position in place.
+    expect(shuffleWordOrder(12, sequence(0.999))).not.toEqual(Array.from({ length: 12 }, (_, index) => index));
+    expect(shuffleWordOrder(2, sequence(0.999))).toEqual([1, 0]);
   });
 
-  it('returns nothing for a phrase too short to check', () => {
-    expect(pickVerifyIndexes(0)).toEqual([]);
-    expect(pickVerifyIndexes(1)).toEqual([]);
+  it('handles tiny phrases', () => {
+    expect(shuffleWordOrder(0)).toEqual([]);
+    expect(shuffleWordOrder(1)).toEqual([0]);
   });
 });
 
-describe('isPhraseWordAt', () => {
+describe('isPhraseOrderCorrect', () => {
   const words = ['abandon', 'ability', 'abandon'];
 
-  it('matches the word at the asked position, ignoring case and outer spaces', () => {
-    expect(isPhraseWordAt(words, 1, ' Ability ')).toBe(true);
-    expect(isPhraseWordAt(words, 2, 'abandon')).toBe(true);
+  it('accepts the phrase in order, including repeated words', () => {
+    expect(isPhraseOrderCorrect(words, ['abandon', 'ability', 'abandon'])).toBe(true);
   });
 
-  it('rejects other words, blanks and positions outside the phrase', () => {
-    expect(isPhraseWordAt(words, 1, 'abandon')).toBe(false);
-    expect(isPhraseWordAt(words, 0, '')).toBe(false);
-    expect(isPhraseWordAt(words, 5, '')).toBe(false);
+  it('rejects a wrong order, an empty slot or a different length', () => {
+    expect(isPhraseOrderCorrect(words, ['ability', 'abandon', 'abandon'])).toBe(false);
+    expect(isPhraseOrderCorrect(words, ['abandon', 'ability', null])).toBe(false);
+    expect(isPhraseOrderCorrect(words, ['abandon', 'ability'])).toBe(false);
+    expect(isPhraseOrderCorrect([], [])).toBe(false);
   });
 });

@@ -1,5 +1,9 @@
 import { ADENA_DOCS_PAGE } from '@common/constants/resource.constant';
-import { WEB_TOP_SPACING, WEB_TOP_SPACING_RESPONSIVE } from '@common/constants/ui.constant';
+import {
+  WEB_BOTTOM_SPACING,
+  WEB_TOP_SPACING,
+  WEB_TOP_SPACING_RESPONSIVE,
+} from '@common/constants/ui.constant';
 import { WebMain } from '@components/atoms';
 import { WebMainHeader } from '@components/pages/web/main-header';
 import SensitiveInfoStep from '@components/pages/web/sensitive-info-step';
@@ -14,7 +18,11 @@ const WalletCreateScreen = (): ReactElement => {
   const { step, indicatorInfo, onClickGoBack, onClickNext } = useWalletCreateScreenReturn;
 
   return (
-    <WebMain spacing={WEB_TOP_SPACING} responsiveSpacing={WEB_TOP_SPACING_RESPONSIVE}>
+    <WebMain
+      spacing={WEB_TOP_SPACING}
+      responsiveSpacing={WEB_TOP_SPACING_RESPONSIVE}
+      bottomSpacing={step === 'INIT' ? null : WEB_BOTTOM_SPACING}
+    >
       <WebMainHeader
         stepLength={indicatorInfo.stepLength}
         onClickGoBack={onClickGoBack}

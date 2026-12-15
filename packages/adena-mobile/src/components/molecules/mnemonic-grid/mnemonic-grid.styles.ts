@@ -19,6 +19,8 @@ export const useStyles = makeStyles(colors => ({
   },
   surfaceCell: { backgroundColor: colors.background.canvas },
   index: { minWidth: 20 },
+  plain: { gap: spacing.space12 },
+  showMore: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space4, paddingTop: spacing.space4 },
   columns: { flexDirection: 'row', gap: spacing.space12 },
   column: { flex: 1, gap: spacing.space12 },
   plainCell: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8, minHeight: 26 },

@@ -21,7 +21,7 @@ export interface SettingsRowProps {
 export const SettingsRow = ({ label, description, value, valueColor = 'secondary', icon, leading, destructive, onPress, testID }: SettingsRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, pressed && styles.pressed];
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, styles.linkRow, pressed && styles.pressed];
 
   return (
     <Pressable

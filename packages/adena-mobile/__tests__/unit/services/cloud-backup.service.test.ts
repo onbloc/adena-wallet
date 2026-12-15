@@ -476,7 +476,7 @@ describe('CloudBackupService', () => {
 
     target.cloudBackupStore.files.set(legacy, file);
     expect(await service.findBackups()).toEqual([
-      { fileName: legacy, modifiedAt: file.modifiedAt, current: false, versions: [{ fileName: legacy, revision: null, modifiedAt: file.modifiedAt, current: false }] },
+      { fileName: legacy, modifiedAt: file.modifiedAt, address: JSON.parse(file.contents).address, current: false, versions: [{ fileName: legacy, revision: null, modifiedAt: file.modifiedAt, current: false }] },
     ]);
     await service.restoreWallet(await service.openBackup(legacy, BACKUP_PASSWORD), NEW_WALLET_PASSWORD);
     expect(await service.getStatus()).toMatchObject({ kind: 'backedUp', fileName: legacy });

@@ -43,6 +43,21 @@ Also, follow us on our [Twitter](https://twitter.com/adenaapp) and [Medium](http
 ⬜ Multi-Chain
 ​
 
+## Packages
+
+This repository is a pnpm workspace. Each package has its own README:
+
+| Package | Path | Description |
+| ------- | ---- | ----------- |
+| `adena-extension` | [packages/adena-extension](packages/adena-extension) | The Adena browser extension (Chrome, Firefox) |
+| `adena-module` | [packages/adena-module](packages/adena-module/README.md) | Accounts, keyrings, transaction building and signing |
+| `@adena-wallet/sdk` | [packages/sdk](packages/sdk/README.md) | SDK for dApps to connect to Adena and request signatures ([npm](https://www.npmjs.com/package/@adena-wallet/sdk)) |
+| `@adena-wallet/mcp` | [packages/mcp](packages/mcp/README.md) | MCP server that lets AI agents act on gno.land as an Adena user through session accounts |
+
+`@adena-wallet/sdk` was previously developed in
+[onbloc/adena-wallet-sdk](https://github.com/onbloc/adena-wallet-sdk); its earlier history
+stays there.
+
 ## Project Environment
 
 | Tool       | Version                                                          |
@@ -88,7 +103,8 @@ pnpm develop            # Chrome  -> packages/adena-extension/dist
 pnpm develop:firefox    # Firefox -> packages/adena-extension/dist-firefox
 ```
 
-This builds `adena-module` once, then watches it and the extension. Development
+This builds `adena-module` and the SDK (`packages/sdk`) once, then watches them and
+the extension. Development
 builds use React's development runtime, are not minified and include source maps.
 They do not type-check; run `pnpm typecheck` for that.
 
@@ -128,6 +144,13 @@ Check out our official documentation page for guides and brand assets.
 - [Resources](https://docs.adena.app/resources/)
   ​
   ​
+
+## License
+
+The repository is licensed under the GPL-3.0-or-later ([LICENSE](LICENSE)), except
+`packages/sdk` (`@adena-wallet/sdk`), which is MIT
+([packages/sdk/LICENSE](packages/sdk/LICENSE)). The SDK does not import the GPL
+packages; its lint config enforces this.
 
 ## Author
 

@@ -137,7 +137,7 @@ Settings → *Notifications* opens a screen with *Allow notifications* and one s
 
 * **Transport**: Firebase Cloud Messaging on both platforms (`@react-native-firebase/messaging`, `src/infrastructure/push/firebase-push-messaging.ts`). `firebase.json` turns FCM auto-init off, so no FCM token exists until the user turns notifications on.
 * **Permission**: turning the switch on asks the OS (iOS prompt / Android 13+ `POST_NOTIFICATIONS`); the switch stays off if it is refused, and the screen links to the system settings. *Enable* on the onboarding *Turn on push notifications* step does the same but only saves the choice; the device registers when onboarding finishes. *Skip* leaves notifications off.
-* **Registration** (`NotificationService`): `PUT {notificationApiBase}/v1/devices/{installationId}` with `{ token, platform, subscriptions: [{ chainId, address, publicKey, signature }], topics, locale }`. Turning notifications off (or revoking the OS permission) sends `DELETE /v1/devices/{installationId}`; a factory reset does the same and drops the FCM token. Syncs run on unlock, account/network changes, app foreground, token refresh and every switch change, and are skipped when nothing changed.
+* **Registration** (`NotificationService`): `PUT {notificationApiBase}/v1/devices/{installationId}` with `{ token, platform, subscriptions: [{ chainId, address, publicKey, signature }], topics, relayTopics?, locale }`. Turning notifications off (or revoking the OS permission) sends `DELETE /v1/devices/{installationId}`, unless a connected web app still needs wake-ups: then the device stays registered with no addresses or topics, only `relayTopics` (see *Web dApps over the relay*); a factory reset does the same and drops the FCM token. Syncs run on unlock, account/network changes, app foreground, token refresh and every switch change, and are skipped when nothing changed.
 * **Device identity**: each install creates a random `installationId` and a 256-bit `deviceSecret`. Both requests send `Authorization: Bearer <deviceSecret>`. On a `409` (the id is bound to another secret) the app creates a new identity and registers again.
 * **Address ownership**: only accounts with a key subscribe (watch-only accounts do not), up to 20 per device (`MAX_PUSH_SUBSCRIPTIONS`). Each subscription carries a secp256k1 signature by the account key over SHA-256 of `buildSubscriptionProofMessage` (`src/domain/notification.ts`):
   ```text
@@ -156,7 +156,7 @@ Settings → *Notifications* opens a screen with *Allow notifications* and one s
 One-time setup outside the repository:
 
 1. **Firebase**: add an Android app (`app.adena`) and an iOS app (`app.adena.Adena`) to the Firebase project, upload the APNs auth key (Project settings → Cloud Messaging).
-2. Put `google-services.json` in `android/app/` and add `GoogleService-Info.plist` to the `AdenaMobile` target in Xcode. Without them the build still succeeds and *Notifications* reports that push is unavailable.
+2. Put `google-services.json` in `android/app/` and `GoogleService-Info.plist` in `ios/AdenaMobile/`. Both are git-ignored: the public repository does not ship the Adena Firebase project, so maintainers get them from the team secret store, CI writes them before a release build, and forks use their own Firebase project. Gradle applies the Google Services plugin only when the JSON exists, and the *Copy Firebase config if present* build phase copies the plist into the app bundle only when it exists. Without them the build still succeeds and *Notifications* reports that push is unavailable.
 3. **Apple**: enable *Push Notifications* on the App ID and regenerate the provisioning profiles (the entitlements already carry `aps-environment`).
 4. iOS now builds with dynamic frameworks (React Native Firebase 27 requires them): run `pod install` again after pulling this change.
 5. **App Check**: in the Firebase console register Play Integrity for the Android app (link the Google Play project and add the release SHA-256 certificate fingerprints) and App Attest / DeviceCheck for the iOS app (Team ID and a DeviceCheck key). Enable the *App Attest* capability on the App ID (the entitlements carry `com.apple.developer.devicecheck.appattest-environment = production`) and regenerate the provisioning profiles. Debug builds use the debug provider: register the debug token the SDK logs on first launch (Android: set `FIREBASE_APP_CHECK_DEBUG_TOKEN` at build time to reuse one) under App Check › Manage debug tokens.
@@ -189,6 +189,37 @@ ADENA_UPLOAD_KEY_PASSWORD=...
 
 `packageRelease` / `bundleRelease` fail if any is missing. Release builds are minified with R8 (`android/app/proguard-rules.pro`). Debug builds use the machine's `~/.android/debug.keystore`, which the Android Gradle plugin creates.
 
+### Beta uploads (TestFlight / Play internal testing)
+
+`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-vX.Y.Z[-label]` tag push (both stores) or by hand from the Actions tab with that tag selected as the ref (pick `both`, `ios` or `android`; `gh workflow run mobile-beta.yml --ref adena-wallet/mobile-v1.0.0-beta.1 -f platform=ios`). iOS builds on the `xcode-27` runner.
+
+Every upload job runs `scripts/check-beta-release.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), the ref is a mobile release tag, and the tagged commit is on `MOBILE_RELEASE_BRANCH` (default `main`).
+
+Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the highest upload that is processing or processed, failed ones excluded; Play: the internal track), so an older run or retry of this workflow never lands after a newer one. Start a new run in that case, or raise the offset if a store already holds a higher number. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
+
+Secrets on the `mobile-release` environment:
+
+| Secret | Value |
+| --- | --- |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID` | App Store Connect API key id and issuer id |
+| `ASC_KEY_P8` | Contents of the `.p8` key file |
+| `APPLE_TEAM_ID` | Apple Developer team id |
+| `ANDROID_UPLOAD_KEYSTORE_BASE64` | `base64 -i upload.keystore` |
+| `ANDROID_UPLOAD_STORE_PASSWORD`, `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD` | Upload key credentials |
+| `PLAY_SERVICE_ACCOUNT_JSON` | Google Cloud service account JSON key |
+
+The Firebase config comes from the repository secrets `GOOGLE_SERVICES_JSON_B64` and `GOOGLE_SERVICE_INFO_PLIST_B64` (see *Push notifications (FCM)*). The run fails if either is missing, and the iOS lane fails if the IPA does not contain `GoogleService-Info.plist`.
+
+Repository variables (optional): `MOBILE_RELEASE_BRANCH` (`main` by default; set the mobile integration branch until mobile is merged into `main`), `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
+
+One-time setup:
+
+1. **GitHub**: the workflow checks can be edited away on another ref, so enforce them in settings too. Add a tag ruleset for `adena-wallet/mobile-v*` that limits creating, updating and deleting the tags to release maintainers. On the `mobile-release` environment, set *Deployment branches and tags* to the tag pattern `adena-wallet/mobile-v*` only, and add required reviewers.
+2. **App Store Connect**: create the app record for `app.adena.Adena`. Create a *Team* API key with the *Admin* role (Xcode cloud signing creates the distribution certificate and profile with it). Do the iCloud container step from *Cloud backup* above first, or signing fails.
+3. **Play Console**: create the app `app.adena`, enroll in Play App Signing, and upload the first AAB by hand (`./gradlew bundleRelease -PADENA_VERSION_CODE=1`); the API cannot create an app. Then add the Play App Signing SHA-1 to the Android OAuth client (*Cloud backup*, step 2).
+4. **Service account**: in Google Cloud, create a service account and a JSON key, enable the *Google Play Android Developer API*, then invite the account's email in Play Console → *Users and permissions* with release permissions for this app.
+5. **Testers**: add internal testers in TestFlight and in Play Console → *Internal testing* → *Testers*.
+
 ### Trying the dApp flow
 
 `scripts/dapp-request.mjs` builds request links and decodes responses:
@@ -213,3 +244,22 @@ xcrun simctl openurl booted "adena://request?payload=<base64url JSON>"
 ```
 
 Build the payload with `buildDappRequestUrl` (`src/deeplink/dapp-protocol.ts`) or see the protocol notes at the top of that file.
+
+### Web dApps over the relay
+
+A web app on another device (e.g. GnoSwap on a PC) connects through the Adena relay (`adena-push-service` `apps/relay`; protocol in its `docs/relay.md`).
+
+* **Pairing**: the app shows `adena://pair?v=1&key=<base64url 32 bytes>&pub=<base64url app X25519 key>&expiresAt=<ms>` as a QR code (valid up to 10 minutes). Scanning it in Adena subscribes to `sha256(key)`, waits up to 20 s for the app's encrypted `pair_proposal` (refused unless its key is the `pub` from the QR), and shows it as a normal connect request for the app's `https` origin. Approving sends the wallet's X25519 key; both sides derive the session key with HKDF-SHA256 (salt = pairing key). Anyone who saw the QR can read the pairing topic, so the account (`address`, `publicKey`, `chainId`) is sent only afterwards, over the session.
+* **Requests**: `sign-transaction` / `sign-and-broadcast` requests on the session topic go through the same validation and request sheet as deep links; the answer goes back over the relay instead of a callback URL. Sessions last 7 days and are bound to the connected app and the approving account: a request is refused while another account is selected. At most 20 sessions are kept (the oldest end first), and they end when either side sends `session_delete`, the app is disconnected in *Connected apps*, its account is removed, or the wallet is reset. A request is acked to the relay only once answered, so it comes back if Adena is closed before the user decides. An answer is stored until the relay accepts it and is resent after a lost connection or a restart, without signing or broadcasting again.
+* **Wake-ups**: the relay is connected only while Adena is in the foreground. Session topics are added to the push registration (`relayTopics`), so the server can push "A connected app sent a request" while the app is closed; the device registers for them even when activity notifications are off, as long as the OS permission is granted.
+* **Storage**: the relay client id and session keys live in the encrypted MMKV store (`relay`), wiped by a factory reset.
+* `REMOTE_RESOURCES.relayUrl` (`src/config/endpoints.ts`) is empty until the relay is deployed; pairing codes are refused meanwhile.
+
+`scripts/relay-dapp.mjs` plays the web app against a running relay (Node 22+):
+
+```bash
+node scripts/relay-dapp.mjs --relay ws://127.0.0.1:8082 --chain dev.gnoswap
+node scripts/relay-dapp.mjs --relay ws://127.0.0.1:8082 --chain dev.gnoswap --caller <g1 sender> --send <g1 recipient>:1ugnot
+```
+
+It prints the pairing link (render it with e.g. `qrencode -t ansiutf8 '<link>'`), waits for the approval, sends the transaction request if one is given, prints the answer and ends the session (`--keep` leaves it open).

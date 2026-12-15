@@ -11,6 +11,7 @@ import { useAutoLock } from '../hooks/use-auto-lock';
 import { useDeepLinkHandler } from '../hooks/use-deep-link-handler';
 import { HapticsContext } from '../hooks/use-haptics';
 import { useNotificationSync } from '../hooks/use-notification-sync';
+import { useRelay } from '../hooks/use-relay';
 import { navigationRef } from '../navigation/navigation-ref';
 import { RootNavigator } from '../navigation/root-navigator';
 import { queryKeys } from '../queries/query-keys';
@@ -69,6 +70,7 @@ export const AppShell = (): ReactElement => {
 
   useDeepLinkHandler(navigationReady);
   useNotificationSync(navigationReady);
+  useRelay();
 
   const retryBootstrap = (): void => {
     bootstrap.refetch();

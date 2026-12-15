@@ -2,6 +2,8 @@ import { POPUP_SESSION_DATA_KEY } from '@common/constants/storage.constant';
 import { POPUP_HEIGHT, POPUP_WIDTH } from '@common/constants/ui.constant';
 import { ChromeSessionStorage } from '@common/storage/chrome-session-storage';
 
+import { isSidePanelSurface } from './side-panel';
+
 export const createPopupWindow = async (popupPath: string, state: object = {}): Promise<void> => {
   const popupOption: chrome.windows.CreateData = {
     url: chrome.runtime.getURL(`popup.html#${popupPath}`),
@@ -44,7 +46,7 @@ export const isToolbarPanel = (): boolean => {
 };
 
 export const isSeparatePopupWindow = (): boolean => {
-  if (isExtensionPopup()) {
+  if (isExtensionPopup() || isSidePanelSurface()) {
     return false;
   }
 

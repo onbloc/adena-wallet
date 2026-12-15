@@ -111,6 +111,17 @@ const MaxButton = ({ loading, disabled, onPress }: { loading: boolean; disabled:
   );
 };
 
+// Keeps the receive balance in line with the pay balance, which sits left of Max.
+const MaxSpacer = (): ReactElement => {
+  const styles = useStyles();
+
+  return (
+    <View style={[styles.max, styles.maxSpacer]} accessibilityElementsHidden importantForAccessibility='no-hide-descendants'>
+      <Text variant='meta'>Max</Text>
+    </View>
+  );
+};
+
 const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; onPress: () => void; label: string; testID?: string }): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
@@ -172,35 +183,39 @@ interface SwapCardProps {
   max?: { loading: boolean; disabled: boolean; onPress: () => void };
 }
 
-// Full-width card: caption, amount with the token pill on the right, then fiat and balance.
+// Caption above a borderless card: amount with the token on the right, then fiat and balance.
 const SwapCard = ({ caption, side, label, onSelect, onFocus, testID, selectTestID, max }: SwapCardProps): ReactElement => {
   const styles = useStyles();
 
   return (
-    <View style={styles.card} testID={testID}>
+    <View style={styles.cardGroup}>
       <Text variant='tab' color='secondary' style={styles.caption}>{caption}</Text>
-      <View style={styles.cardMain}>
-        <AmountField side={side} label={label} onFocus={onFocus} testID={side.token ? `${testID}-amount` : undefined} />
-        <TokenPill token={side.token} onPress={onSelect} label={`Token to ${label.toLowerCase()}`} testID={side.token ? undefined : selectTestID} />
-      </View>
-      <View style={styles.cardFooter}>
-        <Text variant='meta' color='secondary' tabular numberOfLines={1} style={styles.cardMeta}>{side.fiatLabel ?? ' '}</Text>
-        <View style={styles.cardBalance}>
-          {side.balanceLabel !== undefined && (
-            <Text
-              variant='meta'
-              color={side.insufficient ? 'error' : 'secondary'}
-              tabular
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              accessibilityLabel={`Balance ${side.balanceLabel}`}
-              style={styles.cardMeta}
-              testID={`${testID}-balance`}
-            >
-              {balanceText(side)}
-            </Text>
-          )}
-          {max && side.token && <MaxButton loading={max.loading} disabled={max.disabled} onPress={max.onPress} />}
+      <View style={styles.card} testID={testID}>
+        <View style={styles.cardMain}>
+          <AmountField side={side} label={label} onFocus={onFocus} testID={side.token ? `${testID}-amount` : undefined} />
+          <TokenPill token={side.token} onPress={onSelect} label={`Token to ${label.toLowerCase()}`} testID={side.token ? undefined : selectTestID} />
+        </View>
+        <View style={styles.cardFooter}>
+          <Text variant='meta' color='secondary' tabular numberOfLines={1} style={styles.cardMeta}>{side.fiatLabel ?? ' '}</Text>
+          <View style={styles.cardBalance}>
+            {side.balanceLabel !== undefined && (
+              <Text
+                variant='meta'
+                color={side.insufficient ? 'error' : 'secondary'}
+                tabular
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                accessibilityLabel={`Balance ${side.balanceLabel}`}
+                style={styles.cardMeta}
+                testID={`${testID}-balance`}
+              >
+                {balanceText(side)}
+              </Text>
+            )}
+            {max && side.token
+              ? <MaxButton loading={max.loading} disabled={max.disabled} onPress={max.onPress} />
+              : side.balanceLabel !== undefined && <MaxSpacer />}
+          </View>
         </View>
       </View>
     </View>
@@ -321,7 +336,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   const styles = useStyles();
   const { height } = useWindowDimensions();
   const colors = useThemeColors();
-  const flipStyle = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
+  const flipStyle = (pressed: boolean): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
   // The modal closes by swipe-down or the system back; screen reader users also get a close button and the escape gesture.
   const screenReader = useScreenReaderEnabled();
   const closeButton = screenReader && <IconButton icon='close' accessibilityLabel='Close' onPress={props.onClose} testID='swap-close' />;
@@ -386,10 +401,20 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
               testID='swap-sell'
               max={{ loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
             />
-            {/* Tall enough to hold the whole button, so Android still takes touches on its overlapping half. */}
-            <View style={styles.flipRow} pointerEvents='box-none'>
-              <Pressable accessibilityRole='button' accessibilityLabel='Switch tokens' onPress={props.onFlip} style={flipStyle} testID='swap-flip'>
-                <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+            <View style={styles.flipRow}>
+              <Pressable
+                accessibilityRole='button'
+                accessibilityLabel='Switch tokens'
+                onPress={props.onFlip}
+                style={styles.flipTouch}
+                hitSlop={{ left: 8, right: 8 }}
+                testID='swap-flip'
+              >
+                {({ pressed }) => (
+                  <View style={flipStyle(pressed)}>
+                    <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+                  </View>
+                )}
               </Pressable>
             </View>
             <SwapCard

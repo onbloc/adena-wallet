@@ -57,6 +57,13 @@ describe('BottomSheet without a sheet navigator', () => {
     expect(screen.getByText('Body').parent?.props.collapsable).toBe(false);
   });
 
+  it('shows a lead above the title in place of the close button', async () => {
+    await render(renderSheet({ lead: <Text>Lead</Text> }));
+    expect(screen.getByText('Lead')).toBeTruthy();
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 28 });
+    expect(screen.queryByLabelText('Close')).toBeNull();
+  });
+
   it('hides the close button when not dismissible', async () => {
     await render(renderSheet({ dismissible: false }));
     expect(screen.queryByLabelText('Close')).toBeNull();

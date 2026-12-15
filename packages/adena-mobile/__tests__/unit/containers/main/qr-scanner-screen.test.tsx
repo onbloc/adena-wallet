@@ -6,7 +6,9 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useCameraDevice, useCameraPermission, useObjectOutput } from 'react-native-vision-camera';
 
 import { QrScannerScreen } from '../../../../src/containers/main/qr-scanner-screen';
+import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { buildDappRequestUrl } from '../../../../src/deeplink/dapp-protocol';
+import { DappMethod, DappRequest } from '../../../../src/domain/dapp';
 import { HapticKind } from '../../../../src/domain/haptics';
 import { HapticsContext } from '../../../../src/hooks/use-haptics';
 import NativeAdenaQrImageScanner from '../../../../src/native/NativeAdenaQrImageScanner';
@@ -47,11 +49,12 @@ const playHaptic = jest.fn();
 
 const WATCH_ACCOUNT = { id: 'watch-1', kind: 'watch', name: 'Watched', address: ADDRESS, createdAt: 0 } as unknown as typeof ACCOUNT;
 
-const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }, account = ACCOUNT) => {
+const setup = async (params: { returnKey?: string } | undefined = { returnKey: 'SendRecipient-1' }, account = ACCOUNT, services: Record<string, unknown> = {}) => {
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => account, getAccounts: () => [account], getAddress: () => 'g1self' },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
+    ...services,
   });
   const navigation = { goBack: jest.fn(), dispatch: jest.fn(), replace: jest.fn() };
   const route = { key: 'QrScanner-1', name: 'QrScanner', params };
@@ -158,6 +161,82 @@ describe('QrScannerScreen', () => {
     expect(navigation.replace).not.toHaveBeenCalled();
     expect(playHaptic).toHaveBeenCalledWith(HapticKind.SUCCESS);
     expect(useToastStore.getState().toast).toBeNull();
+  });
+
+  describe('web app pairing codes', () => {
+    const PAIRING_URL = `adena://pair?v=1&key=${'A'.repeat(43)}&expiresAt=1`;
+    const CONNECT: DappRequest = {
+      requestId: 'p1',
+      method: DappMethod.CONNECT,
+      callbackUrl: `adena://relay/${'a'.repeat(64)}`,
+      callbackOrigin: 'https://gnoswap.io',
+      dapp: { name: 'GnoSwap' },
+      receivedAt: 0,
+    };
+    const relay = (pair: () => Promise<DappRequest>, parsePairing = jest.fn()) => ({
+      relayService: { isAvailable: () => true, parsePairing, pair: jest.fn(pair) },
+    });
+
+    it('closes, then queues the connect request once the app answers', async () => {
+      let answer: (request: DappRequest) => void = () => undefined;
+      const services = relay(() => new Promise((resolve) => {
+        answer = resolve;
+      }));
+      const { navigation } = await setup({}, ACCOUNT, services);
+
+      await scan(` ${PAIRING_URL} `, ADDRESS);
+
+      expect(services.relayService.pair).toHaveBeenCalledWith(PAIRING_URL);
+      expect(navigation.goBack).toHaveBeenCalledTimes(1);
+      expect(navigation.replace).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast).toMatchObject({ message: 'Connecting to the app…' });
+
+      await act(async () => answer(CONNECT));
+      expect(useDappRequestStore.getState().queue).toEqual([CONNECT]);
+    });
+
+    it('shows why pairing failed after closing', async () => {
+      const services = relay(async () => {
+        throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'The app did not respond. Show a new QR code and try again.');
+      });
+
+      await setup({}, ACCOUNT, services);
+      await scan(PAIRING_URL);
+
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'The app did not respond. Show a new QR code and try again.' });
+      expect(useDappRequestStore.getState().queue).toEqual([]);
+    });
+
+    it('keeps scanning after an expired or invalid code', async () => {
+      const services = relay(async () => CONNECT, jest.fn(() => {
+        throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This QR code has expired');
+      }));
+      const { navigation } = await setup({}, ACCOUNT, services);
+
+      await scan(PAIRING_URL);
+
+      expect(screen.getByText('This QR code has expired')).toBeTruthy();
+      expect(services.relayService.pair).not.toHaveBeenCalled();
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it('explains that web apps cannot connect without a relay', async () => {
+      const { navigation } = await setup({});
+
+      await scan(PAIRING_URL);
+
+      expect(screen.getByText('Connecting to web apps is not available yet.')).toBeTruthy();
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    });
+
+    it('is ignored when scanning for a recipient', async () => {
+      const services = relay(async () => CONNECT);
+
+      await setup(undefined, ACCOUNT, services);
+      await scan(PAIRING_URL);
+
+      expect(services.relayService.pair).not.toHaveBeenCalled();
+    });
   });
 
   it('prefers a request link over an address in the same frame', async () => {

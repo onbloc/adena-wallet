@@ -1,4 +1,4 @@
-import { Button, DefaultInput, ErrorText, Text, View } from '@components/atoms';
+import { Button, CapsLockWarning, DefaultInput, ErrorText, Text, View } from '@components/atoms';
 import { PasswordInput } from '@components/atoms/password-input';
 import { TermsCheckbox, TitleWithDesc } from '@components/molecules';
 import { useCreatePassword } from '@hooks/certify/use-create-password';
@@ -83,6 +83,7 @@ export const CreatePassword = (): JSX.Element => {
             error={confirmPwdState.error}
           />
           {errorMessage && <ErrorText text={errorMessage} />}
+          <CapsLockWarning />
         </FormBox>
       </StyledContentWrapper>
 

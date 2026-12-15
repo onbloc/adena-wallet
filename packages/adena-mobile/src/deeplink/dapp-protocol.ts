@@ -57,6 +57,9 @@ const optionalString = (value: unknown, field: string, maxLength = 512): string 
   return value;
 };
 
+// Longest request id a dApp may use; an answer repeats it.
+export const MAX_REQUEST_ID_LENGTH = 128;
+
 const requiredString = (value: unknown, field: string, maxLength?: number): string =>
   optionalString(value, field, maxLength) || invalid(`${field} is required`);
 
@@ -80,7 +83,7 @@ export const getCallbackOrigin = (callbackUrl: string): string => {
   return `${scheme}:`;
 };
 
-const getQueryParam = (url: string, name: string): string | null => {
+export const getQueryParam = (url: string, name: string): string | null => {
   const query = url.split('#')[0].split('?')[1];
 
   if (!query) {
@@ -99,11 +102,13 @@ const getQueryParam = (url: string, name: string): string | null => {
 };
 
 // Exact scheme and host: `adena://requests…` or `adena://request.evil` are not request links.
-export const isDappRequestUrl = (url: string): boolean => {
-  const prefix = `${APP_CONFIG.deepLinkScheme}://${REQUEST_HOST}`;
+export const isAdenaLink = (url: string, host: string): boolean => {
+  const prefix = `${APP_CONFIG.deepLinkScheme}://${host}`;
 
   return url.toLowerCase().startsWith(prefix) && (url.length === prefix.length || '/?#'.includes(url[prefix.length]));
 };
+
+export const isDappRequestUrl = (url: string): boolean => isAdenaLink(url, REQUEST_HOST);
 
 export const parseDappRequestUrl = (url: string, now: number = Date.now()): DappRequest => {
   if (!isDappRequestUrl(url)) {
@@ -125,6 +130,16 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
     return invalid('payload is not valid base64url JSON');
   }
 
+  return parseDappRequestPayload(payload, { now });
+};
+
+export interface DappPayloadOptions {
+  now?: number;
+  // Set by transports that know the requester another way (the relay session); the payload then carries no callback.
+  origin?: string;
+}
+
+export const parseDappRequestPayload = (payload: RequestPayload, { now = Date.now(), origin: knownOrigin }: DappPayloadOptions = {}): DappRequest => {
   if (!payload || typeof payload !== 'object') {
     invalid('payload must be an object');
   }
@@ -137,16 +152,17 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
     invalid(`Unsupported method ${String(payload.method)}`);
   }
 
-  const callbackUrl = optionalString(payload.callback, 'callback', 2048) || undefined;
+  const callbackUrl = knownOrigin ? undefined : optionalString(payload.callback, 'callback', 2048) || undefined;
   const dappUrl = optionalString(payload.dapp?.url, 'dapp.url', 512);
 
-  if (!callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {
+  if (!knownOrigin && !callbackUrl && payload.method !== DappMethod.SIGN_AND_BROADCAST) {
     invalid('callback is required');
   }
 
-  const origin = callbackUrl
-    ? getCallbackOrigin(callbackUrl)
-    : dappUrl?.toLowerCase().startsWith('https:') ? getCallbackOrigin(dappUrl) : invalid('dapp.url must be an https URL when callback is omitted');
+  const origin = knownOrigin
+    ?? (callbackUrl
+      ? getCallbackOrigin(callbackUrl)
+      : dappUrl?.toLowerCase().startsWith('https:') ? getCallbackOrigin(dappUrl) : invalid('dapp.url must be an https URL when callback is omitted'));
   const expiresAt = typeof payload.expiresAt === 'number' ? payload.expiresAt : undefined;
 
   if (expiresAt !== undefined && expiresAt < now) {
@@ -163,7 +179,7 @@ export const parseDappRequestUrl = (url: string, now: number = Date.now()): Dapp
   }
 
   const base = {
-    requestId: requiredString(payload.id, 'id', 128),
+    requestId: requiredString(payload.id, 'id', MAX_REQUEST_ID_LENGTH),
     ...(callbackUrl ? { callbackUrl } : {}),
     callbackOrigin: origin,
     dapp: {

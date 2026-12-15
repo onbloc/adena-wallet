@@ -1,6 +1,6 @@
 import { Linking, Platform } from 'react-native';
 
-import { openDappCallback } from '../../../src/deeplink/open-dapp-callback';
+import { openDappCallback, setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callback';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 
 jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { openBrowsable: jest.fn() } }));
@@ -14,6 +14,23 @@ describe('openDappCallback', () => {
   afterEach(() => {
     Platform.OS = os;
     jest.restoreAllMocks();
+  });
+
+  it('sends relay answers through the relay handler instead of opening them', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL');
+    const handler = jest.fn(async () => undefined);
+    const relayUrl = `adena://relay/${'a'.repeat(64)}?response=x`;
+
+    Platform.OS = 'android';
+    setRelayCallbackHandler(handler);
+    await openDappCallback(relayUrl);
+    setRelayCallbackHandler(null);
+    await openDappCallback(relayUrl);
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith(relayUrl);
+    expect(native.openBrowsable).not.toHaveBeenCalledWith(relayUrl);
+    expect(openURL).not.toHaveBeenCalled();
   });
 
   it('opens only a BROWSABLE target on Android', async () => {

@@ -13,7 +13,8 @@ describe('PushNotificationsScreen', () => {
     const { navigation } = await renderScreen(PushNotificationsScreen, { env });
 
     expect(screen.getByText('Turn on push notifications')).toBeTruthy();
-    expect(screen.getByText('You received 100 GNOT')).toBeTruthy();
+    expect(screen.getByText('You received GNOT')).toBeTruthy();
+    expect(screen.getByText('Get notified when your transfers, swaps, and approvals complete.')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Enable' }));
 
     expect(setEnabled).toHaveBeenCalledWith(true, { sync: false });

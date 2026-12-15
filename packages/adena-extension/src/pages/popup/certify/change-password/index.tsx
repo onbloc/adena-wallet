@@ -1,4 +1,4 @@
-import { DefaultInput, ErrorText, Text } from '@components/atoms';
+import { CapsLockWarning, DefaultInput, ErrorText, Text } from '@components/atoms';
 import { PasswordInput } from '@components/atoms/password-input';
 import { CancelAndConfirmButton } from '@components/molecules';
 import { useChangePassword } from '@hooks/certify/use-change-password';
@@ -72,6 +72,7 @@ export const ChangePassword = (): JSX.Element => {
           />
         </FormBox>
         {Boolean(errorMessage) && <ErrorText text={errorMessage} />}
+        <CapsLockWarning />
       </StyledFormWrapper>
       <CancelAndConfirmButton
         cancelButtonProps={{ onClick: buttonState.onClick.cancel }}

@@ -1,8 +1,8 @@
-import { Slip10RawIndex } from '@cosmjs/crypto';
 import { LedgerConnector } from '@cosmjs/ledger-amino';
 import { generateHDPath } from '@gnolang/tm2-js-client';
 import type { Mock } from 'vitest';
 
+import { Slip10RawIndex } from '../../crypto';
 import { LedgerError } from '../../ledger/ledger-errors';
 import { LedgerKeyring } from './ledger-keyring';
 

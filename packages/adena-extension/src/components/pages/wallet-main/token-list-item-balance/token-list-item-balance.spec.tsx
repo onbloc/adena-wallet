@@ -51,7 +51,10 @@ describe('TokenListItemBalance Component', () => {
     });
 
     expect(screen.getByText('$2,120,252.23')).not.toBeNull();
-    expect(screen.getByText('640,315.512321 PHOTON')).not.toBeNull();
+    // The amount renders as integer, decimals and denom pieces.
+    expect(screen.getByText('640,315')).not.toBeNull();
+    expect(screen.getByText('.512321')).not.toBeNull();
+    expect(screen.getByText('PHOTON')).not.toBeNull();
   });
 
   it('reads "-" in USD display mode when the token has no quote', () => {
@@ -61,7 +64,10 @@ describe('TokenListItemBalance Component', () => {
     });
 
     expect(screen.getByText('-')).not.toBeNull();
-    expect(screen.getByText('640,315.512321 PHOTON')).not.toBeNull();
+    // The amount renders as integer, decimals and denom pieces.
+    expect(screen.getByText('640,315')).not.toBeNull();
+    expect(screen.getByText('.512321')).not.toBeNull();
+    expect(screen.getByText('PHOTON')).not.toBeNull();
   });
 
   // The affordance belongs on the amount line so the USD value above it keeps
@@ -78,7 +84,7 @@ describe('TokenListItemBalance Component', () => {
     });
 
     const pricedLine = screen.getByLabelText('Show vesting details').parentElement;
-    expect(pricedLine?.textContent).toContain('1,304,659.432987 GNOT');
+    expect(pricedLine?.textContent).toContain('1,304,659.432987GNOT');
     expect(pricedLine?.textContent).not.toContain('$1,234.50');
 
     priced.unmount();

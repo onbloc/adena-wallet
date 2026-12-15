@@ -1,5 +1,6 @@
 export * from './icon-address-book';
 export { default as IconAdenaMark } from './icon-adena-mark';
+export { default as IconAiAgent } from './icon-ai-agent';
 export { default as IconArrowV2 } from './icon-arrow-v2';
 export { default as IconBook } from './icon-book';
 export { default as IconButtonLoading } from './icon-button-loading';
@@ -16,6 +17,7 @@ export { default as IconMapRoute } from './icon-map-route';
 export { default as IconSearch } from './icon-search';
 export { default as IconSecurity } from './icon-security';
 export { default as IconSetting } from './icon-setting';
+export { default as IconSidePanel } from './icon-side-panel';
 export { default as IconSpinnerLoading } from './icon-spinner-loading';
 export { default as IconTokenAdded } from './icon-token-added';
 export { default as IconWebLink } from './icon-weblink';

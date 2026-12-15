@@ -26,6 +26,7 @@
     "@gnolang/gno-js-client": "4.0.0",
     "@gnolang/tm2-js-client": "4.0.0",
     "@noble/ciphers": "2.4.0",
+    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@react-native-clipboard/clipboard": "1.16.3",
     "@react-native-firebase/app": "27.1.1",

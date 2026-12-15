@@ -32,6 +32,7 @@ export type UseAddressBookInputHookReturn = {
   onClickInputIcon: (selected: boolean) => void;
   onChangeAddress: (address: string) => void;
   onClickAddressBook: (addressBookId: string) => void;
+  onCloseList: () => void;
   validateAddressBookInput: () => boolean;
   validateEqualAddress: () => Promise<boolean>;
 };
@@ -135,6 +136,8 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     [opened],
   );
 
+  const onCloseList = useCallback(() => setOpened(false), []);
+
   const onChangeAddress = useCallback(
     (address: string) => {
       const regex = /^[a-zA-Z0-9]*$/;
@@ -230,6 +233,7 @@ export const useAddressBookInput = (chainGroup = 'gno'): UseAddressBookInputHook
     onClickInputIcon,
     onChangeAddress,
     onClickAddressBook,
+    onCloseList,
     validateAddressBookInput,
     validateEqualAddress,
   };

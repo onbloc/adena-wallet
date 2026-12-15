@@ -1,7 +1,7 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import React, { ReactElement, useEffect, useRef, useState } from 'react';
 
-import { CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
+import { BackupCompletePage, CreatePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { OnboardingStackParamList } from '../../../navigation/types';
@@ -18,10 +18,14 @@ import { useFinishOnboarding } from '../use-finish-onboarding';
 // The backup keeps running afterwards; only onboarding stops waiting for it.
 const CLOUD_BACKUP_TIMEOUT_MS = 60_000;
 
+// How long the backup confirmation stays before the wallet opens on its own.
+export const BACKUP_COMPLETE_MS = 2_500;
+
 export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'CreatePassword'>): ReactElement => {
   const { walletService, cloudBackupService, backupReminder } = useContainer();
   const mnemonic = useOnboardingStore(state => state.mnemonic);
   const restoreBackup = useOnboardingStore(state => state.restoreBackup);
+  const restoreKeyringIds = useOnboardingStore(state => state.restoreKeyringIds);
   const hdIndexes = useOnboardingStore(state => state.hdIndexes);
   const backupPassword = useOnboardingStore(state => state.backupPassword);
   const enableBiometrics = useOnboardingStore(state => state.enableBiometrics);
@@ -29,7 +33,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const biometric = useBiometricStatusQuery();
   // Fixed at mount: the flow this screen was opened for. The store is cleared on success while the button
   // still shows its progress label, and a later change there (e.g. a stale restore) must not swap the flow.
-  const [source] = useState(() => (restoreBackup ? { restoreBackup, mnemonic: null } : { restoreBackup: null, mnemonic }));
+  const [source] = useState(() => (restoreBackup ? { restoreBackup, keyringIds: restoreKeyringIds, mnemonic: null } : { restoreBackup: null, keyringIds: null, mnemonic }));
   const restoring = source.restoreBackup !== null;
   const clearOnboarding = useOnboardingStore(state => state.clear);
   const finishOnboarding = useFinishOnboarding();
@@ -42,6 +46,9 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const [confirmError, setConfirmError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  // Set once the wallet exists and its cloud backup was confirmed; onboarding ends from that screen.
+  const [backedUpTo, setBackedUpTo] = useState<string | null>(null);
+  const finishingRef = useRef(false);
 
   // Follows the full policy (length too), so a label never shows for a password submit would reject.
   const strength: PasswordStrengthView | undefined = password && !findPasswordIssue(password)
@@ -54,12 +61,47 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   // Mismatch shows once the confirmation is as long as the password, so it does not flash while typing.
   const confirmMismatch = confirmPassword.length >= password.length && confirmPassword.length > 0 && confirmPassword !== password;
 
+  const leave = async (): Promise<void> => {
+    if (finishingRef.current) {
+      return;
+    }
+
+    finishingRef.current = true;
+
+    if (!(await finishOnboarding(navigation))) {
+      finishingRef.current = false;
+      submittingRef.current = false;
+      setSubmitting(false);
+      setBackedUpTo(null);
+    }
+  };
+  const latestRef = useRef({ leave, backedUpTo });
+
+  useEffect(() => {
+    latestRef.current = { leave, backedUpTo };
+  });
+
   // Leaving mid-submit would let the stale phrase still create the wallet behind the user's back.
+  // On the backup confirmation, back finishes onboarding instead.
   useEffect(() => navigation.addListener('beforeRemove', (event) => {
     if (submittingRef.current) {
       event.preventDefault();
+
+      if (latestRef.current.backedUpTo) {
+        void latestRef.current.leave();
+      }
     }
   }), [navigation]);
+
+  useEffect(() => {
+    if (!backedUpTo) {
+      return;
+    }
+
+    const timer = setTimeout(() => void latestRef.current.leave(), BACKUP_COMPLETE_MS);
+
+    return (): void => clearTimeout(timer);
+  }, [backedUpTo]);
 
   useEffect(() => {
     navigation.setOptions({ gestureEnabled: !submitting });
@@ -150,7 +192,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     try {
       // A decrypted cloud backup is rebuilt with every keyring; otherwise one phrase becomes the wallet.
       if (source.restoreBackup) {
-        await cloudBackupService.restoreWallet(source.restoreBackup, password);
+        await cloudBackupService.restoreWallet(source.restoreBackup, password, source.keyringIds ? { keyringIds: source.keyringIds } : {});
       }
       else if (source.mnemonic) {
         // The reminder is stored with the new wallet, so Home asks for a backup even after a restart.
@@ -168,6 +210,11 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
       if (backup === 'confirmed' && keyringToBackUp) {
         backupReminder.clear(keyringToBackUp);
       }
+
+      if (backup === 'confirmed') {
+        setBackedUpTo(provider);
+        return;
+      }
       else if (backup === 'failed') {
         showToast(`${provider} backup did not finish. Back up your recovery phrase from Home.`, 'warning');
       }
@@ -175,10 +222,7 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         showToast(`${provider} is still uploading your backup.`, 'info');
       }
 
-      if (!(await finishOnboarding(navigation))) {
-        submittingRef.current = false;
-        setSubmitting(false);
-      }
+      await leave();
     }
     catch (error) {
       // A failure after the vault was written must not leave onboarding over an existing wallet.
@@ -214,6 +258,10 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     setConfirmPassword(value);
     setConfirmError(undefined);
   };
+
+  if (backedUpTo) {
+    return <BackupCompletePage providerName={backedUpTo} onBack={() => void leave()} />;
+  }
 
   return (
     <CreatePasswordPage

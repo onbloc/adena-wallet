@@ -28,4 +28,11 @@ describe('Checkbox', () => {
     await fireEvent.press(screen.getByRole('checkbox'));
     expect(onChange).not.toHaveBeenCalled();
   });
+
+  it('reads a description with its label', async () => {
+    await render(<Checkbox label='I understand' description='ADENA cannot recover my wallet.' value='off' />);
+
+    expect(screen.getByText('ADENA cannot recover my wallet.')).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'I understand, ADENA cannot recover my wallet.' })).toBeTruthy();
+  });
 });

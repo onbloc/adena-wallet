@@ -434,7 +434,7 @@ func pickSession(
 	record, err := d.agentRecord(ctx, address)
 	if err != nil {
 		return session.Record{}, nil, &server.ToolError{
-			Code:    "session_unknown",
+			Code:    codeSessionUnknown,
 			Message: "this server holds no session " + address,
 		}
 	}

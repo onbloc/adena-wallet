@@ -1,32 +1,48 @@
 import React, { ReactElement } from 'react';
-import { View } from 'react-native';
+import { Image, useWindowDimensions, View } from 'react-native';
 
-import { Button, Text } from '../../atoms';
-import { PageHeading, Screen } from '../../molecules';
-import { styles } from './welcome.styles';
+import { assets } from '../../../assets';
+import { Button, Text, Wordmark } from '../../atoms';
+import { Screen, TokenImage } from '../../molecules';
+import { ARC_ASPECT, useStyles } from './welcome.styles';
 
 export interface WelcomePageProps {
   onCreateWallet: () => void;
   onImportWallet: () => void;
+  onOpenTerms?: () => void;
+  onOpenPrivacy?: () => void;
 }
 
-export const WelcomePage = ({ onCreateWallet, onImportWallet }: WelcomePageProps): ReactElement => (
-  <Screen
-    scrollable={false}
-    footer={(
-      <>
-        <Button label='Create a wallet' onPress={onCreateWallet} testID='welcome-create' />
-        <Button label='Import a wallet' tone='secondary' onPress={onImportWallet} testID='welcome-import' />
-      </>
-    )}
-  >
-    <View style={styles.brand}>
-      <Text variant='title' style={styles.wordmark} accessibilityRole='header'>ADENA</Text>
-    </View>
-    <PageHeading
-      eyebrow='Welcome to Adena'
-      title={'Your wallet.\nYour world.'}
-      description={'Tokens, NFTs and apps.\nAll in one place.'}
-    />
-  </Screen>
-);
+export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpenPrivacy }: WelcomePageProps): ReactElement => {
+  const styles = useStyles();
+  const { width } = useWindowDimensions();
+
+  return (
+    <Screen
+      scrollable={false}
+      backdrop={<Image source={assets.welcomeArc} style={{ width, height: width / ARC_ASPECT }} resizeMode='stretch' accessibilityElementsHidden importantForAccessibility='no-hide-descendants' />}
+      footer={(
+        <>
+          <View style={styles.tokens} accessibilityElementsHidden importantForAccessibility='no-hide-descendants'>
+            <TokenImage symbol='ATONE' localIcon='atone' size={40} />
+            <TokenImage symbol='GNOT' localIcon='gnot' size={56} />
+            <TokenImage symbol='PHOTON' localIcon='photon' size={40} />
+          </View>
+          <Button label='Create a wallet' onPress={onCreateWallet} testID='welcome-create' />
+          <Button label='Add an existing wallet' tone='tertiary' onPress={onImportWallet} testID='welcome-import' />
+          <Text variant='meta' color='secondary' align='center' style={styles.terms} testID='welcome-terms'>
+            {'By continuing, I agree to the '}
+            <Text variant='meta' color='secondary' accessibilityRole='link' onPress={onOpenTerms} suppressHighlighting={false}>Terms of Service</Text>
+            {' and consent to the '}
+            <Text variant='meta' color='secondary' accessibilityRole='link' onPress={onOpenPrivacy} suppressHighlighting={false}>Privacy Policy</Text>
+            .
+          </Text>
+        </>
+      )}
+    >
+      <View style={styles.brand}>
+        <Wordmark width={180} />
+      </View>
+    </Screen>
+  );
+};

@@ -11,4 +11,6 @@ export const useStyles = makeStyles(colors => ({
     backgroundColor: colors.background.subtle,
   },
   cardButton: { backgroundColor: colors.background.pressed },
+  sheetActions: { flexDirection: 'row', gap: spacing.space12, marginTop: spacing.space8 },
+  sheetAction: { flex: 1 },
 }));

@@ -27,3 +27,12 @@ export const Empty: Story = {};
 export const Strong: Story = { args: { password: 'correct horse battery staple', strength: { label: 'This is a strong password', color: 'success' } } };
 
 export const Confirm: Story = { args: { step: 'confirm', password: 'correct horse battery staple' } };
+
+export const SavePassword: Story = {
+  args: {
+    step: 'confirm',
+    password: 'correct horse battery staple',
+    confirmPassword: 'correct horse battery staple',
+    savePasswordSheet: { visible: true, password: 'correct horse battery staple', onBack: fn(), onContinue: fn() },
+  },
+};

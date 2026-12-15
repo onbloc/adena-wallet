@@ -15,9 +15,11 @@ jobs:
       - uses: ./.github/actions/setup
       - run: |
           pnpm install --frozen-lockfile
-          pnpm build:module
+          pnpm build:libs
       # adena-mcp (Go) has its own CI on three platforms.
       - run: pnpm -r --filter '!@adena-wallet/mcp' run test:ci
+      # Release planning and dist-tag promotion shared by adena-mcp and the SDK.
+      - run: node --test scripts/release/*.test.mjs
 
   build-tests:
     runs-on: ubuntu-latest
@@ -26,7 +28,7 @@ jobs:
       - uses: ./.github/actions/setup
       - run: |
           pnpm install --frozen-lockfile
-          pnpm build:module
+          pnpm build:libs
           pnpm build:storybook
           pnpm build:service
           node packages/adena-extension/scripts/smoke-bundle.mjs dist
