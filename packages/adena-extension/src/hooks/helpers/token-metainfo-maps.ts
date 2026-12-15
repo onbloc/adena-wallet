@@ -2,6 +2,7 @@ import { parseTokenPath } from '@common/utils/grc20-token-path';
 import { parseTokenDecimals } from '@common/utils/token-decimals';
 import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
 import { GRC20TokenModel, TokenModel } from '@types';
+import BigNumber from 'bignumber.js';
 
 export function makeTokenKeyByDenom(denom: string): string {
   return `${denom.toLowerCase()}`;
@@ -143,4 +144,22 @@ export function mergeResourceAndRegistryTokens(
   // Dedupe by token key, not pkgPath, so two tokens from one realm stay distinct.
   const listed = new Set(merged.filter(isGRC20TokenModel).map(token => token.tokenId));
   return [...merged, ...registryTokens.filter(token => !listed.has(token.tokenId))];
+}
+
+/**
+ * A raw amount in display units. `resolved` is false when no source knows the
+ * token's decimals, so the value is still in base units.
+ */
+export function resolveTokenAmount(
+  amount: { value: string; denom: string },
+  metaMap: Record<string, TokenModel>,
+): { value: string; denom: string; resolved: boolean } {
+  const tokenMeta = metaMap[amount.denom];
+  if (!tokenMeta) {
+    return { ...amount, denom: fallbackDenomOf(amount.denom), resolved: !amount.denom };
+  }
+  const value = BigNumber(amount.value)
+    .shiftedBy(Number(tokenMeta.decimals) * -1)
+    .toString();
+  return { value, denom: tokenMeta.symbol, resolved: true };
 }

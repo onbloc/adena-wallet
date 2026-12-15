@@ -28,6 +28,7 @@ export const useMakeTransactionsWithTime = (
     tokenResolutionRevision,
     getTokenAmount,
     getTransactionTokenImage,
+    resolveTransactionAmount,
   } = useTokenMetainfo();
   const { isFetched: isFetchedTokens } = useGRC20Tokens();
   const { data: grc721Collections = [], isFetched: isFetchedGRC721Collections }
@@ -82,9 +83,11 @@ export const useMakeTransactionsWithTime = (
               date: time || '',
             };
           }
+          const { resolved, ...amount } = resolveTransactionAmount(transaction.amount);
           return {
             ...transaction,
-            amount: getTokenAmount(transaction.amount),
+            amount,
+            amountUnresolved: !resolved,
             networkFee: getTokenAmount(
               transaction.networkFee || {
                 value: '0',

@@ -7,6 +7,7 @@ import {
   fallbackDenomOf,
   mergeResourceAndRegistryTokens,
   mergeTokenMetaMaps,
+  resolveTokenAmount,
   resolveTransactionTokenImage,
   tokenResolutionRevision,
 } from './token-metainfo-maps';
@@ -254,5 +255,54 @@ describe('mergeResourceAndRegistryTokens', () => {
     const resourceGns = { ...GNS, decimals: 4 };
 
     expect(mergeResourceAndRegistryTokens([resourceGns], [registryGns])[0].decimals).toBe(4);
+  });
+});
+
+describe('resolveTokenAmount', () => {
+  // The same steps useTokenMetainfo takes: resource + registry, then account fallback.
+  const metaMapOf = (
+    resource: TokenModel[],
+    registry: GRC20TokenModel[],
+    account: TokenModel[],
+  ): Record<string, TokenModel> =>
+    mergeTokenMetaMaps(
+      buildTokenMetaMap(mergeResourceAndRegistryTokens(resource, registry)),
+      buildTokenMetaMap(account),
+    );
+
+  const TST = grc20('gno.land/r/demo/tst', 'TST', { image: 'https://resource.example/tst.svg' });
+  const nullDecimalsTst = { ...TST, decimals: null } as unknown as TokenModel;
+  const raw = { value: '1000000', denom: TST.tokenId };
+
+  it('shifts by the known decimals', () => {
+    expect(resolveTokenAmount(raw, metaMapOf([TST], [], []))).toEqual({
+      value: '1',
+      denom: 'TST',
+      resolved: true,
+    });
+  });
+
+  it('keeps the base units and the symbol, marked unresolved, when no source knows the decimals', () => {
+    expect(resolveTokenAmount(raw, metaMapOf([nullDecimalsTst], [], []))).toEqual({
+      value: '1000000',
+      denom: 'TST',
+      resolved: false,
+    });
+  });
+
+  it('resolves through the registry when the resource decimals are unusable', () => {
+    expect(resolveTokenAmount(raw, metaMapOf([nullDecimalsTst], [TST], [])).resolved).toBe(true);
+  });
+
+  it('resolves through the account token when the resource decimals are unusable', () => {
+    expect(resolveTokenAmount(raw, metaMapOf([nullDecimalsTst], [], [TST]))).toEqual({
+      value: '1',
+      denom: 'TST',
+      resolved: true,
+    });
+  });
+
+  it('does not mark an amount without a denom as unresolved', () => {
+    expect(resolveTokenAmount({ value: '', denom: '' }, {}).resolved).toBe(true);
   });
 });

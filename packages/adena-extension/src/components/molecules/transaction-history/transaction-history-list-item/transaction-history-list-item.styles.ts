@@ -135,7 +135,8 @@ export const TransactionHistoryListItemWrapper = styled.div`
       color: ${getTheme('green', '_5')};
     }
 
-    &.blur div * {
+    &.blur div *,
+    &.unresolved div * {
       color: ${getTheme('neutral', 'a')};
     }
   }

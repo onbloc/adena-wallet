@@ -5,7 +5,6 @@ import { TokenState } from '@states';
 import { useQuery } from '@tanstack/react-query';
 import { GRC20TokenModel, TokenModel } from '@types';
 import { Account, TokenProfile } from 'adena-module';
-import BigNumber from 'bignumber.js';
 import { useAtom } from 'jotai';
 import { useCallback, useEffect, useMemo } from 'react';
 
@@ -13,12 +12,12 @@ import {
   buildAccountTokenLogoMap,
   buildTokenLogoMap,
   buildTokenMetaMap,
-  fallbackDenomOf,
   makeTokenKey,
   makeTokenKeyByDenom,
   makeTokenKeyByPackagePath,
   mergeResourceAndRegistryTokens,
   mergeTokenMetaMaps,
+  resolveTokenAmount,
   resolveTransactionTokenImage,
   tokenResolutionRevision,
 } from './helpers/token-metainfo-maps';
@@ -65,6 +64,12 @@ export type UseTokenMetainfoReturn = {
   getTokenImageByDenom: (denom: string) => string | null;
   getTokenImageByPkgPath: (pkgPath: string) => string | null;
   getTransactionTokenImage: (denom: string) => string | null;
+  /** Like getTokenAmount, plus whether the token's decimals were known. */
+  resolveTransactionAmount: (amount: { value: string; denom: string }) => {
+    value: string;
+    denom: string;
+    resolved: boolean;
+  };
   /** Changes whenever what getTokenAmount / getTransactionTokenImage resolve changes. */
   tokenResolutionRevision: string;
 };
@@ -308,23 +313,15 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     };
   };
 
+  const resolveTransactionAmount = useCallback(
+    (amount: { value: string; denom: string }) => resolveTokenAmount(amount, tokenMetaMap),
+    [tokenMetaMap],
+  );
+
   const getTokenAmount = useCallback(
     (amount: { value: string; denom: string }) => {
-      const tokenMeta = tokenMetaMap[amount.denom];
-      if (!tokenMeta) {
-        return {
-          ...amount,
-          denom: fallbackDenomOf(amount.denom),
-        };
-      }
-      const value = BigNumber(amount.value)
-        .shiftedBy(tokenMeta.decimals * -1)
-        .toString();
-      const denom = tokenMeta.symbol;
-      return {
-        value,
-        denom,
-      };
+      const { value, denom } = resolveTokenAmount(amount, tokenMetaMap);
+      return { value, denom };
     },
     [tokenMetaMap],
   );
@@ -464,6 +461,7 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     getTokenImageByDenom,
     getTokenImageByPkgPath,
     getTransactionTokenImage,
+    resolveTransactionAmount,
     tokenResolutionRevision: resolutionRevision,
     updateTokenMetainfos,
   };

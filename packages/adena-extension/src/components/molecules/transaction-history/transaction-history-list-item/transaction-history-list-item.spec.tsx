@@ -98,4 +98,43 @@ describe('TransactionHistoryListItem Component', () => {
       expect(logoSrc()).not.toBe(ACCOUNT_LOGO);
     });
   });
+
+  describe('unresolved amount', () => {
+    const args: TransactionHistoryListItemProps = {
+      hash: 'hash-unresolved',
+      logo: '',
+      type: 'TRANSFER',
+      status: 'SUCCESS',
+      title: 'Receive',
+      amount: { value: '+1000000', denom: 'TST' },
+      valueType: 'ACTIVE',
+      onClickItem: () => undefined,
+    };
+
+    const valueWrapper = (container: HTMLElement): Element | null =>
+      container.querySelector('.value-wrapper');
+
+    it('marks the amount unresolved so the value and symbol render greyed out', () => {
+      const { container } = render(
+        <ThemeProvider theme={theme}>
+          <TransactionHistoryListItem {...args} amountUnresolved />
+        </ThemeProvider>,
+      );
+
+      expect(valueWrapper(container)?.classList.contains('unresolved')).toBe(true);
+      // The base-unit value and the symbol are still shown.
+      expect(screen.getByText('TST')).not.toBeNull();
+    });
+
+    it('leaves a resolved amount in its normal colour', () => {
+      const { container } = render(
+        <ThemeProvider theme={theme}>
+          <TransactionHistoryListItem {...args} amount={{ value: '+1', denom: 'TST' }} />
+        </ThemeProvider>,
+      );
+
+      expect(valueWrapper(container)?.classList.contains('unresolved')).toBe(false);
+      expect(valueWrapper(container)?.classList.contains('active')).toBe(true);
+    });
+  });
 });

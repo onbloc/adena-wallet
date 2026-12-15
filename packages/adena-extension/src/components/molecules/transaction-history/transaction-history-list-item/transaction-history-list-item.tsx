@@ -21,6 +21,8 @@ export interface TransactionHistoryListItemProps {
     value: string;
     denom: string;
   };
+  /** Base units with no known decimals; shown greyed out. */
+  amountUnresolved?: boolean;
   valueType: 'DEFAULT' | 'ACTIVE' | 'BLUR';
   queryGRC721TokenUri?: (
     packagePath: string,
@@ -40,6 +42,7 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
     extraInfo,
     description,
     amount,
+    amountUnresolved = false,
     valueType,
     queryGRC721TokenUri,
     onClickItem,
@@ -130,7 +133,9 @@ const TransactionHistoryListItem: React.FC<TransactionHistoryListItemProps> = (a
         {description && <span className='description'>{description}</span>}
       </div>
 
-      <div className={`value-wrapper ${getValueTypeClassName}`}>
+      <div
+        className={`value-wrapper ${getValueTypeClassName}${amountUnresolved ? ' unresolved' : ''}`}
+      >
         {type === 'MULTI_CONTRACT_CALL'
           ? (
               <span className='value more'>More</span>
