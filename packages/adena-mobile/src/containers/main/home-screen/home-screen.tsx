@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import React, { ReactElement, useEffect, useMemo, useState } from 'react';
+import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Linking, Share } from 'react-native';
 
 import { HomeTab, WalletHomePage } from '../../../components/pages';
@@ -136,17 +136,27 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
 
   // The first-wallet layout has no tabs, so Activity asked of Home (a send, a notification) opens the Activity tab of the app.
   // A layout that turns first-wallet while Home is in the background just drops the selection.
+  const [activityRedirects, setActivityRedirects] = useState(0);
+
+  if (firstWallet && tab === 'activity') {
+    setTab('tokens');
+    setActivityRedirects(count => count + 1);
+  }
+
+  const handledRedirectsRef = useRef(0);
+
   useEffect(() => {
-    if (!firstWallet || tab !== 'activity') {
+    if (activityRedirects === handledRedirectsRef.current) {
       return;
     }
 
-    setTab('tokens');
+    handledRedirectsRef.current = activityRedirects;
 
     if (navigation.isFocused()) {
       navigation.navigate('Activity');
     }
-  }, [firstWallet, navigation, tab]);
+  }, [activityRedirects, navigation]);
+
   const { series, refetch: refetchSeries } = usePortfolioSeries(wallet.assets, network, !emptyWallet);
   const seriesTrend = series.length > 1 ? changeTrend(series[0] > 0 ? ((series[series.length - 1] - series[0]) / series[0]) * 100 : null) : Trend.NEUTRAL;
   const pull = usePullToRefresh(() => {
