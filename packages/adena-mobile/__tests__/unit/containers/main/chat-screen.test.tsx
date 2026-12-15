@@ -6,9 +6,9 @@ import { AI_AGENT_SERVER } from '../../../../src/config/ai';
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../../src/domain/activity';
-import { AiApprovalDraft, AiRunEvent, AiSessionProposal, AiTransferDraft } from '../../../../src/domain/ai';
+import { AiApprovalDraft, AiRunEvent, AiSessionProposal, AiSwapProposal, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
-import { HttpRequest } from '../../../../src/infrastructure/http/http-client';
+import { HttpRequest, HttpStatusError } from '../../../../src/infrastructure/http/http-client';
 import { ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../../src/services/ai-assistant.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
@@ -103,6 +103,88 @@ const setup = async () => {
 
 describe('ChatScreen', () => {
   beforeEach(resetStores);
+
+  it('keeps the unsent question after a 429 and does not retry or save a rejected turn', async () => {
+    const { env, account, network } = await setupAgent(() => []);
+    const url = `${BASE}/threads/thread-1/runs`;
+
+    env.http.on(url, () => {
+      throw new HttpStatusError(429, { error: 'rate_limit_exceeded' }, undefined, new Headers({ 'Retry-After': '60' }));
+    });
+    await renderScreen(ChatScreen, { env });
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'Show my balance');
+    await fireEvent.press(screen.getByTestId('chat-send'));
+
+    expect(await screen.findByText(/Chat run limit reached\. Try again after/)).toBeTruthy();
+    expect(screen.getByDisplayValue('Show my balance')).toBeTruthy();
+    expect(screen.getByTestId('chat-send')).toBeDisabled();
+    expect(env.http.calls.filter(request => request === url)).toHaveLength(1);
+    expect(env.container.aiHistoryService.list({ networkId: network.id, accountId: account.id })).toEqual([]);
+  });
+
+  it('hands off to Swap and shows the two steps before allowing an exact unwrap review', async () => {
+    const { env, account, network, run, done, ask } = await setup();
+    const gns = 'gno.land/r/gnoswap/gns.GNS';
+    const wugnot = 'gno.land/r/gnoland/wugnot.wugnot';
+    const proposal: AiSwapProposal = {
+      id: 'c'.repeat(32),
+      expiresAt: Date.now() + 300_000,
+      canUnwrap: true,
+      input: { key: gns, symbol: 'GNS', decimals: 6 },
+      output: { key: wugnot, symbol: 'WGNOT', decimals: 6 },
+      amountIn: '1000000',
+      estimatedOut: '2000000',
+      minimumOut: '1990000',
+    };
+    const { aiSwapService, activityService, swapService, transactionService } = env.container;
+
+    jest.spyOn(swapService, 'getTokens').mockResolvedValue([proposal.input, proposal.output].map(token => ({
+      ...token,
+      id: token.key,
+      type: 'grc20',
+      isNative: false,
+      networkId: network.id,
+      family: network.family,
+      name: token.symbol,
+      verified: true,
+      swapPath: token.key,
+      pkgPath: token.key.slice(0, token.key.lastIndexOf('.')),
+    })));
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.find(button => button.text === 'Unwrap to GNOT')?.onPress?.();
+    });
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'swap-proposal', proposal };
+      yield done;
+    });
+
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await ask('Swap 1 GNS to GNOT');
+    await fireEvent.press(await screen.findByText('Review swap'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Swap', { chatSwap: expect.objectContaining({ stage: 'swap', inputTokenId: gns, outputTokenId: wugnot }) }));
+    expect(screen.getByText('1. Swap to WGNOT')).toBeTruthy();
+    expect(screen.getByText('2. Unwrap to GNOT')).toBeTruthy();
+
+    const status = jest.spyOn(transactionService, 'getTransactionStatus').mockResolvedValue('pending');
+    const inspect = jest.spyOn(activityService, 'getSwap').mockResolvedValue(null);
+
+    await act(async () => {
+      aiSwapService.recordBroadcast(proposal.id, 'swap', 'a'.repeat(64));
+      await aiSwapService.refresh(proposal.id, account.id, network);
+    });
+    expect(screen.getByText('Awaiting confirmation')).toBeTruthy();
+    expect(screen.queryByText('Review unwrap')).toBeNull();
+
+    status.mockResolvedValue('committed');
+    inspect.mockResolvedValue({ sent: { denom: gns, value: '1000000' }, received: { denom: wugnot, value: '2112345' } });
+    await act(async () => {
+      await aiSwapService.refresh(proposal.id, account.id, network);
+    });
+    await fireEvent.press(await screen.findByText('Review unwrap'));
+    expect(navigation.navigate).toHaveBeenLastCalledWith('Swap', { chatSwap: expect.objectContaining({ stage: 'unwrap', outputTokenId: 'ugnot', amountInRaw: '2112345' }) });
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
   afterEach(() => jest.restoreAllMocks());
 
   it('answers a question as it streams in, with the lookups it made, and keeps the reply in the history', async () => {

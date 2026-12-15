@@ -3,8 +3,10 @@ import React, { ReactElement, useMemo } from 'react';
 import { Linking } from 'react-native';
 
 import { ChatHistoryDetailPage } from '../../../components/pages';
+import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { useChatCards } from '../../../hooks/use-chat-cards';
+import { useChatSwaps } from '../../../hooks/use-chat-swaps';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -15,7 +17,7 @@ import { explorerName } from '../../../utils/explorer';
 
 export const ChatHistoryDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ChatHistoryDetail'>): ReactElement => {
   const { conversationId } = route.params;
-  const { aiHistoryService } = useContainer();
+  const { aiHistoryService, aiSwapService } = useContainer();
   const wallet = useWalletSnapshot();
   const toast = useToastStore(state => state.show);
   const copy = useCopyToClipboard();
@@ -27,7 +29,8 @@ export const ChatHistoryDetailScreen = ({ navigation, route }: NativeStackScreen
   const transcript = useMemo(() => conversation && toChatTranscript(conversation), [conversation]);
   const emptySets = useMemo(() => ({ nfts: {}, balances: {}, activities: {}, transactions: {} }), []);
   const { cards, resolveNft, tokenIdOf, findActivity } = useChatCards(wallet, transcript?.sets ?? emptySets);
-  const messages = useMemo(() => (transcript?.messages ?? []).map(message => cards[message.id] ? { ...message, ...cards[message.id] } : message), [transcript, cards]);
+  const transcriptMessages = useMemo(() => (transcript?.messages ?? []).map(message => cards[message.id] ? { ...message, ...cards[message.id] } : message), [transcript, cards]);
+  const messages = useChatSwaps(transcriptMessages, wallet, false);
 
   return (
     <ChatHistoryDetailPage
@@ -54,6 +57,18 @@ export const ChatHistoryDetailScreen = ({ navigation, route }: NativeStackScreen
 
         if (tokenId) {
           navigation.navigate('TokenDetails', { tokenId });
+        }
+      }}
+      onOpenSwap={(swap): void => {
+        if (account && swap.flow?.action === 'unwrap') {
+          try {
+            const handoff = aiSwapService.openUnwrap(swap.flow.proposal.id, account, network);
+
+            navigation.navigate('Swap', { chatSwap: handoff });
+          }
+          catch (error) {
+            toast(toErrorMessage(error), 'error');
+          }
         }
       }}
       onCopyValue={(value, message): void => copy(value, message)}

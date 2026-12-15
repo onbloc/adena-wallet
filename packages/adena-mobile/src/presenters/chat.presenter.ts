@@ -1,6 +1,6 @@
-import { ActivityDetailRowView, ChatDraftView, ChatMessageView, ChatTransactionView } from '../components/view-models';
+import { ActivityDetailRowView, ChatDraftView, ChatMessageView, ChatSwapView, ChatTransactionView } from '../components/view-models';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
-import { AiDraft } from '../domain/ai';
+import { AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
 import { AiHistoryConversation } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { Token } from '../domain/token';
@@ -24,6 +24,7 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   get_nfts: 'NFTs',
   prepare_transfer: 'Transfer',
   prepare_approve: 'Approval',
+  prepare_swap: 'Swap',
 };
 
 export const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, ' ');
@@ -103,6 +104,42 @@ export const toChatTransaction = (activity: Activity, tokens: Token[], network: 
   };
 };
 
+const STEP_LABELS = { pending: 'Awaiting confirmation', committed: 'Confirmed', failed: 'Failed' };
+
+export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress, canStart = true, now = Date.now()): ChatSwapView => {
+  const { input, output, amountIn, estimatedOut, minimumOut } = proposal;
+  const expired = now >= proposal.expiresAt;
+  const swap = progress?.swap?.status;
+  const withdrawal = progress?.withdrawal?.status;
+  const unwrap = progress?.unwrap ?? false;
+  const waitingForAmount = unwrap && swap === 'committed' && !progress?.received;
+
+  return {
+    title: `Swap ${formatTokenAmount(amountIn, input.decimals)} ${input.symbol} → ${unwrap ? 'GNOT' : output.symbol}`,
+    quote: {
+      status: 'ready',
+      rows: [
+        { label: 'Estimated output', value: `${formatTokenAmount(estimatedOut, output.decimals)} ${output.symbol}` },
+        { label: 'Minimum output', value: `${formatTokenAmount(minimumOut, output.decimals)} ${output.symbol}` },
+        ...(progress?.received ? [{ label: 'Received', value: `${formatTokenAmount(progress.received, output.decimals)} ${output.symbol}` }] : []),
+      ],
+    },
+    flow: {
+      proposal,
+      steps: [
+        { label: unwrap ? 'Swap to WGNOT' : 'Swap', status: swap ? STEP_LABELS[swap] : expired || !canStart ? 'Not submitted' : 'Ready for review' },
+        ...(unwrap ? [{ label: 'Unwrap to GNOT', status: withdrawal ? STEP_LABELS[withdrawal] : progress?.received ? 'Ready for review' : swap === 'failed' ? 'Not started' : 'Waiting for swap' }] : []),
+      ],
+      action: !swap && !expired && canStart
+        ? 'swap'
+        : unwrap && progress?.received && (!withdrawal || withdrawal === 'failed') ? 'unwrap' : undefined,
+      notice: waitingForAmount
+        ? 'Swap confirmed. Waiting for the exact WGNOT received.'
+        : !swap && expired ? 'This proposal expired. Ask Chat for a fresh swap.' : undefined,
+    },
+  };
+};
+
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
 export const toChatTranscript = (conversation: AiHistoryConversation): { messages: ChatMessageView[]; sets: ChatCardSets } => {
   const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {} };
@@ -132,6 +169,7 @@ export const toChatTranscript = (conversation: AiHistoryConversation): { message
         tools: turn.tools,
         warnings: turn.warnings,
         error: turn.error,
+        swap: turn.swap && chatSwapView(turn.swap, undefined, false),
         // A draft nobody settled can no longer be reviewed, so it reads as dismissed.
         drafts: turn.drafts?.map(draft => draft.state === 'pending' ? { ...draft, state: 'dismissed' } : draft),
       },

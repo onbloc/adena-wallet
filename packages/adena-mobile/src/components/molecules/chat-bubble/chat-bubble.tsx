@@ -78,7 +78,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                 />
               ))}
               {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} onOpen={message.assetsOpenable ? (key): void => onOpenAsset?.(key) : undefined} /> : null}
-              {message.swap ? <ChatSwapCard swap={message.swap} onOpen={() => onOpenSwap?.(message.swap!)} /> : null}
+              {message.swap ? <ChatSwapCard swap={message.swap} onOpen={onOpenSwap && ((): void => onOpenSwap(message.swap!))} /> : null}
               {message.nfts?.length
                 ? (
                     <View style={styles.owned} testID='chat-nfts-owned'>

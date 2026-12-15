@@ -39,6 +39,8 @@ export interface SwapReviewView {
 }
 
 export interface SwapPageProps {
+  // Chat proposals lock the pair and exact input but still use the native review.
+  readOnly?: boolean;
   onClose: () => void;
   onOpenSettings: () => void;
   // Shown instead of the form on networks without GnoSwap.
@@ -66,6 +68,7 @@ export interface SwapPageProps {
   settingsSheet: SwapSettingsSheetProps;
   review?: SwapReviewView;
   confirming: boolean;
+  confirmDisabled?: boolean;
   reviewError?: string;
   onConfirm: () => void;
   onCloseReview: () => void;
@@ -122,10 +125,18 @@ const MaxSpacer = (): ReactElement => {
   );
 };
 
-const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; onPress: () => void; label: string; testID?: string }): ReactElement => {
+const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; onPress?: () => void; label: string; testID?: string }): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenPill, pressed && styles.tokenPillPressed];
+
+  if (!onPress) {
+    return (
+      <View style={styles.tokenPill}>
+        <Text variant='row' numberOfLines={1} style={styles.tokenPillLabel}>{token?.symbol ?? '—'}</Text>
+      </View>
+    );
+  }
 
   return (
     <Pressable
@@ -142,8 +153,24 @@ const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; o
 };
 
 // Tapping the amount makes this card the one the keypad edits; a caret marks it once something is typed.
-const AmountField = ({ side, label, onFocus, testID }: { side: SwapSideView; label: string; onFocus: () => void; testID?: string }): ReactElement => {
+const AmountField = ({ side, label, onFocus, testID }: { side: SwapSideView; label: string; onFocus?: () => void; testID?: string }): ReactElement => {
   const styles = useStyles();
+  const amount = (
+    <Text
+      variant='display'
+      tabular
+      numberOfLines={1}
+      adjustsFontSizeToFit
+      // The typed card keeps a dark 0 as designed; an empty estimate stays grey so it never reads as "receive 0".
+      style={[styles.amount, (side.loading || (!side.amount && !side.focused)) && styles.amountLoading]}
+    >
+      {side.amount || '0'}
+    </Text>
+  );
+
+  if (!onFocus) {
+    return <View style={styles.amountField} testID={testID}>{amount}</View>;
+  }
 
   return (
     <Pressable
@@ -155,16 +182,7 @@ const AmountField = ({ side, label, onFocus, testID }: { side: SwapSideView; lab
       style={styles.amountField}
       testID={testID}
     >
-      <Text
-        variant='display'
-        tabular
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        // The typed card keeps a dark 0 as designed; an empty estimate stays grey so it never reads as "receive 0".
-        style={[styles.amount, (side.loading || (!side.amount && !side.focused)) && styles.amountLoading]}
-      >
-        {side.amount || '0'}
-      </Text>
+      {amount}
       {side.focused && side.amount !== '' && <View style={styles.caret} />}
     </Pressable>
   );
@@ -175,8 +193,8 @@ interface SwapCardProps {
   side: SwapSideView;
   // "Sell" or "Buy", for the amount field's label.
   label: string;
-  onSelect: () => void;
-  onFocus: () => void;
+  onSelect?: () => void;
+  onFocus?: () => void;
   testID: string;
   selectTestID?: string;
   // Sell side only.
@@ -246,13 +264,14 @@ const ReviewSide = ({ side }: { side: SwapReviewView['pay'] }): ReactElement => 
 interface SwapReviewProps {
   review: SwapReviewView;
   confirming: boolean;
+  confirmDisabled?: boolean;
   error?: string;
   onConfirm: () => void;
   onBack: () => void;
 }
 
 // "You're swapping": both amounts, the key limit and the network fee; Show more adds the rest and the fee tiers.
-const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReviewProps): ReactElement => {
+const SwapReview = ({ review, confirming, confirmDisabled, error, onConfirm, onBack }: SwapReviewProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const [expanded, setExpanded] = useState(false);
@@ -274,7 +293,7 @@ const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReview
           label={review.confirmLabel ?? 'Swap'}
           loadingLabel='Broadcasting…'
           loading={confirming}
-          disabled={review.fee.tooLow}
+          disabled={review.fee.tooLow || confirmDisabled}
           onPress={onConfirm}
           testID='review-confirm'
         />
@@ -337,9 +356,9 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   const { height } = useWindowDimensions();
   const colors = useThemeColors();
   const flipStyle = (pressed: boolean): StyleProp<ViewStyle> => [styles.flip, pressed && styles.flipPressed];
-  // The modal closes by swipe-down or the system back; screen reader users also get a close button and the escape gesture.
+  // Keep a visible return path for Chat proposals and screen reader users.
   const screenReader = useScreenReaderEnabled();
-  const closeButton = screenReader && <IconButton icon='close' accessibilityLabel='Close' onPress={props.onClose} testID='swap-close' />;
+  const closeButton = (screenReader || props.readOnly) && <IconButton icon='close' accessibilityLabel='Close' onPress={props.onClose} testID='swap-close' />;
   const header = (
     <TopBar
       title='Swap'
@@ -349,7 +368,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
         : (
             <View style={styles.headerActions}>
               {props.providerLabel && <Text variant='meta' color='secondary' testID='swap-provider'>{props.providerLabel}</Text>}
-              <IconButton icon='settings' accessibilityLabel='Swap settings' onPress={props.onOpenSettings} testID='swap-settings' />
+              {!props.readOnly && <IconButton icon='settings' accessibilityLabel='Swap settings' onPress={props.onOpenSettings} testID='swap-settings' />}
               {closeButton}
             </View>
           )}
@@ -371,7 +390,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
   }
 
   if (props.review) {
-    return <SwapReview review={props.review} confirming={props.confirming} error={props.reviewError} onConfirm={props.onConfirm} onBack={props.onCloseReview} />;
+    return <SwapReview review={props.review} confirming={props.confirming} confirmDisabled={props.confirmDisabled} error={props.reviewError} onConfirm={props.onConfirm} onBack={props.onCloseReview} />;
   }
 
   return (
@@ -396,33 +415,37 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
               caption='YOU PAY'
               side={props.sell}
               label='Sell'
-              onSelect={props.onSelectSellToken}
-              onFocus={props.onFocusSell}
+              onSelect={props.readOnly ? undefined : props.onSelectSellToken}
+              onFocus={props.readOnly ? undefined : props.onFocusSell}
               testID='swap-sell'
-              max={{ loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
+              max={props.readOnly ? undefined : { loading: Boolean(props.maxLoading), disabled: props.sell.balanceLabel === undefined, onPress: props.onMax }}
             />
             <View style={styles.flipRow}>
-              <Pressable
-                accessibilityRole='button'
-                accessibilityLabel='Switch tokens'
-                onPress={props.onFlip}
-                style={styles.flipTouch}
-                hitSlop={{ left: 8, right: 8 }}
-                testID='swap-flip'
-              >
-                {({ pressed }) => (
-                  <View style={flipStyle(pressed)}>
-                    <Icon name='arrowDown' size={20} color={colors.icon.primary} />
-                  </View>
-                )}
-              </Pressable>
+              {props.readOnly
+                ? <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+                : (
+                    <Pressable
+                      accessibilityRole='button'
+                      accessibilityLabel='Switch tokens'
+                      onPress={props.onFlip}
+                      style={styles.flipTouch}
+                      hitSlop={{ left: 8, right: 8 }}
+                      testID='swap-flip'
+                    >
+                      {({ pressed }) => (
+                        <View style={flipStyle(pressed)}>
+                          <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+                        </View>
+                      )}
+                    </Pressable>
+                  )}
             </View>
             <SwapCard
               caption='YOU RECEIVE'
               side={props.buy}
               label='Buy'
-              onSelect={props.onSelectBuyToken}
-              onFocus={props.onFocusBuy}
+              onSelect={props.readOnly ? undefined : props.onSelectBuyToken}
+              onFocus={props.readOnly ? undefined : props.onFocusBuy}
               testID='swap-buy'
               selectTestID='swap-select-buy'
             />
@@ -440,10 +463,10 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
           {/* Kept out of the scrolling body, which a long pair can fill, so a failure is never hidden. */}
           {props.error && <InlineAlert tone='error' title={props.error} />}
           {props.notice && <InlineAlert tone='warning' title={props.notice} />}
-          <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
+          {!props.readOnly && <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />}
         </View>
-        <SwapTokenSheet {...props.tokenSheet} />
-        <SwapSettingsSheet {...props.settingsSheet} />
+        {!props.readOnly && <SwapTokenSheet {...props.tokenSheet} />}
+        {!props.readOnly && <SwapSettingsSheet {...props.settingsSheet} />}
       </Screen>
     </View>
   );

@@ -2,10 +2,11 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
-import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
+import type { MainStackParamList } from '../../../../src/navigation/types';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
@@ -49,7 +50,12 @@ const feeShown = async (): Promise<void> => {
 
 type Wallet = Awaited<ReturnType<typeof setupWallet>>;
 
-const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, beforeRender?: (wallet: Wallet) => void) => {
+const setup = async (
+  options: GnoswapFakeOptions = {},
+  networkId?: string,
+  beforeRender?: (wallet: Wallet) => void,
+  makeParams?: (wallet: Wallet) => MainStackParamList['Swap'],
+) => {
   const env = createTestContainer();
   const fakes = installGnoswapFakes(env, { grc20Balances: { [GNS]: '5000000' }, ...options });
   const wallet = await setupWallet(env);
@@ -62,7 +68,7 @@ const setup = async (options: GnoswapFakeOptions = {}, networkId?: string, befor
 
   beforeRender?.(wallet);
 
-  const rendered = await renderScreen(SwapScreen, { env });
+  const rendered = await renderScreen(SwapScreen, { env, params: makeParams?.(wallet) });
 
   return { ...wallet, ...fakes, ...rendered };
 };
@@ -74,6 +80,162 @@ const pickGns = async (): Promise<void> => {
   await fireEvent.press(await screen.findByTestId(`swap-token-${GNS}`, undefined, LOOKUP));
   await screen.findByRole('button', { name: 'Token to buy, GNS' }, LOOKUP);
 };
+
+type ChatSwap = NonNullable<NonNullable<MainStackParamList['Swap']>['chatSwap']>;
+
+const setupChatSwap = async (overrides: Partial<ChatSwap> = {}, options: GnoswapFakeOptions = {}) => {
+  let recordBroadcast!: jest.SpyInstance;
+  let recordFailure!: jest.SpyInstance;
+  let canSubmit!: jest.SpyInstance;
+  const result = await setup(options, undefined, ({ env }) => {
+    const { aiSwapService } = env.container;
+
+    recordBroadcast = jest.spyOn(aiSwapService, 'recordBroadcast').mockImplementation(() => undefined);
+    recordFailure = jest.spyOn(aiSwapService, 'recordFailure').mockImplementation(() => undefined);
+    canSubmit = jest.spyOn(aiSwapService, 'canSubmit').mockImplementation(() => recordBroadcast.mock.calls.length === 0);
+  }, ({ account, network }) => ({
+    chatSwap: {
+      id: 'chat-swap',
+      stage: 'swap',
+      accountId: account.id,
+      networkId: network.id,
+      inputTokenId: network.nativeToken.id,
+      outputTokenId: GNS,
+      amount: '1',
+      amountInRaw: '1000000',
+      minimumAmountOut: '4130608',
+      ...overrides,
+    },
+  }));
+
+  return { ...result, recordBroadcast, recordFailure, canSubmit };
+};
+
+describe('SwapScreen Chat proposal', () => {
+  beforeEach(resetStores);
+
+  it('locks the exact-in form, requotes, reviews the minimum, and records the signed hash before broadcast', async () => {
+    const { env, navigation, routeBodies, recordBroadcast, recordFailure } = await setupChatSwap();
+    const broadcast = env.container.transactionService.broadcast.bind(env.container.transactionService);
+    const send = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementation((signed, network) => {
+      expect(recordBroadcast).toHaveBeenCalledWith('chat-swap', 'swap', expect.stringMatching(/^[0-9A-F]{64}$/));
+
+      return broadcast(signed, network);
+    });
+
+    await screen.findByRole('button', { name: 'Review' }, LOOKUP);
+    expect(within(screen.getByTestId('swap-sell')).getByText('1')).toBeTruthy();
+    expect(within(screen.getByTestId('swap-sell')).getByText('GNOT')).toBeTruthy();
+    expect(within(screen.getByTestId('swap-buy')).getByText('GNS')).toBeTruthy();
+    expect(screen.queryByRole('keyboardkey', { name: '1' })).toBeNull();
+    ['Switch tokens', 'Sell amount', 'Buy amount', 'Max', 'Token to sell, GNOT', 'Token to buy, GNS'].forEach((name) => {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    });
+    expect(routeBodies.at(-1)).toEqual({ inputTokenPath: WUGNOT, outputTokenPath: GNS, exactType: 'EXACT_IN', amount: '1000000' });
+
+    await press('Review');
+    await screen.findByText('4.130608 GNS', undefined, LOOKUP);
+    expect(send).not.toHaveBeenCalled();
+    expect(recordBroadcast).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(navigation.goBack).toHaveBeenCalled(), LOOKUP);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(recordBroadcast).toHaveBeenCalledTimes(1);
+    expect(recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('does not allow review when the fresh minimum is below the Chat minimum, even if the estimated output is higher', async () => {
+    const { env, navigation, recordBroadcast } = await setupChatSwap({ minimumAmountOut: '4130609' });
+
+    expect(await screen.findByText(/does not meet the proposal’s minimum received/, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    await press('Back to Chat');
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(recordBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('routes a Chat unwrap through the normal unwrap review without a router quote', async () => {
+    const { env, navigation, routeBodies, recordBroadcast } = await setupChatSwap({
+      stage: 'unwrap',
+      inputTokenId: WUGNOT,
+      outputTokenId: 'ugnot',
+      minimumAmountOut: undefined,
+    }, { grc20Balances: { [WUGNOT]: '5000000' }, decimals: { [WUGNOT]: 0 } });
+
+    await screen.findByRole('button', { name: 'Review unwrap' }, LOOKUP);
+    await press('Review unwrap');
+    expect(await screen.findByText('You’re unwrapping', undefined, LOOKUP)).toBeTruthy();
+    expect(routeBodies).toHaveLength(0);
+
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(navigation.goBack).toHaveBeenCalled(), LOOKUP);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(recordBroadcast).toHaveBeenCalledWith('chat-swap', 'unwrap', expect.stringMatching(/^[0-9A-F]{64}$/));
+  });
+
+  it('does not open review for a proposal approved on another account', async () => {
+    const { routeBodies, canSubmit } = await setupChatSwap({ accountId: 'other-account' });
+
+    expect(await screen.findByText(/proposal is no longer available/, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(canSubmit).not.toHaveBeenCalled();
+    expect(routeBodies).toHaveLength(0);
+  });
+
+  it('rejects a changed raw amount before quoting', async () => {
+    const { routeBodies } = await setupChatSwap({ amount: '1.1' });
+
+    expect(await screen.findByText(/pair or amount no longer matches/, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(routeBodies).toHaveLength(0);
+  });
+
+  it('blocks confirmation when the stage is attempted while review is open', async () => {
+    const { env, canSubmit, recordBroadcast } = await setupChatSwap();
+
+    await screen.findByRole('button', { name: 'Review' }, LOOKUP);
+    await press('Review');
+    const confirm = await screen.findByTestId('review-confirm', undefined, LOOKUP);
+
+    canSubmit.mockReturnValue(false);
+    await fireEvent.press(confirm);
+    expect(await screen.findByText(/proposal is no longer available/, undefined, LOOKUP)).toBeTruthy();
+    expect(recordBroadcast).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
+
+  it.each(['definite rejection', 'unknown transport outcome'] as const)('records a signed stage with %s without allowing a repeat', async (outcome) => {
+    const { env, recordBroadcast, recordFailure } = await setupChatSwap();
+    const rejected = outcome === 'definite rejection';
+
+    jest.spyOn(env.container.transactionService, 'broadcast').mockImplementation(async () => {
+      const hash = recordBroadcast.mock.calls[0][2] as string;
+
+      throw rejected
+        ? new AppError(AppErrorCode.TRANSACTION_FAILED, 'Node rejected transaction')
+        : new TransactionPendingError(hash);
+    });
+
+    await screen.findByRole('button', { name: 'Review' }, LOOKUP);
+    await press('Review');
+    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+
+    if (rejected) {
+      await screen.findByText('Node rejected transaction', undefined, LOOKUP);
+      const [id, stage, hash] = recordBroadcast.mock.calls[0];
+
+      expect(recordFailure).toHaveBeenCalledWith(id, stage, hash);
+      expect(screen.getByTestId('review-confirm').props.accessibilityState).toMatchObject({ disabled: true });
+    }
+    else {
+      await screen.findByText('Swap pending', undefined, LOOKUP);
+      expect(recordBroadcast).toHaveBeenCalledTimes(1);
+      expect(recordFailure).not.toHaveBeenCalled();
+    }
+  });
+});
 
 describe('SwapScreen', () => {
   beforeEach(resetStores);

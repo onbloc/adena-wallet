@@ -7,6 +7,13 @@ import { isAbortError, SseEvent, SseTransport } from './sse';
 
 export type AgentAuthorization = (rejected?: string) => Promise<string>;
 
+// The server rejected a new run before it started. retryAt is a Unix timestamp in milliseconds, if supplied.
+export class AgentRunRateLimitError extends AppError {
+  constructor(readonly retryAt?: number) {
+    super(AppErrorCode.NETWORK_ERROR, 'Assistant run limit exceeded');
+  }
+}
+
 export interface AgentRunInput {
   threadId: string;
   prompt: string;
@@ -32,6 +39,21 @@ const ADDRESS_LOOKUPS = { get_balance: true, get_nfts: true, list_transactions: 
 // How often a dropped stream is picked up again where it stopped, before the run is reported as lost.
 const MAX_RECONNECTS = 3;
 const RECONNECT_DELAY_MS = 500;
+
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+const runRetryAt = (retryAfter: string | null | undefined): number | undefined => {
+  const seconds = retryAfter?.trim();
+
+  // The agent server sends Retry-After as whole seconds, not an HTTP date.
+  if (!seconds || !/^\d+$/.test(seconds)) {
+    return undefined;
+  }
+
+  const retryAt = Date.now() + Number(seconds) * 1000;
+
+  return retryAt <= MAX_DATE_MS ? retryAt : undefined;
+};
 
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -158,6 +180,12 @@ export class AgentServerClient {
           context: { account, chain_id: chainId, locale: 'en', ...(realmCallExecution && { realm_call_execution: realmCallExecution }) },
           stream_mode: ['values'],
         },
+      }).catch((error: unknown) => {
+        if (error instanceof HttpStatusError && error.status === 429) {
+          throw new AgentRunRateLimitError(runRetryAt(error.headers?.get('Retry-After')));
+        }
+
+        throw error;
       });
     });
 

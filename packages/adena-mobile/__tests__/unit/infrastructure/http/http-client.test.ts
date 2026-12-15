@@ -86,6 +86,23 @@ describe('FetchHttpClient', () => {
     expect(await capture(client.request('https://x'))).toMatchObject({ status: 503, body: null, message: 'Request failed with status 503' });
   });
 
+  it('keeps Retry-After even when a 429 response body is not JSON', async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: (name: string) => name.toLowerCase() === 'retry-after' ? '60' : null },
+      json: async () => {
+        throw new SyntaxError('Invalid JSON');
+      },
+    });
+
+    const error = await capture(client.request('https://x/runs', { method: 'POST' }));
+
+    expect(error).toBeInstanceOf(HttpStatusError);
+    expect((error as HttpStatusError).headers?.get('Retry-After')).toBe('60');
+    expect(error).toMatchObject({ status: 429, body: null });
+  });
+
   it('maps invalid JSON to NETWORK_ERROR with the parser cause', async () => {
     const cause = new SyntaxError('Unexpected token <');
 

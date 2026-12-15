@@ -13,17 +13,18 @@ export interface ChatComposerProps {
   onChangeText: (value: string) => void;
   sending: boolean;
   disabled?: boolean;
+  sendDisabled?: boolean;
   placeholder?: string;
   onSend: () => void;
   onStop: () => void;
 }
 
 // Multiline input with a send button that turns into Stop while a reply is streaming.
-export const ChatComposer = ({ value, onChangeText, sending, disabled = false, placeholder = 'Ask about your wallet', onSend, onStop }: ChatComposerProps): ReactElement => {
+export const ChatComposer = ({ value, onChangeText, sending, disabled = false, sendDisabled = false, placeholder = 'Ask about your wallet', onSend, onStop }: ChatComposerProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { scheme } = useAppTheme();
-  const canSend = !disabled && value.trim().length > 0;
+  const canSend = !disabled && !sendDisabled && value.trim().length > 0;
 
   return (
     <View style={styles.row}>

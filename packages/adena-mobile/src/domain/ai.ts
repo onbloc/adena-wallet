@@ -66,6 +66,32 @@ export type AiSessionReviewResult
   = | { status: 'rejected' | 'failed' }
     | { status: 'confirmed'; tx_hash: string };
 
+export interface AiSwapToken {
+  key: string;
+  symbol: string;
+  decimals: number;
+}
+
+export interface AiSwapProposal {
+  id: string;
+  expiresAt: number;
+  input: AiSwapToken;
+  output: AiSwapToken;
+  amountIn: string;
+  estimatedOut: string;
+  minimumOut: string;
+  canUnwrap: boolean;
+}
+
+export type AiSwapStage = 'swap' | 'unwrap';
+
+export interface AiSwapProgress {
+  unwrap: boolean;
+  swap?: { hash: string; status: 'pending' | 'committed' | 'failed' };
+  withdrawal?: { hash: string; status: 'pending' | 'committed' | 'failed' };
+  received?: string;
+}
+
 // What became of a draft the assistant prepared.
 export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 
@@ -76,6 +102,8 @@ export type AiRunEvent
     // A transaction the assistant prepared, to be reviewed before anything is signed.
     | { type: 'draft'; draft: AiDraft }
     | { type: 'session-proposal'; proposal: AiSessionProposal }
+    | { type: 'swap-proposal'; proposal: AiSwapProposal }
+    | { type: 'rate-limited'; retryAt?: number }
     // The NFTs an account owns, as the lookup returned them.
     | { type: 'nfts'; address: string; items: AiNftRef[] }
     // An account's recent transactions, mapped like the Activity tab does.

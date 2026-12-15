@@ -1,5 +1,5 @@
 import { Activity } from './activity';
-import { AiBalanceAsset, AiNftRef, AiToolStatus } from './ai';
+import { AiBalanceAsset, AiNftRef, AiSwapProposal, AiToolStatus } from './ai';
 import { LocalTokenIcon } from './token';
 
 // What the chat showed of a transaction the assistant prepared, as it stood when the reply was saved.
@@ -32,6 +32,7 @@ export interface AiHistoryTurn {
   transaction?: Activity;
   balances?: { account: string; assets: AiBalanceAsset[] };
   drafts?: AiHistoryDraft[];
+  swap?: AiSwapProposal;
 }
 
 export interface AiHistoryConversation {

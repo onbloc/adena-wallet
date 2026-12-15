@@ -12,6 +12,8 @@ export interface ChatProps {
   input: string;
   onChangeInput: (value: string) => void;
   sending: boolean;
+  sendDisabled?: boolean;
+  sendNotice?: string;
   onSend: () => void;
   onStop: () => void;
   // Only enabled when there are messages and no reply is streaming.
@@ -54,6 +56,8 @@ export const Chat = ({
   input,
   onChangeInput,
   sending,
+  sendDisabled,
+  sendNotice,
   onSend,
   onStop,
   onNewChat,
@@ -126,10 +130,12 @@ export const Chat = ({
   const footer = (
     <>
       {sessions && <ChatSessionControls {...sessions} />}
+      {sendNotice && <Text variant='meta' color='secondary' align='center' accessibilityLiveRegion='polite' testID='chat-send-notice'>{sendNotice}</Text>}
       <ChatComposer
         value={input}
         onChangeText={onChangeInput}
         sending={sending}
+        sendDisabled={sendDisabled}
         onSend={onSend}
         onStop={onStop}
       />

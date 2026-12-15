@@ -3,10 +3,10 @@ import { AppError, AppErrorCode } from '../core/errors';
 import { Account, requireKeyAccount } from '../domain/account';
 import { AiRealmCallExecution, AiRunEvent, AiSessionReviewResult } from '../domain/ai';
 import { Network } from '../domain/network';
-import { AgentServerClient } from '../infrastructure/ai/agent-server.client';
+import { AgentRunRateLimitError, AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { normalizeAddress } from '../utils/address';
 import { AccountService } from './account.service';
-import { isPreparedProposal, parseAiSessionProposal } from './ai-proposal';
+import { isPreparedProposal, parseAiSessionProposal, parseAiSwapProposal } from './ai-proposal';
 import { isToolFailure, toToolResultEvent } from './ai-tool-results';
 import { AiWalletService, PROPOSAL_REFUSED_MESSAGE, ProposalRefusedError } from './ai-wallet.service';
 import { AiWalletAuth, ApproveAiSignIn } from './ai-wallet-auth';
@@ -152,6 +152,12 @@ export class AiAssistantService implements AccountScopedData {
           yield proposal ? { type: 'session-proposal', proposal } : { type: 'error', message: PROPOSAL_REFUSED_MESSAGE };
         }
 
+        if (!failed && event.name === 'prepare_swap') {
+          const proposal = parseAiSwapProposal(event.content, event.artifact, chainId, address, Date.now());
+
+          yield proposal ? { type: 'swap-proposal', proposal } : { type: 'error', message: PROPOSAL_REFUSED_MESSAGE };
+        }
+
         // What a prepare tool handed over is verified by the wallet before anything can be reviewed.
         if (!failed && isPreparedProposal(event.name, event.content, event.artifact)) {
           const draft = await this.toDraftEvent(event.artifact, account, network);
@@ -167,6 +173,11 @@ export class AiAssistantService implements AccountScopedData {
     catch (error) {
       if (control.signal.aborted) {
         yield { type: 'done', aborted: true };
+        return;
+      }
+
+      if (error instanceof AgentRunRateLimitError) {
+        yield { type: 'rate-limited', retryAt: error.retryAt };
         return;
       }
 

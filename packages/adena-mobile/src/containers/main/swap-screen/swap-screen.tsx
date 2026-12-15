@@ -5,7 +5,7 @@ import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
 import { SwapPage, SwapReviewView, SwapTokenView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { AppErrorCode, isAppError } from '../../../core/errors';
+import { AppError, AppErrorCode, isAppError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
 import { HapticKind } from '../../../domain/haptics';
@@ -15,6 +15,7 @@ import {
   effectiveSlippage,
   exactOutTarget,
   HIGH_SLIPPAGE_PERCENT,
+  isRawAmount,
   isValidDeadline,
   isValidSlippage,
   isWrapKind,
@@ -56,6 +57,19 @@ import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDispl
 import { formatUSD } from '../../../utils/price';
 
 type Side = 'sell' | 'buy';
+
+type ChatSwap = NonNullable<NonNullable<MainStackParamList['Swap']>['chatSwap']>;
+
+const CHAT_SWAP_UNAVAILABLE = 'This proposal is no longer available for this account and network. Return to Chat to check its status.';
+const CHAT_SWAP_PRICE_MOVED = 'The new quote does not meet the proposal’s minimum received. Return to Chat for a new proposal.';
+
+const chatAmountMatches = (request: ChatSwap, raw: string, decimals: number): boolean =>
+  (request.amountInRaw === undefined || raw === request.amountInRaw)
+  && compareAmount(toDisplayAmount(raw, decimals), request.amount) === 0;
+
+const chatMinimumMet = (request: ChatSwap, minimum: string): boolean =>
+  request.minimumAmountOut === undefined
+  || (isRawAmount(request.minimumAmountOut) && compareAmount(minimum, request.minimumAmountOut) >= 0);
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
@@ -218,8 +232,18 @@ const networkFeeLabelOf = (gasFee: string, estimate: FeeEstimate, network: Netwo
   formatNetworkFee(gasFee.replace(estimate.denom, ''), network.feeToken, priceUsd);
 
 export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Swap'>): ReactElement => {
-  const { swapService, preferenceService } = useContainer();
+  const { swapService, preferenceService, aiSwapService, accountService, networkService } = useContainer();
   const { account, network } = useWalletSnapshot();
+  const chatSwap = route.params?.chatSwap;
+  const isChatSwapActive = (accountId: string | undefined, networkId: string): boolean =>
+    !chatSwap || (accountId === chatSwap.accountId && networkId === chatSwap.networkId
+      && aiSwapService.canSubmit(chatSwap.id, chatSwap.stage, accountId, networkId));
+  const checkChatSwapActive = (): void => {
+    if (chatSwap && !isChatSwapActive(accountService.getCurrentAccount()?.id, networkService.getCurrentNetwork().id)) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_UNAVAILABLE);
+    }
+  };
+  const chatSwapActive = isChatSwapActive(account?.id, network.id);
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
   const playHaptic = useHaptics();
@@ -233,11 +257,15 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     [deadlinePreference, slippagePreference],
   );
 
-  const [inputId, setInputId] = useState<string | undefined>(route.params?.inputTokenId ?? network.nativeToken.id);
-  const [outputId, setOutputId] = useState<string | undefined>();
+  const [selectedInputId, setInputId] = useState<string | undefined>(route.params?.inputTokenId ?? network.nativeToken.id);
+  const [selectedOutputId, setOutputId] = useState<string | undefined>();
   // The typed amount belongs to `exactSide`: sell = EXACT_IN, buy = EXACT_OUT (Uniswap's independent field).
-  const [amount, setAmount] = useState('');
-  const [exactSide, setExactSide] = useState<Side>('sell');
+  const [typedAmount, setAmount] = useState('');
+  const [typedSide, setExactSide] = useState<Side>('sell');
+  const inputId = chatSwap?.inputTokenId ?? selectedInputId;
+  const outputId = chatSwap?.outputTokenId ?? selectedOutputId;
+  const amount = chatSwap?.amount ?? typedAmount;
+  const exactSide = chatSwap ? 'sell' : typedSide;
   const [sheetSide, setSheetSide] = useState<Side | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -283,15 +311,22 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const tooLarge = BigInt(amountRaw) > MAX_INT64;
   const minDeposit = swapConfig?.wrappedNative.minDeposit;
   const { pairKind, unsupportedPairMessage, sameToken } = pairStateOf(swapService, network, input, output);
-  const quoteEnabled = supported && Boolean(input && output) && !sameToken && pairKind !== null && debouncedRaw !== '0' && debouncedRaw === amountRaw && !tooLarge
+  const chatKind = chatSwap?.stage === 'unwrap' ? SwapKind.UNWRAP : SwapKind.ROUTE;
+  const chatRequestMismatch = Boolean(chatSwap && tokensQuery.isSuccess
+    && (!input || !output || !hasAmount || pairKind !== chatKind || !chatAmountMatches(chatSwap, amountRaw, input.decimals)));
+  const quoteEnabled = supported && chatSwapActive && !chatRequestMismatch && Boolean(input && output)
+    && !sameToken && pairKind !== null && debouncedRaw !== '0' && debouncedRaw === amountRaw && !tooLarge
     && !(exactType === SwapType.EXACT_IN && input?.isNative && minDeposit && compareAmount(amountRaw, minDeposit) < 0);
 
-  const quoteKey = queryKeys.swapQuote(network.id, input?.id ?? NO_ID_KEY, output?.id ?? NO_ID_KEY, `${exactType}:${debouncedRaw}`);
+  const baseQuoteKey = queryKeys.swapQuote(network.id, input?.id ?? NO_ID_KEY, output?.id ?? NO_ID_KEY, `${exactType}:${debouncedRaw}`);
+  // Chat must not inherit an earlier Swap screen's cached quote.
+  const quoteKey = chatSwap ? [...baseQuoteKey, 'chat', route.key, chatSwap.id, chatSwap.stage] : baseQuoteKey;
   const quoteQuery = useQuery({
     queryKey: quoteKey,
     queryFn: () => swapService.getQuote({ network, input: input!, output: output!, exactType, amount: debouncedRaw }),
     enabled: quoteEnabled && !prepared,
     staleTime: QUOTE_STALE_MS,
+    refetchOnMount: chatSwap ? 'always' : undefined,
     refetchInterval: prepared ? false : QUOTE_REFRESH_MS,
     retry: false,
   });
@@ -314,9 +349,12 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   const quoteExpired = currentQuote !== undefined && expiredQuotedAt === currentQuote.quotedAt;
   // Neither is a failed refetch's leftover nor an expired quote offered for review.
-  const quote = currentQuote && !quoteQuery.isError && !quoteExpired ? currentQuote : undefined;
+  const quote = currentQuote && !quoteQuery.isError && !quoteExpired && (!chatSwap || (quoteEnabled && !quoteQuery.isFetching))
+    ? currentQuote
+    : undefined;
   const slippageBps = slippageToBps(effectiveSlippage(settings));
   const limits = quote ? swapLimits(quote, slippageBps) : undefined;
+  const chatPriceMoved = Boolean(chatSwap && limits && !chatMinimumMet(chatSwap, limits.minAmountOut));
   // What may leave the wallet: the typed input, or EXACT_OUT's amountInMax once quoted.
   const spendRaw = exactType === SwapType.EXACT_IN ? (hasAmount ? amountRaw : undefined) : limits?.maxAmountIn;
   const insufficient = inputBalance !== undefined && spendRaw !== undefined && compareAmount(spendRaw, inputBalance) > 0;
@@ -383,6 +421,12 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         throw new Error('Select tokens and an amount');
       }
 
+      checkChatSwapActive();
+
+      if (chatPriceMoved) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_PRICE_MOVED);
+      }
+
       return swapService.prepare({ account, network, input, output, quote, settings });
     },
   });
@@ -397,7 +441,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
       return { pairId, estimate: result.estimate };
     },
-    enabled: Boolean(account && input && output && quote) && !insufficient && !prepared && !prepare.isPending,
+    enabled: Boolean(account && input && output && quote) && !chatPriceMoved && !insufficient && !prepared && !prepare.isPending,
     staleTime: QUOTE_STALE_MS,
     retry: false,
     // A new amount for the same pair, account and network keeps the last fee instead of blanking the line.
@@ -414,29 +458,74 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         throw new Error('Nothing to swap');
       }
 
-      return swapService.submit(
-        prepared,
-        { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending },
-      );
+      checkChatSwapActive();
+
+      if (chatSwap) {
+        const { account: sender, network: signedNetwork, input: paid, output: received, quote: signed } = prepared;
+
+        if (sender.id !== chatSwap.accountId || signedNetwork.id !== chatSwap.networkId
+          || paid.id !== chatSwap.inputTokenId || received.id !== chatSwap.outputTokenId
+          || signed.kind !== chatKind || signed.exactType !== SwapType.EXACT_IN
+          || signed.requestedAmount !== prepared.maxAmountIn
+          || !chatAmountMatches(chatSwap, prepared.maxAmountIn, paid.decimals)) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_UNAVAILABLE);
+        }
+
+        if (!chatMinimumMet(chatSwap, prepared.minAmountOut)) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_PRICE_MOVED);
+        }
+      }
+
+      let signedHash: string | undefined;
+
+      try {
+        return await swapService.submit(
+          prepared,
+          { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
+          {
+            replacePending: prepared.replacesPending,
+            onSigned: chatSwap && ((hash) => {
+              // The review may have been open during a context change or another attempt.
+              checkChatSwapActive();
+              aiSwapService.recordBroadcast(chatSwap.id, chatSwap.stage, hash);
+              signedHash = hash;
+            }),
+          },
+        );
+      }
+      catch (error) {
+        // A chain rejection is definite. A transport error or mempool acceptance remains pending.
+        if (chatSwap && signedHash && isAppError(error, AppErrorCode.TRANSACTION_FAILED)) {
+          aiSwapService.recordFailure(chatSwap.id, chatSwap.stage, signedHash);
+        }
+
+        throw error;
+      }
     },
   });
 
-  const action = swapActionState({
-    supported,
-    input,
-    output,
-    hasAmount,
-    tooLarge,
-    insufficient,
-    belowMinimumLabel: belowMinimum && input && minDeposit ? `${toDisplayAmount(minDeposit, input.decimals)} ${input.symbol}` : undefined,
-    sameToken,
-    unsupportedPair: pairKind === null,
-    kind: pairKind,
-    quoteStatus,
-    canSend: pendingBroadcast.canSend,
-    preparing: prepare.isPending,
-  });
+  const chatError = !chatSwapActive
+    ? CHAT_SWAP_UNAVAILABLE
+    : chatRequestMismatch
+      ? 'The pair or amount no longer matches the Chat proposal. Return to Chat for a new proposal.'
+      : chatPriceMoved ? CHAT_SWAP_PRICE_MOVED : undefined;
+  const action = chatError
+    ? { label: 'Back to Chat', action: SwapAction.NONE, disabled: false, loading: false }
+    : swapActionState({
+        supported,
+        input,
+        output,
+        hasAmount,
+        tooLarge,
+        insufficient,
+        belowMinimumLabel: belowMinimum && input && minDeposit ? `${toDisplayAmount(minDeposit, input.decimals)} ${input.symbol}` : undefined,
+        sameToken,
+        unsupportedPair: pairKind === null,
+        kind: pairKind,
+        quoteStatus,
+        canSend: pendingBroadcast.canSend,
+        preparing: prepare.isPending,
+      });
 
   const resetQuoteState = (): void => {
     prepare.reset();
@@ -571,6 +660,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   };
 
   const handleAction = (): void => {
+    if (chatError) {
+      navigation.goBack();
+      return;
+    }
+
     if (action.action === SwapAction.RETRY) {
       void quoteQuery.refetch();
       return;
@@ -582,6 +676,10 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     prepare.mutate(undefined, {
       onSuccess: (result) => {
+        if (chatSwap && !isChatSwapActive(accountService.getCurrentAccount()?.id, networkService.getCurrentNetwork().id)) {
+          return;
+        }
+
         feeSelection.reset();
         setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
       },
@@ -598,7 +696,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // isPending reaches the button a tick after mutate(); the ref blocks a second tap in between.
   const handleConfirm = (): void => {
-    if (sendingRef.current || !prepared) {
+    if (sendingRef.current || !prepared || !chatSwapActive) {
       return;
     }
 
@@ -614,6 +712,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
           setPrepared(null);
           setAmount('');
           setExactSide('sell');
+
+          if (chatSwap) {
+            navigation.goBack();
+          }
+
           return;
         }
 
@@ -722,17 +825,18 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const sortedTokens = useMemo(() => sortSwapTokens(tokens, balances), [balances, tokens]);
   const popular = (swapConfig?.popularTokens ?? []).map(id => tokens.find(token => token.id === id)).filter((token): token is SwapToken => Boolean(token));
 
-  const error = tokensQuery.isError
+  const error = chatError ?? (tokensQuery.isError
     ? 'Couldn’t load the token list. Try again later.'
     : unsupportedPairMessage ?? maxError ?? (prepare.error
       ? toErrorMessage(prepare.error)
-      : quoteStatus === SwapQuoteStatus.ERROR ? (quoteQuery.isError ? toErrorMessage(quoteQuery.error) : 'The quote expired. Fetch a new one.') : undefined);
+      : quoteStatus === SwapQuoteStatus.ERROR ? (quoteQuery.isError ? toErrorMessage(quoteQuery.error) : 'The quote expired. Fetch a new one.') : undefined));
   const approximateNotice = maxApproximate && input && swapConfig
     ? `Couldn’t estimate the network fee, so ${toDisplayAmount(swapConfig.nativeFeeReserve, input.decimals)} ${input.symbol} is kept back. The amount is approximate.`
     : undefined;
 
   return (
     <SwapPage
+      readOnly={Boolean(chatSwap)}
       onClose={navigation.goBack}
       onOpenSettings={openSettings}
       providerLabel={quote && !isWrapKind(quote.kind) ? 'GnoSwap' : undefined}
@@ -808,11 +912,12 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       }}
       review={review}
       confirming={submit.isPending}
-      reviewError={submit.error ? toErrorMessage(submit.error) : undefined}
+      confirmDisabled={!chatSwapActive}
+      reviewError={submit.error ? toErrorMessage(submit.error) : !chatSwapActive ? CHAT_SWAP_UNAVAILABLE : undefined}
       onConfirm={handleConfirm}
       onCloseReview={handleCloseReview}
       pending={pendingVerb ? { title: `${capitalize(pendingVerb)} pending`, description: `We’ll notify you when your ${pendingVerb} is complete.` } : undefined}
-      onClosePending={() => setPendingVerb(null)}
+      onClosePending={chatSwap ? navigation.goBack : () => setPendingVerb(null)}
     />
   );
 };

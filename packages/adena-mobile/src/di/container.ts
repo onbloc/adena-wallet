@@ -45,6 +45,7 @@ import { AddressBookService } from '../services/address-book.service';
 import { AiAssistantService } from '../services/ai-assistant.service';
 import { AiHistoryService } from '../services/ai-history.service';
 import { AiSessionService } from '../services/ai-session.service';
+import { AiSwapService } from '../services/ai-swap.service';
 import { AiWalletService } from '../services/ai-wallet.service';
 import { AiWalletAuth } from '../services/ai-wallet-auth';
 import { AppResetService } from '../services/app-reset.service';
@@ -146,6 +147,7 @@ export interface Services {
   aiAssistantService: AiAssistantService;
   aiHistoryService: AiHistoryService;
   aiSessionService: AiSessionService;
+  aiSwapService: AiSwapService;
   relayService: RelayService;
 }
 
@@ -203,8 +205,11 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   );
   const aiHistoryService = overrides.aiHistoryService ?? new AiHistoryService(new StorageAiHistoryRepository(keyValueStore));
   const aiSessionService = overrides.aiSessionService ?? new AiSessionService(chainRegistry, accountService, transactionService, keyringSession, secureStore, keyValueStore, infra.now);
+  const activityService = overrides.activityService ?? new ActivityService(chainRegistry, accountService);
+  const swapService = overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now);
+  const aiSwapService = overrides.aiSwapService ?? new AiSwapService(swapService, activityService, transactionService, keyValueStore, infra.now);
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiHistoryService, aiSwapService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),
@@ -236,7 +241,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     networkService,
     balanceService,
     transactionService,
-    swapService: overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now),
+    swapService,
     connectedAppService,
     tokenService,
     priceService,
@@ -246,7 +251,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     addressBookService,
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
     appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker, () => aiSessionService.beforeWalletReset()),
-    activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
+    activityService,
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,
     dappService: overrides.dappService
@@ -266,6 +271,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     aiAssistantService,
     aiHistoryService,
     aiSessionService,
+    aiSwapService,
     notificationService: overrides.notificationService ?? new NotificationService(
       new StorageNotificationSettingRepository(keyValueStore),
       infra.pushMessaging ?? UNAVAILABLE_PUSH_MESSAGING,

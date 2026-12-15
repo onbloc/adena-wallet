@@ -1,5 +1,5 @@
 import { AppErrorCode } from '../../../../src/core/errors';
-import { AgentServerClient, AgentStreamEvent } from '../../../../src/infrastructure/ai/agent-server.client';
+import { AgentRunRateLimitError, AgentServerClient, AgentStreamEvent } from '../../../../src/infrastructure/ai/agent-server.client';
 import { SseEvent, SseRequest, SseTransport } from '../../../../src/infrastructure/ai/sse';
 import { HttpClient, HttpRequest, HttpStatusError } from '../../../../src/infrastructure/http/http-client';
 
@@ -71,7 +71,7 @@ const setup = (script: SseEvent[][] | ((request: SseRequest, attempt: number) =>
     return events;
   };
 
-  return { client, requests, streams, run, collect };
+  return { client, http, requests, streams, run, collect };
 };
 
 describe('AgentServerClient', () => {
@@ -86,6 +86,64 @@ describe('AgentServerClient', () => {
     const client = new AgentServerClient(BASE, 'gnoland', { request: async () => ({}) as never }, async () => undefined);
 
     await expect(client.createThread(authorize)).rejects.toMatchObject({ code: AppErrorCode.NETWORK_ERROR });
+  });
+
+  it.each([
+    ['60', 1_700_000_060_000],
+    ['0', 1_700_000_000_000],
+    [null, undefined],
+    ['', undefined],
+    ['-30', undefined],
+    ['1.5', undefined],
+    ['1e2', undefined],
+    ['Wed, 21 Oct 2015 07:28:00 GMT', undefined],
+    ['999999999999999999', undefined],
+  ])('rejects a new run without retrying when Retry-After is %s', async (header, retryAt) => {
+    const { http, run, streams } = setup([]);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+
+    http.request.mockRejectedValueOnce(new HttpStatusError(429, { error: 'rate_limit_exceeded' }, undefined, {
+      get: name => name.toLowerCase() === 'retry-after' ? header : null,
+    }));
+
+    try {
+      const pending = run().next();
+
+      await expect(pending).rejects.toBeInstanceOf(AgentRunRateLimitError);
+      await expect(pending).rejects.toMatchObject({ retryAt });
+      expect(http.request).toHaveBeenCalledTimes(1);
+      expect(http.request).toHaveBeenCalledWith(`${BASE}/threads/thread-1/runs`, expect.objectContaining({ method: 'POST' }));
+      expect(streams).toEqual([]);
+    }
+    finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('reports a new-run limit without a deadline when the response has no headers', async () => {
+    const { http, run } = setup([]);
+
+    http.request.mockRejectedValueOnce(new HttpStatusError(429));
+
+    await expect(run().next()).rejects.toMatchObject({ retryAt: undefined });
+  });
+
+  it('leaves a 429 from authorization or thread creation as its original HTTP error', async () => {
+    const { client, http } = setup([]);
+    const error = new HttpStatusError(429);
+    const denied = client.run({
+      threadId: 'thread-1',
+      prompt: 'Hello',
+      account: ACCOUNT,
+      chainId: 'gnoland-1',
+      authorize: async () => { throw error; },
+    });
+
+    await expect(denied.next()).rejects.toBe(error);
+    expect(http.request).not.toHaveBeenCalled();
+
+    http.request.mockRejectedValueOnce(error);
+    await expect(client.createThread(authorize)).rejects.toBe(error);
   });
 
   it('starts a run for the wallet account and chain, and reads it as text, tool calls and tool results in order', async () => {

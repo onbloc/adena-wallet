@@ -1,4 +1,5 @@
-import { AiRealmCallExecution, AiSessionProposal } from '../domain/ai';
+import { AiRealmCallExecution, AiSessionProposal, AiSwapProposal, AiSwapToken } from '../domain/ai';
+import { isTokenPath } from '../resources';
 
 // What the agent server hands over when the assistant prepares a transaction: the unsigned proposal that travels as the
 // tool message's artifact. It is checked field by field and only read for what the user asked for; the wallet then builds
@@ -175,4 +176,56 @@ export const parseAiSessionProposal = (
   };
 
   return sameMessages([message], artifact.messages) ? { ...base, kind, realm, func, args } : undefined;
+};
+
+const positiveInt64 = (value: unknown): value is string => typeof value === 'string'
+  && /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9_223_372_036_854_775_807n;
+
+const swapToken = (value: unknown): AiSwapToken | undefined => {
+  if (!isRecord(value) || typeof value.key !== 'string' || typeof value.symbol !== 'string'
+    || !/^[^\p{C}]{1,32}$/u.test(value.symbol) || typeof value.decimals !== 'number'
+    || !Number.isInteger(value.decimals) || value.decimals < 0 || value.decimals > 255) {
+    return undefined;
+  }
+
+  const { key, symbol, decimals } = value;
+
+  if (value.kind === 'native' ? key !== 'ugnot' || decimals !== 6 : value.kind !== 'grc20' || key.length > 512 || !isTokenPath(key)) {
+    return undefined;
+  }
+
+  return { key, symbol, decimals };
+};
+
+export const parseAiSwapProposal = (content: string, artifact: unknown, chainId: string, address: string, now: number): AiSwapProposal | undefined => {
+  if (!isRecord(artifact) || artifact.kind !== 'swap' || artifact.chain_id !== chainId || artifact.from_address !== address
+    || typeof artifact.id !== 'string' || !/^[a-f0-9]{32}$/.test(artifact.id)) {
+    return undefined;
+  }
+
+  const { id, amount_in: amountIn, estimated_amount_out: estimatedOut, minimum_amount_out: minimumOut } = artifact;
+  const expiresAt = typeof artifact.expires_at === 'string' ? Date.parse(artifact.expires_at) : Number.NaN;
+  const input = swapToken(artifact.input_token);
+  const output = swapToken(artifact.output_token);
+
+  if (!input || !output || output.key === 'ugnot' || input.key === output.key
+    || !(expiresAt > now && expiresAt <= now + 360_000) || artifact.deadline !== expiresAt / 1000
+    || !positiveInt64(amountIn) || !positiveInt64(estimatedOut) || !positiveInt64(minimumOut)
+    || artifact.slippage_bps !== 50 || BigInt(minimumOut) !== BigInt(estimatedOut) - BigInt(estimatedOut) * 50n / 10_000n) {
+    return undefined;
+  }
+
+  try {
+    const summary: unknown = JSON.parse(content);
+
+    if (!isRecord(summary) || summary.status !== 'prepared' || summary.kind !== 'swap' || summary.proposal_id !== id) {
+      return undefined;
+    }
+  }
+  catch {
+    return undefined;
+  }
+
+  // Only validate the intent fields. The swap screen independently obtains its own quote and builds the transaction.
+  return { id, expiresAt, input, output, amountIn, estimatedOut, minimumOut, canUnwrap: output.key === 'gno.land/r/gnoland/wugnot.wugnot' };
 };

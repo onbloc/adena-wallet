@@ -13,9 +13,14 @@ export interface HttpClient {
   request<T>(url: string, init?: HttpRequest): Promise<T>;
 }
 
-// Non-2xx response; keeps the status and parsed body so callers can tell a real not-found apart.
+// Non-2xx response; preserves response details for callers that handle specific statuses.
 export class HttpStatusError extends AppError {
-  constructor(readonly status: number, readonly body: unknown = null, message = `Request failed with status ${status}`) {
+  constructor(
+    readonly status: number,
+    readonly body: unknown = null,
+    message = `Request failed with status ${status}`,
+    readonly headers?: Pick<Headers, 'get'>,
+  ) {
     super(AppErrorCode.NETWORK_ERROR, message);
   }
 }
@@ -34,7 +39,7 @@ export class FetchHttpClient implements HttpClient {
       });
 
       if (!response.ok) {
-        throw new HttpStatusError(response.status, await response.json().catch(() => null));
+        throw new HttpStatusError(response.status, await response.json().catch(() => null), undefined, response.headers);
       }
 
       if (response.status === 204) {

@@ -3,7 +3,7 @@ import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState 
 import { Alert, AppState, Linking } from 'react-native';
 
 import { Chat } from '../../../components/pages/chat';
-import { ChatMessageView } from '../../../components/view-models';
+import { ChatMessageView, ChatSwapView } from '../../../components/view-models';
 import { toErrorMessage } from '../../../core/error-message';
 import { VIEW_ONLY_ACCOUNT_MESSAGE } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
@@ -18,10 +18,11 @@ import { ChatBalanceSet } from '../../../hooks/use-chat-balances';
 import { useChatCards } from '../../../hooks/use-chat-cards';
 import { ChatNftSet } from '../../../hooks/use-chat-nfts';
 import { useChatSessionReview } from '../../../hooks/use-chat-session-review';
+import { useChatSwaps } from '../../../hooks/use-chat-swaps';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { draftView, toolLabel } from '../../../presenters/chat.presenter';
+import { chatSwapView, draftView, toolLabel } from '../../../presenters/chat.presenter';
 import { useTokenPricesQuery } from '../../../queries/token.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
@@ -59,13 +60,15 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   onOpenTransaction: (activity: Activity) => void;
   onOpenToken: (tokenId: string) => void;
 }): ReactElement => {
-  const { aiAssistantService: assistant, aiHistoryService: history, accountService, networkService } = useContainer();
+  const { aiAssistantService: assistant, aiHistoryService: history, aiSwapService, accountService, networkService } = useContainer();
   const toast = useToastStore(state => state.show);
   const copy = useCopyToClipboard();
   const { account, network } = wallet;
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [rateLimit, setRateLimit] = useState<{ retryAt?: number }>();
+  const openingSwapRef = useRef(false);
   const activeRef = useRef<AbortController | undefined>(undefined);
   const mountedRef = useRef(true);
   // Each time the chat opens it starts empty, as a new conversation; the earlier ones are in the history. The server
@@ -189,10 +192,34 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     });
   }, [navigation, refreshSession]);
 
+  const retryAt = rateLimit?.retryAt;
+
+  useEffect(() => {
+    if (retryAt === undefined) {
+      return;
+    }
+
+    const delay = (): number => Math.min(Math.max(retryAt - Date.now(), 0), 2_147_483_647);
+    const waitForRetry = (): void => {
+      const remaining = retryAt - Date.now();
+
+      if (remaining <= 0) {
+        setRateLimit(undefined);
+      }
+      else {
+        timer = setTimeout(waitForRetry, delay());
+      }
+    };
+
+    let timer = setTimeout(waitForRetry, delay());
+
+    return (): void => clearTimeout(timer);
+  }, [retryAt]);
+
   const send = async (): Promise<void> => {
     const prompt = input.trim();
 
-    if (activeRef.current || !account || !prompt || !isCurrentScope()) {
+    if (activeRef.current || !account || !prompt || !isCurrentScope() || (retryAt !== undefined && Date.now() < retryAt)) {
       return;
     }
 
@@ -208,6 +235,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     recordRef.current = { id, at: new Date().toISOString(), prompt, text: '' };
     activeRef.current = controller;
     setSending(true);
+    setRateLimit(undefined);
     setInput('');
     setMessages(current => [...current, { id: `${id}-user`, role: 'user', text: prompt }, { id, role: 'assistant', text: '', streaming: true }]);
     const remember = (change: (turn: AiHistoryTurn) => AiHistoryTurn): void => {
@@ -269,6 +297,16 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
 
           case 'session-proposal':
             addSessionProposal(event.proposal, conversationId, id, realmCallExecution);
+            break;
+          case 'swap-proposal':
+            update(message => message.swap ? message : { ...message, swap: chatSwapView(event.proposal) });
+            remember(turn => turn.swap ? turn : { ...turn, swap: event.proposal });
+            break;
+          case 'rate-limited':
+            setRateLimit({ retryAt: event.retryAt });
+            setInput(current => current || prompt);
+            setMessages(current => current.filter(message => message.id !== id && message.id !== `${id}-user`));
+            recordRef.current = undefined;
             break;
           case 'nfts':
             setNftSets(current => ({ ...current, [id]: { address: event.address, items: event.items } }));
@@ -345,6 +383,53 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     };
   }), [messages, cards, prices.data]);
 
+  const swapMessages = useChatSwaps(viewMessages, wallet, true);
+
+  const handleReviewSwap = (view: ChatSwapView): void => {
+    const flow = view.flow;
+
+    if (!flow?.action || !account || !isCurrentScope() || openingSwapRef.current) {
+      return;
+    }
+
+    const open = async (unwrap: boolean): Promise<void> => {
+      if (openingSwapRef.current || !isCurrentScope()) {
+        return;
+      }
+
+      openingSwapRef.current = true;
+
+      try {
+        const handoff = flow.action === 'unwrap'
+          ? aiSwapService.openUnwrap(flow.proposal.id, account, network)
+          : await aiSwapService.openSwap(flow.proposal, account, network, unwrap);
+
+        if (isCurrentScope()) {
+          navigation.navigate('Swap', { chatSwap: handoff });
+        }
+      }
+      catch (error) {
+        if (isCurrentScope()) {
+          toast(toErrorMessage(error), 'error');
+        }
+      }
+      finally {
+        openingSwapRef.current = false;
+      }
+    };
+
+    if (flow.action === 'swap' && flow.proposal.canUnwrap) {
+      Alert.alert('Receive GNOT or WGNOT?', 'GnoSwap pays out WGNOT. To receive GNOT, review a separate unwrap after the swap confirms.', [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Keep WGNOT', onPress: (): void => { void open(false); } },
+        { text: 'Unwrap to GNOT', onPress: (): void => { void open(true); } },
+      ]);
+    }
+    else {
+      void open(false);
+    }
+  };
+
   const handleNewChat = (): void => {
     stop(false, true);
     conversationRef.current = undefined;
@@ -380,10 +465,14 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
 
   return (
     <Chat
-      messages={viewMessages}
+      messages={swapMessages}
       input={input}
       onChangeInput={setInput}
       sending={sending}
+      sendDisabled={retryAt !== undefined}
+      sendNotice={rateLimit && (retryAt === undefined
+        ? 'Chat run limit reached. Try again later.'
+        : `Chat run limit reached. Try again after ${new Date(retryAt).toLocaleString()}.`)}
       onSend={(): void => { void send(); }}
       onStop={(): void => stop(true)}
       onBack={onBack}
@@ -417,6 +506,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       review={review}
       sessions={sessionProps}
       onReviewDraft={handleReviewDraft}
+      onOpenSwap={handleReviewSwap}
       onDismissDraft={dismissDraft}
       onNewChat={handleNewChat}
       suggestions={['What is my GNOT balance?', 'Show my recent transactions']}

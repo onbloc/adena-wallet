@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
+import { chatSwapView } from '../../../presenters/chat.presenter';
 import { ChatSwapQuoteView } from '../../view-models';
 import { ChatSwapCard } from './chat-swap-card';
 
@@ -27,3 +28,18 @@ export const Loading: Story = { args: { swap: { title: 'Swap 1 GNOT → GNS', am
 export const Unavailable: Story = { args: { swap: { title: 'Swap 1 GNOT → GNS', amount: '1', quote: { status: 'unavailable', rows: [] } } } };
 
 export const WithoutAmount: Story = { args: { swap: { title: 'Swap GNOT → GNS' } } };
+
+export const UnwrapReady: Story = {
+  args: {
+    swap: chatSwapView({
+      id: 'c'.repeat(32),
+      expiresAt: 1_800_000_000_000,
+      input: { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', decimals: 6 },
+      output: { key: 'gno.land/r/gnoland/wugnot.wugnot', symbol: 'WGNOT', decimals: 6 },
+      amountIn: '1000000',
+      estimatedOut: '2000000',
+      minimumOut: '1990000',
+      canUnwrap: true,
+    }, { unwrap: true, swap: { hash: 'a'.repeat(64), status: 'committed' }, received: '2112345' }),
+  },
+};

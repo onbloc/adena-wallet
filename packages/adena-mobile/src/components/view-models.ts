@@ -1,3 +1,4 @@
+import type { AiSwapProposal } from '../domain/ai';
 import { LocalTokenIcon } from '../domain/token';
 import { Trend } from '../utils/price';
 
@@ -128,6 +129,7 @@ export interface ChatDraftView {
 
 // A swap the assistant handed over: opens the swap screen with these prefilled.
 export interface ChatSwapView {
+  flow?: { proposal: AiSwapProposal; steps: { label: string; status: string }[]; action?: 'swap' | 'unwrap'; notice?: string };
   // e.g. 'Swap 1 GNOT → GNS'.
   title: string;
   inputTokenId?: string;
