@@ -121,6 +121,47 @@ describe('useActivityList', () => {
     await waitFor(() => expect(getSwap).toHaveBeenCalledTimes(20));
     expect(getSwap.mock.calls.map(call => call[0])).toEqual(swaps.slice(0, 20).map(item => item.hash));
   });
+
+  it('asks again every minute while the API has no transaction detail yet, and stops once the amounts arrive', async () => {
+    jest.useFakeTimers();
+
+    try {
+      const row: Activity = { hash: 'late', type: 'SWAP', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
+      const fetched = { sent: { value: '62000000', denom: 'ugnot' }, received: { value: '7', denom: 'gns' } };
+
+      getSwap.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue(fetched);
+      (useActivitiesQuery as jest.Mock).mockReturnValue(query({ data: { pages: [{ items: [row] }] } }));
+      await renderHook(() => useActivityList(filter, [], jest.fn()), { wrapper });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(getSwap).toHaveBeenCalledTimes(1);
+      expect(groupActivities).toHaveBeenLastCalledWith([row], []);
+
+      // Still mounted: the next minutes retry without a remount.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(59_000);
+      });
+      expect(getSwap).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1_000);
+      });
+      expect(getSwap).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(getSwap).toHaveBeenCalledTimes(3);
+      await waitFor(() => expect(groupActivities).toHaveBeenLastCalledWith([{ ...row, swap: fetched, amount: fetched.sent }], []));
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(300_000);
+      });
+      expect(getSwap).toHaveBeenCalledTimes(3);
+    }
+    finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('activitySwapQueryOptions', () => {
@@ -128,13 +169,20 @@ describe('activitySwapQueryOptions', () => {
   const network = { id: 'net' } as never;
   const activity: Activity = { hash: 'h', type: 'SWAP', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
 
-  it('asks again later for a detail the indexer has not filled in, and never for a failed or known one', () => {
+  it('asks again later for a transaction detail the API has not filled in yet, and never for a failed or known one', () => {
     const { staleTime, enabled } = activitySwapQueryOptions(service, activity, network);
     const stale = staleTime as (query: { state: { data: unknown } }) => number;
 
     expect(enabled).toBe(true);
     expect(stale({ state: { data: null } })).toBe(60_000);
     expect(stale({ state: { data: { sent: {}, received: {} } } })).toBe(Infinity);
+    const interval = activitySwapQueryOptions(service, activity, network).refetchInterval as (query: { state: { data: unknown; dataUpdateCount: number } }) => number | false;
+
+    expect(interval({ state: { data: null, dataUpdateCount: 1 } })).toBe(60_000);
+    expect(interval({ state: { data: null, dataUpdateCount: 9 } })).toBe(60_000);
+    // A detail that stays empty stops being polled.
+    expect(interval({ state: { data: null, dataUpdateCount: 10 } })).toBe(false);
+    expect(interval({ state: { data: { sent: {}, received: {} }, dataUpdateCount: 1 } })).toBe(false);
     expect(activitySwapQueryOptions(service, { ...activity, status: 'FAIL' }, network).enabled).toBe(false);
     expect(activitySwapQueryOptions(service, { ...activity, swap: { sent: { value: '1', denom: 'a' }, received: { value: '1', denom: 'b' } } }, network).enabled).toBe(false);
   });

@@ -24,11 +24,16 @@ const priceAt = (chart: PricePoint[], time: number): number => {
 };
 
 // Portfolio value over time from today's holdings and each token's price history, on the union of the charts' timestamps.
-// Empty when no holding has history, so nothing is drawn from current values alone.
-export const buildPortfolioSeries = (holdings: SeriesHolding[]): number[] => {
+// Points snap up to the `candleMs` boundary: each chart clips its forming candle to its own fetch time, which would
+// otherwise split one candle into separate steps. Empty when no holding has history.
+export const buildPortfolioSeries = (holdings: SeriesHolding[], candleMs: number): number[] => {
+  const align = (time: number): number => Math.ceil(time / candleMs) * candleMs;
   const charted = holdings
     .filter(holding => holding.chart.length >= 2)
-    .map(holding => ({ ...holding, chart: [...holding.chart].sort((a, b) => a.timestamp - b.timestamp) }));
+    .map(holding => ({
+      ...holding,
+      chart: [...holding.chart].sort((a, b) => a.timestamp - b.timestamp).map(point => ({ ...point, timestamp: align(point.timestamp) })),
+    }));
 
   if (charted.length === 0) {
     return [];

@@ -96,7 +96,7 @@ describe('RestoreBackupPasswordPage', () => {
 
     expect(screen.queryByTestId('restore-backup-choose-version')).toBeNull();
 
-    const hinted = passwordProps({ versions, selectedVersionId: 'v2', error: 'Incorrect backup password.', showOlderVersionHint: true, onOpenVersions: jest.fn() });
+    const hinted = passwordProps({ versions, selectedVersionId: 'v2', error: 'Incorrect backup password.', canChooseVersion: true, showOlderVersionHint: true, onOpenVersions: jest.fn() });
 
     await rerender(wrapPage(<RestoreBackupPasswordPage {...hinted} />));
     expect(screen.getByText('Try an older version')).toBeTruthy();
@@ -109,8 +109,11 @@ describe('RestoreBackupPasswordPage', () => {
     await fireEvent.press(screen.getByRole('radio', { name: 'Revision 1' }));
     expect(picking.onSelectVersion).toHaveBeenCalledWith('v1');
 
-    await rerender(wrapPage(<RestoreBackupPasswordPage {...passwordProps({ versions, selectedVersionId: 'v1' })} />));
+    await rerender(wrapPage(<RestoreBackupPasswordPage {...passwordProps({ versions, selectedVersionId: 'v1', canChooseVersion: true })} />));
     expect(screen.getByText('Opening Revision 1')).toBeTruthy();
+    // The picker stays after the hint is gone, so another version can still be chosen.
+    expect(screen.queryByText('Try an older version')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose another version' })).toBeTruthy();
   });
 });
 

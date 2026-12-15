@@ -16,8 +16,15 @@ const SAVINGS_ADDRESS = 'g1q6k4hyrqf8dl2wqydahrtehfnlymxxk2lhqt5z';
 const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
   ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
 
-const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] = [], supported = true) => {
-  const getActivities = jest.fn(async () => ({ items: history, cursor: null, hasNext: false }));
+const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] | Activity[][] = [], supported = true) => {
+  // A flat list is one page; a list of lists is served page by page ("c1", "c2", ...).
+  const pages = (history.length > 0 && Array.isArray(history[0]) ? history : [history]) as Activity[][];
+  const getActivities = jest.fn(async (_account: unknown, _network: unknown, _filter: unknown, cursor?: string | null) => {
+    const index = cursor ? Number(cursor.slice(1)) : 0;
+    const hasNext = index < pages.length - 1;
+
+    return { items: pages[index] ?? [], cursor: hasNext ? `c${index + 1}` : null, hasNext };
+  });
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (item: { id: string }) => (item.id === SAVINGS.id ? SAVINGS_ADDRESS : 'g1self') },
     activityService: { isSupported: () => supported, getActivities },
@@ -121,6 +128,14 @@ describe('SendRecipientScreen', () => {
     await fireEvent.changeText(screen.getByLabelText('Search name or address'), 'ali');
     expect(screen.queryByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' })).toBeTruthy();
+  });
+
+  it('finds recent recipients on later history pages without Activity having paged there', async () => {
+    const received = sent('r1', 'g1self', { direction: 'in', title: 'Received', from: ADDRESS });
+    const { getActivities } = await setup({ tokenId: 'ugnot' }, [[received], [sent('h1', ADDRESS)]]);
+
+    expect(await screen.findByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
+    expect(getActivities.mock.calls.map(args => args[3])).toEqual([null, 'c1']);
   });
 
   it('shows no recent section without history support', async () => {
