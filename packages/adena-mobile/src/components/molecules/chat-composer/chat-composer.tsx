@@ -1,5 +1,5 @@
 import React, { ReactElement } from 'react';
-import { TextInput, View } from 'react-native';
+import { Text, TextInput, View } from 'react-native';
 
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import { useThemeColors } from '../../../theme';
@@ -29,20 +29,33 @@ export const ChatComposer = ({ value, onChangeText, sending, disabled = false, s
   return (
     <View style={styles.row}>
       <View style={[styles.field, disabled && styles.fieldDisabled]}>
-        <TextInput
-          testID='chat-input'
-          accessibilityLabel='Message'
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={colors.text.disabled}
-          editable={!disabled}
-          multiline
-          maxLength={CHAT_MAX_LENGTH}
-          keyboardAppearance={scheme}
-          selectionColor={colors.text.primary}
-          style={[styles.input, { color: disabled ? colors.text.disabled : colors.text.primary }]}
-        />
+        <View>
+          {/* Size from the draft, not the multiline input's native viewport. */}
+          <Text
+            style={[styles.text, styles.sizer]}
+            numberOfLines={4}
+            textBreakStrategy='simple'
+            aria-hidden
+          >
+            {value === '' || value.endsWith('\n') ? `${value}\u200b` : value}
+          </Text>
+          <TextInput
+            testID='chat-input'
+            accessibilityLabel='Message'
+            value={value}
+            onChangeText={onChangeText}
+            placeholder={placeholder}
+            placeholderTextColor={colors.text.disabled}
+            editable={!disabled}
+            multiline
+            maxLength={CHAT_MAX_LENGTH}
+            keyboardAppearance={scheme}
+            selectionColor={colors.text.primary}
+            underlineColorAndroid='transparent'
+            textBreakStrategy='simple'
+            style={[styles.text, styles.input, { color: disabled ? colors.text.disabled : colors.text.primary }]}
+          />
+        </View>
       </View>
       {sending
         ? <IconButton icon='stop' accessibilityLabel='Stop' variant='primary' onPress={onStop} testID='chat-stop' />

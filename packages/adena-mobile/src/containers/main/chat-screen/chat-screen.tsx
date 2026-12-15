@@ -52,6 +52,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   const openingSwapRef = useRef(false);
   const activeRef = useRef<AbortController | undefined>(undefined);
   const mountedRef = useRef(true);
+  const entrySignInAttemptedRef = useRef(false);
   // Each time the chat opens it starts empty, as a new conversation; the earlier ones are in the history. The server
   // conversation is started with its first question, so a chat that is only opened leaves nothing behind.
   const conversationRef = useRef<string>(undefined);
@@ -136,7 +137,8 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
 
   useEffect(() => {
     void refreshSession();
-    void refreshUsage();
+    void refreshUsage(!entrySignInAttemptedRef.current);
+    entrySignInAttemptedRef.current = true;
 
     return navigation.addListener('focus', (): void => {
       void refreshSession();
@@ -211,7 +213,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
         void refreshUsage();
       };
 
-      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal, onAccepted, ...(realmCallExecution && { realmCallExecution }) })) {
+      for await (const event of assistant.run({ ...signInScope, conversationId, prompt, signal: controller.signal, onAccepted, realmCallExecution })) {
         if (controller.signal.aborted || !isCurrentScope()) {
           break;
         }

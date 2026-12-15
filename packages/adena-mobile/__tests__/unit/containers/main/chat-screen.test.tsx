@@ -64,6 +64,9 @@ const setup = async () => {
   const done: AiRunEvent = { type: 'done', aborted: false };
   const start = jest.spyOn(service, 'startConversation').mockResolvedValue('thread-1');
   const run = jest.spyOn(service, 'run');
+
+  jest.spyOn(service, 'getRunLimits').mockResolvedValue(undefined);
+
   const token = { ...network.nativeToken, name: 'Gno.land', family: network.family, type: 'native' as const, isNative: true, networkId: network.id };
   const draftFor = async (id: string): Promise<AiTransferDraft> => ({
     kind: 'transfer',
@@ -103,7 +106,7 @@ const setup = async () => {
 describe('ChatScreen', () => {
   beforeEach(resetStores);
 
-  it('checks signed-in usage on focus without requesting another signature', async () => {
+  it('asks for a signature on entry and checks usage again on focus without another signature', async () => {
     const { env } = await setupAgent(() => []);
     const endpoint = `${BASE}/me/run-limits`;
     const response = { unlimited: false, limit: 30, used: 12, remaining: 18, resets_at: '2026-12-16T00:00:00Z' };
@@ -115,13 +118,9 @@ describe('ChatScreen', () => {
     });
     const { navigation } = await renderScreen(ChatScreen, { env });
 
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith('Sign in to Chat', expect.stringMatching(/verify you own this wallet address.*No transaction/), expect.any(Array), expect.any(Object)));
     expect(screen.queryByTestId('chat-usage')).toBeNull();
     await fireEvent.press(screen.getByTestId('chat-settings'));
-    await screen.findByRole('button', { name: 'Sign in to see usage' });
-    expect(Alert.alert).not.toHaveBeenCalled();
-    expect(env.http.calls).not.toContain(endpoint);
-
-    await fireEvent.press(screen.getByTestId('chat-usage-action'));
     expect(await screen.findByText('12 of 30 runs used')).toBeTruthy();
     expect(env.http.calls).not.toContain(`${BASE}/threads`);
 
@@ -135,6 +134,25 @@ describe('ChatScreen', () => {
     expect(Alert.alert).toHaveBeenCalledTimes(1);
   });
 
+  it('does not prompt again on focus after declining the entry signature', async () => {
+    const { env } = await setupAgent(() => []);
+
+    jest.mocked(Alert.alert).mockImplementation((_title, _message, buttons) => {
+      buttons?.find(button => button.text === 'Cancel')?.onPress?.();
+    });
+
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(await screen.findByRole('button', { name: 'Sign in to see usage' })).toBeTruthy();
+
+    await act(async () => navigation.emit('focus'));
+
+    expect(Alert.alert).toHaveBeenCalledTimes(1);
+    expect(env.http.calls).not.toContain(`${BASE}/auth/verify`);
+    expect(env.http.calls).not.toContain(`${BASE}/threads`);
+  });
+
   it('drops a late usage response when switching to a view-only account', async () => {
     const { env, network } = await setupAgent(() => []);
     const endpoint = `${BASE}/me/run-limits`;
@@ -145,8 +163,6 @@ describe('ChatScreen', () => {
 
     env.http.on(endpoint, () => pending);
     await renderScreen(ChatScreen, { env });
-    await fireEvent.press(screen.getByTestId('chat-settings'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
     await waitFor(() => expect(env.http.calls).toContain(endpoint));
 
     await act(async () => {
@@ -167,19 +183,24 @@ describe('ChatScreen', () => {
     });
     const { env } = await setupAgent(() => [], () => waiting);
     const endpoint = `${BASE}/me/run-limits`;
+    const runUrl = `${BASE}/threads/thread-1/runs`;
 
-    env.http.on(endpoint, { unlimited: false, limit: 30, used: 1, remaining: 29, resets_at: '2026-12-16T00:00:00Z' });
+    env.http.on(endpoint, () => {
+      const used = env.http.calls.includes(runUrl) ? 1 : 0;
+
+      return { unlimited: false, limit: 30, used, remaining: 30 - used, resets_at: '2026-12-16T00:00:00Z' };
+    });
     await renderScreen(ChatScreen, { env });
     await fireEvent.changeText(screen.getByTestId('chat-input'), 'Show my balance');
+    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeEnabled());
     await fireEvent.press(screen.getByTestId('chat-send'));
 
     try {
-      await waitFor(() => expect(env.http.calls).toContain(endpoint));
       await fireEvent.press(screen.getByTestId('chat-settings'));
       expect(await screen.findByText('1 of 30 runs used')).toBeTruthy();
       await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
       expect(screen.getByTestId('chat-stop')).toBeTruthy();
-      expect(env.http.calls.indexOf(endpoint)).toBeGreaterThan(env.http.calls.indexOf(`${BASE}/threads/thread-1/runs`));
+      expect(env.http.calls.lastIndexOf(endpoint)).toBeGreaterThan(env.http.calls.indexOf(runUrl));
     }
     finally {
       await act(async () => release());
@@ -195,7 +216,6 @@ describe('ChatScreen', () => {
     });
     await renderScreen(ChatScreen, { env });
     await fireEvent.press(screen.getByTestId('chat-settings'));
-    await fireEvent.press(await screen.findByRole('button', { name: 'Sign in to see usage' }));
     expect(await screen.findByText('Usage unavailable')).toBeTruthy();
 
     env.http.on(endpoint, { unlimited: true });
@@ -219,6 +239,7 @@ describe('ChatScreen', () => {
     });
     await renderScreen(ChatScreen, { env });
     await fireEvent.changeText(screen.getByTestId('chat-input'), 'Show my balance');
+    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeEnabled());
     await fireEvent.press(screen.getByTestId('chat-send'));
 
     expect(await screen.findByText(/Chat run limit reached\. Try again after/)).toBeTruthy();
@@ -1072,7 +1093,7 @@ describe('ChatScreen session accounts and realm calls', () => {
   beforeEach(resetStores);
   afterEach(() => jest.restoreAllMocks());
 
-  it('asks for an explicit realm signer and does not accept a mismatched proposal', async () => {
+  it('defaults to wallet signing without requiring the user to select it', async () => {
     const { env, run, done, network, address, ask } = await setup();
     const proposal: AiSessionProposal = {
       id: 'realm',
@@ -1091,20 +1112,14 @@ describe('ChatScreen session accounts and realm calls', () => {
     });
     await renderScreen(ChatScreen, { env });
 
-    expect(screen.queryByRole('radio', { name: 'Session' })).toBeNull();
     await ask('Call the realm');
-    await waitFor(() => expect(screen.getByTestId('chat-send')).toBeTruthy());
-    expect(run.mock.calls[0][0]).not.toHaveProperty('realmCallExecution');
-    expect(screen.queryByTestId('chat-session-proposal-realm')).toBeNull();
+    expect(await screen.findByTestId('chat-session-proposal-realm')).toBeTruthy();
+    expect(run.mock.calls[0][0]).toMatchObject({ realmCallExecution: 'wallet' });
 
-    expect(screen.queryByRole('radio', { name: 'Wallet' })).toBeNull();
     await fireEvent.press(screen.getByTestId('chat-settings'));
     expect(screen.queryByRole('radio', { name: 'Session' })).toBeNull();
-    await fireEvent.press(screen.getByRole('radio', { name: 'Wallet' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-    await ask('Call the realm with my wallet');
-    expect(await screen.findByTestId('chat-session-proposal-realm')).toBeTruthy();
-    expect(run.mock.calls[1][0]).toMatchObject({ realmCallExecution: 'wallet' });
+    await fireEvent.press(screen.getByRole('radio', { name: 'Wallet', checked: true }));
+    expect(screen.getByRole('radio', { name: 'Wallet', checked: true })).toBeTruthy();
   });
 
   it('reviews session issuance once and reports confirmation only when it is known', async () => {
@@ -1160,7 +1175,11 @@ describe('ChatScreen session accounts and realm calls', () => {
     });
     await renderScreen(ChatScreen, { env });
     await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(screen.getByRole('radio', { name: 'Wallet', checked: true })).toBeTruthy();
     await fireEvent.press(screen.getByRole('radio', { name: 'Session' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent.press(screen.getByTestId('chat-settings'));
+    expect(screen.getByRole('radio', { name: 'Session', checked: true })).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
     await ask('Call with my session');
 

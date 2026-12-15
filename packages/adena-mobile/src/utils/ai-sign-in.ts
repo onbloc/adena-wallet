@@ -14,7 +14,7 @@ export const approveAiSignIn = (signal: AbortSignal, isCurrent = (): boolean => 
   const cancel = (): void => finish(false);
 
   signal.addEventListener('abort', cancel, { once: true });
-  Alert.alert('Sign in to Chat', 'Prove you own this wallet to use Chat. This only signs a login message and does not submit a transaction.', [
+  Alert.alert('Sign in to Chat', 'Sign a message to verify you own this wallet address and use AI Chat. No transaction is sent.', [
     { text: 'Cancel', style: 'cancel', onPress: cancel },
     { text: 'Sign in', onPress: (): void => finish(true) },
   ], { cancelable: true, onDismiss: cancel });

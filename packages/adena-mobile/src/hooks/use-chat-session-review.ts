@@ -37,7 +37,7 @@ type Operation = { controller: AbortController } & (
 const SCOPE_CHANGED = 'The active wallet or network changed. Review the transaction again in the correct wallet.';
 
 interface ChatSessionReviewController {
-  mode?: AiRealmCallExecution;
+  mode: AiRealmCallExecution;
   add: (proposal: AiSessionProposal, conversationId: string, messageId: string, execution?: AiRealmCallExecution) => void;
   cancel: (messageId?: string, discard?: boolean) => void;
   refresh: (showError?: boolean) => Promise<void>;
@@ -51,7 +51,7 @@ export const useChatSessionReview = (
 ): ChatSessionReviewController => {
   const { aiSessionService: service, aiAssistantService: assistant } = useContainer();
   const toast = useToastStore(state => state.show);
-  const [mode, setMode] = useState<AiRealmCallExecution>();
+  const [mode, setMode] = useState<AiRealmCallExecution>('wallet');
   const [entries, setEntries] = useState<ReadonlyMap<string, Entry>>(() => new Map());
   const entriesRef = useRef(entries);
   const [operation, setOperation] = useState<Operation>();
@@ -404,7 +404,7 @@ export const useChatSessionReview = (
         entries: byMessage,
         allowSession,
         mode,
-        onSelectMode: selected => setMode(previous => previous === selected ? undefined : selected),
+        onSelectMode: setMode,
         session,
         now,
         busy: operation !== undefined,

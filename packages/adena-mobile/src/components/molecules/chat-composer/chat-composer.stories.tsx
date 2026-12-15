@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
+import { useState } from 'react';
 import { fn } from 'storybook/test';
 
 import { ChatComposer } from './chat-composer';
@@ -15,7 +16,24 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
 
-export const Empty: Story = { args: { value: '' } };
+export const Empty: Story = {
+  args: { value: '' },
+  render: function Editable(args) {
+    const [value, setValue] = useState(args.value);
+
+    return (
+      <ChatComposer
+        {...args}
+        value={value}
+        onChangeText={setValue}
+        onSend={(): void => {
+          args.onSend();
+          setValue('');
+        }}
+      />
+    );
+  },
+};
 
 export const Sending: Story = { args: { sending: true } };
 
