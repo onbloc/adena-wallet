@@ -494,6 +494,26 @@ describe('SwapService', () => {
       expect(env.gno.state.broadcasts).toHaveLength(0);
     });
 
+    it('GRC20 -> GNOT approves amountInMax, clears the allowance and unwraps only the guaranteed output', async () => {
+      const { service, network, account, gnot, gns, env } = await setup({ grc20Balances: { [GNS]: '100000000' }, drySwap: '("4100000" string)\n("1000000" string)\n(undefined)' });
+      const quote = await service.getQuote({ network, input: gns, output: gnot, exactType: 'EXACT_OUT', amount: '1000000' });
+      const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+      const hops = quote.routes.reduce((total, route) => total + route.hops.length, 0);
+
+      // ceil(4,100,000 x 1.005) = 4,120,500; the GNOT side is the exact output minus one unit per hop.
+      expect(prepared).toMatchObject({ maxAmountIn: '4120500', minAmountOut: String(1_000_000 - hops) });
+      await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+      const tx = Tx.decode(fromBase64(env.gno.state.broadcasts[0]));
+      const calls = tx.messages.filter(message => message.type_url === '/vm.m_call').map(message => MsgCall.decode(message.value));
+
+      expect(tx.messages).toHaveLength(4);
+      expect(calls.map(call => [call.func, call.send, call.args])).toEqual([
+        ['ExactOutSwapRoute', '', [GNS, WUGNOT, '1000000', quote.routeArr, quote.quoteArr, '4120500', String(now / 1000 + 600), '']],
+        ['Withdraw', '', [String(1_000_000 - hops)]],
+      ]);
+      expect(calls.some(call => call.func === 'Deposit')).toBe(false);
+    });
+
     it('checks the balance against amountInMax plus the fee', async () => {
       const { service, network, account, gnot, gns, env, address, quote } = await quoteOut();
       const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });

@@ -1,4 +1,4 @@
-import { formatFeeTier, HIGH_PRICE_IMPACT_PERCENT, SwapKind, SwapQuote, SwapToken } from '../domain/swap';
+import { AUTO_SLIPPAGE_PERCENT, formatFeeTier, HIGH_PRICE_IMPACT_PERCENT, routerFeeOf, SwapKind, SwapQuote, SwapToken, SwapType } from '../domain/swap';
 import { formatTokenAmount } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { formatTokenPriceUSD, formatUSD } from '../utils/price';
@@ -39,6 +39,8 @@ export interface SwapActionInput {
   quoteStatus: SwapQuoteStatus;
   canSend: boolean;
   preparing: boolean;
+  // A native Max estimate is about to replace the amount, so the current quote is not offered for review.
+  estimatingMax?: boolean;
 }
 
 export interface SwapActionState {
@@ -89,6 +91,10 @@ export const swapActionState = (input: SwapActionInput): SwapActionState => {
     return state('Waiting for previous swap…');
   }
 
+  if (input.estimatingMax) {
+    return state('Fetching quote…', SwapAction.NONE, true);
+  }
+
   switch (input.quoteStatus) {
     case SwapQuoteStatus.IDLE:
     case SwapQuoteStatus.LOADING:
@@ -126,7 +132,7 @@ export const formatSwapAmount = (value: string | number | BigNumber, significant
 
 export const displayAmount = (raw: string, decimals: number): string => new BN(raw || '0').shiftedBy(-decimals).toFixed();
 
-// "1 GNS = 0.2408 GNOT (≈$0.012)" from the quoted amounts.
+// "1 GNS = 0.2408 GNOT ($0.012)" from the quoted amounts.
 export const formatSwapRate = (quote: SwapQuote, input: SwapToken, output: SwapToken): string | undefined => {
   const amountIn = new BN(quote.amountIn).shiftedBy(-input.decimals);
   const amountOut = new BN(quote.amountOut).shiftedBy(-output.decimals);
@@ -136,7 +142,7 @@ export const formatSwapRate = (quote: SwapQuote, input: SwapToken, output: SwapT
   }
 
   const rate = amountOut.dividedBy(amountIn);
-  const usd = input.priceUsd ? ` (≈${formatTokenPriceUSD(input.priceUsd)})` : '';
+  const usd = input.priceUsd ? ` (${formatTokenPriceUSD(input.priceUsd)})` : '';
 
   return `1 ${input.symbol} = ${formatSwapAmount(rate)} ${output.symbol}${usd}`;
 };
@@ -188,4 +194,64 @@ export const buildRouteViews = (quote: SwapQuote, tokens: SwapToken[]): SwapRout
       ...route.hops.map(hop => ({ symbol: symbolOf(hop.tokenOut), fee: formatFeeTier(hop.fee) })),
     ],
   }));
+};
+
+// The card the keypad edits: the pay card fixes the input (EXACT_IN), the receive card the output (EXACT_OUT).
+export type SwapSide = 'sell' | 'buy';
+
+export const exactTypeOfSide = (side: SwapSide): SwapType => (side === 'sell' ? SwapType.EXACT_IN : SwapType.EXACT_OUT);
+
+export interface SwapQuoteRequestKey {
+  exactType: SwapType;
+  // Raw amount of the exact side as typed now.
+  amount: string;
+  inputTokenId?: string;
+  outputTokenId?: string;
+}
+
+// Only a quote for the current side, amount and pair may be shown or reviewed; a late one for an earlier input is dropped.
+export const isQuoteForRequest = (quote: SwapQuote | undefined, request: SwapQuoteRequestKey): quote is SwapQuote =>
+  quote !== undefined
+  && quote.exactType === request.exactType
+  && quote.requestedAmount === request.amount
+  && quote.inputTokenId === request.inputTokenId
+  && quote.outputTokenId === request.outputTokenId;
+
+// Raw amount a card starts from when it becomes the exact side: the estimate it was showing, if any.
+export const carriedAmountOnFocus = (quote: SwapQuote | undefined, side: SwapSide): string | undefined =>
+  quote ? (side === 'sell' ? quote.amountIn : quote.amountOut) : undefined;
+
+// The router fee in USD when the output token has a price ("$0.53"), else in the token ("0.0104 GNS"); undefined without a fee.
+export const formatRouterFee = (quote: Pick<SwapQuote, 'exactType' | 'requestedAmount' | 'amountOut' | 'routerFeeBps'>, output: SwapToken): string | undefined => {
+  const net = quote.exactType === SwapType.EXACT_OUT ? quote.requestedAmount : quote.amountOut;
+  const fee = routerFeeOf(net, quote.routerFeeBps);
+
+  if (fee === '0') {
+    return undefined;
+  }
+
+  const amount = new BN(fee).shiftedBy(-output.decimals);
+
+  return output.priceUsd ? formatUSD(amount.multipliedBy(output.priceUsd).toNumber()) : `${formatSwapAmount(amount)} ${output.symbol}`;
+};
+
+// "Auto · 0.5%" or "1%", as the settings row shows the saved slippage.
+export const formatSlippageSetting = (slippage: number | null): string =>
+  (slippage === null ? `Auto · ${formatPercent(AUTO_SLIPPAGE_PERCENT)}` : formatPercent(slippage));
+
+export interface SwapCompletion {
+  kind: SwapKind;
+  exactType: SwapType;
+  // Display amounts with symbols, e.g. "50 GNOT".
+  paid: string;
+  received: string;
+}
+
+// The toast once a swap lands; "~" marks the estimated side (the output of EXACT_IN, the input of EXACT_OUT).
+export const swapCompletionMessage = ({ kind, exactType, paid, received }: SwapCompletion): string => {
+  if (kind === SwapKind.WRAP || kind === SwapKind.UNWRAP) {
+    return `${kind === SwapKind.WRAP ? 'Wrapped' : 'Unwrapped'} ${paid} for ${received}.`;
+  }
+
+  return exactType === SwapType.EXACT_OUT ? `Swapped ~${paid} for ${received}.` : `Swapped ${paid} for ~${received}.`;
 };

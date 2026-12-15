@@ -14,18 +14,12 @@ const props = (overrides: Partial<SwapSettingsSheetProps> = {}): SwapSettingsShe
   visible: true,
   autoSlippage: true,
   autoSlippageLabel: '0.5%',
-  slippageValueLabel: '0.50%',
-  deadlineValueLabel: '10 minutes',
+  slippageValueLabel: 'Auto · 0.5%',
   slippageText: '',
-  deadlineText: '10',
-  slippageValid: true,
-  deadlineValid: true,
-  canSave: false,
   onSelectAuto: jest.fn(),
   onSelectCustom: jest.fn(),
   onChangeSlippage: jest.fn(),
-  onChangeDeadline: jest.fn(),
-  onSave: jest.fn(),
+  onCommitSlippage: jest.fn(),
   onClose: jest.fn(),
   ...overrides,
 });
@@ -34,33 +28,26 @@ const renderSheet = (overrides: Partial<SwapSettingsSheetProps> = {}, scheme: Co
   render(withScheme(scheme, <SafeAreaProvider initialMetrics={metrics}><SwapSettingsSheet {...props(overrides)} /></SafeAreaProvider>));
 
 describe('SwapSettingsSheet', () => {
-  it('shows the Auto badge, the slippage value and the deadline without row icons', async () => {
-    await renderSheet();
+  it('shows only the max slippage row with its saved value, and Close instead of Save or a deadline', async () => {
+    const onClose = jest.fn();
 
-    expect(screen.getByText('Auto')).toBeTruthy();
-    expect(screen.getByText('0.50%')).toBeTruthy();
-    expect(screen.getByText('10 minutes')).toBeTruthy();
-    await renderSheet({ autoSlippage: false, slippageValueLabel: '1.00%' });
-    expect(screen.queryByText('Auto')).toBeNull();
+    await renderSheet({ onClose });
+    expect(screen.getByText('Swap settings')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Max slippage, Auto · 0.5%' })).toBeTruthy();
+    ['Swap deadline', 'Save', 'Swap protection'].forEach(label => expect(screen.queryByText(label)).toBeNull());
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await renderSheet({ autoSlippage: false, slippageValueLabel: '1%' });
+    expect(screen.getByRole('button', { name: 'Max slippage, 1%' })).toBeTruthy();
   });
 
-  it('keeps Save secondary and disabled until something changed', async () => {
-    const onSave = jest.fn();
-
-    await renderSheet({ onSave });
-    expect(screen.getByTestId('swap-settings-save').props.accessibilityState).toMatchObject({ disabled: true });
-    await renderSheet({ onSave, canSave: true });
-    await fireEvent.press(screen.getByTestId('swap-settings-save'));
-    expect(onSave).toHaveBeenCalledTimes(1);
-  });
-
-  it('goes back to the rows on Done and returns to them on reopen', async () => {
+  it('goes back to the rows from the editor and returns to them on reopen', async () => {
     const view = await renderSheet();
 
-    await fireEvent.press(screen.getByTestId('swap-settings-deadline-row'));
-    expect(screen.getByText('Swap deadline')).toBeTruthy();
-    expect(screen.getByLabelText('Minutes').props.keyboardType).toBe('number-pad');
-    await fireEvent.press(screen.getByTestId('swap-settings-done'));
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.getByText('Slippage Settings')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('swap-settings-back'));
     expect(screen.getByText('Swap settings')).toBeTruthy();
 
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
@@ -95,14 +82,36 @@ describe('SwapSettingsSheet', () => {
     expect(onSelectCustom).toHaveBeenCalledTimes(1);
   });
 
-  it('leaves out the close button and leaves the slippage editor with Done', async () => {
-    await renderSheet({ receiveAtLeastLabel: 'Receive at least 4.1 GNS' });
+  it('closes the whole sheet from the slippage editor', async () => {
+    const onClose = jest.fn();
 
-    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    await renderSheet({ receiveAtLeastLabel: 'Receive at least 4.1 GNS', onClose });
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
-    expect(screen.getByTestId('swap-settings-done').props.accessibilityLabel).toBe('Done');
-    await fireEvent.press(screen.getByTestId('swap-settings-done'));
+    expect(screen.queryByText('Done')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('stores the edited value when the editor is left by back, blur or submit, with the in-effect value as placeholder', async () => {
+    const onCommitSlippage = jest.fn();
+
+    await renderSheet({ onCommitSlippage, autoSlippage: false, slippageText: '', slippagePlaceholder: '1.00' });
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    expect(screen.getByLabelText('Slippage (%)').props.placeholder).toBe('1.00');
+    await fireEvent(screen.getByLabelText('Slippage (%)'), 'blur');
+    expect(onCommitSlippage).toHaveBeenCalledTimes(1);
+    await fireEvent(screen.getByLabelText('Slippage (%)'), 'submitEditing');
+    expect(onCommitSlippage).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Swap settings')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
+    await fireEvent.press(screen.getByTestId('swap-settings-back'));
+    expect(onCommitSlippage).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a high-slippage warning on the rows', async () => {
+    await renderSheet({ autoSlippage: false, slippageValueLabel: '10%', slippageWarning: 'High slippage: your swap may be front-run and fill at a worse price.' });
+
+    expect(screen.getByText(/may be front-run/)).toBeTruthy();
   });
 
   it('shows Auto in the stepper as plain text, without the accent pill', async () => {
@@ -120,15 +129,5 @@ describe('SwapSettingsSheet', () => {
     await fireEvent.press(screen.getByTestId('swap-settings-slippage-row'));
     await fireEvent.press(screen.getByTestId('swap-settings-auto'));
     expect(onSelectAuto).toHaveBeenCalledTimes(1);
-  });
-
-  it.each<ColorScheme>(['light', 'dark'])('paints the Auto badge with the %s accent', async (scheme) => {
-    const colors = themeColors[scheme];
-
-    await renderSheet({}, scheme);
-    const badge = screen.getByText('Auto');
-
-    expect(badge).toHaveStyle({ color: colors.text.inverse });
-    expect(StyleSheet.flatten(screen.getByTestId('swap-settings-auto-badge').props.style)).toMatchObject({ backgroundColor: colors.action.primary });
   });
 });

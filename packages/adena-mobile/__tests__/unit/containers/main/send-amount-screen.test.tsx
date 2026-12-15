@@ -25,7 +25,7 @@ import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
-import { PendingReconciliation, TransactionService } from '../../../../src/services/transaction.service';
+import { PendingReconciliation, SignAndBroadcastOptions, TransactionService } from '../../../../src/services/transaction.service';
 import { writeJson } from '../../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
@@ -50,6 +50,9 @@ const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } =>
 
 // Survives a simulated restart, which only resets the in-memory store.
 let keyValueStore = new MemoryKeyValueStore();
+// The wallet's live selection; a test changes it the way a dApp request switches networks.
+let currentNetwork = NETWORK;
+let currentAccount = ACCOUNT;
 
 const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   account: ACCOUNT,
@@ -80,7 +83,8 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   const { Wrapper } = createWrapper({
     transactionService,
     pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
-    accountService: { getAccounts: () => [], getAddress: () => 'g1self' },
+    accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
+    networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
   }, client);
   const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
@@ -100,6 +104,8 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
 describe('SendAmountScreen', () => {
   beforeEach(() => {
     keyValueStore = new MemoryKeyValueStore();
+    currentNetwork = NETWORK;
+    currentAccount = ACCOUNT;
     usePendingBroadcastStore.setState({ entries: {} });
   });
 
@@ -143,13 +149,13 @@ describe('SendAmountScreen', () => {
     expect(screen.queryByText(/^Send [0-9]/)).toBeNull();
   });
 
-  it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
+  it('keeps formatting the fee with the reviewed network after the current network is reloaded', async () => {
     const { rerender } = await setup();
 
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
     await screen.findByTestId('review-confirm');
-    jest.mocked(useWalletAssets).mockReturnValue(walletAssets({ ...NETWORK, id: 'other', feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } }));
+    jest.mocked(useWalletAssets).mockReturnValue(walletAssets({ ...NETWORK, feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } }));
     await rerender();
 
     expect(screen.getByText(/^0\.\d+ GNOT$/)).toBeTruthy();
@@ -524,7 +530,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
@@ -542,7 +548,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
     });
 
@@ -678,5 +684,143 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
     expect(transactionService.createTransferDraft).not.toHaveBeenCalled();
+  });
+});
+
+describe('SendAmountScreen when the selected network or account changes under the review', () => {
+  beforeEach(() => {
+    keyValueStore = new MemoryKeyValueStore();
+    currentNetwork = NETWORK;
+    currentAccount = ACCOUNT;
+    usePendingBroadcastStore.setState({ entries: {} });
+  });
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  const OTHER_NETWORK = { ...NETWORK, id: 'other', chainId: 'other' };
+
+  const openReview = async (): Promise<void> => {
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByTestId('review-confirm');
+  };
+
+  const switchTo = async (rerender: () => unknown, network = OTHER_NETWORK, account = ACCOUNT): Promise<void> => {
+    currentNetwork = network;
+    currentAccount = account;
+    jest.mocked(useWalletAssets).mockReturnValue({ ...walletAssets(network), account });
+    await rerender();
+  };
+
+  it('closes an open review when the network changes', async () => {
+    const { transactionService, rerender } = await setup();
+
+    await openReview();
+    await switchTo(rerender);
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('closes an open review when the account changes', async () => {
+    const { transactionService, rerender } = await setup();
+
+    await openReview();
+    await switchTo(rerender, NETWORK, { ...ACCOUNT, id: 'acc-2' });
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('drops an estimate that finishes after the network changed', async () => {
+    const { transactionService, rerender } = await setup();
+    const slow = deferred<FeeEstimate>();
+
+    transactionService.estimateFee.mockImplementationOnce(() => slow.promise);
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await switchTo(rerender);
+    await act(async () => slow.resolve(ESTIMATE));
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+  });
+
+  it('signs nothing when the network changed before the screen re-rendered', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await openReview();
+    currentNetwork = OTHER_NETWORK;
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo).not.toHaveBeenCalled();
+  });
+
+  it('signs nothing when the network changes while the funds check runs', async () => {
+    const { transactionService, navigation, rerender } = await setup();
+    const funds = deferred<undefined>();
+    let signed = false;
+
+    await openReview();
+    transactionService.assertSufficientFunds.mockImplementationOnce(() => funds.promise);
+    transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+      (options as SignAndBroadcastOptions).beforeSign?.();
+      signed = true;
+      return { hash: 'h', height: '1', committed: true };
+    });
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo(rerender);
+    await act(async () => funds.resolve(undefined));
+
+    expect(signed).toBe(false);
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo).not.toHaveBeenCalled();
+  });
+
+  it('keeps a review whose send is in flight and lets the result decide', async () => {
+    const { transactionService, navigation, rerender } = await setup();
+    const broadcast = deferred<BroadcastResult>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo(rerender);
+
+    expect(screen.getByTestId('review-confirm')).toBeTruthy();
+    await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(transactionService.signAndBroadcast.mock.calls[0][2]).toBe(NETWORK);
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the review without an error when a send in flight fails after the network changed', async () => {
+    const { transactionService, rerender } = await setup();
+    const broadcast = deferred<BroadcastResult>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise.then(() => {
+      throw new AppError(AppErrorCode.TRANSACTION_FAILED, 'insufficient funds');
+    }));
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo(rerender);
+    await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(screen.queryByText('insufficient funds')).toBeNull();
+  });
+
+  it('sends normally while the selection is unchanged', async () => {
+    const { transactionService, navigation, rerender } = await setup();
+
+    await openReview();
+    await switchTo(rerender, NETWORK, ACCOUNT);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
   });
 });

@@ -5,7 +5,7 @@ import { useScreenReaderEnabled } from '../../../hooks/use-screen-reader-enabled
 import { SwapAction, SwapActionState } from '../../../presenters/swap.presenter';
 import { useThemeColors } from '../../../theme';
 import { Button, Icon, IconButton, Spinner, Text } from '../../atoms';
-import { EmptyState, FeeSelector, FeeSelectorProps, InlineAlert, KeypadKey, KeyValueRow, NumericKeypad, Screen, TopBar } from '../../molecules';
+import { BottomSheet, EmptyState, InlineAlert, KeypadKey, NumericKeypad, Screen, TopBar } from '../../molecules';
 import { useStyles } from './swap.styles';
 import { SwapSettingsSheet, SwapSettingsSheetProps } from './swap-settings-sheet';
 import { SwapTokenSheet, SwapTokenSheetProps, SwapTokenView } from './swap-token-sheet';
@@ -23,19 +23,37 @@ export interface SwapSideView {
   focused?: boolean;
 }
 
+export interface SwapReviewRow {
+  label: string;
+  value: string;
+  // Label above the value, as the rate is drawn.
+  stacked?: boolean;
+  // Also shown while the details are collapsed.
+  pinned?: boolean;
+}
+
+export interface SwapReviewSide {
+  // Read out with the amount only, e.g. "You receive (estimated)".
+  caption: string;
+  amountLabel: string;
+  fiatLabel?: string;
+}
+
 export interface SwapReviewView {
-  // "You're swapping" / "Swap" unless a wrap or unwrap names itself.
-  title?: string;
-  confirmLabel?: string;
-  // The caption is read out with the amount only, e.g. "You pay (max)".
-  pay: { caption: string; token: SwapTokenView; amountLabel: string; fiatLabel?: string };
-  receive: { caption: string; token: SwapTokenView; amountLabel: string; fiatLabel?: string };
-  // Shown with the fee selector under "Show more".
-  rows: { label: string; value: string; multiline?: boolean; emphasis?: boolean }[];
-  // The selected tier's fee, e.g. "<$0.01" or "0.0105 GNOT".
-  networkFeeLabel?: string;
+  // "You’re swapping", or the wrap or unwrap naming itself.
+  title: string;
+  // Quote source under the title, e.g. "GnoSwap".
+  providerLabel?: string;
+  confirmLabel: string;
+  // e.g. "Submitting swap…" while the transaction is sent.
+  submittingLabel: string;
+  pay: SwapReviewSide;
+  receive: SwapReviewSide;
+  // In display order; Show more reveals the rows that are not pinned.
+  rows: SwapReviewRow[];
   warning?: string;
-  fee: FeeSelectorProps;
+  // The selected fee can no longer pay for the transaction.
+  feeTooLow?: boolean;
 }
 
 export interface SwapPageProps {
@@ -43,7 +61,7 @@ export interface SwapPageProps {
   onOpenSettings: () => void;
   // Shown instead of the form on networks without GnoSwap.
   unavailable?: { title: string; description: string };
-  // Quote source at the top right, e.g. "GnoSwap".
+  // Network of the trade at the top right, e.g. "Gno.land".
   providerLabel?: string;
   sell: SwapSideView;
   buy: SwapSideView;
@@ -78,7 +96,7 @@ export interface SwapPageProps {
 const COMPACT_HEIGHT = 700;
 const COMPACT_KEY_HEIGHT = 44;
 
-// Android back steps out of the review or pending view instead of closing the modal.
+// Android back steps out of the pending view instead of closing the modal.
 const useHardwareBack = (handler: () => void): void => {
   const handlerRef = useRef(handler);
 
@@ -222,89 +240,119 @@ const SwapCard = ({ caption, side, label, onSelect, onFocus, testID, selectTestI
   );
 };
 
-// "You pay (max)" → "Max": the qualifier is drawn, as the amount alone would read as exact.
-const captionQualifier = (caption: string): string | undefined => {
-  const qualifier = /\(([^)]+)\)/.exec(caption)?.[1];
+// Share of the window the review body may take, so the buttons stay on screen with the details expanded.
+const REVIEW_BODY_MAX_RATIO = 0.62;
 
-  return qualifier ? qualifier.charAt(0).toUpperCase() + qualifier.slice(1) : undefined;
-};
-
-const ReviewSide = ({ side }: { side: SwapReviewView['pay'] }): ReactElement => {
+const ReviewCard = ({ side, testID }: { side: SwapReviewSide; testID: string }): ReactElement => {
   const styles = useStyles();
-  const qualifier = captionQualifier(side.caption);
 
   return (
-    <View style={styles.reviewSide} accessible accessibilityLabel={`${side.caption}, ${side.amountLabel}${side.fiatLabel ? `, ${side.fiatLabel}` : ''}`}>
-      <Text variant='display' tabular selectable style={styles.reviewAmount}>{side.amountLabel}</Text>
-      {(side.fiatLabel || qualifier) && (
-        <Text variant='body' color='secondary' tabular>{[side.fiatLabel, qualifier].filter(Boolean).join(' · ')}</Text>
-      )}
+    <View style={styles.reviewCard} accessible accessibilityLabel={`${side.caption}, ${side.amountLabel}${side.fiatLabel ? `, ${side.fiatLabel}` : ''}`} testID={testID}>
+      <Text variant='title' tabular selectable numberOfLines={1} adjustsFontSizeToFit style={styles.reviewAmount}>{side.amountLabel}</Text>
+      {side.fiatLabel && <Text variant='body' color='secondary' tabular>{side.fiatLabel}</Text>}
     </View>
   );
 };
 
-interface SwapReviewProps {
-  review: SwapReviewView;
+const ReviewRow = ({ row }: { row: SwapReviewRow }): ReactElement => {
+  const styles = useStyles();
+
+  if (row.stacked) {
+    return (
+      <View style={styles.reviewRowStacked} accessible accessibilityLabel={`${row.label}, ${row.value}`}>
+        <Text variant='meta' color='secondary'>{row.label}</Text>
+        <Text variant='body' tabular selectable>{row.value}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.reviewRow} accessible accessibilityLabel={`${row.label}, ${row.value}`}>
+      <Text variant='row' style={styles.reviewRowLabel}>{row.label}</Text>
+      <Text variant='meta' color='secondary' tabular selectable align='right' style={styles.reviewRowValue}>{row.value}</Text>
+    </View>
+  );
+};
+
+interface SwapReviewSheetProps {
+  review?: SwapReviewView;
   confirming: boolean;
   error?: string;
   onConfirm: () => void;
   onBack: () => void;
 }
 
-// "You're swapping": both amounts, the key limit and the network fee; Show more adds the rest and the fee tiers.
-const SwapReview = ({ review, confirming, error, onConfirm, onBack }: SwapReviewProps): ReactElement => {
+// "You’re swapping" sheet over the form: both amounts, the network fee, and the rest under Show more.
+const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapReviewSheetProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
+  const { height } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
-  // The minimum received / maximum sent protects the swap, so it never hides behind Show more.
-  const shownRows = expanded ? review.rows : review.rows.filter(row => row.emphasis);
-  const feeLabel = review.networkFeeLabel ?? review.fee.options.find(option => option.tier === review.fee.selected)?.feeLabel;
+  // The last review stays drawn while the sheet slides away.
+  const [shown, setShown] = useState(review);
 
-  useHardwareBack(() => {
-    if (!confirming) {
-      onBack();
+  if (review && review !== shown) {
+    setShown(review);
+  }
+
+  // Each review opens collapsed.
+  const [wasOpen, setWasOpen] = useState(Boolean(review));
+
+  if (Boolean(review) !== wasOpen) {
+    setWasOpen(Boolean(review));
+
+    if (review) {
+      setExpanded(false);
     }
-  });
+  }
+
+  const current = review ?? shown;
+  const rows = current ? (expanded ? current.rows : current.rows.filter(row => row.pinned)) : [];
 
   return (
-    <Screen
-      header={<TopBar onBack={confirming ? undefined : onBack} />}
-      footer={(
-        <Button
-          label={review.confirmLabel ?? 'Swap'}
-          loadingLabel='Broadcasting…'
-          loading={confirming}
-          disabled={review.fee.tooLow}
-          onPress={onConfirm}
-          testID='review-confirm'
-        />
-      )}
-      testID='swap-review'
+    <BottomSheet
+      visible={Boolean(review)}
+      title={current?.title ?? ''}
+      description={current?.providerLabel}
+      hideClose
+      dismissible={!confirming}
+      onClose={onBack}
     >
-      <Text variant='largeTitle' accessibilityRole='header' style={styles.reviewTitle}>{review.title ?? 'You’re swapping'}</Text>
-      <View style={styles.reviewAmounts}>
-        <ReviewSide side={review.pay} />
-        <Icon name='arrowDown' size={22} color={colors.icon.primary} />
-        <ReviewSide side={review.receive} />
-      </View>
-      <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={styles.showMore} testID='swap-review-more'>
-        <Text variant='meta' color='secondary'>{expanded ? 'Show less' : 'Show more'}</Text>
-        <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={16} color={colors.icon.primary} />
-      </Pressable>
-      <View style={styles.networkFee} testID='swap-review-network-fee'>
-        <Icon name='info' size={20} color={colors.icon.primary} />
-        <Text variant='row' style={styles.networkFeeLabel}>Network fee</Text>
-        <Text variant='meta' color='secondary' tabular>{feeLabel ?? '—'}</Text>
-      </View>
-      {shownRows.length > 0 && (
-        <View style={styles.details}>
-          {shownRows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} emphasis={row.emphasis} />)}
-        </View>
+      {current && (
+        <>
+          <ScrollView
+            style={{ maxHeight: Math.round(height * REVIEW_BODY_MAX_RATIO) }}
+            contentContainerStyle={styles.reviewBody}
+            keyboardShouldPersistTaps='handled'
+            nestedScrollEnabled
+            testID='swap-review'
+          >
+            <ReviewCard side={current.pay} testID='swap-review-pay' />
+            <Icon name='arrowDown' size={16} color={colors.icon.secondary} />
+            <ReviewCard side={current.receive} testID='swap-review-receive' />
+            <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={styles.showMore} testID='swap-review-more'>
+              <Text variant='row'>{expanded ? 'Show less' : 'Show more'}</Text>
+            </Pressable>
+            <View testID='swap-review-details'>
+              {rows.map(row => <ReviewRow key={row.label} row={row} />)}
+            </View>
+            {current.warning && <InlineAlert tone='warning' title={current.warning} />}
+            {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
+          </ScrollView>
+          <View style={styles.reviewActions}>
+            {confirming
+              // Back is hidden while the transaction is sent; only the progress shows.
+              ? <Button label={current.confirmLabel} tone='secondary' loading loadingLabel={current.submittingLabel} testID='review-confirm' />
+              : (
+                  <>
+                    <Button label='Back' tone='secondary' fullWidth={false} onPress={onBack} testID='review-back' />
+                    <Button label={current.confirmLabel} disabled={current.feeTooLow} onPress={onConfirm} style={styles.reviewConfirm} testID='review-confirm' />
+                  </>
+                )}
+          </View>
+        </>
       )}
-      {expanded && <FeeSelector {...review.fee} />}
-      {review.warning && <InlineAlert tone='warning' title={review.warning} />}
-      {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
-    </Screen>
+    </BottomSheet>
   );
 };
 
@@ -368,10 +416,6 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
 
   if (props.pending) {
     return <SwapPending pending={props.pending} notice={props.notice} onClose={props.onClosePending ?? props.onClose} />;
-  }
-
-  if (props.review) {
-    return <SwapReview review={props.review} confirming={props.confirming} error={props.reviewError} onConfirm={props.onConfirm} onBack={props.onCloseReview} />;
   }
 
   return (
@@ -444,6 +488,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
         </View>
         <SwapTokenSheet {...props.tokenSheet} />
         <SwapSettingsSheet {...props.settingsSheet} />
+        <SwapReviewSheet review={props.review} confirming={props.confirming} error={props.reviewError} onConfirm={props.onConfirm} onBack={props.onCloseReview} />
       </Screen>
     </View>
   );
