@@ -90,13 +90,13 @@ describe('GnoHistoryRepository', () => {
       expect(items[0]).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
     });
 
-    it('reads the executed amounts from the transaction detail', async () => {
+    it('reads the executed amounts from the transaction detail, as the GNOT wrapped for the route', async () => {
       const { http, repository } = setup();
 
       http.on(`${API}/v1/transactions/${SWAP_HASH}`, swapDetail);
 
       expect(await repository.getSwap(SWAP_HASH, network)).toEqual({
-        sent: { value: '62000000', denom: 'gno.land/r/gnoland/wugnot.wugnot' },
+        sent: { value: '62000000', denom: 'ugnot' },
         received: { value: '252169066', denom: 'gno.land/r/gnoswap/gns.GNS' },
       });
     });

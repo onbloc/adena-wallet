@@ -3,14 +3,11 @@ import React, { ReactElement, useEffect, useState } from 'react';
 
 import { RecipientItem, SendRecipientPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
-import { ActivityFilterKind } from '../../../domain/activity';
+import { useRecentRecipients } from '../../../hooks/use-recent-recipients';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { recentRecipients } from '../../../presenters/activity.presenter';
-import { useActivitiesQuery } from '../../../queries/activity.queries';
 import { formatAddress } from '../../../utils/address';
 
-const ALL_ACTIVITY = { kind: ActivityFilterKind.ALL } as const;
 const RECENT_LIMIT = 3;
 
 export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendRecipient'>): ReactElement => {
@@ -19,9 +16,11 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   const { accountService, chainRegistry, addressBookService } = useContainer();
   const { accounts, account: current, address: currentAddress, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
+  // Own wallets are left to "Your wallets", so no recipient is listed twice.
+  const ownAddresses = [currentAddress, ...accounts.map(item => accountService.getAddress(item, network))].filter(Boolean);
   // Recent recipients come from the account's on-chain send history (shared with Activity), so they follow
   // the account across devices and reinstalls; networks without a history API show none.
-  const history = useActivitiesQuery(current, network, ALL_ACTIVITY);
+  const recentAddresses = useRecentRecipients(current, network, RECENT_LIMIT, ownAddresses);
 
   const [appliedScan, setAppliedScan] = useState<string>();
 
@@ -58,9 +57,7 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   // Saved and own entries narrow by name or address as the user types.
   const needle = trimmed.toLowerCase();
   const matches = (item: RecipientItem): boolean => needle.length === 0 || item.label.toLowerCase().includes(needle) || item.address.includes(needle);
-  // Own wallets are left to "Your wallets", so no recipient is listed twice.
-  const ownAddresses = [currentAddress, ...accounts.map(item => accountService.getAddress(item, network))].filter(Boolean);
-  const recent = recentRecipients(history.data?.pages, RECENT_LIMIT, ownAddresses)
+  const recent = recentAddresses
     .map(item => ({ key: item, label: addressBookService.findByAddress(item)?.name ?? formatAddress(item), address: item }))
     .filter(matches);
   const addressBook = addressBookService.getEntriesFor(network)

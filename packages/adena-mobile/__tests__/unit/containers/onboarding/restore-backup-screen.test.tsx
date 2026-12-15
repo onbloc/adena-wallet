@@ -74,11 +74,33 @@ describe('RestoreBackupPasswordScreen versions', () => {
     expect(screen.getByRole('radio', { name: /^Revision 2 · .+, Latest$/ })).toBeTruthy();
     await fireEvent.press(screen.getByRole('radio', { name: /^Revision 1 · / }));
     expect(screen.queryByText('Try an older version')).toBeNull();
+    expect(screen.getByTestId('restore-backup-choose-version')).toBeTruthy();
     expect(screen.getByTestId('restore-backup-version')).toHaveTextContent(/^Opening Revision 1 · /);
 
     await fireEvent.press(screen.getByTestId('restore-backup-submit'));
     await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallets'));
     expect(useOnboardingStore.getState().restoreBackup?.revision).toBe(1);
+  });
+
+  it('keeps the version picker after a version is chosen, back to the latest too', async () => {
+    await renderScreen(await backedUpTwice());
+    await submit('not the backup password');
+    await screen.findByText('Incorrect backup password.');
+
+    // The wrong older version rejects the password; another one can still be picked.
+    await fireEvent.press(screen.getByTestId('restore-backup-choose-version'));
+    await fireEvent.press(screen.getByRole('radio', { name: /^Revision 1 · / }));
+    await submit(SECOND_PASSWORD);
+    await screen.findByText('Incorrect backup password.');
+    expect(screen.queryByText('Try an older version')).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('restore-backup-choose-version'));
+    await fireEvent.press(screen.getByRole('radio', { name: /^Revision 2 · / }));
+    expect(screen.queryByTestId('restore-backup-version')).toBeNull();
+    expect(screen.getByTestId('restore-backup-choose-version')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('restore-backup-submit'));
+    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('RestoreWallets'));
+    expect(useOnboardingStore.getState().restoreBackup?.revision).toBe(2);
   });
 
   it('opens the newest version by default', async () => {

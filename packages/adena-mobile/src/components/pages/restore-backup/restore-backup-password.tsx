@@ -22,6 +22,8 @@ export interface RestoreBackupPasswordPageProps {
   // since an older version may still open with an earlier backup password.
   versions?: RestoreBackupVersionOption[];
   selectedVersionId?: string;
+  // Stays on once unlocked, so the user can switch versions again (back to the latest too).
+  canChooseVersion?: boolean;
   showOlderVersionHint?: boolean;
   versionSheetVisible?: boolean;
   onOpenVersions?: () => void;
@@ -110,13 +112,15 @@ export const RestoreBackupPasswordPage = (props: RestoreBackupPasswordPageProps)
         error={props.error}
         testID='restore-backup-password'
       />
-      {props.showOlderVersionHint && versions.length > 1 && (
+      {props.canChooseVersion && versions.length > 1 && (
         <View style={styles.hint}>
-          <InlineAlert
-            tone='info'
-            title='Try an older version'
-            description='This backup has older versions. If you set a different backup password before, an older version may open with it.'
-          />
+          {props.showOlderVersionHint && (
+            <InlineAlert
+              tone='info'
+              title='Try an older version'
+              description='This backup has older versions. If you set a different backup password before, an older version may open with it.'
+            />
+          )}
           <Button label='Choose another version' tone='secondary' onPress={props.onOpenVersions} disabled={props.submitting} testID='restore-backup-choose-version' />
         </View>
       )}

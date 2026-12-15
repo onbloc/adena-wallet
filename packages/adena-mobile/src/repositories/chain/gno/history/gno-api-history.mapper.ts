@@ -57,6 +57,33 @@ const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = '')
 
 const isPositive = (amount?: ActivityAmount): amount is ActivityAmount => Boolean(amount && amount.denom && /^\d+$/.test(amount.value) && /[1-9]/.test(amount.value));
 
+// wugnot minted (Deposit) or burned (Withdraw) across the transaction detail's grc20 actions.
+const wugnotTotal = (actions: TransactionAction[], type: 'mint' | 'burn'): { total: bigint; denom?: string } => {
+  let total = 0n;
+  let denom: string | undefined;
+
+  for (const action of actions) {
+    if (action.tag !== 'grc20' || action.type !== type) {
+      continue;
+    }
+
+    for (const asset of action.assets ?? []) {
+      const assetDenom = stripTokenSequence(asset.assetType ?? '');
+
+      if (asset.key === 'amount' && WUGNOT_TOKEN.test(assetDenom) && /^\d+$/.test(asset.value ?? '')) {
+        total += BigInt(asset.value as string);
+        denom = assetDenom;
+      }
+    }
+  }
+
+  return { total, denom };
+};
+
+// A wugnot side fully covered by a wrap in the same transaction is reported as GNOT; a partly covered one stays wugnot.
+const asNativeIfWrapped = (amount: ActivityAmount, wrapped: { total: bigint }): ActivityAmount =>
+  WUGNOT_TOKEN.test(amount.denom) && wrapped.total >= BigInt(amount.value) ? { value: amount.value, denom: NATIVE_DENOM } : amount;
+
 // Executed amounts of a GnoSwap swap from the transaction detail (the account list reports 0 for swaps).
 // Several swap actions (split routes) are summed per side.
 export const swapFromActions = (actions: TransactionAction[]): ActivitySwap | null => {
@@ -86,7 +113,15 @@ export const swapFromActions = (actions: TransactionAction[]): ActivitySwap | nu
   const sent = totals.amountIn ?? undefined;
   const received = totals.amountOut ?? undefined;
 
-  return isPositive(sent) && isPositive(received) ? { sent, received } : null;
+  if (!isPositive(sent) || !isPositive(received)) {
+    return null;
+  }
+
+  // GNOT wrapped into the route (or the route's wugnot unwrapped) in the same transaction is what the wallet spent or got.
+  return {
+    sent: asNativeIfWrapped(sent, wugnotTotal(actions, 'mint')),
+    received: asNativeIfWrapped(received, wugnotTotal(actions, 'burn')),
+  };
 };
 
 // Both sides of a 1:1 wrap (GNOT -> wugnot) or unwrap (wugnot -> GNOT) of `value`.
@@ -99,25 +134,9 @@ const wrapSides = (value: string, wrappedDenom: string, unwrap: boolean): Activi
 
 // Wrapped amount of a wugnot Deposit (mint) or Withdraw (burn) from the transaction detail.
 export const wrapFromActions = (actions: TransactionAction[], unwrap: boolean): ActivitySwap | null => {
-  let total = 0n;
-  let wrappedDenom: string | undefined;
+  const { total, denom } = wugnotTotal(actions, unwrap ? 'burn' : 'mint');
 
-  for (const action of actions) {
-    if (action.tag !== 'grc20' || action.type !== (unwrap ? 'burn' : 'mint')) {
-      continue;
-    }
-
-    for (const asset of action.assets ?? []) {
-      const denom = stripTokenSequence(asset.assetType ?? '');
-
-      if (asset.key === 'amount' && WUGNOT_TOKEN.test(denom) && /^\d+$/.test(asset.value ?? '')) {
-        total += BigInt(asset.value as string);
-        wrappedDenom = denom;
-      }
-    }
-  }
-
-  return wrappedDenom && total > 0n ? wrapSides(total.toString(), wrappedDenom, unwrap) : null;
+  return denom && total > 0n ? wrapSides(total.toString(), denom, unwrap) : null;
 };
 
 // Mirrors the extension's TransactionHistoryMapper rule order.

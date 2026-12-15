@@ -39,6 +39,8 @@ export interface SwapActionInput {
   quoteStatus: SwapQuoteStatus;
   canSend: boolean;
   preparing: boolean;
+  // A native Max estimate is about to replace the amount, so the current quote is not offered for review.
+  estimatingMax?: boolean;
 }
 
 export interface SwapActionState {
@@ -87,6 +89,10 @@ export const swapActionState = (input: SwapActionInput): SwapActionState => {
 
   if (!input.canSend) {
     return state('Waiting for previous swap…');
+  }
+
+  if (input.estimatingMax) {
+    return state('Fetching quote…', SwapAction.NONE, true);
   }
 
   switch (input.quoteStatus) {

@@ -261,6 +261,32 @@ describe('swapFromActions', () => {
     ])).toEqual({ sent: { value: '15', denom: 'gno.land/r/gnoland/wugnot.wugnot' }, received: { value: '42', denom: 'gno.land/r/gnoswap/gns.GNS' } });
   });
 
+  describe('wrapped GNOT around the route', () => {
+    const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
+    const GNS = 'gno.land/r/gnoswap/gns.GNS';
+    const wugnot = (type: string, value: string) => ({ tag: 'grc20', type, assets: [{ assetType: `${WUGNOT}.0000000`, key: 'amount', value }] });
+
+    it('reports the GNOT wrapped into the route as the amount sent', () => {
+      expect(swapFromActions([wugnot('approve', '62'), wugnot('mint', '62'), swap([WUGNOT, '62'], [GNS, '252'])]))
+        .toEqual({ sent: { value: '62', denom: 'ugnot' }, received: { value: '252', denom: GNS } });
+      // A deposit above what the route used (exact-out) still covers it.
+      expect(swapFromActions([wugnot('mint', '70'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: 'ugnot' });
+    });
+
+    it('reports the GNOT unwrapped from the route as the amount received', () => {
+      expect(swapFromActions([swap([GNS, '252'], [WUGNOT, '62']), wugnot('burn', '62')]))
+        .toEqual({ sent: { value: '252', denom: GNS }, received: { value: '62', denom: 'ugnot' } });
+    });
+
+    it('keeps wugnot the wallet already held, or only partly wrapped', () => {
+      expect(swapFromActions([wugnot('approve', '62'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      expect(swapFromActions([wugnot('mint', '30'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      // A mint pairs only with the sent side and a burn only with the received side.
+      expect(swapFromActions([wugnot('burn', '62'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      expect(swapFromActions([wugnot('mint', '62'), swap([GNS, '252'], [WUGNOT, '62'])])?.received).toEqual({ value: '62', denom: WUGNOT });
+    });
+  });
+
   it('gives up on mixed tokens on one side or a missing amount', () => {
     expect(swapFromActions([swap(['a.A', '1'], ['b.B', '2']), swap(['c.C', '1'], ['b.B', '2'])])).toBeNull();
     expect(swapFromActions([swap(['a.A', '0'], ['b.B', '2'])])).toBeNull();

@@ -34,6 +34,8 @@ export const RestoreBackupPasswordScreen = ({ navigation, route }: NativeStackSc
   const [password, setPassword] = useState('');
   const [selectedVersionId, setSelectedVersionId] = useState<string>();
   const [versionSheetVisible, setVersionSheetVisible] = useState(false);
+  // Unlocked by the latest version rejecting the password; the hint itself goes once a version is picked.
+  const [canChooseVersion, setCanChooseVersion] = useState(false);
   const [showOlderVersionHint, setShowOlderVersionHint] = useState(false);
   const [error, setError] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
@@ -86,7 +88,10 @@ export const RestoreBackupPasswordScreen = ({ navigation, route }: NativeStackSc
       if (isAppError(openError, AppErrorCode.INVALID_PASSWORD)) {
         setError('Incorrect backup password.');
         // An older version may still use an earlier backup password.
-        setShowOlderVersionHint(selectedVersion === versions[0]?.fileName && versions.length > 1);
+        const latestRejected = selectedVersion === versions[0]?.fileName && versions.length > 1;
+
+        setShowOlderVersionHint(latestRejected);
+        setCanChooseVersion(current => current || latestRejected);
       }
       else if (CLOUD_ERRORS.some(code => isAppError(openError, code))) {
         setError(describeBackupError(openError, provider).description);
@@ -123,6 +128,7 @@ export const RestoreBackupPasswordScreen = ({ navigation, route }: NativeStackSc
       onBack={navigation.goBack}
       versions={versions.map(versionOption)}
       selectedVersionId={selectedVersion}
+      canChooseVersion={canChooseVersion}
       showOlderVersionHint={showOlderVersionHint}
       versionSheetVisible={versionSheetVisible}
       onOpenVersions={() => !submittingRef.current && setVersionSheetVisible(true)}
