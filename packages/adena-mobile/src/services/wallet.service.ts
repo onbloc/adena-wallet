@@ -549,10 +549,9 @@ export class WalletService {
       password = await this.biometricRepository.readCredential(prompt);
     }
     catch (error) {
+      // Only App access: a Transactions key re-enabled since may be valid, and its checks clear it themselves.
       if (isAppError(error, AppErrorCode.BIOMETRICS_INVALIDATED)) {
         await this.disableBiometricUnlock().catch(() => undefined);
-        // The same enrollment change voids the Transactions key; dropping it keeps a check without a prompt honest.
-        await this.transactionBiometricRepository?.clear().catch(() => undefined);
       }
 
       throw error;
