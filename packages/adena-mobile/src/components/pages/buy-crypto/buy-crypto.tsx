@@ -3,8 +3,8 @@ import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, useWindow
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
-import { Button, Icon, Text } from '../../atoms';
-import { BottomSheet, InlineAlert, KeypadKey, ListRow, NumericKeypad, Screen, TokenImage, TopBar } from '../../molecules';
+import { Button, Divider, Icon, Text } from '../../atoms';
+import { BottomSheet, InlineAlert, KeypadKey, NumericKeypad, Screen, TokenImage, TopBar } from '../../molecules';
 import { useStyles } from './buy-crypto.styles';
 
 export interface BuyTokenView {
@@ -13,8 +13,10 @@ export interface BuyTokenView {
   name: string;
   localIcon?: LocalTokenIcon;
   imageUrl?: string;
-  // e.g. "Balance: 12.5 GNOT"; omitted while unknown.
-  balanceLabel?: string;
+  // Held amount without the symbol, e.g. "12.5"; omitted while unknown.
+  quantity?: string;
+  // USD value of the holding, e.g. "$22.29".
+  valueLabel?: string;
 }
 
 export interface BuyCryptoPageProps {
@@ -53,6 +55,37 @@ const PresetChip = ({ label, onPress }: { label: string; onPress: () => void }):
   return (
     <Pressable accessibilityRole='button' accessibilityLabel={label} onPress={onPress} style={stylePressable}>
       <Text variant='row' tabular>{label}</Text>
+    </Pressable>
+  );
+};
+
+interface TokenChoiceProps {
+  option: BuyTokenView;
+  selected: boolean;
+  onSelect: (key: string) => void;
+}
+
+// Name over "SYMBOL · balance", with the holding's value or the selection on the right.
+const TokenChoice = ({ option, selected, onSelect }: TokenChoiceProps): ReactElement => {
+  const styles = useStyles();
+  const detail = option.quantity ? `${option.symbol} · ${option.quantity}` : option.symbol;
+  const trailing = selected ? 'Selected' : option.valueLabel;
+  const handlePress = (): void => onSelect(option.key);
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.choice, pressed && styles.tokenRowPressed];
+
+  return (
+    <Pressable
+      accessibilityRole='button'
+      accessibilityLabel={[option.name, detail, trailing].filter(Boolean).join(', ')}
+      accessibilityState={{ selected }}
+      onPress={handlePress}
+      style={stylePressable}
+    >
+      <View style={styles.choiceTexts}>
+        <Text variant='row' numberOfLines={1}>{option.name}</Text>
+        <Text variant='meta' color='secondary' tabular numberOfLines={1}>{detail}</Text>
+      </View>
+      {trailing && <Text variant='meta' color='secondary' tabular numberOfLines={1}>{trailing}</Text>}
     </Pressable>
   );
 };
@@ -105,21 +138,15 @@ export const BuyCryptoPage = (props: BuyCryptoPageProps): ReactElement => {
         {props.unavailable && <InlineAlert tone='neutral' title={props.unavailable.title} description={props.unavailable.description} />}
         <NumericKeypad onKeyPress={props.onKeyPress} keyHeight={height < COMPACT_HEIGHT ? COMPACT_KEY_HEIGHT : undefined} />
       </ScrollView>
-      <BottomSheet visible={props.tokenPickerVisible} title='Select token' onClose={props.onCloseTokenPicker}>
-        {props.tokenOptions.map((option) => {
-          const handlePress = (): void => props.onSelectToken(option.key);
-
-          return (
-            <ListRow
-              key={option.key}
-              leading={<TokenImage symbol={option.symbol} localIcon={option.localIcon} imageUrl={option.imageUrl} />}
-              label={option.name}
-              description={option.balanceLabel ?? option.symbol}
-              showChevron={false}
-              onPress={handlePress}
-            />
-          );
-        })}
+      <BottomSheet visible={props.tokenPickerVisible} title='Choose token' hideClose onClose={props.onCloseTokenPicker}>
+        <View>
+          {props.tokenOptions.map((option, index) => (
+            <View key={option.key}>
+              {index > 0 && <Divider />}
+              <TokenChoice option={option} selected={option.key === props.token?.key} onSelect={props.onSelectToken} />
+            </View>
+          ))}
+        </View>
       </BottomSheet>
     </Screen>
   );

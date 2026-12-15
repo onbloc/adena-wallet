@@ -74,7 +74,8 @@ export type MainStackParamList = {
   EditProfile: { accountId: string };
   SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;
   SendAmount: { toAddress: string; tokenId?: string };
-  Receive: undefined;
+  // 'qr' opens straight on the QR code, e.g. from the scanner's "Show my QR code".
+  Receive: { view?: 'qr' } | undefined;
   // With a return key the scanned address is written back as `scannedAddress` on that route;
   // without one the scanner continues to the send flow.
   QrScanner: { returnKey?: string } | undefined;

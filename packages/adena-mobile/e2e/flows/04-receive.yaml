@@ -1,13 +1,28 @@
 appId: ${APP_ID}
-name: Show the receive sheet and copy the address
+name: Show the receive sheet, copy the address and show the QR code
 tags: [wallet]
 ---
 - runFlow: ../subflows/import-wallet.yaml
 - tapOn:
     id: home-receive
-- assertVisible: Receive
-- assertVisible: ${ADDRESS_HEAD}.*
-- tapOn: Copy address
+- assertVisible: Receive crypto
+# The account row reads "<name>, g1xxxx...xxxxxx".
+- assertVisible:
+    id: receive-account
+    text: .*${ADDRESS_HEAD}\.\.\..*
+# Copying confirms at the top and closes the sheet.
+- tapOn:
+    id: receive-copy
+- assertVisible: Address copied
+- assertNotVisible:
+    id: receive-show-qr
+- assertVisible:
+    id: home-send
+- tapOn:
+    id: home-receive
+- tapOn:
+    id: receive-show-qr
+- assertVisible: Scan a QR code
 # The sheet has no X; it is dragged down by its handle.
 - swipe:
     from:

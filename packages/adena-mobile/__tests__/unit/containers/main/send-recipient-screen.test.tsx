@@ -3,17 +3,33 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendRecipientScreen } from '../../../../src/containers/main/send-recipient-screen';
+import { Activity } from '../../../../src/domain/activity';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }) => {
+const SAVED = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+const SAVINGS = { ...ACCOUNT, id: 'acc-2', name: 'Savings' };
+const SAVINGS_ADDRESS = 'g1q6k4hyrqf8dl2wqydahrtehfnlymxxk2lhqt5z';
+const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
+  ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
+
+const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] | Activity[][] = [], supported = true) => {
+  // A flat list is one page; a list of lists is served page by page ("c1", "c2", ...).
+  const pages = (history.length > 0 && Array.isArray(history[0]) ? history : [history]) as Activity[][];
+  const getActivities = jest.fn(async (_account: unknown, _network: unknown, _filter: unknown, cursor?: string | null) => {
+    const index = cursor ? Number(cursor.slice(1)) : 0;
+    const hasNext = index < pages.length - 1;
+
+    return { items: pages[index] ?? [], cursor: hasNext ? `c${index + 1}` : null, hasNext };
+  });
   const { Wrapper } = createWrapper({
-    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1self' },
+    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (item: { id: string }) => (item.id === SAVINGS.id ? SAVINGS_ADDRESS : 'g1self') },
+    activityService: { isSupported: () => supported, getActivities },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
-    addressBookService: { getEntriesFor: () => [], findByAddress: () => undefined },
+    addressBookService: { getEntriesFor: () => [], findByAddress: (value: string) => (value === SAVED ? { name: 'Alice' } : undefined) },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
   });
   const navigation = { goBack: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
@@ -26,7 +42,7 @@ const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }) => 
   );
   const view = await render(tree(params));
 
-  return { navigation, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
+  return { navigation, getActivities, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
 };
 
 describe('SendRecipientScreen', () => {
@@ -84,5 +100,48 @@ describe('SendRecipientScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     expect(screen.getByLabelText('Search name or address').props.value).toBe('');
     expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
+  });
+
+  it('lists recent recipients from the send history, named when known, and picks them', async () => {
+    const history = [
+      sent('h1', ADDRESS),
+      sent('h2', SAVED),
+      sent('h3', ADDRESS),
+      sent('h4', 'g1self'),
+      sent('h4b', SAVINGS_ADDRESS),
+      sent('h5', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { status: 'FAIL' }),
+      sent('h6', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { direction: 'in' }),
+    ];
+    const { navigation } = await setup({ tokenId: 'ugnot' }, history);
+
+    expect(await screen.findByText('Recent')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /g1manf/ })).toBeNull();
+    // An own wallet stays under "Your wallets" only.
+    expect(screen.getAllByText('Savings')).toHaveLength(1);
+    expect(screen.getAllByRole('button').filter(node => /^(g1jg8m|Alice|Savings)/.test(node.props.accessibilityLabel ?? '')).map(node => node.props.accessibilityLabel))
+      .toEqual(['g1jg8m...fvsqf5', 'Alice, g1us84...5anjlj', 'Savings, g1q6k4...lhqt5z']);
+    await fireEvent.press(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' }));
+    expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: SAVED, tokenId: 'ugnot' });
+
+    // Typing narrows the recent list too.
+    await fireEvent.changeText(screen.getByLabelText('Search name or address'), 'ali');
+    expect(screen.queryByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' })).toBeTruthy();
+  });
+
+  it('finds recent recipients on later history pages without Activity having paged there', async () => {
+    const received = sent('r1', 'g1self', { direction: 'in', title: 'Received', from: ADDRESS });
+    const { getActivities } = await setup({ tokenId: 'ugnot' }, [[received], [sent('h1', ADDRESS)]]);
+
+    expect(await screen.findByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
+    expect(getActivities.mock.calls.map(args => args[3])).toEqual([null, 'c1']);
+  });
+
+  it('shows no recent section without history support', async () => {
+    const { getActivities } = await setup({ tokenId: 'ugnot' }, [sent('h1', ADDRESS)], false);
+
+    expect(screen.queryByText('Recent')).toBeNull();
+    expect(getActivities).not.toHaveBeenCalled();
   });
 });

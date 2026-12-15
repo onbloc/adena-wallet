@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { Linking } from 'react-native';
 
@@ -25,9 +26,17 @@ const PRICES = { [`ugnot:${NETWORK.id}`]: { tokenId: 'ugnot', networkId: NETWORK
 
 interface SetupOptions { network?: Network; activity?: Activity; tokens?: Token[]; prices?: Record<string, unknown>; services?: Record<string, unknown> }
 
+const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+const MY_ADDRESS = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+// No saved contacts; one own wallet named "Savings".
+const NAME_SERVICES = {
+  addressBookService: { findByAddress: () => undefined },
+  accountService: { getAccounts: () => [{ id: 'acc-2', name: 'Savings' }], getAddress: () => MY_ADDRESS },
+};
+
 const setup = async ({ network = NETWORK, activity = ACTIVITY, tokens = [], prices, services = {} }: SetupOptions = {}) => {
   jest.mocked(useWalletAssets).mockReturnValue({ allTokens: tokens, network, prices } as unknown as ReturnType<typeof useWalletAssets>);
-  const { Wrapper } = createWrapper(services);
+  const { Wrapper } = createWrapper({ ...NAME_SERVICES, ...services });
   const props = { navigation: { goBack: jest.fn() }, route: { key: 'ActivityDetail', name: 'ActivityDetail', params: { activity } } } as unknown as ActivityDetailProps;
 
   await render(wrapPage(<Wrapper><ActivityDetailScreen {...props} /></Wrapper>));
@@ -61,7 +70,7 @@ describe('ActivityDetailScreen', () => {
     await setup({
       tokens: [GNOT],
       prices: PRICES,
-      activity: { ...ACTIVITY, to: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', networkFee: { value: '1000', denom: 'ugnot' }, timestamp: '2026-09-18T14:29:00' },
+      activity: { ...ACTIVITY, to: RECIPIENT, networkFee: { value: '1000', denom: 'ugnot' }, timestamp: '2026-09-18T14:29:00' },
     });
 
     expect(screen.getByRole('header', { name: '1 GNOT' })).toBeTruthy();
@@ -108,7 +117,9 @@ describe('ActivityDetailScreen', () => {
     expect(screen.getByText('4.550753 GNS')).toBeTruthy();
     expect(screen.getByText('Gnoswap')).toBeTruthy();
     expect(screen.getByText('Network fee')).toBeTruthy();
-    expect(screen.getByText('Transaction')).toBeTruthy();
+    expect(screen.getByText('Transaction ID')).toBeTruthy();
+    expect(screen.getByText('GnoSwap')).toBeTruthy();
+    expect(screen.getByText('September 18, 2026 · 2:29 PM')).toBeTruthy();
     expect(screen.getByText('Sep 18, 2026 2:29 PM')).toBeTruthy();
     expect(screen.queryByText('42')).toBeNull();
 
@@ -125,7 +136,57 @@ describe('ActivityDetailScreen', () => {
 
     expect(await screen.findByText('4.550753 GNS')).toBeTruthy();
     expect(screen.getByText('1 GNOT')).toBeTruthy();
-    expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK);
+    expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK, 'SWAP');
+  });
+
+  it('fills in a swap whose transaction detail the API had not filled in yet while the screen stays open', async () => {
+    jest.useFakeTimers();
+
+    try {
+      const getSwap = jest.fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue({ sent: { value: '1000000', denom: 'ugnot' }, received: { value: '4550753', denom: 'gno.land/r/gnoswap/gns.GNS' } });
+      const swap: Activity = { hash: 'ABC', type: 'SWAP', typeName: 'Swap', title: 'Swapped', status: 'SUCCESS', direction: 'none' };
+
+      await setup({ tokens: [GNOT, GNS], activity: swap, services: { activityService: { getSwap } } });
+      await waitFor(() => expect(getSwap).toHaveBeenCalledTimes(1));
+      expect(screen.queryByText('4.550753 GNS')).toBeNull();
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(60_000);
+      });
+      expect(await screen.findByText('4.550753 GNS')).toBeTruthy();
+      expect(getSwap).toHaveBeenCalledTimes(2);
+    }
+    finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('loads an unwrap from the detail and shows it without a provider', async () => {
+    const getSwap = jest.fn(async () => ({ sent: { value: '1000000', denom: 'gno.land/r/gnoswap/gns.GNS' }, received: { value: '1000000', denom: 'ugnot' } }));
+    const unwrap: Activity = { hash: 'ABC', type: 'UNWRAP', typeName: 'Unwrap', title: 'Unwrapped', status: 'SUCCESS', direction: 'none' };
+
+    await setup({ tokens: [GNOT, GNS], activity: unwrap, services: { activityService: { getSwap } } });
+
+    expect(await screen.findByText('1 GNS')).toBeTruthy();
+    expect(screen.getByText('Unwrapped')).toBeTruthy();
+    expect(screen.getByText('Transaction ID')).toBeTruthy();
+    expect(screen.queryByText('GnoSwap')).toBeNull();
+    expect(getSwap).toHaveBeenCalledWith('ABC', NETWORK, 'UNWRAP');
+  });
+
+  it('names a known recipient and keeps the full address copyable', async () => {
+    await setup({ activity: { ...ACTIVITY, to: MY_ADDRESS, from: RECIPIENT } });
+
+    expect(screen.getByText('To')).toBeTruthy();
+    expect(screen.getByText('Savings')).toBeTruthy();
+    expect(screen.queryByText('Transaction ID')).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy to address' }));
+    expect(Clipboard.setString).toHaveBeenCalledWith(MY_ADDRESS);
+
+    await fireEvent.press(screen.getByText('Show more'));
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
   });
 
   it('opens the help page from the menu', async () => {

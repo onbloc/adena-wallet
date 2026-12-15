@@ -12,6 +12,7 @@ const meta = {
     query: '',
     onChangeQuery: fn(),
     onScan: fn(),
+    recent: [{ key: 'recent', label: 'g1jg8m...fvsqf5', address: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' }],
     addressBook: [{ key: 'alice', label: 'Alice', address: SAMPLE_RECIPIENT }],
     myAccounts: [
       { key: 'acc-2', label: 'Account 2', address: SAMPLE_ADDRESS },
@@ -29,7 +30,7 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {};
 
 export const Result: Story = {
-  args: { query: SAMPLE_RECIPIENT, result: { key: SAMPLE_RECIPIENT, label: 'Address', address: SAMPLE_RECIPIENT }, addressBook: [], myAccounts: [] },
+  args: { query: SAMPLE_RECIPIENT, result: { key: SAMPLE_RECIPIENT, label: 'Address', address: SAMPLE_RECIPIENT }, recent: [], addressBook: [], myAccounts: [] },
 };
 
-export const InvalidAddress: Story = { args: { query: 'g1nope', error: 'Enter a valid Gno.land address.', addressBook: [], myAccounts: [] } };
+export const InvalidAddress: Story = { args: { query: 'g1nope', error: 'Enter a valid Gno.land address.', recent: [], addressBook: [], myAccounts: [] } };

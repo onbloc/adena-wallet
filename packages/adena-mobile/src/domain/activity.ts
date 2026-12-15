@@ -6,6 +6,9 @@ export const ActivityType = {
   MULTI_CONTRACT_CALL: 'MULTI_CONTRACT_CALL',
   // A GnoSwap router swap; `swap` carries both sides when the history reports them.
   SWAP: 'SWAP',
+  // GNOT wrapped into or unwrapped from wugnot 1:1; `swap` carries both sides when known.
+  WRAP: 'WRAP',
+  UNWRAP: 'UNWRAP',
 } as const;
 
 export type ActivityType = (typeof ActivityType)[keyof typeof ActivityType];
@@ -39,6 +42,9 @@ export interface ActivityAmount {
   // Native denom ("ugnot"), GRC20 registry key or GRC721 package path.
   denom: string;
 }
+
+// Activities whose amounts are a sent and a received side.
+export const isExchangeActivity = (type: ActivityType): boolean => type === ActivityType.SWAP || type === ActivityType.WRAP || type === ActivityType.UNWRAP;
 
 export interface ActivitySwap {
   sent: ActivityAmount;

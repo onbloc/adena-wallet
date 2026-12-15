@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 import { StatusTone } from '../theme/colors';
 
-// 'top' is the completion banner (e.g. after a send); everything else uses the default bottom toast.
+// Every toast is a top banner; 'bottom' is kept for a toast that must sit above the tab bar.
 export type ToastPlacement = 'bottom' | 'top';
 
 export interface ToastMessage {
@@ -26,6 +26,6 @@ let nextId = 1;
 
 export const useToastStore = create<ToastState>(set => ({
   toast: null,
-  show: (message, tone = 'info', { placement = 'bottom' } = {}): void => set({ toast: { id: nextId++, tone, message, placement } }),
+  show: (message, tone = 'info', { placement = 'top' } = {}): void => set({ toast: { id: nextId++, tone, message, placement } }),
   dismiss: (): void => set({ toast: null }),
 }));

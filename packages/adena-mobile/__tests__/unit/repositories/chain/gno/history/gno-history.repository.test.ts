@@ -90,13 +90,13 @@ describe('GnoHistoryRepository', () => {
       expect(items[0]).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
     });
 
-    it('reads the executed amounts from the transaction detail', async () => {
+    it('reads the executed amounts from the transaction detail, as the GNOT wrapped for the route', async () => {
       const { http, repository } = setup();
 
       http.on(`${API}/v1/transactions/${SWAP_HASH}`, swapDetail);
 
       expect(await repository.getSwap(SWAP_HASH, network)).toEqual({
-        sent: { value: '62000000', denom: 'gno.land/r/gnoland/wugnot.wugnot' },
+        sent: { value: '62000000', denom: 'ugnot' },
         received: { value: '252169066', denom: 'gno.land/r/gnoswap/gns.GNS' },
       });
     });
@@ -108,6 +108,19 @@ describe('GnoHistoryRepository', () => {
 
       expect(await repository.getSwap(SWAP_HASH, network)).toBeNull();
       expect(await repository.getSwap(SWAP_HASH, { ...network, apiUrl: undefined })).toBeNull();
+    });
+
+    it('reads an unwrap from the wugnot burn of a Withdraw detail', async () => {
+      const { http, repository } = setup();
+      const burn = { tag: 'grc20', realm: 'gno.land/p/nt/grc20/v0', type: 'burn', assets: [{ assetType: 'gno.land/r/gnoland/wugnot.wugnot.0000000', key: 'amount', value: '246993216' }] };
+
+      http.on(`${API}/v1/transactions/${SWAP_HASH}`, { data: { data: { summary: { actions: [burn] } } } });
+
+      expect(await repository.getSwap(SWAP_HASH, network, 'UNWRAP')).toEqual({
+        sent: { value: '246993216', denom: 'gno.land/r/gnoland/wugnot.wugnot' },
+        received: { value: '246993216', denom: 'ugnot' },
+      });
+      expect(await repository.getSwap(SWAP_HASH, network, 'SWAP')).toBeNull();
     });
   });
 });

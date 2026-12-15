@@ -17,6 +17,8 @@ export interface SendRecipientPageProps {
   onScan: () => void;
   result?: RecipientItem;
   error?: string;
+  // Latest recipients of this account's sends, newest first.
+  recent: RecipientItem[];
   addressBook: RecipientItem[];
   myAccounts: RecipientItem[];
   onSelectRecipient: (address: string) => void;
@@ -40,14 +42,16 @@ const RecipientSection = ({ label, items, icon, onSelect }: RecipientSectionProp
       <SectionLabel label={label} />
       {items.map((item) => {
         const handlePress = (): void => onSelect(item.address);
+        const shortAddress = formatAddress(item.address);
 
-        return <RecipientRow key={item.key} icon={icon} label={item.label} description={formatAddress(item.address)} onPress={handlePress} />;
+        // An unnamed recipient is titled by its short address alone.
+        return <RecipientRow key={item.key} icon={icon} label={item.label} description={item.label === shortAddress ? undefined : shortAddress} onPress={handlePress} />;
       })}
     </View>
   );
 };
 
-export const SendRecipientPage = ({ query, onChangeQuery, onScan, result, error, addressBook, myAccounts, onSelectRecipient, onClose }: SendRecipientPageProps): ReactElement => {
+export const SendRecipientPage = ({ query, onChangeQuery, onScan, result, error, recent, addressBook, myAccounts, onSelectRecipient, onClose }: SendRecipientPageProps): ReactElement => {
   const handleSelectResult = (): void => {
     if (result) {
       onSelectRecipient(result.address);
@@ -63,6 +67,7 @@ export const SendRecipientPage = ({ query, onChangeQuery, onScan, result, error,
         placeholder='Search name or address'
         returnKeyType={result ? 'next' : 'done'}
         onSubmitEditing={result ? handleSelectResult : undefined}
+        autoFocus
         testID='recipient-search'
       />
       {error && <InlineAlert tone='error' title={error} />}
@@ -74,8 +79,9 @@ export const SendRecipientPage = ({ query, onChangeQuery, onScan, result, error,
           onPress={handleSelectResult}
         />
       )}
-      <RecipientSection label='Address book' items={addressBook} icon='user' onSelect={onSelectRecipient} />
+      <RecipientSection label='Recent' items={recent} icon='wallet' onSelect={onSelectRecipient} />
       <RecipientSection label='Your wallets' items={myAccounts} icon='wallet' onSelect={onSelectRecipient} />
+      <RecipientSection label='Address book' items={addressBook} icon='user' onSelect={onSelectRecipient} />
     </Screen>
   );
 };

@@ -1,7 +1,7 @@
 import { toBase64 } from '@cosmjs/encoding';
 
 import { TransactionHistoryItem } from '../../../../../../src/infrastructure/http/onbloc-api.client';
-import { mapApiHistoryItem, swapFromActions, titleFromMessageType, toHexHash } from '../../../../../../src/repositories/chain/gno/history/gno-api-history.mapper';
+import { mapApiHistoryItem, swapFromActions, titleFromMessageType, toHexHash, wrapFromActions } from '../../../../../../src/repositories/chain/gno/history/gno-api-history.mapper';
 
 const ME = 'g1me';
 const HASH = 'ab'.repeat(32);
@@ -168,6 +168,7 @@ describe('mapApiHistoryItem', () => {
     it('omits the swap sides when an amount is missing or zero', () => {
       expect(mapApiHistoryItem(swapItem({ amountIn: { denom: '', value: '' } }), ME)).toMatchObject({ type: 'SWAP', amount: { value: '1000000' }, swap: undefined });
       expect(mapApiHistoryItem(swapItem({ amountOut: { denom: 'ugnot', value: '0' } }), ME)).toMatchObject({ type: 'SWAP', amount: undefined, swap: undefined });
+      expect(mapApiHistoryItem(swapItem({ successYn: false }), ME)).toMatchObject({ type: 'SWAP', status: 'FAIL', swap: undefined });
     });
 
     it('leaves other GnoSwap realms and look-alike paths as contract calls', () => {
@@ -178,6 +179,70 @@ describe('mapApiHistoryItem', () => {
       expect(call('gno.land/r/evil/gnoswap/router')).toBe('CONTRACT_CALL');
       expect(call('gno.land/r/gnoswap/routerx')).toBe('CONTRACT_CALL');
     });
+  });
+});
+
+describe('wugnot wraps', () => {
+  const WUGNOT = 'gno.land/r/gnoland/wugnot';
+  const wrapItem = (funcType: string, overrides: Partial<TransactionHistoryItem> = {}): TransactionHistoryItem => item({
+    fromAddress: ME,
+    toAddress: '',
+    func: [{ funcType, messageType: '/vm.m_call', pkgPath: WUGNOT }],
+    amountIn: { denom: 'ugnot', value: '0' },
+    amountOut: { denom: 'ugnot', value: '0' },
+    ...overrides,
+  });
+
+  it('maps a Deposit with the GNOT sent as a wrap of both sides', () => {
+    expect(mapApiHistoryItem(wrapItem('Deposit', { amountOut: { denom: 'ugnot', value: '2000000' } }), ME)).toMatchObject({
+      type: 'WRAP',
+      typeName: 'Wrap',
+      title: 'Wrapped',
+      direction: 'none',
+      amount: { value: '2000000', denom: 'ugnot' },
+      swap: { sent: { value: '2000000', denom: 'ugnot' }, received: { value: '2000000', denom: `${WUGNOT}.wugnot` } },
+    });
+  });
+
+  it('leaves the amounts of a failed wrap or swap out', () => {
+    expect(mapApiHistoryItem(wrapItem('Deposit', { successYn: false, amountOut: { denom: 'ugnot', value: '2000000' } }), ME))
+      .toMatchObject({ type: 'WRAP', status: 'FAIL', amount: undefined, swap: undefined });
+  });
+
+  it('maps a Withdraw as an unwrap, leaving the sides to the detail when the list has no amount', () => {
+    expect(mapApiHistoryItem(wrapItem('Withdraw'), ME)).toMatchObject({ type: 'UNWRAP', typeName: 'Unwrap', title: 'Unwrapped', amount: undefined, swap: undefined });
+    expect(mapApiHistoryItem(wrapItem('Withdraw', { amountIn: { denom: 'ugnot', value: '7' } }), ME).swap)
+      .toEqual({ sent: { value: '7', denom: `${WUGNOT}.wugnot` }, received: { value: '7', denom: 'ugnot' } });
+  });
+
+  it('accepts the legacy demo path and ignores non-GNOT amounts', () => {
+    expect(mapApiHistoryItem(wrapItem('Deposit', { func: [{ funcType: 'Deposit', messageType: '/vm.m_call', pkgPath: 'gno.land/r/demo/wugnot' }] }), ME).type).toBe('WRAP');
+    expect(mapApiHistoryItem(wrapItem('Withdraw', { amountOut: { denom: `${WUGNOT}.wugnot`, value: '5' } }), ME).swap).toBeUndefined();
+  });
+
+  it('keeps other wugnot calls, look-alike realms and batched deposits as before', () => {
+    expect(mapApiHistoryItem(wrapItem('Approve'), ME).type).toBe('CONTRACT_CALL');
+    expect(mapApiHistoryItem(wrapItem('Deposit', { func: [{ funcType: 'Deposit', messageType: '/vm.m_call', pkgPath: 'gno.land/r/evil/wugnot' }] }), ME).type).toBe('CONTRACT_CALL');
+    expect(mapApiHistoryItem(wrapItem('Deposit', { messageCount: 2 }), ME).type).toBe('MULTI_CONTRACT_CALL');
+    expect(mapApiHistoryItem(wrapItem('Deposit', { func: [{ funcType: 'Deposit', messageType: '/vm.m_run', pkgPath: WUGNOT }] }), ME).type).toBe('CONTRACT_CALL');
+  });
+});
+
+describe('wrapFromActions', () => {
+  const grc20 = (type: string, assetType: string, value: string) => ({ tag: 'grc20', type, assets: [{ assetType, key: 'amount', value }] });
+
+  it('reads a wrap from the wugnot mint and an unwrap from the burn', () => {
+    const actions = [grc20('mint', 'gno.land/r/gnoland/wugnot.wugnot.0000000', '30'), grc20('burn', 'gno.land/r/gnoland/wugnot.wugnot.0000000', '12')];
+
+    expect(wrapFromActions(actions, false)).toEqual({ sent: { value: '30', denom: 'ugnot' }, received: { value: '30', denom: 'gno.land/r/gnoland/wugnot.wugnot' } });
+    expect(wrapFromActions(actions, true)).toEqual({ sent: { value: '12', denom: 'gno.land/r/gnoland/wugnot.wugnot' }, received: { value: '12', denom: 'ugnot' } });
+  });
+
+  it('ignores other tokens, malformed or zero amounts', () => {
+    expect(wrapFromActions([grc20('mint', 'gno.land/r/gnoswap/gns.GNS.0000000', '5')], false)).toBeNull();
+    expect(wrapFromActions([grc20('mint', 'gno.land/r/gnoland/wugnot.wugnot', 'x')], false)).toBeNull();
+    expect(wrapFromActions([grc20('burn', 'gno.land/r/gnoland/wugnot.wugnot', '0')], true)).toBeNull();
+    expect(wrapFromActions([], true)).toBeNull();
   });
 });
 
@@ -194,6 +259,32 @@ describe('swapFromActions', () => {
       swap(['gno.land/r/gnoland/wugnot.wugnot.0000000', '10'], ['gno.land/r/gnoswap/gns.GNS', '30']),
       swap(['gno.land/r/gnoland/wugnot.wugnot', '5'], ['gno.land/r/gnoswap/gns.GNS', '12']),
     ])).toEqual({ sent: { value: '15', denom: 'gno.land/r/gnoland/wugnot.wugnot' }, received: { value: '42', denom: 'gno.land/r/gnoswap/gns.GNS' } });
+  });
+
+  describe('wrapped GNOT around the route', () => {
+    const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
+    const GNS = 'gno.land/r/gnoswap/gns.GNS';
+    const wugnot = (type: string, value: string) => ({ tag: 'grc20', type, assets: [{ assetType: `${WUGNOT}.0000000`, key: 'amount', value }] });
+
+    it('reports the GNOT wrapped into the route as the amount sent', () => {
+      expect(swapFromActions([wugnot('approve', '62'), wugnot('mint', '62'), swap([WUGNOT, '62'], [GNS, '252'])]))
+        .toEqual({ sent: { value: '62', denom: 'ugnot' }, received: { value: '252', denom: GNS } });
+      // A deposit above what the route used (exact-out) still covers it.
+      expect(swapFromActions([wugnot('mint', '70'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: 'ugnot' });
+    });
+
+    it('reports the GNOT unwrapped from the route as the amount received', () => {
+      expect(swapFromActions([swap([GNS, '252'], [WUGNOT, '62']), wugnot('burn', '62')]))
+        .toEqual({ sent: { value: '252', denom: GNS }, received: { value: '62', denom: 'ugnot' } });
+    });
+
+    it('keeps wugnot the wallet already held, or only partly wrapped', () => {
+      expect(swapFromActions([wugnot('approve', '62'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      expect(swapFromActions([wugnot('mint', '30'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      // A mint pairs only with the sent side and a burn only with the received side.
+      expect(swapFromActions([wugnot('burn', '62'), swap([WUGNOT, '62'], [GNS, '252'])])?.sent).toEqual({ value: '62', denom: WUGNOT });
+      expect(swapFromActions([wugnot('mint', '62'), swap([GNS, '252'], [WUGNOT, '62'])])?.received).toEqual({ value: '62', denom: WUGNOT });
+    });
   });
 
   it('gives up on mixed tokens on one side or a missing amount', () => {
