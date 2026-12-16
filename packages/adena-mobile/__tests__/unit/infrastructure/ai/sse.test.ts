@@ -28,6 +28,17 @@ describe('SseParser', () => {
     expect(parser.push(': keep-alive\r\n\r\nevent: x\r\ndata: a\r\ndata: b\r\n\r\n')).toEqual([{ event: 'x', data: 'a\nb' }]);
   });
 
+  it('keeps the same events wherever a CRLF stream is split into chunks', () => {
+    const stream = 'id: 7\r\nevent: x\r\ndata: a\r\n\r\ndata: b\r\n\r\n';
+    const expected = [{ event: 'x', data: 'a', id: '7' }, { event: 'message', data: 'b' }];
+
+    for (let cut = 0; cut <= stream.length; cut++) {
+      const parser = new SseParser();
+
+      expect([...parser.push(stream.slice(0, cut)), ...parser.push(stream.slice(cut))]).toEqual(expected);
+    }
+  });
+
   it('names an event without a name "message" and does not carry an id into the next event', () => {
     const parser = new SseParser();
 

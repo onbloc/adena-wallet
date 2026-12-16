@@ -23,6 +23,7 @@ export interface ReviewSheetProps {
   fee: FeeSelectorProps;
   // Rendered below the fee, e.g. the total including it.
   totals?: ReactNode;
+  notice?: string;
   error?: string;
   confirmLabel: string;
   confirming: boolean;
@@ -32,7 +33,7 @@ export interface ReviewSheetProps {
 
 // Transaction review shared by token and NFT transfers: summary slot, details, fee tier, confirm.
 // The details scroll inside a bounded area so a long review (e.g. exact-output swaps) never pushes the button off screen.
-export const ReviewSheet = ({ visible, title, rows, fee, totals, error, confirmLabel, confirming, onConfirm, onClose, children }: PropsWithChildren<ReviewSheetProps>): ReactElement => {
+export const ReviewSheet = ({ visible, title, rows, fee, totals, notice, error, confirmLabel, confirming, onConfirm, onClose, children }: PropsWithChildren<ReviewSheetProps>): ReactElement => {
   const { height } = useWindowDimensions();
   const { top } = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
@@ -49,6 +50,7 @@ export const ReviewSheet = ({ visible, title, rows, fee, totals, error, confirmL
         nestedScrollEnabled
         testID='review-body'
       >
+        {notice && <InlineAlert tone='warning' title={notice} />}
         {children}
         {rows.map(row => <KeyValueRow key={row.label} label={row.label} value={row.value} multiline={row.multiline} emphasis={row.emphasis} />)}
         <FeeSelector {...fee} />

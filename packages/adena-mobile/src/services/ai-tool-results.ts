@@ -1,5 +1,6 @@
 import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
-import { AiBalanceAsset, AiNftRef, AiRunEvent } from '../domain/ai';
+import { AiBalanceAsset, AiCardEvent, AiNftRef, AiRunEvent } from '../domain/ai';
+import { nftItemKey } from '../domain/nft';
 import { AgentStreamEvent } from '../infrastructure/ai/agent-server.client';
 import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
 import { toHexHash } from '../repositories/chain/gno/history/gno-api-history.mapper';
@@ -50,7 +51,7 @@ export const parseToolResult = (content: string): Json | undefined => {
 // A read the server could not finish answers with an `error` code instead of data; a text result (a skill) is no failure.
 export const isToolFailure = (content: string): boolean => typeof parseToolResult(content)?.error === 'string';
 
-const toBalances = (data: Json, account: string): AiRunEvent | null => {
+const toBalances = (data: Json, account: string): AiCardEvent | null => {
   const assets = list(data.assets, MAX_ASSETS).flatMap((item): AiBalanceAsset[] => {
     if (!isRecord(item)) {
       return [];
@@ -71,7 +72,7 @@ const toBalances = (data: Json, account: string): AiRunEvent | null => {
   return assets.length > 0 ? { type: 'balances', account, assets } : null;
 };
 
-const toNfts = (data: Json, account: string): AiRunEvent | null => {
+const toNfts = (data: Json, account: string): AiCardEvent | null => {
   const items = list(data.collections, MAX_NFT_REFS).flatMap((collection): AiNftRef[] => {
     if (!isRecord(collection)) {
       return [];
@@ -133,14 +134,14 @@ const toTransactionActivity = (item: Json): Activity | undefined => {
   };
 };
 
-const toTransactions = (data: Json, account: string): AiRunEvent | null => {
+const toTransactions = (data: Json, account: string): AiCardEvent | null => {
   const activities = list(data.items, MAX_ACTIVITIES).flatMap(item => isRecord(item) ? [toTransactionActivity(item)] : []).filter((item): item is Activity => item !== undefined);
 
   return activities.length > 0 ? { type: 'activities', address: account, activities } : null;
 };
 
 // One line per transaction: the first transfer the account took part in.
-const toTransfers = (data: Json, account: string): AiRunEvent | null => {
+const toTransfers = (data: Json, account: string): AiCardEvent | null => {
   const activities = list(data.items, MAX_ACTIVITIES).flatMap((item): Activity[] => {
     if (!isRecord(item)) {
       return [];
@@ -178,7 +179,7 @@ const toTransfers = (data: Json, account: string): AiRunEvent | null => {
 
 // A transaction looked up by its hash: a plain transfer of the account says what it was; anything else, only that it
 // was an interaction, since the indexer names what a call did and not the function it called.
-const toTransaction = (data: Json, account: string): AiRunEvent | null => {
+const toTransaction = (data: Json, account: string): AiCardEvent | null => {
   const hash = text(data.hash, 128);
 
   if (!hash) {
@@ -203,6 +204,27 @@ const toTransaction = (data: Json, account: string): AiRunEvent | null => {
     return {
       type: 'transaction',
       activity: { ...base, type: ActivityType.TRANSFER, typeName: title, title, direction: received ? ActivityDirection.IN : ActivityDirection.OUT, amount },
+    };
+  }
+
+  // A transfer between other accounts is still a transfer, just not one that moved this wallet's funds.
+  const transfers = list(data.net_transfers, 50).filter(isRecord);
+  const sender = transfers.find(item => item.direction === 'sent' && amountOf(item.amount));
+  const recipient = transfers.find(item => item.direction === 'received');
+
+  if (!own && sender && types.length > 0 && types.every(type => type === 'transfer')) {
+    return {
+      type: 'transaction',
+      activity: {
+        ...base,
+        type: ActivityType.TRANSFER,
+        typeName: 'Transfer',
+        title: 'Transfer',
+        direction: ActivityDirection.NONE,
+        amount: amountOf(sender.amount),
+        from: text(sender.address, 64) || undefined,
+        to: recipient ? text(recipient.address, 64) || undefined : undefined,
+      },
     };
   }
 
@@ -231,6 +253,29 @@ export const mergeChatActivities = (current: ActivitySet | undefined, address: s
   return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')) };
 };
 
+// Lookups of the same reply about the same target (one account's balances, one hash) share a card.
+export const cardKey = (replyId: string, card: AiCardEvent): string => {
+  const target = card.type === 'balances' ? card.account : card.type === 'transaction' ? card.activity.hash : card.address ?? '';
+
+  return `${replyId}:${card.type}:${target.toLowerCase()}`;
+};
+
+export const mergeCard = (current: AiCardEvent | undefined, card: AiCardEvent): AiCardEvent => {
+  if (current?.type === 'balances' && card.type === 'balances') {
+    return { ...card, assets: mergeChatBalances(current, card.account, card.assets).assets };
+  }
+
+  if (current?.type === 'activities' && card.type === 'activities') {
+    return { ...card, activities: mergeChatActivities(current, card.address, card.activities).activities };
+  }
+
+  if (current?.type === 'nfts' && card.type === 'nfts') {
+    return { ...card, items: [...current.items, ...card.items.filter(item => !current.items.some(known => nftItemKey(known) === nftItemKey(item)))] };
+  }
+
+  return card;
+};
+
 export const shouldDrawLookup = (
   lookup: Extract<AgentStreamEvent, { type: 'tool-result' }>['lookup'],
   prompt: string,
@@ -241,7 +286,7 @@ export const shouldDrawLookup = (
   return target !== null && target !== address;
 }));
 
-const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => AiRunEvent | null>>> = {
+const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => AiCardEvent | null>>> = {
   get_balance: toBalances,
   get_nfts: toNfts,
   list_transactions: toTransactions,
@@ -250,7 +295,7 @@ const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => 
 };
 
 // Account-scoped cards use the address the tool queried. A hash lookup uses the active wallet for direction.
-export const toToolResultEvent = (name: string, content: string, account: string): AiRunEvent | null => {
+export const toToolResultEvent = (name: string, content: string, account: string): AiCardEvent | null => {
   const draw = DRAWERS[name];
   const data = draw ? parseToolResult(content) : undefined;
 

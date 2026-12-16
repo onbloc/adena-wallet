@@ -1,8 +1,8 @@
-import { AiSwapProposal } from '../domain/ai';
+import { AiCardEvent, AiSwapProposal } from '../domain/ai';
 import { AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
 import { AgentThread, agentUserText, replayAgentMessages } from '../infrastructure/ai/agent-server.client';
 import { toolLabel } from '../presenters/chat.presenter';
-import { isToolFailure, mergeChatActivities, mergeChatBalances, parseToolResult, shouldDrawLookup, toToolResultEvent } from './ai-tool-results';
+import { cardKey, isToolFailure, mergeCard, parseToolResult, shouldDrawLookup, toToolResultEvent } from './ai-tool-results';
 
 export const summarizeThread = (thread: AgentThread, messages: unknown[]): AiHistorySummary | undefined => {
   let title = '';
@@ -27,16 +27,22 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
   const turns: AiHistoryTurn[] = [];
   let turn: AiHistoryTurn | undefined;
   const tools = new Map<string, NonNullable<AiHistoryTurn['tools']>[number]>();
+  const cards = new Map<string, AiCardEvent>();
   const finishTurn = (): void => {
     if (turn) {
       if (tools.size) {
         turn.tools = [...tools.values()];
       }
 
+      if (cards.size) {
+        turn.cards = [...cards.values()];
+      }
+
       turns.push(turn);
     }
 
     tools.clear();
+    cards.clear();
   };
 
   for (const event of replayAgentMessages(messages)) {
@@ -50,7 +56,7 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
     else if (turn && event.type === 'tool-result') {
       const failed = event.failed || isToolFailure(event.content);
 
-      tools.set(event.id, { id: event.id, label: toolLabel(event.name), status: failed ? 'error' : 'done' });
+      let drawn = false;
 
       if (!failed && event.name === 'prepare_swap') {
         // Resume only a swap reviewed on this device; never rebuild it from a server artifact.
@@ -58,6 +64,7 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
 
         if (summary?.status === 'prepared' && summary.kind === 'swap' && typeof summary.proposal_id === 'string' && /^[a-f0-9]{32}$/.test(summary.proposal_id)) {
           turn.swap ??= reviewedSwap(summary.proposal_id);
+          drawn = turn.swap !== undefined;
         }
       }
 
@@ -66,20 +73,14 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
         ? toToolResultEvent(event.name, event.content, event.lookup?.address ?? account)
         : null;
 
-      switch (card?.type) {
-        case 'balances':
-          turn.balances = mergeChatBalances(turn.balances, card.account, card.assets);
-          break;
-        case 'activities':
-          turn.activities = mergeChatActivities(turn.activities, card.address, card.activities);
-          break;
-        case 'nfts':
-          turn.nfts = { address: card.address, items: card.items };
-          break;
-        case 'transaction':
-          turn.transaction = card.activity;
-          break;
+      if (card) {
+        const key = cardKey(turn.id, card);
+
+        cards.set(key, mergeCard(cards.get(key), card));
+        drawn = true;
       }
+
+      tools.set(event.id, { id: event.id, label: toolLabel(event.name), status: failed ? 'error' : 'done', drawn });
     }
   }
 

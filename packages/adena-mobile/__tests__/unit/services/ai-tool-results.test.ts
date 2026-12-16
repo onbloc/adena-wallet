@@ -111,7 +111,7 @@ describe('toToolResultEvent', () => {
     });
     expect(draw('get_transaction', { ...detail, types: ['transfer'], net_transfers: [{ address: ACCOUNT, direction: 'received', asset_type: 'grc20', amount: { value: '9', denom: `${GNS}.0000000` } }] })).toMatchObject({ activity: { title: 'Received', direction: ActivityDirection.IN, amount: { value: '9', denom: GNS } } });
     expect(draw('get_transaction', { ...detail, types: ['enable_package'], net_transfers: [] })).toMatchObject({ activity: { type: ActivityType.CONTRACT_CALL, title: 'Contract Interaction', direction: ActivityDirection.NONE } });
-    expect(draw('get_transaction', { ...detail, success: false, types: ['transfer'], net_transfers: [{ address: OTHER, direction: 'sent', amount: { value: '1', denom: 'ugnot' } }] })).toMatchObject({ activity: { type: ActivityType.CONTRACT_CALL, status: ActivityStatus.FAIL } });
+    expect(draw('get_transaction', { ...detail, success: false, types: ['transfer'], net_transfers: [{ address: OTHER, direction: 'sent', amount: { value: '1', denom: 'ugnot' } }, { address: 'g1recipient', direction: 'received', amount: { value: '1', denom: 'ugnot' } }] })).toMatchObject({ activity: { type: ActivityType.TRANSFER, title: 'Transfer', direction: ActivityDirection.NONE, status: ActivityStatus.FAIL, from: OTHER, to: 'g1recipient', amount: { value: '1', denom: 'ugnot' } } });
   });
 
   it('draws nothing for a failed read, a lookup without a card, text or JSON of another shape', () => {

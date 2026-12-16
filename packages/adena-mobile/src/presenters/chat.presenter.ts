@@ -1,10 +1,11 @@
 import { ActivityDetailRowView, ChatDraftView, ChatMessageView, ChatSwapView, ChatTransactionView } from '../components/view-models';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
-import { AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
+import { AiCardEvent, AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
 import { AiHistoryTurn } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { Token } from '../domain/token';
 import type { ChatCardSets } from '../hooks/use-chat-cards';
+import { cardKey } from '../services/ai-tool-results';
 import { formatAddress, formatHash } from '../utils/address';
 import { formatTokenAmount } from '../utils/amount';
 import { explorerName, transactionExplorerUrl } from '../utils/explorer';
@@ -155,24 +156,42 @@ export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress
   };
 };
 
+// What each lookup of a reply returned, as the sets the cards are drawn from; keys are `cardKey`s.
+export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => {
+  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {} };
+
+  for (const [key, card] of Object.entries(cards)) {
+    if (card.type === 'nfts') {
+      sets.nfts[key] = { address: card.address, items: card.items };
+    }
+    else if (card.type === 'balances') {
+      sets.balances[key] = { account: card.account, assets: card.assets };
+    }
+    else if (card.type === 'activities') {
+      sets.activities[key] = { address: card.address, activities: card.activities };
+    }
+    else {
+      sets.transactions[key] = card.activity;
+    }
+  }
+
+  return sets;
+};
+
+// Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key.
+export const withCardMessages = (messages: ChatMessageView[], order: Record<string, string[]>): ChatMessageView[] =>
+  messages.flatMap(message => [message, ...(order[message.id] ?? []).map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))]);
+
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
 export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessageView[]; sets: ChatCardSets } => {
-  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {} };
+  const cards: Record<string, AiCardEvent> = {};
+  const order: Record<string, string[]> = {};
   const messages = turns.flatMap((turn): ChatMessageView[] => {
-    if (turn.nfts) {
-      sets.nfts[turn.id] = turn.nfts;
-    }
+    for (const card of turn.cards ?? []) {
+      const key = cardKey(turn.id, card);
 
-    if (turn.balances) {
-      sets.balances[turn.id] = turn.balances;
-    }
-
-    if (turn.activities) {
-      sets.activities[turn.id] = turn.activities;
-    }
-
-    if (turn.transaction) {
-      sets.transactions[turn.id] = turn.transaction;
+      cards[key] = card;
+      (order[turn.id] ??= []).push(key);
     }
 
     return [
@@ -187,5 +206,5 @@ export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessag
     ];
   });
 
-  return { messages, sets };
+  return { messages: withCardMessages(messages, order), sets: toCardSets(cards) };
 };

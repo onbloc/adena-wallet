@@ -6,6 +6,8 @@ export interface HttpRequest {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  // Aborting stops the request at once; the caller sees an error and decides whether it was its own abort.
+  signal?: AbortSignal;
 }
 
 // Transport abstraction for every REST/GraphQL data source; swap it to mock the network.
@@ -29,8 +31,15 @@ export class FetchHttpClient implements HttpClient {
   async request<T>(url: string, init: HttpRequest = {}): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? HTTP_TIMEOUT_MS);
+    const abort = (): void => controller.abort();
+
+    init.signal?.addEventListener('abort', abort, { once: true });
 
     try {
+      if (init.signal?.aborted) {
+        abort();
+      }
+
       const response = await fetch(url, {
         method: init.method ?? 'GET',
         headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
@@ -64,6 +73,7 @@ export class FetchHttpClient implements HttpClient {
     }
     finally {
       clearTimeout(timer);
+      init.signal?.removeEventListener('abort', abort);
     }
   }
 }

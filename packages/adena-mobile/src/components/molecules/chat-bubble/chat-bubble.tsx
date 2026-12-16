@@ -19,7 +19,8 @@ export interface ChatBubbleProps {
   onDismissDraft?: (draftId: string) => void;
   onViewActivity?: () => void;
   onOpenNft?: (key: string) => void;
-  onOpenTransaction?: (key: string) => void;
+  // The message id says which card the row belongs to.
+  onOpenTransaction?: (messageId: string, key: string) => void;
   onOpenAsset?: (key: string) => void;
   onOpenSwap?: (swap: ChatSwapView) => void;
   // For the transaction card: copy a full value, open the explorer.
@@ -46,7 +47,11 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
   const styles = useStyles();
   const isUser = message.role === 'user';
   const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.drafts?.length || message.swap);
-  const hasBody = (isUser || !hasCard) && (message.text.length > 0 || message.streaming);
+  // Cards replace a reply that only repeats them. A tool that drew nothing (a failed lookup, a price, chain activity) has
+  // its answer only in the text, so the text stays.
+  const repeatsCards = !isUser && Boolean(message.drafts?.length || message.swap || message.tools?.some(tool => tool.drawn))
+    && !message.tools?.some(tool => tool.status !== 'running' && !tool.drawn);
+  const hasBody = !repeatsCards && (message.text.length > 0 || message.streaming);
   const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
   const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
 
@@ -77,7 +82,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                   onViewActivity={() => onViewActivity?.()}
                 />
               ))}
-              {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} onOpen={message.assetsOpenable ? (key): void => onOpenAsset?.(key) : undefined} /> : null}
+              {message.assets?.length ? <ChatAssetList items={message.assets} owner={message.assetsOwner} openKeys={message.assetsOpenKeys} onOpen={(key): void => onOpenAsset?.(key)} /> : null}
               {message.swap ? <ChatSwapCard swap={message.swap} onOpen={onOpenSwap && ((): void => onOpenSwap(message.swap!))} /> : null}
               {message.nfts?.length
                 ? (
@@ -91,7 +96,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                 ? (
                     <View style={styles.owned} testID='chat-activities'>
                       {message.activitiesOwner && <ChatOwnerLabel owner={message.activitiesOwner} testID='chat-activities-owner' />}
-                      <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(key)} />
+                      <ActivityList sections={message.activities} loading={false} supported hasMore={false} loadingMore={false} onLoadMore={() => undefined} onOpen={key => onOpenTransaction?.(message.id, key)} />
                     </View>
                   )
                 : null}

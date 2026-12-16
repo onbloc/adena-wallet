@@ -36,7 +36,7 @@ export interface ChatProps {
   // A card of the NFTs a lookup returned; `key` is the card's `NftCardView.key`.
   onOpenNft: (key: string) => void;
   // A row of the transactions a lookup returned; `key` is the row's `ActivityItemView.key` (the hash).
-  onOpenTransaction: (key: string) => void;
+  onOpenTransaction: (messageId: string, key: string) => void;
   // A row of the balances a lookup returned; `key` is the row's `AssetItemView.key` (the token id).
   onOpenAsset: (key: string) => void;
   // The card of a swap the assistant handed over.
@@ -56,6 +56,8 @@ const keyExtractor = (message: ChatMessageView): string => message.id;
 
 // Lets a card finish laying out its image before the list scrolls to the end.
 const ARTWORK_SCROLL_DELAY_MS = 150;
+// How far from the end still counts as reading the latest reply.
+const FOLLOW_THRESHOLD = 80;
 
 // Keep room for the grabber, a two-line title and the sheet's padding on short screens.
 const SETTINGS_SHEET_CHROME_HEIGHT = 144;
@@ -93,6 +95,8 @@ export const Chat = ({
 }: ChatProps): ReactElement => {
   const styles = useStyles();
   const listRef = useRef<FlatList<ChatMessageView>>(null);
+  // Follows new content only while the reader is at the end; growing an earlier card (Show more) must not pull them down.
+  const followRef = useRef(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const { height } = useWindowDimensions();
   const { top, bottom } = useSafeAreaInsets();
@@ -106,10 +110,20 @@ export const Chat = ({
       return undefined;
     }
 
-    const timer = setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), ARTWORK_SCROLL_DELAY_MS);
+    const timer = setTimeout(() => followRef.current && listRef.current?.scrollToEnd({ animated: true }), ARTWORK_SCROLL_DELAY_MS);
 
     return (): void => clearTimeout(timer);
   }, [artworkKey]);
+
+  // Sending always brings the reply into view.
+  const lastId = messages.at(-1)?.id;
+  const lastRole = messages.at(-1)?.role;
+
+  useEffect(() => {
+    if (lastRole === 'user') {
+      followRef.current = true;
+    }
+  }, [lastId, lastRole]);
 
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => {
     const bubble = <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />;
@@ -194,7 +208,11 @@ export const Chat = ({
         keyExtractor={keyExtractor}
         renderItem={renderMessage}
         ListEmptyComponent={empty}
-        onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+        onContentSizeChange={() => followRef.current && listRef.current?.scrollToEnd({ animated: true })}
+        onScroll={({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } }) => {
+          followRef.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - FOLLOW_THRESHOLD;
+        }}
+        scrollEventThrottle={100}
         keyboardShouldPersistTaps='handled'
       />
       <BottomSheet visible={settingsOpen} title='Assistant settings' onClose={(): void => setSettingsOpen(false)}>

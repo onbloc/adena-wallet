@@ -14,7 +14,7 @@ export interface ChatHistoryDetailPageProps {
   // The cards open what they show, as in the live chat.
   onOpenActivity: () => void;
   onOpenNft: (key: string) => void;
-  onOpenTransaction: (key: string) => void;
+  onOpenTransaction: (messageId: string, key: string) => void;
   onOpenAsset: (key: string) => void;
   onOpenSwap?: (swap: ChatSwapView) => void;
   onCopyValue: (value: string, message?: string) => void;

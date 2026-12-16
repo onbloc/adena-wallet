@@ -19,8 +19,13 @@ export interface TransferReviewData {
   tokenRealm?: string;
   totalLabel?: string;
   totalFiatLabel?: string;
+  // The refundable deposit the chain holds for new storage, in the native coin (e.g. "0.01 GNOT"), when there is one.
+  storageDeposit?: string;
   fee: FeeSelectorProps;
 }
+
+const storageRows = (storageDeposit?: string): TransactionReview['rows'] =>
+  storageDeposit ? [{ label: 'Storage deposit', value: storageDeposit, emphasis: true }] : [];
 
 // A token transfer as the shared transaction review shows it, like the Send flow's own review.
 export const toTransferReview = (data: TransferReviewData): TransactionReview => ({
@@ -33,6 +38,7 @@ export const toTransferReview = (data: TransferReviewData): TransactionReview =>
     { label: 'Network', value: data.networkName, emphasis: true },
     ...(data.memo ? [{ label: 'Memo', value: data.memo, multiline: true }] : []),
     ...(data.tokenRealm ? [{ label: 'Token realm', value: data.tokenRealm, multiline: true }] : []),
+    ...storageRows(data.storageDeposit),
   ],
   totalLabel: data.totalLabel,
   totalFiatLabel: data.totalFiatLabel,
@@ -49,6 +55,7 @@ export interface ApprovalReviewData {
   networkName: string;
   // Contract of the GRC20 token, shown so the user can tell look-alike tokens apart.
   tokenRealm?: string;
+  storageDeposit?: string;
   fee: FeeSelectorProps;
 }
 
@@ -63,6 +70,7 @@ export const toApprovalReview = (data: ApprovalReviewData): TransactionReview =>
     { label: 'Network', value: data.networkName, emphasis: true },
     ...(data.tokenRealm ? [{ label: 'Token realm', value: data.tokenRealm, multiline: true }] : []),
     { label: 'Allowance', value: 'Replaces an earlier approval for this spender and token', multiline: true },
+    ...storageRows(data.storageDeposit),
   ],
   fee: data.fee,
 });

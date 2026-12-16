@@ -2,7 +2,7 @@ import { getAiChainId } from '../config/ai';
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account, requireKeyAccount } from '../domain/account';
 import { AiRealmCallExecution, AiRunEvent, AiRunLimits, AiSessionReviewResult, AiSwapProposal } from '../domain/ai';
-import { AiHistoryPage, AiHistoryTurn } from '../domain/ai-history';
+import { AiHistoryPage, AiHistorySummary, AiHistoryTurn } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { AgentRunRateLimitError, AgentServerClient } from '../infrastructure/ai/agent-server.client';
 import { AccountService } from './account.service';
@@ -59,7 +59,7 @@ export class AiAssistantService implements AccountScopedData {
     const address = this.accountService.getAddress(account, network);
 
     try {
-      return await this.client.createThread(this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, signal));
+      return await this.client.createThread(this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, signal), signal);
     }
     catch (error) {
       if (error instanceof AppError && (error.code === AppErrorCode.USER_REJECTED || error.code === AppErrorCode.VIEW_ONLY_ACCOUNT)) {
@@ -82,11 +82,24 @@ export class AiAssistantService implements AccountScopedData {
 
     try {
       const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
-      const threads = await this.client.searchThreads(authorize, offset, HISTORY_PAGE_SIZE);
-      const summaries = await Promise.all(threads.map(async thread => summarizeThread(thread, await this.client.getThreadMessages(authorize, thread.id))));
+      const threads = await this.client.searchThreads(authorize, offset, HISTORY_PAGE_SIZE, control.signal);
+      // One conversation that cannot be read must not hide the others: it stays listed and is retried when opened.
+      const results = await Promise.allSettled(threads.map(async thread => summarizeThread(thread, await this.client.getThreadMessages(authorize, thread.id, control.signal))));
+      const failure = results.find(result => result.status === 'rejected');
+
+      // Nothing could be read (offline, signed out): that is one error for the page to retry, not a list of broken rows.
+      if (failure && results.every(result => result.status === 'rejected')) {
+        throw failure.reason;
+      }
 
       return {
-        conversations: summaries.filter(summary => summary !== undefined),
+        conversations: results.flatMap((result, index): AiHistorySummary[] => {
+          if (result.status === 'fulfilled') {
+            return result.value ? [result.value] : [];
+          }
+
+          return [{ id: threads[index].id, startedAt: threads[index].createdAt, title: 'Conversation', turnCount: 0, failed: true }];
+        }),
         nextOffset: threads.length === HISTORY_PAGE_SIZE ? offset + threads.length : undefined,
       };
     }
@@ -108,7 +121,7 @@ export class AiAssistantService implements AccountScopedData {
     try {
       const authorize = this.auth.authorization(requireKeyAccount(account), address, chainId, approveSignIn, control.signal);
 
-      return restoreHistoryTurns(await this.client.getThreadMessages(authorize, conversationId), address, reviewedSwap);
+      return restoreHistoryTurns(await this.client.getThreadMessages(authorize, conversationId, control.signal), address, reviewedSwap);
     }
     finally {
       release();
@@ -183,13 +196,16 @@ export class AiAssistantService implements AccountScopedData {
 
         const failed = event.failed || isToolFailure(event.content);
 
-        yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done' };
-
         const { lookup } = event;
 
         const card = failed || !shouldDrawLookup(lookup, prompt, address)
           ? null
           : toToolResultEvent(event.name, event.content, lookup?.address ?? address);
+        // A proposal the wallet verifies is drawn as a card too, so its reply text only repeats it.
+        const proposalTool = !failed && (event.name === 'prepare_session' || event.name === 'prepare_realm_call' || event.name === 'prepare_swap'
+          || isPreparedProposal(event.name, event.content, event.artifact));
+
+        yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done', drawn: card !== null || proposalTool };
 
         if (card) {
           yield card;

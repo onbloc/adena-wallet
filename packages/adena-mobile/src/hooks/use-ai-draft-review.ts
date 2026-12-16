@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 
 import { toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
+import { isAppError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
 import { Account, accountIdentity, isWatchAccount } from '../domain/account';
 import { AiDraft, AiDraftOutcome } from '../domain/ai';
@@ -14,14 +15,21 @@ import { useTokenPricesQuery } from '../queries/token.queries';
 import { PROPOSAL_EXPIRED_MESSAGE } from '../services/ai-wallet.service';
 import { PriceService } from '../services/price.service';
 import { useToastStore } from '../stores/toast.store';
-import { addAmount, formatTokenAmount, parseCoin } from '../utils/amount';
+import { addAmount, compareAmount, formatTokenAmount, parseCoin } from '../utils/amount';
 import { useFeeSelection } from './use-fee-selection';
-import { usePendingBroadcast } from './use-pending-broadcast';
+import { REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
+
+const STATUS_CHANGED_NOTICE = 'The status of your previous transaction changed while you were reviewing. ';
+const SETTLED_MESSAGES = {
+  failed: 'The transaction failed on chain.',
+  not_included: 'The transaction was not included. Ask the assistant again if you still want it.',
+};
 
 interface ReviewState {
   draft: AiDraft;
   estimate: FeeEstimate;
   replacesPending: boolean;
+  notice?: string;
 }
 
 export type AiDraftSettled = (id: string, outcome: AiDraftOutcome, message?: string) => void;
@@ -42,6 +50,8 @@ export const useAiDraftReview = (
   const sendingRef = useRef(false);
   const reviewingRef = useRef<string>(undefined);
   const broadcastingRef = useRef<string>(undefined);
+  // The draft whose sent transaction is still being confirmed, so its card follows the outcome.
+  const trackedRef = useRef<string>(undefined);
   const liveRef = useRef(true);
   const fee = useFeeSelection(prepared?.estimate ?? null, prepared?.draft.network ?? network);
   const prices = useTokenPricesQuery(prepared?.draft.network ?? network, prepared?.draft.kind === 'transfer' ? [prepared.draft.token] : []);
@@ -50,7 +60,20 @@ export const useAiDraftReview = (
     void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     toast('Transaction confirmed', 'success');
   }, [queryClient, toast]);
-  const pending = usePendingBroadcast(account, network, committed);
+  const pending = usePendingBroadcast(account, network, committed, (status) => {
+    const id = trackedRef.current;
+
+    trackedRef.current = undefined;
+
+    if (id) {
+      if (status === 'committed') {
+        onSettled(id, 'sent');
+      }
+      else {
+        onSettled(id, 'dismissed', SETTLED_MESSAGES[status]);
+      }
+    }
+  });
 
   const assertScope = (reviewed: AiDraft): void => {
     const selected = accountService.getCurrentAccount();
@@ -112,7 +135,7 @@ export const useAiDraftReview = (
 
     assertScope(reviewed);
     fee.reset();
-    setPrepared({ draft: reviewed, estimate, replacesPending: pending.replacesPending });
+    setPrepared({ draft: reviewed, estimate, replacesPending: pending.replacesPending, notice: pending.replacesPending ? REPLACEABLE_NOTICE : undefined });
   };
 
   const confirm = async (): Promise<void> => {
@@ -133,6 +156,16 @@ export const useAiDraftReview = (
 
       if (!pending.canSend) {
         throw new Error(pending.notice ?? 'A previous transaction is not confirmed yet.');
+      }
+
+      // What the user agreed to included whether this send replaces another; if that changed, they agree again.
+      if (pending.replacesPending !== replacesPending) {
+        setPrepared(current => current && {
+          ...current,
+          replacesPending: pending.replacesPending,
+          notice: `${STATUS_CHANGED_NOTICE}${pending.replacesPending ? REPLACEABLE_NOTICE : 'This transaction no longer replaces it.'} Confirm again to send.`,
+        });
+        return;
       }
 
       const draft = { ...reviewed.draft, fee: { gasWanted: fee.fee.gasWanted, gasFee: fee.fee.gasFee } };
@@ -169,6 +202,7 @@ export const useAiDraftReview = (
         onSettled(reviewed.id, 'sent');
       }
       else {
+        trackedRef.current = reviewed.id;
         pending.trackSubmitted(result, reviewed.account, reviewed.network);
         onSettled(reviewed.id, 'submitted', 'Submitted. Confirmation is pending.');
       }
@@ -178,7 +212,9 @@ export const useAiDraftReview = (
       }
     }
     catch (failure) {
-      if (pending.track(failure, reviewed.account, reviewed.network) || signed) {
+      // A node's explicit rejection is a failure. Only a send whose outcome is unknown is left to be confirmed.
+      if (pending.track(failure, reviewed.account, reviewed.network) || (signed && !isAppError(failure))) {
+        trackedRef.current = reviewed.id;
         onSettled(reviewed.id, 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.');
 
         if (liveRef.current) {
@@ -189,7 +225,7 @@ export const useAiDraftReview = (
         setError(toErrorMessage(failure));
       }
       else if (broadcastingRef.current === reviewed.id) {
-        onSettled(reviewed.id, 'dismissed');
+        onSettled(reviewed.id, 'dismissed', signed ? toErrorMessage(failure) : undefined);
       }
     }
     finally {
@@ -206,6 +242,9 @@ export const useAiDraftReview = (
 
   if (prepared && fee.fee) {
     const { draft: reviewed, estimate } = prepared;
+    const { feeToken } = reviewed.network;
+    const deposit = estimate.storageDeposit ?? '0';
+    const storageDeposit = compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
     let content: TransactionReview;
 
     if (reviewed.kind === 'approval') {
@@ -221,6 +260,7 @@ export const useAiDraftReview = (
         fromName: reviewed.account.name,
         networkName: reviewed.network.networkName,
         tokenRealm: token.pkgPath,
+        storageDeposit,
         fee: fee.selectorProps,
       });
     }
@@ -244,12 +284,13 @@ export const useAiDraftReview = (
         tokenRealm: token.pkgPath,
         totalLabel: total === undefined ? undefined : `${formatTokenAmount(total, token.decimals)} ${token.symbol}`,
         totalFiatLabel: total === undefined ? undefined : PriceService.fiatLabel(total, token, prices.data),
+        storageDeposit,
         fee: fee.selectorProps,
       });
     }
 
     review = {
-      review: content,
+      review: { ...content, notice: prepared.notice },
       error,
       confirming,
       onConfirm: (): void => { void confirm(); },

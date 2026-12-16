@@ -27,7 +27,8 @@ export const useChatCards = (
   cards: Record<string, Partial<ChatMessageView>>;
   resolveNft: (key: string) => { collection: NftCollection; item: NftItem } | undefined;
   tokenIdOf: (key: string) => string | undefined;
-  findActivity: (hash: string) => Activity | undefined;
+  // Looks in the card of that message only: the same transaction reads differently from each side.
+  findActivity: (messageId: string, hash: string) => Activity | undefined;
 } => {
   const { account, network } = wallet;
   const nfts = useChatNfts(network, wallet.address, sets.nfts);
@@ -51,7 +52,7 @@ export const useChatCards = (
         nftsMore: nfts.views[id]?.more,
         nftsOwner: nftSet && ownerOf(nftSet.address),
         assets: balanceViews?.items,
-        assetsOpenable: balanceViews?.openable,
+        assetsOpenKeys: balanceViews?.openKeys,
         assetsOwner: balanceViews?.owner,
         activities: activitySet && toActivitySectionViews(groupActivities(activitySet.activities, tokens ?? [])),
         activitiesOwner: activitySet?.address ? ownerOf(activitySet.address) : undefined,
@@ -66,6 +67,6 @@ export const useChatCards = (
     cards,
     resolveNft: nfts.resolve,
     tokenIdOf: balances.tokenIdOf,
-    findActivity: hash => Object.values(sets.activities).flatMap(set => set.activities).find(item => item.hash === hash),
+    findActivity: (messageId, hash) => [...(sets.activities[messageId]?.activities ?? []), ...(sets.transactions[messageId] ? [sets.transactions[messageId]] : [])].find(item => item.hash === hash),
   };
 };

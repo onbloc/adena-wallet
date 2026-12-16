@@ -194,9 +194,9 @@ export class AgentServerClient {
     private readonly reconnectDelayMs = RECONNECT_DELAY_MS,
   ) {}
 
-  async createThread(authorize: AgentAuthorization): Promise<string> {
+  async createThread(authorize: AgentAuthorization, signal?: AbortSignal): Promise<string> {
     const thread = await this.withAuthorization(authorize, Authorization => this.http.request<{ thread_id?: unknown }>(`${this.baseUrl}/threads`, {
-      method: 'POST', body: {}, headers: { Authorization },
+      method: 'POST', body: {}, headers: { Authorization }, signal,
     }));
 
     if (typeof thread.thread_id !== 'string' || thread.thread_id === '') {
@@ -206,9 +206,9 @@ export class AgentServerClient {
     return thread.thread_id;
   }
 
-  async searchThreads(authorize: AgentAuthorization, offset: number, limit: number): Promise<AgentThread[]> {
+  async searchThreads(authorize: AgentAuthorization, offset: number, limit: number, signal?: AbortSignal): Promise<AgentThread[]> {
     const threads = await this.withAuthorization(authorize, Authorization => this.http.request<unknown>(`${this.baseUrl}/threads/search`, {
-      method: 'POST', body: { offset, limit, sort_by: 'created_at', sort_order: 'desc' }, headers: { Authorization },
+      method: 'POST', body: { offset, limit, sort_by: 'created_at', sort_order: 'desc' }, headers: { Authorization }, signal,
     }));
 
     if (!Array.isArray(threads)) {
@@ -224,11 +224,11 @@ export class AgentServerClient {
     });
   }
 
-  async getThreadMessages(authorize: AgentAuthorization, threadId: string): Promise<unknown[]> {
+  async getThreadMessages(authorize: AgentAuthorization, threadId: string, signal?: AbortSignal): Promise<unknown[]> {
     try {
       const { values } = await this.withAuthorization(authorize, Authorization => this.http.request<{ values: Json }>(
         `${this.baseUrl}/threads/${encodeURIComponent(threadId)}/state`,
-        { headers: { Authorization } },
+        { headers: { Authorization }, signal },
       ));
 
       if (isRecord(values) && (!Object.hasOwn(values, 'messages') || Array.isArray(values.messages))) {
@@ -294,6 +294,7 @@ export class AgentServerClient {
       return this.http.request<{ run_id?: unknown }>(`${thread}/runs`, {
         method: 'POST',
         headers: { Authorization },
+        signal,
         body: {
           assistant_id: this.assistantId,
           input: { messages: [{ role: 'user', content: prompt, id: messageId }] },
@@ -315,6 +316,16 @@ export class AgentServerClient {
     }
 
     const runPath = `${thread}/runs/${encodeURIComponent(run.run_id)}`;
+    const cancelRun = (): void => {
+      this.http.request(`${runPath}/cancel`, { method: 'POST', body: {}, headers: { Authorization: authorization } }).catch(() => undefined);
+    };
+
+    // Stopped while the run was being created: the screen is already free, so only the server's run is left to end.
+    if (signal?.aborted) {
+      cancelRun();
+      return;
+    }
+
     // Stops the stream read when the caller stops or leaves, whichever comes first.
     const control = new AbortController();
     const forward = (): void => control.abort();
@@ -452,7 +463,7 @@ export class AgentServerClient {
     finally {
       // Closing early (stop, leaving the chat) stops the reply on the server too.
       if (!finished || signal?.aborted) {
-        this.http.request(`${runPath}/cancel`, { method: 'POST', body: {}, headers: { Authorization: authorization } }).catch(() => undefined);
+        cancelRun();
       }
 
       control.abort();

@@ -12,8 +12,9 @@ export interface ChatAssetListProps {
   items: AssetItemView[];
   // Whose balances these are, shown above the rows.
   owner?: ChatAssetOwner;
-  // Without it the rows are plain; a looked-up address's tokens have no page of their own here.
   onOpen?: (key: string) => void;
+  // The rows that open; the others are plain, e.g. a looked-up address's tokens or one the wallet does not list.
+  openKeys?: string[];
 }
 
 // Whose lookup a chat card shows: the account name and a shortened address, or the address alone.
@@ -24,7 +25,7 @@ export const ChatOwnerLabel = ({ owner, testID }: { owner: ChatAssetOwner; testI
 );
 
 // Balances an assistant lookup returned, drawn like the home token list.
-export const ChatAssetList = ({ items, owner, onOpen }: ChatAssetListProps): ReactElement => (
+export const ChatAssetList = ({ items, owner, onOpen, openKeys }: ChatAssetListProps): ReactElement => (
   <View style={styles.list} testID='chat-assets'>
     {owner && <ChatOwnerLabel owner={owner} testID='chat-assets-owner' />}
     {items.map(asset => (
@@ -37,7 +38,7 @@ export const ChatAssetList = ({ items, owner, onOpen }: ChatAssetListProps): Rea
         loading={asset.loading}
         valueLoading={asset.valueLoading}
         icon={<TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} />}
-        onPress={onOpen ? (): void => onOpen(asset.key) : undefined}
+        onPress={onOpen && openKeys?.includes(asset.key) ? (): void => onOpen(asset.key) : undefined}
       />
     ))}
   </View>

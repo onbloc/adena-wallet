@@ -25,6 +25,8 @@ export interface TransactionReview {
   recipient?: { label?: string; name?: string; address: string };
   // Details below, in order: wallet, network, memo, realm, arguments, attached coins...
   rows: ReviewSheetProps['rows'];
+  // A warning shown before anything else, e.g. that this send replaces an unconfirmed one.
+  notice?: string;
   totalLabel?: string;
   totalFiatLabel?: string;
   fee: FeeSelectorProps;
@@ -61,6 +63,7 @@ export const TransactionReviewSheet = ({ review, error, confirming, onConfirm, o
         </>
       )}
       error={error}
+      notice={review.notice}
       confirmLabel={review.confirmLabel}
       confirming={confirming}
       onConfirm={onConfirm}

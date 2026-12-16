@@ -34,6 +34,8 @@ export interface NftCardView {
   subtitle?: string;
   imageUri?: string | null;
   imageLoading: boolean;
+  // False when there is no page to open for it (another address's NFT, an unknown collection).
+  openable?: boolean;
 }
 
 export interface ActivityItemView {
@@ -68,6 +70,8 @@ export interface ChatToolView {
   id: string;
   label: string;
   status: ChatToolStatus;
+  // The wallet drew a card or proposal from this tool's result, so the reply text only repeats it.
+  drawn?: boolean;
 }
 
 // One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
@@ -167,7 +171,8 @@ export interface ChatMessageView {
   transaction?: ChatTransactionView;
   // Balances the assistant looked up, drawn like the home token list; only the wallet's own open their token page.
   assets?: AssetItemView[];
-  assetsOpenable?: boolean;
+  // Keys of the balances that have a token page to open: only the wallet's own, for tokens it lists.
+  assetsOpenKeys?: string[];
   // Whose balances they are: the wallet's account name for its own, the address otherwise.
   assetsOwner?: ChatAssetOwner;
   swap?: ChatSwapView;

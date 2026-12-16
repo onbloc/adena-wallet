@@ -34,7 +34,7 @@ export const ChatNftGrid = ({ items, more = 0, imageRetryKey, onOpen }: ChatNftG
               imageUri={item.imageUri}
               imageLoading={item.imageLoading}
               imageRetryKey={imageRetryKey}
-              onPress={() => onOpen(item.key)}
+              onPress={item.openable === false ? undefined : (): void => onOpen(item.key)}
             />
           </View>
         ))}

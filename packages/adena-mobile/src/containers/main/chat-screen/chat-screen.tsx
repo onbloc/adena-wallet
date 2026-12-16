@@ -9,22 +9,20 @@ import { VIEW_ONLY_ACCOUNT_MESSAGE } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { accountIdentity, isWatchAccount } from '../../../domain/account';
 import { Activity } from '../../../domain/activity';
-import { AiDraft, AiDraftOutcome } from '../../../domain/ai';
+import { AiCardEvent, AiDraft, AiDraftOutcome } from '../../../domain/ai';
 import { NftCollection, NftItem } from '../../../domain/nft';
 import { Token } from '../../../domain/token';
 import { useAiDraftReview } from '../../../hooks/use-ai-draft-review';
-import { ChatBalanceSet } from '../../../hooks/use-chat-balances';
 import { useChatCards } from '../../../hooks/use-chat-cards';
-import { ChatNftSet } from '../../../hooks/use-chat-nfts';
 import { useChatSessionReview } from '../../../hooks/use-chat-session-review';
 import { useChatSwaps } from '../../../hooks/use-chat-swaps';
 import { useChatUsage } from '../../../hooks/use-chat-usage';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot, WalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { chatSwapView, draftView, toolLabel } from '../../../presenters/chat.presenter';
+import { chatSwapView, draftView, toCardSets, toolLabel, withCardMessages } from '../../../presenters/chat.presenter';
 import { useTokenPricesQuery } from '../../../queries/token.queries';
-import { ActivitySet, mergeChatActivities, mergeChatBalances } from '../../../services/ai-tool-results';
+import { cardKey, mergeCard } from '../../../services/ai-tool-results';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { approveAiSignIn } from '../../../utils/ai-sign-in';
@@ -63,10 +61,9 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   // Drafts prepared by the reply that is running.
   const turnDraftsRef = useRef(new Set<string>());
   const [draftTokens, setDraftTokens] = useState<Token[]>([]);
-  const [nftSets, setNftSets] = useState<Record<string, ChatNftSet>>({});
-  const [activitySets, setActivitySets] = useState<Record<string, ActivitySet>>({});
-  const [transactionSets, setTransactionSets] = useState<Record<string, Activity>>({});
-  const [balanceSets, setBalanceSets] = useState<Record<string, ChatBalanceSet>>({});
+  // What the lookups returned, one card per target of a reply, and the order each reply's cards follow it in.
+  const [cardEvents, setCardEvents] = useState<Record<string, AiCardEvent>>({});
+  const [cardOrder, setCardOrder] = useState<Record<string, string[]>>({});
   const isCurrentScope = useCallback((): boolean => {
     const selectedAccount = accountService.getCurrentAccount();
     const selectedNetwork = networkService.getCurrentNetwork();
@@ -79,6 +76,13 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   const approveChatSignIn = useCallback((signal: AbortSignal): Promise<boolean> => approveAiSignIn(signal, isCurrentScope), [isCurrentScope]);
   const { usage, signingIn: usageSigningIn, refresh: refreshUsage } = useChatUsage(wallet, isCurrentScope, approveChatSignIn);
   const { mode: realmCallExecution, add: addSessionProposal, cancel: cancelSessionReview, refresh: refreshSession, props: sessionProps } = useChatSessionReview(wallet, isCurrentScope, approveChatSignIn);
+
+  const addCard = useCallback((replyId: string, card: AiCardEvent): void => {
+    const key = cardKey(replyId, card);
+
+    setCardEvents(current => ({ ...current, [key]: mergeCard(current[key], card) }));
+    setCardOrder(current => current[replyId]?.includes(key) ? current : { ...current, [replyId]: [...(current[replyId] ?? []), key] });
+  }, []);
 
   const settled = useCallback((id: string, outcome: AiDraftOutcome, message?: string): void => {
     draftsRef.current.delete(id);
@@ -224,7 +228,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             update(message => ({ ...message, text: message.text + event.delta }));
             break;
           case 'tool': {
-            const tool = { id: event.id, label: toolLabel(event.name), status: event.status };
+            const tool = { id: event.id, label: toolLabel(event.name), status: event.status, drawn: event.drawn };
 
             update(message => ({ ...message, tools: [...(message.tools ?? []).filter(item => item.id !== event.id), tool] }));
             break;
@@ -261,17 +265,11 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             turnRef.current = undefined;
             break;
           case 'nfts':
-            setNftSets(current => ({ ...current, [id]: { address: event.address, items: event.items } }));
-            break;
           case 'activities':
-            setActivitySets(current => ({ ...current, [id]: mergeChatActivities(current[id], event.address, event.activities) }));
-            break;
           case 'transaction':
-            setTransactionSets(current => ({ ...current, [id]: event.activity }));
-            break;
           case 'balances':
-            // Several lookups of one account in a reply (native coin, tokens) share one card.
-            setBalanceSets(current => ({ ...current, [id]: mergeChatBalances(current[id], event.account, event.assets) }));
+            // Several lookups of one target in a reply (native coin, tokens) share one card; another target gets its own.
+            addCard(id, event);
             break;
           case 'error':
             update(message => ({ ...message, error: event.message }));
@@ -301,10 +299,10 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     }
   };
 
-  const sets = useMemo(() => ({ nfts: nftSets, balances: balanceSets, activities: activitySets, transactions: transactionSets }), [nftSets, balanceSets, activitySets, transactionSets]);
+  const sets = useMemo(() => toCardSets(cardEvents), [cardEvents]);
   const { cards, resolveNft, tokenIdOf, findActivity } = useChatCards(wallet, sets);
   const prices = useTokenPricesQuery(network, draftTokens);
-  const viewMessages = useMemo(() => messages.map((message) => {
+  const viewMessages = useMemo(() => withCardMessages(messages, cardOrder).map((message) => {
     if (!message.drafts && !cards[message.id]) {
       return message;
     }
@@ -318,7 +316,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
         return draft?.kind === 'transfer' ? { ...view, fiatLabel: PriceService.fiatLabel(draft.amount, draft.token, prices.data) } : view;
       }),
     };
-  }), [messages, cards, prices.data]);
+  }), [messages, cardOrder, cards, prices.data]);
 
   const swapMessages = useChatSwaps(viewMessages, wallet, true);
 
@@ -373,10 +371,8 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     turnRef.current = undefined;
     draftMetaRef.current.clear();
     setDraftTokens([]);
-    setNftSets({});
-    setActivitySets({});
-    setTransactionSets({});
-    setBalanceSets({});
+    setCardEvents({});
+    setCardOrder({});
     setMessages([]);
   };
 
@@ -435,8 +431,8 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
           onOpenNft(target.collection, target.item);
         }
       }}
-      onOpenTransaction={(hash): void => {
-        const activity = findActivity(hash);
+      onOpenTransaction={(messageId, hash): void => {
+        const activity = findActivity(messageId, hash);
 
         if (activity) {
           onOpenTransaction(activity);

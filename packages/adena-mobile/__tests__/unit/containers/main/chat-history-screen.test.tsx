@@ -175,6 +175,23 @@ describe('ChatHistoryScreen', () => {
     expect(env.http.calls.filter(url => url.startsWith(BASE))).toEqual([]);
   });
 
+  it('lists the conversations that loaded when one cannot be read, and opens the failed one to retry', async () => {
+    const { env } = await setup();
+
+    env.http.on(SEARCH, [thread('broken'), thread('fine')])
+      .on(`${BASE}/threads/broken/state`, () => {
+        throw new HttpStatusError(503);
+      })
+      .on(`${BASE}/threads/fine/state`, state(question('Readable question')));
+
+    const { navigation } = await renderScreen(ChatHistoryScreen, { env });
+
+    expect(await screen.findByText('Readable question')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Conversation'));
+    expect(screen.getByText(/Couldn’t load preview/)).toBeTruthy();
+    expect(navigation.navigate).toHaveBeenCalledWith('ChatHistoryDetail', { conversationId: 'broken', startedAt: STARTED_AT });
+  });
+
   it('shows a retry on server failure, not an empty history', async () => {
     const { env } = await setup();
 
@@ -304,6 +321,24 @@ describe('ChatHistoryDetailScreen', () => {
     await fireEvent.press(await screen.findByText('Review unwrap'));
     expect(navigation.navigate).toHaveBeenCalledWith('Swap', { chatSwap: expect.objectContaining({ id, stage: 'unwrap', amountInRaw: '2112345' }) });
     expect(screen.queryByText('Review swap')).toBeNull();
+  });
+
+  it('draws each address looked up in one reply as its own card', async () => {
+    const { env } = await setup();
+    const balance = (id: string, amount: string) => ({ type: 'tool', tool_call_id: id, name: 'get_balance', content: JSON.stringify({ assets: [{ asset_id: 'ugnot', symbol: 'GNOT', amount, decimals: 6 }] }) });
+
+    env.http.on(`${BASE}/threads/${params.conversationId}/state`, state(
+      question('Compare these balances'),
+      { type: 'ai', tool_calls: [{ id: 'first', name: 'get_balance', args: { address: OTHER } }] },
+      balance('first', '2000000'),
+      { type: 'ai', tool_calls: [{ id: 'second', name: 'get_balance', args: {} }] },
+      balance('second', '3000000'),
+    ));
+    await renderScreen(ChatHistoryDetailScreen, { env, params });
+
+    expect(await screen.findByText('2 GNOT')).toBeTruthy();
+    expect(screen.getByText('3 GNOT')).toBeTruthy();
+    expect(screen.getAllByTestId('chat-assets')).toHaveLength(2);
   });
 
   it('does not render a transcript for a deleted or differently scoped thread', async () => {

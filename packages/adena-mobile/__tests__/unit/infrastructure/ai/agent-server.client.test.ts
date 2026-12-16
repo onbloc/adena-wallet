@@ -322,6 +322,23 @@ describe('AgentServerClient', () => {
     expect(streams).toHaveLength(4);
   });
 
+  it('hands the stop signal to run creation and cancels a run the server created after the stop', async () => {
+    const { http, requests, streams, run, collect } = setup([]);
+    const controller = new AbortController();
+
+    http.request.mockImplementationOnce(async (url: string, init?: HttpRequest) => {
+      requests.push({ url, init });
+      controller.abort();
+
+      return { run_id: 'run-1' };
+    });
+
+    await expect(collect(run(controller.signal))).resolves.toEqual([]);
+    expect(requests[0].init?.signal).toBe(controller.signal);
+    expect(streams).toHaveLength(0);
+    expect(requests.at(-1)?.url).toBe(`${BASE}/threads/thread-1/runs/run-1/cancel`);
+  });
+
   it('stops reading and cancels the run on the server when the caller aborts', async () => {
     const controller = new AbortController();
     const { run, requests } = setup(async (request) => {

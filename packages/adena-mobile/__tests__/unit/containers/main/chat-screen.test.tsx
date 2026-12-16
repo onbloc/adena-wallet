@@ -8,8 +8,10 @@ import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../../src/domain/activity';
 import { AiApprovalDraft, AiRunEvent, AiSessionProposal, AiSwapProposal, AiTransferDraft } from '../../../../src/domain/ai';
 import { NftCollection } from '../../../../src/domain/nft';
+import { REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { HttpRequest, HttpStatusError } from '../../../../src/infrastructure/http/http-client';
 import { ASSISTANT_UNAVAILABLE_MESSAGE } from '../../../../src/services/ai-assistant.service';
+import { pendingScope, usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import transferProposal from '../../../fixtures/ai/proposal-transfer-gnot.json';
@@ -362,6 +364,7 @@ describe('ChatScreen', () => {
     const { env, done, run, address, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
       yield { type: 'balances', account: address, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '10000000', decimals: 6 }] };
       yield { type: 'text', delta: 'You hold 10 GNOT.' };
       yield done;
@@ -758,6 +761,122 @@ describe('ChatScreen prepared transactions', () => {
   });
 });
 
+describe('ChatScreen transaction review', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const prepare = async () => {
+    const wallet = await setup();
+    const { env, draftFor, done, run, ask } = wallet;
+    const draft = await draftFor('transfer');
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'draft', draft };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('send 1 GNOT');
+
+    return { ...wallet, review: async () => fireEvent.press(await screen.findByTestId('chat-draft-review-transfer')) };
+  };
+
+  it('shows the storage deposit in the native coin before signing', async () => {
+    const { env, review } = await prepare();
+    const estimateFee = env.container.transactionService.estimateFee.bind(env.container.transactionService);
+
+    jest.spyOn(env.container.transactionService, 'estimateFee').mockImplementation(async (...args) => ({ ...(await estimateFee(...args)), storageDeposit: '2500000' }));
+    await review();
+
+    expect(await screen.findByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText('2.5 GNOT')).toBeTruthy();
+  });
+
+  it('keeps the review open with the node’s reason when a signed transaction is rejected', async () => {
+    const { env, review } = await prepare();
+
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementation(async (_draft, _account, _network, options) => {
+      options?.onSigned?.('HASH');
+      throw new AppError(AppErrorCode.TRANSACTION_FAILED, 'insufficient fee');
+    });
+    await review();
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
+
+    expect(await screen.findByText('insufficient fee')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Send / })).toBeTruthy();
+    expect(within(screen.getByTestId('chat-draft-transfer')).queryByText('Check Activity')).toBeNull();
+  });
+
+  it('warns that a send replaces an unconfirmed one, and asks again when that changed while reviewing', async () => {
+    const wallet = await prepare();
+    const { env, account, network, review } = wallet;
+    const scope = pendingScope(account.id, network.chainId);
+    const sign = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
+
+    usePendingBroadcastStore.getState().set(scope, { accountId: account.id, network, phase: 'checking', round: 1, replaceable: true, ownerId: 0 });
+    await review();
+
+    expect(await screen.findByText(REPLACEABLE_NOTICE)).toBeTruthy();
+    await act(async () => usePendingBroadcastStore.getState().set(scope, null));
+    await fireEvent.press(screen.getByRole('button', { name: /^Send / }));
+
+    expect(await screen.findByText(/changed while you were reviewing/)).toBeTruthy();
+    expect(sign).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole('button', { name: /^Send / }));
+    await waitFor(() => expect(within(screen.getByTestId('chat-draft-transfer')).getByText('Sent')).toBeTruthy());
+  });
+});
+
+describe('ChatScreen lookups of several targets', () => {
+  beforeEach(resetStores);
+  afterEach(() => jest.restoreAllMocks());
+
+  const OTHER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+
+  it('keeps every address looked up in one reply and the answer of a tool that drew no card', async () => {
+    const { env, done, run, address, ask } = await setup();
+    const balance = (account: string, amount: string): AiRunEvent => ({ type: 'balances', account, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount, decimals: 6 }] });
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
+      yield balance(address, '10000000');
+      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done', drawn: true };
+      yield balance(OTHER, '2000000');
+      yield { type: 'tool', id: 'c3', name: 'get_chain_status', status: 'done', drawn: false };
+      yield { type: 'text', delta: 'The chain is at block 42.' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('compare balances');
+
+    expect(await screen.findByText('2 GNOT')).toBeTruthy();
+    expect(screen.getByText('10 GNOT')).toBeTruthy();
+    expect(screen.getAllByTestId('chat-assets')).toHaveLength(2);
+    expect(screen.getByText('The chain is at block 42.')).toBeTruthy();
+  });
+
+  it('opens the detail of the card a transaction row belongs to, not an earlier lookup of the same hash', async () => {
+    const { env, done, run, address, ask } = await setup();
+    const hash = 'a'.repeat(64);
+    const row = (direction: ActivityDirection, title: string): Activity => ({
+      hash, type: ActivityType.TRANSFER, title, status: ActivityStatus.SUCCESS, direction, amount: { value: '1', denom: 'ugnot' }, timestamp: '2026-11-26T15:27:41Z',
+    });
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'list_transactions', status: 'done', drawn: true };
+      yield { type: 'activities', address, activities: [row(ActivityDirection.OUT, 'Sent')] };
+      yield { type: 'tool', id: 'c2', name: 'list_transactions', status: 'done', drawn: true };
+      yield { type: 'activities', address: OTHER, activities: [row(ActivityDirection.IN, 'Received')] };
+      yield done;
+    });
+    const { navigation } = await renderScreen(ChatScreen, { env });
+
+    await ask('show both transaction lists');
+    await fireEvent.press(await screen.findByRole('button', { name: /^Received,/ }));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('ActivityDetail', { activity: expect.objectContaining({ hash, direction: ActivityDirection.IN }) });
+  });
+});
+
 describe('ChatScreen NFT lookups', () => {
   beforeEach(resetStores);
   afterEach(() => jest.restoreAllMocks());
@@ -780,6 +899,7 @@ describe('ChatScreen NFT lookups', () => {
     jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
     jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_nfts', status: 'done', drawn: true };
       yield { type: 'nfts', address, items: [ref] };
       yield { type: 'text', delta: 'You own one NFT.' };
       yield done;
@@ -952,6 +1072,7 @@ describe('ChatScreen transaction detail lookups', () => {
     const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_transaction', status: 'done', drawn: true };
       yield { type: 'transaction', activity };
       yield { type: 'text', delta: 'This transaction is recorded on-chain.' };
       yield done;

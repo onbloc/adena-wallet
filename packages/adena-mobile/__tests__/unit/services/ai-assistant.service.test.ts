@@ -181,7 +181,7 @@ describe('AiAssistantService', () => {
 
     await expect(collect()).resolves.toEqual([
       { type: 'tool', id: 'c1', name: 'get_balance', status: 'running' },
-      { type: 'tool', id: 'c1', name: 'get_balance', status: 'done' },
+      { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true },
       { type: 'balances', account: address, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '1500000', decimals: 6 }] },
       { type: 'text', delta: 'You hold ' },
       { type: 'text', delta: '1.5 GNOT.' },
@@ -210,8 +210,8 @@ describe('AiAssistantService', () => {
     scripted([{ type: 'tool-result', id: 'c1', name: 'get_balance', content: '{"error":"lookup_unavailable"}', failed: false }, { type: 'tool-result', id: 'c2', name: 'get_nfts', content: '{"collections":[]}', failed: true }]);
 
     await expect(collect()).resolves.toEqual([
-      { type: 'tool', id: 'c1', name: 'get_balance', status: 'error' },
-      { type: 'tool', id: 'c2', name: 'get_nfts', status: 'error' },
+      { type: 'tool', id: 'c1', name: 'get_balance', status: 'error', drawn: false },
+      { type: 'tool', id: 'c2', name: 'get_nfts', status: 'error', drawn: false },
       { type: 'done', aborted: false },
     ]);
   });
@@ -281,7 +281,7 @@ describe('AiAssistantService', () => {
       scripted([prepared(), { type: 'text', delta: 'Review it.' }]);
 
       await expect(collect()).resolves.toEqual([
-        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done' },
+        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done', drawn: true },
         { type: 'draft', draft },
         { type: 'text', delta: 'Review it.' },
         { type: 'done', aborted: false },
@@ -309,7 +309,7 @@ describe('AiAssistantService', () => {
       scripted([prepared(), { type: 'text', delta: 'Done.' }]);
 
       await expect(collect()).resolves.toEqual([
-        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done' },
+        { type: 'tool', id: 'c1', name: 'prepare_transfer', status: 'done', drawn: true },
         { type: 'error', message: PROPOSAL_EXPIRED_MESSAGE },
         { type: 'text', delta: 'Done.' },
         { type: 'done', aborted: false },

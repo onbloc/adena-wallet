@@ -105,7 +105,8 @@ export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
-    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
+    // `drawn`: the wallet drew a card (or a proposal) from the result, so the reply text only repeats it.
+    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string; drawn?: boolean }
     // A transaction the assistant prepared, to be reviewed before anything is signed.
     | { type: 'draft'; draft: AiDraft }
     | { type: 'session-proposal'; proposal: AiSessionProposal }
@@ -121,3 +122,6 @@ export type AiRunEvent
     | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
     | { type: 'done'; aborted: boolean }
     | { type: 'error'; message: string };
+
+// The events that draw a lookup result as a card of its own.
+export type AiCardEvent = Extract<AiRunEvent, { type: 'nfts' | 'activities' | 'transaction' | 'balances' }>;

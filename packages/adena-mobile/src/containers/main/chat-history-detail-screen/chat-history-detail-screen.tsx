@@ -59,8 +59,8 @@ export const ChatHistoryDetailScreen = ({ navigation, route }: NativeStackScreen
           navigation.navigate('NftDetail', { collection: target.collection, item: target.item });
         }
       }}
-      onOpenTransaction={(hash): void => {
-        const activity = findActivity(hash);
+      onOpenTransaction={(messageId, hash): void => {
+        const activity = findActivity(messageId, hash);
 
         if (activity) {
           navigation.navigate('ActivityDetail', { activity });

@@ -13,7 +13,9 @@ export const ChatHistoryScreen = ({ navigation }: NativeStackScreenProps<MainSta
     id: item.id,
     startedAt: item.startedAt,
     title: item.title,
-    subtitle: `${formatDateTime(item.startedAt) ?? '-'} · ${item.turnCount} ${item.turnCount === 1 ? 'question' : 'questions'}`,
+    subtitle: item.failed
+      ? `${formatDateTime(item.startedAt) ?? '-'} · Couldn’t load preview. Open to try again`
+      : `${formatDateTime(item.startedAt) ?? '-'} · ${item.turnCount} ${item.turnCount === 1 ? 'question' : 'questions'}`,
   }))) ?? [], [query.data]);
 
   return (

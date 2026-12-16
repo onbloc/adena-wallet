@@ -17,8 +17,8 @@ export interface ChatBalanceSet {
 
 export interface ChatBalanceViews {
   items: AssetItemView[];
-  // Only the wallet's own balances open a token page.
-  openable: boolean;
+  // Only the wallet's own balances of tokens it lists open a token page.
+  openKeys: string[];
   owner: ChatAssetOwner;
 }
 
@@ -58,13 +58,14 @@ export const useChatBalances = (
 
   const views = useMemo(() => Object.fromEntries(Object.entries(resolved).map(([messageId, rows]) => {
     const own = sets[messageId].account.toLowerCase() === ownAddress.toLowerCase();
+    const items = sortAssets(rows.map(({ asset, token }) => toAssetView(token, asset.amount, prices.data?.[tokenPriceKey(token.id, token.networkId)], false, pricesLoading))).map(toAssetItem);
 
     return [messageId, {
-      items: sortAssets(rows.map(({ asset, token }) => toAssetView(token, asset.amount, prices.data?.[tokenPriceKey(token.id, token.networkId)], false, pricesLoading))).map(toAssetItem),
-      openable: own,
+      items,
+      openKeys: own ? items.filter(item => tokens.some(token => token.id === item.key)).map(item => item.key) : [],
       owner: { address: sets[messageId].account, name: own ? account?.name : undefined },
     }];
-  })), [resolved, prices.data, pricesLoading, sets, ownAddress, account?.name]);
+  })), [resolved, prices.data, pricesLoading, sets, ownAddress, account?.name, tokens]);
 
   // Only a token the wallet lists has a page to open.
   const tokenIdOf = (key: string): string | undefined => tokens.find(token => token.id === key)?.id;

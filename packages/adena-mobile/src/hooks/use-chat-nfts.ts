@@ -78,12 +78,13 @@ export const useChatNfts = (
         subtitle: collection?.name ?? lastSegment(ref.packagePath),
         imageUri: images[key]?.uri,
         imageLoading: images[key]?.loading ?? false,
+        openable: collection !== undefined && set.address.toLowerCase() === ownAddress.toLowerCase(),
       });
     }
 
     return result;
     // eslint-disable-next-line @eslint-react/exhaustive-deps
-  }, [signature]);
+  }, [signature, ownAddress]);
 
   // Only the account's own NFTs open the detail screen; another address's NFT cannot be sent from here.
   const resolve = (key: string): { collection: NftCollection; item: NftItem } | undefined => {

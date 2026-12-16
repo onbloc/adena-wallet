@@ -15,11 +15,19 @@ export class SseParser {
   private id?: string;
 
   push(chunk: string): SseEvent[] {
-    const lines = (this.buffer + chunk).split(/\r\n|\r|\n/);
+    let text = this.buffer + chunk;
+    // A trailing CR may be the first half of a CRLF split across chunks; wait for the next byte.
+    const heldCr = text.endsWith('\r');
+
+    if (heldCr) {
+      text = text.slice(0, -1);
+    }
+
+    const lines = text.split(/\r\n|\r|\n/);
     const events: SseEvent[] = [];
 
     // The last piece may be a line that is still arriving.
-    this.buffer = lines.pop() ?? '';
+    this.buffer = (lines.pop() ?? '') + (heldCr ? '\r' : '');
 
     for (const line of lines) {
       if (line === '') {
