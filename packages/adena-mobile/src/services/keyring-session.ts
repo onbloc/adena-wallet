@@ -1,12 +1,13 @@
 import { AppError, AppErrorCode } from '../core/errors';
 import { KeyPair, wipeKeyPair } from '../crypto/key-pair';
-import { HDKeyring, Keyring, keyringFromRecord, KeyringRecord } from '../crypto/keyring';
+import { HDKeyring, Keyring, keyringFromRecord, KeyringRecord, LedgerKeyring } from '../crypto/keyring';
 
 // Holds decrypted keyrings in memory while the wallet is unlocked.
 export class KeyringSession {
   private keyrings = new Map<string, Keyring>();
   private unlocked = false;
   private closes = 0;
+  private readonly closeListeners = new Set<() => void>();
 
   isUnlocked(): boolean {
     return this.unlocked;
@@ -39,6 +40,22 @@ export class KeyringSession {
     this.keyrings.clear();
     this.unlocked = false;
     this.closes += 1;
+    this.closeListeners.forEach((listener) => {
+      try {
+        listener();
+      }
+      catch {
+        // A failing listener must not keep the session open.
+      }
+    });
+  }
+
+  // Runs on every lock or reset, e.g. to cancel a Ledger request still waiting on the device.
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return (): void => {
+      this.closeListeners.delete(listener);
+    };
   }
 
   getMnemonic(keyringId: string): string {
@@ -61,6 +78,31 @@ export class KeyringSession {
     finally {
       wipeKeyPair(keyPair);
     }
+  }
+
+  // Ledger accounts read the key stored with the keyring; software keyrings derive it and wipe the private key.
+  getPublicKey(keyringId: string, hdIndex: number): Promise<Uint8Array> {
+    return this.getKeyring(keyringId).getPublicKey(hdIndex);
+  }
+
+  // The Bluetooth id a Ledger keyring was added from, if it recorded one.
+  getLedgerDeviceId(keyringId: string): string | undefined {
+    const keyring = this.getKeyring(keyringId);
+
+    return keyring instanceof LedgerKeyring ? keyring.deviceId : undefined;
+  }
+
+  // The loaded Ledger keyring that lists this public key (base64), if any.
+  findLedgerKeyringId(publicKey: string): string | undefined {
+    this.assertUnlocked();
+
+    for (const keyring of this.keyrings.values()) {
+      if (keyring instanceof LedgerKeyring && keyring.hasPublicKey(publicKey)) {
+        return keyring.id;
+      }
+    }
+
+    return undefined;
   }
 
   private getKeyring(keyringId: string): Keyring {

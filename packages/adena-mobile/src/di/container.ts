@@ -5,6 +5,7 @@ import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
 import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
+import { LedgerTransportFactory } from '../infrastructure/ledger/ledger-transport';
 import { RelayClient, WebSocketRelayClient } from '../infrastructure/relay/relay-client';
 import { StorageKey } from '../migration/storage-keys';
 import { StorageAccountRepository } from '../repositories/account.repository';
@@ -49,6 +50,7 @@ import { DappService } from '../services/dapp.service';
 import { ExploreService } from '../services/explore.service';
 import { HapticEngine, HapticsService, NOOP_HAPTIC_ENGINE } from '../services/haptics.service';
 import { KeyringSession } from '../services/keyring-session';
+import { LedgerService, LedgerTiming } from '../services/ledger.service';
 import { MarketDataService } from '../services/market-data.service';
 import { MigrationService } from '../services/migration.service';
 import { NetworkService } from '../services/network.service';
@@ -109,6 +111,10 @@ export interface Infrastructure {
   appCheckToken?: AppCheckTokenSource;
   // Web dApp relay; defaults to REMOTE_RESOURCES.relayUrl (null, unavailable, while empty).
   relayClient?: RelayClient | null;
+  // Bluetooth access to Ledger devices; Ledger accounts cannot sign when omitted (e.g. the Android overlay).
+  ledgerTransport?: LedgerTransportFactory | null;
+  // Shorter waits for tests.
+  ledgerTiming?: LedgerTiming;
 }
 
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
@@ -147,6 +153,7 @@ export interface Services {
 
 export type AppContainer = Services & {
   keyringSession: KeyringSession;
+  ledgerService: LedgerService;
   chainRegistry: ChainRegistry;
   pendingBroadcastRepository: PendingBroadcastRepository;
 };
@@ -179,6 +186,10 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
 
   const keyringSession = new KeyringSession();
+  const ledgerService = new LedgerService(FEATURES.ledger ? infra.ledgerTransport ?? null : null, infra.ledgerTiming);
+
+  // A lock or reset cancels a Ledger request still waiting on the device.
+  keyringSession.onClose(() => ledgerService.cancel());
   const attemptLimiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), infra.now);
   const vaultService = new VaultService(vaultRepository, infra.vaultCipher ?? new ScryptXChaChaVaultCipher(), attemptLimiter);
   const accountService = overrides.accountService ?? new AccountService(accountRepository, keyringSession, chainRegistry, infra.random, infra.walletMutations ?? runtimeWalletMutations);
@@ -186,7 +197,14 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const networkService = overrides.networkService ?? new NetworkService(networkRepository, chainRegistry);
   const balanceService = overrides.balanceService ?? new BalanceService(chainRegistry, accountService);
   const transactionService = overrides.transactionService
-    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository, infra.pendingSettlements ?? runtimePendingSettlements);
+    ?? new TransactionService(
+      chainRegistry,
+      accountService,
+      keyringSession,
+      pendingBroadcastRepository,
+      infra.pendingSettlements ?? runtimePendingSettlements,
+      ledgerService.available ? ledgerService : null,
+    );
   const connectedAppService = overrides.connectedAppService ?? new ConnectedAppService(connectedAppRepository);
   const priceService = overrides.priceService ?? new PriceService(priceRepository);
   const tokenService = overrides.tokenService ?? new TokenService(chainRegistry, accountService, tokenListRepository);
@@ -220,6 +238,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
 
   return {
     keyringSession,
+    ledgerService,
     chainRegistry,
     pendingBroadcastRepository,
     accountService,
@@ -255,6 +274,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
           keyValueStore, infra.now, undefined, undefined, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST,
         ),
         isAnswerPinned,
+        () => ledgerService.available,
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
     migrationService,

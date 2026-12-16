@@ -1,0 +1,466 @@
+import { toBase64 } from '@cosmjs/encoding';
+
+import {
+  COSMOS_APP_NAME,
+  getAppInfo,
+  getCosmosAppVersion,
+  getPublicKey,
+  isSupportedCosmosAppVersion,
+  signAminoBytes,
+} from '../crypto/ledger/cosmos-ledger-app';
+import { classifyLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
+import { SignerKind, TransactionSigner } from '../crypto/signer';
+import { KeyAccount } from '../domain/account';
+import {
+  BluetoothPermission,
+  BluetoothState,
+  LedgerConnection,
+  LedgerDevice,
+  LedgerTransportFactory,
+} from '../infrastructure/ledger/ledger-transport';
+import { SerialQueue } from '../utils/serial-queue';
+import type { HardwareSignerSource } from './transaction.service';
+
+export const LedgerPhase = {
+  IDLE: 'idle',
+  CONNECTING: 'connecting',
+  // Waiting for the device to be unlocked and the Cosmos app opened.
+  OPEN_APP: 'openApp',
+  // The request is on the device screen.
+  CONFIRM: 'confirm',
+} as const;
+
+export type LedgerPhase = (typeof LedgerPhase)[keyof typeof LedgerPhase];
+
+// What a signing request is waiting for, for the "Confirm on your Ledger" sheet.
+export interface LedgerActivity {
+  phase: LedgerPhase;
+  accountName?: string;
+  // Set while OPEN_APP: the device answered that it is locked.
+  locked?: boolean;
+}
+
+export interface LedgerAccountCandidate {
+  hdIndex: number;
+  // Base64 33-byte compressed key.
+  publicKey: string;
+}
+
+export interface LedgerTiming {
+  // Opening the link, pairing prompt included.
+  connectMs: number;
+  // Looking for a device to sign with when none is connected.
+  scanMs: number;
+  // Reads that need no approval on the device.
+  readMs: number;
+  // A whole signing request: unlocking, opening the app and approving on the device.
+  signMs: number;
+  // Waiting for the Cosmos app on the account picker.
+  openAppMs: number;
+  pollMs: number;
+  // How long an unknown Bluetooth state may take to settle at startup.
+  stateSettleMs: number;
+}
+
+export const DEFAULT_LEDGER_TIMING: LedgerTiming = {
+  connectMs: 30_000,
+  scanMs: 15_000,
+  readMs: 20_000,
+  signMs: 180_000,
+  openAppMs: 120_000,
+  pollMs: 1_000,
+  stateSettleMs: 3_000,
+};
+
+const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+
+type AbortHandler = (error: LedgerError) => void;
+
+// Every device exchange runs here one at a time: BLE carries one APDU at a time, and a second request would
+// interleave with the first on the device. A cancelled or timed-out request settles at once and drops the link, so a
+// late answer from the device never reaches a screen the user already left.
+export class LedgerService implements HardwareSignerSource {
+  private readonly queue = new SerialQueue();
+  private connection: LedgerConnection | null = null;
+  private lastDeviceId: string | null = null;
+  private abortCurrent: AbortHandler | null = null;
+  // Bumped by cancel(), so requests queued before it never start.
+  private cancels = 0;
+  private activity: LedgerActivity = { phase: LedgerPhase.IDLE };
+  private readonly listeners = new Set<(activity: LedgerActivity) => void>();
+
+  constructor(
+    private readonly transports: LedgerTransportFactory | null,
+    private readonly timing: LedgerTiming = DEFAULT_LEDGER_TIMING,
+  ) {}
+
+  // False where Bluetooth is not wired (the Android overlay, tests without a transport).
+  get available(): boolean {
+    return this.transports !== null;
+  }
+
+  get connectedDevice(): LedgerDevice | null {
+    return this.connection?.device ?? null;
+  }
+
+  getActivity(): LedgerActivity {
+    return this.activity;
+  }
+
+  onActivity(listener: (activity: LedgerActivity) => void): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  onBluetoothStateChange(listener: (state: BluetoothState) => void): () => void {
+    return this.transports ? this.transports.onBluetoothStateChange(listener) : (): void => undefined;
+  }
+
+  // Throws the LedgerError that keeps Ledger out of reach: no permission, Bluetooth off or missing.
+  async assertBluetoothReady(): Promise<void> {
+    const transports = this.requireTransports();
+    const permission = await transports.requestPermissions();
+
+    if (permission !== BluetoothPermission.GRANTED) {
+      throw new LedgerError(LedgerErrorKind.PERMISSION_DENIED);
+    }
+
+    const state = await this.settledState(transports);
+
+    if (state === BluetoothState.POWERED_OFF) {
+      throw new LedgerError(LedgerErrorKind.BLUETOOTH_OFF);
+    }
+
+    if (state === BluetoothState.UNAUTHORIZED) {
+      throw new LedgerError(LedgerErrorKind.PERMISSION_DENIED);
+    }
+
+    if (state === BluetoothState.UNSUPPORTED) {
+      throw new LedgerError(LedgerErrorKind.BLUETOOTH_UNSUPPORTED);
+    }
+  }
+
+  // Reports each Ledger nearby once; errors arrive classified.
+  scan(onDevice: (device: LedgerDevice) => void, onError: (error: LedgerError) => void): () => void {
+    const seen = new Set<string>();
+    let stopped = false;
+    const stop = this.requireTransports().scan(
+      (device) => {
+        if (!stopped && !seen.has(device.id)) {
+          seen.add(device.id);
+          onDevice(device);
+        }
+      },
+      error => !stopped && onError(classifyLedgerError(error)),
+    );
+
+    return (): void => {
+      stopped = true;
+      stop();
+    };
+  }
+
+  // Opens a link to the device the user picked, replacing any other.
+  connect(device: LedgerDevice): Promise<LedgerDevice> {
+    return this.run(this.timing.connectMs, async () => {
+      await this.assertBluetoothReady();
+
+      if (this.connection?.device.id === device.id) {
+        return this.connection.device;
+      }
+
+      await this.dropConnection();
+      return (await this.open(device.id)).device;
+    });
+  }
+
+  // Resolves once the Cosmos app is open; `onWaiting` reports a locked device or another app in front.
+  waitForCosmosApp(onWaiting?: (state: { locked: boolean }) => void): Promise<void> {
+    return this.run(this.timing.openAppMs, async (isCurrent) => {
+      await this.untilCosmosApp(this.requireConnection(), isCurrent, onWaiting);
+    });
+  }
+
+  // Public keys at m/44'/118'/0'/0/{from..from+count-1}; reading them needs no approval on the device.
+  loadAccounts(from: number, count: number): Promise<LedgerAccountCandidate[]> {
+    return this.run(this.timing.readMs, async (isCurrent) => {
+      const connection = this.requireConnection();
+      const candidates: LedgerAccountCandidate[] = [];
+
+      for (let hdIndex = from; hdIndex < from + count && isCurrent(); hdIndex++) {
+        candidates.push({ hdIndex, publicKey: toBase64(await getPublicKey(connection, hdIndex)) });
+      }
+
+      return candidates;
+    });
+  }
+
+  createSigner(account: KeyAccount, publicKey: Uint8Array, deviceId?: string): TransactionSigner {
+    const expected = toBase64(publicKey);
+
+    return {
+      kind: SignerKind.LEDGER,
+      publicKey,
+      signBytes: signBytes => this.sign({ hdIndex: account.hdIndex, publicKey: expected, accountName: account.name, deviceId }, signBytes),
+    };
+  }
+
+  // Connects (to the account's device first), waits for the Cosmos app, checks the device holds the account's key,
+  // then asks for approval. Nothing is signed unless every step passed.
+  sign(request: { hdIndex: number; publicKey: string; accountName?: string; deviceId?: string }, signBytes: Uint8Array): Promise<Uint8Array> {
+    const accountName = request.accountName;
+
+    return this.run(this.timing.signMs, async (isCurrent) => {
+      this.publish({ phase: LedgerPhase.CONNECTING, accountName });
+      await this.assertBluetoothReady();
+      const connection = await this.ensureConnection(request.deviceId, isCurrent);
+
+      this.publish({ phase: LedgerPhase.OPEN_APP, accountName });
+      await this.untilCosmosApp(connection, isCurrent, ({ locked }) => this.publish({ phase: LedgerPhase.OPEN_APP, accountName, locked }));
+
+      // Reading the key needs no approval, so a device with another seed is refused before the user is asked anything.
+      if (toBase64(await getPublicKey(connection, request.hdIndex)) !== request.publicKey) {
+        throw new LedgerError(LedgerErrorKind.ACCOUNT_MISMATCH);
+      }
+
+      this.assertCurrent(isCurrent);
+      this.publish({ phase: LedgerPhase.CONFIRM, accountName });
+      return signAminoBytes(connection, request.hdIndex, signBytes);
+    }, () => this.publish({ phase: LedgerPhase.IDLE }));
+  }
+
+  // Stops the running request (it rejects with Cancelled) and every one queued before this call.
+  cancel(): void {
+    this.cancels += 1;
+    this.abortCurrent?.(new LedgerError(LedgerErrorKind.CANCELLED));
+  }
+
+  // Cancels anything running, then closes the link.
+  async disconnect(): Promise<void> {
+    this.cancel();
+    await this.dropConnection();
+  }
+
+  private requireTransports(): LedgerTransportFactory {
+    if (!this.transports) {
+      throw new LedgerError(LedgerErrorKind.UNAVAILABLE);
+    }
+
+    return this.transports;
+  }
+
+  private requireConnection(): LedgerConnection {
+    if (!this.connection) {
+      throw new LedgerError(LedgerErrorKind.DISCONNECTED);
+    }
+
+    return this.connection;
+  }
+
+  private assertCurrent(isCurrent: () => boolean): void {
+    if (!isCurrent()) {
+      throw new LedgerError(LedgerErrorKind.CANCELLED);
+    }
+  }
+
+  // iOS reports Unknown until its Bluetooth stack is up; give it a moment before judging.
+  private async settledState(transports: LedgerTransportFactory): Promise<BluetoothState> {
+    const state = await transports.getBluetoothState();
+
+    if (state !== BluetoothState.UNKNOWN) {
+      return state;
+    }
+
+    return new Promise<BluetoothState>((resolve) => {
+      let stop: () => void = () => undefined;
+      const timer = setTimeout(() => {
+        stop();
+        resolve(BluetoothState.UNKNOWN);
+      }, this.timing.stateSettleMs);
+
+      stop = transports.onBluetoothStateChange((next) => {
+        if (next !== BluetoothState.UNKNOWN) {
+          clearTimeout(timer);
+          stop();
+          resolve(next);
+        }
+      });
+    });
+  }
+
+  private async open(deviceId: string): Promise<LedgerConnection> {
+    const connection = await this.requireTransports().connect(deviceId, this.timing.connectMs);
+
+    this.connection = connection;
+    this.lastDeviceId = deviceId;
+    connection.onDisconnect(() => {
+      if (this.connection === connection) {
+        this.connection = null;
+        // A request waiting on this link would otherwise wait for its timeout.
+        this.abortCurrent?.(new LedgerError(LedgerErrorKind.DISCONNECTED));
+      }
+    });
+
+    return connection;
+  }
+
+  // The open link, else the account's device or the last one used, else the first Ledger found nearby.
+  private async ensureConnection(deviceId: string | undefined, isCurrent: () => boolean): Promise<LedgerConnection> {
+    if (this.connection) {
+      return this.connection;
+    }
+
+    const known = [...new Set([deviceId, this.lastDeviceId].filter((id): id is string => Boolean(id)))];
+
+    for (const id of known) {
+      this.assertCurrent(isCurrent);
+
+      try {
+        return await this.open(id);
+      }
+      catch (error) {
+        const classified = classifyLedgerError(error);
+
+        // Only a device that is not around is worth looking for elsewhere.
+        if (classified.kind !== LedgerErrorKind.NO_DEVICE && classified.kind !== LedgerErrorKind.DISCONNECTED && classified.kind !== LedgerErrorKind.TIMEOUT && classified.kind !== LedgerErrorKind.UNKNOWN) {
+          throw classified;
+        }
+      }
+    }
+
+    this.assertCurrent(isCurrent);
+    return this.open((await this.findDevice()).id);
+  }
+
+  private findDevice(): Promise<LedgerDevice> {
+    return new Promise<LedgerDevice>((resolve, reject) => {
+      let stop: () => void = () => undefined;
+      const timer = setTimeout(() => {
+        stop();
+        reject(new LedgerError(LedgerErrorKind.NO_DEVICE));
+      }, this.timing.scanMs);
+
+      stop = this.scan((device) => {
+        clearTimeout(timer);
+        stop();
+        resolve(device);
+      }, (error) => {
+        clearTimeout(timer);
+        stop();
+        reject(error);
+      });
+    });
+  }
+
+  private async untilCosmosApp(connection: LedgerConnection, isCurrent: () => boolean, onWaiting?: (state: { locked: boolean }) => void): Promise<void> {
+    for (;;) {
+      this.assertCurrent(isCurrent);
+      let waiting: { locked: boolean };
+
+      try {
+        const { name } = await getAppInfo(connection);
+
+        if (name === COSMOS_APP_NAME) {
+          const version = await getCosmosAppVersion(connection);
+
+          if (version.testMode) {
+            throw new LedgerError(LedgerErrorKind.UNAVAILABLE, 'The Cosmos app on your Ledger is in test mode. Install the release version with Ledger Live.');
+          }
+
+          if (!isSupportedCosmosAppVersion(version)) {
+            throw new LedgerError(LedgerErrorKind.APP_OUTDATED);
+          }
+
+          return;
+        }
+
+        waiting = { locked: false };
+      }
+      catch (error) {
+        const classified = classifyLedgerError(error);
+
+        if (classified.kind !== LedgerErrorKind.DEVICE_LOCKED && classified.kind !== LedgerErrorKind.APP_NOT_OPEN) {
+          throw classified;
+        }
+
+        waiting = { locked: classified.kind === LedgerErrorKind.DEVICE_LOCKED };
+      }
+
+      onWaiting?.(waiting);
+      await sleep(this.timing.pollMs);
+    }
+  }
+
+  private async dropConnection(): Promise<void> {
+    const connection = this.connection;
+
+    this.connection = null;
+    await connection?.close().catch(() => undefined);
+  }
+
+  private publish(activity: LedgerActivity): void {
+    this.activity = activity;
+    this.listeners.forEach((listener) => {
+      try {
+        listener(activity);
+      }
+      catch {
+        // A failing listener must not fail the request.
+      }
+    });
+  }
+
+  // Runs `task` on the queue with a deadline. Cancel, timeout and a dropped link settle the call at once and close the
+  // link, so the device stops waiting too; whatever the task still resolves with afterwards is ignored.
+  private run<T>(timeoutMs: number, task: (isCurrent: () => boolean) => Promise<T>, onSettled?: () => void): Promise<T> {
+    const requested = this.cancels;
+
+    return this.queue.run(() => new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = (settle: () => void): void => {
+        if (settled) {
+          return;
+        }
+
+        settled = true;
+        clearTimeout(timer);
+
+        if (this.abortCurrent === abort) {
+          this.abortCurrent = null;
+        }
+
+        onSettled?.();
+        settle();
+      };
+      const abort: AbortHandler = (error) => {
+        finish(() => reject(error));
+        void this.dropConnection();
+      };
+
+      if (requested !== this.cancels) {
+        finish(() => reject(new LedgerError(LedgerErrorKind.CANCELLED)));
+        return;
+      }
+
+      this.abortCurrent = abort;
+      timer = setTimeout(() => abort(new LedgerError(LedgerErrorKind.TIMEOUT)), timeoutMs);
+
+      task(() => !settled).then(
+        value => finish(() => resolve(value)),
+        (error: unknown) => {
+          const classified = classifyLedgerError(error);
+
+          // A failed link is not reused; the next request reconnects.
+          if (classified.kind === LedgerErrorKind.DISCONNECTED || classified.kind === LedgerErrorKind.PAIRING_REMOVED || classified.kind === LedgerErrorKind.TIMEOUT) {
+            void this.dropConnection();
+          }
+
+          finish(() => reject(classified));
+        },
+      );
+    }));
+  }
+}

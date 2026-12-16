@@ -21,7 +21,8 @@ export interface InjectSheetAppProps {
 // Separate root for the Android overlay. It owns its own container, so its keyring session is independent
 // of (and never unlocked by) the main wallet UI; wallet mutations, restore included, share one runtime queue.
 const InjectSheetRoot = ({ requestUrl, sheetToken, callerPackage }: InjectSheetAppProps): ReactElement | null => {
-  const boot = useNativeContainerQuery();
+  // The overlay never reaches a Ledger; Ledger requests ask the user to open Adena instead.
+  const boot = useNativeContainerQuery({ ledger: false });
   const container = boot.data ?? null;
   const bootError = boot.isError ? String((boot.error as Error)?.message ?? boot.error) : undefined;
   const [queryClient] = useState(createQueryClient);

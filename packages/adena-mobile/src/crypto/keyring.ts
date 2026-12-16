@@ -131,6 +131,10 @@ export class LedgerKeyring implements Keyring {
     return fromBase64(publicKey);
   }
 
+  hasPublicKey(publicKey: string): boolean {
+    return [...this.publicKeys.values()].includes(publicKey);
+  }
+
   destroy(): void {
     // Nothing secret to wipe.
   }

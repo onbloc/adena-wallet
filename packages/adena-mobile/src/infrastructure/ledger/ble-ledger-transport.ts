@@ -1,0 +1,121 @@
+import BleTransport from '@ledgerhq/react-native-hw-transport-ble';
+import { Buffer } from 'buffer';
+import { PermissionsAndroid, Platform } from 'react-native';
+import { BleManager, State } from 'react-native-ble-plx';
+
+import { LedgerError, LedgerErrorKind } from '../../crypto/ledger/ledger-errors';
+import { BluetoothPermission, BluetoothState, LedgerConnection, LedgerDevice, LedgerTransportFactory } from './ledger-transport';
+
+const toBluetoothState = (state: string): BluetoothState => {
+  switch (state) {
+    case State.PoweredOn:
+      return BluetoothState.POWERED_ON;
+    case State.PoweredOff:
+      return BluetoothState.POWERED_OFF;
+    case State.Unauthorized:
+      return BluetoothState.UNAUTHORIZED;
+    case State.Unsupported:
+      return BluetoothState.UNSUPPORTED;
+    default:
+      return BluetoothState.UNKNOWN;
+  }
+};
+
+// ble-plx keeps one shared manager; creating it is what asks iOS for Bluetooth access, so it is made on first use.
+const manager = (): BleManager => new BleManager();
+
+// HwTransportError types the scan reports when Android location is off or not allowed (Android 11 and below).
+const scanErrorOf = (error: unknown): unknown => {
+  const type = (error as { type?: unknown } | null)?.type;
+
+  if (type === 'LocationServicesDisabled') {
+    return new LedgerError(LedgerErrorKind.PERMISSION_DENIED, 'Turn on Location to find your Ledger over Bluetooth.', { cause: error });
+  }
+
+  if (type === 'LocationServicesUnauthorized') {
+    return new LedgerError(LedgerErrorKind.PERMISSION_DENIED, undefined, { cause: error });
+  }
+
+  return error;
+};
+
+const requestAndroidPermissions = async (): Promise<BluetoothPermission> => {
+  const permissions = Number(Platform.Version) >= 31
+    ? [PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN, PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT]
+    : [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
+  const results = Object.values(await PermissionsAndroid.requestMultiple(permissions));
+
+  if (results.every(result => result === PermissionsAndroid.RESULTS.GRANTED)) {
+    return BluetoothPermission.GRANTED;
+  }
+
+  return results.some(result => result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ? BluetoothPermission.BLOCKED : BluetoothPermission.DENIED;
+};
+
+class BleLedgerConnection implements LedgerConnection {
+  private closed = false;
+
+  constructor(private readonly transport: BleTransport, readonly device: LedgerDevice) {}
+
+  send(cla: number, ins: number, p1: number, p2: number, data?: Buffer, statusList?: number[]): Promise<Buffer> {
+    // hw-transport types its Buffer as Node's; at runtime both are the polyfilled `buffer` package.
+    return this.transport.send(cla, ins, p1, p2, data as never, statusList) as unknown as Promise<Buffer>;
+  }
+
+  onDisconnect(listener: () => void): () => void {
+    const handler = (): void => listener();
+
+    this.transport.on('disconnect', handler);
+    return (): void => {
+      this.transport.off('disconnect', handler);
+    };
+  }
+
+  // transport.close() only queues the disconnect; cancelling needs the link down now.
+  async close(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
+
+    this.closed = true;
+    await BleTransport.disconnectDevice(this.device.id).catch(() => undefined);
+  }
+}
+
+export const bleLedgerTransportFactory: LedgerTransportFactory = {
+  async getBluetoothState() {
+    return toBluetoothState(await manager().state());
+  },
+
+  onBluetoothStateChange(listener) {
+    const subscription = manager().onStateChange(state => listener(toBluetoothState(state)), true);
+
+    return (): void => subscription.remove();
+  },
+
+  // iOS asks on first use of the manager and reports a refusal as the Unauthorized state.
+  async requestPermissions() {
+    return Platform.OS === 'android' ? requestAndroidPermissions() : BluetoothPermission.GRANTED;
+  },
+
+  scan(onDevice, onError) {
+    const subscription = BleTransport.listen({
+      next: (event: { type: string; descriptor?: { id: string; localName?: string | null; name?: string | null } }) => {
+        if (event.type === 'add' && event.descriptor) {
+          onDevice({ id: event.descriptor.id, name: event.descriptor.localName || event.descriptor.name || 'Ledger' });
+        }
+      },
+      error: (error: unknown) => onError(scanErrorOf(error)),
+      complete: () => undefined,
+    });
+
+    return (): void => subscription.unsubscribe();
+  },
+
+  async connect(deviceId, timeoutMs) {
+    const transport = await BleTransport.open(deviceId, timeoutMs);
+    const name = transport.device?.localName || transport.device?.name || 'Ledger';
+
+    return new BleLedgerConnection(transport, { id: deviceId, name });
+  },
+};
