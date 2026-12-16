@@ -13,6 +13,7 @@ import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
@@ -31,6 +32,7 @@ interface PreparedNftTransfer {
 }
 
 export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendNft'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { collection, item, scannedAddress } = route.params;
   const { nftService, transactionService, accountService, addressBookService, chainRegistry } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
@@ -76,8 +78,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'nft-items'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     showToast('NFT sent', 'success');
-    navigation.popToTop();
-  }, [navigation, queryClient, showToast]);
+    whenOnTop(() => navigation.popToTop());
+  }, [navigation, queryClient, showToast, whenOnTop]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 

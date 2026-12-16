@@ -1,12 +1,13 @@
 import { InsufficientFeeError, InvalidSequenceError } from '@gnolang/tm2-js-client';
 
-import { isAppError } from '../../../src/core/errors';
+import { isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { Account } from '../../../src/domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../src/domain/fee';
 import { Network } from '../../../src/domain/network';
 import { BroadcastResult, SignedTransaction, TransactionDraft } from '../../../src/domain/transaction';
 import { StorageKey } from '../../../src/migration/storage-keys';
 import { ChainRegistry } from '../../../src/repositories/chain/chain-registry';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../src/repositories/pending-broadcast.repository';
 import { getNativeTokenFor } from '../../../src/resources';
 import { AccountService } from '../../../src/services/account.service';
@@ -408,6 +409,132 @@ describe('TransactionService', () => {
       await expect(first).resolves.toMatchObject({ hash: 'HASH' });
       expect(await codeOf(() => second)).toBe('PREVIOUS_TRANSACTION_PENDING');
       expect(env.gno.state.broadcasts).toHaveLength(1);
+    });
+
+    describe('a broadcast the node never answers', () => {
+      // Each broadcast hangs until the test answers it, like a node that accepted the request and went silent.
+      const stallBroadcasts = (env: Env) => {
+        const answers: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+
+        env.gno.provider.sendTransaction = (encoded: string) => new Promise<never>((resolve, reject) => {
+          env.gno.state.broadcasts.push(encoded);
+          answers.push({ resolve: resolve as (value: unknown) => void, reject });
+        });
+
+        return answers;
+      };
+
+      const settledOf = (promise: Promise<unknown>) => {
+        const outcome: { settled: boolean; error?: unknown } = { settled: false };
+
+        promise.then(() => {
+          outcome.settled = true;
+        }, (error: unknown) => {
+          Object.assign(outcome, { settled: true, error });
+        });
+
+        return outcome;
+      };
+
+      // Real timers for the async wallet setup; fake ones only for the wait on the node.
+      const untilSent = async (env: Env, count: number) => {
+        while (env.gno.state.broadcasts.length < count) {
+          await jest.advanceTimersByTimeAsync(0);
+        }
+      };
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('ends the wait as an unknown outcome, keeps the record and refuses a re-send', async () => {
+        const env = await setup();
+        const draft = await signedDraft(env);
+
+        stallBroadcasts(env);
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const sending = settledOf(env.service.signAndBroadcast(draft, env.account, env.network));
+
+        await untilSent(env, 1);
+        const hash = hashOf(env, env.gno.state.broadcasts[0]);
+
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1);
+        expect(sending.settled).toBe(false);
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(sending.error).toBeInstanceOf(TransactionPendingError);
+        expect(sending.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+        expect(recordOf(env)?.hashes).toEqual([hash]);
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        expect(env.gno.state.broadcasts).toHaveLength(1);
+
+        // The tx landed after all: the hash lookup settles it.
+        env.gno.state.transactions[hash] = 'committed';
+        env.gno.state.sequence = '4';
+        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual(settledAs('committed', hash));
+        expect(recordOf(env)).toBeUndefined();
+      });
+
+      it('keeps the record when the node rejects the tx only after the deadline', async () => {
+        const env = await setup();
+        const draft = await signedDraft(env);
+        const answers = stallBroadcasts(env);
+
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const sending = settledOf(env.service.signAndBroadcast(draft, env.account, env.network));
+
+        await untilSent(env, 1);
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+        answers[0].reject(new InsufficientFeeError('fee too low'));
+        await jest.advanceTimersByTimeAsync(0);
+
+        const hash = hashOf(env, env.gno.state.broadcasts[0]);
+
+        expect(sending.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+        expect(recordOf(env)?.hashes).toEqual([hash]);
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        // Not found and the sequence unused: only a replacement pinned to it may go out, never a second spend.
+        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+      });
+
+      it('still drops the record on a rejection that arrives before the deadline', async () => {
+        const env = await setup();
+        const draft = await signedDraft(env);
+        const answers = stallBroadcasts(env);
+
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const sending = settledOf(env.service.signAndBroadcast(draft, env.account, env.network));
+
+        await untilSent(env, 1);
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1);
+        answers[0].reject(new InsufficientFeeError('fee too low'));
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(sending.error).toMatchObject({ code: 'TRANSACTION_FAILED' });
+        expect(recordOf(env)).toBeUndefined();
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+        expect(sending.error).toMatchObject({ code: 'TRANSACTION_FAILED' });
+      });
+
+      it('ends a pinned replacement that hangs as unknown too, tracking both hashes', async () => {
+        const env = await setup();
+        const draft = await signedDraft(env);
+        const original = await killBeforeBroadcast(env, draft);
+
+        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'replaceable' });
+        stallBroadcasts(env);
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const replacing = settledOf(env.service.signAndBroadcast({ ...draft, memo: 'edited' }, env.account, env.network, { replacePending: true }));
+
+        await untilSent(env, 1);
+        const replacement = hashOf(env, env.gno.state.broadcasts[0]);
+
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+
+        expect(replacing.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash: replacement });
+        expect(recordOf(env)).toMatchObject({ hashes: [original, replacement], sequence: '3' });
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
+      });
     });
 
     describe('reconciling by the account sequence', () => {

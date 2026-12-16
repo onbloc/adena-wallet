@@ -232,7 +232,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     addressBookService: overrides.addressBookService
       ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry),
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
-    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
+    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, accountService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,

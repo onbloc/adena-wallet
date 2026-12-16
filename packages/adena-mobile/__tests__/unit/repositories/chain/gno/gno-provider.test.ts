@@ -81,7 +81,7 @@ describe('RPC timeouts', () => {
     await expect(reads[0]).rejects.toMatchObject({ operation: 'evaluateExpression', timeoutMs: 1_000 });
   });
 
-  it('never times out a broadcast or a tx wait, and passes other members through', async () => {
+  it('leaves broadcasts and tx waits unbounded at this layer, and passes other members through', async () => {
     const raw = stalled();
     const provider = withReadTimeout(raw, 1_000);
     const settled = jest.fn();

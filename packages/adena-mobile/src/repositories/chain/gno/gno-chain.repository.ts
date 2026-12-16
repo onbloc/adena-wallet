@@ -26,7 +26,7 @@ import { BigNumber } from '../../../utils/big-number';
 import { ChainRepository, SigningKey, SimulationSigner } from '../chain-repository';
 import { parseGnoMessages } from './gno-message-parser';
 import { GnoMemPackage, GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
-import { GnoProvider, GnoProviderFactory } from './gno-provider';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS, GnoProvider, GnoProviderFactory, withTimeout } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
 import {
@@ -62,6 +62,12 @@ export interface SignedSimulationEndpoint {
 }
 
 const endpointKey = (chainId: string, rpcUrl: string): string => `${chainId}|${rpcUrl.trim().replace(/\/+$/, '')}`;
+
+export interface GnoSignedProbeOptions {
+  signedSimulationEndpoints?: readonly SignedSimulationEndpoint[];
+  // Transport for signed probes that refuses redirects; without one, no probe is signed.
+  signedProbeProviderFactory?: GnoProviderFactory;
+}
 
 // Only the RPC the app ships and connects to for each chain; any other endpoint never gets a signed tx before approval.
 export const BUILT_IN_SIGNED_SIMULATION_ENDPOINTS: readonly SignedSimulationEndpoint[] = Object.freeze(BUILT_IN_NETWORKS
@@ -133,14 +139,16 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
 
   private readonly signedSimulationEndpoints: Set<string>;
 
+  private readonly signedProbeProviderFactory?: GnoProviderFactory;
+
   constructor(
     private readonly providerFactory: GnoProviderFactory,
     private readonly feePolicy: GnoFeePolicy = DEFAULT_GNO_FEE_POLICY,
-    signedSimulationEndpoints: readonly SignedSimulationEndpoint[] = BUILT_IN_SIGNED_SIMULATION_ENDPOINTS,
-    // Transport for signed probes that refuses redirects; without one, no probe is signed.
-    private readonly signedProbeProviderFactory?: GnoProviderFactory,
+    private readonly broadcastTimeoutMs = DEFAULT_GNO_BROADCAST_TIMEOUT_MS,
+    { signedSimulationEndpoints = BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, signedProbeProviderFactory }: GnoSignedProbeOptions = {},
   ) {
     this.signedSimulationEndpoints = new Set(signedSimulationEndpoints.map(({ chainId, rpcUrl }) => endpointKey(chainId, rpcUrl)));
+    this.signedProbeProviderFactory = signedProbeProviderFactory;
   }
 
   private provider(network: Network): Promise<GnoProvider> {
@@ -428,7 +436,8 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     });
 
     try {
-      const result = await provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT);
+      // A node that never answers must not hold the send open; the timeout lands below as an unknown outcome.
+      const result = await withTimeout(provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT), this.broadcastTimeoutMs, 'sendTransaction');
 
       return { hash: result.hash, height: result.height, data: result.deliver_tx.ResponseBase.Data ?? undefined, committed: true };
     }

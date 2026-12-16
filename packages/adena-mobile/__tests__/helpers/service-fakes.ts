@@ -75,7 +75,7 @@ export const createFakeChainModule = (family: ChainFamily) => {
       searchRegistry: jest.fn(),
       discoverHeldTokens: jest.fn(async (): Promise<Token[]> => []),
       getBalances: jest.fn(async () => ({})),
-      buildTransferMessages: jest.fn(),
+      buildTransfer: jest.fn(),
     },
     nfts: {
       family,

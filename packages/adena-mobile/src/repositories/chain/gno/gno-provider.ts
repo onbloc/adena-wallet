@@ -8,6 +8,9 @@ export type GnoProviderFactory = (rpcUrl: string) => Promise<GnoProvider>;
 // The RPC transport has no timeout of its own, so a stalled connection would hang forever.
 export const DEFAULT_GNO_RPC_TIMEOUT_MS = 12_000;
 
+// Longer than the node's own broadcast_tx_commit wait, so a slow commit still reports its verdict.
+export const DEFAULT_GNO_BROADCAST_TIMEOUT_MS = 30_000;
+
 export class GnoRpcTimeoutError extends Error {
   constructor(readonly operation: string, readonly timeoutMs: number) {
     super(`Gno RPC ${operation} timed out after ${timeoutMs}ms`);
@@ -15,7 +18,7 @@ export class GnoRpcTimeoutError extends Error {
   }
 }
 
-// Read-only calls only: a timed-out broadcast could still land, so sendTransaction is never bounded.
+// Read-only calls only. A timed-out broadcast could still land, so GnoChainRepository bounds it itself and reports it as pending.
 const READ_METHODS: ReadonlySet<string> = new Set([
   'abciQuery',
   'estimateGas',

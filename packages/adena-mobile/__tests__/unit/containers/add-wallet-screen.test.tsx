@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { AddWalletScreen } from '../../../src/containers/main/add-wallet-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
@@ -26,6 +26,25 @@ describe('AddWalletScreen', () => {
     expect(isKeyAccount(created) && created.keyringId).toBe(account.keyringId);
     expect(toastMessage()).toBe(`${created?.name} added`);
     expect(useToastStore.getState().toast?.tone).toBe('success');
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the current account while a dApp request is open, then selects the new one and closes', async () => {
+    const { env, account } = await setupWallet();
+    const { navigation } = await renderScreen(AddWalletScreen, { env });
+
+    navigation.isFocused.mockReturnValue(false);
+    navigation.getState.mockReturnValue({ routes: [{ key: 'test-route', name: 'AddWallet' }, { key: 'dapp', name: 'DappRequest' }] });
+    await fireEvent.press(screen.getByTestId('add-wallet-create'));
+
+    await waitFor(() => expect(env.container.accountService.getAccounts()).toHaveLength(2));
+    expect(env.container.accountService.getCurrentAccount()?.id).toBe(account.id);
+    expect(navigation.goBack).not.toHaveBeenCalled();
+
+    navigation.isFocused.mockReturnValue(true);
+    await act(async () => navigation.emit('focus'));
+
+    expect(env.container.accountService.getCurrentAccount()?.id).not.toBe(account.id);
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 

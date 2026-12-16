@@ -3,13 +3,14 @@ import { fromBase64, toBase64, toHex } from '@cosmjs/encoding';
 import { Any } from '@gnolang/gno-js-client';
 import { InsufficientFeeError, PubKeySecp256k1, Tx } from '@gnolang/tm2-js-client';
 
-import { AppError } from '../../../../../src/core/errors';
+import { AppError, TransactionPendingError } from '../../../../../src/core/errors';
 import { deriveKeyPair, KeyPair } from '../../../../../src/crypto/key-pair';
 import { mnemonicToSeed } from '../../../../../src/crypto/mnemonic';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeTier, GNO_FEE_POLICY } from '../../../../../src/domain/fee';
 import { SimulationSigner } from '../../../../../src/repositories/chain/chain-repository';
 import { BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, DEFAULT_GNO_FEE_POLICY, GnoChainRepository } from '../../../../../src/repositories/chain/gno/gno-chain.repository';
 import { GnoMessage } from '../../../../../src/repositories/chain/gno/gno-messages';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS, DEFAULT_GNO_RPC_TIMEOUT_MS } from '../../../../../src/repositories/chain/gno/gno-provider';
 import { feeSizeHeadroomBytes } from '../../../../../src/repositories/chain/gno/gno-tx-encoder';
 import { BUILT_IN_NETWORKS } from '../../../../../src/resources';
 import { createFakeGnoProvider, txNotFoundError } from '../../../../helpers/fake-gno-provider';
@@ -37,7 +38,10 @@ const setup = (overrides: Parameters<typeof createFakeGnoProvider>[0] = {}) => {
   const fake = createFakeGnoProvider({ chainId: network.chainId, ...overrides });
 
   // The test chain id is not shipped, so its endpoint is trusted explicitly.
-  const repository = new GnoChainRepository(fake.factory, DEFAULT_GNO_FEE_POLICY, [{ chainId: network.chainId, rpcUrl: network.rpcUrl }], fake.factory);
+  const repository = new GnoChainRepository(fake.factory, DEFAULT_GNO_FEE_POLICY, undefined, {
+    signedSimulationEndpoints: [{ chainId: network.chainId, rpcUrl: network.rpcUrl }],
+    signedProbeProviderFactory: fake.factory,
+  });
 
   return { ...fake, mutable: fake.provider as unknown as MutableProvider, repository };
 };
@@ -479,7 +483,7 @@ describe('GnoChainRepository', () => {
 
     it('sends the signed probe through it and nothing signed through the regular provider', async () => {
       const { regular, probe, probeUrls, probeFactory, trusted } = transports();
-      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, probeFactory);
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, undefined, { signedSimulationEndpoints: trusted, signedProbeProviderFactory: probeFactory });
 
       await expect(repository.estimateFee(draftOf([run()]), unlockedSigner(), network)).resolves.toMatchObject({ gasUsed: String(222 + FEE_HEADROOM_GAS) });
       expect(probeUrls).toEqual([network.rpcUrl]);
@@ -489,7 +493,7 @@ describe('GnoChainRepository', () => {
 
     it('keeps unsigned simulations on the regular provider', async () => {
       const { regular, probe, probeUrls, probeFactory, trusted } = transports();
-      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, probeFactory);
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, undefined, { signedSimulationEndpoints: trusted, signedProbeProviderFactory: probeFactory });
 
       await repository.estimateFee(draftOf([send()]), unlockedSigner(), network);
       expect(regular.state.simulated).toHaveLength(1);
@@ -501,7 +505,7 @@ describe('GnoChainRepository', () => {
       const { regular, trusted } = transports();
       const unlocked = unlockedSigner();
       const withKey = jest.fn(unlocked.withKey!);
-      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted);
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, undefined, { signedSimulationEndpoints: trusted });
 
       await expect(repository.estimateFee(draftOf([run()]), { ...unlocked, withKey: withKey as SimulationSigner['withKey'] }, network))
         .resolves.toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
@@ -513,8 +517,11 @@ describe('GnoChainRepository', () => {
       const { regular, trusted } = transports();
       const unlocked = unlockedSigner();
       const withKey = jest.fn(unlocked.withKey!);
-      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, async () => {
-        throw new Error('no transport');
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, undefined, {
+        signedSimulationEndpoints: trusted,
+        signedProbeProviderFactory: async () => {
+          throw new Error('no transport');
+        },
       });
 
       await expect(repository.estimateFee(draftOf([run()]), { ...unlocked, withKey: withKey as SimulationSigner['withKey'] }, network))
@@ -542,7 +549,7 @@ describe('GnoChainRepository', () => {
       // The no-redirect transport reaches the same fake nodes; `urls` keeps recording the regular connections only.
       const probeFactory = async (url: string) => (url.replace(/\/+$/, '') === gnoland.rpcUrl ? builtIn.provider : other.provider);
       const withKey = jest.fn(async <T>(task: (key: KeyPair) => Promise<T>) => task(keyPair));
-      const repository = new GnoChainRepository(factory, DEFAULT_GNO_FEE_POLICY, BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, probeFactory);
+      const repository = new GnoChainRepository(factory, DEFAULT_GNO_FEE_POLICY, undefined, { signedProbeProviderFactory: probeFactory });
 
       return { builtIn, other, urls, withKey, repository, unlocked: { publicKey: keyPair.publicKey, withKey: withKey as SimulationSigner['withKey'] } };
     };
@@ -745,6 +752,109 @@ describe('GnoChainRepository', () => {
 
       expect(repository.transactionHash(signed)).toMatch(/^[0-9A-F]{64}$/);
       expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash: repository.transactionHash(signed) });
+    });
+
+    describe('when the node never answers', () => {
+      const hash = toHex(sha256(fromBase64('AAAA'))).toUpperCase();
+
+      // A broadcast whose answer only comes when the test sends one.
+      const stall = (mutable: MutableProvider) => {
+        const answer: { resolve?: (value: unknown) => void; reject?: (error: unknown) => void } = {};
+
+        mutable.sendTransaction = () => new Promise((resolve, reject) => {
+          answer.resolve = resolve;
+          answer.reject = reject;
+        });
+
+        return answer;
+      };
+
+      const watch = (promise: Promise<unknown>) => {
+        const outcome: { error?: unknown; value?: unknown; settled: boolean } = { settled: false };
+
+        promise.then((value) => {
+          Object.assign(outcome, { value, settled: true });
+        }, (error: unknown) => {
+          Object.assign(outcome, { error, settled: true });
+        });
+
+        return outcome;
+      };
+
+      beforeEach(() => {
+        jest.useFakeTimers();
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('gives up at the default deadline and reports the outcome as unknown with the tx hash, never as failed', async () => {
+        const { repository, mutable } = setup();
+
+        stall(mutable);
+        const outcome = watch(repository.broadcastTransaction({ encoded: 'AAAA' }, network));
+
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1);
+        expect(outcome.settled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(outcome.error).toBeInstanceOf(TransactionPendingError);
+        expect(outcome.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash, cause: { name: 'GnoRpcTimeoutError', operation: 'sendTransaction' } });
+      });
+
+      it('waits longer than a read call, so a slow commit still reports its verdict', () => {
+        expect(DEFAULT_GNO_BROADCAST_TIMEOUT_MS).toBeGreaterThan(DEFAULT_GNO_RPC_TIMEOUT_MS);
+      });
+
+      it('ignores a verdict that arrives after the deadline', async () => {
+        const { mutable } = setup();
+        const repository = new GnoChainRepository(async () => mutable as never, DEFAULT_GNO_FEE_POLICY, 1_000);
+        const late = stall(mutable);
+        const rejected = watch(repository.broadcastTransaction({ encoded: 'AAAA' }, network));
+
+        await jest.advanceTimersByTimeAsync(1_000);
+        late.reject?.(new InsufficientFeeError('fee too low'));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(rejected.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+
+        const committed = stall(mutable);
+        const pending = watch(repository.broadcastTransaction({ encoded: 'AAAA' }, network));
+
+        await jest.advanceTimersByTimeAsync(1_000);
+        committed.resolve?.({ hash: 'H', height: '1', deliver_tx: { ResponseBase: { Data: null } } });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(pending.error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+      });
+
+      it('keeps a verdict or a commit that arrives just before the deadline and leaves no timer behind', async () => {
+        const { mutable } = setup();
+        const repository = new GnoChainRepository(async () => mutable as never, DEFAULT_GNO_FEE_POLICY, 1_000);
+        const rejecting = stall(mutable);
+        const rejected = watch(repository.broadcastTransaction({ encoded: 'AAAA' }, network));
+
+        await jest.advanceTimersByTimeAsync(999);
+        rejecting.reject?.(new InsufficientFeeError('fee too low'));
+        await jest.advanceTimersByTimeAsync(0);
+        expect(rejected.error).toMatchObject({ code: 'TRANSACTION_FAILED' });
+
+        const committing = stall(mutable);
+        const committed = watch(repository.broadcastTransaction({ encoded: 'AAAA' }, network));
+
+        await jest.advanceTimersByTimeAsync(999);
+        committing.resolve?.({ hash: 'H', height: '1', deliver_tx: { ResponseBase: { Data: null } } });
+        await jest.advanceTimersByTimeAsync(0);
+        expect(committed.value).toEqual({ hash: 'H', height: '1', data: undefined, committed: true });
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('fails a provider that cannot be reached as a definite network error, since nothing was sent', async () => {
+        const { state } = setup();
+        const repository = new GnoChainRepository(failingFactory, DEFAULT_GNO_FEE_POLICY, 1_000);
+
+        await expect(errorOf(repository.broadcastTransaction({ encoded: 'AAAA' }, network))).resolves.toMatchObject({ code: 'NETWORK_ERROR' });
+        expect(state.broadcasts).toEqual([]);
+      });
     });
   });
 

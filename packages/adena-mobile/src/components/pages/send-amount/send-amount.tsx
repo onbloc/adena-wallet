@@ -27,8 +27,8 @@ import { useStyles } from './send-amount.styles';
 // All labels are pre-formatted with their symbols.
 export interface TransferReview {
   amountLabel: string;
-  // Bare number for the "You send" hero; falls back to `amountLabel`.
-  amountValue?: string;
+  // Number and symbol of the "You send" hero, from the reviewed token; falls back to `amountLabel`.
+  amountParts?: { value: string; symbol: string };
   amountFiatLabel?: string;
   recipientName?: string;
   recipientAddress: string;
@@ -233,7 +233,6 @@ const TokenPickerSheet = ({ visible, options, onSelect, onClose }: TokenPickerSh
 
 interface SendReviewProps {
   review: TransferReview;
-  symbol: string;
   confirming: boolean;
   error?: string;
   onConfirm: () => void;
@@ -243,7 +242,7 @@ interface SendReviewProps {
 const STORAGE_DEPOSIT_UNKNOWN_DESCRIPTION = 'It could not be measured before approval, so the transaction may lock more than the fee shown.';
 
 // Full-page review; the fee tier is picked in a sheet from the Network fee row.
-const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: SendReviewProps): ReactElement => {
+const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReviewProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const [feeSheetVisible, setFeeSheetVisible] = useState(false);
@@ -283,11 +282,11 @@ const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: Se
     >
       <View style={styles.reviewAmount}>
         <Text variant='meta' color='secondary' style={styles.caps}>You send</Text>
-        {review.amountValue
+        {review.amountParts
           ? (
               <View style={styles.reviewAmountRow}>
-                <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.reviewAmountLabel}>{review.amountValue}</Text>
-                <Text variant='row'>{symbol}</Text>
+                <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.reviewAmountLabel}>{review.amountParts.value}</Text>
+                <Text variant='row'>{review.amountParts.symbol}</Text>
               </View>
             )
           : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{review.amountLabel}</Text>}
@@ -364,7 +363,6 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
     return (
       <SendReview
         review={props.review}
-        symbol={props.symbol}
         confirming={props.confirming}
         error={props.reviewError}
         onConfirm={props.onConfirm}

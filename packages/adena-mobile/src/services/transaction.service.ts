@@ -99,7 +99,12 @@ export class TransactionService {
     private readonly pendingBroadcasts: PendingBroadcastRepository,
   ) {}
 
-  async createTransferDraft({ account, network, token, toAddress, amount, memo }: TransferInput): Promise<TransactionDraft> {
+  async createTransferDraft(input: TransferInput): Promise<TransactionDraft> {
+    return (await this.prepareTransfer(input)).draft;
+  }
+
+  // The draft and the token it moves as the chain describes it, which is what the review must show.
+  async prepareTransfer({ account, network, token, toAddress, amount, memo }: TransferInput): Promise<{ draft: TransactionDraft; token: Token }> {
     const chain = this.chainRegistry.forNetwork(network);
 
     if (!chain.isValidAddress(toAddress, network)) {
@@ -111,13 +116,11 @@ export class TransactionService {
     }
 
     const fromAddress = this.accountService.getAddress(account, network);
+    const built = await this.chainRegistry.assets(network).buildTransfer({ network, fromAddress, toAddress, token, amount });
 
     return {
-      networkId: network.id,
-      chainId: network.chainId,
-      messages: await this.chainRegistry.assets(network).buildTransferMessages({ network, fromAddress, toAddress, token, amount }),
-      fee: EMPTY_FEE,
-      memo: memo ?? '',
+      draft: { networkId: network.id, chainId: network.chainId, messages: built.messages, fee: EMPTY_FEE, memo: memo ?? '' },
+      token: built.token,
     };
   }
 

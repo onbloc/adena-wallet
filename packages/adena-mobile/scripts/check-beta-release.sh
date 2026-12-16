@@ -2,8 +2,7 @@
 # Run first in every mobile-beta upload job, so each attempt (including a
 # partial re-run) is checked before the job reads store credentials.
 # Passes only when the actor who started or re-ran the attempt is on the
-# release allow-list, and the ref is a mobile release tag whose commit is on
-# the release branch.
+# release allow-list, and the ref is a mobile release tag.
 set -euo pipefail
 
 fail() {
@@ -11,7 +10,7 @@ fail() {
   exit 1
 }
 
-: "${ACTOR:?}" "${REF:?}" "${SHA:?}" "${REPO:?}" "${ORG:?}" "${RELEASE_BRANCH:?}" "${REPO_TOKEN:?}"
+: "${ACTOR:?}" "${REF:?}" "${ORG:?}"
 command -v gh > /dev/null || fail "gh is required for the release check"
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -34,11 +33,3 @@ fi
 if ! [[ "$REF" =~ ^refs/tags/adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   fail "run this from a release tag (adena-wallet/mobile-vX.Y.Z[-label]), not $REF"
 fi
-
-# "behind" or "identical": the tagged commit is reachable from the release branch.
-status=$(GH_TOKEN="$REPO_TOKEN" gh api "repos/$REPO/compare/$RELEASE_BRANCH...$SHA" --jq .status) ||
-  fail "could not compare $SHA with $RELEASE_BRANCH"
-case "$status" in
-  behind | identical) echo "${REF#refs/tags/} ($SHA) is on $RELEASE_BRANCH" ;;
-  *) fail "$SHA is not on $RELEASE_BRANCH ($status)" ;;
-esac

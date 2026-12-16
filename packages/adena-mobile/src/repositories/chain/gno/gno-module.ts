@@ -25,7 +25,7 @@ export const createGnoModule = ({ providerFactory, signedProbeProviderFactory, h
 
   return {
     family: ChainFamily.GNO,
-    chain: new GnoChainRepository(providerFactory, undefined, undefined, signedProbeProviderFactory),
+    chain: new GnoChainRepository(providerFactory, undefined, undefined, { signedProbeProviderFactory }),
     assets: new GnoAssetRepository(providerFactory, tokenResources, new GnoGrc20Registry(providerFactory), api),
     swap: new GnoSwapRepository(providerFactory, new GnoswapApiClient(http), tokenResources),
     nfts: new GnoNftRepository(providerFactory, api, tokenResources),
