@@ -7,6 +7,7 @@ import { MemoryCloudBackupStore, MemoryCloudBackupStoreOptions } from '../../src
 import { BackupCodec } from '../../src/security/backup-codec';
 import { MemorySecureStore } from '../../src/security/memory-secure-store';
 import { ScryptXChaChaVaultCipher } from '../../src/security/vault-cipher';
+import { PendingSettlementFeed } from '../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../src/storage/memory-key-value-store';
 import { SerialQueue } from '../../src/utils/serial-queue';
 import { createFakeGnoProvider } from './fake-gno-provider';
@@ -24,7 +25,7 @@ export const createTestBackupCodec = (): BackupCodec =>
 // Every platform dependency is swapped for an in-memory fake.
 // `cloudBackupStoreOverride` swaps the in-memory cloud for another store (e.g. the native adapter over a mock).
 // `relaunch` reuses the storage of an earlier container, like the app starting again on the same device.
-// `sameRuntime` keeps the runtime-wide wallet queue, like another root (inject sheet) in the running app;
+// `sameRuntime` keeps the runtime-wide wallet queue and settlement feed, like another root (inject sheet) in the running app;
 // otherwise each container gets its own, as a separate process would.
 export const createTestContainer = (options: {
   now?: () => number;
@@ -47,6 +48,7 @@ export const createTestContainer = (options: {
     vaultCipher: new ScryptXChaChaVaultCipher({ N: 2 ** 10, r: 8, p: 1 }),
     now: options.now,
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
+    pendingSettlements: options.sameRuntime ? undefined : new PendingSettlementFeed(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
     transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),

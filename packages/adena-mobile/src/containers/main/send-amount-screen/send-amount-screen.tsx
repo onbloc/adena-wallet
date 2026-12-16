@@ -201,6 +201,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,
         beforeSign: assertSendable,
+        onSigned: hash => pendingBroadcast.claim(hash, prepared.account, prepared.network),
       });
     },
   });

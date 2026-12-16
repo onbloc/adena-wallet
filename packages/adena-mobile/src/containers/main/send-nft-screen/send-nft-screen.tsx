@@ -93,7 +93,10 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
       // The storage deposit is paid in the fee token on top of the fee, as for token sends.
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, storageDepositOf(prepared.estimate));
-      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
+      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
+        replacePending: prepared.replacesPending,
+        onSigned: hash => pendingBroadcast.claim(hash, prepared.account, prepared.network),
+      });
     },
   });
 
