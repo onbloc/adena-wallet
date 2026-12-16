@@ -90,6 +90,41 @@ export type PendingReconciliation
 
 type RecordOutcome = SettledPending | { status: 'replaceable'; sequence: string } | { status: 'pending' };
 
+// The records one reconcile settled, published once by the call that removed them. Each item is the same
+// object that call returns, so a consumer seeing it both ways can tell it was already handled.
+export interface PendingSettlement {
+  accountId: string;
+  chainId: string;
+  settled: SettledPending[];
+}
+
+export type PendingSettlementListener = (settlement: PendingSettlement) => void;
+
+// Shared by every TransactionService of the JS runtime, so a reconcile in one root (e.g. a dApp approval in
+// the Android sheet) reaches the send screens watching that tx in another.
+export class PendingSettlementFeed {
+  private readonly listeners = new Set<PendingSettlementListener>();
+
+  subscribe(listener: PendingSettlementListener): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  publish(settlement: PendingSettlement): void {
+    this.listeners.forEach((listener) => {
+      // A failing screen handler must not fail the reconcile that already removed the record.
+      try {
+        listener(settlement);
+      }
+      catch {
+        // Ignored on purpose.
+      }
+    });
+  }
+}
+
 // Chain-agnostic transaction pipeline: draft -> fee -> sign -> broadcast.
 export class TransactionService {
   constructor(
@@ -97,7 +132,13 @@ export class TransactionService {
     private readonly accountService: AccountService,
     private readonly keyringSession: KeyringSession,
     private readonly pendingBroadcasts: PendingBroadcastRepository,
+    private readonly settlements: PendingSettlementFeed = new PendingSettlementFeed(),
   ) {}
+
+  // Every record settled by reconcilePending, whoever called it; nothing is replayed to a late listener.
+  onPendingSettled(listener: PendingSettlementListener): () => void {
+    return this.settlements.subscribe(listener);
+  }
 
   async createTransferDraft(input: TransferInput): Promise<TransactionDraft> {
     return (await this.prepareTransfer(input)).draft;
@@ -436,6 +477,11 @@ export class TransactionService {
 
       return outcome && 'id' in outcome ? [outcome] : [];
     });
+
+    if (settled.length > 0) {
+      this.settlements.publish({ accountId: account.id, chainId: network.chainId, settled });
+    }
+
     const remaining = this.pendingBroadcasts.list(account.id, network.chainId);
 
     if (remaining.length === 0) {

@@ -9,7 +9,7 @@ import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/rela
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
-import { catchError } from '../../helpers/service-fakes';
+import { catchError, untilCalled } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
 const ORIGIN = 'https://dapp.example.com';
@@ -631,7 +631,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
       let settle: (result: { hash: string; height: string; committed: boolean }) => void = () => undefined;
 
-      jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
+      const signAndBroadcast = jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
         settle = resolve;
       }));
       const first = service.approveTransaction(request, context, draft);
@@ -642,6 +642,9 @@ describe('DappService', () => {
       });
       expect(readResponse(service.reject(second)).error.code).toBe('REQUEST_IN_PROGRESS');
       expect(readResponse(service.fail(second, await catchError(() => service.approveTransaction(second, context, draft)))).error.code).toBe('REQUEST_IN_PROGRESS');
+
+      // Earlier txs are checked on chain before signing starts.
+      await untilCalled(signAndBroadcast);
       settle({ hash: 'HASH', height: '7', committed: true });
       expect(readResponse(await first)).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
       expect(readResponse(service.answerDuplicate(second))).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '7', committed: true } });
