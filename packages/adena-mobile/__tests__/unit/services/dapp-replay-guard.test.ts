@@ -1,0 +1,185 @@
+import { isAppError } from '../../../src/core/errors';
+import { decodeBase64Url } from '../../../src/deeplink/base64url';
+import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
+import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { MAX_PROCESSED_REQUESTS, StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
+import { DappService } from '../../../src/services/dapp.service';
+import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { catchError } from '../../helpers/service-fakes';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+const ORIGIN = 'https://dapp.example.com';
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const START = 1_800_000_000_000;
+
+const readResponse = (callbackUrl: string | null) =>
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
+
+// A wallet whose wall clock the test moves; parsing (Date.now) and the services read the same clock.
+const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?: { secureStore: never; keyValueStore: MemoryKeyValueStore } } = {}) => {
+  const clock = { now: START };
+  const now = (): number => clock.now;
+
+  jest.spyOn(Date, 'now').mockImplementation(now);
+  const env = createTestContainer({ now, relaunch });
+  const account = relaunch
+    ? env.container.accountService.getCurrentAccount()!
+    : await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+  const network = env.container.networkService.getCurrentNetwork();
+  const address = env.container.accountService.getAddress(account, network);
+  const service = maxEntries === undefined
+    ? env.container.dappService
+    : new DappService(
+        env.container.networkService,
+        env.container.accountService,
+        env.container.transactionService,
+        env.container.connectedAppService,
+        new StorageProcessedDappRequestRepository(env.keyValueStore, now, undefined, maxEntries),
+        now,
+      );
+
+  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+
+  const parse = (overrides: Partial<DappRequestPayload>) => service.parseRequestUrl(buildDappRequestUrl({
+    version: 1, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides,
+  }));
+  const call = { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } };
+  const txRequest = (overrides: Partial<DappRequestPayload> = {}) => parse({
+    method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: clock.now + 10 * 60 * 1000, params: { messages: [call] }, ...overrides,
+  }) as DappTransactionRequest;
+  const approve = async (request: DappTransactionRequest) => {
+    const context = service.resolveContext(request);
+    const { draft } = await service.prepareTransaction(request, context);
+
+    return service.approveTransaction(request, context, draft);
+  };
+  const connect = (id: string) => {
+    const request = parse({ id });
+
+    return service.approveConnect(request, service.resolveContext(request));
+  };
+
+  return { ...env, clock, service, parse, txRequest, approve, connect };
+};
+
+// A replayed request must be answered from its record and never reach signing again.
+const expectReplayRefused = async ({ service, container }: Awaited<ReturnType<typeof setup>>, replay: DappTransactionRequest) => {
+  const broadcast = jest.spyOn(container.transactionService, 'signAndBroadcast');
+
+  expect(service.isProcessed(replay)).toBe(true);
+  expect(readResponse(service.answerDuplicate(replay))).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
+
+  const context = service.resolveContext(replay);
+  const { draft } = await service.prepareTransaction(replay, context);
+  const error = await catchError(() => service.approveTransaction(replay, context, draft));
+
+  expect(isAppError(error, 'DUPLICATE_REQUEST')).toBe(true);
+  expect(broadcast).not.toHaveBeenCalled();
+};
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+describe('dApp replay guard', () => {
+  it('keeps an approved request remembered however many later requests are answered before it expires', async () => {
+    const env = await setup();
+    const original = env.txRequest({ expiresAt: START + DAY });
+
+    await env.approve(original);
+    // The approval beyond the store's capacity is refused rather than pushing out a live record.
+    const outcomes = Array.from({ length: Math.max(500, MAX_PROCESSED_REQUESTS) }, (_, index) => {
+      env.clock.now += 1000;
+
+      try {
+        env.connect(`connect-${index}`);
+        return 'ok';
+      }
+      catch (error) {
+        return isAppError(error) ? error.code : 'unknown';
+      }
+    });
+
+    await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
+    expect(outcomes.filter(outcome => outcome !== 'ok')).toEqual(['REQUEST_IN_PROGRESS']);
+  });
+
+  it('refuses a new request before signing when every remembered request is still valid, and still answers the dApp', async () => {
+    const env = await setup({ maxEntries: 2 });
+
+    await env.approve(env.txRequest({ id: 'a' }));
+    await env.approve(env.txRequest({ id: 'b' }));
+    const broadcast = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
+    const overflow = env.txRequest({ id: 'c' });
+    const error = await catchError(() => env.approve(overflow));
+
+    expect(isAppError(error, 'REQUEST_IN_PROGRESS')).toBe(true);
+    expect(broadcast).not.toHaveBeenCalled();
+    // Closing the sheet answers the dApp even though nothing more can be recorded.
+    expect(readResponse(env.service.fail(overflow, error))).toMatchObject({ requestId: 'c', status: 'failure', error: { code: 'REQUEST_IN_PROGRESS' } });
+    expect(readResponse(env.service.reject(env.txRequest({ id: 'd' })))).toMatchObject({ requestId: 'd', status: 'failure', error: { code: 'USER_REJECTED' } });
+    expect(env.service.isProcessed(env.txRequest({ id: 'a' }))).toBe(true);
+    expect(env.service.isProcessed(env.txRequest({ id: 'b' }))).toBe(true);
+  });
+
+  it('frees room once the remembered requests can no longer be accepted', async () => {
+    const env = await setup({ maxEntries: 2 });
+
+    await env.approve(env.txRequest({ id: 'a' }));
+    await env.approve(env.txRequest({ id: 'b' }));
+    env.clock.now += 3 * DAY;
+    expect(readResponse(await env.approve(env.txRequest({ id: 'c' })))).toMatchObject({ status: 'success' });
+    expect(env.service.isProcessed(env.txRequest({ id: 'c' }))).toBe(true);
+  });
+
+  it('remembers a request through the last millisecond of its validity window', async () => {
+    const env = await setup();
+
+    await env.approve(env.txRequest({ expiresAt: START + DAY }));
+    env.clock.now = START + DAY;
+    // Still accepted by the parser at its exact deadline.
+    await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
+  });
+
+  it('keeps the record when the clock jumps ahead and back while another request is answered', async () => {
+    const env = await setup();
+
+    await env.approve(env.txRequest({ expiresAt: START + DAY }));
+    // A wrong clock for a while: answering another request rewrites the store meanwhile.
+    env.clock.now = START + DAY + 2 * HOUR;
+    env.connect('connect-1');
+    env.clock.now = START + HOUR;
+    await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
+  });
+
+  it('does not shorten the record when the clock moves back before the approval finishes', async () => {
+    const env = await setup();
+    const original = env.txRequest({ expiresAt: START + DAY });
+    const context = env.service.resolveContext(original);
+    const { draft } = await env.service.prepareTransaction(original, context);
+    const sign = env.container.transactionService.signAndBroadcast.bind(env.container.transactionService);
+
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementationOnce(async (...args) => {
+      // The clock is corrected backwards between the in-progress mark and the result.
+      env.clock.now = START - 5 * HOUR;
+      return sign(...args);
+    });
+    await env.service.approveTransaction(original, context, draft);
+    env.clock.now = START + 20 * HOUR;
+    jest.restoreAllMocks();
+    jest.spyOn(Date, 'now').mockImplementation(() => env.clock.now);
+    await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
+  });
+
+  it('keeps the record across an app restart, for the main app and the inject sheet alike', async () => {
+    const first = await setup();
+
+    await first.approve(first.txRequest({ expiresAt: START + DAY }));
+    first.clock.now = START + 23 * HOUR;
+    const relaunched = await setup({ relaunch: { secureStore: first.secureStore as never, keyValueStore: first.keyValueStore } });
+
+    relaunched.clock.now = START + 23 * HOUR;
+    await expectReplayRefused(relaunched, relaunched.txRequest({ expiresAt: START + DAY }));
+  });
+});

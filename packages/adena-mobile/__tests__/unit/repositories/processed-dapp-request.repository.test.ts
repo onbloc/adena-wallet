@@ -1,4 +1,10 @@
-import { MemoryProcessedDappRequestRepository, ProcessedDappRequestState, StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
+import { isAppError } from '../../../src/core/errors';
+import {
+  MemoryProcessedDappRequestRepository,
+  PROCESSED_REQUEST_CLOCK_SKEW_MS,
+  ProcessedDappRequestState,
+  StorageProcessedDappRequestRepository,
+} from '../../../src/repositories/processed-dapp-request.repository';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 
 const DONE = { state: ProcessedDappRequestState.DONE };
@@ -31,22 +37,94 @@ describe('StorageProcessedDappRequestRepository', () => {
     expect(new StorageProcessedDappRequestRepository(store).has('b')).toBe(false);
   });
 
-  it('forgets keys after the TTL', () => {
+  it('forgets keys after the TTL and the clock skew allowance', () => {
     let now = 1_000;
     const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), () => now, 100);
 
     repository.set('a', DONE);
-    now = 1_099;
-    expect(repository.has('a')).toBe(true);
     now = 1_100;
+    expect(repository.has('a')).toBe(true);
+    now = 1_099 + PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    expect(repository.has('a')).toBe(true);
+    now = 1_100 + PROCESSED_REQUEST_CLOCK_SKEW_MS;
     expect(repository.has('a')).toBe(false);
   });
 
-  it('keeps only the newest entries', () => {
-    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 2);
+  it('refuses a new key instead of pushing out one still kept', () => {
+    const store = new MemoryKeyValueStore();
+    const repository = new StorageProcessedDappRequestRepository(store, Date.now, 60_000, 2);
 
-    ['a', 'b', 'c'].forEach(key => repository.set(key, DONE));
-    expect(['a', 'b', 'c'].map(key => repository.has(key))).toEqual([false, true, true]);
+    ['a', 'b'].forEach(key => repository.set(key, DONE));
+    const error = (() => {
+      try {
+        repository.set('c', { state: ProcessedDappRequestState.IN_PROGRESS });
+        return undefined;
+      }
+      catch (caught) {
+        return caught;
+      }
+    })();
+
+    expect(isAppError(error, 'REQUEST_IN_PROGRESS')).toBe(true);
+    expect(['a', 'b', 'c'].map(key => repository.has(key))).toEqual([true, true, false]);
+    // A kept key is still updated when full, and the stored list never grows past the cap.
+    repository.set('a', { state: ProcessedDappRequestState.DONE, tx: { hash: 'HASH' } });
+    expect(repository.get('a')).toEqual({ state: 'done', tx: { hash: 'HASH' } });
+    expect(JSON.parse(store.getString('processed-dapp-requests') ?? '[]')).toHaveLength(2);
+  });
+
+  it.each([
+    ['done', { state: ProcessedDappRequestState.DONE }],
+    ['in progress', { state: ProcessedDappRequestState.IN_PROGRESS }],
+    ['pending with a hash', { state: ProcessedDappRequestState.PENDING, tx: { hash: 'HASH' } }],
+    ['failed with a hash', { state: ProcessedDappRequestState.FAILED, tx: { hash: 'HASH' } }],
+  ])('refuses a %s record when full', (_, record) => {
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 1);
+
+    repository.set('a', DONE);
+    expect(() => repository.set('b', record)).toThrow('Too many recent requests in Adena. Try again later.');
+  });
+
+  it('leaves a refusal of a request that never ran unrecorded when full', () => {
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 1);
+
+    repository.set('a', DONE);
+    expect(() => repository.set('b', { state: ProcessedDappRequestState.FAILED, error: { code: 'USER_REJECTED', message: 'no' } })).not.toThrow();
+    expect([repository.has('a'), repository.has('b')]).toEqual([true, false]);
+  });
+
+  it('makes room once older keys are past their retention', () => {
+    let now = 1_000;
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), () => now, 100, 1);
+
+    repository.set('a', DONE);
+    now += 100 + PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    repository.set('b', DONE);
+    expect([repository.has('a'), repository.has('b')]).toEqual([false, true]);
+  });
+
+  it('never moves an entry back in time when the clock is corrected backwards', () => {
+    let now = 10_000;
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), () => now, 100);
+
+    repository.set('a', { state: ProcessedDappRequestState.IN_PROGRESS });
+    now = 5_000;
+    repository.set('a', DONE);
+    now = 9_999 + 100 + PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    expect(repository.has('a')).toBe(true);
+  });
+
+  it('keeps a key written while the clock was ahead once the clock is back', () => {
+    let now = 1_000;
+    const store = new MemoryKeyValueStore();
+    const repository = new StorageProcessedDappRequestRepository(store, () => now, 100);
+
+    repository.set('a', DONE);
+    // Set ahead past the TTL and another key written: 'a' must survive the rewrite.
+    now = 1_000 + 100 + PROCESSED_REQUEST_CLOCK_SKEW_MS - 1;
+    repository.set('b', DONE);
+    now = 1_050;
+    expect(repository.has('a')).toBe(true);
   });
 
   it('removes a key for every instance on the same store', () => {

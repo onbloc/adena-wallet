@@ -1,4 +1,5 @@
 import { APP_CONFIG } from '../config/app';
+import { AppError, AppErrorCode } from '../core/errors';
 import { StorageKey } from '../migration/storage-keys';
 import { KeyValueStore, readJson, writeJson } from '../storage/key-value-store';
 
@@ -30,6 +31,7 @@ export interface ProcessedDappRequest {
 export interface ProcessedDappRequestRepository {
   get(key: string): ProcessedDappRequest | undefined;
   has(key: string): boolean;
+  // Throws REQUEST_IN_PROGRESS when a new request would push out one that can still be accepted.
   set(key: string, record: ProcessedDappRequest): void;
   remove(key: string): void;
 }
@@ -40,7 +42,11 @@ interface ProcessedEntry extends Partial<ProcessedDappRequest> {
 }
 
 export const PROCESSED_REQUEST_TTL_MS = APP_CONFIG.dappRequestTtlMs;
-export const MAX_PROCESSED_REQUESTS = 500;
+// Kept this much longer, so a wall clock set ahead and back again cannot revive an answered request.
+export const PROCESSED_REQUEST_CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
+// About 500 requests a day, as an entry may be kept for two days.
+export const MAX_PROCESSED_REQUESTS = 1000;
+export const PROCESSED_REQUESTS_FULL_MESSAGE = 'Too many recent requests in Adena. Try again later.';
 
 const STATES: string[] = Object.values(ProcessedDappRequestState);
 
@@ -71,10 +77,25 @@ export class StorageProcessedDappRequestRepository implements ProcessedDappReque
     return this.get(key) !== undefined;
   }
 
+  // Every kept entry may still be accepted again, so none is ever pushed out to make room.
   set(key: string, record: ProcessedDappRequest): void {
-    const entries = [...this.live().filter(entry => entry.key !== key), { ...record, key, at: this.now() }];
+    const entries = this.live();
+    const previous = entries.find(entry => entry.key === key);
+    const others = entries.filter(entry => entry.key !== key);
 
-    writeJson(this.store, StorageKey.PROCESSED_DAPP_REQUESTS, entries.slice(-this.maxEntries));
+    if (!previous && others.length >= this.maxEntries) {
+      // A refusal of a request that never ran is left unrecorded; a replay of it can only ask the user again.
+      if (record.state === ProcessedDappRequestState.FAILED && !record.tx) {
+        return;
+      }
+
+      throw new AppError(AppErrorCode.REQUEST_IN_PROGRESS, PROCESSED_REQUESTS_FULL_MESSAGE);
+    }
+
+    // An update never moves the entry's time back (e.g. after a clock correction), so it is never kept for less.
+    const at = Math.max(previous?.at ?? 0, this.now());
+
+    writeJson(this.store, StorageKey.PROCESSED_DAPP_REQUESTS, [...others, { ...record, key, at }]);
   }
 
   remove(key: string): void {
@@ -83,7 +104,7 @@ export class StorageProcessedDappRequestRepository implements ProcessedDappReque
 
   private live(): ProcessedEntry[] {
     const entries = readJson<ProcessedEntry[]>(this.store, StorageKey.PROCESSED_DAPP_REQUESTS);
-    const cutoff = this.now() - this.ttlMs;
+    const cutoff = this.now() - this.ttlMs - PROCESSED_REQUEST_CLOCK_SKEW_MS;
 
     return Array.isArray(entries)
       ? entries.filter(entry => typeof entry?.key === 'string' && typeof entry.at === 'number' && entry.at > cutoff)
