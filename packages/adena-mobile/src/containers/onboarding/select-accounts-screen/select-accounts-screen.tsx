@@ -10,7 +10,7 @@ import { HdAccountCandidate, HdAccountPreview } from '../../../services/hd-accou
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../../utils/amount';
-import { useCloudProvider } from '../use-cloud-restore';
+import { useCloudProviderDecision } from '../use-cloud-restore';
 
 export const ACCOUNT_PAGE_SIZE = 5;
 
@@ -27,7 +27,7 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const setPhraseSaved = useOnboardingStore(state => state.setPhraseSaved);
   const showToast = useToastStore(state => state.show);
   // A cloud backup can still be added for the imported phrase; the step is skipped without a provider.
-  const cloudProvider = useCloudProvider({ forRestore: false });
+  const cloud = useCloudProviderDecision({ forRestore: false });
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState<Set<number>>(() => new Set([0]));
   const [loadingMore, setLoadingMore] = useState(false);
@@ -110,6 +110,11 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
   }, [mnemonic]);
 
   const handleToggle = (hdIndex: number): void => {
+    // The selection was committed when Continue was pressed.
+    if (cloud.waiting) {
+      return;
+    }
+
     touchedRef.current.add(hdIndex);
     setSelected((current) => {
       const next = new Set(current);
@@ -140,12 +145,15 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
     // An imported phrase is one the user already has.
     setPhraseSaved(true);
 
-    if (cloudProvider) {
-      navigation.navigate('BackupMethod', { imported: true });
-    }
-    else {
-      navigation.navigate(AFTER_WALLET_SETUP);
-    }
+    // A check that does not answer in time keeps the backup step, which shows the cloud option once it does.
+    cloud.run(({ name, timedOut }) => {
+      if (name || timedOut) {
+        navigation.navigate('BackupMethod', { imported: true });
+      }
+      else {
+        navigation.navigate(AFTER_WALLET_SETUP);
+      }
+    });
   };
 
   const accounts: SelectAccountOption[] = candidates.map(candidate => ({
@@ -162,6 +170,7 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
       loading={candidates.length === 0}
       loadingMore={loadingMore}
       checkingBalances={balancesPending}
+      submitting={cloud.waiting}
       onToggle={handleToggle}
       onLoadMore={() => void load(candidates.length)}
       onSubmit={handleSubmit}
