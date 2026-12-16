@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 
 import { toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
-import { isAppError } from '../core/errors';
+import { isAppError, TransactionPendingError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
 import { Account, accountIdentity, isWatchAccount } from '../domain/account';
 import { AiDraft, AiDraftOutcome } from '../domain/ai';
@@ -17,7 +17,7 @@ import { PriceService } from '../services/price.service';
 import { useToastStore } from '../stores/toast.store';
 import { addAmount, compareAmount, formatTokenAmount, parseCoin } from '../utils/amount';
 import { useFeeSelection } from './use-fee-selection';
-import { REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
+import { PENDING_POLL_ATTEMPTS, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
 
 const STATUS_CHANGED_NOTICE = 'The status of your previous transaction changed while you were reviewing. ';
 const SETTLED_MESSAGES = {
@@ -52,6 +52,7 @@ export const useAiDraftReview = (
   const broadcastingRef = useRef<string>(undefined);
   // The draft whose sent transaction is still being confirmed, so its card follows the outcome.
   const trackedRef = useRef<string>(undefined);
+  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const liveRef = useRef(true);
   const fee = useFeeSelection(prepared?.estimate ?? null, prepared?.draft.network ?? network);
   const prices = useTokenPricesQuery(prepared?.draft.network ?? network, prepared?.draft.kind === 'transfer' ? [prepared.draft.token] : []);
@@ -60,10 +61,11 @@ export const useAiDraftReview = (
     void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     toast('Transaction confirmed', 'success');
   }, [queryClient, toast]);
-  const pending = usePendingBroadcast(account, network, committed, (status) => {
+  const settleTracked = (status: keyof typeof SETTLED_MESSAGES | 'committed'): void => {
     const id = trackedRef.current;
 
     trackedRef.current = undefined;
+    clearTimeout(timerRef.current);
 
     if (id) {
       if (status === 'committed') {
@@ -73,7 +75,38 @@ export const useAiDraftReview = (
         onSettled(id, 'dismissed', SETTLED_MESSAGES[status]);
       }
     }
-  });
+  };
+  // Whoever settles the pending record first reports it: this screen's own watcher, or a poll of the hash below when
+  // another screen of the same account and chain got there first.
+  const pending = usePendingBroadcast(account, network, committed, settleTracked);
+
+  const watch = (id: string, hash: string | undefined, sentNetwork: Network): void => {
+    trackedRef.current = id;
+    clearTimeout(timerRef.current);
+
+    if (!hash) {
+      return;
+    }
+
+    let attempts = 0;
+    const poll = async (): Promise<void> => {
+      attempts += 1;
+      const status = await transactionService.getTransactionStatus(hash, sentNetwork).catch((): 'pending' => 'pending');
+
+      if (!liveRef.current || trackedRef.current !== id) {
+        return;
+      }
+
+      if (status !== 'pending') {
+        settleTracked(status === 'committed' ? 'committed' : 'failed');
+      }
+      else if (attempts < PENDING_POLL_ATTEMPTS) {
+        timerRef.current = setTimeout(() => void poll(), PENDING_POLL_INTERVAL_MS);
+      }
+    };
+
+    timerRef.current = setTimeout(() => void poll(), PENDING_POLL_INTERVAL_MS);
+  };
 
   const assertScope = (reviewed: AiDraft): void => {
     const selected = accountService.getCurrentAccount();
@@ -108,6 +141,7 @@ export const useAiDraftReview = (
 
     return (): void => {
       liveRef.current = false;
+      clearTimeout(timerRef.current);
     };
   }, []);
 
@@ -202,7 +236,7 @@ export const useAiDraftReview = (
         onSettled(reviewed.id, 'sent');
       }
       else {
-        trackedRef.current = reviewed.id;
+        watch(reviewed.id, result.hash, reviewed.network);
         pending.trackSubmitted(result, reviewed.account, reviewed.network);
         onSettled(reviewed.id, 'submitted', 'Submitted. Confirmation is pending.');
       }
@@ -214,7 +248,7 @@ export const useAiDraftReview = (
     catch (failure) {
       // A node's explicit rejection is a failure. Only a send whose outcome is unknown is left to be confirmed.
       if (pending.track(failure, reviewed.account, reviewed.network) || (signed && !isAppError(failure))) {
-        trackedRef.current = reviewed.id;
+        watch(reviewed.id, failure instanceof TransactionPendingError ? failure.hash : undefined, reviewed.network);
         onSettled(reviewed.id, 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.');
 
         if (liveRef.current) {

@@ -159,6 +159,8 @@ export interface ChatMessageView {
   error?: string;
   warnings?: string[];
   tools?: ChatToolView[];
+  // How many lookup cards follow this reply.
+  cardCount?: number;
   drafts?: ChatDraftView[];
   // NFTs the assistant looked up, drawn like the NFT tab does; `nftsMore` counts the ones not shown.
   nfts?: NftCardView[];

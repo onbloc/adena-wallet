@@ -115,16 +115,6 @@ export const Chat = ({
     return (): void => clearTimeout(timer);
   }, [artworkKey]);
 
-  // Sending always brings the reply into view.
-  const lastId = messages.at(-1)?.id;
-  const lastRole = messages.at(-1)?.role;
-
-  useEffect(() => {
-    if (lastRole === 'user') {
-      followRef.current = true;
-    }
-  }, [lastId, lastRole]);
-
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => {
     const bubble = <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />;
     const entries = sessions?.entries.get(item.id);
@@ -179,7 +169,11 @@ export const Chat = ({
         onChangeText={onChangeInput}
         sending={sending}
         sendDisabled={sendDisabled}
-        onSend={onSend}
+        // Sending always brings the reply into view, even from an earlier part of the list.
+        onSend={(): void => {
+          followRef.current = true;
+          onSend();
+        }}
         onStop={onStop}
       />
     </>

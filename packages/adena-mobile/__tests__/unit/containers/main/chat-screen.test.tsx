@@ -806,6 +806,22 @@ describe('ChatScreen transaction review', () => {
     expect(within(screen.getByTestId('chat-draft-transfer')).queryByText('Check Activity')).toBeNull();
   });
 
+  it('settles a submitted card from the chain even when another screen resolved the pending record', async () => {
+    const { env, review } = await prepare();
+
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementation(async (_draft, _account, _network, options) => {
+      options?.onSigned?.('HASH');
+      return { hash: 'HASH', height: '0', committed: false };
+    });
+    jest.spyOn(env.container.transactionService, 'getTransactionStatus').mockResolvedValue('committed');
+    await review();
+    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
+
+    const card = await screen.findByTestId('chat-draft-transfer');
+
+    await waitFor(() => expect(within(card).getByText('Sent')).toBeTruthy(), { timeout: 8000 });
+  }, 15_000);
+
   it('warns that a send replaces an unconfirmed one, and asks again when that changed while reviewing', async () => {
     const wallet = await prepare();
     const { env, account, network, review } = wallet;
@@ -852,6 +868,25 @@ describe('ChatScreen lookups of several targets', () => {
     expect(screen.getByText('10 GNOT')).toBeTruthy();
     expect(screen.getAllByTestId('chat-assets')).toHaveLength(2);
     expect(screen.getByText('The chain is at block 42.')).toBeTruthy();
+  });
+
+  it('keeps the reply text when several lookups were made, since it may compare or add them up', async () => {
+    const { env, done, run, address, ask } = await setup();
+    const balance = (account: string, amount: string): AiRunEvent => ({ type: 'balances', account, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount, decimals: 6 }] });
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
+      yield balance(address, '10000000');
+      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done', drawn: true };
+      yield balance(OTHER, '2000000');
+      yield { type: 'text', delta: 'Your wallet holds 8 GNOT more.' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('how much more do I hold');
+
+    expect(await screen.findByText('Your wallet holds 8 GNOT more.')).toBeTruthy();
+    expect(screen.getAllByTestId('chat-assets')).toHaveLength(2);
   });
 
   it('opens the detail of the card a transaction row belongs to, not an earlier lookup of the same hash', async () => {

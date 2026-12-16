@@ -119,7 +119,7 @@ export class AiWalletAuth {
 
       assertCurrent();
       const wallet = { signer, chain_id: chainId };
-      const challenge = await this.http.request<Partial<{ signer: string; chain_id: string; purpose: string; origin: string; challenge_id: string; data: string }>>(`${this.origin}/auth/challenge`, { method: 'POST', body: wallet });
+      const challenge = await this.http.request<Partial<{ signer: string; chain_id: string; purpose: string; origin: string; challenge_id: string; data: string }>>(`${this.origin}/auth/challenge`, { method: 'POST', body: wallet, signal });
 
       assertCurrent();
       const { challenge_id, data } = challenge;
@@ -151,7 +151,7 @@ export class AiWalletAuth {
       assertCurrent();
       const issuedAt = this.now();
       const result = await this.http.request<Partial<{ access_token: string; token_type: string; expires_in: number }>>(`${this.origin}/auth/verify`, {
-        method: 'POST', body: { challenge_id, proof: { signed, signature } },
+        method: 'POST', body: { challenge_id, proof: { signed, signature } }, signal,
       });
 
       assertCurrent();

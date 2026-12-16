@@ -32,7 +32,7 @@ const setup = async () => {
 
 describe('AI wallet authentication', () => {
   it('signs the server canonical login document, not a transaction', async () => {
-    const { address, authorize, network, verify } = await setup();
+    const { address, authorize, controller, network, verify } = await setup();
 
     await expect(authorize()).resolves.toBe('Bearer jwt.wallet.token1');
     const signed = {
@@ -44,9 +44,11 @@ describe('AI wallet authentication', () => {
       sequence: '0',
     };
 
+    // The sign-in requests stop with the chat.
     expect(verify).toHaveBeenCalledWith({
       method: 'POST',
       body: { challenge_id: 'challenge', proof: { signed, signature: { pubKey: { typeUrl: '/tm.PubKeySecp256k1', value: expect.any(String) }, signature: expect.any(String) } } },
+      signal: controller.signal,
     });
     const body = verify.mock.calls[0][0]?.body as { proof: { signature: { pubKey: { value: string }; signature: string } } };
     const { pubKey, signature } = body.proof.signature;

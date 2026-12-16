@@ -322,21 +322,43 @@ describe('AgentServerClient', () => {
     expect(streams).toHaveLength(4);
   });
 
-  it('hands the stop signal to run creation and cancels a run the server created after the stop', async () => {
+  it('frees the caller at once when stopped during run creation, and cancels the run once the server answers', async () => {
     const { http, requests, streams, run, collect } = setup([]);
     const controller = new AbortController();
+    const created = Promise.withResolvers<unknown>();
+    const cancelled = Promise.withResolvers<void>();
 
-    http.request.mockImplementationOnce(async (url: string, init?: HttpRequest) => {
-      requests.push({ url, init });
-      controller.abort();
+    http.request
+      .mockImplementationOnce(async (url: string, init?: HttpRequest) => {
+        requests.push({ url, init });
+        return created.promise;
+      })
+      .mockImplementationOnce(async (url: string, init?: HttpRequest) => {
+        requests.push({ url, init });
+        cancelled.resolve();
+        return {};
+      });
 
-      return { run_id: 'run-1' };
-    });
+    const reading = collect(run(controller.signal));
 
-    await expect(collect(run(controller.signal))).resolves.toEqual([]);
-    expect(requests[0].init?.signal).toBe(controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await expect(reading).resolves.toEqual([]);
     expect(streams).toHaveLength(0);
-    expect(requests.at(-1)?.url).toBe(`${BASE}/threads/thread-1/runs/run-1/cancel`);
+    expect(requests).toHaveLength(1);
+
+    created.resolve({ run_id: 'run-1' });
+    await cancelled.promise;
+    expect(requests.at(-1)).toEqual({ url: `${BASE}/threads/thread-1/runs/run-1/cancel`, init: { method: 'POST', body: {}, headers: AUTH_HEADERS } });
+  });
+
+  it('sends nothing when already stopped', async () => {
+    const { requests, run, collect } = setup([]);
+    const controller = new AbortController();
+
+    controller.abort();
+    await expect(collect(run(controller.signal))).resolves.toEqual([]);
+    expect(requests).toHaveLength(0);
   });
 
   it('stops reading and cancels the run on the server when the caller aborts', async () => {

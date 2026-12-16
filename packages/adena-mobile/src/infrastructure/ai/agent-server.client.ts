@@ -288,13 +288,21 @@ export class AgentServerClient {
     const thread = `${this.baseUrl}/threads/${encodeURIComponent(threadId)}`;
     const messageId = createId();
     let authorization = '';
-    const run = await this.withAuthorization(authorize, (Authorization) => {
+    const cancelRun = (runId: string): void => {
+      this.http.request(`${thread}/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', body: {}, headers: { Authorization: authorization } }).catch(() => undefined);
+    };
+
+    if (signal?.aborted) {
+      return;
+    }
+
+    // Not tied to the stop signal: once sent, the server may accept the run and only its answer carries the id to cancel.
+    const creating = this.withAuthorization(authorize, (Authorization) => {
       authorization = Authorization;
 
       return this.http.request<{ run_id?: unknown }>(`${thread}/runs`, {
         method: 'POST',
         headers: { Authorization },
-        signal,
         body: {
           assistant_id: this.assistantId,
           input: { messages: [{ role: 'user', content: prompt, id: messageId }] },
@@ -310,21 +318,27 @@ export class AgentServerClient {
         throw error;
       });
     });
+    const stopped = new Promise<'stopped'>((resolve) => {
+      signal?.addEventListener('abort', () => resolve('stopped'), { once: true });
+    });
+    const run = await Promise.race([creating, stopped]);
+
+    // Stopped while the run was being created: the screen is freed at once, and the run is ended on the server whenever it answers.
+    if (run === 'stopped') {
+      creating.then((late) => {
+        if (isRecord(late) && typeof late.run_id === 'string' && late.run_id.trim() !== '') {
+          cancelRun(late.run_id);
+        }
+      }).catch(() => undefined);
+      return;
+    }
 
     if (!isRecord(run) || typeof run.run_id !== 'string' || run.run_id.trim() === '') {
       throw new AppError(AppErrorCode.NETWORK_ERROR, 'The assistant did not start a reply');
     }
 
-    const runPath = `${thread}/runs/${encodeURIComponent(run.run_id)}`;
-    const cancelRun = (): void => {
-      this.http.request(`${runPath}/cancel`, { method: 'POST', body: {}, headers: { Authorization: authorization } }).catch(() => undefined);
-    };
-
-    // Stopped while the run was being created: the screen is already free, so only the server's run is left to end.
-    if (signal?.aborted) {
-      cancelRun();
-      return;
-    }
+    const runId = run.run_id;
+    const runPath = `${thread}/runs/${encodeURIComponent(runId)}`;
 
     // Stops the stream read when the caller stops or leaves, whichever comes first.
     const control = new AbortController();
@@ -463,7 +477,7 @@ export class AgentServerClient {
     finally {
       // Closing early (stop, leaving the chat) stops the reply on the server too.
       if (!finished || signal?.aborted) {
-        cancelRun();
+        cancelRun(runId);
       }
 
       control.abort();

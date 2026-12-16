@@ -180,7 +180,11 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
 
 // Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key.
 export const withCardMessages = (messages: ChatMessageView[], order: Record<string, string[]>): ChatMessageView[] =>
-  messages.flatMap(message => [message, ...(order[message.id] ?? []).map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))]);
+  messages.flatMap((message) => {
+    const keys = order[message.id] ?? [];
+
+    return [keys.length ? { ...message, cardCount: keys.length } : message, ...keys.map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))];
+  });
 
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
 export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessageView[]; sets: ChatCardSets } => {

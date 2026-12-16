@@ -47,10 +47,11 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
   const styles = useStyles();
   const isUser = message.role === 'user';
   const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.drafts?.length || message.swap);
-  // Cards replace a reply that only repeats them. A tool that drew nothing (a failed lookup, a price, chain activity) has
-  // its answer only in the text, so the text stays.
+  // A card replaces a reply that only repeats it. The text stays when it can say more than one card shows: a tool that
+  // drew nothing (a failed lookup, a price, chain activity), or several lookups the reply may compare or add up.
   const repeatsCards = !isUser && Boolean(message.drafts?.length || message.swap || message.tools?.some(tool => tool.drawn))
-    && !message.tools?.some(tool => tool.status !== 'running' && !tool.drawn);
+    && !message.tools?.some(tool => tool.status !== 'running' && !tool.drawn)
+    && (message.cardCount ?? 0) <= 1;
   const hasBody = !repeatsCards && (message.text.length > 0 || message.streaming);
   const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
   const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
