@@ -1193,6 +1193,27 @@ describe('SwapScreen wrap', () => {
     await press('Review unwrap');
     expect(await screen.findByText('You’re unwrapping', undefined, LOOKUP)).toBeTruthy();
   });
+
+  // gnoland-1 BUBBLE: the plain token is read from its own realm, as grc20reg does not list it.
+  it('confirms a BUBBLE wrap covered by the balance it shows', async () => {
+    const BUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE';
+    const WBUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE';
+    const { env } = await setup({ unregistered: [BUBBLE], realmBalances: { 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble': '5000000' } });
+
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+    await press('Token to sell, GNOT');
+    await fireEvent.press(await screen.findByTestId(`swap-token-${BUBBLE}`, undefined, LOOKUP));
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WBUBBLE}`, undefined, LOOKUP));
+    await screen.findByLabelText('Balance 5', undefined, LOOKUP);
+    await typeAmount('5');
+    await screen.findByText('Review wrap', undefined, LOOKUP);
+    await press('Review wrap');
+    await screen.findByText('You’re wrapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1), LOOKUP);
+    expect(screen.queryByText('Insufficient BUBBLE balance')).toBeNull();
+  });
 });
 
 describe('SwapScreen review', () => {

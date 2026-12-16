@@ -166,7 +166,8 @@ export class SwapService {
     return repository.getTokens(network, config);
   }
 
-  async getBalances(account: Account, network: Network, tokens: SwapToken[]): Promise<Record<string, string>> {
+  // The confirm checks funds through this too, so it reads what the screen showed.
+  async getBalances(account: Account, network: Network, tokens: Token[]): Promise<Record<string, string>> {
     const address = this.accountService.getAddress(account, network);
     const swap = this.configFor(network)?.swap;
     const unregistered = swap ? tokens.filter(token => wrappedPairOf(swap, token)) : [];
@@ -523,7 +524,14 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The swap transaction changed since the review. Review a new quote.');
     }
 
-    await this.transactionService.assertSufficientFunds(draft, account, network, { token: prepared.input, amount: prepared.maxAmountIn }, storageDepositOf(prepared.estimate));
+    await this.transactionService.assertSufficientFunds(
+      draft,
+      account,
+      network,
+      { token: prepared.input, amount: prepared.maxAmountIn },
+      storageDepositOf(prepared.estimate),
+      tokens => this.getBalances(account, network, tokens),
+    );
     return this.transactionService.signAndBroadcast(draft, account, network, options);
   }
 }
