@@ -522,4 +522,37 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     expect(env.settledToasts()).toEqual([]);
     expect(env.records()).toEqual([]);
   });
+  it.each([
+    ['settled', true],
+    ['still unresolved', false],
+  ] as const)('leaves the journal to the chain when the sender unmounts before a late timeout of a tx %s', async (_label, settled) => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const held = await env.sendHeld(owner.result.current.claim);
+    // The screen's handler, captured before it unmounted, still runs when the broadcast times out.
+    const { track } = owner.result.current;
+
+    await act(async () => owner.unmount());
+
+    if (settled) {
+      env.gno.state.sequence = '4';
+      await act(async () => {
+        await env.container.transactionService.reconcilePending(env.account, env.network);
+      });
+      expect(env.records()).toEqual([]);
+    }
+
+    const error = await held.fail();
+
+    await act(async () => {
+      track(error, env.account, env.network);
+    });
+
+    expect(env.records().map(record => record.hashes)).toEqual(settled ? [] : [[held.hash]]);
+
+    if (settled) {
+      await env.dappApprove('req-1');
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+    }
+  });
 });
