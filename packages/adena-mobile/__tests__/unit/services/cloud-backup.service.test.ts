@@ -890,6 +890,8 @@ describe('CloudBackupService upload in the background', () => {
     cloudBackupStore.finishUpload([...cloudBackupStore.files.keys()].find(name => parseBackupFileName(name)?.revision === 2)!);
     cloudBackupStore.finishUpload(third.kind === 'backedUp' ? third.fileName : '');
     expect(await backup.getStatus()).not.toHaveProperty('uploading');
+    // The status check that confirms the upload prunes what that write replaced.
+    expect(revisionsIn(cloudBackupStore)).toEqual([2, 3]);
     tick();
     cloudBackupStore.backgroundUploads = false;
     await create(backup);
