@@ -631,7 +631,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
       let settle: (result: { hash: string; height: string; committed: boolean }) => void = () => undefined;
 
-      jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
+      const signAndBroadcast = jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
         settle = resolve;
       }));
       const first = service.approveTransaction(request, context, draft);
@@ -642,6 +642,12 @@ describe('DappService', () => {
       });
       expect(readResponse(service.reject(second)).error.code).toBe('REQUEST_IN_PROGRESS');
       expect(readResponse(service.fail(second, await catchError(() => service.approveTransaction(second, context, draft)))).error.code).toBe('REQUEST_IN_PROGRESS');
+
+      // Earlier txs are checked on chain before signing starts.
+      for (let tick = 0; tick < 100 && signAndBroadcast.mock.calls.length === 0; tick++) {
+        await new Promise(resolve => setImmediate(resolve));
+      }
+
       settle({ hash: 'HASH', height: '7', committed: true });
       expect(readResponse(await first)).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
       expect(readResponse(service.answerDuplicate(second))).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '7', committed: true } });

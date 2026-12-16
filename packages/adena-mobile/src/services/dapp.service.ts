@@ -36,6 +36,19 @@ const PACKAGE_NAME_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
 // A dApp fee above this multiple of the wallet's estimate is flagged (never blocked).
 export const DAPP_FEE_WARNING_MULTIPLIER = 3;
 
+// Longest an approval waits for earlier txs to be checked on chain; past it the guard decides on what is stored.
+export const DAPP_SETTLE_TIMEOUT_MS = 10_000;
+
+// Resolves when `task` settles or the time is up, whichever comes first; never rejects.
+const settleWithin = (task: Promise<unknown>, timeoutMs: number): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+
+  return Promise.race([task.then(() => undefined, () => undefined), timeout]).finally(() => clearTimeout(timer));
+};
+
 const duplicateRequest = (): AppError => new AppError(AppErrorCode.DUPLICATE_REQUEST, 'This request is already being handled.');
 
 type ResponseBody = Omit<DappResponse, 'requestId'>;
@@ -397,8 +410,10 @@ export class DappService {
       }
 
       // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
-      // unresolved, or a failed check, keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
-      await this.transactionService.reconcilePending(account, network).catch(() => undefined);
+      // unresolved, a failed check or a slow one keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
+      await settleWithin(this.transactionService.reconcilePending(account, network), DAPP_SETTLE_TIMEOUT_MS);
+      // The check may have taken a while; the request must still be valid when it is signed.
+      this.assertStillValid(request);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
@@ -446,6 +461,16 @@ export class DappService {
 
   // Marks the request in the shared store before signing, so another sheet or screen cannot approve it too.
   private begin(request: DappRequest): void {
+    this.assertStillValid(request);
+
+    if (this.isProcessed(request)) {
+      throw duplicateRequest();
+    }
+
+    this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS });
+  }
+
+  private assertStillValid(request: DappRequest): void {
     // Checked again here: the request may have sat in review past its deadline.
     if (request.expiresAt !== undefined && request.expiresAt < this.now()) {
       throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This request has expired');
@@ -453,12 +478,6 @@ export class DappService {
 
     // Likewise its relay session may have ended while it waited.
     this.assertActive(request);
-
-    if (this.isProcessed(request)) {
-      throw duplicateRequest();
-    }
-
-    this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS });
   }
 
   // Every record of a relay session request names what it signed, so a reused id is told apart.

@@ -1,7 +1,8 @@
-import { isAppError } from '../../../src/core/errors';
+import { AppError, AppErrorCode, isAppError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { DAPP_SETTLE_TIMEOUT_MS, DappService } from '../../../src/services/dapp.service';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -277,5 +278,74 @@ describe('TransactionService settlement feed', () => {
     unsubscribe();
     expect(await container.transactionService.reconcilePending(account, network)).toEqual({ status: 'none', settled: [] });
     expect(received).toHaveLength(1);
+  });
+});
+
+describe('DappService while it settles earlier txs before signing', () => {
+  const approvalWith = async (assertActive: () => void = () => undefined) => {
+    const env = await setup();
+    let clock = Date.now();
+    const service = new DappService(env.container.networkService, env.container.accountService, env.container.transactionService, env.container.connectedAppService, undefined, () => clock, assertActive);
+    const request = env.txRequest({ expiresAt: clock + 60_000 });
+    const context = service.resolveContext(request);
+    const { draft } = await service.prepareTransaction(request, context);
+
+    return { ...env, service, request, run: () => service.approveTransaction(request, context, draft), advanceClock: (ms: number) => (clock += ms) };
+  };
+
+  it('refuses a request that expired while the chain was checked', async () => {
+    const { container, gno, service, request, run, advanceClock } = await approvalWith();
+
+    jest.spyOn(container.transactionService, 'reconcilePending').mockImplementation(async () => {
+      advanceClock(120_000);
+      return { status: 'none', settled: [] };
+    });
+
+    expect(await codeOf(run)).toBe('REQUEST_EXPIRED');
+    expect(gno.state.broadcasts).toEqual([]);
+    expect(service.isProcessed(request)).toBe(false);
+  });
+
+  it('refuses a request whose transport ended while the chain was checked', async () => {
+    let active = true;
+    const { container, gno, run } = await approvalWith(() => {
+      if (!active) {
+        throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app was disconnected from Adena. Connect it again to continue.');
+      }
+    });
+
+    jest.spyOn(container.transactionService, 'reconcilePending').mockImplementation(async () => {
+      active = false;
+      return { status: 'none', settled: [] };
+    });
+
+    expect(await codeOf(run)).toBe('NOT_CONNECTED');
+    expect(gno.state.broadcasts).toEqual([]);
+  });
+
+  describe('with a slow chain', () => {
+    beforeEach(() => jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] }));
+    afterEach(() => jest.useRealTimers());
+
+    it('stops waiting after a bound and keeps the guard', async () => {
+      const { container, gno, account, network, run } = await approvalWith();
+
+      container.pendingBroadcastRepository.add({ hashes: ['EARLIER'], accountId: account.id, chainId: network.chainId, createdAt: 0, sequence: '3' });
+      jest.spyOn(container.transactionService, 'reconcilePending').mockReturnValue(new Promise(() => undefined));
+
+      let outcome: unknown = 'still waiting';
+      const approval = run().then(() => 'answered', (error: unknown) => (isAppError(error) ? error.code : error));
+
+      void approval.then((value) => {
+        outcome = value;
+      });
+      await jest.advanceTimersByTimeAsync(DAPP_SETTLE_TIMEOUT_MS - 1);
+      expect(outcome).toBe('still waiting');
+      await jest.advanceTimersByTimeAsync(1);
+      await approval;
+
+      expect(outcome).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(gno.state.broadcasts).toEqual([]);
+    });
   });
 });
