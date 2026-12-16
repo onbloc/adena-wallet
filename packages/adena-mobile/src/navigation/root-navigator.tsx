@@ -19,6 +19,7 @@ import { BuyCryptoScreen } from '../containers/main/buy-crypto-screen';
 import { ChangePasswordScreen } from '../containers/main/change-password-screen';
 import { CheckoutScreen } from '../containers/main/checkout-screen';
 import { CloudBackupScreen } from '../containers/main/cloud-backup-screen';
+import { ConnectLedgerScreen as MainConnectLedgerScreen } from '../containers/main/connect-ledger-screen';
 import { ConnectedAppsScreen } from '../containers/main/connected-apps-screen';
 import { DappRequestScreen } from '../containers/main/dapp-request-screen';
 import { EditProfileScreen } from '../containers/main/edit-profile-screen';
@@ -43,6 +44,7 @@ import { requireSigningAccount } from '../containers/main/view-only-gate';
 import { BackupMethodScreen } from '../containers/onboarding/backup-method-screen';
 import { BackupPasswordScreen } from '../containers/onboarding/backup-password-screen';
 import { BackupPhraseScreen } from '../containers/onboarding/backup-phrase-screen';
+import { ConnectLedgerScreen } from '../containers/onboarding/connect-ledger-screen';
 import { CreatePasswordScreen } from '../containers/onboarding/create-password-screen';
 import { ImportMethodScreen } from '../containers/onboarding/import-method-screen';
 import { ImportWalletScreen } from '../containers/onboarding/import-wallet-screen';
@@ -103,6 +105,7 @@ const OnboardingNavigator = (): ReactElement => {
       <OnboardingStack.Screen name='ImportMethod' component={ImportMethodScreen} />
       <OnboardingStack.Screen name='ImportWallet' component={ImportWalletScreen} />
       <OnboardingStack.Screen name='SelectAccounts' component={SelectAccountsScreen} />
+      <OnboardingStack.Screen name='ConnectLedger' component={ConnectLedgerScreen} />
       <OnboardingStack.Screen name='PushNotifications' component={PushNotificationsScreen} />
       <OnboardingStack.Screen name='ProtectWallet' component={ProtectWalletScreen} />
       <OnboardingStack.Screen name='CreatePassword' component={CreatePasswordScreen} />
@@ -151,6 +154,7 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='AddWallet' component={AddWalletScreen} options={sheetOptions} />
       <MainStack.Screen name='AddWatchAccount' component={AddWatchAccountScreen} />
       <MainStack.Screen name='ImportAccount' component={ImportAccountScreen} />
+      <MainStack.Screen name='ConnectLedger' component={MainConnectLedgerScreen} />
       <MainStack.Screen name='AccountSettings' component={AccountSettingsScreen} />
       <MainStack.Screen name='EditProfile' component={EditProfileScreen} />
       <MainStack.Screen name='SendRecipient' component={GatedSendRecipientScreen} options={{ presentation: 'modal' }} />

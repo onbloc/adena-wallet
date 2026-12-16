@@ -9,7 +9,8 @@ import type { RestorableBackup } from '../services/cloud-backup.service';
 
 // Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
 // Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > (BackupMethod > BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword,
-// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword
+// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword,
+// or ImportMethod > ConnectLedger > PushNotifications? > ProtectWallet > CreatePassword
 // (RestoreBackup continues to SelectAccounts when the user types a phrase because no backup was found).
 export type OnboardingStackParamList = {
   Welcome: undefined;
@@ -21,6 +22,8 @@ export type OnboardingStackParamList = {
   ImportMethod: undefined;
   ImportWallet: undefined;
   SelectAccounts: undefined;
+  // Bluetooth connect and account picker; the picked accounts wait in the onboarding store.
+  ConnectLedger: undefined;
   PushNotifications: undefined;
   ProtectWallet: undefined;
   CreatePassword: undefined;
@@ -70,6 +73,8 @@ export type MainStackParamList = {
   AddWatchAccount: undefined;
   // Without a mode the page lets the user pick a recovery phrase or a private key.
   ImportAccount: { mode?: SecretImportMode } | undefined;
+  // Adds accounts from a Ledger over Bluetooth.
+  ConnectLedger: undefined;
   AccountSettings: { accountId: string };
   EditProfile: { accountId: string };
   SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;

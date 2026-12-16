@@ -3,6 +3,7 @@ import React, { ReactElement, useRef, useState } from 'react';
 
 import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
 import { AddWalletPage } from '../../../components/pages';
+import { FEATURES } from '../../../config/features';
 import { toErrorMessage } from '../../../core/error-message';
 import { KeyringType } from '../../../crypto/keyring';
 import { useContainer } from '../../../di/container-provider';
@@ -69,12 +70,15 @@ export const AddWalletScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   // No mode: the import page offers both a recovery phrase and a private key.
   const handleImport = (): void => navigation.replace('ImportAccount');
 
+  const handleHardware = (): void => navigation.replace('ConnectLedger');
+
   const page = (
     <AddWalletPage
       onCreate={handleCreate}
       creating={creating}
       onAddViewOnly={handleAddViewOnly}
       onImport={handleImport}
+      onHardware={FEATURES.ledger ? handleHardware : undefined}
       onClose={navigation.goBack}
     />
   );
