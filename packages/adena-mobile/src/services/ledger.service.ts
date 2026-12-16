@@ -74,6 +74,13 @@ export const DEFAULT_LEDGER_TIMING: LedgerTiming = {
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
+const RECONNECT_AFTER: ReadonlySet<LedgerErrorKind> = new Set<LedgerErrorKind>([
+  LedgerErrorKind.DISCONNECTED,
+  LedgerErrorKind.PAIRING_REMOVED,
+  LedgerErrorKind.TIMEOUT,
+  LedgerErrorKind.ACCOUNT_MISMATCH,
+]);
+
 type AbortHandler = (error: LedgerError) => void;
 
 // Cancels only the requests it was passed to, e.g. those of one screen.
@@ -240,12 +247,19 @@ export class LedgerService implements HardwareSignerSource {
     const accountName = request.accountName;
 
     return this.run(this.timing.signMs, undefined, async (isCurrent) => {
-      this.publish({ phase: LedgerPhase.CONNECTING, accountName });
+      // A request that already settled (cancel, timeout) must not bring the sheet back.
+      const report = (activity: LedgerActivity): void => {
+        if (isCurrent()) {
+          this.publish(activity);
+        }
+      };
+
+      report({ phase: LedgerPhase.CONNECTING, accountName });
       await this.assertBluetoothReady();
       const connection = await this.ensureConnection(request.deviceId, isCurrent);
 
-      this.publish({ phase: LedgerPhase.OPEN_APP, accountName });
-      await this.untilCosmosApp(connection, isCurrent, ({ locked }) => this.publish({ phase: LedgerPhase.OPEN_APP, accountName, locked }));
+      report({ phase: LedgerPhase.OPEN_APP, accountName });
+      await this.untilCosmosApp(connection, isCurrent, ({ locked }) => report({ phase: LedgerPhase.OPEN_APP, accountName, locked }));
 
       // Reading the key needs no approval, so a device with another seed is refused before the user is asked anything.
       if (toBase64(await getPublicKey(connection, request.hdIndex)) !== request.publicKey) {
@@ -253,7 +267,7 @@ export class LedgerService implements HardwareSignerSource {
       }
 
       this.assertCurrent(isCurrent);
-      this.publish({ phase: LedgerPhase.CONFIRM, accountName });
+      report({ phase: LedgerPhase.CONFIRM, accountName });
       return signAminoBytes(connection, request.hdIndex, signBytes);
     }, () => this.publish({ phase: LedgerPhase.IDLE }));
   }
@@ -483,8 +497,9 @@ export class LedgerService implements HardwareSignerSource {
         (error: unknown) => {
           const classified = classifyLedgerError(error);
 
-          // A failed link is not reused; the next request reconnects.
-          if (classified.kind === LedgerErrorKind.DISCONNECTED || classified.kind === LedgerErrorKind.PAIRING_REMOVED || classified.kind === LedgerErrorKind.TIMEOUT) {
+          // A failed link is not reused, nor one to a Ledger with another seed; the next request reconnects,
+          // trying the account's own device first.
+          if (RECONNECT_AFTER.has(classified.kind)) {
             void this.dropConnection();
           }
 
