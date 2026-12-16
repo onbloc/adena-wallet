@@ -4,11 +4,26 @@ import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
 import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
+import { StorageKey } from '../../../src/migration/storage-keys';
 import { DeviceIdentity, StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
 import { NotificationService, PushMessaging } from '../../../src/services/notification.service';
 import { KeyringSubscriptionSigner } from '../../../src/services/subscription-signer';
+import { readJson, writeJson } from '../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+let mockAppEnv: 'dev' | 'prd' = 'dev';
+
+jest.mock('../../../src/config/endpoints', () => {
+  const actual = jest.requireActual('../../../src/config/endpoints');
+
+  return {
+    ...actual,
+    get APP_ENV() {
+      return mockAppEnv;
+    },
+  };
+});
 
 const createMessaging = (initial: NotificationPermission = NotificationPermission.NOT_DETERMINED) => {
   let permission = initial;
@@ -218,15 +233,12 @@ describe('NotificationService', () => {
     expect(api.register).not.toHaveBeenCalled();
   });
 
-  describe('in a release build', () => {
-    const globals = globalThis as { __DEV__?: boolean };
-    const dev = globals.__DEV__;
-
+  describe('on the prd push server', () => {
     beforeEach(() => {
-      globals.__DEV__ = false;
+      mockAppEnv = 'prd';
     });
     afterEach(() => {
-      globals.__DEV__ = dev;
+      mockAppEnv = 'dev';
     });
 
     it('registers no address on a chain the push server does not follow', async () => {
@@ -237,6 +249,28 @@ describe('NotificationService', () => {
       await service.setEnabled(true);
       expect(registrations).toHaveLength(1);
       expect(registrations[0].registration.subscriptions).toEqual([]);
+    });
+  });
+
+  describe('in a qa upload (release build on the dev push server)', () => {
+    const globals = globalThis as { __DEV__?: boolean };
+    const dev = globals.__DEV__;
+
+    beforeEach(() => {
+      globals.__DEV__ = false;
+    });
+    afterEach(() => {
+      globals.__DEV__ = dev;
+    });
+
+    it('subscribes on the test networks the dev server follows', async () => {
+      const { service, registrations, container } = await setup();
+      const testnet = container.networkService.getNetworks().find(network => network.chainId === 'onyx-1');
+
+      container.networkService.selectNetwork(testnet!.id);
+      await service.setEnabled(true);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0].registration.subscriptions.map(subscription => subscription.chainId)).toEqual(['onyx-1']);
     });
   });
 
@@ -273,6 +307,38 @@ describe('NotificationService', () => {
     await service.sync();
     expect(registrations).toHaveLength(2);
     expect(registrations[1].registration.token).toBe('token-2');
+  });
+
+  it('registers again when the same install and token move to another push server', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    expect(registrations).toHaveLength(1);
+
+    mockAppEnv = 'prd';
+
+    try {
+      await service.sync();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].id).toBe(registrations[0].id);
+  });
+
+  it('registers again when the stored fingerprint predates the server key', async () => {
+    const { service, store, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const repository = new StorageNotificationSettingRepository(store);
+    const { server, ...legacy } = JSON.parse(repository.getSyncedFingerprint()!);
+
+    expect(server).toBeDefined();
+    repository.setSyncedFingerprint(JSON.stringify(legacy));
+    await service.sync();
+    expect(registrations).toHaveLength(2);
   });
 
   it('unregisters when turned off or when the OS permission is revoked', async () => {
@@ -421,6 +487,81 @@ describe('NotificationService', () => {
 
     await service.setEnabled(false);
     expect(api.unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NotificationService after an update to a build on another push server', () => {
+  // FCM issues a new token once the old one is deleted.
+  const rotateOnDelete = (push: Awaited<ReturnType<typeof setup>>['push']) => {
+    push.messaging.deleteToken = jest.fn(async () => {
+      push.messaging.token = `${push.messaging.token}-next`;
+    });
+    return push.messaging.deleteToken as jest.Mock;
+  };
+  const onPrd = async (run: () => Promise<unknown>) => {
+    mockAppEnv = 'prd';
+
+    try {
+      await run();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+  };
+
+  it('drops the token the old server holds before registering on the new one', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.sync());
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(deleteToken.mock.invocationCallOrder[0]).toBeLessThan((api.register as jest.Mock).mock.invocationCallOrder[1]);
+    expect(registrations.map(item => item.registration.token)).toEqual(['token-1', 'token-1-next']);
+
+    // Turning off on the new build removes the only registration that still has a live token.
+    await onPrd(() => service.setEnabled(false));
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the old token when notifications are turned off before any sync on the new build', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.setEnabled(false));
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(registrations).toHaveLength(1);
+  });
+
+  it('treats a registration saved without its server as one on another server', async () => {
+    const { service, store, push, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    const { registeredServer, ...legacy } = readJson<Record<string, unknown>>(store, StorageKey.NOTIFICATIONS)!;
+
+    expect(registeredServer).toBeDefined();
+    writeJson(store, StorageKey.NOTIFICATIONS, legacy);
+    await service.sync();
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(registrations).toHaveLength(2);
+  });
+
+  it('keeps the token while the server stays the same', async () => {
+    const { service, push } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await service.setTopic('sent', false);
+    await service.setEnabled(false);
+
+    expect(deleteToken).not.toHaveBeenCalled();
   });
 });
 

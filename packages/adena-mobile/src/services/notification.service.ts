@@ -2,6 +2,7 @@ import { sha256 } from '@cosmjs/crypto';
 import { toHex } from '@cosmjs/encoding';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
+import { APP_ENV, REMOTE_RESOURCES } from '../config/endpoints';
 import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
@@ -68,6 +69,9 @@ export const MAX_RELAY_TOPICS = 20;
 const HTTP_CONFLICT = 409;
 
 const createIdentity = (): DeviceIdentity => ({ installationId: createId(), deviceSecret: bytesToHex(randomBytes(32)) });
+
+// Where registrations go; a build on another push server must not reuse or forget this device's state there.
+const pushServer = (): string => `${APP_ENV}:${REMOTE_RESOURCES.notificationApiBase}`;
 
 const secretHash = (secret: string): string => toHex(sha256(new TextEncoder().encode(secret)));
 
@@ -216,6 +220,8 @@ export class NotificationService {
   }
 
   private async syncNow(): Promise<void> {
+    await this.retireOtherServer();
+
     const settings = this.repository.getSettings();
     const permission = await this.messaging.getPermission();
     const active = (settings.enabled || this.relayTopics().length > 0) && permission === NotificationPermission.GRANTED;
@@ -247,16 +253,30 @@ export class NotificationService {
     }
   }
 
+  // A registration on another push server (e.g. a QA install updated to RC) cannot be deleted from this build;
+  // dropping the FCM token leaves that server nothing to deliver to, even after notifications are turned off here.
+  private async retireOtherServer(): Promise<void> {
+    if (!this.repository.mayBeRegistered() || this.repository.getRegisteredServer() === pushServer()) {
+      return;
+    }
+
+    await this.messaging.deleteToken();
+    this.repository.setSyncedFingerprint(null);
+    this.repository.setMayBeRegistered(false);
+  }
+
   private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
     const identity = this.identity();
     const registration = await this.buildRegistration(identity, settings);
-    const fingerprint = JSON.stringify({ installationId: identity.installationId, registration });
+    const server = pushServer();
+    // The server is part of the key, so a build that talks to another push server registers again (and old keys never match).
+    const fingerprint = JSON.stringify({ installationId: identity.installationId, server, registration });
 
     if (fingerprint === synced) {
       return;
     }
 
-    this.repository.setMayBeRegistered(true);
+    this.repository.setMayBeRegistered(true, server);
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }
@@ -280,7 +300,7 @@ export class NotificationService {
     const network = this.networkService.getCurrentNetwork();
 
     // The server rejects the whole registration for a chain it does not follow.
-    if (!isPushSupportedChain(network.chainId)) {
+    if (!isPushSupportedChain(network.chainId, APP_ENV === 'dev')) {
       return [];
     }
 

@@ -32,9 +32,9 @@ jobs:
           pnpm lint
           pnpm test:ci
           pnpm build:storybook
-      # Build-number rules for the beta uploads; plain Ruby, no bundle needed.
+      # Build-number rules for the QA/RC uploads; plain Ruby, no bundle needed.
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '4.0'
       - working-directory: packages/adena-mobile
-        run: ruby fastlane/test/beta_build_number_test.rb
+        run: ruby fastlane/test/store_build_number_test.rb

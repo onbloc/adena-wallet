@@ -7,7 +7,7 @@ export interface TokenPrice {
   change24h: number | null;
 }
 
-/** Keyed by `getTokenPriceKey(tokenId, networkId)`. */
+/** Keyed by `getTokenPriceKey(request.tokenId, networkId)`; see `getPriceTokenId`. */
 export type TokenPriceMap = Record<string, TokenPrice>;
 
 export interface TokenPriceRequest {

@@ -30,7 +30,7 @@ import {
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
-import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { PREVIOUS_CONFIRMED_MESSAGE, usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
@@ -458,18 +458,19 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
   // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.
+  // A hash this screen did not send is the tx its replacement replaced: no swap landed, so nothing finishes.
   const handlePolledCommit = useCallback((hash: string): void => {
-    const message = pendingCompletionsRef.current.get(hash) ?? 'Swap confirmed';
+    const message = pendingCompletionsRef.current.get(hash);
 
     pendingCompletionsRef.current.clear();
     setPendingVerb(null);
 
-    if (pendingVerb !== null && !sendingRef.current) {
+    if (message !== undefined && pendingVerb !== null && !sendingRef.current) {
       finishSwap(message);
       return;
     }
 
-    announceConfirmed(message);
+    announceConfirmed(message ?? PREVIOUS_CONFIRMED_MESSAGE);
 
     if (!sendingRef.current) {
       setPrepared(current => (current?.replacesPending ? null : current));
