@@ -21,7 +21,9 @@ import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
+import { toAssetView } from '../../../presenters/asset.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
+import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../queries/token.queries';
 import { PriceService } from '../../../services/price.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatAddress } from '../../../utils/address';
@@ -68,7 +70,16 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   // The banner names the transfer only when the committed hash is the one this send broadcast.
   const sentRef = useRef<{ label: string; hash?: string } | null>(null);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
-  const { prices } = wallet;
+  const listedAsset = wallet.assets.find(item => item.token.id === tokenId);
+  // A token hidden in Manage tokens stays sendable when a send was started for it; the picker still lists visible tokens only.
+  const hiddenTokens = useMemo(() => {
+    const hidden = listedAsset ? undefined : wallet.allTokens.find(item => item.id === tokenId && !item.visible && item.networkId === network.id);
+
+    return hidden ? [hidden] : [];
+  }, [listedAsset, network.id, tokenId, wallet.allTokens]);
+  const hiddenBalances = useTokenBalancesQuery(account, network, hiddenTokens);
+  const hiddenPrices = useTokenPricesQuery(network, hiddenTokens);
+  const prices = useMemo(() => (hiddenPrices.data ? { ...wallet.prices, ...hiddenPrices.data } : wallet.prices), [hiddenPrices.data, wallet.prices]);
 
   const fiatOf = useCallback((value: string, of: Pick<Token, 'id' | 'networkId' | 'decimals'>): string | undefined => {
     const usd = PriceService.valueOf(value, of, prices?.[tokenPriceKey(of.id, of.networkId)]);
@@ -81,8 +92,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     fiatOf(amount, { ...feeNetwork.feeToken, networkId: feeNetwork.id }) ?? `${formatTokenAmount(amount, feeNetwork.feeToken.decimals)} ${feeNetwork.feeToken.symbol}`
   ), [fiatOf]);
 
-  // A requested token that is not listed (e.g. hidden) is reported instead of silently sending the native coin.
-  const asset = wallet.assets.find(item => item.token.id === tokenId)
+  const hiddenAsset = hiddenTokens[0]
+    ? toAssetView(hiddenTokens[0], hiddenBalances.data?.[hiddenTokens[0].id], undefined, hiddenBalances.isPending)
+    : undefined;
+  // A requested token missing from the list is reported instead of silently sending the native coin.
+  const asset = listedAsset ?? hiddenAsset
     ?? (tokenId === requestedTokenId ? undefined : wallet.assets.find(item => item.token.isNative));
   const tokenUnavailable = !asset && !wallet.loading && tokenId === requestedTokenId;
   const token = asset?.token;

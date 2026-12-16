@@ -82,6 +82,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   };
   const { Wrapper } = createWrapper({
     transactionService,
+    priceService: { isSupported: () => false },
     pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
