@@ -23,6 +23,7 @@ import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
 import { PriceService } from '../../../services/price.service';
+import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatAddress } from '../../../utils/address';
 import { addAmount, compareAmount, formatTokenAmount, isPositiveAmount, parseCoin, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
@@ -37,8 +38,8 @@ interface PreparedTransfer {
   memo: string;
   draft: TransactionDraft;
   estimate: FeeEstimate;
-  // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
-  replacesPending?: boolean;
+  // The unconfirmed records this review replaces; the send is refused if they changed since.
+  replacement?: ReplacementTarget;
 }
 
 // Total fee in the fee token's smallest unit: the gas fee plus any Gno storage deposit.
@@ -110,7 +111,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
-    mutationFn: async (): Promise<PreparedTransfer> => {
+    mutationFn: async (replacesPending: boolean): Promise<PreparedTransfer> => {
       if (!account || !token) {
         throw new Error('Select an account and token');
       }
@@ -118,8 +119,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const input = { account, network, token, amount: baseAmount, memo };
       const draft = await transactionService.createTransferDraft({ ...input, toAddress });
       const estimate = await transactionService.estimateFee(draft, account, network);
+      const replacement = replacesPending ? transactionService.replacementTarget(account, network) : undefined;
 
-      return { ...input, draft, estimate };
+      return { ...input, draft, estimate, replacement };
     },
   });
 
@@ -174,7 +176,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
-        replacePending: prepared.replacesPending,
+        replacePending: prepared.replacement,
         beforeSign: () => selection.assertCurrent(prepared),
       });
     },
@@ -241,10 +243,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return;
     }
 
-    prepare.mutate(undefined, {
+    prepare.mutate(pendingBroadcast.replacesPending, {
       onSuccess: (result) => {
         feeSelection.reset();
-        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+        setPrepared(result);
       },
     });
   };

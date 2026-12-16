@@ -29,7 +29,7 @@ const SETTLED_TOASTS: Record<SettledPending['status'], [string, StatusTone]> = {
 export interface PendingBroadcastGuard {
   // False while a previous send of unknown outcome blocks this account and chain, unless it may be replaced.
   canSend: boolean;
-  // A send now must go through signAndBroadcast's `replacePending` path.
+  // A review now must take TransactionService.replacementTarget and send it as `replacePending`.
   replacesPending: boolean;
   notice?: string;
   // Takes over an unknown broadcast outcome; returns false for any other error.

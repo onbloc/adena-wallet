@@ -3,13 +3,13 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendNftScreen } from '../../../../src/containers/main/send-nft-screen';
-import { TransactionPendingError } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
-import { PendingReconciliation } from '../../../../src/services/transaction.service';
+import { PendingReconciliation, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE, ReplacementTarget } from '../../../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useSessionStore } from '../../../../src/stores/session.store';
@@ -25,6 +25,13 @@ const COLLECTION: NftCollection = { id: 'c', packagePath: 'gno.land/r/demo/nft',
 const ITEM: NftItem = { collectionId: 'c', packagePath: 'gno.land/r/demo/nft', nftId: '42', name: 'Gnopher', symbol: 'GNO' };
 const OTHER_NETWORK = { ...NETWORK, id: 'other', feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } };
 let currentNetwork = NETWORK;
+
+const targetOf = (hash: string): ReplacementTarget => ({
+  accountId: ACCOUNT.id,
+  chainId: NETWORK.chainId,
+  records: [{ id: hash, hashes: [hash], accountId: ACCOUNT.id, chainId: NETWORK.chainId, createdAt: 1, sequence: '3', accountNumber: '7' }],
+  pin: { sequence: '3', accountNumber: '7' },
+});
 
 const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
   let resolve!: (value: T) => void;
@@ -46,6 +53,9 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    replacementTarget: jest.fn((..._args: unknown[]): ReplacementTarget => {
+      throw new Error('Nothing to replace');
+    }),
   };
   const { Wrapper } = createWrapper({
     nftService,
@@ -231,10 +241,39 @@ describe('SendNftScreen', () => {
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
       expect(screen.getByText(REPLACEABLE_NOTICE)).toBeTruthy();
 
+      const reviewed = targetOf('ABC');
+
+      transactionService.replacementTarget.mockReturnValueOnce(reviewed).mockReturnValue(targetOf('LATER'));
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await screen.findByTestId('review-confirm');
+      expect(transactionService.replacementTarget).toHaveBeenCalledWith(ACCOUNT, NETWORK);
+
+      // What the review was shown is sent, not whatever is pending when confirming.
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
+      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: reviewed });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: undefined });
+    });
+
+    it('shows why a replacement review cannot open when the pending tx changed meanwhile', async () => {
+      const { transactionService } = await setup();
+
+      transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('ABC'));
+      await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
       await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
-      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: true });
+      await act(() => jest.advanceTimersByTimeAsync(500));
+      transactionService.reconcilePending.mockResolvedValue({ status: 'replaceable', sequence: '3', settled: [] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      transactionService.replacementTarget.mockImplementationOnce(() => {
+        throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE);
+      });
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+
+      expect(await screen.findByText(PREVIOUS_TRANSACTION_RESOLVED_MESSAGE)).toBeTruthy();
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     });
   });
 });

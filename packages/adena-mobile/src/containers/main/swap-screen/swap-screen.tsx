@@ -57,6 +57,7 @@ import {
 } from '../../../presenters/swap.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
 import { PreparedSwap, SWAP_QUOTE_TTL_MS, SwapMaxResult, SwapService } from '../../../services/swap.service';
+import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
@@ -239,7 +240,7 @@ const networkFeeLabelOf = (gasFee: string, estimate: FeeEstimate, network: Netwo
   formatNetworkFee(gasFee.replace(estimate.denom, ''), network.feeToken, priceUsd);
 
 export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Swap'>): ReactElement => {
-  const { swapService, preferenceService } = useContainer();
+  const { swapService, preferenceService, transactionService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
@@ -259,8 +260,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [sheetSide, setSheetSide] = useState<SwapSide | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
-  // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
-  const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
+  // replacement: the unconfirmed records this review replaces; the swap is refused if they changed since.
+  const [prepared, setPrepared] = useState<(PreparedSwap & { replacement?: ReplacementTarget }) | null>(null);
   // Bound to this review: a biometric result for one that closed meanwhile does not send.
   const withTransactionAuth = useTransactionAuth(prepared);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
@@ -406,7 +407,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     announceConfirmed(message);
 
     if (!sendingRef.current) {
-      setPrepared(current => (current?.replacesPending ? null : current));
+      setPrepared(current => (current?.replacement ? null : current));
     }
   }, [announceConfirmed, finishSwap, pendingVerb]);
 
@@ -419,12 +420,12 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // Edits detach the in-flight estimate through reset(), like the send flow.
   const prepare = useMutation({
-    mutationFn: async (): Promise<PreparedSwap> => {
+    mutationFn: async (replacesPending: boolean): Promise<PreparedSwap & { replacement?: ReplacementTarget }> => {
       if (!account || !input || !output || !quote) {
         throw new Error('Select tokens and an amount');
       }
 
-      return swapService.prepare({ account, network, input, output, quote, settings });
+      return { ...await swapService.prepare({ account, network, input, output, quote, settings }), replacement: replacesPending ? transactionService.replacementTarget(account, network) : undefined };
     },
   });
 
@@ -464,7 +465,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return swapService.submit(
         prepared,
         { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared) },
+        { replacePending: prepared.replacement, beforeSign: () => selection.assertCurrent(prepared) },
       );
     },
   });
@@ -648,7 +649,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     const requestedKey = reviewKey;
 
-    prepare.mutate(undefined, {
+    prepare.mutate(pendingBroadcast.replacesPending, {
       onSuccess: (result) => {
         if (requestedKey !== reviewKeyRef.current) {
           prepare.reset();
@@ -656,7 +657,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         }
 
         feeSelection.reset();
-        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+        setPrepared(result);
       },
       onError: (error) => {
         // An expired or moved quote is fetched again; its error must not outlive the new quote.

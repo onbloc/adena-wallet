@@ -809,11 +809,16 @@ describe('SwapScreen', () => {
     let phase: 'replaceable' | 'committed' = 'replaceable';
     let rejectReplacement!: (error: unknown) => void;
 
-    jest.spyOn(env.container.swapService, 'submit')
-      .mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false })
+    const submit = jest.spyOn(env.container.swapService, 'submit')
+      .mockImplementationOnce(async () => {
+        // Journaled with its sequence, as TransactionService does before broadcasting.
+        env.container.pendingBroadcastRepository.add({ hashes: ['SUBMITTED'], accountId: account.id, chainId: network.chainId, createdAt: 1, sequence: '3', accountNumber: '7' });
+        return { hash: 'SUBMITTED', height: '0', committed: false };
+      })
       .mockReturnValueOnce(new Promise((_, reject) => {
         rejectReplacement = reject;
       }));
+
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
       const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
@@ -830,7 +835,15 @@ describe('SwapScreen', () => {
     await fireEvent.press(screen.getByTestId('swap-pending-close'));
 
     await press('Review');
-    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    const confirm = await screen.findByTestId('review-confirm', undefined, LOOKUP);
+    const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+    // Another replacement lands after the review opened; the confirm still carries what the review was shown.
+    env.container.pendingBroadcastRepository.update({ ...record, hashes: [...record.hashes, 'OTHER'] });
+    await fireEvent.press(confirm);
+    expect(submit.mock.calls[1][2]?.replacePending).toEqual({
+      accountId: account.id, chainId: network.chainId, records: [expect.objectContaining({ hashes: ['SUBMITTED'] })], pin: { sequence: '3', accountNumber: '7' },
+    });
     phase = 'committed';
     await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     expect(screen.getByTestId('review-confirm')).toBeTruthy();

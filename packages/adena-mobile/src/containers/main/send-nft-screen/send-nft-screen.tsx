@@ -16,6 +16,7 @@ import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
+import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../../utils/amount';
 
@@ -26,8 +27,8 @@ interface PreparedNftTransfer {
   toAddress: string;
   draft: TransactionDraft;
   estimate: FeeEstimate;
-  // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
-  replacesPending?: boolean;
+  // The unconfirmed records this review replaces; the send is refused if they changed since.
+  replacement?: ReplacementTarget;
 }
 
 export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendNft'>): ReactElement => {
@@ -58,14 +59,17 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
-    mutationFn: async (): Promise<PreparedNftTransfer> => {
+    mutationFn: async (replacesPending: boolean): Promise<PreparedNftTransfer> => {
       if (!account || !toAddress || !valid) {
         throw new Error('Enter a valid recipient');
       }
 
       const draft = nftService.createTransferDraft(account, network, item, toAddress);
 
-      return { account, network, toAddress, draft, estimate: await transactionService.estimateFee(draft, account, network) };
+      const estimate = await transactionService.estimateFee(draft, account, network);
+      const replacement = replacesPending ? transactionService.replacementTarget(account, network) : undefined;
+
+      return { account, network, toAddress, draft, estimate, replacement };
     },
   });
 
@@ -91,7 +95,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
       // The storage deposit is paid in the fee token on top of the fee, as for token sends.
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, prepared.estimate.storageDeposit);
-      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
+      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacement });
     },
   });
 
@@ -123,10 +127,10 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       return;
     }
 
-    prepare.mutate(undefined, {
+    prepare.mutate(pendingBroadcast.replacesPending, {
       onSuccess: (result) => {
         feeSelection.reset();
-        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+        setPrepared(result);
       },
     });
   };

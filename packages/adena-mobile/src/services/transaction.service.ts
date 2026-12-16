@@ -61,9 +61,17 @@ const EMPTY_FEE: TransactionFee = { gasWanted: '0', gasFee: '' };
 export const PREVIOUS_TRANSACTION_PENDING_MESSAGE = 'A previous transaction is not confirmed yet. Check Activity before sending again.';
 export const PREVIOUS_TRANSACTION_RESOLVED_MESSAGE = 'The previous transaction was already settled. Review the send again.';
 
+// The unconfirmed records a replacement review was shown, and the sequence it signs with.
+export interface ReplacementTarget {
+  accountId: string;
+  chainId: string;
+  records: PendingBroadcastRecord[];
+  pin: SignerSequence;
+}
+
 export interface SignAndBroadcastOptions {
-  // Replace the unconfirmed tx of this account and chain: signed with its sequence, so only one can commit.
-  replacePending?: boolean;
+  // Replace exactly these reviewed records: signed with their sequence, so only one tx can commit.
+  replacePending?: ReplacementTarget;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
   // Called after any preflight, right before signing starts; throwing stops the send with nothing signed.
@@ -289,13 +297,16 @@ export class TransactionService {
     draft: TransactionDraft,
     account: Account,
     network: Network,
-    { replacePending = false, onSigned, beforeSign }: SignAndBroadcastOptions = {},
+    { replacePending, onSigned, beforeSign }: SignAndBroadcastOptions = {},
   ): Promise<BroadcastResult> {
     beforeSign?.();
 
-    const { records: replaced, pin } = replacePending ? this.replacementTarget(account, network) : {};
+    const pin = replacePending?.pin;
 
-    if (!replacePending) {
+    if (replacePending) {
+      this.assertReplacing(replacePending, account, network, this.pendingBroadcasts.list(account.id, network.chainId));
+    }
+    else {
       this.assertNoPendingBroadcast(account, network);
     }
 
@@ -306,11 +317,9 @@ export class TransactionService {
     // Re-signing the same draft with the same sequence yields the same tx, which is already tracked.
     const alreadyTracked = records.some(record => record.hashes.includes(hash));
 
-    if (replaced && pin) {
+    if (replacePending) {
       // A record added or resolved while signing changes what the pin covers.
-      if (!sameRecords(records, replaced)) {
-        throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, records.length < replaced.length ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
-      }
+      this.assertReplacing(replacePending, account, network, records);
 
       if (!alreadyTracked) {
         // One record keeps its replacements together; with several, the replacement is its own record.
@@ -318,7 +327,7 @@ export class TransactionService {
           this.pendingBroadcasts.update({ ...records[0], hashes: [...records[0].hashes, hash] });
         }
         else {
-          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...pin });
+          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...replacePending.pin });
         }
       }
     }
@@ -507,8 +516,9 @@ export class TransactionService {
       : { status: 'pending' };
   }
 
-  // A pinned replacement needs every record pinned to one sequence, already checked against the chain.
-  private replacementTarget(account: Account, network: Network): { records: PendingBroadcastRecord[]; pin: SignerSequence } {
+  // Taken when a replacement is reviewed; signAndBroadcast then replaces only these records, unchanged.
+  // Needs every record pinned to one sequence; signing checks it against the chain.
+  replacementTarget(account: Account, network: Network): ReplacementTarget {
     const records = this.pendingBroadcasts.list(account.id, network.chainId);
     const [first] = records;
 
@@ -522,7 +532,20 @@ export class TransactionService {
 
     const accountNumber = records.find(record => record.accountNumber !== undefined)?.accountNumber;
 
-    return { records, pin: { sequence: first.sequence, accountNumber } };
+    return { accountId: account.id, chainId: network.chainId, records, pin: { sequence: first.sequence, accountNumber } };
+  }
+
+  private assertReplacing(target: ReplacementTarget, account: Account, network: Network, current: PendingBroadcastRecord[]): void {
+    if (target.accountId !== account.id || target.chainId !== network.chainId) {
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE);
+    }
+
+    if (!sameRecords(current, target.records)) {
+      // Only settled records gone: a new review may find nothing left to replace. Anything new stays blocked.
+      const onlyRemoved = current.every(record => target.records.some(item => item.id === record.id && sameRecord(item, record)));
+
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, onlyRemoved ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
+    }
   }
 
   private assertNoPendingBroadcast(account: Account, network: Network): void {
