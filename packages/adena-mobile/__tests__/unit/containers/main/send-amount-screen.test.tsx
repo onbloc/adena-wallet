@@ -148,6 +148,8 @@ describe('SendAmountScreen', () => {
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][0].messages).toEqual([{ amount: '12000000' }]);
+    // Claimed on signing, so a reconcile settling it mid-broadcast still reaches this screen.
+    expect(transactionService.signAndBroadcast.mock.calls[0][3]).toMatchObject({ onSigned: expect.any(Function) });
     expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toEqual({ token: GNOT, amount: '12000000' });
   });
 
@@ -628,7 +630,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
@@ -646,7 +648,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
     });
 

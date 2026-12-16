@@ -290,7 +290,7 @@ describe('SendNftScreen', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
-      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: true });
+      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: true, onSigned: expect.any(Function) });
     });
   });
 });

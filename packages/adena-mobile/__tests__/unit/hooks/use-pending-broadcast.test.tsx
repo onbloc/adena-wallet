@@ -8,6 +8,7 @@ import { ContainerProvider } from '../../../src/di/container-provider';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
 import { NOT_INCLUDED_MESSAGE, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../src/queries/query-keys';
+import { getNativeTokenFor } from '../../../src/resources';
 import { usePendingBroadcastStore } from '../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../src/stores/toast.store';
 import { createTestQueryClient } from '../../helpers/query-wrapper';
@@ -48,7 +49,7 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
 
   // A send whose broadcast outcome is unknown, journaled like the send screens do.
   const sendUnknown = async () => {
-    const draft = await env.container.transactionService.createTransferDraft({ account, network, token: network.feeToken as never, toAddress: address, amount: '1' });
+    const draft = await env.container.transactionService.createTransferDraft({ account, network, token: getNativeTokenFor(network), toAddress: address, amount: '1' });
     const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockRejectedValueOnce(new Error('socket hang up'));
     const error = await catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network));
@@ -56,6 +57,35 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
     broadcast.mockRestore();
     expect(error).toBeInstanceOf(TransactionPendingError);
     return error as TransactionPendingError;
+  };
+
+  // A send claimed on signing like the send screens do, whose broadcast fails only when `fail` is called.
+  const sendHeld = async (claim: (hash: string, ...rest: [typeof account, typeof network]) => void) => {
+    const draft = await env.container.transactionService.createTransferDraft({ account, network, token: getNativeTokenFor(network), toAddress: address, amount: '1' });
+    const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
+    let reject: ((error: Error) => void) | undefined;
+    const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementationOnce(() => new Promise((_resolve, fail) => {
+      reject = fail;
+    }));
+    const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { onSigned: hash => claim(hash, account, network) }));
+
+    for (let tick = 0; tick < 100 && !reject; tick++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+
+    const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+    return {
+      hash: record.hashes[0],
+      fail: async (): Promise<TransactionPendingError> => {
+        reject?.(new Error('socket hang up'));
+        const error = await sent;
+
+        broadcast.mockRestore();
+        expect(error).toBeInstanceOf(TransactionPendingError);
+        return error as TransactionPendingError;
+      },
+    };
   };
 
   // `dappService` of another container stands in for the Android sheet's root.
@@ -81,7 +111,9 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
     await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS * 2);
   });
 
-  return { ...env, account, network, show, screenHook, sendUnknown, dappApprove, settledToasts, invalidated, poll };
+  const records = () => env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+  return { ...env, account, network, show, screenHook, sendUnknown, sendHeld, dappApprove, settledToasts, invalidated, poll, records };
 };
 
 describe('usePendingBroadcast when another caller settles the watched tx', () => {
@@ -299,5 +331,92 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     expect(later.onSettled).not.toHaveBeenCalled();
     expect(env.settledToasts()).toEqual([]);
     expect(later.result.current.canSend).toBe(true);
+  });
+  it.each([
+    ['committed', []],
+    ['not_included', [[NOT_INCLUDED_MESSAGE, 'info']]],
+  ] as const)('hands a %s outcome settled mid-broadcast to the sender and never journals it again', async (status, toasts) => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const held = await env.sendHeld(owner.result.current.claim);
+
+    if (status === 'committed') {
+      env.gno.state.transactions[held.hash] = 'committed';
+    }
+
+    env.gno.state.sequence = '4';
+    // The dApp approval settles the send while its broadcast is still out, then broadcasts its own tx.
+    await env.dappApprove('req-1');
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(owner.onSettled).not.toHaveBeenCalled();
+
+    const error = await held.fail();
+
+    await act(async () => {
+      expect(owner.result.current.track(error, env.account, env.network)).toBe(true);
+    });
+
+    expect(env.records()).toEqual([]);
+    expect(owner.result.current.canSend).toBe(true);
+    expect(owner.onCommitted).toHaveBeenCalledTimes(status === 'committed' ? 1 : 0);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(owner.onSettled).toHaveBeenCalledWith(status);
+    expect(env.settledToasts()).toEqual(toasts);
+
+    await env.dappApprove('req-2');
+    await env.poll();
+    expect(env.gno.state.broadcasts).toHaveLength(2);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the owner when two reconciles publish in the reverse order of their removals', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    env.container.pendingBroadcastRepository.add({ hashes: ['OLDER'], accountId: env.account.id, chainId: env.network.chainId, createdAt: Date.now(), sequence: '3' });
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.transactions.OLDER = 'committed';
+
+    // Reconcile A removes the owned record, then waits on the older record's lookup.
+    const lookup = env.gno.provider.getTransaction.bind(env.gno.provider);
+    let releaseA: (() => void) | undefined;
+    const getTransaction = jest.spyOn(env.gno.provider, 'getTransaction').mockImplementation(async (hash: string) => {
+      if (hash === 'OLDER' && !releaseA) {
+        await new Promise<void>((resolve) => {
+          releaseA = resolve;
+        });
+      }
+
+      return lookup(hash);
+    });
+    const reconcileA = env.container.transactionService.reconcilePending(env.account, env.network);
+
+    for (let tick = 0; tick < 100 && !releaseA; tick++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+
+    expect(env.records().map(record => record.hashes[0])).toEqual(['OLDER']);
+
+    // Reconcile B removes the last record and publishes first, which clears the polling entry.
+    await act(async () => {
+      await env.container.transactionService.reconcilePending(env.account, env.network);
+    });
+    expect(usePendingBroadcastStore.getState().entries).toEqual({});
+    expect(owner.onCommitted).not.toHaveBeenCalled();
+
+    await act(async () => {
+      releaseA?.();
+      await reconcileA;
+    });
+    getTransaction.mockRestore();
+
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.onCommitted).toHaveBeenCalledWith(error.hash);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
   });
 });

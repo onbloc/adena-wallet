@@ -37,6 +37,9 @@ export interface PendingBroadcastGuard {
   track: (error: unknown, account: Account, network: Network) => boolean;
   // Takes over a tx the node accepted but has not committed yet (BroadcastResult.committed false).
   trackSubmitted: (result: BroadcastResult, account: Account, network: Network) => void;
+  // signAndBroadcast's onSigned: claims the journaled tx before it is sent, so a reconcile settling it mid-broadcast
+  // still reaches this screen.
+  claim: (hash: string, account: Account, network: Network) => void;
 }
 
 let nextOwnerId = 1;
@@ -49,6 +52,17 @@ interface Owner {
 
 // Mounted hooks by ownerId, so a tx settled by any reconcile (e.g. a dApp approval) reaches the screen that sent it.
 const owners = new Map<number, Owner>();
+
+interface Claim {
+  ownerId: number;
+  hash: string;
+  // The send's own result is still awaited; an outcome settled meanwhile waits for it.
+  inFlight: boolean;
+  outcome?: SettledPending;
+}
+
+// The screen that sent each record, by record id; kept apart from the polling entry, which another reconcile may clear.
+const claims = new Map<string, Claim>();
 // Settlements already handled: each arrives once as an event and again in the result of the reconcile that made it.
 const delivered = new WeakSet<SettledPending>();
 
@@ -62,9 +76,7 @@ interface DeliveryContext {
 // toasts first, one refresh, then the owner's callbacks, so its own announcement is the last one shown.
 const deliver = ({ accountId, chainId, settled }: PendingSettlement, { repository, showToast, queryClient }: DeliveryContext): void => {
   const fresh = settled.filter(item => !delivered.has(item));
-  // Read before any callback runs, as the owner's handling may change it.
-  const entry = usePendingBroadcastStore.getState().entries[pendingScope(accountId, chainId)];
-  const ownerOf = (item: SettledPending): Owner | undefined => (entry?.ownedRecordId === item.id ? owners.get(entry.ownerId) : undefined);
+  const handOver: [Owner, SettledPending][] = [];
 
   for (const item of fresh) {
     delivered.add(item);
@@ -74,8 +86,22 @@ const deliver = ({ accountId, chainId, settled }: PendingSettlement, { repositor
       repository.remove(accountId, chainId, item.hash);
     }
 
-    if (!ownerOf(item) || item.status !== 'committed') {
+    const claim = claims.get(item.id);
+    const owner = claim ? owners.get(claim.ownerId) : undefined;
+
+    if (!owner || item.status !== 'committed') {
       showToast(...SETTLED_TOASTS[item.status]);
+    }
+
+    if (owner && claim?.inFlight) {
+      claim.outcome = item;
+    }
+    else {
+      claims.delete(item.id);
+
+      if (owner) {
+        handOver.push([owner, item]);
+      }
     }
   }
 
@@ -85,15 +111,15 @@ const deliver = ({ accountId, chainId, settled }: PendingSettlement, { repositor
     void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
   }
 
-  for (const item of fresh) {
-    const owner = ownerOf(item);
+  handOver.forEach(([owner, item]) => notifyOwner(owner, item));
+};
 
-    if (owner && item.status === 'committed') {
-      owner.onCommitted(item.hash);
-    }
-
-    owner?.onSettled?.(item.status);
+const notifyOwner = (owner: Owner, item: SettledPending): void => {
+  if (item.status === 'committed') {
+    owner.onCommitted(item.hash);
   }
+
+  owner.onSettled?.(item.status);
 };
 
 // A broadcast that timed out may still commit, so re-sending could pay twice.
@@ -120,6 +146,9 @@ export const usePendingBroadcast = (
   const onCommittedRef = useRef(onCommitted);
   const onSettledRef = useRef(onSettled);
   const accountRef = useRef(account);
+  // This screen's tx settled while its broadcast was still out; handed over after the screen took the result.
+  const lateOutcomeRef = useRef<SettledPending | null>(null);
+  const [lateRound, setLateRound] = useState(0);
 
   useEffect(() => {
     onCommittedRef.current = onCommitted;
@@ -135,15 +164,30 @@ export const usePendingBroadcast = (
 
     return (): void => {
       owners.delete(ownerId);
+      claims.forEach((claim, id) => {
+        if (claim.ownerId === ownerId) {
+          claims.delete(id);
+        }
+      });
     };
   }, [ownerId]);
+
+  useEffect(() => {
+    const late = lateOutcomeRef.current;
+    const owner = owners.get(ownerId);
+
+    lateOutcomeRef.current = null;
+
+    if (late && owner) {
+      notifyOwner(owner, late);
+    }
+  }, [lateRound, ownerId]);
 
   // Records settled outside this hook's poll, e.g. by a dApp approval, are reported here instead.
   useEffect(() => transactionService.onPendingSettled((settlement) => {
     deliver(settlement, { repository, showToast, queryClient });
 
-    // Cleared only after the whole batch, which finds owners through the entry. Nothing is left to wait for,
-    // so a screen that gave up polling is not kept blocked.
+    // Nothing is left to wait for, so a screen that gave up polling is not kept blocked.
     if (repository.list(settlement.accountId, settlement.chainId).length === 0) {
       setEntry(pendingScope(settlement.accountId, settlement.chainId), null);
     }
@@ -168,7 +212,7 @@ export const usePendingBroadcast = (
       setEntry(key, { ...current, phase: 'checking', round: nextRound++ });
     }
     else if (!current && recorded) {
-      setEntry(key, { accountId, network, phase: 'checking', round: nextRound++, replaceable: false, ownerId: 0 });
+      setEntry(key, { accountId, network, phase: 'checking', round: nextRound++, replaceable: false });
     }
   }, [accountId, network, repository, setEntry]);
 
@@ -237,14 +281,41 @@ export const usePendingBroadcast = (
     };
   }, [checkingRound, queryClient, repository, scope, setEntry, showToast, transactionService]);
 
+  const claim = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {
+    const record = repository.find(sender.id, sentNetwork.chainId, hash);
+
+    if (record) {
+      claims.set(record.id, { ownerId, hash, inFlight: true });
+    }
+  }, [ownerId, repository]);
+
   const watch = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {
+    const key = pendingScope(sender.id, sentNetwork.chainId);
+    const claimed = [...claims.entries()].find(([, item]) => item.ownerId === ownerId && item.hash === hash);
+
+    // Settled while the broadcast was out: its record is gone and must not be written again.
+    if (claimed?.[1].outcome) {
+      claims.delete(claimed[0]);
+      lateOutcomeRef.current = claimed[1].outcome;
+      setLateRound(round => round + 1);
+
+      if (!usePendingBroadcastStore.getState().entries[key] && repository.list(sender.id, sentNetwork.chainId).length > 0) {
+        setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
+      }
+
+      return;
+    }
+
     // TransactionService normally saved it before broadcasting; only write when it is missing.
     const record = repository.find(sender.id, sentNetwork.chainId, hash)
       ?? repository.add({ hashes: [hash], accountId: sender.id, chainId: sentNetwork.chainId, createdAt: Date.now() });
 
-    setEntry(pendingScope(sender.id, sentNetwork.chainId), {
-      accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false, ownerId, ownedRecordId: record.id,
-    });
+    if (claimed && claimed[0] !== record.id) {
+      claims.delete(claimed[0]);
+    }
+
+    claims.set(record.id, { ownerId, hash, inFlight: false });
+    setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
   }, [ownerId, repository, setEntry, showToast]);
 
@@ -270,5 +341,6 @@ export const usePendingBroadcast = (
     notice: !blocked ? undefined : replaceable ? REPLACEABLE_NOTICE : pending?.phase === 'unconfirmed' ? UNCONFIRMED_NOTICE : PENDING_NOTICE,
     track,
     trackSubmitted,
+    claim,
   };
 };
