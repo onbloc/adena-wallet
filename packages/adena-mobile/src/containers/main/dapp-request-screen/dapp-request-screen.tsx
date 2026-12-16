@@ -153,8 +153,8 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
       return;
     }
 
-    // A signed answer reviewed without a warning must reach only the target it was reviewed for.
-    finish(approved.callbackUrl, deliversPinnedOnly(request.method, context?.unprotectedCallback));
+    // A signed answer reviewed without a warning, or to https, must reach only one target, never a fallback.
+    finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback));
   };
 
   return (

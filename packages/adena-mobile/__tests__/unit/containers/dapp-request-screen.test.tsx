@@ -293,7 +293,7 @@ describe('DappRequestScreen', () => {
       expect(sign).toHaveBeenCalledTimes(1);
     });
 
-    it('opens a signed https answer from a QR request on Android only in the default browser', async () => {
+    it('warns about a signed https answer from a QR request on Android and opens it only in the default browser', async () => {
       const os = Platform.OS;
       const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear();
 
@@ -306,7 +306,7 @@ describe('DappRequestScreen', () => {
         activate({ method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } });
         await renderScreen(DappRequestScreen, { env, client: client() });
 
-        expect(screen.queryByText(WARNING)).toBeNull();
+        expect(screen.getByText(WARNING)).toBeTruthy();
         await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
         await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
         expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);

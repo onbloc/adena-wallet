@@ -184,9 +184,10 @@ describe('Android overlay inject sheet', () => {
       expect(native.canOpenInPackage).not.toHaveBeenCalled();
     });
 
-    it('shows no warning for an https callback and completes it pinned, whoever launched it', async () => {
+    it('warns about an https callback, and still completes it pinned so it reaches no fallback app', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
       await renderSignTx('com.example.dapp', 'https://dapp.example.com/cb');
-      expect(screen.queryByText(WARNING)).toBeNull();
+      expect(screen.getByText(WARNING)).toBeTruthy();
       expect(native.canOpenInPackage).not.toHaveBeenCalled();
       await approveWithPassword();
 
@@ -194,7 +195,7 @@ describe('Android overlay inject sheet', () => {
       expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
     });
 
-    it('completes a sign-arbitrary answer pinned, so native opens it only in the default browser', async () => {
+    it('warns about a sign-arbitrary answer and completes it pinned, so native opens it only in the browser', async () => {
       const env = createTestContainer();
       const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const network = env.container.networkService.getCurrentNetwork();
@@ -209,7 +210,7 @@ describe('Android overlay inject sheet', () => {
       }), 'com.example.dapp');
       await screen.findByRole('button', { name: 'Sign' });
 
-      expect(screen.queryByText(WARNING)).toBeNull();
+      expect(screen.getByText(WARNING)).toBeTruthy();
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));

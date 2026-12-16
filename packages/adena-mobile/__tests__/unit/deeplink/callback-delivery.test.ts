@@ -43,14 +43,13 @@ describe('isAnswerPinned', () => {
     expect(mockNative.current!.canOpenInPackage).not.toHaveBeenCalled();
   });
 
-  it('pins Android https on any API level: native opens a pinned answer only in the default browser', () => {
+  it('never pins Android https: intent resolution does not verify who receives it', () => {
     for (const api of [30, 34]) {
       onAndroid(api);
-      expect(isAnswerPinned({ callbackUrl: HTTPS })).toBe(true);
-      expect(isAnswerPinned({ callbackUrl: 'HTTPS://dapp.example.com/cb', callerPackage: 'com.example.dapp' })).toBe(true);
+      expect(isAnswerPinned({ callbackUrl: HTTPS })).toBe(false);
+      expect(isAnswerPinned({ callbackUrl: 'HTTPS://dapp.example.com/cb', callerPackage: 'com.example.dapp' })).toBe(false);
     }
 
-    // Whether the launcher opens the link is irrelevant: it never receives an https answer.
     expect(mockNative.current!.canOpenInPackage).not.toHaveBeenCalled();
   });
 

@@ -6,8 +6,8 @@ import { TurboModuleRegistry } from 'react-native';
 export interface Spec extends TurboModule {
   // Opens the callback URL (never returned as an activity result) and closes that sheet; resolves false, leaving the
   // sheet open, when nothing could open it. An app-scheme callback goes to the launching package when it opens it,
-  // else (pinnedOnly false) to any BROWSABLE handler. https goes to the default browser only when pinnedOnly, else
-  // to any BROWSABLE handler (the domain's app or a browser); never to the launcher.
+  // else (pinnedOnly false) to any BROWSABLE handler. https goes only to the resolved default browser when pinnedOnly
+  // (not sent without one), else to any BROWSABLE handler (the domain's app or a browser); never to the launcher.
   complete(sheetToken: string, callbackUrl: string, pinnedOnly: boolean): Promise<boolean>;
   // True when packageName itself has an activity that opens an app-scheme callbackUrl; false when package visibility
   // hides it, and always for https.

@@ -244,7 +244,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       setPassword('');
       setDone(true);
       // A signed answer reviewed without a warning must reach the launching package only, as it did at review.
-      answer(answered, Boolean(request && deliversPinnedOnly(request.method, context?.unprotectedCallback)));
+      answer(answered, Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)));
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

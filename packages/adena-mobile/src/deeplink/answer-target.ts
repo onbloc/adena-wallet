@@ -11,10 +11,10 @@ export type AnswerTarget = Pick<DappRequest, 'callbackUrl' | 'callerPackage'>;
 export const carriesSignature = (method: DappMethod): boolean =>
   method === DappMethod.SIGN_TRANSACTION || method === DappMethod.SIGN_ARBITRARY;
 
-// Delivery limited to the pinned target (the launcher for an Android app scheme, the default browser for Android
-// https): a signed answer reviewed without a warning.
-export const deliversPinnedOnly = (method: DappMethod, unprotectedCallback?: string): boolean =>
-  carriesSignature(method) && !unprotectedCallback;
+// Delivery limited to one target (the launcher for an Android app scheme, the resolved browser for Android https) with
+// no fallback: a signed answer reviewed without a warning, and any signed https answer, warned or not.
+export const deliversPinnedOnly = ({ method, callbackUrl }: Pick<DappRequest, 'method' | 'callbackUrl'>, unprotectedCallback?: string): boolean =>
+  carriesSignature(method) && (!unprotectedCallback || /^https:/i.test(callbackUrl ?? ''));
 
 // Without a platform check only the relay and https are taken as reaching the requester alone.
 export const isPinnedByTransport = ({ callbackUrl }: AnswerTarget): boolean =>
