@@ -367,6 +367,24 @@ describe('ChatScreen', () => {
     expect(screen.getByText('You hold 10 GNOT.')).toBeTruthy();
   });
 
+  it('draws a chain trend ranking as rows, keeping the reply\'s note and dropping its table', async () => {
+    const { env, done, run, ask } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'ranking', ranking: { kind: 'collections', sort: 'active', truncated: false, items: [{ id: 'k', symbol: 'GNFT', name: 'GNOSWAP NFT', holders: 27, totalSupply: '52', activity: { mints: 12, transfers: 37, burns: 0, events: 49 } }] } };
+      yield { type: 'text', delta: '| Collection | Events |\n|---|---|\n| GNOSWAP NFT | 49 |\n\nUnlisted collections are not ranked.' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('show active NFT collections today');
+
+    expect(await screen.findByTestId('chat-ranking')).toBeTruthy();
+    expect(screen.getByText('GNOSWAP NFT')).toBeTruthy();
+    expect(screen.getByText('49 events')).toBeTruthy();
+    expect(screen.getByText('Unlisted collections are not ranked.')).toBeTruthy();
+    expect(screen.queryByText(/\| Collection/)).toBeNull();
+  });
+
   it('keeps the assistant explanation when the lookup has no rows to show', async () => {
     const { env, done, run, address, ask } = await setup();
 

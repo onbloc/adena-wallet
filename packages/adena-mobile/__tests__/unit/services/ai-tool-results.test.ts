@@ -115,6 +115,46 @@ describe('toToolResultEvent', () => {
     expect(draw('get_transaction', { ...detail, success: false, types: ['transfer'], net_transfers: [{ address: OTHER, direction: 'sent', amount: { value: '1', denom: 'ugnot' } }, { address: 'g1recipient', direction: 'received', amount: { value: '1', denom: 'ugnot' } }] })).toMatchObject({ activity: { type: ActivityType.TRANSFER, title: 'Transfer', direction: ActivityDirection.NONE, status: ActivityStatus.FAIL, from: OTHER, to: 'g1recipient', amount: { value: '1', denom: 'ugnot' } } });
   });
 
+  it('draws the token and NFT rankings with the sort the tool ranks by', () => {
+    const token = { token_id: `${GNS}.0000000`, token_key: GNS, path: 'gno.land/r/gnoswap/gns', symbol: 'GNS', name: 'Gnoswap', decimals: 6, holders: 628, total_supply_display: '155807689.674218', transaction_count_24h: 75, created_at: '2026-09-16T04:34:22Z', creation_source: 'newTokenEvent' };
+    const collection = { token_id: 'gno.land/r/gnoswap/gnft.GNFT.0000000', path: 'gno.land/r/gnoswap/gnft', symbol: 'GNFT', name: 'GNOSWAP NFT', created_at: '2026-10-21T10:17:56Z', holders: 27, total_supply: '52' };
+
+    expect(draw('list_active_tokens', { items: [token], truncated: true })).toEqual({
+      type: 'ranking',
+      ranking: { kind: 'tokens', sort: 'active', truncated: true, items: [{ path: 'gno.land/r/gnoswap/gns', symbol: 'GNS', name: 'Gnoswap', decimals: 6, holders: 628, transactions24h: 75, creationConfirmed: true, createdAt: '2026-09-16T04:34:22Z' }] },
+    });
+    expect(draw('list_recent_tokens', { items: [{ ...token, holders: null, creation_source: 'firstIndexedEvent' }], truncated: false })).toMatchObject({ ranking: { sort: 'recent', items: [{ holders: null, creationConfirmed: false }] } });
+    expect(draw('list_top_holder_tokens', { items: [token], truncated: false })).toMatchObject({ ranking: { kind: 'tokens', sort: 'holders' } });
+    expect(draw('list_active_nft_collections', { items: [{ ...collection, mints: 12, transfers: 37, burns: 0, events: 49 }], truncated: false })).toEqual({
+      type: 'ranking',
+      ranking: { kind: 'collections', sort: 'active', truncated: false, items: [{ id: collection.token_id, symbol: 'GNFT', name: 'GNOSWAP NFT', holders: 27, totalSupply: '52', createdAt: '2026-10-21T10:17:56Z', activity: { mints: 12, transfers: 37, burns: 0, events: 49 } }] },
+    });
+    expect(draw('list_top_nft_collections', { items: [{ ...collection, total_supply: null }], truncated: false })).toMatchObject({ ranking: { sort: 'top', items: [{ totalSupply: null, activity: undefined }] } });
+    expect(draw('list_recent_nft_collections', { items: [collection], truncated: false })).toMatchObject({ ranking: { sort: 'recent' } });
+    expect(draw('list_recent_nft_mints', { items: [{ minted_at: '2026-12-16T02:11:14Z', token_id: collection.token_id, path: collection.path, collection_name: 'GNOSWAP NFT', collection_symbol: 'GNFT', nft_id: '51', to: ACCOUNT, transaction_hash: null, block_height: 1890921 }], truncated: false })).toEqual({
+      type: 'ranking',
+      ranking: { kind: 'mints', truncated: false, items: [{ collectionName: 'GNOSWAP NFT', collectionSymbol: 'GNFT', nftId: '51', to: ACCOUNT, mintedAt: '2026-12-16T02:11:14Z', blockHeight: 1890921 }] },
+    });
+  });
+
+  it('drops a ranking row with a count or supply that cannot be trusted, and draws nothing when none is left', () => {
+    const collection = { token_id: 'k', path: 'p', symbol: 'S', name: 'N', created_at: null, holders: 1, total_supply: '1', mints: 1, transfers: 0, burns: 0, events: 1 };
+    const token = { path: 'p', symbol: 'S', name: 'N', decimals: 6, holders: 1, transaction_count_24h: 1, creation_source: 'newTokenEvent' };
+
+    expect(draw('list_active_nft_collections', { items: [{ ...collection, holders: -1 }, { ...collection, events: 1.5 }, { ...collection, mints: undefined }, { ...collection, total_supply: '1.5' }, { ...collection, holders: Number.MAX_SAFE_INTEGER + 1 }] })).toBeNull();
+    expect(draw('list_active_nft_collections', { items: [{ ...collection, holders: '5' }, collection] })).toMatchObject({ ranking: { items: [{ id: 'k' }] } });
+    expect(draw('list_active_tokens', { items: [{ ...token, decimals: 300 }, { ...token, transaction_count_24h: -2 }, { ...token, path: '' }] })).toBeNull();
+    expect(draw('list_recent_nft_mints', { items: [{ collection_name: 'N', collection_symbol: 'S', nft_id: '1', to: ACCOUNT, block_height: 1 }] })).toBeNull();
+    expect(draw('list_top_nft_collections', { items: [] })).toBeNull();
+  });
+
+  it('keeps no more than the 20 rows a ranking holds', () => {
+    const items = Array.from({ length: 30 }, (_, index) => ({ token_id: `k${index}`, symbol: 'S', name: 'N', holders: 1, total_supply: '1' }));
+    const event = draw('list_top_nft_collections', { items });
+
+    expect(event?.type === 'ranking' ? event.ranking.items : []).toHaveLength(20);
+  });
+
   it('draws nothing for a failed read, a lookup without a card, text or JSON of another shape', () => {
     expect(draw('get_balance', { error: 'lookup_unavailable' })).toBeNull();
     expect(draw('get_chain_status', { chain_id: 'gnoland-1' })).toBeNull();

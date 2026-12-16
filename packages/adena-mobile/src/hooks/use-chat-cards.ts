@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import { ChatAssetOwner, ChatMessageView } from '../components/view-models';
 import { Activity } from '../domain/activity';
-import { AiLookupCard } from '../domain/ai';
+import { AiLookupCard, AiRanking } from '../domain/ai';
 import { NftCollection, NftItem } from '../domain/nft';
 import { groupActivities, toActivitySectionViews } from '../presenters/activity.presenter';
 import { toChatTransaction } from '../presenters/chat.presenter';
@@ -10,6 +10,7 @@ import { useTokenListQuery } from '../queries/token.queries';
 import { ChatBalanceSet, useChatBalances } from './use-chat-balances';
 import { useChatLookups } from './use-chat-lookups';
 import { ChatNftSet, useChatNfts } from './use-chat-nfts';
+import { useChatRankings } from './use-chat-rankings';
 import { WalletSnapshot } from './use-wallet-snapshot';
 
 // What the lookups of each reply returned, keyed by the reply's message id.
@@ -20,9 +21,11 @@ export interface ChatCardSets {
   transactions: Record<string, Activity>;
   // GnoSwap order and liquidity lookups.
   lookups: Record<string, AiLookupCard>;
+  // Chain trend rankings.
+  rankings: Record<string, AiRanking>;
 }
 
-export const EMPTY_CARD_SETS: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {}, lookups: {} };
+export const EMPTY_CARD_SETS: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {}, lookups: {}, rankings: {} };
 
 // Draws what the assistant's lookups returned as the app does: balances like the token list, NFTs like the NFT tab,
 // transactions like the Activity tab. The live chat and a past conversation draw their cards the same way.
@@ -41,11 +44,12 @@ export const useChatCards = (
   const balances = useChatBalances(account, network, wallet.address, sets.balances);
   const tokens = useTokenListQuery(account, network).data;
   const lookups = useChatLookups(wallet, sets.lookups);
+  const rankings = useChatRankings(account, network, sets.rankings);
 
   const cards = useMemo(() => {
     // The wallet's account name for its own address, the address alone otherwise.
     const ownerOf = (address: string): ChatAssetOwner => ({ address, name: address.toLowerCase() === wallet.address.toLowerCase() ? account?.name : undefined });
-    const ids = new Set([...Object.keys(sets.nfts), ...Object.keys(sets.balances), ...Object.keys(sets.activities), ...Object.keys(sets.transactions), ...Object.keys(sets.lookups)]);
+    const ids = new Set([...Object.keys(sets.nfts), ...Object.keys(sets.balances), ...Object.keys(sets.activities), ...Object.keys(sets.transactions), ...Object.keys(sets.lookups), ...Object.keys(sets.rankings)]);
     const result: Record<string, Partial<ChatMessageView>> = {};
 
     for (const id of ids) {
@@ -65,11 +69,12 @@ export const useChatCards = (
         activitiesOwner: activitySet?.address ? ownerOf(activitySet.address) : undefined,
         transaction: transaction && toChatTransaction(transaction, tokens ?? [], network),
         lookup: lookups[id],
+        ranking: rankings[id],
       };
     }
 
     return result;
-  }, [sets, nfts.views, balances.views, lookups, tokens, network, account?.name, wallet.address]);
+  }, [sets, nfts.views, balances.views, lookups, rankings, tokens, network, account?.name, wallet.address]);
 
   return {
     cards,

@@ -61,6 +61,21 @@ describe('ChatBubble', () => {
     expect(screen.getByText('#1')).toBeTruthy();
   });
 
+  it('draws a ranking as rows under its title', async () => {
+    const ranking = {
+      title: 'Most active NFT collections',
+      truncated: true,
+      rows: [{ key: '1:k', rank: 1, name: 'GNOSWAP NFT', caption: 'GNFT · 27 holders', value: '49 events', detail: '12 mints · 37 transfers', trend: Trend.NEUTRAL }],
+    };
+
+    await render(<ChatBubble message={message({ text: '', ranking })} />);
+
+    expect(screen.getByText('Most active NFT collections')).toBeTruthy();
+    expect(screen.getByText('GNOSWAP NFT')).toBeTruthy();
+    expect(screen.getByText('49 events')).toBeTruthy();
+    expect(screen.getByText('Lower-ranked rows are not shown.')).toBeTruthy();
+  });
+
   it('opens the swap screen with the handed-over swap from its card', async () => {
     const onOpenSwap = jest.fn();
     const swap = { title: 'Swap 1 GNOT → GNS', inputTokenId: 'ugnot', outputTokenId: 'gns', amount: '1' };

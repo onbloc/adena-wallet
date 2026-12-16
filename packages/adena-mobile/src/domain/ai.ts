@@ -31,6 +31,47 @@ export interface AiBalanceAsset {
   decimals: number;
 }
 
+// A GRC20 token of a trend ranking. `path` is the realm path, which is what the app's own token list is keyed by.
+export interface AiRankedToken {
+  path: string;
+  symbol: string;
+  name: string;
+  decimals: number;
+  // Null: the indexer has no state for it yet, which is not 0.
+  holders: number | null;
+  transactions24h: number;
+  // False when `createdAt` is only the first activity the indexer saw, not the token's creation.
+  creationConfirmed: boolean;
+  createdAt?: string;
+}
+
+// A GRC721 collection of a trend ranking. Activity counts come with the "most active" ranking only.
+export interface AiRankedCollection {
+  id: string;
+  symbol: string;
+  name: string;
+  holders: number | null;
+  // A count of NFTs, as an exact integer text.
+  totalSupply: string | null;
+  createdAt?: string;
+  activity?: { mints: number; transfers: number; burns: number; events: number };
+}
+
+export interface AiNftMint {
+  collectionName: string;
+  collectionSymbol: string;
+  nftId: string;
+  to: string;
+  mintedAt: string;
+  blockHeight: number;
+}
+
+// A ranking the assistant read: tokens or NFT collections by activity, holders or age, or the latest NFT mints.
+export type AiRanking
+  = { kind: 'tokens'; sort: 'active' | 'recent' | 'holders'; items: AiRankedToken[]; truncated: boolean }
+    | { kind: 'collections'; sort: 'active' | 'top' | 'recent'; items: AiRankedCollection[]; truncated: boolean }
+    | { kind: 'mints'; items: AiNftMint[]; truncated: boolean };
+
 interface AiDraftBase {
   id: string;
   account: Account;
@@ -159,11 +200,13 @@ export type AiRunEvent
     | { type: 'position'; address: string; position: AiPosition; rewards?: AiPositionReward[] }
     | { type: 'reward-summary'; address: string; poolPath?: string; positionId?: string; summary: AiRewardSummary }
     | { type: 'pools'; tokenA: string; tokenB: string; pools: AiPool[] }
+    // A chain trend ranking of tokens or NFT collections, as the ranking lookup returned it.
+    | { type: 'ranking'; ranking: AiRanking }
     | { type: 'done'; aborted: boolean }
     | { type: 'error'; message: string };
 
 // The events that draw a lookup result as a card of its own.
-export type AiCardEvent = Extract<AiRunEvent, { type: 'nfts' | 'activities' | 'transaction' | 'balances' | AiLookupCard['type'] }>;
+export type AiCardEvent = Extract<AiRunEvent, { type: 'nfts' | 'activities' | 'transaction' | 'balances' | 'ranking' | AiLookupCard['type'] }>;
 
 // The GnoSwap lookups, drawn by one generic card.
 export type AiLookupCard = Extract<AiRunEvent, { type: 'orders' | 'order' | 'order-fills' | 'reference-price' | 'positions' | 'position' | 'reward-summary' | 'pools' }>;

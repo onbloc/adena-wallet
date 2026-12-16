@@ -12,6 +12,7 @@ import { formatAddress, formatHash } from '../utils/address';
 import { formatTokenAmount } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { explorerName, transactionExplorerUrl } from '../utils/explorer';
+import { stripMarkdownTables } from '../utils/markdown';
 import { activityIcon, formatActivityAmount, formatLongDateTime, formatShortDateTime } from './activity.presenter';
 
 export const TOOL_LABELS: Readonly<Record<string, string>> = {
@@ -324,7 +325,7 @@ export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress
 
 // What each lookup of a reply returned, as the sets the cards are drawn from; keys are `cardKey`s.
 export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => {
-  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {}, lookups: {} };
+  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {}, lookups: {}, rankings: {} };
 
   for (const [key, card] of Object.entries(cards)) {
     if (card.type === 'nfts') {
@@ -339,6 +340,9 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
     else if (card.type === 'transaction') {
       sets.transactions[key] = card.activity;
     }
+    else if (card.type === 'ranking') {
+      sets.rankings[key] = card.ranking;
+    }
     else {
       sets.lookups[key] = card;
     }
@@ -347,9 +351,15 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
   return sets;
 };
 
-// Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key.
+// Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key. A reply
+// that has a ranking card loses the markdown table of the same rows but keeps its other words.
 export const withCardMessages = (messages: ChatMessageView[], order: Record<string, string[]>): ChatMessageView[] =>
-  messages.flatMap(message => [message, ...(order[message.id] ?? []).map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))]);
+  messages.flatMap((message) => {
+    const keys = order[message.id] ?? [];
+    const reply = keys.some(key => key.startsWith(`${message.id}:ranking:`)) ? { ...message, text: stripMarkdownTables(message.text) } : message;
+
+    return [reply, ...keys.map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))];
+  });
 
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
 export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessageView[]; sets: ChatCardSets } => {

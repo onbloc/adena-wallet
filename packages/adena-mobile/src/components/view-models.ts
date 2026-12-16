@@ -148,6 +148,29 @@ export interface ChatSwapQuoteView {
   warning?: string;
 }
 
+// One row of a chain trend ranking, drawn like an asset row; tokens show their icon, other rows only the rank.
+export interface ChatRankingRowView {
+  key: string;
+  rank: number;
+  name: string;
+  caption?: string;
+  // Right column: a token's price, or the figure the ranking is about.
+  value?: string;
+  // Under the value: a token's 24h change, or the parts of the figure.
+  detail?: string;
+  trend: Trend;
+  token?: { symbol: string; localIcon?: LocalTokenIcon; imageUrl?: string };
+  // The price is still expected.
+  valueLoading?: boolean;
+}
+
+export interface ChatRankingView {
+  title: string;
+  rows: ChatRankingRowView[];
+  // Lower-ranked rows were left out.
+  truncated: boolean;
+}
+
 export interface ChatMessageView {
   id: string;
   role: 'user' | 'assistant';
@@ -176,6 +199,8 @@ export interface ChatMessageView {
   assetsOwner?: ChatAssetOwner;
   // A GnoSwap order or liquidity lookup (orders, positions, pools, rewards), drawn as a card of its own.
   lookup?: ChatLookupView;
+  // A chain trend ranking (tokens or NFT collections by activity, holders or age, or the latest mints).
+  ranking?: ChatRankingView;
   swap?: ChatSwapView;
 }
 

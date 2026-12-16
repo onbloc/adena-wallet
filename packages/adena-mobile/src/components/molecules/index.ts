@@ -16,6 +16,7 @@ export * from './chat-composer';
 export * from './chat-draft-card';
 export * from './chat-lookup-card';
 export * from './chat-nft-grid';
+export * from './chat-ranking-list';
 export * from './chat-swap-card';
 export * from './chat-transaction-card';
 export * from './dialog';

@@ -282,6 +282,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
           case 'position':
           case 'reward-summary':
           case 'pools':
+          case 'ranking':
             // Several lookups of one target in a reply (native coin, tokens) share one card; another target gets its own.
             addCard(id, event);
             break;

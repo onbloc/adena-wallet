@@ -7,6 +7,7 @@ import { toHexHash } from '../repositories/chain/gno/history/gno-api-history.map
 import { normalizeAddress } from '../utils/address';
 import { GNOSWAP_DRAWERS } from './ai-gnoswap-results';
 import { isRecord, Json, list, text, units } from './ai-json';
+import { RANKING_DRAWERS } from './ai-ranking-results';
 
 // The agent server's tool results are JSON texts built for the model, not the indexer's records. Each lookup that the
 // chat draws as the app does is checked here shape by shape; anything that does not fit is not drawn.
@@ -264,6 +265,9 @@ const cardTarget = (card: AiCardEvent): string => {
       return `${card.address}:${card.poolPath ?? ''}:${card.positionId ?? ''}`;
     case 'pools':
       return `${card.tokenA}:${card.tokenB}`;
+    case 'ranking':
+      // One card per ranking tool; a later read of the same ranking replaces it.
+      return card.ranking.kind === 'mints' ? 'mints' : `${card.ranking.kind}:${card.ranking.sort}`;
     default:
       return card.address ?? '';
   }
@@ -334,6 +338,7 @@ const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => 
   list_transfers: toTransfers,
   get_transaction: toTransaction,
   ...GNOSWAP_DRAWERS,
+  ...RANKING_DRAWERS,
 };
 
 // Account-scoped cards use the address the tool queried. A hash lookup uses the active wallet for direction.
