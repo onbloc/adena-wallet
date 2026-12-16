@@ -6,6 +6,7 @@ import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest, DappSignArbitraryRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { catchError } from '../../helpers/service-fakes';
@@ -458,6 +459,40 @@ describe('DappService', () => {
       expect(await codeOf(() => service.approveTransaction(request, context, draft))).toBe('TRANSACTION_PENDING');
       expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
       expect(broadcast).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers a broadcast the node never answers with its hash once the wait ends, and never broadcasts it again', async () => {
+      const { container, gno, service, txRequest } = await setup();
+      const request = txRequest();
+      const context = service.resolveContext(request);
+      const { draft } = await service.prepareTransaction(request, context);
+
+      gno.provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
+        gno.state.broadcasts.push(encoded);
+      });
+
+      try {
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const approval = catchError(() => service.approveTransaction(request, context, draft));
+
+        while (gno.state.broadcasts.length === 0) {
+          await jest.advanceTimersByTimeAsync(0);
+        }
+
+        const hash = container.chainRegistry.forNetwork(context.network).transactionHash({ encoded: gno.state.broadcasts[0] });
+
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+        const error = await approval;
+
+        expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+        expect(readResponse(service.fail(request, error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+        expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+        expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+        expect(gno.state.broadcasts).toHaveLength(1);
+      }
+      finally {
+        jest.useRealTimers();
+      }
     });
   });
 

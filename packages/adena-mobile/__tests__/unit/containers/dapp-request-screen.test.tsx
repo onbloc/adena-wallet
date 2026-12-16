@@ -8,6 +8,7 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest } from '../../../src/domain/dapp';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
@@ -441,6 +442,53 @@ describe('DappRequestScreen', () => {
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'PENDINGHASH' } });
+  });
+
+  it('leaves the signing state when the node never answers the broadcast, and answers the dApp with the hash', async () => {
+    const { env, address } = await setupWallet();
+    const broadcasts: string[] = [];
+
+    connect(env);
+    env.gno.provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
+      broadcasts.push(encoded);
+    });
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+
+    try {
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      await act(async () => {
+        void pageProps().onApprove();
+      });
+
+      while (broadcasts.length === 0) {
+        await act(async () => {
+          await jest.advanceTimersByTimeAsync(0);
+        });
+      }
+
+      // Signing: the sheet cannot answer yet.
+      expect(useDappRequestStore.getState().inFlight).toBe(true);
+      await act(async () => pageProps().onReject());
+      expect(openURL).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+      });
+    }
+    finally {
+      jest.useRealTimers();
+    }
+
+    const hash = env.container.chainRegistry.forNetwork(env.container.networkService.getCurrentNetwork()).transactionHash({ encoded: broadcasts[0] });
+
+    await waitFor(() => expect(useDappRequestStore.getState().inFlight).toBe(false));
+    expect(pageProps().canApprove).toBe(false);
+    await act(async () => pageProps().onReject());
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+    expect(broadcasts).toHaveLength(1);
   });
 
   it('asks to switch networks and switches on confirm', async () => {
