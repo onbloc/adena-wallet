@@ -288,7 +288,7 @@ describe('HomeScreen', () => {
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
 
     expect(share).toHaveBeenCalledWith({ message: expect.stringContaining('/realms/details?'), title: 'Demo' });
-    expect(share.mock.calls[0][0]).toEqual({ message: expect.stringContaining(`path=${encodeURIComponent(collection().packagePath)}`) });
+    expect(share.mock.calls[0][0]).toEqual({ message: expect.stringContaining(`path=${encodeURIComponent(collection().packagePath)}`), title: 'Demo' });
   });
 
   it('hides a collection from its long-press menu', async () => {

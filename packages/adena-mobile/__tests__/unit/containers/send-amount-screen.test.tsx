@@ -92,7 +92,7 @@ describe('SendAmountScreen', () => {
     expect(await screen.findByText('simulation failed')).toBeTruthy();
   });
 
-  it('reviews, switches fee tiers and broadcasts the transfer', async () => {
+  it('reviews with the default fee and broadcasts the transfer', async () => {
     const { env } = await setup();
 
     env.container.addressBookService.add({ name: 'Alice', address: RECIPIENT }, env.container.networkService.getCurrentNetwork());
@@ -113,14 +113,9 @@ describe('SendAmountScreen', () => {
     expect(screen.getByText('thanks')).toBeTruthy();
     expect(screen.queryByText('Total')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Network fee, 0.000111 GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Custom' }));
-    await fireEvent.changeText(screen.getByLabelText('Gas multiplier'), '0.5');
-    expect(screen.getByText('Network fee too low')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^Send [0-9]/ })).toBeDisabled();
-    await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    // The fee row is static: the default tier is shown and no tier sheet opens from it.
+    expect(screen.getByLabelText('Network fee, 0.000111 GNOT')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Network fee, 0.000111 GNOT' })).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
     await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
