@@ -50,8 +50,11 @@ export interface FeeSelection {
 export const GNO_FEE_POLICY: FeePolicy = { gasMargin: 1, tierRates: { SLOW: 1, AVERAGE: 1.1, FAST: 1.2 }, rateTarget: FeeRateTarget.GAS };
 export const COSMOS_FEE_POLICY: FeePolicy = { gasMargin: 1.3, tierRates: { SLOW: 1, AVERAGE: 1.2, FAST: 1.5 }, rateTarget: FeeRateTarget.PRICE };
 
+// How a storage deposit travels from an estimate to the review and the funds check (dApp approvals included).
+export type StorageDepositEstimate = Pick<FeeEstimate, 'storageDeposit' | 'storageDepositUnknown'>;
+
 // The deposit to reserve in balance checks: null when it was not measured, so it is never taken as a confirmed zero.
-export const storageDepositOf = (estimate: FeeEstimate): string | null =>
+export const storageDepositOf = (estimate: StorageDepositEstimate): string | null =>
   estimate.storageDepositUnknown ? null : estimate.storageDeposit ?? '0';
 
 export const DEFAULT_FEE_SELECTION: FeeSelection = { tier: FeeTier.AVERAGE, adjustment: 1 };

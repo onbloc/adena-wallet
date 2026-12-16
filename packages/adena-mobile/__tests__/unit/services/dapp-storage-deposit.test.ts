@@ -173,6 +173,33 @@ describe('dApp storage deposit', () => {
       expect(await codeOf(() => service.checkFunds(prepared, context))).toBe('INSUFFICIENT_BALANCE');
     });
 
+    it('keeps a margin beyond the fee and sent coins when the deposit is unknown, as the wallet flows do', async () => {
+      const { gno, service, run, txRequest, prepare } = await setup();
+      const request = txRequest({ messages: [{ ...run(), value: { ...run().value, send: '2000ugnot' } }] });
+      const { context, prepared } = await prepare(request);
+      const known = Number(prepared.draft.fee.gasFee.replace('ugnot', '')) + 2000;
+
+      expect(prepared.storageDepositUnknown).toBe(true);
+      gno.state.balances[context.address] = `${known}ugnot`;
+      const error = await catchError(() => service.checkFunds(prepared, context));
+
+      expect(isAppError(error, 'INSUFFICIENT_BALANCE')).toBe(true);
+      expect((error as Error).message).toBe('Insufficient GNOT for the storage deposit');
+      expect(await codeOf(() => service.approveTransaction(request, context, prepared))).toBe('INSUFFICIENT_BALANCE');
+      expect(gno.state.broadcasts).toEqual([]);
+
+      gno.state.balances[context.address] = `${known + 1}ugnot`;
+      await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
+    });
+
+    it('needs no margin for bank-only requests, whose deposit is a known zero', async () => {
+      const { gno, service, bankSend, txRequest, prepare } = await setup();
+      const { context, prepared } = await prepare(txRequest({ messages: [bankSend('5000ugnot')] }));
+
+      gno.state.balances[context.address] = `${Number(prepared.draft.fee.gasFee.replace('ugnot', '')) + 5000}ugnot`;
+      await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
+    });
+
     it('reads the balance on the requested network when it differs from the selected one', async () => {
       const { container, gno, service, call, txRequest } = await setup();
       const account = container.accountService.getCurrentAccount()!;

@@ -16,7 +16,7 @@ import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTE
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
-import { FeeEstimate } from '../domain/fee';
+import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
@@ -195,17 +195,15 @@ export interface DappRequestContext {
   unprotectedCallback?: string;
 }
 
-export interface PreparedDappTransaction {
+// Carries the simulated net storage deposit, or storageDepositUnknown when it could not be estimated.
+export interface PreparedDappTransaction extends StorageDepositEstimate {
   draft: TransactionDraft;
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
-  // Simulated net storage deposit in the fee token; unset with storageDepositUnknown when it could not be estimated.
-  storageDeposit?: string;
-  storageDepositUnknown?: boolean;
 }
 
-export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit'>;
+export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit' | 'storageDepositUnknown'>;
 
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
@@ -444,7 +442,7 @@ export class DappService {
     const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
     // Only VM messages can lock storage; plain bank sends never do.
     const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
-    const depositOf = (estimated: FeeEstimate | null): Pick<PreparedDappTransaction, 'storageDeposit' | 'storageDepositUnknown'> => {
+    const depositOf = (estimated: FeeEstimate | null): StorageDepositEstimate => {
       if (estimated && !estimated.storageDepositUnknown) {
         return { storageDeposit: estimated.storageDeposit ?? '0' };
       }
@@ -472,15 +470,16 @@ export class DappService {
     };
   }
 
-  // The fee token must cover the fee, the storage deposit and any of it the messages send. Reads the balance
-  // only, so the review can run it again (e.g. after a top-up) without simulating again.
-  async checkFunds({ draft, storageDeposit }: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
+  // The fee token must cover the fee, the storage deposit (or a margin when unknown) and any of it the messages send.
+  // Reads the balance only, so the review can run it again (e.g. after a top-up) without simulating again.
+  async checkFunds(reviewed: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
+    const { draft } = reviewed;
     const denom = network.feeToken.denom;
     const spent = spentIn(draft.messages, denom);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
     const transfer = feeToken && spent !== '0' ? { token: feeToken, amount: spent } : undefined;
 
-    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, storageDeposit);
+    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, storageDepositOf(reviewed));
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {
