@@ -10,7 +10,7 @@ import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { isHiddenAsUnknown } from '../../../presenters/asset.presenter';
 import { queryKeys } from '../../../queries/query-keys';
-import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
+import { useRegistrySearchCoverage, useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { looksLikeTokenKey } from '../../../repositories/chain/gno/gno-token-key';
 import { useToastStore } from '../../../stores/toast.store';
 
@@ -24,8 +24,9 @@ export const AddTokenScreen = ({ navigation, route }: NativeStackScreenProps<Mai
   const hideUnknownTokens = usePreference('hideUnknownTokens');
   const [query, setQuery] = useState(route.params?.query ?? '');
   const trimmed = query.trim();
+  const registryLoading = useRegistrySearchCoverage(registry, Boolean(trimmed) && !looksLikeTokenKey(trimmed));
 
-  // A full "{pkgPath}.{symbol}" key is resolved directly, even beyond the loaded registry pages.
+  // A full "{pkgPath}.{symbol}" key is resolved directly; a name query loads the rest of the registry to match against.
   const lookup = useQuery({
     queryKey: queryKeys.tokenLookup(network.id, trimmed),
     queryFn: () => chainRegistry.assets(network).findToken(trimmed, network),
@@ -94,7 +95,7 @@ export const AddTokenScreen = ({ navigation, route }: NativeStackScreenProps<Mai
       query={query}
       onChangeQuery={handleChangeQuery}
       results={results}
-      loading={registry.isPending || lookup.isFetching}
+      loading={registry.isPending || lookup.isFetching || registryLoading}
       error={error ? toErrorMessage(error) : undefined}
       hasMore={Boolean(registry.hasNextPage)}
       loadingMore={registry.isFetchingNextPage}

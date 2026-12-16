@@ -13,7 +13,7 @@ import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftCollectionLogos, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
-import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
+import { useRegistrySearchCoverage, useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
 import { looksLikeTokenKey } from '../../../repositories/chain/gno/gno-token-key';
 import { NftService } from '../../../services/nft.service';
@@ -35,7 +35,7 @@ const includes = (needle: string, ...values: (string | undefined)[]): boolean =>
   values.some(value => value?.toLowerCase().includes(needle));
 
 // Before a query: the network's most traded tokens. While typing: wallet tokens, registry tokens, held collections
-// and accounts by address. A full Gno token key also finds registry tokens beyond the loaded pages.
+// and accounts by address. A name query loads the rest of the registry; a full Gno token key is looked up directly.
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
   const { accountService, addressBookService, chainRegistry, nftService } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
@@ -45,6 +45,8 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
   const tokenList = useTokenListQuery(account, network);
   const registry = useTokenRegistryQuery(network);
   const tokenKey = network.family === ChainFamily.GNO && looksLikeTokenKey(term) ? term : '';
+  const registryLoading = useRegistrySearchCoverage(registry, Boolean(needle && account) && !tokenKey);
+  const registryError = needle && account && !tokenKey && registry.error ? toErrorMessage(registry.error) : undefined;
   const owned = useMemo(() => tokenList.data ?? [], [tokenList.data]);
   const registryTokens = useMemo(() => (registry.data?.pages ?? []).flatMap(page => page.tokens), [registry.data]);
   const listed = [...owned, ...registryTokens].some(token => token.id === tokenKey);
@@ -189,6 +191,8 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       onChangeQuery={setQuery}
       searching={needle.length > 0}
       tokens={tokenResults.map(result => result.view)}
+      tokensLoading={registryLoading}
+      tokensError={registryError}
       wallets={walletResults.map(result => result.view)}
       collections={collections}
       topTokens={topTokens}
