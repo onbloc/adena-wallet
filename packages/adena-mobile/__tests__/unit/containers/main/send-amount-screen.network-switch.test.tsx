@@ -24,13 +24,15 @@ const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const GNOT: Token = { id: 'ugnot', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.NATIVE, name: 'Gno.land', symbol: 'GNOT', decimals: 6, denom: 'ugnot', isNative: true };
 const ESTIMATE: FeeEstimate = { gasUsed: '100000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY };
 
-const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
 
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
 let keyValueStore = new MemoryKeyValueStore();
@@ -63,13 +65,14 @@ const setup = async (params: Record<string, unknown> = {}) => {
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
   };
+  const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
   const { Wrapper } = createWrapper({
     transactionService,
     pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
-    walletService: { confirmTransactionBiometrics: async () => undefined },
+    walletService: { confirmTransactionBiometrics },
   });
   const navigation = createMockNavigation();
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
@@ -82,7 +85,7 @@ const setup = async (params: Record<string, unknown> = {}) => {
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, rerender: () => rerender(tree()) };
+  return { transactionService, confirmTransactionBiometrics, navigation, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen when the selected network or account changes under the review', () => {
@@ -384,17 +387,109 @@ describe('SendAmountScreen when the selected network or account changes under th
     expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
   });
 
-  it('leaves with the cancel notice when the biometric check fails after the switch', async () => {
-    const { transactionService, navigation, rerender } = await setup();
+  it('leaves with the cancel notice when the biometric prompt is canceled after the switch', async () => {
+    const { transactionService, confirmTransactionBiometrics, navigation, rerender } = await setup();
+    const prompt = deferred<void>();
 
     await openReview();
-    transactionService.signAndBroadcast.mockRejectedValueOnce(new AppError(AppErrorCode.TRANSACTION_FAILED, 'rejected'));
-    coverWithDappRequest(navigation);
+    confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
     await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWithDappRequest(navigation);
     await switchTo(rerender);
+    await act(async () => prompt.reject(new AppError(AppErrorCode.BIOMETRICS_CANCELED, 'canceled')));
+    await closeDappRequest(navigation);
+
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('signs nothing and leaves with the cancel notice when the biometric prompt passes after the switch', async () => {
+    const { transactionService, confirmTransactionBiometrics, navigation, rerender } = await setup();
+    const prompt = deferred<void>();
+
+    await openReview();
+    confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWithDappRequest(navigation);
+    await switchTo(rerender);
+    await act(async () => prompt.resolve(undefined));
+    await closeDappRequest(navigation);
+
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('shows the on-chain failure instead of a cancel when the broadcast fails after the switch', async () => {
+    const { transactionService, navigation, rerender } = await setup();
+    const broadcast = deferred<void>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise.then(() => {
+      throw new AppError(AppErrorCode.TRANSACTION_FAILED, 'out of gas');
+    }));
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWithDappRequest(navigation);
+    await switchTo(rerender);
+    await act(async () => broadcast.resolve(undefined));
+
+    expect(navigation.popTo).not.toHaveBeenCalled();
     await closeDappRequest(navigation);
 
     expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
-    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'out of gas', tone: 'error' });
+  });
+
+  describe('when an in-flight send commits under a dApp request', () => {
+    const SENT_LABEL = 'Sent 1 GNOT to g1jg8m...fvsqf5';
+    const ACTIVITY = ['Main', { screen: 'Wallet', params: { tab: 'activity' } }];
+
+    const confirmInFlight = async () => {
+      const env = await setup();
+      const broadcast = deferred<BroadcastResult>();
+
+      await openReview();
+      env.transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      coverWithDappRequest(env.navigation);
+
+      return { ...env, commit: () => act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true })) };
+    };
+
+    it('does not pop the dApp request and lands on Activity once it closes', async () => {
+      const { navigation, commit } = await confirmInFlight();
+
+      await commit();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast?.message).toBe(SENT_LABEL);
+
+      await closeDappRequest(navigation);
+      expect(navigation.popTo.mock.calls).toEqual([ACTIVITY]);
+    });
+
+    it('keeps the sent outcome when the network switched before the commit', async () => {
+      const { navigation, rerender, commit } = await confirmInFlight();
+
+      await switchTo(rerender);
+      await commit();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      await closeDappRequest(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([ACTIVITY]);
+      expect(useToastStore.getState().toast?.message).toBe(SENT_LABEL);
+    });
+
+    it('keeps the sent outcome when the network switches after the commit', async () => {
+      const { navigation, rerender, commit } = await confirmInFlight();
+
+      await commit();
+      await switchTo(rerender);
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      await closeDappRequest(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([ACTIVITY]);
+      expect(useToastStore.getState().toast?.message).toBe(SENT_LABEL);
+    });
   });
 });

@@ -38,7 +38,7 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
 
   useEffect(() => {
     if (abandoned) {
-      leave(true);
+      leave('canceled');
     }
   }, [abandoned, leave]);
 

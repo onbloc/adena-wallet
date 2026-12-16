@@ -54,6 +54,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const showToast = useToastStore(state => state.show);
   // Asset, recipient and amount were entered for this network and account; another selection ends the send.
   const draftPin = useSendDraftPin(navigation, route.key, network, account);
+  const leaveFlow = draftPin.leave;
 
   const requestedTokenId = route.params.tokenId;
   const [tokenId, setTokenId] = useState(requestedTokenId ?? network.nativeToken.id);
@@ -65,6 +66,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   // Bound to this review: a biometric result for one that closed meanwhile does not send.
   const withTransactionAuth = useTransactionAuth(prepared);
   const sendingRef = useRef(false);
+  // Set once the confirmed send reaches signing and broadcasting; an error before that sent nothing.
+  const signingRef = useRef(false);
   // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
   const reviewingRef = useRef(false);
   // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
@@ -152,8 +155,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     sentRef.current = null;
     reviewingRef.current = false;
     setPrepared(null);
-    navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } });
-  }, [navigation, queryClient, showToast]);
+    leaveFlow('sent', { tab: 'activity' });
+  }, [leaveFlow, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
@@ -181,6 +184,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const transfer = { token: prepared.token, amount: prepared.amount };
 
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
+      signingRef.current = true;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,
         beforeSign: () => selection.assertCurrent(prepared),
@@ -211,13 +215,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
   const reviewing = prepared !== null;
 
-  const leaveDraft = draftPin.leave;
-
   useEffect(() => {
     if (draftPin.abandoned && !sendingRef.current) {
-      leaveDraft(true);
+      leaveFlow('canceled');
     }
-  }, [draftPin.abandoned, leaveDraft]);
+  }, [draftPin.abandoned, leaveFlow]);
 
   useEffect(() => {
     reviewingRef.current = reviewing;
@@ -285,6 +287,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     sentRef.current = sent;
     sendingRef.current = true;
+    signingRef.current = false;
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
@@ -300,7 +303,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         setPrepared(null);
 
         if (draftPin.isAbandoned()) {
-          draftPin.leave(false);
+          draftPin.leave('sent');
         }
       }, (error) => {
         if (error instanceof TransactionPendingError) {
@@ -308,7 +311,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         }
 
         // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
-        // network or account that is no longer selected closes too, as nothing was signed.
+        // network or account that is no longer selected closes too.
         const tracked = pendingBroadcast.track(error, sender, sentNetwork);
 
         if (tracked || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
@@ -316,9 +319,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
           setPrepared(null);
         }
 
-        // A send that may have gone out is not announced as canceled.
+        // Only a send stopped before signing is a cancel; a broadcast that failed (e.g. on chain) shows its error.
         if (draftPin.isAbandoned()) {
-          draftPin.leave(!tracked);
+          const nothingSent = error instanceof SelectionChangedError || !signingRef.current;
+
+          draftPin.leave(nothingSent ? 'canceled' : 'sent', { error: nothingSent || tracked ? undefined : toErrorMessage(error) });
         }
       })
       .finally(() => {
