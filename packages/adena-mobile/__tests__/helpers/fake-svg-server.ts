@@ -82,6 +82,7 @@ export const installFakeSvgServer = (): FakeSvgServer => {
     onabort: (() => void) | null = null;
     ontimeout: (() => void) | null = null;
     onload: (() => void) | null = null;
+    onloadend: (() => void) | null = null;
     private headers: Record<string, string> = {};
     private loaded = 0;
     private url = '';
@@ -136,16 +137,19 @@ export const installFakeSvgServer = (): FakeSvgServer => {
 
           setState(DONE);
           this.onload?.();
+          this.onloadend?.();
         },
+        // Like React Native: the status stays, the error message replaces the body, and
+        // readystatechange(DONE) fires before the error event.
         fail: () => {
           if (!live()) {
             return;
           }
 
-          this.status = 0;
-          this.responseText = '';
+          this.responseText = 'The network connection was lost.';
           setState(DONE);
           this.onerror?.();
+          this.onloadend?.();
         },
         respond: (whole, status = 200, headers) => {
           request.head(status, headers);
@@ -169,6 +173,7 @@ export const installFakeSvgServer = (): FakeSvgServer => {
       this.responseText = '';
       this.onreadystatechange?.();
       this.onabort?.();
+      this.onloadend?.();
     }
   }
 

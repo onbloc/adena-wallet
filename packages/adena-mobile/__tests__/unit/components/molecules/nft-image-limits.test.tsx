@@ -284,6 +284,155 @@ describe('NftImage remote SVG limits', () => {
   });
 });
 
+describe('NftImage SVG references', () => {
+  const inline = (xml: string): string => `data:image/svg+xml,${encodeURIComponent(xml)}`;
+
+  it.each([
+    ['a use of its own ancestor', '<svg viewBox="0 0 1 1"><g id="a"><use href="#a"/></g></svg>'],
+    ['a use of itself', '<svg viewBox="0 0 1 1"><use id="a" xlink:href="#a"/></svg>'],
+    ['uses that point at each other', '<svg viewBox="0 0 1 1"><defs><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></defs><use href="#a"/></svg>'],
+    ['a pattern filled with itself', '<svg viewBox="0 0 1 1"><pattern id="p" width="1" height="1"><rect width="1" height="1" fill="url(#p)"/></pattern><rect width="1" height="1" fill="url(#p)"/></svg>'],
+    ['a mask that masks its own content', '<svg viewBox="0 0 1 1"><mask id="m"><rect width="1" height="1" mask="url(#m)"/></mask><rect width="1" height="1" mask="url(#m)"/></svg>'],
+    ['a clip path that clips itself through a use', '<svg viewBox="0 0 1 1"><clipPath id="c"><use href="#r"/></clipPath><rect id="r" width="1" height="1" clip-path="url(#c)"/></svg>'],
+    ['a duplicate id that closes a cycle', '<svg viewBox="0 0 1 1"><rect id="a" width="1" height="1"/><g id="a"><use href="#a"/></g></svg>'],
+  ])('shows the placeholder for %s', async (_case, xml) => {
+    const { container } = await render(<NftImage uri={inline(xml)} placeholderLabel='Art' />);
+
+    expect(drawn(container)).toBe(0);
+    expect(placeholderShown()).toBe(true);
+  });
+
+  it('shows the placeholder for uses that multiply past the element limit', async () => {
+    // 10 levels of 10 uses each: about 110 elements that would draw 10^10 times.
+    let xml = '<g id="l0"><rect width="1" height="1"/></g>';
+
+    for (let level = 1; level <= 10; level++) {
+      xml += `<g id="l${level}">${`<use href="#l${level - 1}"/>`.repeat(10)}</g>`;
+    }
+
+    const { container } = await render(<NftImage uri={inline(`<svg viewBox="0 0 1 1"><defs>${xml}</defs><use href="#l10"/></svg>`)} placeholderLabel='Art' />);
+
+    expect(drawn(container)).toBe(0);
+    expect(placeholderShown()).toBe(true);
+  });
+
+  it('shows the placeholder for masks that multiply past the element limit', async () => {
+    let xml = '<mask id="m0"><rect width="1" height="1"/></mask>';
+
+    for (let level = 1; level <= 10; level++) {
+      xml += `<mask id="m${level}">${`<rect width="1" height="1" mask="url(#m${level - 1})"/>`.repeat(10)}</mask>`;
+    }
+
+    const { container } = await render(<NftImage uri={inline(`<svg viewBox="0 0 1 1">${xml}<rect width="1" height="1" mask="url(#m10)"/></svg>`)} placeholderLabel='Art' />);
+
+    expect(drawn(container)).toBe(0);
+    expect(placeholderShown()).toBe(true);
+  });
+
+  it('shows the placeholder when thousands of references point at a duplicated id, without stalling', async () => {
+    const xml = `<svg viewBox="0 0 1 1">${'<linearGradient id="g"/>'.repeat(4_000)}${'<rect width="1" height="1" fill="url(#g)"/>'.repeat(4_000)}</svg>`;
+    const started = Date.now();
+    const { container } = await render(<NftImage uri={inline(xml)} placeholderLabel='Art' />);
+
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(drawn(container)).toBe(0);
+    expect(placeholderShown()).toBe(true);
+  });
+
+  it.each([
+    ['a symbol reused many times', `<svg viewBox="0 0 10 10"><symbol id="s">${'<rect width="1" height="1"/>'.repeat(20)}</symbol>${'<use href="#s"/>'.repeat(200)}</svg>`],
+    ['one gradient shared by thousands of shapes', `<svg viewBox="0 0 10 10"><linearGradient id="g"><stop offset="0"/><stop offset="1"/></linearGradient>${'<rect width="1" height="1" fill="url(#g)"/>'.repeat(5_000)}</svg>`],
+    ['a gradient that inherits from another', '<svg viewBox="0 0 1 1"><linearGradient id="base"><stop offset="0"/></linearGradient><linearGradient id="g" href="#base"/><rect width="1" height="1" fill="url(#g)"/></svg>'],
+    ['a use of a missing id', '<svg viewBox="0 0 1 1"><use href="#missing"/></svg>'],
+    ['a clip path defined inside the group it clips', '<svg viewBox="0 0 1 1"><g clip-path="url(#c)"><defs><clipPath id="c"><rect width="1" height="1"/></clipPath></defs><rect width="1" height="1"/></g></svg>'],
+    ['a solid fill that looks like an id', '<svg viewBox="0 0 1 1"><g id="fff"><rect width="1" height="1" fill="#fff"/></g></svg>'],
+  ])('still draws %s', async (_case, xml) => {
+    const { container } = await render(<NftImage uri={inline(xml)} placeholderLabel='Art' />);
+
+    expect(drawn(container)).toBe(1);
+    expect(placeholderShown()).toBe(false);
+  });
+});
+
+describe('NftImage remote SVG requests', () => {
+  let server: FakeSvgServer;
+
+  beforeEach(() => {
+    clearLoadedSvgsForTest();
+    server = installFakeSvgServer();
+  });
+
+  it('aborts a download no mounted image needs any more', async () => {
+    const view = await render(<NftImage uri={URI} />);
+
+    await act(async () => server.last(URI).head(200));
+    await view.unmount();
+
+    expect(server.last(URI).aborted).toBe(true);
+  });
+
+  it('keeps a shared download while one copy is still mounted', async () => {
+    const first = await render(<NftImage uri={URI} />);
+    const second = await render(<NftImage uri={URI} />);
+
+    expect(server.count(URI)).toBe(1);
+    await first.unmount();
+    expect(server.last(URI).aborted).toBe(false);
+
+    await act(async () => server.last(URI).respond('<svg viewBox="0 0 1 1"/>'));
+    await flush();
+    expect(drawn(second.container)).toBe(1);
+  });
+
+  it('starts over when an image mounts again right after its download was aborted', async () => {
+    const first = await render(<NftImage uri={URI} />);
+
+    await first.unmount();
+    const second = await render(<NftImage uri={URI} />);
+
+    expect(server.count(URI)).toBe(2);
+    expect(server.requests(URI)[1].aborted).toBe(false);
+    await act(async () => server.last(URI).respond('<svg viewBox="0 0 1 1"/>'));
+    await flush();
+
+    expect(drawn(second.container)).toBe(1);
+  });
+
+  it('downloads at most four SVGs at once and starts the next when one settles', async () => {
+    const uris = Array.from({ length: 6 }, (_, index) => `https://evil.example/${index}.svg`);
+    const { container } = await render(<>{uris.map(uri => <NftImage key={uri} uri={uri} />)}</>);
+
+    expect(server.count()).toBe(4);
+
+    await act(async () => server.last(uris[0]).respond('<svg viewBox="0 0 1 1"/>'));
+    await flush();
+    expect(server.count()).toBe(5);
+
+    await act(async () => server.last(uris[1]).fail());
+    await flush();
+    expect(server.count()).toBe(6);
+
+    for (const uri of uris.slice(2)) {
+      await act(async () => server.last(uri).respond('<svg viewBox="0 0 1 1"/>'));
+    }
+
+    await flush();
+    expect(drawn(container)).toBe(5);
+  });
+
+  it('never starts a queued download whose image unmounted, and gives its turn to the next', async () => {
+    const uris = Array.from({ length: 6 }, (_, index) => `https://evil.example/${index}.svg`);
+    const view = await render(<>{uris.map(uri => <NftImage key={uri} uri={uri} />)}</>);
+
+    await view.rerender(<>{uris.filter((_, index) => index !== 4).map(uri => <NftImage key={uri} uri={uri} />)}</>);
+    await act(async () => server.last(uris[0]).respond('<svg viewBox="0 0 1 1"/>'));
+    await flush();
+
+    expect(server.count(uris[4])).toBe(0);
+    expect(server.count(uris[5])).toBe(1);
+  });
+});
+
 describe('TokenImage remote SVG limits', () => {
   let server: FakeSvgServer;
 
