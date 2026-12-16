@@ -85,12 +85,25 @@ describe('TokenService', () => {
     await expect(container.tokenService.getBalances(account, network, tokens)).resolves.toEqual({ ugnot: '2500000', [PERUN]: '7000000' });
   });
 
-  it('builds GRC20 transfers from the curated route', async () => {
-    const { container, account, network } = await setup();
+  it('builds GRC20 transfers from the curated route, wugnot with the native decimals its registry lacks', async () => {
+    const { container, account, network, gno } = await setup();
     const wugnot = { id: WUGNOT, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'wGNOT', symbol: 'wugnot', decimals: 6, pkgPath: 'gno.land/r/gnoland/wugnot', isNative: false };
-    const draft = await container.transactionService.createTransferDraft({ account, network, token: wugnot, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
+
+    gno.state.evaluate = () => '("wrapped GNOT" string)\n("wugnot" string)\n(0 int)';
+    const { draft, token } = await container.transactionService.prepareTransfer({ account, network, token: wugnot, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
 
     expect(draft.messages[0]).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Transfer', args: ['g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', '10'] } });
+    expect(token).toEqual(wugnot);
+  });
+
+  it('prepares a GRC20 send under the registry symbol and name', async () => {
+    const { container, account, network } = await setup();
+    const perun = { id: PERUN, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'Listed', symbol: 'LISTED', decimals: 6, pkgPath: 'gno.land/r/demo/defi/grc20factory', isNative: false };
+    const { token } = await container.transactionService.prepareTransfer({ account, network, token: perun, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
+
+    expect(token).toEqual({ ...perun, name: 'Perun', symbol: 'PERUN' });
+    await expect(container.transactionService.prepareTransfer({ account, network, token: { ...perun, decimals: 8 }, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' }))
+      .rejects.toMatchObject({ code: 'INVALID_TOKEN' });
   });
 });
 

@@ -226,40 +226,49 @@ describe('GnoAssetRepository', () => {
     });
   });
 
-  describe('buildTransferMessages', () => {
+  describe('buildTransfer', () => {
     const params = { network, fromAddress: ADDRESS, toAddress: 'g1to', amount: '1000' };
+    const WUGNOT = 'gno.land/r/gnoland/wugnot.wugnot';
+    const wugnot: Token = { id: WUGNOT, networkId: network.id, family: 'gno', type: 'grc20', name: 'wrapped GNOT', symbol: 'wugnot', decimals: 6, pkgPath: 'gno.land/r/gnoland/wugnot', isNative: false };
     // The registry entry of FOO, as findChainToken reads it.
-    const onChainFoo = (decimals = 6) => () => `("Foo" string)\n("FOO" string)\n(${decimals} int)`;
+    const onChainFoo = (decimals = 6, symbol = 'FOO', name = 'Foo') => () => `("${name}" string)\n("${symbol}" string)\n(${decimals} int)`;
     const setupFoo = (decimals?: number) => {
       const context = setup();
 
       context.gno.state.evaluate = onChainFoo(decimals);
       return context;
     };
+    const curatedRoute = (http: FakeHttpClient, transfer: unknown) =>
+      withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer } } }]);
+    const messagesOf = async (repository: GnoAssetRepository, token: Token = fooToken) => (await repository.buildTransfer({ ...params, token })).messages;
 
     it('sends native coins with MsgSend', async () => {
-      await expect(setup().repository.buildTransferMessages({ ...params, token: native })).resolves.toEqual([
-        { type: '/bank.MsgSend', value: { from_address: ADDRESS, to_address: 'g1to', amount: '1000ugnot' } },
-      ]);
+      await expect(setup().repository.buildTransfer({ ...params, token: native })).resolves.toEqual({
+        messages: [{ type: '/bank.MsgSend', value: { from_address: ADDRESS, to_address: 'g1to', amount: '1000ugnot' } }],
+        token: native,
+      });
     });
 
     it('uses the curated transfer route', async () => {
       const { repository, http } = setupFoo();
 
-      withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'SafeTransfer', args: ['$to', '$amount'] } } } }]);
-      await expect(repository.buildTransferMessages({ ...params, token: fooToken })).resolves.toEqual([{
-        type: '/vm.m_call',
-        value: { caller: ADDRESS, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo', func: 'SafeTransfer', args: ['g1to', '1000'] },
-      }]);
+      curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
+      await expect(repository.buildTransfer({ ...params, token: fooToken })).resolves.toEqual({
+        messages: [{
+          type: '/vm.m_call',
+          value: { caller: ADDRESS, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo', func: 'Transfer', args: ['g1to', '1000'] },
+        }],
+        token: fooToken,
+      });
     });
 
     it('calls the realm named by the token id, whatever pkgPath the token carries', async () => {
       const { repository, http } = setupFoo();
 
-      withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
+      curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
 
       for (const pkgPath of [undefined, 'gno.land/r/evil/foo']) {
-        const [message] = await repository.buildTransferMessages({ ...params, token: { ...fooToken, pkgPath } });
+        const [message] = await messagesOf(repository, { ...fooToken, pkgPath });
 
         expect(message).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/demo/foo', args: ['g1to', '1000'] } });
       }
@@ -267,7 +276,7 @@ describe('GnoAssetRepository', () => {
 
     it('falls back to a registry MsgRun without a route or when resources fail', async () => {
       const { repository } = setupFoo();
-      const [message] = await repository.buildTransferMessages({ ...params, token: fooToken });
+      const [message] = await messagesOf(repository);
 
       expect(message.type).toBe('/vm.m_run');
       expect(message.type === '/vm.m_run' && message.value.package.files[0].body).toContain(`grc20reg0.Transfer(0, cur, "${FOO}", address("g1to"), 1000)`);
@@ -275,41 +284,86 @@ describe('GnoAssetRepository', () => {
       const failing = setupFoo();
 
       jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockRejectedValueOnce(new Error('offline'));
-      await expect(failing.repository.buildTransferMessages({ ...params, token: fooToken })).resolves.toMatchObject([{ type: '/vm.m_run' }]);
+      await expect(messagesOf(failing.repository)).resolves.toMatchObject([{ type: '/vm.m_run' }]);
     });
 
-    it('falls back to the registry when the curated route leaves the recipient or amount out', async () => {
-      for (const args of [['$to'], ['$amount'], ['g1attacker', '$amount'], ['$to', '999999999'], ['$to', '$amount', '$to']]) {
+    it('falls back to the registry when the curated route could move something other than the review shows', async () => {
+      const routes = [
+        { name: 'Transfer', args: ['$to'] },
+        { name: 'Transfer', args: ['$amount'] },
+        { name: 'Transfer', args: ['g1attacker', '$amount'] },
+        { name: 'Transfer', args: ['$to', '999999999'] },
+        { name: 'Transfer', args: ['$to', '$amount', '$to'] },
+        { name: 'Approve', args: ['$to', '$amount'] },
+        { name: 'Transfer', args: ['BAR', '$to', '$amount'] },
+        { name: 'Transfer', args: ['0000001', '$to', '$amount'] },
+      ];
+
+      for (const route of routes) {
         const { repository, http } = setupFoo();
 
-        withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args } } } }]);
-        const [message] = await repository.buildTransferMessages({ ...params, token: fooToken });
+        curatedRoute(http, route);
+        const [message] = await messagesOf(repository);
 
         expect(message.type).toBe('/vm.m_run');
         expect(message.type === '/vm.m_run' && message.value.package.files[0].body).toContain(`grc20reg0.Transfer(0, cur, "${FOO}", address("g1to"), 1000)`);
       }
     });
 
+    it('accepts a token selector equal to the registry symbol', async () => {
+      const { repository, http } = setupFoo();
+
+      curatedRoute(http, { name: 'Transfer', args: ['FOO', '$to', '$amount'] });
+      await expect(messagesOf(repository)).resolves.toMatchObject([{ type: '/vm.m_call', value: { func: 'Transfer', args: ['FOO', 'g1to', '1000'] } }]);
+    });
+
+    it('returns the token with the registry symbol and name for the review', async () => {
+      const { repository, gno } = setup();
+
+      gno.state.evaluate = onChainFoo(6, 'FOO2', 'Chain Foo');
+      await expect(repository.buildTransfer({ ...params, token: { ...fooToken, symbol: 'FAKE', name: 'Fake' } }))
+        .resolves.toMatchObject({ token: { id: FOO, symbol: 'FOO2', name: 'Chain Foo', decimals: 6 } });
+    });
+
     it('blocks a token whose listed decimals differ from the chain', async () => {
       const { repository, http } = setupFoo(4);
 
-      withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
-      await expect(repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toMatchObject({
+      curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
+      await expect(repository.buildTransfer({ ...params, token: fooToken })).rejects.toMatchObject({
         code: 'INVALID_TOKEN',
         message: 'FOO details don’t match the chain. Sending is blocked for this token.',
       });
+    });
+
+    it('sends wugnot with the native decimals although its registry reports 0', async () => {
+      const { repository, gno, http } = setup();
+
+      gno.state.evaluate = () => '("wrapped GNOT" string)\n("wugnot" string)\n(0 int)';
+      withCurated(http, [{ name: 'wrapped GNOT', symbol: 'wugnot', decimals: 6, pkg_path: 'gno.land/r/gnoland/wugnot', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
+
+      const gnoland = { ...network, id: 'gnoland-1' };
+
+      await expect(repository.buildTransfer({ ...params, network: gnoland, token: { ...wugnot, networkId: 'gnoland-1' } })).resolves.toMatchObject({
+        messages: [{ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Transfer', args: ['g1to', '1000'] } }],
+        token: { id: WUGNOT, decimals: 6, symbol: 'wugnot' },
+      });
+      // A custom network on the same chain gets the same exception.
+      await expect(repository.buildTransfer({ ...params, network: { ...gnoland, id: 'custom-1', isCustom: true }, token: wugnot })).resolves.toMatchObject({ token: { decimals: 6 } });
+      // Listed with anything but the native decimals, it is blocked; on a chain without it the registry decimals apply.
+      await expect(repository.buildTransfer({ ...params, network: gnoland, token: { ...wugnot, decimals: 0 } })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+      await expect(repository.buildTransfer({ ...params, network: { ...network, id: 'no-dex', chainId: 'other-1' }, token: wugnot })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
     });
 
     it('blocks a token the registry does not know, and unparseable ids', async () => {
       const unknown = setup();
 
       unknown.gno.state.evaluate = () => '("" string)\n("" string)\n(0 int)';
-      await expect(unknown.repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+      await expect(messagesOf(unknown.repository)).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
 
       const odd = setupFoo();
 
       jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockResolvedValue({ tokens: [], complete: true, routes: { weird: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } });
-      await expect(odd.repository.buildTransferMessages({ ...params, token: { ...fooToken, id: 'weird', pkgPath: undefined } })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+      await expect(messagesOf(odd.repository, { ...fooToken, id: 'weird', pkgPath: undefined })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
     });
 
     it('builds nothing when the chain check fails', async () => {
@@ -319,7 +373,7 @@ describe('GnoAssetRepository', () => {
         throw new Error('rpc down');
       };
 
-      await expect(repository.buildTransferMessages({ ...params, token: fooToken })).rejects.toThrow('rpc down');
+      await expect(messagesOf(repository)).rejects.toThrow('rpc down');
     });
   });
 });

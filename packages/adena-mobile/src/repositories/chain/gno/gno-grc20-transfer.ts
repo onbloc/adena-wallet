@@ -46,13 +46,18 @@ export const resolveRouteArgs = (route: Grc20RouteFunc, values: Record<string, s
 
 type RouteValues = Partial<Record<'to' | 'from' | 'spender' | 'owner' | 'amount', string>>;
 
-// A route is used only when every given value is bound exactly once and no other placeholder appears,
-// so the call carries exactly the values the user reviewed.
-export const resolveBoundRouteArgs = (route: Grc20RouteFunc, values: RouteValues): string[] | null => {
+// A curated route is used only when it calls `func`, binds every given value exactly once with no other
+// placeholder, and its only literal is the registry key's symbol (a token selector such as grc20factory's).
+// Anything else, e.g. an opaque selector that could name another token of the realm, takes the registry path.
+export const resolveTokenRouteArgs = (route: Grc20RouteFunc, func: string, registryKey: string, values: RouteValues): string[] | null => {
+  const symbol = parseRegistryKey(registryKey)?.symbol;
   const placeholders = route.args.filter(arg => arg.startsWith('$') && !arg.startsWith('$$')).map(arg => arg.slice(1));
+  const literals = route.args.filter(arg => !arg.startsWith('$') || arg.startsWith('$$')).map(arg => (arg.startsWith('$$') ? arg.slice(1) : arg));
   const keys = Object.keys(values) as (keyof RouteValues)[];
-  const bound = placeholders.length === keys.length
-    && keys.every(key => Boolean(values[key]) && placeholders.filter(placeholder => placeholder === key).length === 1);
+  const bound = route.name === func
+    && placeholders.length === keys.length
+    && keys.every(key => Boolean(values[key]) && placeholders.filter(placeholder => placeholder === key).length === 1)
+    && literals.every(literal => literal === symbol);
 
   return bound ? resolveRouteArgs(route, values) : null;
 };
@@ -66,7 +71,7 @@ export const buildGrc20TransferMessage = (input: Grc20TransferInput): GnoMessage
     throw new Error('invalid GRC20 token key');
   }
 
-  const routeArgs = route ? resolveBoundRouteArgs(route, { to: toAddress, amount }) : null;
+  const routeArgs = route ? resolveTokenRouteArgs(route, 'Transfer', registryKey, { to: toAddress, amount }) : null;
 
   if (route && routeArgs) {
     return {

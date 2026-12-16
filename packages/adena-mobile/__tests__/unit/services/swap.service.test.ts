@@ -359,6 +359,18 @@ describe('SwapService', () => {
     });
   });
 
+  describe('wugnot metadata', () => {
+    it('keeps the native decimals although its registry reports 0, and refuses any other listed decimals', async () => {
+      const { service, network, account, gnot, tokens } = await setup({ decimals: { [WUGNOT]: 0 } });
+      const wugnot = tokens.find(token => token.id === WUGNOT)!;
+      const quote = await service.getQuote({ network, input: wugnot, output: gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expect(service.prepare({ account, network, input: wugnot, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ input: { id: WUGNOT, decimals: 6 } });
+      await expectCode(service.prepare({ account, network, input: { ...wugnot, decimals: 0 }, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
+    });
+  });
+
   describe('approve form', () => {
     const curated = { tokens: [], complete: true, routes: { [GNS]: { approve: { name: 'Approve', args: ['$spender', '$amount'] } } } };
 

@@ -70,15 +70,18 @@ const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
 
 const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}, client?: QueryClient) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
+  const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
+    { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo }));
   const transactionService = {
-    createTransferDraft: jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
-      { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo })),
+    createTransferDraft,
     estimateFee: jest.fn(async () => ESTIMATE),
     estimateTransferFee: jest.fn(async (..._args: unknown[]) => ESTIMATE),
     maxTransferAmount: jest.fn(),
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    // The token the chain reports; the listed one unless a test overrides it.
+    prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
   };
   const { Wrapper } = createWrapper({
     transactionService,
@@ -699,6 +702,22 @@ describe('SendAmountScreen', () => {
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][0]).toMatchObject({ messages: built.messages, memo: built.memo });
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5' });
+  });
+
+  it('names the token in the review and the toast as the chain reports it', async () => {
+    const FOO: Token = { id: 'gno.land/r/demo/foo.FOO', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'Foo', symbol: 'FAKE', decimals: 6, pkgPath: 'gno.land/r/demo/foo', isNative: false };
+    const assets = walletAssets();
+    const { transactionService } = await setup(undefined, { tokenId: FOO.id });
+
+    jest.mocked(useWalletAssets).mockReturnValue({ ...assets, assets: [...assets.assets, { ...assets.assets[0], token: FOO, quantityLabel: '100 FAKE' }] });
+    transactionService.prepareTransfer.mockImplementationOnce(async input => ({ draft: await transactionService.createTransferDraft(input), token: { ...input.token, symbol: 'FOO', name: 'Chain Foo' } }));
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByRole('button', { name: 'Send 1 FOO' })).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toMatchObject({ token: { id: FOO.id, symbol: 'FOO' }, amount: '1000000' });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 FOO to g1jg8m...fvsqf5' });
   });
 
   it('keeps the review closed when the token cannot be verified against the chain', async () => {

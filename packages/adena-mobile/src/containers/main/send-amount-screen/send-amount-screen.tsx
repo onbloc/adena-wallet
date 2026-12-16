@@ -118,10 +118,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       }
 
       const input = { account, network, token, toAddress, amount: baseAmount, memo };
-      const draft = await transactionService.createTransferDraft(input);
+      const { draft, token: verified } = await transactionService.prepareTransfer(input);
       const estimate = await transactionService.estimateFee(draft, account, network);
 
-      return { ...input, draft, estimate };
+      // The review names the token as the chain does; the amount was entered with the same decimals.
+      return { ...input, token: verified, draft, estimate };
     },
   });
 

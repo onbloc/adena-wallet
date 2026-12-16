@@ -68,10 +68,25 @@ describe('buildSwapMessages', () => {
     expect(approve).toEqual(call('gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '1000000']));
   });
 
-  it('approves through the registry when the route does not bind exactly the spender and the amount', () => {
-    for (const args of [['$spender'], ['$amount'], [ROUTER_ADDRESS, '$amount'], ['$spender', '1000000000000'], ['$spender', '$amount', '$spender'], ['$to', '$amount']]) {
+  it('accepts the registry symbol as an approve route selector', () => {
+    const [approve] = buildSwapMessages(base({
+      input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args: ['GNS', '$spender', '$amount'] } },
+      output: { native: false, swapPath: WUGNOT },
+    }));
+
+    expect(approve).toEqual(call('gno.land/r/gnoswap/gns', 'Approve', ['GNS', ROUTER_ADDRESS, '1000000']));
+  });
+
+  it('approves through the registry unless the route is Approve binding exactly the spender and the amount', () => {
+    const routes = [
+      ...[['$spender'], ['$amount'], [ROUTER_ADDRESS, '$amount'], ['$spender', '1000000000000'], ['$spender', '$amount', '$spender'], ['$to', '$amount'], ['0000001', '$spender', '$amount']]
+        .map(args => ({ name: 'Approve', args })),
+      { name: 'Transfer', args: ['$spender', '$amount'] },
+    ];
+
+    for (const approveRoute of routes) {
       const [approve] = buildSwapMessages(base({
-        input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args } },
+        input: { native: false, swapPath: GNS, approveRoute },
         output: { native: false, swapPath: WUGNOT },
       }));
 

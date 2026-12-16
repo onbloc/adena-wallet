@@ -1,7 +1,7 @@
 import { isRawAmount, SwapKind, SwapType } from '../../../domain/swap';
 import { DexSwapConfig, Grc20RegistryConfig, isTokenPath } from '../../../resources';
 import { derivePackageAddress, isValidAddress } from '../../../utils/address';
-import { resolveBoundRouteArgs } from './gno-grc20-transfer';
+import { resolveTokenRouteArgs } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
 import { gnoLiteral } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
@@ -75,7 +75,7 @@ const approveMessage = (input: SwapMessagesInput, amountIn: string): GnoMessage 
   }
 
   const pkgPath = parseRegistryKey(token.swapPath)?.pkgPath;
-  const routeArgs = token.approveRoute ? resolveBoundRouteArgs(token.approveRoute, { spender, amount: amountIn }) : null;
+  const routeArgs = token.approveRoute ? resolveTokenRouteArgs(token.approveRoute, 'Approve', token.swapPath, { spender, amount: amountIn }) : null;
 
   if (token.approveRoute && routeArgs && pkgPath) {
     return call(caller, pkgPath, token.approveRoute.name, routeArgs);

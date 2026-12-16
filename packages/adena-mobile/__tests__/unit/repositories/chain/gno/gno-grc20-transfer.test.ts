@@ -1,4 +1,4 @@
-import { buildGrc20TransferMessage, resolveBoundRouteArgs, resolveRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
+import { buildGrc20TransferMessage, resolveRouteArgs, resolveTokenRouteArgs } from '../../../../../src/repositories/chain/gno/gno-grc20-transfer';
 import { getGrc20RegistryConfig } from '../../../../../src/resources';
 
 const config = getGrc20RegistryConfig('gnoland-1');
@@ -33,22 +33,39 @@ describe('resolveRouteArgs', () => {
   });
 });
 
-describe('resolveBoundRouteArgs', () => {
+describe('resolveTokenRouteArgs', () => {
   const values = { to: 'g1to', amount: '1500' };
+  const KEY = 'gno.land/r/demo/foo.FOO';
+  const resolve = (args: string[], name = 'Transfer', key = KEY) => resolveTokenRouteArgs({ name, args }, 'Transfer', key, values);
 
-  it('resolves a route that binds every value exactly once, in any order and with literals', () => {
-    expect(resolveBoundRouteArgs({ name: 'T', args: ['$to', '$amount'] }, values)).toEqual(['g1to', '1500']);
-    expect(resolveBoundRouteArgs({ name: 'T', args: ['$amount', 'memo', '$$to', '$to'] }, values)).toEqual(['1500', 'memo', '$to', 'g1to']);
+  it('resolves a route that binds every value exactly once, in any order', () => {
+    expect(resolve(['$to', '$amount'])).toEqual(['g1to', '1500']);
+    expect(resolve(['$amount', '$to'])).toEqual(['1500', 'g1to']);
+  });
+
+  it('accepts only the registry symbol as a literal token selector', () => {
+    expect(resolve(['FOO', '$to', '$amount'])).toEqual(['FOO', 'g1to', '1500']);
+    expect(resolve(['PERUN', '$to', '$amount'], 'Transfer', 'gno.land/r/demo/defi/grc20factory.PERUN')).toEqual(['PERUN', 'g1to', '1500']);
+
+    for (const args of [['BAR', '$to', '$amount'], ['0000001', '$to', '$amount'], ['foo', '$to', '$amount'], ['$to', '$amount', ''], ['$$to', '$to', '$amount']]) {
+      expect(resolve(args)).toBeNull();
+    }
+  });
+
+  it('rejects another function', () => {
+    for (const name of ['Approve', 'TransferFrom', 'transfer', 'Burn']) {
+      expect(resolve(['$to', '$amount'], name)).toBeNull();
+    }
   });
 
   it('rejects a route that drops, repeats or adds a binding', () => {
     for (const args of [['$to'], ['$amount'], [], ['g1attacker', '$amount'], ['$to', '1000000'], ['$to', '$amount', '$to'], ['$to', '$amount', '$amount'], ['$to', '$amount', '$owner'], ['$to', '$$amount']]) {
-      expect(resolveBoundRouteArgs({ name: 'T', args }, values)).toBeNull();
+      expect(resolve(args)).toBeNull();
     }
   });
 
   it('rejects empty values', () => {
-    expect(resolveBoundRouteArgs({ name: 'T', args: ['$to', '$amount'] }, { to: '', amount: '1500' })).toBeNull();
+    expect(resolveTokenRouteArgs({ name: 'Transfer', args: ['$to', '$amount'] }, 'Transfer', KEY, { to: '', amount: '1500' })).toBeNull();
   });
 });
 
@@ -61,7 +78,7 @@ describe('buildGrc20TransferMessage', () => {
   });
 
   it('never calls a route that leaves the recipient or the amount out of the call', () => {
-    for (const args of [['$to'], ['$amount'], ['g1attacker', '$amount'], ['$to', '1000000'], ['$amount', '$amount', '$to'], ['$to', '$amount', '$owner']]) {
+    for (const args of [['$to'], ['$amount'], ['g1attacker', '$amount'], ['$to', '1000000'], ['$amount', '$amount', '$to'], ['$to', '$amount', '$owner'], ['0000001', '$to', '$amount']]) {
       const message = buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args } });
 
       expect(message.type).toBe('/vm.m_run');
