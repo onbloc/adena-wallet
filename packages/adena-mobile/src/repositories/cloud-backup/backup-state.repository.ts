@@ -16,6 +16,8 @@ export interface CloudBackupState {
   uploading?: boolean;
   // Older versions this write replaced, removed once it is confirmed uploaded; kept until each removal succeeds.
   supersededFiles?: string[];
+  // The newest version this write replaced (kept as a fallback); only revisions below it are removed.
+  supersededBefore?: number;
 }
 
 export interface CloudBackupStateRepository {
@@ -88,13 +90,13 @@ export class StorageCloudBackupStateRepository implements CloudBackupStateReposi
       return null;
     }
 
-    const { supersededFiles, ...rest } = state;
+    const { supersededFiles, supersededBefore, ...rest } = state;
 
     return {
       ...rest,
       // Records saved before revisions existed read as revision 0.
       revision: typeof state.revision === 'number' && Number.isSafeInteger(state.revision) ? state.revision : 0,
-      ...(isFileList(supersededFiles) && supersededFiles.length > 0 && { supersededFiles }),
+      ...(isFileList(supersededFiles) && supersededFiles.length > 0 && Number.isSafeInteger(supersededBefore) && { supersededFiles, supersededBefore }),
     };
   }
 }

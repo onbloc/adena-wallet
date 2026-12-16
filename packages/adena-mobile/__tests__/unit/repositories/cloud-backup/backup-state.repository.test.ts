@@ -28,14 +28,15 @@ describe('StorageCloudBackupStateRepository', () => {
   it('keeps the versions left to prune, dropping a malformed or empty list', () => {
     const store = new MemoryKeyValueStore();
     const repository = new StorageCloudBackupStateRepository(store);
+    const pruning = { supersededFiles: ['a.json', 'b.json'], supersededBefore: 2 };
 
-    repository.save({ ...STATE, supersededFiles: ['a.json', 'b.json'] });
-    expect(repository.get()).toEqual({ ...STATE, supersededFiles: ['a.json', 'b.json'] });
-    repository.savePendingWrite({ ...STATE, supersededFiles: ['a.json'] });
-    expect(repository.getPendingWrite()).toEqual({ ...STATE, supersededFiles: ['a.json'] });
+    repository.save({ ...STATE, ...pruning });
+    expect(repository.get()).toEqual({ ...STATE, ...pruning });
+    repository.savePendingWrite({ ...STATE, ...pruning });
+    expect(repository.getPendingWrite()).toEqual({ ...STATE, ...pruning });
 
-    for (const supersededFiles of [[], 'a.json', [1], null]) {
-      store.setString(StorageKey.CLOUD_BACKUP, JSON.stringify({ ...STATE, supersededFiles }));
+    for (const malformed of [{ supersededFiles: [] }, { supersededFiles: 'a.json' }, { supersededFiles: [1] }, { supersededFiles: null }, { supersededBefore: undefined }, { supersededBefore: '2' }]) {
+      store.setString(StorageKey.CLOUD_BACKUP, JSON.stringify({ ...STATE, ...pruning, ...malformed }));
       expect(repository.get()).toEqual(STATE);
     }
   });

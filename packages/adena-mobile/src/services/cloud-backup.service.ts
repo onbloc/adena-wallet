@@ -178,9 +178,12 @@ export class CloudBackupService {
     const remoteChange = compareVersions(state, versions);
     const uploadError = state.uploading ? await this.checkUpload(state) : undefined;
 
-    // A write confirmed after it returned (later check or launch) prunes here; a failed removal is retried next time.
+    // A write confirmed after it returned (later check or launch) prunes on the queue without holding up the check;
+    // a failed or interrupted removal is retried next time.
     if (hasSupersededFiles(this.stateRepository.get(), state.fileName)) {
-      await this.queue.run(() => this.pruneSuperseded(state.fileName));
+      const fileName = state.fileName;
+
+      this.queue.run(() => this.pruneSuperseded(fileName)).catch(() => undefined);
     }
 
     return withUploadError({ ...this.getLocalStatus(), ...(remoteChange && { remoteChange }) }, uploadError);
@@ -251,7 +254,7 @@ export class CloudBackupService {
         revision,
         fingerprint,
         ...countKeyrings(content.keyrings),
-        ...(supersededFiles.length > 0 && { supersededFiles }),
+        ...(supersededFiles.length > 0 && { supersededFiles, supersededBefore: newestStored }),
       };
 
       this.assertSameVault(snapshotRevision);
@@ -503,18 +506,28 @@ export class CloudBackupService {
         return;
       }
 
+      const keepFrom = written.supersededBefore ?? 0;
+
       for (const name of written.supersededFiles!) {
+        // Read again: a fixed-name single file may have been rewritten since the write listed it.
+        const target = await this.readRemoteHeader(name);
+        const stale = target !== null && (typeof target === 'string'
+          ? isSuperseded({ header: target, nameRevision: parseBackupFileName(name)?.revision ?? null }, keepFrom)
+          : target.backupId === written.backupId && target.revision < keepFrom);
+
         // A restore or reset meanwhile replaced the record; its own backup decides what to keep.
         if (!hasSupersededFiles(this.stateRepository.get(), fileName)) {
           return;
         }
 
-        try {
-          await this.store.remove(name);
-        }
-        catch (error) {
-          if (!isAppError(error, AppErrorCode.BACKUP_NOT_FOUND)) {
-            throw error;
+        if (stale) {
+          try {
+            await this.store.remove(name);
+          }
+          catch (error) {
+            if (!isAppError(error, AppErrorCode.BACKUP_NOT_FOUND)) {
+              throw error;
+            }
           }
         }
 
@@ -533,10 +546,10 @@ export class CloudBackupService {
       return;
     }
 
-    const { supersededFiles = [], ...rest } = current;
+    const { supersededFiles = [], supersededBefore, ...rest } = current;
     const remaining = supersededFiles.filter(file => file !== name);
 
-    this.stateRepository.save(remaining.length > 0 ? { ...rest, supersededFiles: remaining } : rest);
+    this.stateRepository.save(remaining.length > 0 ? { ...rest, supersededFiles: remaining, supersededBefore } : rest);
   }
 
   // The plaintext header of a cloud file, null when it is gone, or the change when no header can be read.
@@ -660,12 +673,12 @@ const compareVersions = (state: CloudBackupState, versions: RemoteVersion[]): Re
   return own ? null : RemoteChange.ROLLED_BACK;
 };
 
-const knownRevision = (version: RemoteVersion): number | null =>
+const knownRevision = (version: Pick<RemoteVersion, 'header' | 'nameRevision'>): number | null =>
   typeof version.header === 'string' ? version.nameRevision : version.header.revision;
 
 // Older than `keepFrom`, the newest version a write replaced. A damaged single-file copy has no known revision;
 // replacing it needed an explicit overwrite.
-const isSuperseded = (version: RemoteVersion, keepFrom: number): boolean => {
+const isSuperseded = (version: Pick<RemoteVersion, 'header' | 'nameRevision'>, keepFrom: number): boolean => {
   const revision = knownRevision(version);
 
   return revision === null ? version.header === RemoteChange.UNREADABLE : revision < keepFrom;
