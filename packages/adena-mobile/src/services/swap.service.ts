@@ -329,7 +329,7 @@ export class SwapService {
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
-  // name the review then shows. GNOT and wugnot keep their listed metadata: they move 1:1 in raw units.
+  // name the review then shows. GNOT keeps its listed metadata; wugnot keeps its labels but needs the native decimals.
   private async onChainTokens(network: Network, config: DexSwapConfig, tokens: SwapToken[]): Promise<SwapToken[]> {
     const assets = this.chainRegistry.assets(network);
 

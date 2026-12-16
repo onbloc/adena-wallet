@@ -283,6 +283,17 @@ export const toDexApiConfigMap = (resource: Record<string, unknown>): DexApiConf
 
 export const DEX_API_CONFIG: DexApiConfigMap = toDexApiConfigMap(dexApis as Record<string, unknown>);
 
+// The GRC20 wrapping the native coin 1:1 in raw units (wugnot), by chain id so custom networks on the chain share it.
+export const getWrappedNativeTokenPath = (chainId: string): string | undefined => {
+  const network = BUILT_IN_NETWORKS.find(item => item.chainId === chainId && DEX_API_CONFIG[item.id]?.swap);
+
+  return network ? DEX_API_CONFIG[network.id].swap?.wrappedNative.tokenPath : undefined;
+};
+
+// Its amounts are native units, so it shows the native decimals; the registry reports 0 on gnoland-1.
+export const withWrappedNativeDecimals = <T extends Token>(token: T, network: Network): T =>
+  token.id === getWrappedNativeTokenPath(network.chainId) ? { ...token, decimals: getNativeTokenFor(network).decimals } : token;
+
 // URL template placeholders an onramp provider may use; values are URL-encoded on substitution.
 export const ONRAMP_PLACEHOLDERS = ['address', 'amount', 'currency', 'asset'] as const;
 

@@ -688,7 +688,7 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
     await screen.findByRole('button', { name: 'Send 1 GNOT' });
-    expect(transactionService.createTransferDraft).toHaveBeenCalledWith(expect.objectContaining({ toAddress: RECIPIENT, amount: '1000000', token: GNOT }));
+    expect(transactionService.prepareTransfer).toHaveBeenCalledWith(expect.objectContaining({ toAddress: RECIPIENT, amount: '1000000', token: GNOT }));
 
     route.params.toAddress = other;
     await rerender();
@@ -697,7 +697,7 @@ describe('SendAmountScreen', () => {
     expect(screen.queryByLabelText(`To, ${other}`)).toBeNull();
     await fireEvent.press(screen.getByTestId('review-confirm'));
 
-    const built = await transactionService.createTransferDraft.mock.results[0].value;
+    const { draft: built } = await transactionService.prepareTransfer.mock.results[0].value;
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][0]).toMatchObject({ messages: built.messages, memo: built.memo });
@@ -727,12 +727,12 @@ describe('SendAmountScreen', () => {
     const { transactionService } = await setup(undefined, { tokenId: FOO.id });
 
     jest.mocked(useWalletAssets).mockReturnValue({ ...assets, assets: [...assets.assets, { ...assets.assets[0], token: FOO, quantityLabel: '100 FOO' }] });
-    transactionService.createTransferDraft.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_TOKEN, 'FOO details don’t match the chain. Sending is blocked for this token.'));
+    transactionService.prepareTransfer.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_TOKEN, 'FOO details don’t match the chain. Sending is blocked for this token.'));
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
 
     expect(await screen.findByText('FOO details don’t match the chain. Sending is blocked for this token.')).toBeTruthy();
-    expect(transactionService.createTransferDraft).toHaveBeenCalledWith(expect.objectContaining({ token: FOO, amount: '1000000' }));
+    expect(transactionService.prepareTransfer).toHaveBeenCalledWith(expect.objectContaining({ token: FOO, amount: '1000000' }));
     expect(screen.queryByTestId('review-confirm')).toBeNull();
     expect(transactionService.estimateFee).not.toHaveBeenCalled();
     expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
@@ -744,7 +744,7 @@ describe('SendAmountScreen', () => {
     expect(screen.getByText(/This token isn’t in your token list/)).toBeTruthy();
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
-    expect(transactionService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.prepareTransfer).not.toHaveBeenCalled();
   });
 });
 

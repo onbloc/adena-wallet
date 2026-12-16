@@ -369,6 +369,21 @@ describe('SwapService', () => {
         .resolves.toMatchObject({ input: { id: WUGNOT, decimals: 6 } });
       await expectCode(service.prepare({ account, network, input: { ...wugnot, decimals: 0 }, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
     });
+
+    it('wraps into and routes to wugnot although its registry reports 0', async () => {
+      const { service, network, account, gnot, gns, tokens } = await setup({ decimals: { [WUGNOT]: 0 }, grc20Balances: { [GNS]: '100000000' } });
+      const wugnot = tokens.find(token => token.id === WUGNOT)!;
+      const wrap = await service.getQuote({ network, input: gnot, output: wugnot, exactType: 'EXACT_IN', amount: '2500000' });
+
+      await expect(service.prepare({ account, network, input: gnot, output: wugnot, quote: wrap, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ output: { id: WUGNOT, decimals: 6 } });
+
+      const route = await service.getQuote({ network, input: gns, output: wugnot, exactType: 'EXACT_IN', amount: '1000000' });
+
+      expect(route.kind).toBe('route');
+      await expect(service.prepare({ account, network, input: gns, output: wugnot, quote: route, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ output: { id: WUGNOT, decimals: 6 } });
+    });
   });
 
   describe('approve form', () => {
@@ -404,6 +419,19 @@ describe('SwapService', () => {
 
       expect(tx.messages[0].type_url).toBe('/vm.m_call');
       expect([approve.pkg_path, approve.func, approve.args]).toEqual(['gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '1000000']]);
+    });
+
+    it('approves through the registry when the curated approve uses an opaque token selector', async () => {
+      const opaque = { tokens: [], complete: true, routes: { [GNS]: { approve: { name: 'Approve', args: ['0000001', '$spender', '$amount'] } } } };
+
+      jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockResolvedValue(opaque);
+      const env = await setup({ grc20Balances: { [GNS]: '100000000' } });
+      const quote = await env.service.getQuote({ network: env.network, input: env.gns, output: env.gnot, exactType: 'EXACT_IN', amount: '1000000' });
+      const prepared = await env.service.prepare({ account: env.account, network: env.network, input: env.gns, output: env.gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+      const [approve] = prepared.draft.messages as { type: string; value: { package?: { files: { body: string }[] } } }[];
+
+      expect(approve.type).toBe('/vm.m_run');
+      expect(approve.value.package?.files[0].body).toContain(`grc20reg0.Approve(0, cur, "${GNS}", address("${ROUTER_ADDRESS}"), 1000000)`);
     });
 
     it('refuses to sign messages that differ from the reviewed draft', async () => {

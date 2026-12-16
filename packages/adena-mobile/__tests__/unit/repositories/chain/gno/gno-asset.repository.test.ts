@@ -325,6 +325,18 @@ describe('GnoAssetRepository', () => {
         .resolves.toMatchObject({ token: { id: FOO, symbol: 'FOO2', name: 'Chain Foo', decimals: 6 } });
     });
 
+    it('cleans the registry labels like API labels and blocks unusable ones', async () => {
+      const { repository, gno } = setup();
+
+      gno.state.evaluate = onChainFoo(6, 'F\u202eOO', 'Chain\u200b Foo\u0007');
+      await expect(repository.buildTransfer({ ...params, token: fooToken })).resolves.toMatchObject({ token: { symbol: 'FOO', name: 'Chain Foo' } });
+
+      for (const symbol of ['F O O', 'FOOOOOOOOOOOOOOOO', '\u202e']) {
+        gno.state.evaluate = onChainFoo(6, symbol);
+        await expect(repository.buildTransfer({ ...params, token: fooToken })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+      }
+    });
+
     it('blocks a token whose listed decimals differ from the chain', async () => {
       const { repository, http } = setupFoo(4);
 

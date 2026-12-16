@@ -4,7 +4,7 @@ import { AppError, AppErrorCode } from '../../../core/errors';
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token, TokenType } from '../../../domain/token';
 import { OnblocApiClient } from '../../../infrastructure/http/onbloc-api.client';
-import { BUILT_IN_NETWORKS, DEX_API_CONFIG, DexApiConfigMap, getGrc20RegistryConfig, getNativeTokenFor } from '../../../resources';
+import { getGrc20RegistryConfig, getNativeTokenFor, getWrappedNativeTokenPath, withWrappedNativeDecimals } from '../../../resources';
 import { parseCoin } from '../../../utils/amount';
 import { AssetRepository, BuiltTransfer, RegistryPage, TransferParams } from '../asset-repository';
 import { verifyChainToken } from './gno-chain-token';
@@ -30,7 +30,6 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
     private readonly tokenResources: GnoTokenResourceRepository,
     private readonly registry: GnoGrc20Registry,
     private readonly api: OnblocApiClient,
-    private readonly dexConfig: DexApiConfigMap = DEX_API_CONFIG,
   ) {}
 
   // Rejects when the GRC20 list is unavailable, so callers do not mistake it for delistings.
@@ -100,7 +99,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
           return null;
         }
 
-        return overlay({
+        return withWrappedNativeDecimals(overlay({
           id,
           networkId: network.id,
           family: ChainFamily.GNO,
@@ -111,7 +110,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
           pkgPath: asset.packagePath || parsed.pkgPath,
           imageUrl: asset.logoUrl ?? undefined,
           isNative: false,
-        }, curated);
+        }, curated), network);
       })
       .filter((token): token is Token => token !== null);
   }
@@ -165,10 +164,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
     }
 
     // The review formats the raw amount with the token's decimals and names it by its symbol, so both come from the chain.
-    // By chain id, so a custom network on the same chain sends wugnot too.
-    const dexNetwork = BUILT_IN_NETWORKS.find(item => item.chainId === network.chainId && this.dexConfig[item.id]);
-    const wrappedNative = dexNetwork ? this.dexConfig[dexNetwork.id].swap?.wrappedNative.tokenPath : undefined;
-    const verified = await verifyChainToken(token, network, wrappedNative, () => this.findChainToken(token.id, network));
+    const verified = await verifyChainToken(token, network, getWrappedNativeTokenPath(network.chainId), () => this.findChainToken(token.id, network));
 
     if (!verified) {
       throw new AppError(AppErrorCode.INVALID_TOKEN, `${token.symbol} details don’t match the chain. Sending is blocked for this token.`);
