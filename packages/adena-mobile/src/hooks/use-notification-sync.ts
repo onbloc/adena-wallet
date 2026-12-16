@@ -4,6 +4,7 @@ import { AppState } from 'react-native';
 import { useContainer } from '../di/container-provider';
 import { navigationRef } from '../navigation/navigation-ref';
 import { PushMessage } from '../services/notification.service';
+import { useDappRequestStore } from '../stores/dapp-request.store';
 import { SessionStatus, useSessionStore } from '../stores/session.store';
 import { useToastStore } from '../stores/toast.store';
 
@@ -84,6 +85,8 @@ export const useNotificationSync = (navigationReady: boolean): void => {
     return notificationService.onNotificationOpened(setOpened);
   }, [notificationService]);
 
+  const dappRequestActive = useDappRequestStore(state => state.active !== null);
+
   // A tapped push waits for unlock, then switches to its account when it is on the current network.
   useEffect(() => {
     if (!opened || opened === handledRef.current || !unlocked || !navigationReady || !navigationRef.isReady()) {
@@ -93,12 +96,18 @@ export const useNotificationSync = (navigationReady: boolean): void => {
     // The same tap can come from the launch read and the opened listener.
     const sameTap = opened.messageId !== undefined && opened.messageId === handledRef.current?.messageId;
 
-    handledRef.current = opened;
-
     // A relay request is shown by the relay once the app reconnects.
     if (sameTap || isRelayPush(opened)) {
+      handledRef.current = opened;
       return;
     }
+
+    // A dApp request on screen is answered first; the whole tap, account switch included, waits until it closes.
+    if (useDappRequestStore.getState().active) {
+      return;
+    }
+
+    handledRef.current = opened;
 
     const network = networkService.getCurrentNetwork();
     const { address, chainId } = opened.data;
@@ -109,9 +118,7 @@ export const useNotificationSync = (navigationReady: boolean): void => {
       useSessionStore.getState().bumpRevision();
     }
 
-    // A dApp request on screen is answered first. Otherwise back to the existing Home: a plain navigate stacks a second one.
-    if (!navigationRef.getRootState()?.routes.some(route => route.name === 'DappRequest')) {
-      navigationRef.navigate('Main', { screen: 'Wallet', params: { tab: 'activity' } }, { pop: true });
-    }
-  }, [accountService, navigationReady, networkService, opened, unlocked]);
+    // Back to the existing Home: a plain navigate stacks a second one.
+    navigationRef.navigate('Main', { screen: 'Wallet', params: { tab: 'activity' } }, { pop: true });
+  }, [accountService, dappRequestActive, navigationReady, networkService, opened, unlocked]);
 };
