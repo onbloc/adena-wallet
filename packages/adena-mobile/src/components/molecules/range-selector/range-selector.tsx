@@ -45,7 +45,7 @@ export const RangeSelector = <T extends string>({ options, selected, onSelect, v
             style={stylePressable}
           >
             {variant === 'text'
-              ? <Text variant='meta' color={active ? 'primary' : 'secondary'} style={active && styles.textActive}>{option}</Text>
+              ? <Text variant='meta' color={active ? 'primary' : 'secondary'}>{option}</Text>
               : <Text variant='tab' color={active ? 'inverse' : 'primary'}>{option}</Text>}
           </Pressable>
         );

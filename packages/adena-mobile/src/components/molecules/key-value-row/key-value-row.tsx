@@ -24,7 +24,7 @@ export const KeyValueRow = ({ label, value, emphasis = false, labelEmphasis = fa
     <Text variant={labelEmphasis ? 'row' : 'meta'} color={labelEmphasis ? 'primary' : 'secondary'}>{label}</Text>
     <View style={[styles.valueGroup, multiline ? styles.valueGroupStacked : styles.value]}>
       <Text
-        variant={emphasis && !labelEmphasis ? 'row' : 'meta'}
+        variant={emphasis && !labelEmphasis ? 'row' : 'input'}
         color={labelEmphasis ? 'secondary' : 'primary'}
         tabular
         selectable
