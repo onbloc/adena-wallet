@@ -53,6 +53,13 @@ describe('ReceiveScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
   });
 
+  it('scans for the route that asked when opened from a recipient scan', async () => {
+    const { navigation } = await setup({ view: 'qr', returnKey: 'SendRecipient-1' });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan a QR code' }));
+    expect(navigation.replace).toHaveBeenCalledWith('QrScanner', { returnKey: 'SendRecipient-1' });
+  });
+
   it('opens straight on the QR code when asked', async () => {
     await setup({ view: 'qr' });
 

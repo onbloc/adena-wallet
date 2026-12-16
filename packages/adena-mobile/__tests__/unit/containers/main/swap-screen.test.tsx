@@ -8,6 +8,7 @@ import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../../src/queries/query-keys';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { BiometricOutcome } from '../../../../src/security/memory-secure-store';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
@@ -858,6 +859,46 @@ describe('SwapScreen', () => {
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
   });
 
+  it('leaves the submitting review as an unknown outcome when the node never answers the broadcast', async () => {
+    const { env, account, network } = await setup();
+    const provider = await env.gno.factory();
+
+    provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
+      env.gno.state.broadcasts.push(encoded);
+    });
+
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    const confirm = await screen.findByTestId('review-confirm', undefined, LOOKUP);
+
+    try {
+      // Faked from the tap on, so the broadcast deadline runs on the fake clock.
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      await fireEvent.press(confirm);
+
+      while (env.gno.state.broadcasts.length === 0) {
+        await act(() => jest.advanceTimersByTimeAsync(0));
+      }
+
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+      expect(screen.getByText('Submitting swap…')).toBeTruthy();
+      await act(() => jest.advanceTimersByTimeAsync(1));
+    }
+    finally {
+      jest.useRealTimers();
+    }
+
+    expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+    expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+    expect(screen.queryByText('Submitting swap…')).toBeNull();
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
   it('replaces a replaceable pending tx pinned to its sequence and clears the record', async () => {
     const { env, account, network } = await setup({}, undefined, ({ env: testEnv, account: sender, network: current }) => {
       // Off chain and signed with the current on-chain sequence (3 in the fake node).
@@ -1152,6 +1193,27 @@ describe('SwapScreen wrap', () => {
     await press('Review unwrap');
     expect(await screen.findByText('You’re unwrapping', undefined, LOOKUP)).toBeTruthy();
   });
+
+  // gnoland-1 BUBBLE: the plain token is read from its own realm, as grc20reg does not list it.
+  it('confirms a BUBBLE wrap covered by the balance it shows', async () => {
+    const BUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE';
+    const WBUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE';
+    const { env } = await setup({ unregistered: [BUBBLE], realmBalances: { 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble': '5000000' } });
+
+    await screen.findByLabelText('Balance 100', undefined, LOOKUP);
+    await press('Token to sell, GNOT');
+    await fireEvent.press(await screen.findByTestId(`swap-token-${BUBBLE}`, undefined, LOOKUP));
+    await fireEvent.press(screen.getByTestId('swap-select-buy'));
+    await fireEvent.press(await screen.findByTestId(`swap-token-${WBUBBLE}`, undefined, LOOKUP));
+    await screen.findByLabelText('Balance 5', undefined, LOOKUP);
+    await typeAmount('5');
+    await screen.findByText('Review wrap', undefined, LOOKUP);
+    await press('Review wrap');
+    await screen.findByText('You’re wrapping', undefined, LOOKUP);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1), LOOKUP);
+    expect(screen.queryByText('Insufficient BUBBLE balance')).toBeNull();
+  });
 });
 
 describe('SwapScreen review', () => {
@@ -1182,6 +1244,21 @@ describe('SwapScreen review', () => {
     else {
       expect(screen.queryByText('Storage deposit')).toBeNull();
     }
+  });
+
+  it('discloses an unestimated storage deposit without Show more', async () => {
+    const { env } = await setup();
+
+    jest.spyOn(env.container.transactionService, 'estimateFee')
+      .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, storageDepositUnknown: true });
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+
+    expect(screen.getByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText('Not estimated')).toBeTruthy();
   });
 
   it('reviews the requested exact output when the dry run rounds one unit below it', async () => {

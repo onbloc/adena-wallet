@@ -116,7 +116,8 @@
         "AdenaCloudBackup": "AdenaCloudBackup",
         "AdenaLaunchNotification": "AdenaLaunchNotification",
         "AdenaQrImageScanner": "AdenaQrImageScanner",
-        "AdenaSecureClipboard": "AdenaSecureClipboard"
+        "AdenaSecureClipboard": "AdenaSecureClipboard",
+        "AdenaStrictHttp": "AdenaStrictHttp"
       }
     }
   },

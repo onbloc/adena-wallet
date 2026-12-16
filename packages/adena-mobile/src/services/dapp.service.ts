@@ -396,6 +396,9 @@ export class DappService {
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
 
+      // A tx left pending earlier (e.g. a timed-out broadcast) may have settled since; still unknown, it keeps blocking.
+      await this.transactionService.reconcilePending(account, network).catch(() => undefined);
+
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
         onSigned: hash => this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId }),

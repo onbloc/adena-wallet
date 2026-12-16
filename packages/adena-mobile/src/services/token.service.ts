@@ -5,7 +5,7 @@ import { ManagedToken, Token, TokenSource } from '../domain/token';
 import { RegistryPage } from '../repositories/chain/asset-repository';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { TokenListRepository } from '../repositories/token-list.repository';
-import { getDefaultTokensFor, getNativeTokenFor } from '../resources';
+import { getDefaultTokensFor, getNativeTokenFor, withWrappedNativeDecimals } from '../resources';
 import { AccountService } from './account.service';
 
 const toManaged = (token: Token, source: ManagedToken['source'], visible = true): ManagedToken => ({ ...token, source, visible });
@@ -34,7 +34,8 @@ export class TokenService {
     getDefaultTokensFor(network).forEach((token) => {
       byId.set(token.id, toManaged({ ...token, ...curated?.find(item => item.id === token.id) }, 'default'));
     });
-    stored.filter(token => !token.isNative).forEach(token => byId.set(token.id, token));
+    // A wugnot saved with its registry decimals (0) gets the native ones back.
+    stored.filter(token => !token.isNative).forEach(token => byId.set(token.id, withWrappedNativeDecimals(token, network)));
     discovered.forEach((token) => {
       if (!byId.has(token.id)) {
         byId.set(token.id, toManaged(token, TokenSource.DISCOVERED));
@@ -71,7 +72,7 @@ export class TokenService {
     const coins = getDefaultTokensFor(network).map(token => toManaged(token, TokenSource.DEFAULT));
     const stored = (this.tokenListRepository.get(account.id, network.id) ?? []).filter(token => !coins.some(coin => coin.id === token.id));
 
-    return [...coins, ...stored];
+    return [...coins, ...stored.map(token => withWrappedNativeDecimals(token, network))];
   }
 
   getStoredToken(account: Account, network: Network, tokenId: string): ManagedToken | undefined {
@@ -81,7 +82,9 @@ export class TokenService {
       return toManaged(coin, TokenSource.DEFAULT);
     }
 
-    return this.tokenListRepository.get(account.id, network.id)?.find(token => token.id === tokenId);
+    const stored = this.tokenListRepository.get(account.id, network.id)?.find(token => token.id === tokenId);
+
+    return stored && withWrappedNativeDecimals(stored, network);
   }
 
   setVisibility(account: Account, network: Network, tokenId: string, visible: boolean): void {

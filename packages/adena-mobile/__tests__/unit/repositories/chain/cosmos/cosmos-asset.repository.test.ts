@@ -58,10 +58,11 @@ describe('CosmosAssetRepository', () => {
     const { repository } = setup();
     const [atone] = await repository.getCuratedTokens(network);
 
-    await expect(repository.buildTransferMessages({ network, fromAddress: ADDRESS, toAddress: 'atone1to', token: atone, amount: '1000' })).resolves.toEqual([
-      { type: 'cosmos-sdk/MsgSend', value: { from_address: ADDRESS, to_address: 'atone1to', amount: [{ denom: 'uatone', amount: '1000' }] } },
-    ]);
-    await expect(repository.buildTransferMessages({ network, fromAddress: ADDRESS, toAddress: 'atone1to', token: { ...atone, id: 'ibc/X', denom: undefined }, amount: '1' }))
-      .resolves.toMatchObject([{ value: { amount: [{ denom: 'ibc/X', amount: '1' }] } }]);
+    await expect(repository.buildTransfer({ network, fromAddress: ADDRESS, toAddress: 'atone1to', token: atone, amount: '1000' })).resolves.toEqual({
+      messages: [{ type: 'cosmos-sdk/MsgSend', value: { from_address: ADDRESS, to_address: 'atone1to', amount: [{ denom: 'uatone', amount: '1000' }] } }],
+      token: atone,
+    });
+    await expect(repository.buildTransfer({ network, fromAddress: ADDRESS, toAddress: 'atone1to', token: { ...atone, id: 'ibc/X', denom: undefined }, amount: '1' }))
+      .resolves.toMatchObject({ messages: [{ value: { amount: [{ denom: 'ibc/X', amount: '1' }] } }] });
   });
 });

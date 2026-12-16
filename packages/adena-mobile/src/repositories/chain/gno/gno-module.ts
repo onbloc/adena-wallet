@@ -14,16 +14,18 @@ import { GnoHistoryRepository } from './history/gno-history.repository';
 
 export interface GnoModuleDeps {
   providerFactory: GnoProviderFactory;
+  // Redirect-refusing transport for signed fee probes; absent, code-bearing txs use the static gas table.
+  signedProbeProviderFactory?: GnoProviderFactory;
   http: HttpClient;
 }
 
-export const createGnoModule = ({ providerFactory, http }: GnoModuleDeps): ChainModule => {
+export const createGnoModule = ({ providerFactory, signedProbeProviderFactory, http }: GnoModuleDeps): ChainModule => {
   const api = new OnblocApiClient(http);
   const tokenResources = new GnoTokenResourceRepository(http);
 
   return {
     family: ChainFamily.GNO,
-    chain: new GnoChainRepository(providerFactory),
+    chain: new GnoChainRepository(providerFactory, undefined, undefined, { signedProbeProviderFactory }),
     assets: new GnoAssetRepository(providerFactory, tokenResources, new GnoGrc20Registry(providerFactory), api),
     swap: new GnoSwapRepository(providerFactory, new GnoswapApiClient(http), tokenResources),
     nfts: new GnoNftRepository(providerFactory, api, tokenResources),

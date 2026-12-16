@@ -138,6 +138,14 @@ describe('SendAmountPage', () => {
     expect(screen.queryByRole('keyboardkey', { name: '1' })).toBeNull();
   });
 
+  it('warns before confirmation only when the storage deposit could not be estimated', async () => {
+    await renderPage(<SendAmountPage {...props({ review: review({ storageDepositUnknown: true }) })} />);
+    expect(screen.getByText('Storage deposit not estimated')).toBeTruthy();
+
+    await renderPage(<SendAmountPage {...props({ review: review() })} />);
+    expect(screen.queryByText('Storage deposit not estimated')).toBeNull();
+  });
+
   it('shows the short address as the recipient without a name', async () => {
     await renderPage(<SendAmountPage {...props({ review: review() })} />);
 
