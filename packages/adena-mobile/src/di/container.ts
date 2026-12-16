@@ -12,7 +12,7 @@ import { BiometricCredentialRepository, SecureBiometricCredentialRepository } fr
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
 import { createCosmosModule } from '../repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../repositories/chain/gno/gno-module';
-import { createCachedGnoProviderFactory } from '../repositories/chain/gno/gno-provider';
+import { createCachedGnoProviderFactory, createNoRedirectGnoProviderFactory, NoRedirectPost } from '../repositories/chain/gno/gno-provider';
 import { StorageCloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { CloudBackupProvider, CloudBackupStore } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
@@ -78,6 +78,8 @@ export interface Infrastructure {
   transactionBiometricRepository?: BiometricCredentialRepository;
   vaultCipher?: VaultCipher;
   http?: HttpClient;
+  // Native POST that refuses redirects; without it no signed fee probe is ever sent.
+  noRedirectPost?: NoRedirectPost;
   chainModules?: ChainModule[];
   priceRepository?: PriceRepository;
   // Mock by default until a market data source is chosen.
@@ -149,7 +151,11 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const http = infra.http ?? new FetchHttpClient();
   // Networks of families without a registered module are filtered out by NetworkService.
   const defaultModules = [
-    createGnoModule({ providerFactory: createCachedGnoProviderFactory(), http }),
+    createGnoModule({
+      providerFactory: createCachedGnoProviderFactory(),
+      signedProbeProviderFactory: infra.noRedirectPost && createNoRedirectGnoProviderFactory(infra.noRedirectPost),
+      http,
+    }),
     ...(FEATURES.atomone ? [createCosmosModule({ http })] : []),
   ];
   const chainRegistry = new ChainRegistry(infra.chainModules ?? defaultModules);
@@ -226,7 +232,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     addressBookService: overrides.addressBookService
       ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry),
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
-    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
+    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, accountService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,

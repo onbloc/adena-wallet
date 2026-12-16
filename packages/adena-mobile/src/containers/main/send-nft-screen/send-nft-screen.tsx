@@ -6,13 +6,14 @@ import { SendNftPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
-import { FeeEstimate } from '../../../domain/fee';
+import { FeeEstimate, storageDepositOf } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
@@ -31,6 +32,7 @@ interface PreparedNftTransfer {
 }
 
 export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendNft'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { collection, item, scannedAddress } = route.params;
   const { nftService, transactionService, accountService, addressBookService, chainRegistry } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
@@ -76,8 +78,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'nft-items'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     showToast('NFT sent', 'success');
-    navigation.popToTop();
-  }, [navigation, queryClient, showToast]);
+    whenOnTop(() => navigation.popToTop());
+  }, [navigation, queryClient, showToast, whenOnTop]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
@@ -90,7 +92,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
 
       // The storage deposit is paid in the fee token on top of the fee, as for token sends.
-      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, prepared.estimate.storageDeposit);
+      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, storageDepositOf(prepared.estimate));
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
     },
   });
@@ -170,7 +172,9 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   const deposit = prepared?.estimate.storageDeposit ?? '0';
   const feeToken = prepared?.network.feeToken;
-  const storageDeposit = feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
+  const storageDeposit = prepared?.estimate.storageDepositUnknown
+    ? 'Not estimated'
+    : feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
 
   return (
     <SendNftPage

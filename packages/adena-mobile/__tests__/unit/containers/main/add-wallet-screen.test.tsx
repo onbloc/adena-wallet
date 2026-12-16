@@ -30,7 +30,7 @@ describe('AddWalletScreen', () => {
     const { Wrapper } = createWrapper({ ...env.container });
     const Screen = AddWalletScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
-    await render(<SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}><Wrapper><Screen navigation={{ navigate: jest.fn(), replace: jest.fn(), goBack: jest.fn() }} route={{ key: 'AddWallet', name: 'AddWallet' }} /></Wrapper></SafeAreaProvider>);
+    await render(<SafeAreaProvider initialMetrics={SAFE_AREA_METRICS}><Wrapper><Screen navigation={{ navigate: jest.fn(), replace: jest.fn(), goBack: jest.fn(), isFocused: () => true, addListener: () => () => undefined }} route={{ key: 'AddWallet', name: 'AddWallet' }} /></Wrapper></SafeAreaProvider>);
     const { onCreate } = mockPage.props!;
 
     // Both taps reach the same handler before React re-renders with `adding`.
