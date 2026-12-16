@@ -1,9 +1,9 @@
 name: Mobile Beta
 
 # Uploads adena-mobile to TestFlight and the Play internal testing track.
-# Runs only from a release tag (adena-wallet/mobile-vX.Y.Z[-label]) whose commit
-# is on MOBILE_RELEASE_BRANCH; scripts/check-beta-release.sh enforces it and the
-# STORE_SUBMITTERS / STORE_SUBMITTER_TEAM allow-list in every upload attempt.
+# Runs only from a release tag (adena-wallet/mobile-vX.Y.Z[-label]);
+# scripts/check-beta-release.sh enforces it and the STORE_SUBMITTERS /
+# STORE_SUBMITTER_TEAM allow-list in every upload attempt.
 # Setup and secrets: packages/adena-mobile/README.md, "Beta uploads".
 on:
   push:
@@ -65,14 +65,10 @@ jobs:
         env:
           ACTOR: ${{ github.triggering_actor }}
           REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-          REPO: ${{ github.repository }}
           ORG: ${{ github.repository_owner }}
-          RELEASE_BRANCH: ${{ vars.MOBILE_RELEASE_BRANCH || 'main' }}
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
           TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
-          REPO_TOKEN: ${{ github.token }}
         run: scripts/check-beta-release.sh
 
       - uses: ./.github/actions/setup
@@ -166,14 +162,10 @@ jobs:
         env:
           ACTOR: ${{ github.triggering_actor }}
           REF: ${{ github.ref }}
-          SHA: ${{ github.sha }}
-          REPO: ${{ github.repository }}
           ORG: ${{ github.repository_owner }}
-          RELEASE_BRANCH: ${{ vars.MOBILE_RELEASE_BRANCH || 'main' }}
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
           TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
-          REPO_TOKEN: ${{ github.token }}
         run: scripts/check-beta-release.sh
 
       - uses: ./.github/actions/setup

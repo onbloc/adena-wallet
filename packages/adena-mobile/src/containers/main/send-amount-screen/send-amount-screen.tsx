@@ -19,6 +19,7 @@ import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
@@ -46,6 +47,7 @@ interface PreparedTransfer {
 const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
 
 export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { toAddress } = route.params;
   const { transactionService, accountService, addressBookService } = useContainer();
   const wallet = useWalletAssets();
@@ -148,8 +150,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     sentRef.current = null;
     reviewingRef.current = false;
     setPrepared(null);
-    navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } });
-  }, [navigation, queryClient, showToast]);
+    whenOnTop(() => navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
+  }, [navigation, queryClient, showToast, whenOnTop]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
@@ -227,6 +229,19 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       setPrepared(null);
     }
   }), [navigation, resetSend]);
+
+  // Back to the recipient step; a send started elsewhere (e.g. a profile) opens that step in its place.
+  const handleChangeRecipient = (): void => {
+    const routes = navigation.getState().routes;
+    const index = routes.findIndex(item => item.key === route.key);
+
+    if (routes[index - 1]?.name === 'SendRecipient') {
+      navigation.goBack();
+    }
+    else if (!reviewingRef.current) {
+      navigation.replace('SendRecipient', requestedTokenId ? { tokenId: requestedTokenId } : undefined);
+    }
+  };
 
   const handleKeyPress = (key: KeypadKey): void => {
     prepare.reset();
@@ -332,7 +347,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       recipientLabel={recipientName ?? 'Recipient'}
       recipientCaption={recipientCaption}
       feeLabel={previewFee}
-      onChangeRecipient={navigation.goBack}
+      onChangeRecipient={handleChangeRecipient}
       error={tokenUnavailable
         ? 'This token isn’t in your token list. Turn it on in Manage tokens or pick another token.'
         : exceedsBalance

@@ -25,7 +25,7 @@ import { BigNumber } from '../../../utils/big-number';
 import { ChainRepository, SigningKey, SimulationSigner } from '../chain-repository';
 import { parseGnoMessages } from './gno-message-parser';
 import { GnoMemPackage, GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
-import { GnoProvider, GnoProviderFactory } from './gno-provider';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS, GnoProvider, GnoProviderFactory, withTimeout } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
 import {
@@ -120,6 +120,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
   constructor(
     private readonly providerFactory: GnoProviderFactory,
     private readonly feePolicy: GnoFeePolicy = DEFAULT_GNO_FEE_POLICY,
+    private readonly broadcastTimeoutMs = DEFAULT_GNO_BROADCAST_TIMEOUT_MS,
   ) {}
 
   private provider(network: Network): Promise<GnoProvider> {
@@ -387,7 +388,8 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     });
 
     try {
-      const result = await provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT);
+      // A node that never answers must not hold the send open; the timeout lands below as an unknown outcome.
+      const result = await withTimeout(provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT), this.broadcastTimeoutMs, 'sendTransaction');
 
       return { hash: result.hash, height: result.height, data: result.deliver_tx.ResponseBase.Data ?? undefined, committed: true };
     }

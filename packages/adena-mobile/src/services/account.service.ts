@@ -351,7 +351,8 @@ export class AccountService {
   }
 
   // Adds a view-only account for an address (any case, canonicalized to the `g` prefix) and selects it.
-  addWatchAccount(address: string, network: Network, name?: string): Promise<WatchAccount> {
+  // `select: false` leaves the current account as it is, e.g. while a dApp request bound to it is open.
+  addWatchAccount(address: string, network: Network, name?: string, { select = true } = {}): Promise<WatchAccount> {
     return this.mutations.run(async () => {
       const canonical = normalizeAddress(address, WATCH_ADDRESS_PREFIX);
 
@@ -375,7 +376,11 @@ export class AccountService {
       };
 
       this.accountRepository.saveAccounts([...accounts, account]);
-      this.accountRepository.setCurrentAccountId(account.id);
+
+      if (select) {
+        this.accountRepository.setCurrentAccountId(account.id);
+      }
+
       return account;
     });
   }

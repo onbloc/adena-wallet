@@ -8,6 +8,8 @@ import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
+import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { PendingReconciliation } from '../../../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
@@ -57,7 +59,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
     walletService: { confirmTransactionBiometrics: async () => undefined },
   });
-  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
+  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
   const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };
   const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -196,6 +198,26 @@ describe('SendNftScreen', () => {
 
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
       expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the sending review once a broadcast the node never answers times out', async () => {
+      const { transactionService } = await setup();
+      const silent = new GnoChainRepository(async () => ({ sendTransaction: () => new Promise<never>(() => undefined) }) as never);
+
+      transactionService.signAndBroadcast.mockImplementationOnce(() => silent.broadcastTransaction({ encoded: 'AAAA' }, NETWORK));
+      await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+
+      expect(screen.getByTestId('review-confirm')).toBeTruthy();
+
+      await act(() => jest.advanceTimersByTimeAsync(1 + 500));
+
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Review transfer' }).props.accessibilityState?.disabled).toBe(true);
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     });
 
     it('waits for a tx only accepted into the mempool, then reports it once committed', async () => {

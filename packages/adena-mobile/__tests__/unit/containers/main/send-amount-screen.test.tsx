@@ -22,6 +22,8 @@ import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { StorageKey } from '../../../../src/migration/storage-keys';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry';
+import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
@@ -68,6 +70,9 @@ const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   refetch: jest.fn(),
 } as unknown as ReturnType<typeof useWalletAssets>);
 
+// The route under the send screen: the recipient step, or e.g. a profile the send started from.
+let routeBelow = 'SendRecipient';
+
 const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}, client?: QueryClient) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
   const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
@@ -91,8 +96,16 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     addressBookService: { findByAddress: () => undefined },
     walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
-  const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
+  const navigation = {
+    goBack: jest.fn(),
+    popTo: jest.fn(),
+    replace: jest.fn(),
+    setOptions: jest.fn(),
+    addListener: jest.fn(() => () => undefined),
+    isFocused: jest.fn(() => true),
+    getState: jest.fn(() => ({ routes: [{ key: 'Main', name: 'Main' }, { key: 'below', name: routeBelow }, route] })),
+  };
   const Screen = SendAmountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   const tree = (): React.ReactElement => (
@@ -107,6 +120,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
 
 describe('SendAmountScreen', () => {
   beforeEach(() => {
+    routeBelow = 'SendRecipient';
     keyValueStore = new MemoryKeyValueStore();
     currentNetwork = NETWORK;
     currentAccount = ACCOUNT;
@@ -522,6 +536,56 @@ describe('SendAmountScreen', () => {
       return { ...second, ...real };
     };
 
+    // The real Gno adapter over a node that takes the broadcast and never answers.
+    const silentNode = async () => {
+      const first = await setup();
+      const real = realService();
+      const gno = new GnoChainRepository(async () => ({ sendTransaction: () => new Promise<never>(() => undefined) }) as never);
+
+      real.chain.broadcastTransaction.mockImplementation(() => gno.broadcastTransaction({ encoded: 'AAAA' }, NETWORK));
+      delegateTo(first.transactionService, real.service);
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      expect(real.chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+
+      return { ...first, ...real };
+    };
+
+    it('leaves the sending review once the broadcast wait ends, and blocks a re-send', async () => {
+      const { chain, transactionService } = await silentNode();
+
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+      expect(screen.getByTestId('review-confirm')).toBeTruthy();
+      expect(screen.queryByText(PENDING_NOTICE)).toBeNull();
+
+      await act(() => jest.advanceTimersByTimeAsync(1));
+
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toMatchObject({ hashes: ['H:1000000@3'] });
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the send blocked when the screen was left while the broadcast was still waiting', async () => {
+      const { chain } = await silentNode();
+
+      await restart();
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS));
+
+      const { transactionService } = await setup();
+
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
+
     it('allows only a pinned resend after a restart while the sequence is unchanged', async () => {
       const { chain, transactionService } = await killedBeforeBroadcast();
 
@@ -886,5 +950,24 @@ describe('SendAmountScreen when the selected network or account changes under th
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(navigation.popTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back to the recipient step to change the recipient', async () => {
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it('opens the recipient step in place of the send when it started from a profile', async () => {
+    routeBelow = 'AccountProfile';
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', undefined);
+    expect(navigation.goBack).not.toHaveBeenCalled();
   });
 });
