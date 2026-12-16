@@ -1,8 +1,9 @@
-import { isAppError, TransactionPendingError } from '../../../src/core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
-import { MAX_PROCESSED_REQUESTS, StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
+import { StorageKey } from '../../../src/migration/storage-keys';
+import { MAX_PROCESSED_REQUESTS, ProcessedOverflow, StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { catchError } from '../../helpers/service-fakes';
@@ -37,6 +38,8 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
         env.container.connectedAppService,
         new StorageProcessedDappRequestRepository(env.keyValueStore, now, undefined, maxEntries),
         now,
+        undefined,
+        new StorageProcessedDappRequestRepository(env.keyValueStore, now, undefined, maxEntries, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST),
       );
 
   env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
@@ -102,7 +105,7 @@ describe('dApp replay guard', () => {
     });
 
     await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
-    expect(outcomes.filter(outcome => outcome !== 'ok')).toEqual(['REQUEST_IN_PROGRESS']);
+    expect(outcomes.filter(outcome => outcome !== 'ok')).toEqual(['TOO_MANY_REQUESTS']);
   });
 
   it('refuses a new request before signing when every remembered request is still valid, and still answers the dApp', async () => {
@@ -114,11 +117,15 @@ describe('dApp replay guard', () => {
     const overflow = env.txRequest({ id: 'c' });
     const error = await catchError(() => env.approve(overflow));
 
-    expect(isAppError(error, 'REQUEST_IN_PROGRESS')).toBe(true);
+    expect(isAppError(error, 'TOO_MANY_REQUESTS')).toBe(true);
     expect(broadcast).not.toHaveBeenCalled();
     // Closing the sheet answers the dApp even though nothing more can be recorded.
-    expect(readResponse(env.service.fail(overflow, error))).toMatchObject({ requestId: 'c', status: 'failure', error: { code: 'REQUEST_IN_PROGRESS' } });
+    expect(readResponse(env.service.fail(overflow, error))).toMatchObject({ requestId: 'c', status: 'failure', error: { code: 'TOO_MANY_REQUESTS' } });
     expect(readResponse(env.service.reject(env.txRequest({ id: 'd' })))).toMatchObject({ requestId: 'd', status: 'failure', error: { code: 'USER_REJECTED' } });
+    // A rejection has its own room, so it is still remembered.
+    expect(readResponse(env.service.answerDuplicate(env.txRequest({ id: 'd' })))).toMatchObject({ error: { code: 'USER_REJECTED' } });
+    // An answer that may have broadcast still reaches the dApp when it cannot be recorded.
+    expect(readResponse(env.service.fail(env.txRequest({ id: 'e' }), new TransactionPendingError('HASH-E')))).toMatchObject({ requestId: 'e', data: { hash: 'HASH-E' } });
     expect(env.service.isProcessed(env.txRequest({ id: 'a' }))).toBe(true);
     expect(env.service.isProcessed(env.txRequest({ id: 'b' }))).toBe(true);
   });
@@ -126,7 +133,7 @@ describe('dApp replay guard', () => {
   it.each([
     ['a small store', 3],
     ['the default store', undefined],
-  ])('answers requests that never ran without using up %s, so a legitimate request still goes through', async (_, maxEntries) => {
+  ])('answers requests that never ran or were rejected without using up %s, so a legitimate request still goes through', async (_, maxEntries) => {
     const env = await setup({ maxEntries });
     const flood = (maxEntries ?? MAX_PROCESSED_REQUESTS) + 1;
     const stranger = (id: string) => env.parse({ id, callback: 'https://evil.example/cb', method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: START + HOUR, params: { messages: [] } });
@@ -142,9 +149,51 @@ describe('dApp replay guard', () => {
 
     expect(readResponse(await env.approve(env.txRequest({ id: 'legit' })))).toMatchObject({ requestId: 'legit', status: 'success', data: { hash: 'HASH' } });
     expect(env.service.isProcessed(env.txRequest({ id: 'legit' }))).toBe(true);
-    // Re-opening one of them simply asks again.
-    expect(env.service.isProcessed(env.txRequest({ id: 'rejected-0' }))).toBe(false);
+    // Failures that ran nothing are asked again; rejections are kept apart, the oldest pushed out first.
     expect(env.service.isProcessed(stranger('stranger-0'))).toBe(false);
+    expect(env.service.isProcessed(env.txRequest({ id: 'crashed-0' }))).toBe(false);
+    expect(env.service.isProcessed(env.txRequest({ id: 'rejected-0' }))).toBe(false);
+    expect(readResponse(env.service.answerDuplicate(env.txRequest({ id: `rejected-${flood - 1}` })))).toMatchObject({ error: { code: 'USER_REJECTED' } });
+  });
+
+  it('answers a redelivered rejected request with the rejection, never another approval, across a restart', async () => {
+    const first = await setup();
+    const broadcast = jest.spyOn(first.container.transactionService, 'signAndBroadcast');
+
+    expect(readResponse(first.service.reject(first.txRequest({ id: 'rejected' })))).toMatchObject({ error: { code: 'USER_REJECTED' } });
+    const relaunched = await setup({ relaunch: { secureStore: first.secureStore as never, keyValueStore: first.keyValueStore } });
+    const redelivered = relaunched.txRequest({ id: 'rejected' });
+
+    expect(relaunched.service.isProcessed(redelivered)).toBe(true);
+    expect(readResponse(relaunched.service.answerDuplicate(redelivered))).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+    expect(isAppError(await catchError(() => relaunched.approve(redelivered)), 'DUPLICATE_REQUEST')).toBe(true);
+    expect(readResponse(relaunched.service.fail(redelivered, new Error('crash')))).toMatchObject({ error: { code: 'USER_REJECTED' } });
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chain\'s verdict on a broadcast request, so reopening it never sends it again', async () => {
+    const first = await setup();
+    const broadcast = jest.spyOn(first.container.transactionService, 'broadcast').mockRejectedValueOnce(new AppError(AppErrorCode.TRANSACTION_FAILED, 'out of gas'));
+    const error = await catchError(() => first.approve(first.txRequest({ id: 'failed' })));
+
+    expect(isAppError(error, 'TRANSACTION_FAILED')).toBe(true);
+    expect(readResponse(first.service.fail(first.txRequest({ id: 'failed' }), error))).toMatchObject({ error: { code: 'TRANSACTION_FAILED', message: 'out of gas' } });
+    const relaunched = await setup({ relaunch: { secureStore: first.secureStore as never, keyValueStore: first.keyValueStore } });
+    const reopened = relaunched.txRequest({ id: 'failed' });
+
+    expect(readResponse(relaunched.service.answerDuplicate(reopened))).toMatchObject({ error: { code: 'TRANSACTION_FAILED', message: 'out of gas' } });
+    expect(isAppError(await catchError(() => relaunched.approve(reopened)), 'DUPLICATE_REQUEST')).toBe(true);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a request be approved again when its approval failed before anything was sent', async () => {
+    const env = await setup();
+    const request = env.txRequest({ id: 'retry' });
+
+    jest.spyOn(env.container.transactionService, 'sign').mockRejectedValueOnce(new AppError(AppErrorCode.NETWORK_ERROR, 'RPC unreachable'));
+    expect(isAppError(await catchError(() => env.approve(request)), 'NETWORK_ERROR')).toBe(true);
+    expect(env.service.isProcessed(request)).toBe(false);
+    expect(readResponse(await env.approve(request))).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
   });
 
   it('still remembers an answer that may have broadcast, and a request that reached approval', async () => {

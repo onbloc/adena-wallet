@@ -587,16 +587,17 @@ describe('DappService', () => {
       const otherOrigin = service.parseRequestUrl(buildDappRequestUrl(payload({ callback: 'exampleapp://cb' })));
 
       expect(service.isProcessed(request)).toBe(false);
-      // A rejection ran nothing, so reopening the request asks again.
+      // The user's rejection is final for this request.
       service.reject(request);
-      expect(service.isProcessed(request)).toBe(false);
-      service.approveConnect(request, service.resolveContext(request));
       expect(service.isProcessed(service.parseRequestUrl(buildDappRequestUrl(payload())))).toBe(true);
       expect(service.isProcessed(otherOrigin)).toBe(false);
       expect(readResponse(service.answerDuplicate(request))).toEqual({
-        requestId: 'req-1', status: 'failure', error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' },
+        requestId: 'req-1', status: 'failure', error: { code: 'USER_REJECTED', message: 'User rejected the request' },
       });
-      expect(readResponse(service.reject(request))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST' } });
+      expect(isAppError(await catchError(() => service.approveConnect(request, service.resolveContext(request))), 'DUPLICATE_REQUEST')).toBe(true);
+      service.approveConnect(otherOrigin, service.resolveContext(otherOrigin));
+      expect(readResponse(service.answerDuplicate(otherOrigin))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' } });
+      expect(readResponse(service.reject(otherOrigin))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST' } });
     });
 
     it('answers a duplicate of a pending broadcast with its hash', async () => {

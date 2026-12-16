@@ -1,8 +1,10 @@
 import { isAppError } from '../../../src/core/errors';
+import { StorageKey } from '../../../src/migration/storage-keys';
 import {
   MemoryProcessedDappRequestRepository,
   PROCESSED_REQUEST_CLOCK_SKEW_MS,
   ProcessedDappRequestState,
+  ProcessedOverflow,
   StorageProcessedDappRequestRepository,
 } from '../../../src/repositories/processed-dapp-request.repository';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
@@ -65,7 +67,7 @@ describe('StorageProcessedDappRequestRepository', () => {
       }
     })();
 
-    expect(isAppError(error, 'REQUEST_IN_PROGRESS')).toBe(true);
+    expect(isAppError(error, 'TOO_MANY_REQUESTS')).toBe(true);
     expect(['a', 'b', 'c'].map(key => repository.has(key))).toEqual([true, true, false]);
     // A kept key is still updated when full, and the stored list never grows past the cap.
     repository.set('a', { state: ProcessedDappRequestState.DONE, tx: { hash: 'HASH' } });
@@ -83,7 +85,21 @@ describe('StorageProcessedDappRequestRepository', () => {
     const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 1);
 
     repository.set('a', DONE);
-    expect(() => repository.set('b', record)).toThrow('Too many recent requests in Adena. Try again later.');
+    expect(() => repository.set('b', record)).toThrow('Too many requests in Adena in the last 2 days. Try again later.');
+  });
+
+  it('pushes out the oldest entry when evicting, under its own storage key', () => {
+    const store = new MemoryKeyValueStore();
+    const approvals = new StorageProcessedDappRequestRepository(store, Date.now, 60_000, 2);
+    const rejections = new StorageProcessedDappRequestRepository(store, Date.now, 60_000, 2, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST);
+
+    approvals.set('kept', DONE);
+    ['a', 'b', 'c'].forEach(key => rejections.set(key, DONE));
+    // An update of a kept key never pushes another out.
+    rejections.set('b', DONE);
+    expect(['a', 'b', 'c'].map(key => rejections.has(key))).toEqual([false, true, true]);
+    expect(JSON.parse(store.getString(StorageKey.PROCESSED_DAPP_REJECTIONS) ?? '[]')).toHaveLength(2);
+    expect([approvals.has('kept'), approvals.has('b'), rejections.has('kept')]).toEqual([true, false, false]);
   });
 
   it('makes room once older keys are past their retention', () => {

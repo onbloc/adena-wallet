@@ -5,6 +5,7 @@ import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client'
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
 import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
 import { RelayClient, WebSocketRelayClient } from '../infrastructure/relay/relay-client';
+import { StorageKey } from '../migration/storage-keys';
 import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
@@ -25,7 +26,7 @@ import { SecurePasswordAttemptRepository } from '../repositories/password-attemp
 import { PendingBroadcastRepository, StoragePendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { StoragePreferenceRepository } from '../repositories/preference.repository';
 import { ApiPriceRepository, PriceRepository } from '../repositories/price.repository';
-import { StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
+import { ProcessedOverflow, StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
 import { StorageRelaySessionRepository } from '../repositories/relay-session.repository';
 import { StorageTokenListRepository } from '../repositories/token-list.repository';
 import { SecureVaultRepository } from '../repositories/vault.repository';
@@ -245,6 +246,9 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
         new StorageProcessedDappRequestRepository(keyValueStore, infra.now),
         infra.now,
         request => relayService.assertActive(request),
+        new StorageProcessedDappRequestRepository(
+          keyValueStore, infra.now, undefined, undefined, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST,
+        ),
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
     migrationService,
