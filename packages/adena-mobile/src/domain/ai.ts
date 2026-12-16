@@ -29,6 +29,8 @@ export interface AiBalanceAsset {
   // Raw integer amount in the smallest unit.
   amount: string;
   decimals: number;
+  // Part of the balance may be locked until `endTime` (unknown when absent).
+  vesting?: { endTime?: string };
 }
 
 // A GRC20 token of a trend ranking. `path` is the realm path, which is what the app's own token list is keyed by.
@@ -176,20 +178,21 @@ export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
-    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
+    // `drawn`: the wallet drew a card (or a proposal) from the result, so the reply text only repeats it.
+    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string; drawn?: boolean }
     // A transaction the assistant prepared, to be reviewed before anything is signed.
     | { type: 'draft'; draft: AiDraft }
     | { type: 'session-proposal'; proposal: AiSessionProposal }
     | { type: 'swap-proposal'; proposal: AiSwapProposal }
     | { type: 'rate-limited'; retryAt?: number }
     // The NFTs an account owns, as the lookup returned them.
-    | { type: 'nfts'; address: string; items: AiNftRef[] }
+    | { type: 'nfts'; address: string; items: AiNftRef[]; partial?: boolean }
     // An account's recent transactions, mapped like the Activity tab does.
-    | { type: 'activities'; address?: string; activities: Activity[] }
+    | { type: 'activities'; address?: string; activities: Activity[]; partial?: boolean }
     // One transaction looked up by its hash, to be drawn in place like the Activity detail.
     | { type: 'transaction'; activity: Activity }
     // An account's verified balances, as the balance lookup returned them.
-    | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
+    | { type: 'balances'; account: string; assets: AiBalanceAsset[]; partial?: boolean }
     // An account's limit or DCA orders; `total` counts all the lookup's pages.
     | { type: 'orders'; address: string; orderKind: AiOrderKind; status: AiOrderListStatus; orders: AiOrder[]; total: number }
     | { type: 'order'; order: AiOrder }

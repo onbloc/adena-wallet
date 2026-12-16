@@ -13,6 +13,8 @@ import { useNftImages } from './use-nft-images';
 export interface ChatNftSet {
   address: string;
   items: AiNftRef[];
+  // Some of the account's NFTs are not listed.
+  partial?: boolean;
 }
 
 export interface ChatNftViews {

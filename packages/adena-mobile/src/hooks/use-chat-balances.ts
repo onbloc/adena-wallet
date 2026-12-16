@@ -13,6 +13,8 @@ import { useTokenListQuery, useTokenPricesQuery } from '../queries/token.queries
 export interface ChatBalanceSet {
   account: string;
   assets: AiBalanceAsset[];
+  // Some balances of the account are not listed.
+  partial?: boolean;
 }
 
 export interface ChatBalanceViews {

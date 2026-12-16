@@ -58,10 +58,12 @@ const toBalances = (data: Json, account: string): AiCardEvent | null => {
       return [];
     }
 
-    return [{ kind: assetId === NATIVE_DENOM ? 'native' : 'token', assetId, symbol, amount, decimals }];
+    const vesting = isRecord(item.vesting) ? { endTime: text(item.vesting.end_time, 64) } : undefined;
+
+    return [{ kind: assetId === NATIVE_DENOM ? 'native' : 'token', assetId, symbol, amount, decimals, vesting }];
   });
 
-  return assets.length > 0 ? { type: 'balances', account, assets } : null;
+  return assets.length > 0 ? { type: 'balances', account, assets, partial: data.complete === false || undefined } : null;
 };
 
 const toNfts = (data: Json, account: string): AiCardEvent | null => {
@@ -78,7 +80,10 @@ const toNfts = (data: Json, account: string): AiCardEvent | null => {
       : [];
   }).slice(0, MAX_NFT_REFS);
 
-  return items.length > 0 ? { type: 'nfts', address: account, items } : null;
+  // Some collections are not listed, or some of a collection's ids.
+  const partial = data.complete === false || list(data.collections, MAX_NFT_REFS).some(collection => isRecord(collection) && collection.ids_complete === false);
+
+  return items.length > 0 ? { type: 'nfts', address: account, items, partial: partial || undefined } : null;
 };
 
 // The indexer's list names calls, not message types, so a transaction without a call is a coin transfer and one with
@@ -129,7 +134,7 @@ const toTransactionActivity = (item: Json): Activity | undefined => {
 const toTransactions = (data: Json, account: string): AiCardEvent | null => {
   const activities = list(data.items, MAX_ACTIVITIES).flatMap(item => isRecord(item) ? [toTransactionActivity(item)] : []).filter((item): item is Activity => item !== undefined);
 
-  return activities.length > 0 ? { type: 'activities', address: account, activities } : null;
+  return activities.length > 0 ? { type: 'activities', address: account, activities, partial: data.next_cursor ? true : undefined } : null;
 };
 
 // One line per transaction: the first transfer the account took part in.
@@ -166,7 +171,7 @@ const toTransfers = (data: Json, account: string): AiCardEvent | null => {
     }];
   });
 
-  return activities.length > 0 ? { type: 'activities', address: account, activities } : null;
+  return activities.length > 0 ? { type: 'activities', address: account, activities, partial: data.has_next === true || data.truncated === true || undefined } : null;
 };
 
 // A transaction looked up by its hash: a plain transfer of the account says what it was; anything else, only that it
@@ -226,23 +231,24 @@ const toTransaction = (data: Json, account: string): AiCardEvent | null => {
   };
 };
 
-type BalanceSet = Pick<Extract<AiRunEvent, { type: 'balances' }>, 'account' | 'assets'>;
+type BalanceSet = Pick<Extract<AiRunEvent, { type: 'balances' }>, 'account' | 'assets' | 'partial'>;
 
-export type ActivitySet = { address?: string; activities: Activity[] };
+export type ActivitySet = { address?: string; activities: Activity[]; partial?: boolean };
 
-export const mergeChatBalances = (current: BalanceSet | undefined, account: string, assets: AiBalanceAsset[]): BalanceSet =>
+export const mergeChatBalances = (current: BalanceSet | undefined, account: string, assets: AiBalanceAsset[], partial?: boolean): BalanceSet =>
   current?.account !== account
-    ? { account, assets }
-    : { account, assets: [...current.assets, ...assets.filter(asset => !current.assets.some(known => known.assetId === asset.assetId))] };
+    ? { account, assets, partial }
+    : { account, assets: [...current.assets, ...assets.filter(asset => !current.assets.some(known => known.assetId === asset.assetId))], partial: current.partial || partial };
 
-export const mergeChatActivities = (current: ActivitySet | undefined, address: string | undefined, activities: Activity[]): ActivitySet => {
+// The newest page decides whether older transactions are left out.
+export const mergeChatActivities = (current: ActivitySet | undefined, address: string | undefined, activities: Activity[], partial?: boolean): ActivitySet => {
   if (!current || current.address !== address) {
-    return { address, activities };
+    return { address, activities, partial };
   }
 
   const added = activities.filter(activity => !current.activities.some(known => known.hash === activity.hash));
 
-  return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')) };
+  return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')), partial };
 };
 
 const cardTarget = (card: AiCardEvent): string => {
@@ -281,7 +287,9 @@ const withNew = <T>(current: T[], added: T[], same: (a: T, b: T) => boolean): T[
 
 export const mergeCard = (current: AiCardEvent | undefined, card: AiCardEvent): AiCardEvent => {
   if (current?.type === 'balances' && card.type === 'balances') {
-    return { ...card, assets: mergeChatBalances(current, card.account, card.assets).assets };
+    const merged = mergeChatBalances(current, card.account, card.assets, card.partial);
+
+    return { ...card, assets: merged.assets, partial: merged.partial };
   }
 
   if (current?.type === 'activities' && card.type === 'activities') {
@@ -289,7 +297,7 @@ export const mergeCard = (current: AiCardEvent | undefined, card: AiCardEvent): 
   }
 
   if (current?.type === 'nfts' && card.type === 'nfts') {
-    return { ...card, items: withNew(current.items, card.items, (a, b) => nftItemKey(a) === nftItemKey(b)) };
+    return { ...card, items: withNew(current.items, card.items, (a, b) => nftItemKey(a) === nftItemKey(b)), partial: current.partial || card.partial };
   }
 
   if (current?.type === 'orders' && card.type === 'orders') {

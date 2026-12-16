@@ -56,12 +56,15 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
     else if (turn && event.type === 'tool-result') {
       const failed = event.failed || isToolFailure(event.content);
 
+      let drawn = false;
+
       if (!failed && event.name === 'prepare_swap') {
         // Resume only a swap reviewed on this device; never rebuild it from a server artifact.
         const summary = parseToolResult(event.content);
 
         if (summary?.status === 'prepared' && summary.kind === 'swap' && typeof summary.proposal_id === 'string' && /^[a-f0-9]{32}$/.test(summary.proposal_id)) {
           turn.swap ??= reviewedSwap(summary.proposal_id);
+          drawn = turn.swap !== undefined;
         }
       }
 
@@ -74,9 +77,10 @@ export const restoreHistoryTurns = (messages: unknown[], account: string, review
         const key = cardKey(turn.id, card);
 
         cards.set(key, mergeCard(cards.get(key), card));
+        drawn = true;
       }
 
-      tools.set(event.id, { id: event.id, label: toolLabel(event.name), status: failed ? 'error' : 'done' });
+      tools.set(event.id, { id: event.id, label: toolLabel(event.name), status: failed ? 'error' : 'done', drawn });
     }
   }
 

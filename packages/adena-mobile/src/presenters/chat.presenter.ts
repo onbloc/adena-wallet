@@ -328,13 +328,13 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
 
   for (const [key, card] of Object.entries(cards)) {
     if (card.type === 'nfts') {
-      sets.nfts[key] = { address: card.address, items: card.items };
+      sets.nfts[key] = { address: card.address, items: card.items, partial: card.partial };
     }
     else if (card.type === 'balances') {
-      sets.balances[key] = { account: card.account, assets: card.assets };
+      sets.balances[key] = { account: card.account, assets: card.assets, partial: card.partial };
     }
     else if (card.type === 'activities') {
-      sets.activities[key] = { address: card.address, activities: card.activities };
+      sets.activities[key] = { address: card.address, activities: card.activities, partial: card.partial };
     }
     else if (card.type === 'transaction') {
       sets.transactions[key] = card.activity;
@@ -350,15 +350,9 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
   return sets;
 };
 
-// Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key. A reply
-// that has a ranking card is not shown: its words only restate the rows.
+// Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key.
 export const withCardMessages = (messages: ChatMessageView[], order: Record<string, string[]>): ChatMessageView[] =>
-  messages.flatMap((message) => {
-    const keys = order[message.id] ?? [];
-    const reply = keys.some(key => key.startsWith(`${message.id}:ranking:`)) ? { ...message, text: '' } : message;
-
-    return [reply, ...keys.map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))];
-  });
+  messages.flatMap(message => [message, ...(order[message.id] ?? []).map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))]);
 
 // An earlier conversation as the chat would hold it: its messages, and what each reply's lookups returned for the cards.
 export const toChatTranscript = (turns: AiHistoryTurn[]): { messages: ChatMessageView[]; sets: ChatCardSets } => {

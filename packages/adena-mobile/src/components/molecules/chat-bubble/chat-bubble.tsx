@@ -50,8 +50,14 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
   const isUser = message.role === 'user';
   const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.lookup || message.ranking || message.drafts?.length || message.swap);
   // Only what the wallet verified decides what is signed, so the model's own words about a proposal are not shown next to
-  // it. A lookup's text stays: it may compare or add up what the cards show.
-  const hasBody = (isUser || !(message.drafts?.length || message.swap)) && (message.text.length > 0 || message.streaming);
+  // it. A lookup's card replaces a reply that only repeats it: one lookup, drawn. The text stays when it can say more than
+  // the card shows: a tool that drew nothing (a failed lookup, a price, chain activity), or several lookups the reply may
+  // compare or add up, even when they share one card.
+  const repeatsCard = !isUser && Boolean(
+    message.drafts?.length || message.swap
+    || (message.tools?.filter(tool => tool.drawn).length === 1 && !message.tools.some(tool => tool.status !== 'running' && !tool.drawn)),
+  );
+  const hasBody = !repeatsCard && (message.text.length > 0 || message.streaming);
   const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
   const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
 
@@ -103,6 +109,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
               {message.lookup ? <ChatLookupCard lookup={message.lookup} /> : null}
               {message.ranking ? <ChatRankingList ranking={message.ranking} /> : null}
               {message.transaction ? <ChatTransactionCard transaction={message.transaction} onCopy={(value, text) => onCopyValue?.(value, text)} onOpenExplorer={url => onOpenExplorer?.(url)} /> : null}
+              {message.notices?.map(notice => <Text key={notice} variant='meta' color='secondary'>{notice}</Text>)}
               {message.error && <InlineAlert tone='error' title={message.error} />}
             </View>
           )

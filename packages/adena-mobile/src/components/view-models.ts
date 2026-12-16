@@ -71,6 +71,8 @@ export interface ChatToolView {
   id: string;
   label: string;
   status: ChatToolStatus;
+  // The wallet drew a card or proposal from this tool's result, so the reply text only repeats it.
+  drawn?: boolean;
 }
 
 // One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
@@ -199,6 +201,8 @@ export interface ChatMessageView {
   assetsOwner?: ChatAssetOwner;
   // A GnoSwap order or liquidity lookup (orders, positions, pools, rewards), drawn as a card of its own.
   lookup?: ChatLookupView;
+  // What the cards leave out that the reader should know: a partial list, a balance that may be locked.
+  notices?: string[];
   // A chain trend ranking (tokens or NFT collections by activity, holders or age, or the latest mints).
   ranking?: ChatRankingView;
   swap?: ChatSwapView;

@@ -351,10 +351,11 @@ describe('ChatScreen', () => {
     expect(screen.getByLabelText('Balance, done')).toBeTruthy();
   });
 
-  it('shows the balance card next to the assistant’s answer', async () => {
+  it('shows the balance card instead of the assistant repeating its amount', async () => {
     const { env, done, run, address, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
       yield { type: 'balances', account: address, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '10000000', decimals: 6 }] };
       yield { type: 'text', delta: 'You hold 10 GNOT.' };
       yield done;
@@ -364,13 +365,14 @@ describe('ChatScreen', () => {
 
     expect(await screen.findByTestId('chat-assets')).toBeTruthy();
     expect(await screen.findByText('10 GNOT')).toBeTruthy();
-    expect(screen.getByText('You hold 10 GNOT.')).toBeTruthy();
+    expect(screen.queryByText('You hold 10 GNOT.')).toBeNull();
   });
 
   it('draws a chain trend ranking as rows instead of the reply\'s text', async () => {
     const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'list_active_nft_collections', status: 'done', drawn: true };
       yield { type: 'ranking', ranking: { kind: 'collections', sort: 'active', truncated: false, items: [{ id: 'k', symbol: 'GNFT', name: 'GNOSWAP NFT', holders: 27, totalSupply: '52', activity: { mints: 12, transfers: 37, burns: 0, events: 49 } }] } };
       yield { type: 'text', delta: '| Collection | Events |\n|---|---|\n| GNOSWAP NFT | 49 |\n\nUnlisted collections are not ranked.' };
       yield done;
@@ -383,6 +385,23 @@ describe('ChatScreen', () => {
     expect(screen.getByText('49 events')).toBeTruthy();
     expect(screen.queryByText(/Unlisted collections are not ranked/)).toBeNull();
     expect(screen.queryByText(/\| Collection/)).toBeNull();
+  });
+
+  it('says under the balance card what it leaves out, since the reply is not shown beside it', async () => {
+    const { env, done, run, address, ask } = await setup();
+
+    run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
+      yield { type: 'balances', account: address, partial: true, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount: '10000000', decimals: 6, vesting: {} }] };
+      yield { type: 'text', delta: 'Part of it may be locked.' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+    await ask('show my balances');
+
+    expect(await screen.findByText('Some balances are not shown.')).toBeTruthy();
+    expect(screen.getByText('Part of the GNOT balance may be locked.')).toBeTruthy();
+    expect(screen.queryByText('Part of it may be locked.')).toBeNull();
   });
 
   it('keeps the assistant explanation when the lookup has no rows to show', async () => {
@@ -845,11 +864,11 @@ describe('ChatScreen lookups of several targets', () => {
     const balance = (account: string, amount: string): AiRunEvent => ({ type: 'balances', account, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount, decimals: 6 }] });
 
     run.mockImplementationOnce(async function* () {
-      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done' };
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
       yield balance(address, '10000000');
-      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done' };
+      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done', drawn: true };
       yield balance(OTHER, '2000000');
-      yield { type: 'tool', id: 'c3', name: 'get_chain_status', status: 'done' };
+      yield { type: 'tool', id: 'c3', name: 'get_chain_status', status: 'done', drawn: false };
       yield { type: 'text', delta: 'The chain is at block 42.' };
       yield done;
     });
@@ -867,9 +886,9 @@ describe('ChatScreen lookups of several targets', () => {
     const balance = (account: string, amount: string): AiRunEvent => ({ type: 'balances', account, assets: [{ kind: 'native', assetId: 'ugnot', symbol: 'GNOT', amount, decimals: 6 }] });
 
     run.mockImplementationOnce(async function* () {
-      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done' };
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
       yield balance(address, '10000000');
-      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done' };
+      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done', drawn: true };
       yield balance(OTHER, '2000000');
       yield { type: 'text', delta: 'Your wallet holds 8 GNOT more.' };
       yield done;
@@ -886,7 +905,9 @@ describe('ChatScreen lookups of several targets', () => {
     const asset = (assetId: string, symbol: string, amount: string): AiRunEvent => ({ type: 'balances', account: address, assets: [{ kind: assetId === 'ugnot' ? 'native' : 'token', assetId, symbol, amount, decimals: 6 }] });
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_balance', status: 'done', drawn: true };
       yield asset('ugnot', 'GNOT', '10000000');
+      yield { type: 'tool', id: 'c2', name: 'get_balance', status: 'done', drawn: true };
       yield asset('gno.land/r/demo/foo.FOO', 'FOO', '5000000');
       yield { type: 'text', delta: 'You hold 15 coins in total.' };
       yield done;
@@ -906,9 +927,9 @@ describe('ChatScreen lookups of several targets', () => {
     });
 
     run.mockImplementationOnce(async function* () {
-      yield { type: 'tool', id: 'c1', name: 'list_transactions', status: 'done' };
+      yield { type: 'tool', id: 'c1', name: 'list_transactions', status: 'done', drawn: true };
       yield { type: 'activities', address, activities: [row(ActivityDirection.OUT, 'Sent')] };
-      yield { type: 'tool', id: 'c2', name: 'list_transactions', status: 'done' };
+      yield { type: 'tool', id: 'c2', name: 'list_transactions', status: 'done', drawn: true };
       yield { type: 'activities', address: OTHER, activities: [row(ActivityDirection.IN, 'Received')] };
       yield done;
     });
@@ -943,6 +964,7 @@ describe('ChatScreen NFT lookups', () => {
     jest.spyOn(env.container.nftService, 'getCollectionsOf').mockResolvedValue([collection]);
     jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue('https://example.test/4.png');
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_nfts', status: 'done', drawn: true };
       yield { type: 'nfts', address, items: [ref] };
       yield { type: 'text', delta: 'You own one NFT.' };
       yield done;
@@ -960,7 +982,7 @@ describe('ChatScreen NFT lookups', () => {
 
     expect(await screen.findByText('Gnoswap NFT')).toBeTruthy();
     expect(screen.getByText('#4')).toBeTruthy();
-    expect(screen.getByText('You own one NFT.')).toBeTruthy();
+    expect(screen.queryByText('You own one NFT.')).toBeNull();
     expect(env.container.nftService.getCollectionsOf).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ id: 'gnoland-1' }));
   });
 
@@ -1115,6 +1137,7 @@ describe('ChatScreen transaction detail lookups', () => {
     const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
+      yield { type: 'tool', id: 'c1', name: 'get_transaction', status: 'done', drawn: true };
       yield { type: 'transaction', activity };
       yield { type: 'text', delta: 'This transaction is recorded on-chain.' };
       yield done;
@@ -1128,7 +1151,7 @@ describe('ChatScreen transaction detail lookups', () => {
 
     expect(await screen.findByText('15 GNOT')).toBeTruthy();
     expect(screen.getByText('Sent')).toBeTruthy();
-    expect(screen.getByText('This transaction is recorded on-chain.')).toBeTruthy();
+    expect(screen.queryByText('This transaction is recorded on-chain.')).toBeNull();
     expect(screen.getByText(/November 2[67], 2026/)).toBeTruthy();
     // The main rows lead with the counterparty; the sender waits behind "Show more".
     expect(screen.getByText('To')).toBeTruthy();

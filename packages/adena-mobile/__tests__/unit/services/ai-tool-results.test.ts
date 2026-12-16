@@ -155,6 +155,21 @@ describe('toToolResultEvent', () => {
     expect(event?.type === 'ranking' ? event.ranking.items : []).toHaveLength(20);
   });
 
+  it('marks what a lookup left out: unlisted balances, a vesting balance, NFTs, older transactions', () => {
+    const balance = { asset_id: 'ugnot', symbol: 'GNOT', amount: '1', decimals: 6, vesting: { end_time: '2027-01-01T00:00:00Z' } };
+
+    expect(draw('get_balance', { assets: [balance, { ...balance, asset_id: GNS, vesting: null }], complete: false })).toMatchObject({
+      partial: true,
+      assets: [{ vesting: { endTime: '2027-01-01T00:00:00Z' } }, { vesting: undefined }],
+    });
+    expect(draw('get_balance', { assets: [balance], complete: true })).toMatchObject({ partial: undefined });
+    expect(draw('get_nfts', { collections: [{ token_key: 'k', path: 'p', nft_ids: ['1'], ids_complete: false }], complete: true })).toMatchObject({ partial: true });
+    expect(draw('get_nfts', { collections: [{ token_key: 'k', path: 'p', nft_ids: ['1'], ids_complete: true }], complete: true })).toMatchObject({ partial: undefined });
+    expect(draw('list_transactions', { items: [{ hash: HASH, calls: [] }], next_cursor: 'abc' })).toMatchObject({ partial: true });
+    expect(draw('list_transactions', { items: [{ hash: HASH, calls: [] }], next_cursor: null })).toMatchObject({ partial: undefined });
+    expect(draw('list_transfers', { items: [{ hash: HASH, transfers: [{ direction: 'in', amount: { denom: 'ugnot', value: '1' } }] }], has_next: false, truncated: true })).toMatchObject({ partial: true });
+  });
+
   it('draws nothing for a failed read, a lookup without a card, text or JSON of another shape', () => {
     expect(draw('get_balance', { error: 'lookup_unavailable' })).toBeNull();
     expect(draw('get_chain_status', { chain_id: 'gnoland-1' })).toBeNull();

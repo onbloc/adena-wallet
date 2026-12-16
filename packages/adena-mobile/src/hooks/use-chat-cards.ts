@@ -6,6 +6,7 @@ import { AiLookupCard, AiRanking } from '../domain/ai';
 import { NftCollection, NftItem } from '../domain/nft';
 import { groupActivities, toActivitySectionViews } from '../presenters/activity.presenter';
 import { toChatTransaction } from '../presenters/chat.presenter';
+import { activityNotices, balanceNotices, nftNotices } from '../presenters/chat-notices.presenter';
 import { useTokenListQuery } from '../queries/token.queries';
 import { ChatBalanceSet, useChatBalances } from './use-chat-balances';
 import { useChatLookups } from './use-chat-lookups';
@@ -17,7 +18,7 @@ import { WalletSnapshot } from './use-wallet-snapshot';
 export interface ChatCardSets {
   nfts: Record<string, ChatNftSet>;
   balances: Record<string, ChatBalanceSet>;
-  activities: Record<string, { address?: string; activities: Activity[] }>;
+  activities: Record<string, { address?: string; activities: Activity[]; partial?: boolean }>;
   transactions: Record<string, Activity>;
   // GnoSwap order and liquidity lookups.
   lookups: Record<string, AiLookupCard>;
@@ -70,6 +71,7 @@ export const useChatCards = (
         transaction: transaction && toChatTransaction(transaction, tokens ?? [], network),
         lookup: lookups[id],
         ranking: rankings[id],
+        notices: [...balanceNotices(sets.balances[id]), ...nftNotices(nftSet), ...activityNotices(activitySet)],
       };
     }
 

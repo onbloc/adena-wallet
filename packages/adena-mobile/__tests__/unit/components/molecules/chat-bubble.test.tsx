@@ -61,6 +61,28 @@ describe('ChatBubble', () => {
     expect(screen.getByText('#1')).toBeTruthy();
   });
 
+  it('hides a reply that only repeats the one card its lookup drew, and keeps it otherwise', async () => {
+    const assets = [{ key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', quantity: '1 GNOT', trend: Trend.NEUTRAL, loading: false }] as ChatMessageView['assets'];
+    const drawn = (id: string): NonNullable<ChatMessageView['tools']>[number] => ({ id, label: 'Balance', status: 'done', drawn: true });
+    const { rerender } = await render(<ChatBubble message={message({ text: 'You hold 1 GNOT.', assets, tools: [drawn('t1')] })} />);
+
+    expect(screen.queryByText('You hold 1 GNOT.')).toBeNull();
+
+    // A lookup that drew nothing (a price, a failed read) has its answer only in the text.
+    await rerender(<ChatBubble message={message({ text: 'You hold 1 GNOT.', assets, tools: [drawn('t1'), { id: 't2', label: 'Prices', status: 'done', drawn: false }] })} />);
+    expect(screen.getByText('You hold 1 GNOT.')).toBeTruthy();
+
+    // Several lookups may share one card; the reply may add them up.
+    await rerender(<ChatBubble message={message({ text: 'You hold 1 GNOT.', assets, tools: [drawn('t1'), drawn('t2')] })} />);
+    expect(screen.getByText('You hold 1 GNOT.')).toBeTruthy();
+  });
+
+  it('says under the cards what they leave out', async () => {
+    await render(<ChatBubble message={message({ text: '', notices: ['Some NFTs are not shown.'], nfts: [{ key: 'k1', title: '#1', imageLoading: false }] })} />);
+
+    expect(screen.getByText('Some NFTs are not shown.')).toBeTruthy();
+  });
+
   it('draws a ranking as rows under its title', async () => {
     const ranking = {
       title: 'Most active NFT collections',
