@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.adena.specs.NativeAdenaInjectSheetSpec
@@ -97,15 +98,26 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
 
   private fun browsable(uri: Uri): Intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
 
-  // The user's default browser: the default handler of an https link without a host, when it is one of the browsers
-  // (without a default the system chooser answers). Visible through the manifest's https <queries>.
+  // The user's default browser: the system's default handler of a host-less https link, accepted only when the
+  // filter it resolved through is a browser filter and it is among the handlers (without a default the chooser
+  // answers instead). Visible through the manifest's https <queries>.
   @Suppress("DEPRECATION")
   private fun defaultBrowser(context: Context): String? {
     val probe = browsable(Uri.parse("https://"))
     val pm = context.packageManager
-    val chosen = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName ?: return null
-    return chosen.takeIf { pkg -> pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).any { it.activityInfo.packageName == pkg } }
+    val chosen = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_RESOLVED_FILTER) ?: return null
+    val pkg = chosen.activityInfo?.packageName ?: return null
+    if (!isBrowserFilter(chosen.filter)) return null
+    return pkg.takeIf { pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).any { it.activityInfo.packageName == pkg } }
   }
+
+  // Android's browser classification: a BROWSABLE VIEW filter for web links with no host (any site, not claimed ones).
+  private fun isBrowserFilter(filter: IntentFilter?): Boolean =
+      filter != null &&
+          filter.hasAction(Intent.ACTION_VIEW) &&
+          filter.hasCategory(Intent.CATEGORY_BROWSABLE) &&
+          filter.hasDataScheme("https") &&
+          filter.countDataAuthorities() == 0
 
   private fun isHttps(uri: Uri): Boolean = uri.scheme.equals("https", ignoreCase = true)
 
