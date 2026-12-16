@@ -429,10 +429,10 @@ describe('SwapScreen', () => {
     expect(screen.getByText('GnoSwap')).toBeTruthy();
     expect(screen.getByLabelText(/^You pay, 1 GNOT/)).toBeTruthy();
     expect(screen.getByLabelText(/^You receive \(estimated\), 4\.15136 GNS/)).toBeTruthy();
-    // Collapsed, only the network fee shows.
+    // Collapsed, only the router fee and the network fee show.
     const details = (): string[] => within(screen.getByTestId('swap-review-details')).queryAllByText(/./).map(node => String(node.props.children));
 
-    expect(details()).toEqual(['Network fee', expect.any(String)]);
+    expect(details().filter((_, index) => index % 2 === 0)).toEqual(['Fee (0.15%)', 'Network fee']);
     await fireEvent.press(screen.getByTestId('swap-review-more'));
     expect(screen.getByText('Show less')).toBeTruthy();
     expect(details().filter((_, index) => index % 2 === 0)).toEqual(['Rate', 'Max slippage', 'Min. received', 'Fee (0.15%)', 'Network fee']);

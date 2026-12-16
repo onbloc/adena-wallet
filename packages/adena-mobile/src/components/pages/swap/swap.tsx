@@ -154,7 +154,7 @@ const TokenPill = ({ token, onPress, label, testID }: { token?: SwapTokenView; o
       testID={testID}
     >
       <Text variant='row' numberOfLines={1} style={styles.tokenPillLabel}>{token?.symbol ?? 'Select token'}</Text>
-      <Icon name='chevronDown' size={16} color={colors.icon.primary} />
+      <Icon name='chevronDown' size={20} color={colors.icon.primary} />
     </Pressable>
   );
 };
@@ -174,7 +174,7 @@ const AmountField = ({ side, label, onFocus, testID }: { side: SwapSideView; lab
       testID={testID}
     >
       <Text
-        variant='display'
+        variant='title'
         tabular
         numberOfLines={1}
         adjustsFontSizeToFit
@@ -248,7 +248,7 @@ const ReviewCard = ({ side, testID }: { side: SwapReviewSide; testID: string }):
 
   return (
     <View style={styles.reviewCard} accessible accessibilityLabel={`${side.caption}, ${side.amountLabel}${side.fiatLabel ? `, ${side.fiatLabel}` : ''}`} testID={testID}>
-      <Text variant='title' tabular selectable numberOfLines={1} adjustsFontSizeToFit style={styles.reviewAmount}>{side.amountLabel}</Text>
+      <Text variant='title' tabular selectable numberOfLines={1} adjustsFontSizeToFit>{side.amountLabel}</Text>
       {side.fiatLabel && <Text variant='body' color='secondary' tabular>{side.fiatLabel}</Text>}
     </View>
   );
@@ -370,7 +370,7 @@ const SwapPending = ({ pending, notice, onClose }: { pending: { title: string; d
     >
       <View style={styles.pendingBody}>
         <View style={styles.pendingIcon}>
-          <Icon name='tokenSwap' size={32} color={colors.icon.primary} />
+          <Icon name='tokenSwap' size={48} color={colors.icon.primary} />
         </View>
         <Text variant='largeTitle' accessibilityRole='header'>{pending.title}</Text>
         <Text variant='body' color='secondary' style={styles.pendingDescription}>{pending.description}</Text>
@@ -456,7 +456,7 @@ export const SwapPage = (props: SwapPageProps): ReactElement => {
               >
                 {({ pressed }) => (
                   <View style={flipStyle(pressed)}>
-                    <Icon name='arrowDown' size={20} color={colors.icon.primary} />
+                    <Icon name='arrowDown' size={24} color={colors.icon.primary} />
                   </View>
                 )}
               </Pressable>

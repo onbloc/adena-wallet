@@ -198,7 +198,8 @@ const routeReview = (
     { label: 'Rate', value: formatSwapRate(signed, paid, received) ?? '—', stacked: true },
     { label: 'Max slippage', value: formatPercent(prepared.slippageBps / 100) },
     exactOut ? { label: 'Max. sent', value: maxLabel } : { label: 'Min. received', value: minLabel },
-    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee } : undefined,
+    // Shown with the review collapsed, next to the network fee.
+    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee, pinned: true } : undefined,
     // Listed only when high, next to the warning that names it.
     isHighPriceImpact(signed.priceImpactPercent) ? { label: 'Price impact', value: formatPriceImpact(signed.priceImpactPercent) } : undefined,
     ...storageDepositRows(prepared),
