@@ -1,6 +1,6 @@
 import { fromHex, toHex } from '@cosmjs/encoding';
 
-import { deriveKeyPair, KeyPair, keyPairFromPrivateKey } from './key-pair';
+import { deriveKeyPair, isHdIndex, KeyPair, keyPairFromPrivateKey } from './key-pair';
 import { mnemonicToSeed, normalizeMnemonic } from './mnemonic';
 
 export const KeyringType = {
@@ -73,6 +73,10 @@ export const keyringFromRecord = (record: KeyringRecord): Keyring =>
   record.type === KeyringType.HD_WALLET
     ? new HDKeyring(record.id, record.mnemonic, record.seed)
     : new PrivateKeyKeyring(record.id, record.privateKey);
+
+// The valid, distinct HD indexes a phrase keyring recorded, in order; an invalid entry is skipped, not the whole list.
+export const recordedHdIndexes = (record: KeyringRecord): number[] =>
+  record.type === KeyringType.HD_WALLET ? [...new Set((record.hdIndexes ?? []).filter(isHdIndex))] : [];
 
 export const hasCachedSeed = (record: KeyringRecord): boolean => record.type !== KeyringType.HD_WALLET || Boolean(record.seed);
 

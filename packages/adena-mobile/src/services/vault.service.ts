@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode } from '../core/errors';
-import { hasCachedSeed, KeyringRecord, KeyringType, withCachedSeed } from '../crypto/keyring';
+import { isHdIndex } from '../crypto/key-pair';
+import { hasCachedSeed, KeyringRecord, KeyringType, recordedHdIndexes, withCachedSeed } from '../crypto/keyring';
 import { normalizeMnemonic } from '../crypto/mnemonic';
 import { migrateData } from '../migration/migration-runner';
 import { VAULT_CONTENT_VERSION, VAULT_MIGRATIONS, VaultContent } from '../migration/vault-migrations';
@@ -8,6 +9,11 @@ import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-
 import { VaultCipher, VaultKey, wipeVaultKey } from '../security/vault-cipher';
 import { SerialQueue } from '../utils/serial-queue';
 import { PasswordAttemptLimiter } from './password-attempt-limiter';
+
+export interface HdIndexUpdate {
+  add?: number[];
+  remove?: number;
+}
 
 // Owns the encrypted vault: encryption, content migrations and password changes.
 // Every read-modify-write runs on one queue, so overlapping updates cannot drop each other's keyrings.
@@ -127,20 +133,30 @@ export class VaultService {
     });
   }
 
-  // Records the HD indexes each listed phrase keyring has accounts at, in list order, with the session key.
-  saveHdIndexes(hdIndexes: ReadonlyMap<string, number[]>): Promise<VaultContent> {
+  // Adds HD indexes to each listed phrase keyring's record and drops `remove`, with the session key. `add` is in list
+  // order and leads; recorded indexes the list lacks follow. Only an explicit removal takes an index out.
+  updateHdIndexes(updates: ReadonlyMap<string, HdIndexUpdate>): Promise<VaultContent> {
     return this.updateWithSessionKey((content) => {
       const phrases = new Set(content.keyrings.filter(keyring => keyring.type === KeyringType.HD_WALLET).map(keyring => keyring.id));
 
-      if ([...hdIndexes.keys()].some(keyringId => !phrases.has(keyringId))) {
+      if ([...updates.keys()].some(keyringId => !phrases.has(keyringId))) {
         throw new AppError(AppErrorCode.WALLET_NOT_FOUND, 'This wallet is no longer on this device');
       }
 
       return {
         ...content,
-        keyrings: content.keyrings.map(keyring => (keyring.type === KeyringType.HD_WALLET && hdIndexes.has(keyring.id)
-          ? { ...keyring, hdIndexes: [...hdIndexes.get(keyring.id)!] }
-          : keyring)),
+        keyrings: content.keyrings.map((keyring) => {
+          const update = updates.get(keyring.id);
+
+          if (keyring.type !== KeyringType.HD_WALLET || !update) {
+            return keyring;
+          }
+
+          const hdIndexes = [...new Set([...(update.add ?? []).filter(isHdIndex), ...recordedHdIndexes(keyring)])]
+            .filter(hdIndex => hdIndex !== update.remove);
+
+          return { ...keyring, hdIndexes };
+        }),
       };
     });
   }

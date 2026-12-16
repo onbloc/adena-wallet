@@ -7,7 +7,6 @@ import { backupFileName, parseBackupFileName } from '../../../src/repositories/c
 import { SecureKey } from '../../../src/security/secure-keys';
 import { BACKUP_PASSWORD_SAME_AS_WALLET, fingerprintOf } from '../../../src/services/cloud-backup.service';
 import { FREE_PASSWORD_ATTEMPTS } from '../../../src/services/password-attempt-limiter';
-import { VaultService } from '../../../src/services/vault.service';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -655,15 +654,14 @@ describe('CloudBackupService', () => {
   });
 
   // A phrase's first key also imported on its own; after general storage was lost only one account holds it.
-  // An older version kept no HD indexes in the vault, so the phrase rebuilds index 0 and the imported key gets none.
+  // An older version changed only the account list, so the vault records no HD indexes: the phrase rebuilds index 0
+  // and the imported key gets no account.
   const sharedKeyWallet = async () => {
     const source = await setup();
     const { container, account } = source;
-    const olderVersion = jest.spyOn((container.walletService as unknown as { vaultService: VaultService }).vaultService, 'saveHdIndexes').mockResolvedValue({ keyrings: [] });
 
-    await container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET, 'Second');
-    await container.walletService.removeAccount(account.id, TEST_PASSWORD);
-    olderVersion.mockRestore();
+    await container.accountService.runExclusive(() => container.accountService.appendAccount(account.keyringId, KeyringType.HD_WALLET, 'Second'));
+    container.accountService.removeAccount(account.id);
     const first = deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
     const imported = await container.walletService.importPrivateKey(Buffer.from(first.privateKey).toString('hex'));
 

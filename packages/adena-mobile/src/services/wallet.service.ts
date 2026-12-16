@@ -5,7 +5,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError } from '../core/errors';
 import { deriveKeyPair, isHdIndex, keyPairFromPrivateKey, wipeKeyPair } from '../crypto/key-pair';
-import { isValidPrivateKeyHex, KeyringRecord, KeyringType } from '../crypto/keyring';
+import { isValidPrivateKeyHex, KeyringRecord, KeyringType, recordedHdIndexes } from '../crypto/keyring';
 import { generateMnemonic, isValidMnemonic, mnemonicToSeed, normalizeMnemonic } from '../crypto/mnemonic';
 import { AvatarColor, isWatchAccount, KeyAccount } from '../domain/account';
 import { VaultContent } from '../migration/vault-migrations';
@@ -184,12 +184,16 @@ export class WalletService {
         this.accountService.clear();
         this.keyringSession.open(content.keyrings);
         this.createdWith = { digest: digestPassword(password), epoch: this.keyringSession.epoch, vaultRevision: this.vaultService.revision };
-        const [first, ...rest] = indexes;
-        // Named by index, so a name matches the account picked on the import list.
-        const account = await this.accountService.appendAccount(record.id, record.type, accountName ?? `Account ${first + 1}`, { hdIndex: first });
+        // Named by index, so a name matches the account picked on the import list. One list write, so a stop part
+        // way leaves no accounts and the next unlock rebuilds every picked index from the vault.
+        const added = await this.accountService.appendHdAccounts(record.id, indexes.map((hdIndex, position) => ({
+          hdIndex,
+          name: (position === 0 && accountName?.trim()) || `Account ${hdIndex + 1}`,
+        })));
+        const account = added.find(item => item.hdIndex === indexes[0]);
 
-        for (const hdIndex of rest) {
-          await this.accountService.appendAccount(record.id, record.type, `Account ${hdIndex + 1}`, { hdIndex });
+        if (!account || added.length !== indexes.length) {
+          throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This account is already added');
         }
 
         return account;
@@ -354,6 +358,8 @@ export class WalletService {
   private async openSession(content: VaultContent, epoch: number): Promise<void> {
     this.assertCurrentOrForget(epoch);
     this.keyringSession.open(content.keyrings);
+    // Opening bumps the epoch, so later checks compare against the opened session.
+    const opened = this.keyringSession.epoch;
 
     try {
       await this.restoreMissingAccounts(content.keyrings);
@@ -365,15 +371,16 @@ export class WalletService {
       throw error;
     }
 
-    // Best effort: a failure leaves the unlock as it is and is retried on the next one.
+    // Best effort: a failure is retried on the next unlock. A lock during the write still wins over this unlock.
     await this.recordHdIndexes(content.keyrings).catch(() => undefined);
+    this.assertCurrentOrForget(opened);
   }
 
-  // Brings the vault's HD indexes in line with the account list: a vault written before they were kept, or a
-  // change cut off between the vault and the list. Only keyrings that have accounts are recorded.
+  // Adds listed HD indexes the vault lacks: a vault written before they were kept, or a change cut off between the
+  // vault and the list. Never removes one, since a list cut short (e.g. a stopped write) must not shrink the vault.
   private async recordHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
     const accounts = this.accountService.getKeyAccounts();
-    const changed = new Map<string, number[]>();
+    const missing = new Map<string, { add: number[] }>();
 
     for (const keyring of keyrings) {
       if (keyring.type !== KeyringType.HD_WALLET) {
@@ -381,15 +388,16 @@ export class WalletService {
       }
 
       const listed = accounts.filter(account => account.keyringId === keyring.id).map(account => account.hdIndex);
-      const recorded = keyring.hdIndexes ?? [0];
+      // Without a record the vault stands for index 0 alone.
+      const recorded = keyring.hdIndexes ? recordedHdIndexes(keyring) : [0];
 
-      if (listed.length > 0 && (listed.length !== recorded.length || listed.some((hdIndex, position) => hdIndex !== recorded[position]))) {
-        changed.set(keyring.id, listed);
+      if (listed.some(hdIndex => !recorded.includes(hdIndex))) {
+        missing.set(keyring.id, { add: listed });
       }
     }
 
-    if (changed.size > 0) {
-      await this.vaultService.saveHdIndexes(changed);
+    if (missing.size > 0) {
+      await this.vaultService.updateHdIndexes(missing);
     }
   }
 
@@ -684,7 +692,7 @@ export class WalletService {
           .filter(account => account.keyringId === removed.keyringId && account.id !== removed.id)
           .map(account => account.hdIndex);
 
-        await this.vaultService.saveHdIndexes(new Map([[removed.keyringId, remaining]]));
+        await this.vaultService.updateHdIndexes(new Map([[removed.keyringId, { add: remaining, remove: removed.hdIndex }]]));
       }
 
       this.accountService.removeAccount(accountId);
@@ -713,9 +721,11 @@ export class WalletService {
 
     for (const keyring of keyrings) {
       if (!accounts.some(account => account.keyringId === keyring.id)) {
+        const recorded = recordedHdIndexes(keyring);
+
         // Rebuilt in one write so a retry never finds half of them.
-        if (keyring.type === KeyringType.HD_WALLET && keyring.hdIndexes?.length && keyring.hdIndexes.every(isHdIndex)) {
-          await this.accountService.appendHdAccounts(keyring.id, keyring.hdIndexes.map(hdIndex => ({ hdIndex, name: `Account ${hdIndex + 1}` })));
+        if (recorded.length > 0) {
+          await this.accountService.appendHdAccounts(keyring.id, recorded.map(hdIndex => ({ hdIndex, name: `Account ${hdIndex + 1}` })));
           continue;
         }
 

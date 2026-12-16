@@ -20,6 +20,8 @@ const layoutOf = (env: Env): [string, number, string][] =>
 
 const indexesOf = (env: Env): number[] => env.container.accountService.getKeyAccounts().map(account => account.hdIndex);
 
+const vaultOf = (env: Env): VaultService => (env.container.walletService as unknown as { vaultService: VaultService }).vaultService;
+
 const VAULT_KEYS: string[] = [SecureKey.VAULT, SecureKey.VAULT_STAGING];
 
 // Runs `before` ahead of every vault write; a throw fails that write. Other Keychain items are untouched.
@@ -164,7 +166,7 @@ describe('HD account layout survives a lost account list', () => {
       const env = createTestContainer();
 
       await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
-      const vault = (env.container.walletService as unknown as { vaultService: VaultService }).vaultService;
+      const vault = vaultOf(env);
       const verify = vault.verifyPassword.bind(vault);
       const locking = jest.spyOn(vault, 'verifyPassword').mockImplementation(async (password) => {
         await verify(password);
@@ -192,6 +194,25 @@ describe('HD account layout survives a lost account list', () => {
       expect(layoutOf(await reinstall(env, TEST_PASSWORD))).toEqual(before);
     });
 
+    it('converges on the list when a removal stops after the vault write', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1, 2] });
+      // The list write never happens, as if the app stopped right after the vault dropped the index.
+      const stopped = jest.spyOn(env.container.accountService, 'removeAccount').mockImplementationOnce(() => {
+        throw new Error('stopped');
+      });
+
+      await expect(env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD)).rejects.toThrow('stopped');
+      stopped.mockRestore();
+      expect(indexesOf(env)).toEqual([0, 1, 2]);
+
+      // The account is still listed, so the next unlock records it again.
+      env.container.walletService.lock();
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1, 2]);
+    });
+
     it('rejects a wrong password without changing the vault', async () => {
       const env = createTestContainer();
 
@@ -200,6 +221,30 @@ describe('HD account layout survives a lost account list', () => {
 
       expect(isAppError(error, AppErrorCode.INVALID_PASSWORD)).toBe(true);
       expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+  });
+
+  describe('creating a wallet', () => {
+    it('rebuilds every picked index after a stop part way through creating the wallet', async () => {
+      const env = createTestContainer();
+      const session = env.container.keyringSession;
+      const derive = session.withKeyPair.bind(session);
+
+      // Index 3 never derives, as if the app stopped after the vault was written.
+      jest.spyOn(session, 'withKeyPair').mockImplementation((keyringId, hdIndex, use) => (hdIndex === 3 ? new Promise(() => undefined) : derive(keyringId, hdIndex, use)));
+      void env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 3, 5] });
+
+      for (let attempt = 0; attempt < 100 && !(await env.secureStore.hasItem(SecureKey.VAULT)); attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      const relaunched = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: env.keyValueStore } });
+
+      await relaunched.container.walletService.unlock(TEST_PASSWORD);
+      expect(indexesOf(relaunched)).toEqual([0, 3, 5]);
+      expect(indexesOf(await reinstall(relaunched, TEST_PASSWORD))).toEqual([0, 3, 5]);
     });
   });
 
@@ -219,7 +264,7 @@ describe('HD account layout survives a lost account list', () => {
       expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
     });
 
-    it('adds nothing when the wallet locks while the vault is written', async () => {
+    it('adds nothing to the list when the wallet locks while the vault is written', async () => {
       const env = createTestContainer();
       const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const locking = onVaultWrite(env, () => env.container.walletService.lock());
@@ -229,10 +274,10 @@ describe('HD account layout survives a lost account list', () => {
       expect(isAppError(error, AppErrorCode.WALLET_LOCKED)).toBe(true);
       expect(indexesOf(env)).toEqual([0]);
 
-      // Unlocking with the list intact settles the vault on what the list shows.
+      // The vault only ever gains indexes outside an explicit removal, so the requested index stays recorded.
       await env.container.walletService.unlock(TEST_PASSWORD);
       expect(indexesOf(env)).toEqual([0]);
-      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
     });
 
     it('keeps a rename made while the vault is written', async () => {
@@ -329,6 +374,71 @@ describe('HD account layout survives a lost account list', () => {
       env.container.walletService.lock();
       await env.container.walletService.unlock(TEST_PASSWORD);
       expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it('rejects the unlock when the wallet locks while the list is recorded', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      await env.container.accountService.runExclusive(() => env.container.accountService.appendAccount(first.keyringId, KeyringType.HD_WALLET, undefined, { hdIndex: 1 }));
+      env.container.walletService.lock();
+      const locking = onVaultWrite(env, () => env.container.walletService.lock());
+      const error = await catchError(() => env.container.walletService.unlock(TEST_PASSWORD));
+
+      locking.mockRestore();
+      expect(isAppError(error, AppErrorCode.WALLET_LOCKED)).toBe(true);
+      expect(await env.container.walletService.getStatus()).toBe('locked');
+      expect(env.container.keyringSession.isUnlocked()).toBe(false);
+
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(await env.container.walletService.getStatus()).toBe('unlocked');
+    });
+
+    it('never drops a recorded index the list does not show', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 3, 5] });
+      // An older version removed index 5 from the list only.
+      env.container.accountService.removeAccount(accountAt(env, 5).id);
+      env.container.walletService.lock();
+      await env.container.walletService.unlock(TEST_PASSWORD);
+
+      expect(indexesOf(env)).toEqual([0, 3]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 3, 5]);
+    });
+
+    it('records exactly the restored indexes of a vault an older version restored', async () => {
+      const source = createTestContainer();
+
+      await source.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [3] });
+      await source.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+      const target = createTestContainer({ cloudBackup: { files: source.cloudBackupStore.files } });
+      const vault = vaultOf(target);
+      const create = vault.create.bind(vault);
+      // Older versions wrote the restored keyrings without HD indexes.
+      const olderVersion = jest.spyOn(vault, 'create').mockImplementation((keyrings, password) => create(keyrings.map(({ ...keyring }) => {
+        delete (keyring as { hdIndexes?: number[] }).hdIndexes;
+        return keyring;
+      }), password));
+      const content = await target.container.cloudBackupService.openBackup([...source.cloudBackupStore.files.keys()][0], BACKUP_PASSWORD);
+
+      await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
+      olderVersion.mockRestore();
+      target.container.walletService.lock();
+      await target.container.walletService.unlock(NEW_WALLET_PASSWORD);
+
+      expect(indexesOf(await reinstall(target, NEW_WALLET_PASSWORD))).toEqual([3]);
+    });
+
+    it('keeps the valid indexes of a recorded list that holds an invalid one', async () => {
+      const env = createTestContainer();
+      const vault = vaultOf(env);
+
+      await vault.create([{ id: 'hd', type: KeyringType.HD_WALLET, mnemonic: TEST_MNEMONIC, createdAt: 1, hdIndexes: [0, -1, 5, 5, 2 ** 31] }], TEST_PASSWORD);
+      await env.container.walletService.unlock(TEST_PASSWORD);
+
+      expect(indexesOf(env)).toEqual([0, 5]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 5]);
     });
 
     it('does not write the vault on unlock when nothing changed', async () => {

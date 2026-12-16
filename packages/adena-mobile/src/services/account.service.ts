@@ -33,7 +33,7 @@ export interface AppendAccountOptions {
 
 // Where the HD indexes of each phrase keyring are kept besides the account list (the vault).
 export interface HdIndexStore {
-  saveHdIndexes(hdIndexes: ReadonlyMap<string, number[]>): Promise<unknown>;
+  updateHdIndexes(updates: ReadonlyMap<string, { add?: number[]; remove?: number }>): Promise<unknown>;
 }
 
 const lowestUnusedIndex = (accounts: KeyAccount[]): number => {
@@ -237,9 +237,9 @@ export class AccountService {
     if (recordHdIndex && keyringType === KeyringType.HD_WALLET && this.hdIndexStore) {
       const hdIndexes = [...accounts.filter(isKeyAccount).filter(account => account.keyringId === keyringId).map(account => account.hdIndex), hdIndex];
 
-      await this.hdIndexStore.saveHdIndexes(new Map([[keyringId, hdIndexes]]));
+      await this.hdIndexStore.updateHdIndexes(new Map([[keyringId, { add: hdIndexes }]]));
 
-      // A lock during the write wins; the next unlock settles the vault back on the list.
+      // A lock during the write wins; the index stays recorded, so a lost list may bring it back.
       if (this.keyringSession.epoch !== epoch) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
       }

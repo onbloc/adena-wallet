@@ -137,15 +137,13 @@ describe('WalletService', () => {
     });
 
     it('still unlocks when a keyring holds the same key as another after general storage was lost', async () => {
-      const { container, wallet, accounts, account, keyValueStore } = await setup();
-      // An older version kept no HD indexes in the vault, so the phrase rebuilds index 0 alone.
-      const olderVersion = jest.spyOn((container.walletService as unknown as { vaultService: VaultService }).vaultService, 'saveHdIndexes').mockResolvedValue({ keyrings: [] });
-      const second = await accounts.createAccount(account.keyringId, 'HD_WALLET');
+      const { wallet, accounts, account, keyValueStore } = await setup();
+      // An older version changed only the account list, so the vault records no HD indexes and the phrase rebuilds index 0.
+      const second = await accounts.runExclusive(() => accounts.appendAccount(account.keyringId, 'HD_WALLET'));
       const first = deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
 
       // The first HD account is removed, then its key is imported on its own.
-      await wallet.removeAccount(account.id, TEST_PASSWORD);
-      olderVersion.mockRestore();
+      accounts.removeAccount(account.id);
       const imported = await wallet.importPrivateKey(Buffer.from(first.privateKey).toString('hex'), TEST_PASSWORD);
 
       wallet.lock();
