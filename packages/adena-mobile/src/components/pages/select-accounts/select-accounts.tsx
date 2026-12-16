@@ -23,6 +23,8 @@ export interface SelectAccountsPageProps {
   loadingMore: boolean;
   // Import stays off until every listed balance has loaded, since funded accounts get selected then.
   checkingBalances?: boolean;
+  // Continue was pressed and is waiting for the cloud check before choosing the next step.
+  submitting?: boolean;
   onToggle: (hdIndex: number) => void;
   onLoadMore: () => void;
   onSubmit: () => void;
@@ -61,7 +63,7 @@ const AccountOptionRow = ({ option, onToggle }: { option: SelectAccountOption; o
   );
 };
 
-export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBalances = false, onToggle, onLoadMore, onSubmit, onBack }: SelectAccountsPageProps): ReactElement => {
+export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBalances = false, submitting = false, onToggle, onLoadMore, onSubmit, onBack }: SelectAccountsPageProps): ReactElement => {
   const styles = useStyles();
   const selectedCount = accounts.filter(account => account.selected).length;
 
@@ -78,8 +80,8 @@ export const SelectAccountsPage = ({ accounts, loading, loadingMore, checkingBal
           <Button
             label='Continue'
             disabled={selectedCount === 0 || checkingBalances}
-            loading={checkingBalances && !loading}
-            loadingLabel='Checking balances…'
+            loading={(checkingBalances || submitting) && !loading}
+            loadingLabel={submitting ? 'Continue' : 'Checking balances…'}
             onPress={onSubmit}
             testID='select-accounts-submit'
           />

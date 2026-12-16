@@ -9,11 +9,13 @@ import { ARC_ASPECT, useStyles } from './welcome.styles';
 export interface WelcomePageProps {
   onCreateWallet: () => void;
   onImportWallet: () => void;
+  // Import is waiting for the cloud check before choosing where to go.
+  importing?: boolean;
   onOpenTerms?: () => void;
   onOpenPrivacy?: () => void;
 }
 
-export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpenPrivacy }: WelcomePageProps): ReactElement => {
+export const WelcomePage = ({ onCreateWallet, onImportWallet, importing = false, onOpenTerms, onOpenPrivacy }: WelcomePageProps): ReactElement => {
   const styles = useStyles();
   const { width } = useWindowDimensions();
 
@@ -29,7 +31,7 @@ export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpe
             <TokenImage symbol='PHOTON' localIcon='photon' size={40} />
           </View>
           <Button label='Create a wallet' onPress={onCreateWallet} testID='welcome-create' />
-          <Button label='Add an existing wallet' tone='tertiary' onPress={onImportWallet} testID='welcome-import' />
+          <Button label='Add an existing wallet' tone='tertiary' loading={importing} loadingLabel='Add an existing wallet' onPress={onImportWallet} testID='welcome-import' />
           <Text variant='meta' color='secondary' align='center' style={styles.terms} testID='welcome-terms'>
             {'By continuing, I agree to the '}
             <Text variant='meta' color='secondary' accessibilityRole='link' onPress={onOpenTerms} suppressHighlighting={false}>Terms of Service</Text>
