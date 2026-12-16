@@ -295,18 +295,67 @@ describe('SecureVaultRepository', () => {
       expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
     });
 
-    it('leaves matching copies, a missing copy and an empty store alone', async () => {
+    it('leaves a copy another root committed after the newest one was read', async () => {
+      await stale();
+      const newest = { ...record, contentVersion: 7 };
+
+      // Another root commits to the primary and its second write (to staging) fails; both items then stay stable.
+      interleave('getItem', 3, async () => {
+        await secureStore.setItem(SecureKey.VAULT, JSON.stringify({ seq: 3, record: newest }));
+      });
+      await repository.sync();
+      jest.restoreAllMocks();
+
+      await expect(repository.read()).resolves.toEqual(newest);
+      expect(JSON.parse((await secureStore.getItem(SecureKey.VAULT))!).record).toEqual(newest);
+    });
+
+    it.each([SecureKey.VAULT, SecureKey.VAULT_STAGING])('rebuilds a missing %s copy from the surviving one', async (missing) => {
+      await repository.write(record);
+      await repository.write(next);
+      // A replacement deleted the item and then failed to add it back.
+      await secureStore.removeItem(missing);
+
+      await repository.sync();
+      expect(await recordsOf()).toEqual([next, next]);
+      await expect(repository.read()).resolves.toEqual(next);
+
+      await repository.write(record);
+      expect(await recordsOf()).toEqual([record, record]);
+    });
+
+    it('rebuilds the second copy after an interrupted second-slot replacement', async () => {
+      await repository.write(record);
+      const setItem = secureStore.setItem.bind(secureStore);
+      let calls = 0;
+
+      // Delete-then-add: the second item is deleted, then adding the new value fails.
+      jest.spyOn(secureStore, 'setItem').mockImplementation(async (key, value) => {
+        if (++calls === 2) {
+          await secureStore.removeItem(key);
+          throw new Error('keychain add failed');
+        }
+
+        return setItem(key, value);
+      });
+      await repository.write(next);
+      jest.restoreAllMocks();
+      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+
+      await repository.sync();
+      expect(await recordsOf()).toEqual([next, next]);
+    });
+
+    it('leaves matching copies and an empty store alone', async () => {
       await repository.sync();
       expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
 
       await repository.write(record);
       const setItem = jest.spyOn(secureStore, 'setItem');
 
       await repository.sync();
-      await secureStore.removeItem(SecureKey.VAULT);
-      await repository.sync();
       expect(setItem).not.toHaveBeenCalled();
-      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
     });
   });
 

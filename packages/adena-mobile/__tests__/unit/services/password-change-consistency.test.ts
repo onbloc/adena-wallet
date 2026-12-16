@@ -1,7 +1,8 @@
-import { isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../src/core/errors';
+import { isAppError, PasswordChangeUnconfirmedError, PasswordNotChangedError } from '../../../src/core/errors';
 import { StoragePreferenceRepository } from '../../../src/repositories/preference.repository';
 import { MemorySecureStore } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
+import { VaultService } from '../../../src/services/vault.service';
 import { PASSWORD_CHANGE_UNCONFIRMED_MESSAGE } from '../../../src/services/wallet.service';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
@@ -124,6 +125,7 @@ describe('WalletService.changePassword when a vault write fails or the app is ki
 
     expect(error).toBeInstanceOf(PasswordNotChangedError);
     expect((error as Error).message).toBe('keychain write failed');
+    expect((error as PasswordNotChangedError).biometricUnlockRemoved).toBe(true);
     spy.mockRestore();
     // Cleared before re-encrypting; the caller re-arms it with the password that still opens the vault.
     expect(await env.wallet.isBiometricUnlockEnabled()).toBe(false);
@@ -168,7 +170,8 @@ describe('WalletService.changePassword when a vault write fails or the app is ki
       const error = await catchError(() => env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD));
 
       heal();
-      expect(error).toBeInstanceOf(VaultWriteUnconfirmedError);
+      expect(error).toBeInstanceOf(PasswordChangeUnconfirmedError);
+      expect((error as PasswordChangeUnconfirmedError).biometricUnlockRemoved).toBe(true);
       expect((error as Error).message).toBe(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE);
       // The escrowed password is gone and the setting says so.
       expect(new StoragePreferenceRepository(env.keyValueStore).get().biometricUnlockEnabled).toBe(false);
@@ -252,5 +255,119 @@ describe('WalletService.changePassword when a vault write fails or the app is ki
     expect(await codeOf(() => env.wallet.enableBiometricUnlock(TEST_PASSWORD))).toBe('WALLET_LOCKED');
     expect(save.mock.calls.map(([key]) => key)).not.toContain(SecureKey.BIOMETRIC_PASSWORD);
     expect(await env.secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD)).toBe(false);
+  });
+
+  it('does not check the password or cache its key when the wallet locks before the check', async () => {
+    const env = await setup();
+
+    env.wallet.lock();
+    await env.wallet.unlock(TEST_PASSWORD);
+    const getBiometryKind = env.secureStore.getBiometryKind.bind(env.secureStore);
+    const check = jest.spyOn(VaultService.prototype, 'verifyPassword');
+
+    jest.spyOn(env.secureStore, 'getBiometryKind').mockImplementation(async () => {
+      env.wallet.lock();
+      return getBiometryKind();
+    });
+
+    expect(await codeOf(() => env.wallet.enableBiometricUnlock(TEST_PASSWORD))).toBe('WALLET_LOCKED');
+    expect(check).not.toHaveBeenCalled();
+    expect(await env.secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD)).toBe(false);
+  });
+
+  it('reports whether it removed an enabled biometric credential', async () => {
+    const env = await setup();
+
+    await expect(env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD)).resolves.toEqual({ biometricUnlockRemoved: false });
+    await env.wallet.enableBiometricUnlock(NEXT_PASSWORD);
+    await expect(env.wallet.changePassword(NEXT_PASSWORD, TEST_PASSWORD)).resolves.toEqual({ biometricUnlockRemoved: true });
+
+    const spy = failVaultWrite(env.secureStore, 1, 'error');
+    const error = await catchError(() => env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD));
+
+    spy.mockRestore();
+    expect(error).toBeInstanceOf(PasswordNotChangedError);
+    expect((error as PasswordNotChangedError).biometricUnlockRemoved).toBe(false);
+  });
+
+  describe('a lock while the unlock repairs the vault', () => {
+    const staleAndLocked = async (): Promise<Env> => {
+      const env = await setup();
+      const spy = failVaultWrite(env.secureStore, 2, 'error');
+
+      await env.wallet.enableBiometricUnlock(TEST_PASSWORD);
+      await env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD);
+      spy.mockRestore();
+      await env.wallet.enableBiometricUnlock(NEXT_PASSWORD);
+      env.wallet.lock();
+
+      // The auto-lock lands while the repair writes the stale copy.
+      const setItem = env.secureStore.setItem.bind(env.secureStore);
+
+      jest.spyOn(env.secureStore, 'setItem').mockImplementation(async (key, value, options) => {
+        if (VAULT_COPIES.includes(key)) {
+          env.wallet.lock();
+        }
+
+        return setItem(key, value, options);
+      });
+      return env;
+    };
+
+    it.each([
+      ['password', (env: Env) => env.wallet.unlock(NEXT_PASSWORD)],
+      ['biometric', (env: Env) => env.wallet.unlockWithBiometrics({ title: 'Unlock' })],
+    ])('rejects the %s unlock instead of reporting a session that is closed', async (_name, unlock) => {
+      const env = await staleAndLocked();
+
+      expect(await codeOf(() => unlock(env))).toBe('WALLET_LOCKED');
+      jest.restoreAllMocks();
+      expect(await env.wallet.getStatus()).toBe('locked');
+    });
+  });
+
+  describe('a factory reset in another root while the unlock repairs the vault', () => {
+    it.each([
+      ['lands and then rejects', true],
+      ['is rejected', false],
+    ])('leaves no vault behind when the repair write %s', async (_name, lands) => {
+      const env = await setup();
+      const spy = failVaultWrite(env.secureStore, 2, 'error');
+
+      await env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD);
+      spy.mockRestore();
+      env.wallet.lock();
+      // Two roots of the same JS runtime share the wallet lock.
+      const storage = { relaunch: { secureStore: env.secureStore, keyValueStore: env.keyValueStore }, sameRuntime: true };
+      const unlocking = createTestContainer(storage).container;
+      const resetting = createTestContainer(storage).container;
+      const setItem = env.secureStore.setItem.bind(env.secureStore);
+      let reset: Promise<void> | undefined;
+
+      jest.spyOn(env.secureStore, 'setItem').mockImplementation(async (key, value, options) => {
+        if (VAULT_COPIES.includes(key) && !reset) {
+          reset = resetting.appResetService.resetAll();
+          // Give the reset every chance to run before the repair write.
+          await new Promise(resolve => setTimeout(resolve, 0));
+
+          if (lands) {
+            await setItem(key, value, options);
+          }
+
+          throw new Error('keychain write failed');
+        }
+
+        return setItem(key, value, options);
+      });
+
+      await unlocking.walletService.unlock(NEXT_PASSWORD).catch(() => undefined);
+      await reset;
+      jest.restoreAllMocks();
+
+      expect(reset).toBeDefined();
+      expect(await env.secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+      expect(await env.secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
+      expect(await resetting.walletService.getStatus()).toBe('empty');
+    });
   });
 });

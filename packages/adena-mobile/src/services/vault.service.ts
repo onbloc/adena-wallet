@@ -19,9 +19,9 @@ export class VaultService {
   // Key of the stored vault from the last password check or write, so an unlocked session can
   // write without the password. Never persisted; WalletService wipes it on lock, reset wipes it too.
   private sessionKey: VaultKey | null = null;
-  // After a write whose outcome is unknown: the key of that write, which opens the vault if it landed.
-  // Whichever of the two matches the stored vault becomes the session key on the next use.
-  private pendingKey: VaultKey | null = null;
+  // Keys of writes whose outcome is unknown; each opens the vault if its write landed.
+  // Whichever key matches the stored vault becomes the session key on the next use.
+  private pendingKeys: VaultKey[] = [];
   // Bumped whenever the session key is forgotten, so work that awaited across a lock can tell.
   private sessionGeneration = 0;
 
@@ -56,15 +56,19 @@ export class VaultService {
     });
   }
 
-  // Every typed password goes through the shared attempt limit.
+  // Every typed password goes through the shared attempt limit. The key is cached only if no lock comes after this call.
   open(password: string): Promise<VaultContent> {
-    return this.queue.run(() => this.openChecked(password));
+    const generation = this.sessionGeneration;
+
+    return this.queue.run(() => this.openChecked(password, generation));
   }
 
   // For a password released by biometrics: not throttled, and success clears earlier failures.
   openWithEscrowedPassword(password: string): Promise<VaultContent> {
+    const generation = this.sessionGeneration;
+
     return this.queue.run(async () => {
-      const content = await this.decrypt(password);
+      const content = await this.decrypt(password, generation);
 
       await this.attemptLimiter.reset();
       return content;
@@ -79,9 +83,10 @@ export class VaultService {
   // check was queued. A reset requested meanwhile fails it (WALLET_LOCKED); its wipe may still wait behind other work.
   verifyPasswordRevision(password: string): Promise<{ revision: number; resetGeneration: number }> {
     const resetGeneration = this.resets;
+    const generation = this.sessionGeneration;
 
     return this.queue.run(async () => {
-      await this.openChecked(password);
+      await this.openChecked(password, generation);
 
       if (resetGeneration !== this.resets) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'The wallet is being reset');
@@ -94,7 +99,7 @@ export class VaultService {
   addKeyring(keyring: KeyringRecord, password: string): Promise<VaultContent> {
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
-      const content = await this.openChecked(password);
+      const content = await this.openChecked(password, generation, { resave: false });
 
       // Checked against the vault itself, so it holds even after every account of a keyring was removed.
       if (content.keyrings.some(existing => isSameSecret(existing, keyring))) {
@@ -108,7 +113,7 @@ export class VaultService {
   removeKeyring(keyringId: string, password: string): Promise<VaultContent> {
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
-      const content = await this.openChecked(password);
+      const content = await this.openChecked(password, generation, { resave: false });
 
       return this.save({ ...content, keyrings: content.keyrings.filter(keyring => keyring.id !== keyringId) }, password, generation);
     });
@@ -126,7 +131,7 @@ export class VaultService {
 
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
-      const content = await this.openChecked(currentPassword);
+      const content = await this.openChecked(currentPassword, generation, { resave: false });
 
       await beforeSave?.();
       await this.save(content, nextPassword, generation);
@@ -134,7 +139,7 @@ export class VaultService {
   }
 
   // Replaces a vault copy an interrupted write left behind (e.g. one still under an old password). WalletService runs it
-  // under the cross-root wallet lock; resets and migration re-saves are not under it, so the repository re-checks.
+  // under the cross-root wallet lock, as are resets; unlock-time re-saves are not under it, so the repository re-checks.
   sync(): Promise<void> {
     return this.queue.run(() => this.vaultRepository.sync().catch(() => undefined));
   }
@@ -145,9 +150,8 @@ export class VaultService {
 
   forgetSessionKey(): void {
     wipeVaultKey(this.sessionKey);
-    wipeVaultKey(this.pendingKey);
     this.sessionKey = null;
-    this.pendingKey = null;
+    this.wipePendingKeys();
     this.sessionGeneration += 1;
   }
 
@@ -184,11 +188,16 @@ export class VaultService {
     });
   }
 
-  destroy(): Promise<void> {
+  // Bumped at once when a reset is requested, so work checking them stops before the wipe runs; the wipe may
+  // still wait for the vault queue or the wallet lock.
+  beginReset(): void {
     this.forgetSessionKey();
-    // Also bumped at once, so work checking them stops before the queued wipe runs.
     this.resets += 1;
     this.writes += 1;
+  }
+
+  destroy(): Promise<void> {
+    this.beginReset();
 
     return this.queue.run(async () => {
       this.forgetSessionKey();
@@ -203,14 +212,14 @@ export class VaultService {
     }
   }
 
-  private openChecked(password: string): Promise<VaultContent> {
-    return this.attemptLimiter.run(() => this.decrypt(password));
+  private openChecked(password: string, generation: number, options?: { resave: boolean }): Promise<VaultContent> {
+    return this.attemptLimiter.run(() => this.decrypt(password, generation, options));
   }
 
   // Decrypts and migrates. Re-encrypting with current settings only changes the stored format,
-  // so a failed re-save does not block the unlock; it is retried on the next one.
-  private async decrypt(password: string): Promise<VaultContent> {
-    const generation = this.sessionGeneration;
+  // so a failed re-save does not block the unlock; it is retried on the next one. Callers about to
+  // write the vault skip the re-save, since their own write stores the migrated content.
+  private async decrypt(password: string, generation: number, { resave = true } = {}): Promise<VaultContent> {
     const record = await this.vaultRepository.read();
 
     if (!record) {
@@ -223,7 +232,7 @@ export class VaultService {
     const migrated = migrateData<VaultContent>(JSON.parse(plaintext), record.contentVersion, VAULT_MIGRATIONS);
     const missingSeed = !migrated.data.keyrings.every(hasCachedSeed);
 
-    if (!migrated.changed && !missingSeed && !this.cipher.needsRehash(record.payload)) {
+    if (!resave || (!migrated.changed && !missingSeed && !this.cipher.needsRehash(record.payload))) {
       return migrated.data;
     }
 
@@ -256,9 +265,9 @@ export class VaultService {
       await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
     }
     catch (error) {
+      // Earlier candidates stay: their writes may have landed while this one did not.
       if (error instanceof VaultWriteUnconfirmedError && this.sessionGeneration === generation) {
-        wipeVaultKey(this.pendingKey);
-        this.pendingKey = key;
+        this.pendingKeys.push(key);
       }
       else {
         wipeVaultKey(key);
@@ -273,11 +282,13 @@ export class VaultService {
   // The cached key whose salt matches the stored vault; settles which one an unconfirmed write left.
   private keyFor(record: VaultRecord): VaultKey | null {
     const matches = (key: VaultKey | null): key is VaultKey => key !== null && key.kdf.salt === record.payload.kdf.salt;
+    const pending = matches(this.sessionKey) ? undefined : this.pendingKeys.find(matches);
 
-    if (!matches(this.sessionKey) && matches(this.pendingKey)) {
+    if (pending) {
       wipeVaultKey(this.sessionKey);
-      this.sessionKey = this.pendingKey;
-      this.pendingKey = null;
+      this.sessionKey = pending;
+      this.pendingKeys = this.pendingKeys.filter(key => key !== pending);
+      this.wipePendingKeys();
     }
 
     return this.sessionKey;
@@ -294,9 +305,14 @@ export class VaultService {
       wipeVaultKey(this.sessionKey);
     }
 
-    wipeVaultKey(this.pendingKey);
-    this.pendingKey = null;
+    this.pendingKeys = this.pendingKeys.filter(pending => pending !== key);
+    this.wipePendingKeys();
     this.sessionKey = key;
+  }
+
+  private wipePendingKeys(): void {
+    this.pendingKeys.forEach(wipeVaultKey);
+    this.pendingKeys = [];
   }
 }
 

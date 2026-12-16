@@ -82,9 +82,17 @@ export class VaultWriteUnconfirmedError extends AppError {
   }
 }
 
+// The outcome of a password change is unknown. `biometricUnlockRemoved`: biometric unlock was on and is now off.
+export class PasswordChangeUnconfirmedError extends VaultWriteUnconfirmedError {
+  constructor(message: string, readonly biometricUnlockRemoved: boolean, options?: { cause?: unknown }) {
+    super(message, options);
+  }
+}
+
 // A password change failed after the escrowed password was removed, and the vault still takes the current password.
+// `biometricUnlockRemoved`: biometric unlock was on, so its credential needs re-arming with the current password.
 export class PasswordNotChangedError extends AppError {
-  constructor(cause: unknown) {
+  constructor(cause: unknown, readonly biometricUnlockRemoved: boolean) {
     super(isAppError(cause) ? cause.code : AppErrorCode.STORAGE_ERROR, cause instanceof Error && cause.message ? cause.message : 'Something went wrong. Try again.', { cause });
   }
 }

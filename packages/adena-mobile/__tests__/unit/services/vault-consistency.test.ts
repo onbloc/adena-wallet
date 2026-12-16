@@ -77,20 +77,83 @@ describe('VaultService consistency', () => {
 });
 
 describe('VaultService session key after an unconfirmed write', () => {
-  it('keeps the new key of a password change whose check re-saved the vault unconfirmed', async () => {
+  const NEXT = 'another sturdy passphrase 42';
+  // A vault in an older format, opened with newer settings, so a password check would re-save it.
+  const olderFormat = async () => {
     const weak = setup({ N: 2 ** 9, r: 8, p: 1 });
 
     await weak.service.create([pk('a', '1')], PASSWORD);
-    const service = new VaultService(weak.repository, new ScryptXChaChaVaultCipher(LOW_COST), weak.limiter);
+    return { ...weak, service: new VaultService(weak.repository, new ScryptXChaChaVaultCipher(LOW_COST), weak.limiter) };
+  };
 
-    // The password check re-encrypts with newer settings; that write's outcome is unknown.
-    jest.spyOn(weak.repository, 'write').mockRejectedValueOnce(new VaultWriteUnconfirmedError());
-    await service.changePassword(PASSWORD, 'another sturdy passphrase 42');
+  it('writes the vault once for a password change whose check finds an older format', async () => {
+    const { service, repository } = await olderFormat();
+    const write = jest.spyOn(repository, 'write');
+
+    await service.changePassword(PASSWORD, NEXT);
+    expect(write).toHaveBeenCalledTimes(1);
+    write.mockRestore();
+
+    await service.addKeyringWithSessionKey(pk('b', '2'));
+    expect((await service.open(NEXT)).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
+  });
+
+  it.each([
+    ['landed', true, NEXT],
+    ['did not land', false, PASSWORD],
+  ] as const)('keeps a session key that opens the vault when an unconfirmed password change %s', async (_name, lands, opens) => {
+    const { service, repository } = await olderFormat();
+    const write = repository.write.bind(repository);
+
+    jest.spyOn(repository, 'write').mockImplementationOnce(async (record) => {
+      if (lands) {
+        await write(record);
+      }
+
+      throw new VaultWriteUnconfirmedError();
+    });
+    await expect(service.changePassword(PASSWORD, NEXT)).rejects.toBeInstanceOf(VaultWriteUnconfirmedError);
+    jest.restoreAllMocks();
+
+    await service.addKeyringWithSessionKey(pk('b', '2'));
+    expect((await service.open(opens)).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
+  });
+
+  it('keeps the key that opens the vault across consecutive unconfirmed writes', async () => {
+    const { service, repository } = await olderFormat();
+    const write = repository.write.bind(repository);
+
+    // The first write lands, the second does not; neither can be confirmed.
+    jest.spyOn(repository, 'write')
+      .mockImplementationOnce(async (record) => {
+        await write(record);
+        throw new VaultWriteUnconfirmedError();
+      })
+      .mockImplementationOnce(async () => {
+        throw new VaultWriteUnconfirmedError();
+      });
+    await expect(service.changePassword(PASSWORD, NEXT)).rejects.toBeInstanceOf(VaultWriteUnconfirmedError);
     jest.restoreAllMocks();
 
     expect(service.hasSessionKey()).toBe(true);
     await service.addKeyringWithSessionKey(pk('b', '2'));
-    expect((await service.open('another sturdy passphrase 42')).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
+    expect((await service.open(NEXT)).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
+  });
+
+  it('drops a key derived by a check that was called before a lock', async () => {
+    const { service } = setup();
+
+    await service.create([pk('a', '1')], PASSWORD);
+    service.forgetSessionKey();
+    // The queued check starts only after the lock.
+    const checking = service.verifyPassword(PASSWORD);
+
+    service.forgetSessionKey();
+    await checking;
+    expect(service.hasSessionKey()).toBe(false);
+
+    await service.verifyPassword(PASSWORD);
+    expect(service.hasSessionKey()).toBe(true);
   });
 });
 

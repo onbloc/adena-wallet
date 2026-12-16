@@ -5,7 +5,7 @@ import { TextInputInstance } from 'react-native';
 
 import { ChangePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { AppErrorCode, isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../core/errors';
+import { AppErrorCode, isAppError, PasswordChangeUnconfirmedError, PasswordNotChangedError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { useBiometricPassword } from '../../../hooks/use-biometric-password';
 import { useWhenOnTop } from '../../../hooks/use-when-on-top';
@@ -115,9 +115,10 @@ export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenPro
     : undefined;
 
   // The password change cleared the escrowed one; biometric unlock (set in Face ID settings) is re-armed with the password
-  // the vault now takes. Resolves false when it stays off, after turning the setting off where that is safe.
-  const rearmBiometricUnlock = async (password: string): Promise<boolean> => {
-    if (!biometric.data?.enabled) {
+  // the vault now takes when the service removed an enabled credential. Resolves false when it stays off, after turning
+  // the setting off where that is safe.
+  const rearmBiometricUnlock = async (password: string, removed: boolean): Promise<boolean> => {
+    if (!removed) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
       return true;
     }
@@ -167,26 +168,25 @@ export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenPro
 
     submittingRef.current = true;
     setSubmitting(true);
+    let biometricUnlockRemoved: boolean;
 
     try {
-      await walletService.changePassword(current, newPassword);
+      ({ biometricUnlockRemoved } = await walletService.changePassword(current, newPassword));
     }
     catch (error) {
       if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
         setNewError(error.message);
       }
       else {
-        if (isAppError(error, AppErrorCode.INVALID_PASSWORD)) {
-          verifiedPasswordRef.current = null;
-          setVerifiedWith(undefined);
-        }
-
+        // The field comes back so its message shows; the biometric banner would replace it.
+        verifiedPasswordRef.current = null;
+        setVerifiedWith(undefined);
         setCurrentError(isAppError(error, AppErrorCode.INVALID_PASSWORD) ? 'Incorrect password.' : toErrorMessage(error));
       }
 
       // Nothing was saved after the escrowed password was removed, so it is re-armed with the current one.
       if (error instanceof PasswordNotChangedError) {
-        if (!(await rearmBiometricUnlock(current))) {
+        if (!(await rearmBiometricUnlock(current, error.biometricUnlockRemoved))) {
           showToast(`${biometricLabel ?? 'Biometrics'} turned off for app access`, 'warning');
         }
       }
@@ -194,7 +194,7 @@ export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenPro
         // Other failures leave the credential; an unknown outcome removed it and turned the setting off.
         await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
 
-        if (error instanceof VaultWriteUnconfirmedError && biometric.data?.enabled) {
+        if (error instanceof PasswordChangeUnconfirmedError && error.biometricUnlockRemoved) {
           showToast(`${biometricLabel ?? 'Biometrics'} turned off for app access`, 'warning');
         }
       }
@@ -204,7 +204,7 @@ export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenPro
       return;
     }
 
-    if (await rearmBiometricUnlock(newPassword)) {
+    if (await rearmBiometricUnlock(newPassword, biometricUnlockRemoved)) {
       showToast('Password changed', 'success');
     }
     else {

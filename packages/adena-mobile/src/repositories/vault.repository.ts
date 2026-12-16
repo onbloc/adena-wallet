@@ -15,7 +15,8 @@ export interface VaultRepository {
   // Resolves once the record is stored, i.e. every later read returns it. Rejects with VaultWriteUnconfirmedError
   // when that cannot be told, otherwise only when it is not stored.
   write(record: VaultRecord): Promise<void>;
-  // Replaces a copy an interrupted write left behind with the newest one. Callers serialize it with writes.
+  // Replaces a copy an interrupted write left behind, or rebuilds a missing one, from the newest one.
+  // Callers serialize it with writes and resets.
   sync(): Promise<void>;
   clear(): Promise<void>;
 }
@@ -79,13 +80,14 @@ export class SecureVaultRepository implements VaultRepository {
 
     const other = latest.key === SecureKey.VAULT ? SecureKey.VAULT_STAGING : SecureKey.VAULT;
     const raw = await this.secureStore.getItem(other);
+    const copy = raw ? (JSON.parse(raw) as Pick<VaultCopy, 'seq' | 'record'>) : null;
 
-    // A missing copy holds nothing stale, and a vault being cleared must not be copied back.
-    if (!raw || JSON.stringify((JSON.parse(raw) as Pick<VaultCopy, 'record'>).record) === JSON.stringify(latest.record)) {
+    // A copy committed after `latest` was read is newer, not stale; a matching copy needs nothing.
+    if (copy && (copy.seq >= latest.seq || JSON.stringify(copy.record) === JSON.stringify(latest.record))) {
       return;
     }
 
-    // Another root may write or reset outside this caller's lock: both items must still be as read.
+    // Another root's unlock-time re-save runs outside this caller's lock: both items must still be as read.
     if ((await this.secureStore.getItem(latest.key)) !== latest.raw || (await this.secureStore.getItem(other)) !== raw) {
       return;
     }
