@@ -83,8 +83,13 @@ export class NativeCloudBackupStore implements CloudBackupStore {
     }
   }
 
-  remove(name: string): Promise<void> {
-    return this.call(native => native.remove(checkedName(name)));
+  // Done only once the provider stops listing the file: an iCloud item not synced to this device yet can survive the call.
+  async remove(name: string): Promise<void> {
+    await this.call(native => native.remove(checkedName(name)));
+
+    if ((await this.list()).some(file => file.name === name)) {
+      throw new AppError(AppErrorCode.NETWORK_ERROR, `The backup is still syncing with ${PROVIDER_NAME[this.provider]} and is not deleted yet. Try again in a moment.`);
+    }
   }
 
   async uploadStatus(name: string): Promise<UploadState> {

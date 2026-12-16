@@ -125,6 +125,74 @@ describe('NativeCloudBackupStore', () => {
     expect((error as Error).message).toMatch(/iCloud/);
   });
 
+  describe('remove', () => {
+    const OTHER = backupVersionFileName('b'.repeat(32), 3, 'e'.repeat(16));
+
+    it('fails when the provider still lists the file after a remove that resolved (iCloud item not synced yet)', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
+
+      // Listed from iCloud metadata only: nothing on this device to delete, yet the native call resolves.
+      native.list.mockResolvedValue([{ name: NAME, modifiedAt: 5 }]);
+      native.remove.mockResolvedValue(undefined);
+
+      const error = await catchError(() => store.remove(NAME));
+
+      expect(isAppError(error, AppErrorCode.NETWORK_ERROR)).toBe(true);
+      expect((error as Error).message).toMatch(/iCloud/);
+    });
+
+    it('fails the same way on Google Drive when the deleted file is still listed', async () => {
+      const native = createNative();
+
+      native.list.mockResolvedValue([{ name: NAME, modifiedAt: 5 }]);
+      native.remove.mockResolvedValue(undefined);
+      expect(await codeOf(() => new NativeCloudBackupStore(native, CloudBackupProvider.GOOGLE_DRIVE).remove(NAME))).toBe(AppErrorCode.NETWORK_ERROR);
+    });
+
+    it('fails when the check after removing cannot list the files', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
+
+      await store.write(NAME, 'x');
+      native.list.mockRejectedValueOnce({ code: CLOUD_BACKUP_ERROR.NETWORK });
+      expect(await codeOf(() => store.remove(NAME))).toBe(AppErrorCode.NETWORK_ERROR);
+
+      // Retrying once the provider answers confirms the deletion.
+      await store.remove(NAME);
+      expect(await store.list()).toEqual([]);
+    });
+
+    it('fails when the check after removing never answers', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD, { callMs: 10, signInMs: 20 });
+
+      native.list.mockImplementation(() => new Promise<never>(() => undefined));
+      expect(await codeOf(() => store.remove(NAME))).toBe(AppErrorCode.NETWORK_ERROR);
+    });
+
+    it('succeeds once the file is gone, also when it already was, regardless of other files', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
+
+      await store.write(NAME, 'x');
+      await store.write(OTHER, 'y');
+      await store.remove(NAME);
+      expect(await store.list()).toEqual([{ name: OTHER, modifiedAt: 5 }]);
+      await store.remove(NAME);
+      expect(native.remove).toHaveBeenCalledTimes(2);
+    });
+
+    it('passes a native failure through without listing', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
+
+      native.remove.mockRejectedValueOnce({ code: CLOUD_BACKUP_ERROR.UNAVAILABLE });
+      expect(await codeOf(() => store.remove(NAME))).toBe(AppErrorCode.CLOUD_BACKUP_UNAVAILABLE);
+      expect(native.list).not.toHaveBeenCalled();
+    });
+  });
+
   it('reports the upload state of a written file and maps an upload error', async () => {
     const native = createNative();
     const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
