@@ -272,7 +272,7 @@ describe('SendAmountScreen', () => {
       const { env, account, network } = wallet;
 
       await hide(wallet, PERUN);
-      const draft = jest.spyOn(env.container.transactionService, 'createTransferDraft');
+      const prepare = jest.spyOn(env.container.transactionService, 'prepareTransfer');
       const { navigation } = await render(env, { tokenId: PERUN });
 
       await waitForBalance('7 PERUN');
@@ -282,8 +282,8 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(await screen.findByRole('button', { name: 'Send 2 PERUN' }));
 
       await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
-      // The last draft is the reviewed one; earlier ones are fee previews.
-      expect(draft.mock.calls.at(-1)?.[0]).toMatchObject({ token: { id: PERUN }, amount: '2000000' });
+      // Fee previews and MAX also prepare one-unit drafts; the reviewed one carries the entered amount.
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ token: expect.objectContaining({ id: PERUN }), amount: '2000000' }));
       expect(env.gno.state.broadcasts).toHaveLength(1);
       expect(toastMessage()).toBe('Sent 2 PERUN to g1jg8m...fvsqf5');
       expect(env.container.tokenService.getStoredToken(account, network, PERUN)?.visible).toBe(false);
