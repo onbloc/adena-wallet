@@ -55,8 +55,10 @@ describe('LedgerService', () => {
     });
 
     it('refuses a device holding another seed before asking for approval', async () => {
-      const { service, ledger, request } = await setup({ mnemonic: 'legal winner thank year wave sausage worth useful legal winner thank yellow' });
+      const { service, ledger, request } = await setup();
 
+      // The account was added from the test seed; the device now holds another one.
+      ledger.state.mnemonic = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
       expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.ACCOUNT_MISMATCH);
       expect(signRequests(ledger.state.apdus)).toBe(0);
     });
@@ -256,6 +258,7 @@ describe('LedgerService', () => {
       bluetooth.control.connections[0].send = async () => {
         throw statusError(0x6e01);
       };
+
       expect(await kindOf(service.loadAccounts(0, 1))).toBe(LedgerErrorKind.APP_NOT_OPEN);
     });
   });

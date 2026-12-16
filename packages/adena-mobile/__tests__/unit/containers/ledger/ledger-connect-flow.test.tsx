@@ -48,9 +48,11 @@ describe('LedgerConnectFlow', () => {
   });
 
   it('asks to turn on Bluetooth and starts over once it is on', async () => {
-    const { bluetooth } = await setup({ configure: (fake) => {
-      fake.control.state = BluetoothState.POWERED_OFF;
-    } });
+    const { bluetooth } = await setup({
+      configure: (fake) => {
+        fake.control.state = BluetoothState.POWERED_OFF;
+      },
+    });
 
     expect(await screen.findByText('Turn on Bluetooth')).toBeTruthy();
     bluetooth.control.state = BluetoothState.POWERED_ON;
@@ -59,9 +61,11 @@ describe('LedgerConnectFlow', () => {
   });
 
   it('shows the pairing failure with a retry', async () => {
-    await setup({ configure: (fake) => {
-      fake.control.connectError = Object.assign(new Error('pairing failed'), { name: 'PairingFailed' });
-    } });
+    await setup({
+      configure: (fake) => {
+        fake.control.connectError = Object.assign(new Error('pairing failed'), { name: 'PairingFailed' });
+      },
+    });
 
     await fireEvent.press(await screen.findByTestId(`connect-ledger-device-${FAKE_DEVICE.id}`));
     expect(await screen.findByText('Pairing failed')).toBeTruthy();
