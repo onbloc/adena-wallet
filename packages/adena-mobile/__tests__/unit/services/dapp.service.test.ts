@@ -788,6 +788,128 @@ describe('DappService', () => {
     });
   });
 
+  describe('signed transaction delivery', () => {
+    const APP_ORIGIN = 'exampleapp:';
+    const APP_CALLBACK = 'exampleapp://cb';
+
+    // A connected app-scheme dApp; `callerPackage` is the Android launcher that connected it (none on iOS).
+    const setupApp = async (callerPackage?: string) => {
+      const env = await setup({ connected: false });
+
+      env.container.connectedAppService.touch(APP_ORIGIN, { name: 'Example' }, env.account.id, env.network.id, callerPackage);
+
+      const appTx = (overrides: Partial<DappRequestPayload> = {}, caller = callerPackage) => {
+        const request = env.txRequest({ method: 'sign-transaction', callback: APP_CALLBACK, ...overrides });
+
+        return (caller ? { ...request, callerPackage: caller } : request) as DappTransactionRequest;
+      };
+
+      return { ...env, appTx };
+    };
+
+    it('flags, for review, a signed transaction returned through an app scheme no package is pinned to', async () => {
+      const { service, appTx } = await setupApp();
+      const request = appTx();
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBe(APP_CALLBACK);
+      // Approved after the warning: the answer goes to the callback the review named.
+      const { draft } = await service.prepareTransaction(request, context);
+      const answer = await service.approveTransaction(request, context, draft);
+
+      expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
+      expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('refuses to sign when the answer target differs from the one reviewed', async () => {
+      const { container, service, appTx, txRequest, gno, account, network } = await setupApp();
+
+      container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+      const sign = jest.spyOn(container.transactionService, 'sign');
+      const https = txRequest({ method: 'sign-transaction' });
+      const httpsContext = service.resolveContext(https);
+      const { draft } = await service.prepareTransaction(https, httpsContext);
+      const unprotected = appTx();
+      const unprotectedContext = service.resolveContext(unprotected);
+      const otherScheme = appTx({ id: 'req-3', callback: 'exampleapp://other' });
+
+      // Reviewed without a warning, now unprotected.
+      expect(await codeOf(() => service.approveTransaction(unprotected, httpsContext, draft))).toBe('INVALID_REQUEST');
+      // Warned about one link, now another.
+      expect(await codeOf(() => service.approveTransaction(otherScheme, unprotectedContext, draft))).toBe('INVALID_REQUEST');
+      // Warned, now protected: still not the reviewed target.
+      expect(await codeOf(() => service.approveTransaction(https, unprotectedContext, draft))).toBe('INVALID_REQUEST');
+      expect(sign).not.toHaveBeenCalled();
+      expect(gno.state.broadcasts).toEqual([]);
+      expect([unprotected, otherScheme, https].some(request => service.isProcessed(request))).toBe(false);
+    });
+
+    it('signs for an app scheme when the Android package that connected it launched the request', async () => {
+      const { service, appTx } = await setupApp('com.example.dapp');
+      const request = appTx();
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(request, context);
+      const answer = await service.approveTransaction(request, context, draft);
+
+      expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
+      expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('still refuses another package claiming the connected app scheme', async () => {
+      const { service, appTx } = await setupApp('com.example.dapp');
+
+      expect(await codeOf(() => service.resolveContext(appTx({}, 'com.evil.app')))).toBe('NOT_CONNECTED');
+      expect(await codeOf(() => service.resolveContext(appTx({ id: 'req-2' }, '')))).toBe('NOT_CONNECTED');
+    });
+
+    it('signs for an https callback, whose host is the connected origin', async () => {
+      const { service, txRequest } = await setup();
+      const request = txRequest({ method: 'sign-transaction', callback: 'HTTPS://dapp.example.com/cb' });
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(request, context);
+
+      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('signs for a relay session, answered over the relay', async () => {
+      const { container, txRequest, account } = await setup();
+      // The relay transport itself is covered by the relay tests; here only the delivery rule matters.
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const request = { ...txRequest({ method: 'sign-transaction' }), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(request, context);
+      const answer = await service.approveTransaction(request, context, draft);
+
+      expect(parseRelayCallbackUrl(answer ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
+    });
+
+    it('does not flag connect or sign-and-broadcast for an unpinned app scheme: their answers hold no signature', async () => {
+      const { service, appTx } = await setupApp();
+      const connect = service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'connect-1', callback: APP_CALLBACK })));
+      const connectContext = service.resolveContext(connect);
+
+      expect(connectContext.unprotectedCallback).toBeUndefined();
+      expect(readResponse(service.approveConnect(connect, connectContext)).data).not.toHaveProperty('signedTx');
+
+      const broadcast = appTx({ id: 'tx-2', method: 'sign-and-broadcast' });
+      const context = service.resolveContext(broadcast);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(broadcast, context);
+
+      const data = readResponse(await service.approveTransaction(broadcast, context, draft)).data;
+
+      expect(data).toMatchObject({ hash: 'HASH', height: '42' });
+      expect(data).not.toHaveProperty('signedTx');
+    });
+  });
+
   describe('connected app metadata', () => {
     it('keeps the name and icon stored at connect time when a transaction is approved', async () => {
       const { container, service, txRequest, account, network } = await setup();

@@ -4,7 +4,8 @@ import { TurboModuleRegistry } from 'react-native';
 // Android-only module that finishes the overlay inject sheet (InjectSheetActivity).
 // Every call names the sheet by the token it received in its launch options.
 export interface Spec extends TurboModule {
-  // Opens the callback URL (never returned as an activity result) and closes that sheet.
+  // Opens the callback URL (never returned as an activity result) and closes that sheet. An app-scheme callback goes
+  // only to the package that launched the sheet; https to its domain's app or a browser.
   complete(sheetToken: string, callbackUrl: string): void;
   dismiss(sheetToken: string): void;
   // Opens a callback from the main app (QR requests): BROWSABLE targets only, as there is no verified caller.

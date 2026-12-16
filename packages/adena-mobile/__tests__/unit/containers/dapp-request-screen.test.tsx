@@ -252,6 +252,42 @@ describe('DappRequestScreen', () => {
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'NOT_CONNECTED' } });
   });
 
+  describe('sign-transaction answer target', () => {
+    const WARNING = 'Unprotected return link';
+
+    it('warns that an app-scheme answer could reach another app, and signs only once approved', async () => {
+      const { env, address } = await setupWallet();
+      const account = env.container.accountService.getCurrentAccount()!;
+      const sign = jest.spyOn(env.container.transactionService, 'sign');
+
+      env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
+      activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
+      expect(sign).not.toHaveBeenCalled();
+      await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
+
+      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+      expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb\?response=/);
+      expect(readResponse(openURL.mock.calls[0][0]).data.signedTx).toEqual(expect.any(String));
+      expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows no warning for an https callback', async () => {
+      const { env, address } = await setupWallet();
+
+      connect(env);
+      activate({ ...callRequest(address), method: 'sign-transaction' });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
+      expect(screen.queryByText(WARNING)).toBeNull();
+    });
+  });
+
   it('falls back to placeholders when no account is available', async () => {
     const { env } = await setupWallet();
 

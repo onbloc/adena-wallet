@@ -310,6 +310,17 @@ describe('callback scheme blocklist', () => {
     expect(native.length).toBeGreaterThan(10);
     expect([...native].sort()).toEqual([...BLOCKED_CALLBACK_SCHEMES].sort());
   });
+
+  // Source check (no JVM tests here): with a known launcher, an app-scheme answer goes to that package before any
+  // open BROWSABLE intent, which another app registering the scheme could receive.
+  it('sends an Android app-scheme answer only to the launching package', () => {
+    const kotlin = readFileSync(join(__dirname, '../../../android/app/src/main/java/com/adena/injectsheet/AdenaInjectSheetModule.kt'), 'utf8');
+    const body = /private fun openCallback\([\s\S]*?\n {2}\}\n/.exec(kotlin)?.[0] ?? '';
+    const pinned = /if \(callerPackage != null && !uri\.scheme\.equals\("https", ignoreCase = true\)\) \{\s*startQuietly\(context, Intent\(Intent\.ACTION_VIEW, uri\)\.setPackage\(callerPackage\)\)\s*return\s*\}/.exec(body);
+
+    expect(pinned).not.toBeNull();
+    expect(pinned!.index).toBeLessThan(body.indexOf('CATEGORY_BROWSABLE'));
+  });
 });
 
 describe('parseDappRequestPayload', () => {

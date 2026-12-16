@@ -14,7 +14,7 @@ import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
-import { relayCallbackTopic } from '../relay/relay-protocol';
+import { isRelayCallbackUrl, relayCallbackTopic } from '../relay/relay-protocol';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
@@ -141,6 +141,8 @@ export interface DappRequestContext {
   address: string;
   // True when the request targets a network other than the selected one.
   requiresNetworkSwitch: boolean;
+  // Set when the signed transaction goes back through a link another installed app could open; the review warns about it.
+  unprotectedCallback?: string;
 }
 
 export interface PreparedDappTransaction {
@@ -149,6 +151,15 @@ export interface PreparedDappTransaction {
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
 }
+
+// A signed tx reaches only the requester through https, the relay, or on Android the launching package (native sends
+// app-scheme answers to it only). Otherwise (iOS, QR) another app may own the scheme, so the review warns.
+const deliversOnlyToRequester = ({ callbackUrl, callerPackage }: DappRequest): boolean => Boolean(callbackUrl
+  && (/^https:/i.test(callbackUrl) || isRelayCallbackUrl(callbackUrl) || callerPackage));
+
+// The callback a signed transaction is returned through when another app could open it.
+const unprotectedCallbackOf = (request: DappRequest): string | undefined =>
+  (request.method === DappMethod.SIGN_TRANSACTION && !deliversOnlyToRequester(request) ? request.callbackUrl : undefined);
 
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
@@ -302,7 +313,9 @@ export class DappService {
       assertSignable(request, network, address);
     }
 
-    return { network, account, address, requiresNetworkSwitch: network.id !== current.id };
+    const unprotectedCallback = unprotectedCallbackOf(request);
+
+    return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {
@@ -383,6 +396,11 @@ export class DappService {
   ): Promise<string | null> {
     const { account, network } = context;
     const key = processedKey(request);
+
+    // Signs only for the answer target the review showed (and warned about, if any).
+    if (unprotectedCallbackOf(request) !== context.unprotectedCallback) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'The request changed after it was reviewed. Send it again.');
+    }
 
     this.begin(request);
     this.approving.add(key);

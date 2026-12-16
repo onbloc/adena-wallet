@@ -64,25 +64,29 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     sheets[sheetToken]?.get()?.busy = busy
   }
 
-  // BROWSABLE limits the callback to components that accept untrusted links. An app callback
-  // without it is still delivered, but only to the package that launched the sheet.
+  // Any app can claim an app scheme, so an app callback goes only to the launching (connected) package. https reaches
+  // its domain's verified app or a browser; without a known launcher, BROWSABLE limits it to untrusted-link handlers.
   private fun openCallback(context: Context, uri: Uri, callerPackage: String?) {
-    val browsable = Intent(Intent.ACTION_VIEW, uri)
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-      context.startActivity(browsable)
+    if (callerPackage != null && !uri.scheme.equals("https", ignoreCase = true)) {
+      startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
       return
-    } catch (_: ActivityNotFoundException) {
-      // Falls through to the caller-scoped attempt below.
     }
-    val caller = callerPackage ?: return
-    try {
-      context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(caller).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-      // The dApp disappeared; finishing still returns to the previous screen.
+    val browsable = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+    if (!startQuietly(context, browsable) && callerPackage != null) {
+      startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
     }
   }
+
+  // False when nothing may handle the intent (e.g. the dApp was uninstalled); finishing still returns to the previous screen.
+  private fun startQuietly(context: Context, intent: Intent): Boolean =
+      try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      } catch (_: SecurityException) {
+        false
+      }
 
   private fun sheet(token: String): InjectSheetActivity? = sheets[token]?.get()?.takeUnless { it.isFinishing }
 

@@ -288,6 +288,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       memo={request && isDappTransactionRequest(request) ? request.memo : undefined}
       fee={flow.feeLabel}
       feeWarning={flow.feeWarning}
+      callbackWarning={flow.callbackWarning}
       expandedCode={flow.expandedCode}
       onToggleCode={flow.toggleCode}
       codeReviewPending={flow.codeReviewPending}

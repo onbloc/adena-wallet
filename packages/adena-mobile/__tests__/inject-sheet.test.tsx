@@ -16,14 +16,14 @@ jest.mock('../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, def
 const native = NativeAdenaInjectSheet as unknown as { complete: jest.Mock; dismiss: jest.Mock };
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 
-const renderSheet = async (container: ReturnType<typeof createTestContainer>['container'], requestUrl?: string): Promise<void> => {
+const renderSheet = async (container: ReturnType<typeof createTestContainer>['container'], requestUrl?: string, callerPackage?: string): Promise<void> => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
   await render(
     <SafeAreaProvider initialMetrics={metrics}>
       <ContainerProvider container={container}>
         <QueryClientProvider client={client}>
-          <InjectSheetScreen requestUrl={requestUrl} session={createSheetSession('sheet-1')} />
+          <InjectSheetScreen requestUrl={requestUrl} callerPackage={callerPackage} session={createSheetSession('sheet-1')} />
         </QueryClientProvider>
       </ContainerProvider>
     </SafeAreaProvider>,
@@ -102,6 +102,74 @@ describe('Android overlay inject sheet', () => {
     const response = new URL(native.complete.mock.calls[0][1]).searchParams.get('response') ?? '';
 
     expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'PREVIOUS_TRANSACTION_PENDING' } });
+  });
+
+  describe('sign-transaction to an app scheme', () => {
+    const responseOf = (callbackUrl: string) => JSON.parse(decodeBase64Url(new URL(callbackUrl).searchParams.get('response') ?? ''));
+
+    const renderSignTx = async (callerPackage?: string) => {
+      const env = createTestContainer();
+      const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const network = env.container.networkService.getCurrentNetwork();
+      const sign = jest.spyOn(env.container.transactionService, 'sign');
+
+      env.container.walletService.lock();
+      env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id, callerPackage);
+      await renderSheet(env.container, request({
+        method: 'sign-transaction',
+        expiresAt: Date.now() + 600_000,
+        chainId: 'gnoland-1',
+        params: { messages: [{ type: '/vm.m_call', value: { caller: env.container.accountService.getAddress(account, network), pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
+      }), callerPackage);
+
+      return { ...env, sign };
+    };
+
+    const WARNING = 'Unprotected return link';
+
+    const approveWithPassword = async (): Promise<void> => {
+      await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+    };
+
+    it('warns when Android did not report the launching package, and signs only once approved', async () => {
+      const { sign } = await renderSignTx();
+
+      await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
+      expect(sign).not.toHaveBeenCalled();
+      await approveWithPassword();
+
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('is signed without a warning and handed to native, which sends it only to the launching package', async () => {
+      const { sign } = await renderSignTx('com.example.dapp');
+
+      await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
+      expect(screen.queryByText(WARNING)).toBeNull();
+      await approveWithPassword();
+
+      expect(native.complete.mock.calls[0][0]).toBe('sheet-1');
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
+      expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    it('answers Cancel on a warned request without signing', async () => {
+      const { sign } = await renderSignTx();
+
+      await waitFor(() => expect(screen.getByText(WARNING)).toBeTruthy());
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+      const answer = responseOf(native.complete.mock.calls[0][1]);
+
+      expect(answer).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+      expect(answer.data).toBeUndefined();
+      expect(sign).not.toHaveBeenCalled();
+    });
   });
 
   it('answers a rejection through the callback', async () => {

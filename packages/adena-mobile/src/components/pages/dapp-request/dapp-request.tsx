@@ -34,6 +34,8 @@ export interface DappRequestBodyProps {
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
+  // The answer goes back through a link another installed app could open.
+  callbackWarning?: string;
   memo?: string;
   expandedCode?: string[];
   onToggleCode?: (id: string) => void;
@@ -66,6 +68,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} accountName={props.accountName} />
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
+    {props.callbackWarning && <InlineAlert tone='warning' title='Unprotected return link' description={props.callbackWarning} />}
   </>
 );
 
