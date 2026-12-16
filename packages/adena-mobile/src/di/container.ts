@@ -188,8 +188,8 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const keyringSession = new KeyringSession();
   const ledgerService = new LedgerService(FEATURES.ledger ? infra.ledgerTransport ?? null : null, infra.ledgerTiming);
 
-  // A lock or reset cancels a Ledger request still waiting on the device.
-  keyringSession.onClose(() => ledgerService.cancel());
+  // A lock or reset cancels a Ledger request still waiting on the device and closes the link.
+  keyringSession.onClose(() => void ledgerService.disconnect());
   const attemptLimiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), infra.now);
   const vaultService = new VaultService(vaultRepository, infra.vaultCipher ?? new ScryptXChaChaVaultCipher(), attemptLimiter);
   const accountService = overrides.accountService ?? new AccountService(accountRepository, keyringSession, chainRegistry, infra.random, infra.walletMutations ?? runtimeWalletMutations);

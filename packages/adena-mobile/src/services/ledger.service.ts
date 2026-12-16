@@ -76,6 +76,33 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 
 type AbortHandler = (error: LedgerError) => void;
 
+// Cancels only the requests it was passed to, e.g. those of one screen.
+export class LedgerCancelToken {
+  private readonly listeners = new Set<() => void>();
+  private done = false;
+
+  get cancelled(): boolean {
+    return this.done;
+  }
+
+  cancel(): void {
+    if (this.done) {
+      return;
+    }
+
+    this.done = true;
+    this.listeners.forEach(listener => listener());
+    this.listeners.clear();
+  }
+
+  onCancel(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
 // Every device exchange runs here one at a time: BLE carries one APDU at a time, and a second request would
 // interleave with the first on the device. A cancelled or timed-out request settles at once and drops the link, so a
 // late answer from the device never reaches a screen the user already left.
@@ -163,8 +190,8 @@ export class LedgerService implements HardwareSignerSource {
   }
 
   // Opens a link to the device the user picked, replacing any other.
-  connect(device: LedgerDevice): Promise<LedgerDevice> {
-    return this.run(this.timing.connectMs, async () => {
+  connect(device: LedgerDevice, token?: LedgerCancelToken): Promise<LedgerDevice> {
+    return this.run(this.timing.connectMs, token, async () => {
       await this.assertBluetoothReady();
 
       if (this.connection?.device.id === device.id) {
@@ -177,15 +204,15 @@ export class LedgerService implements HardwareSignerSource {
   }
 
   // Resolves once the Cosmos app is open; `onWaiting` reports a locked device or another app in front.
-  waitForCosmosApp(onWaiting?: (state: { locked: boolean }) => void): Promise<void> {
-    return this.run(this.timing.openAppMs, async (isCurrent) => {
+  waitForCosmosApp(onWaiting?: (state: { locked: boolean }) => void, token?: LedgerCancelToken): Promise<void> {
+    return this.run(this.timing.openAppMs, token, async (isCurrent) => {
       await this.untilCosmosApp(this.requireConnection(), isCurrent, onWaiting);
     });
   }
 
   // Public keys at m/44'/118'/0'/0/{from..from+count-1}; reading them needs no approval on the device.
-  loadAccounts(from: number, count: number): Promise<LedgerAccountCandidate[]> {
-    return this.run(this.timing.readMs, async (isCurrent) => {
+  loadAccounts(from: number, count: number, token?: LedgerCancelToken): Promise<LedgerAccountCandidate[]> {
+    return this.run(this.timing.readMs, token, async (isCurrent) => {
       const connection = this.requireConnection();
       const candidates: LedgerAccountCandidate[] = [];
 
@@ -212,7 +239,7 @@ export class LedgerService implements HardwareSignerSource {
   sign(request: { hdIndex: number; publicKey: string; accountName?: string; deviceId?: string }, signBytes: Uint8Array): Promise<Uint8Array> {
     const accountName = request.accountName;
 
-    return this.run(this.timing.signMs, async (isCurrent) => {
+    return this.run(this.timing.signMs, undefined, async (isCurrent) => {
       this.publish({ phase: LedgerPhase.CONNECTING, accountName });
       await this.assertBluetoothReady();
       const connection = await this.ensureConnection(request.deviceId, isCurrent);
@@ -414,12 +441,13 @@ export class LedgerService implements HardwareSignerSource {
 
   // Runs `task` on the queue with a deadline. Cancel, timeout and a dropped link settle the call at once and close the
   // link, so the device stops waiting too; whatever the task still resolves with afterwards is ignored.
-  private run<T>(timeoutMs: number, task: (isCurrent: () => boolean) => Promise<T>, onSettled?: () => void): Promise<T> {
+  private run<T>(timeoutMs: number, token: LedgerCancelToken | undefined, task: (isCurrent: () => boolean) => Promise<T>, onSettled?: () => void): Promise<T> {
     const requested = this.cancels;
 
     return this.queue.run(() => new Promise<T>((resolve, reject) => {
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let stopListening: (() => void) | undefined;
       const finish = (settle: () => void): void => {
         if (settled) {
           return;
@@ -427,6 +455,7 @@ export class LedgerService implements HardwareSignerSource {
 
         settled = true;
         clearTimeout(timer);
+        stopListening?.();
 
         if (this.abortCurrent === abort) {
           this.abortCurrent = null;
@@ -440,12 +469,13 @@ export class LedgerService implements HardwareSignerSource {
         void this.dropConnection();
       };
 
-      if (requested !== this.cancels) {
+      if (requested !== this.cancels || token?.cancelled) {
         finish(() => reject(new LedgerError(LedgerErrorKind.CANCELLED)));
         return;
       }
 
       this.abortCurrent = abort;
+      stopListening = token?.onCancel(() => abort(new LedgerError(LedgerErrorKind.CANCELLED)));
       timer = setTimeout(() => abort(new LedgerError(LedgerErrorKind.TIMEOUT)), timeoutMs);
 
       task(() => !settled).then(

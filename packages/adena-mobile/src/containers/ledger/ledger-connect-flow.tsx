@@ -8,6 +8,7 @@ import { toErrorMessage } from '../../core/error-message';
 import { classifyLedgerError, LedgerErrorKind } from '../../crypto/ledger/ledger-errors';
 import { useContainer } from '../../di/container-provider';
 import { BluetoothState } from '../../infrastructure/ledger/ledger-transport';
+import { LedgerCancelToken } from '../../services/ledger.service';
 import { loadLedgerAccountPage } from '../../services/ledger-account-preview';
 import { LedgerAccountsInput, ledgerAccountName } from '../../services/wallet.service';
 import { useToastStore } from '../../stores/toast.store';
@@ -58,6 +59,8 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
   const [listed, setListed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const generationRef = useRef(0);
+  // Cancels only this screen's device requests, never a signature another screen is waiting for.
+  const tokenRef = useRef(new LedgerCancelToken());
   const stopScanRef = useRef<(() => void) | null>(null);
   const scanTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const deviceRef = useRef<LedgerDeviceView | null>(null);
@@ -71,6 +74,11 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
   });
 
   const isCurrent = (generation: number): boolean => generationRef.current === generation;
+
+  const cancelRequests = (): void => {
+    tokenRef.current.cancel();
+    tokenRef.current = new LedgerCancelToken();
+  };
 
   const stopScan = (): void => {
     clearTimeout(scanTimerRef.current);
@@ -185,7 +193,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     setLoadingMore(nextIndexRef.current > 0);
 
     try {
-      const page = await loadLedgerAccountPage((from, count) => ledgerService.loadAccounts(from, count), nextIndexRef.current, isExisting);
+      const page = await loadLedgerAccountPage((from, count) => ledgerService.loadAccounts(from, count, tokenRef.current), nextIndexRef.current, isExisting);
 
       if (!isCurrent(generation)) {
         return;
@@ -232,7 +240,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     setStage({ kind: 'connecting', deviceName: device.name });
 
     try {
-      const connected = await ledgerService.connect(device);
+      const connected = await ledgerService.connect(device, tokenRef.current);
 
       if (!isCurrent(generation)) {
         return;
@@ -243,7 +251,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
         if (isCurrent(generation)) {
           setStage({ kind: 'openApp', deviceName: connected.name, locked });
         }
-      });
+      }, tokenRef.current);
 
       if (!isCurrent(generation)) {
         return;
@@ -265,7 +273,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
 
   // Stops the device request and goes back to the search.
   const handleCancel = (): void => {
-    ledgerService.cancel();
+    cancelRequests();
     void start();
   };
 
@@ -315,7 +323,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     return (): void => {
       generationRef.current += 1;
       stopScan();
-      ledgerService.cancel();
+      tokenRef.current.cancel();
     };
     // Runs once per mount.
     // eslint-disable-next-line @eslint-react/exhaustive-deps
@@ -328,7 +336,7 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     if (state === BluetoothState.POWERED_OFF && current.kind !== 'problem' && current.kind !== 'accounts' && current.kind !== 'checking') {
       generationRef.current += 1;
       stopScan();
-      ledgerService.cancel();
+      cancelRequests();
       setStage({ kind: 'problem', problem: problemOf({ name: 'BluetoothRequired' }) });
     }
     else if (state === BluetoothState.POWERED_ON && current.kind === 'problem' && current.problem.title === PROBLEM_TITLES[LedgerErrorKind.BLUETOOTH_OFF]) {
