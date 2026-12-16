@@ -75,7 +75,6 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
                 testID='import-secret'
               />
             )}
-        {words > 0 && <Text variant='meta' color='secondary' tabular>{`${words} ${words === 1 ? 'word' : 'words'}`}</Text>}
         <Button label='Paste' tone='secondary' onPress={onPaste} testID='import-paste' />
       </View>
       {error && <Text variant='meta' color='error' testID='import-error'>{error}</Text>}
