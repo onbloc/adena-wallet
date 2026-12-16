@@ -29,6 +29,7 @@ import {
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
+import { useLeaveWhenOnTop } from '../../../hooks/use-leave-when-on-top';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
@@ -61,7 +62,6 @@ import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
-import { useLeaveWhenOnTop } from './use-leave-when-on-top';
 import { useSlippageDraft } from './use-slippage-draft';
 
 const QUOTE_DEBOUNCE_MS = 400;
