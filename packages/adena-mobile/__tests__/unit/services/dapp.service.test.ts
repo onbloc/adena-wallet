@@ -461,11 +461,11 @@ describe('DappService', () => {
       expect(broadcast).toHaveBeenCalledTimes(1);
     });
 
-    it('answers a broadcast the node never answers with its hash once the wait ends, and never broadcasts it again', async () => {
-      const { container, gno, service, txRequest } = await setup();
-      const request = txRequest();
-      const context = service.resolveContext(request);
-      const { draft } = await service.prepareTransaction(request, context);
+    const timedOut = async () => {
+      const { gno, service, txRequest, ...env } = await setup();
+      const context = service.resolveContext(txRequest());
+      const { draft } = await service.prepareTransaction(txRequest(), context);
+      const respond = gno.provider.sendTransaction;
 
       gno.provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
         gno.state.broadcasts.push(encoded);
@@ -473,26 +473,42 @@ describe('DappService', () => {
 
       try {
         jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
-        const approval = catchError(() => service.approveTransaction(request, context, draft));
-
-        while (gno.state.broadcasts.length === 0) {
-          await jest.advanceTimersByTimeAsync(0);
-        }
-
-        const hash = container.chainRegistry.forNetwork(context.network).transactionHash({ encoded: gno.state.broadcasts[0] });
+        const approval = catchError(() => service.approveTransaction(txRequest(), context, draft));
 
         await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
         const error = await approval;
 
-        expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
-        expect(readResponse(service.fail(request, error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
-        expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
-        expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
-        expect(gno.state.broadcasts).toHaveLength(1);
+        return { ...env, gno, service, txRequest, context, draft, error, hash: env.container.chainRegistry.forNetwork(context.network).transactionHash({ encoded: gno.state.broadcasts[0] }) };
       }
       finally {
         jest.useRealTimers();
+        gno.provider.sendTransaction = respond;
       }
+    };
+
+    it('answers a broadcast the node never answers with its hash once the wait ends, and never broadcasts it again', async () => {
+      const { gno, service, txRequest, context, draft, error, hash } = await timedOut();
+
+      expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+      expect(readResponse(service.fail(txRequest(), error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+      expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it.each(['committed', 'failed'] as const)('lets a new request send once a timed-out broadcast settles as %s, with no send screen opened', async (status) => {
+      const { gno, service, txRequest, context, draft, hash } = await timedOut();
+
+      gno.state.transactions[hash] = status;
+      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toMatchObject({ requestId: 'req-2', status: 'success' });
+      expect(gno.state.broadcasts).toHaveLength(2);
+    });
+
+    it('keeps blocking a new request while a timed-out broadcast is still unknown', async () => {
+      const { gno, service, txRequest, context, draft } = await timedOut();
+
+      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(gno.state.broadcasts).toHaveLength(1);
     });
   });
 

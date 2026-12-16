@@ -4,7 +4,7 @@ import React from 'react';
 import { Linking } from 'react-native';
 
 import { InjectSheetPage, InjectSheetPageProps, SheetAuthMode } from '../../../src/components/pages';
-import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE } from '../../../src/core/errors';
+import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, TransactionPendingError } from '../../../src/core/errors';
 import { AppContainer } from '../../../src/di/container';
 import { ContainerProvider } from '../../../src/di/container-provider';
 import { DappRequestFlowOptions, useDappRequestFlow } from '../../../src/hooks/use-dapp-request-flow';
@@ -103,6 +103,7 @@ describe('InjectSheetScreen', () => {
   const isProcessed = jest.fn((_request: unknown) => false);
   const answerDuplicate = jest.fn((_request: unknown) => 'cb://duplicate');
   const reconcile = jest.fn((_request: unknown) => Promise.resolve());
+  const fail = jest.fn((_request: unknown, _error: unknown): string | null => 'cb://pending');
   const walletService = {
     unlock: jest.fn(),
     unlockWithBiometrics: jest.fn(),
@@ -110,7 +111,7 @@ describe('InjectSheetScreen', () => {
     confirmTransactionBiometrics: jest.fn(),
     assertTransactionBiometricsAvailable: jest.fn(),
   };
-  const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile }, walletService } as unknown as AppContainer;
+  const container = { dappService: { parseRequestUrl, isProcessed, answerDuplicate, reconcile, fail }, walletService } as unknown as AppContainer;
   let session: SheetSession;
 
   const renderScreen = (requestUrl?: string, callerPackage?: string) => render(
@@ -371,6 +372,35 @@ describe('InjectSheetScreen', () => {
     expect(mockNative.current?.complete).not.toHaveBeenCalled();
     expect(page().auth?.password).toBe('pw');
     expect(session.inFlight).toBe(false);
+  });
+
+  it('answers an unknown broadcast outcome at once, and only once', async () => {
+    const pending = new TransactionPendingError('PENDINGHASH');
+    const failing = flow({ approve: jest.fn().mockRejectedValue(pending) });
+
+    (useDappRequestFlow as jest.Mock).mockReturnValue(failing);
+    await renderScreen('adena://request?payload=x');
+    await act(async () => page().auth?.onChangePassword('pw'));
+    await act(async () => page().onApprove());
+    expect(fail).toHaveBeenCalledWith({ requestId: 'adena://request?payload=x' }, pending);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://pending');
+    expect(page()).toMatchObject({ unavailable: { title: 'Response sent' }, canApprove: false });
+    await act(async () => page().onApprove());
+    await act(async () => page().onReject());
+    expect(failing.approve).toHaveBeenCalledTimes(1);
+    expect(failing.rejectionUrl).not.toHaveBeenCalled();
+    expect(mockNative.current?.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps showing an unknown broadcast outcome when the request has no callback', async () => {
+    fail.mockReturnValueOnce(null);
+    (useDappRequestFlow as jest.Mock).mockReturnValue(flow({ approve: jest.fn().mockRejectedValue(new TransactionPendingError('PENDINGHASH')) }));
+    await renderScreen('adena://request?payload=x');
+    await act(async () => page().auth?.onChangePassword('pw'));
+    await act(async () => page().onApprove());
+    expect(mockNative.current?.complete).not.toHaveBeenCalled();
+    expect(mockNative.current?.dismiss).not.toHaveBeenCalled();
+    expect(page().unavailable).toBeUndefined();
   });
 
   it('marks the approval in flight while signing', async () => {

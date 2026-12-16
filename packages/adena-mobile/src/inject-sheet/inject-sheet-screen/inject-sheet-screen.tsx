@@ -4,7 +4,7 @@ import { Linking, TextInputInstance } from 'react-native';
 
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
-import { AppError, AppErrorCode, isAppError } from '../../core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
 import { useContainer } from '../../di/container-provider';
 import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
@@ -207,8 +207,14 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     flow.resetApproval();
     session.inFlight = true;
     setSheetBusy(session.token, true);
+    let pendingUrl: string | null = null;
     // Wrapped so a request without a callback (null URL) still counts as approved.
     const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), (error: unknown) => {
+      // An unknown broadcast outcome is final, so the dApp gets the hash now rather than when the sheet is closed.
+      if (error instanceof TransactionPendingError && parsed.request) {
+        pendingUrl = dappService.fail(parsed.request, error);
+      }
+
       // Like every wallet password prompt: a cancel, lockout, changed enrollment or stale escrowed
       // password falls back to the focused password field, with biometrics still offered.
       if (biometricMode && isBiometricFallback(error)) {
@@ -226,10 +232,12 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
     session.inFlight = false;
 
-    if (approved) {
+    const answered = approved ? approved.callbackUrl : pendingUrl;
+
+    if (approved || answered) {
       setPassword('');
       setDone(true);
-      answer(approved.callbackUrl);
+      answer(answered);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

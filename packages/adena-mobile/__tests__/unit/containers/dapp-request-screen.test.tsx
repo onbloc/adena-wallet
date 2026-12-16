@@ -437,11 +437,31 @@ describe('DappRequestScreen', () => {
 
     await screen.findByText('Network fee', {}, { timeout: 10_000 });
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(pageProps().canApprove).toBe(false));
-    await act(async () => pageProps().onReject());
 
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'PENDINGHASH' } });
+    expect(useDappRequestStore.getState().active).toBeNull();
+
+    // A stale Cancel or back press does not answer it a second time.
+    await act(async () => pageProps().onReject());
+    expect(openURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps showing an unknown broadcast outcome when the request has no callback', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValue(new TransactionPendingError('PENDINGHASH'));
+    activate(callRequest(address), { callbackUrl: undefined });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(pageProps().canApprove).toBe(false));
+    expect(useDappRequestStore.getState()).toMatchObject({ inFlight: false, active: expect.anything() });
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
   });
 
   it('leaves the signing state when the node never answers the broadcast, and answers the dApp with the hash', async () => {
@@ -470,7 +490,6 @@ describe('DappRequestScreen', () => {
 
       // Signing: the sheet cannot answer yet.
       expect(useDappRequestStore.getState().inFlight).toBe(true);
-      await act(async () => pageProps().onReject());
       expect(openURL).not.toHaveBeenCalled();
 
       await act(async () => {
@@ -483,11 +502,13 @@ describe('DappRequestScreen', () => {
 
     const hash = env.container.chainRegistry.forNetwork(env.container.networkService.getCurrentNetwork()).transactionHash({ encoded: broadcasts[0] });
 
-    await waitFor(() => expect(useDappRequestStore.getState().inFlight).toBe(false));
-    expect(pageProps().canApprove).toBe(false);
-    await act(async () => pageProps().onReject());
+    // Answered without any further user action.
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+    expect(useDappRequestStore.getState()).toMatchObject({ inFlight: false, active: null });
+
+    await act(async () => pageProps().onReject());
+    expect(openURL).toHaveBeenCalledTimes(1);
     expect(broadcasts).toHaveLength(1);
   });
 
