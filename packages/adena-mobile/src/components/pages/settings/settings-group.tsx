@@ -19,6 +19,8 @@ export interface SettingsRowProps {
   testID?: string;
 }
 
+const ROW_HIT_SLOP = { top: 3, bottom: 3 };
+
 // Flat row inside a settings group: optional glyph, bold label, value and chevron.
 export const SettingsRow = ({ label, description, value, valueColor = 'secondary', icon, leading, destructive, standalone, onPress, testID }: SettingsRowProps): ReactElement => {
   const styles = useStyles();
@@ -30,6 +32,8 @@ export const SettingsRow = ({ label, description, value, valueColor = 'secondary
       accessibilityRole='button'
       accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
       onPress={onPress}
+      // Keeps the 38pt row at a 44pt touch target; rows sit 8pt apart so the slops never overlap.
+      hitSlop={standalone ? undefined : ROW_HIT_SLOP}
       style={stylePressable}
       testID={testID}
     >

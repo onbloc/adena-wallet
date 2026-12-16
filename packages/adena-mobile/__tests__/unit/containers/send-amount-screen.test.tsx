@@ -1,3 +1,5 @@
+import { fromBase64 } from '@cosmjs/encoding';
+import { Tx } from '@gnolang/tm2-js-client';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SendAmountScreen } from '../../../src/containers/main/send-amount-screen';
@@ -120,6 +122,8 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
     await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
+    // The static row's fee is the one signed.
+    expect(Tx.decode(fromBase64(env.gno.state.broadcasts[0])).fee?.gas_fee).toBe('111ugnot');
     expect(toastMessage()).toBe('Sent 1 GNOT to Alice');
   });
 

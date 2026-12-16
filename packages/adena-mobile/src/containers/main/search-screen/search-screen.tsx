@@ -58,6 +58,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     retry: false,
     staleTime: 30_000,
   });
+  const resolvingUser = network.family === ChainFamily.GNO && looksLikeUsername(term) && (usernameTerm !== term || usernameQuery.isFetching);
   const resolvedUser = usernameTerm === term && looksLikeUsername(term) && usernameQuery.data?.username ? usernameQuery.data : undefined;
   const needle = term.toLowerCase();
   const tokenList = useTokenListQuery(account, network);
@@ -117,7 +118,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       : needle.length >= MIN_ADDRESS_FRAGMENT ? known.map(item => item.address).filter(address => address.includes(needle)) : [];
     const user: SearchResult<SearchWalletView>[] = resolvedUser?.username
       ? [{
-          view: { key: `user:${resolvedUser.username}`, address: resolvedUser.address, caption: captionFor(resolvedUser.address), username: resolvedUser.username },
+          view: { key: `user:${resolvedUser.username}`, address: resolvedUser.address, caption: '', username: resolvedUser.username },
           destination: { kind: 'account', address: resolvedUser.address },
         }]
       : [];
@@ -211,6 +212,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       query={query}
       onChangeQuery={setQuery}
       searching={needle.length > 0}
+      resolving={resolvingUser}
       tokens={tokenResults.map(result => result.view)}
       wallets={walletResults.map(result => result.view)}
       collections={collections}

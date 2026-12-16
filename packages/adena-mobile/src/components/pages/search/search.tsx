@@ -66,6 +66,8 @@ export interface SearchPageProps {
   onChangeQuery: (value: string) => void;
   // False while the input is empty, so the page shows the top tokens instead of results.
   searching: boolean;
+  // A username lookup is still pending, so "No results" waits for it.
+  resolving?: boolean;
   tokens: SearchTokenView[];
   wallets: SearchWalletView[];
   collections: SearchCollectionView[];
@@ -202,7 +204,7 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         testID='search-input'
       />
       {!props.searching && <TopTokens topTokens={props.topTokens} onOpen={props.onOpenTopToken} />}
-      {props.searching && empty && (
+      {props.searching && empty && !props.resolving && (
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (

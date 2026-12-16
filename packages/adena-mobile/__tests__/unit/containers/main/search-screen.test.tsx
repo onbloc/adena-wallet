@@ -175,6 +175,37 @@ describe('SearchScreen', () => {
       expect(screen.queryByTestId('search-username-result')).toBeNull();
     });
 
+    it('hides the previous term\'s wallet while the new term waits for its own lookup', async () => {
+      const resolveUsername = jest.fn((input: string) => (input === 'gnome'
+        ? Promise.resolve({ address: CONTACT_ADDRESS, username: 'gnome' })
+        : new Promise<{ address: string; username?: string }>(() => undefined)));
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+      expect(await screen.findByTestId('search-username-result')).toBeTruthy();
+
+      await type('gnomes');
+      await settle();
+
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('waits for the username lookup before showing the no-result state', async () => {
+      const pending = deferred<{ address: string; username?: string }>();
+      const resolveUsername = jest.fn(() => pending.promise);
+
+      await setup({ resolveUsername });
+      await search('zzz');
+      expect(screen.queryByText('No results for "zzz"')).toBeNull();
+
+      await settleUsername();
+      expect(screen.queryByText('No results for "zzz"')).toBeNull();
+
+      await act(async () => pending.resolve({ address: CONTACT_ADDRESS }));
+      expect(await screen.findByText('No results for "zzz"')).toBeTruthy();
+    });
+
     it('skips the lookup for input that cannot be a username', async () => {
       const { resolveUsername } = await setup();
 
@@ -241,7 +272,7 @@ describe('SearchScreen', () => {
     await setup();
     await search('zzz');
 
-    expect(screen.getByText('No results for "zzz"')).toBeTruthy();
+    expect(await screen.findByText('No results for "zzz"')).toBeTruthy();
   });
   describe('by full token key', () => {
     it('finds a registry token beyond the loaded pages and opens its details with the lookup reused', async () => {
