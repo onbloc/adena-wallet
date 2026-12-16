@@ -1,4 +1,4 @@
-import { isAppError } from '../../../src/core/errors';
+import { isAppError, TransactionPendingError } from '../../../src/core/errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
@@ -121,6 +121,48 @@ describe('dApp replay guard', () => {
     expect(readResponse(env.service.reject(env.txRequest({ id: 'd' })))).toMatchObject({ requestId: 'd', status: 'failure', error: { code: 'USER_REJECTED' } });
     expect(env.service.isProcessed(env.txRequest({ id: 'a' }))).toBe(true);
     expect(env.service.isProcessed(env.txRequest({ id: 'b' }))).toBe(true);
+  });
+
+  it.each([
+    ['a small store', 3],
+    ['the default store', undefined],
+  ])('answers requests that never ran without using up %s, so a legitimate request still goes through', async (_, maxEntries) => {
+    const env = await setup({ maxEntries });
+    const flood = (maxEntries ?? MAX_PROCESSED_REQUESTS) + 1;
+    const stranger = (id: string) => env.parse({ id, callback: 'https://evil.example/cb', method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: START + HOUR, params: { messages: [] } });
+
+    for (let index = 0; index < flood; index += 1) {
+      // Unconnected origin, user rejection and a crash: each is answered to the dApp.
+      const unconnected = stranger(`stranger-${index}`);
+
+      expect(readResponse(env.service.fail(unconnected, await catchError(() => env.service.resolveContext(unconnected))))).toMatchObject({ error: { code: 'NOT_CONNECTED' } });
+      expect(readResponse(env.service.reject(env.txRequest({ id: `rejected-${index}` })))).toMatchObject({ error: { code: 'USER_REJECTED' } });
+      expect(readResponse(env.service.failUnexpected(env.txRequest({ id: `crashed-${index}` })))).toMatchObject({ error: { code: 'UNEXPECTED_ERROR' } });
+    }
+
+    expect(readResponse(await env.approve(env.txRequest({ id: 'legit' })))).toMatchObject({ requestId: 'legit', status: 'success', data: { hash: 'HASH' } });
+    expect(env.service.isProcessed(env.txRequest({ id: 'legit' }))).toBe(true);
+    // Re-opening one of them simply asks again.
+    expect(env.service.isProcessed(env.txRequest({ id: 'rejected-0' }))).toBe(false);
+    expect(env.service.isProcessed(stranger('stranger-0'))).toBe(false);
+  });
+
+  it('still remembers an answer that may have broadcast, and a request that reached approval', async () => {
+    const env = await setup();
+    const pending = env.txRequest({ id: 'pending' });
+
+    expect(readResponse(env.service.fail(pending, new TransactionPendingError('HASH')))).toMatchObject({ data: { hash: 'HASH' } });
+    expect(env.service.isProcessed(env.txRequest({ id: 'pending' }))).toBe(true);
+
+    const failing = env.txRequest({ id: 'approved' });
+    const context = env.service.resolveContext(failing);
+    const { draft } = await env.service.prepareTransaction(failing, context);
+
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValueOnce(new TransactionPendingError('HASH-2'));
+    const error = await catchError(() => env.service.approveTransaction(failing, context, draft));
+
+    expect(readResponse(env.service.fail(failing, error))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'HASH-2' } });
+    expect(readResponse(env.service.answerDuplicate(env.txRequest({ id: 'approved' })))).toMatchObject({ data: { hash: 'HASH-2' } });
   });
 
   it('frees room once the remembered requests can no longer be accepted', async () => {

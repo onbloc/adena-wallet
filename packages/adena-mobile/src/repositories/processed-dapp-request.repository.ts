@@ -84,11 +84,6 @@ export class StorageProcessedDappRequestRepository implements ProcessedDappReque
     const others = entries.filter(entry => entry.key !== key);
 
     if (!previous && others.length >= this.maxEntries) {
-      // A refusal of a request that never ran is left unrecorded; a replay of it can only ask the user again.
-      if (record.state === ProcessedDappRequestState.FAILED && !record.tx) {
-        return;
-      }
-
       throw new AppError(AppErrorCode.REQUEST_IN_PROGRESS, PROCESSED_REQUESTS_FULL_MESSAGE);
     }
 

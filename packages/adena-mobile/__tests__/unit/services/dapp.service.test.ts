@@ -507,8 +507,9 @@ describe('DappService', () => {
       expect(readResponse(service.fail(request('a'), new AppError('INSUFFICIENT_BALANCE', 'Not enough'))).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Not enough' });
       expect(readResponse(service.fail(request('b'), new Error('rpc down at http://10.0.0.1'))).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
       expect(readResponse(service.fail(request('c'), 'weird')).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
-      // A repeated answer keeps the first outcome.
-      expect(readResponse(service.fail(request('a'), 'weird')).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Not enough' });
+      // A failure of a request that never reached approval is not remembered: the next answer is its own.
+      expect(readResponse(service.fail(request('a'), 'weird')).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
+      expect(service.isProcessed(request('a'))).toBe(false);
     });
 
     it('keeps the code and hash of an unknown broadcast outcome', async () => {
@@ -535,12 +536,16 @@ describe('DappService', () => {
       const otherOrigin = service.parseRequestUrl(buildDappRequestUrl(payload({ callback: 'exampleapp://cb' })));
 
       expect(service.isProcessed(request)).toBe(false);
+      // A rejection ran nothing, so reopening the request asks again.
       service.reject(request);
+      expect(service.isProcessed(request)).toBe(false);
+      service.approveConnect(request, service.resolveContext(request));
       expect(service.isProcessed(service.parseRequestUrl(buildDappRequestUrl(payload())))).toBe(true);
       expect(service.isProcessed(otherOrigin)).toBe(false);
       expect(readResponse(service.answerDuplicate(request))).toEqual({
-        requestId: 'req-1', status: 'failure', error: { code: 'USER_REJECTED', message: 'User rejected the request' },
+        requestId: 'req-1', status: 'failure', error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' },
       });
+      expect(readResponse(service.reject(request))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST' } });
     });
 
     it('answers a duplicate of a pending broadcast with its hash', async () => {
@@ -688,24 +693,24 @@ describe('DappService', () => {
       const connect = (topic: string) => ({ ...service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'p1' }))), callbackUrl: relayCallbackUrl(topic) });
       const guarded = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
 
-      guarded.reject(connect('a'.repeat(64)));
+      guarded.approveConnect(connect('a'.repeat(64)), guarded.resolveContext(connect('a'.repeat(64))));
       expect(guarded.isProcessed(connect('a'.repeat(64)))).toBe(true);
       expect(guarded.isProcessed(connect('b'.repeat(64)))).toBe(false);
     });
 
     it('keeps the origin and id key for deep links', async () => {
-      const env = createTestContainer();
-      const request = env.container.dappService.parseRequestUrl(buildDappRequestUrl(payload()));
+      const env = await setup();
+      const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
-      env.container.dappService.reject(request);
+      env.service.approveConnect(request, env.service.resolveContext(request));
       expect(JSON.parse(env.keyValueStore.getString('processed-dapp-requests') ?? '[]')).toMatchObject([{ key: `${ORIGIN}\nreq-1` }]);
     });
 
     it('persists processed requests in storage', async () => {
-      const env = createTestContainer();
-      const request = env.container.dappService.parseRequestUrl(buildDappRequestUrl(payload()));
+      const env = await setup();
+      const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
-      env.container.dappService.reject(request);
+      env.service.approveConnect(request, env.service.resolveContext(request));
       expect(env.keyValueStore.getString('processed-dapp-requests')).toContain('req-1');
     });
   });

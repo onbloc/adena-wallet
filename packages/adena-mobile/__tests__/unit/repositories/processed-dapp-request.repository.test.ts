@@ -78,19 +78,12 @@ describe('StorageProcessedDappRequestRepository', () => {
     ['in progress', { state: ProcessedDappRequestState.IN_PROGRESS }],
     ['pending with a hash', { state: ProcessedDappRequestState.PENDING, tx: { hash: 'HASH' } }],
     ['failed with a hash', { state: ProcessedDappRequestState.FAILED, tx: { hash: 'HASH' } }],
+    ['failed', { state: ProcessedDappRequestState.FAILED, error: { code: 'TRANSACTION_FAILED', message: 'failed' } }],
   ])('refuses a %s record when full', (_, record) => {
     const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 1);
 
     repository.set('a', DONE);
     expect(() => repository.set('b', record)).toThrow('Too many recent requests in Adena. Try again later.');
-  });
-
-  it('leaves a refusal of a request that never ran unrecorded when full', () => {
-    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), Date.now, 60_000, 1);
-
-    repository.set('a', DONE);
-    expect(() => repository.set('b', { state: ProcessedDappRequestState.FAILED, error: { code: 'USER_REJECTED', message: 'no' } })).not.toThrow();
-    expect([repository.has('a'), repository.has('b')]).toEqual([true, false]);
   });
 
   it('makes room once older keys are past their retention', () => {

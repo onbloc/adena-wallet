@@ -113,12 +113,19 @@ describe('Android overlay inject sheet', () => {
     expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/));
   });
 
-  it('answers a reopened request with a duplicate error instead of prompting again', async () => {
+  it('answers a reopened approved request with a duplicate error instead of prompting again', async () => {
     const env = createTestContainer();
 
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     await renderSheet(env.container, request({}));
     await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
+    // A canceled request ran nothing, so reopening it simply asks again.
+    await renderSheet(env.container, request({}));
+    expect(await screen.findByRole('button', { name: 'Connect' })).toBeTruthy();
+    expect(screen.queryByText('Request already handled')).toBeNull();
+    const approved = env.container.dappService.parseRequestUrl(request({}));
+
+    env.container.dappService.approveConnect(approved, env.container.dappService.resolveContext(approved));
     await renderSheet(env.container, request({}));
     expect(await screen.findByText('Request already handled')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));

@@ -471,7 +471,12 @@ export class DappService {
   }
 
   // A rejection or failure must not overwrite a request another sheet is approving, or hide a pending hash.
+  // One for a request that never reached approval ran nothing, so it is answered unrecorded and may be asked again.
   private answer(request: DappRequest, response: ResponseBody): string | null {
-    return this.isProcessed(request) ? this.answerDuplicate(request) : this.respond(request, response);
+    if (this.isProcessed(request)) {
+      return this.answerDuplicate(request);
+    }
+
+    return toProcessed(response).tx ? this.respond(request, response) : answerUrl(request, response);
   }
 }
