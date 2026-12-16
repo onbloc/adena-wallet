@@ -258,6 +258,28 @@ describe('TransactionService', () => {
       await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: env.gnot, amount: '1000' }, '1'))).resolves.toThrow('Insufficient GNOT balance');
     });
 
+    // An unmeasured deposit is not a confirmed zero: exactly the known costs leave nothing to lock.
+    it('requires fee coin beyond the known costs when the storage deposit is unknown', async () => {
+      const env = await setup();
+      const foo = makeToken();
+      const balances = jest.spyOn(env.container.chainRegistry.assets(env.network), 'getBalances');
+      const draft = await priced(env);
+
+      balances.mockResolvedValue({ ugnot: '110', [foo.id]: '10' });
+      await expect(env.service.assertSufficientFunds(draft, env.account, env.network, { token: foo, amount: '10' }, '0')).resolves.toBeUndefined();
+      await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: foo, amount: '10' }, null)))
+        .resolves.toThrow('Insufficient GNOT for the storage deposit');
+      balances.mockResolvedValue({ ugnot: '111', [foo.id]: '10' });
+      await expect(env.service.assertSufficientFunds(draft, env.account, env.network, { token: foo, amount: '10' }, null)).resolves.toBeUndefined();
+      // The transferred token itself needs no margin.
+      balances.mockResolvedValue({ ugnot: '1110' });
+      await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: env.gnot, amount: '1000' }, null)))
+        .resolves.toThrow('Insufficient GNOT for the storage deposit');
+      balances.mockResolvedValue({ ugnot: '109', [foo.id]: '10' });
+      await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: foo, amount: '10' }, null)))
+        .resolves.toThrow('Insufficient GNOT for the network fee');
+    });
+
     it('treats an unknown balance as zero', async () => {
       const env = await setup();
 

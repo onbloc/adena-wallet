@@ -171,6 +171,8 @@ describe('SendNftScreen', () => {
 
     expect(await screen.findByText('Storage deposit')).toBeTruthy();
     expect(screen.getByText('Not estimated')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBeNull();
   });
 
   it('keeps formatting the fee with the reviewed network after the current network changes', async () => {

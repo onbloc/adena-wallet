@@ -9,7 +9,7 @@ import { TransactionPendingError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
 import { Activity, ActivityFilterKind } from '../../../domain/activity';
-import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate } from '../../../domain/fee';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, storageDepositOf } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
 import { Page } from '../../../domain/nft';
 import { Token, tokenPriceKey } from '../../../domain/token';
@@ -196,7 +196,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
       const transfer = { token: prepared.token, amount: prepared.amount };
 
-      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
+      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, storageDepositOf(prepared.estimate));
       signingRef.current = true;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,

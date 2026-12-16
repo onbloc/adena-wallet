@@ -1,6 +1,6 @@
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
-import { FeeEstimate } from '../domain/fee';
+import { FeeEstimate, storageDepositOf } from '../domain/fee';
 import { Network } from '../domain/network';
 import {
   effectiveSlippage,
@@ -523,7 +523,7 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The swap transaction changed since the review. Review a new quote.');
     }
 
-    await this.transactionService.assertSufficientFunds(draft, account, network, { token: prepared.input, amount: prepared.maxAmountIn }, prepared.estimate.storageDeposit);
+    await this.transactionService.assertSufficientFunds(draft, account, network, { token: prepared.input, amount: prepared.maxAmountIn }, storageDepositOf(prepared.estimate));
     return this.transactionService.signAndBroadcast(draft, account, network, options);
   }
 }
