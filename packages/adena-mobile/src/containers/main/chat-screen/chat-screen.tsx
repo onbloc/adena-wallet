@@ -28,6 +28,7 @@ import { useToastStore } from '../../../stores/toast.store';
 import { approveAiSignIn } from '../../../utils/ai-sign-in';
 import { explorerName } from '../../../utils/explorer';
 import { createId } from '../../../utils/id';
+import { swapConfirmationLines } from '../../../utils/swap-confirmation';
 
 const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivity, onOpenNft, onOpenTransaction, onOpenToken }: {
   wallet: WalletSnapshot;
@@ -48,6 +49,9 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
   const [sending, setSending] = useState(false);
   const [rateLimit, setRateLimit] = useState<{ retryAt?: number }>();
   const openingSwapRef = useRef(false);
+  // The confirmation lines already sent for the user, and the proposal whose review opens by itself when it arrives.
+  const autoConfirmedRef = useRef(new Set<string>());
+  const autoReviewRef = useRef<string>(undefined);
   const activeRef = useRef<AbortController | undefined>(undefined);
   const mountedRef = useRef(true);
   const entrySignInAttemptedRef = useRef(false);
@@ -174,8 +178,9 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     return (): void => clearTimeout(timer);
   }, [retryAt]);
 
-  const send = async (): Promise<void> => {
-    const prompt = input.trim();
+  // `line` is a message sent as it is, without touching what is typed in the composer; `auto` marks one the chat sent itself.
+  const send = async (line?: string, auto = false): Promise<void> => {
+    const prompt = (line ?? input).trim();
 
     if (activeRef.current || usageSigningIn || !account || !prompt || !isCurrentScope() || (retryAt !== undefined && Date.now() < retryAt)) {
       return;
@@ -189,13 +194,20 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     const controller = new AbortController();
     const id = createId();
     let receivedText = false;
+    let replyText = '';
+    let completed = false;
+    let failed = false;
 
     turnDraftsRef.current = new Set();
     turnRef.current = id;
     activeRef.current = controller;
     setSending(true);
     setRateLimit(undefined);
-    setInput('');
+
+    if (line === undefined) {
+      setInput('');
+    }
+
     setMessages(current => [...current, { id: `${id}-user`, role: 'user', text: prompt }, { id, role: 'assistant', text: '', streaming: true }]);
     const update = (change: (message: ChatMessageView) => ChatMessageView): void => {
       if (isCurrentScope() && !controller.signal.aborted) {
@@ -225,6 +237,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
         switch (event.type) {
           case 'text':
             receivedText ||= event.delta.length > 0;
+            replyText += event.delta;
             update(message => ({ ...message, text: message.text + event.delta }));
             break;
           case 'tool': {
@@ -261,6 +274,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             addSessionProposal(event.proposal, conversationId, id, realmCallExecution);
             break;
           case 'swap-proposal':
+            autoReviewRef.current = event.proposal.id;
             update(message => message.swap ? message : { ...message, swap: chatSwapView(event.proposal) });
             break;
           case 'rate-limited':
@@ -287,15 +301,18 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             addCard(id, event);
             break;
           case 'error':
+            failed = true;
             update(message => ({ ...message, error: event.message }));
             break;
           case 'done':
+            completed = !event.aborted;
             update(message => ({ ...message, streaming: false }));
             break;
         }
       }
     }
     catch (error) {
+      failed = true;
       update(message => ({ ...message, error: toErrorMessage(error) }));
     }
     finally {
@@ -309,6 +326,16 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
           setMessages(current => current.map(message => message.id === id
             ? { ...message, streaming: false, text: stopped ? 'Response stopped.' : message.text }
             : message));
+
+          // The server asks for a swap's exact terms as the user's next message. They are the user's own request, and the
+          // wallet's review still comes before anything is signed, so the chat sends the line instead of asking for a tap.
+          // One line, once, and never as the answer to a line it sent itself.
+          const lines = completed && !failed && !auto ? swapConfirmationLines(replyText) : [];
+
+          if (lines.length === 1 && !autoConfirmedRef.current.has(lines[0])) {
+            autoConfirmedRef.current.add(lines[0]);
+            void send(lines[0], true);
+          }
         }
       }
     }
@@ -380,6 +407,18 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     }
   };
 
+  // A swap the assistant has just prepared opens its review by itself, as the swap card's Review would, while this chat
+  // is the screen in front.
+  useEffect(() => {
+    const id = autoReviewRef.current;
+    const view = id ? swapMessages.find(message => message.swap?.flow?.proposal.id === id)?.swap : undefined;
+
+    if (view?.flow?.action && navigation.isFocused()) {
+      autoReviewRef.current = undefined;
+      handleReviewSwap(view);
+    }
+  });
+
   const handleNewChat = (): void => {
     stop(false, true);
     conversationRef.current = undefined;
@@ -388,6 +427,8 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
     setDraftTokens([]);
     setCardEvents({});
     setCardOrder({});
+    autoConfirmedRef.current.clear();
+    autoReviewRef.current = undefined;
     setMessages([]);
   };
 
