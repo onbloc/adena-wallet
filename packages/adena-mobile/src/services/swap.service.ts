@@ -25,6 +25,7 @@ import {
 import { Token, TokenType } from '../domain/token';
 import { BroadcastResult, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
+import { verifyChainToken } from '../repositories/chain/gno/gno-chain-token';
 import { SwapDataError } from '../repositories/chain/gno/gno-swap-parsers';
 import { SwapRepository } from '../repositories/chain/swap-repository';
 import { DEX_API_CONFIG, DexApiConfig, DexApiConfigMap, DexSwapConfig, isTokenPath } from '../resources';
@@ -328,23 +329,23 @@ export class SwapService {
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
-  // name the review then shows. GNOT and wugnot keep their listed metadata: they move 1:1 in raw units.
+  // name the review then shows. GNOT keeps its listed metadata; wugnot keeps its labels but needs the native decimals.
   private async onChainTokens(network: Network, config: DexSwapConfig, tokens: SwapToken[]): Promise<SwapToken[]> {
     const assets = this.chainRegistry.assets(network);
 
     return Promise.all(tokens.map(async (token) => {
-      // An unregistered underlying token has no registry entry; wugnot's registry decimals (0 on gnoland-1) never apply.
-      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token) || token.id === config.wrappedNative.tokenPath) {
+      // An unregistered underlying token has no registry entry.
+      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token)) {
         return token;
       }
 
-      const onChain = await assets.findChainToken(token.id, network);
+      const verified = await verifyChainToken(token, network, config.wrappedNative.tokenPath, () => assets.findChainToken(token.id, network));
 
-      if (!onChain || onChain.type !== TokenType.GRC20 || onChain.decimals !== token.decimals) {
+      if (!verified) {
         throw new AppError(AppErrorCode.SWAP_INVALID_TOKEN, `${token.symbol} details don’t match the chain. Swap is blocked for this token.`);
       }
 
-      return { ...token, symbol: onChain.symbol, name: onChain.name };
+      return verified;
     }));
   }
 
