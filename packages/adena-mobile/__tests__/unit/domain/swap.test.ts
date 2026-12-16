@@ -69,6 +69,31 @@ describe('swap math', () => {
     expect(swapLimits({ kind: 'route', exactType: 'EXACT_IN', requestedAmount: '1000000', amountIn: '1000000', amountOut: '4151365', routes: SPLIT }, 50)).toEqual({ maxAmountIn: '1000000', minAmountOut: '4130608' });
   });
 
+  // Single-pool exact-out delivers the gross target exactly and the floor/floor router fee nets it back to the request,
+  // so only a route with a forward-executed later hop can land short of it.
+  it('guarantees the full exact output when every route is a single pool', () => {
+    const DIRECT: SwapRoute[] = [{ percent: 100, hops: [{ tokenIn: GNS, tokenOut: WUGNOT, fee: 3000 }] }];
+    const DIRECT_SPLIT: SwapRoute[] = [
+      { percent: 60, hops: [{ tokenIn: GNS, tokenOut: WUGNOT, fee: 3000 }] },
+      { percent: 40, hops: [{ tokenIn: GNS, tokenOut: WUGNOT, fee: 500 }] },
+    ];
+    const MULTI: SwapRoute[] = [{ percent: 100, hops: [{ tokenIn: GNS, tokenOut: GNOMIC, fee: 10000 }, { tokenIn: GNOMIC, tokenOut: WUGNOT, fee: 3000 }] }];
+
+    expect(exactOutMinimum('4000000', DIRECT)).toBe('4000000');
+    expect(exactOutMinimum('4000000', DIRECT_SPLIT)).toBe('4000000');
+    expect(exactOutMinimum('1', DIRECT)).toBe('1');
+    // Any multi-hop route keeps the router's whole one-unit-per-hop tolerance.
+    expect(exactOutMinimum('4000000', MULTI)).toBe('3999998');
+    expect(exactOutMinimum('4000000', SPLIT)).toBe('3999997');
+    expect(exactOutMinimum('2', MULTI)).toBe('1');
+    expect(swapLimits({ kind: 'route', exactType: 'EXACT_OUT', requestedAmount: '4000000', amountIn: '962929', amountOut: '4000000', routes: DIRECT }, 50))
+      .toEqual({ maxAmountIn: '967744', minAmountOut: '4000000' });
+    // A dry-run output below the request does not lower the single-pool guarantee either.
+    expect(swapLimits({ kind: 'route', exactType: 'EXACT_OUT', requestedAmount: '4000000', amountIn: '962929', amountOut: '3999999', routes: DIRECT }, 50).minAmountOut).toBe('4000000');
+    // Exact-in still guarantees only the slippage floor of the estimate.
+    expect(swapLimits({ kind: 'route', exactType: 'EXACT_IN', requestedAmount: '1000000', amountIn: '1000000', amountOut: '4151365', routes: DIRECT }, 50).minAmountOut).toBe('4130608');
+  });
+
   it('builds the deadline in unix seconds from minutes', () => {
     expect(swapDeadline(Date.parse('2026-11-24T00:00:00.900Z'), 10)).toBe(Date.parse('2026-11-24T00:10:00Z') / 1000);
     expect(isValidDeadline(0)).toBe(false);

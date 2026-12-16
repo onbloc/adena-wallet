@@ -13,6 +13,7 @@ import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
+import routeOutMainnet from '../../../fixtures/gnoswap/route-out-mainnet.json';
 import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
@@ -557,8 +558,9 @@ describe('SwapScreen', () => {
       expect(await confirmAndRead()).toBe('Swapped 1 GNS for ~4.130608 GNOT.');
     });
 
-    it('names the GNOT an exact-output swap unwraps, at full precision', async () => {
-      const { env } = await setup({ grc20Balances: { [GNS]: '5000000' } });
+    it('names the GNOT a multi-hop exact-output swap unwraps, at full precision', async () => {
+      const reversed = { ...routeOutMainnet, estimatedRoutes: routeOutMainnet.estimatedRoutes.map(route => ({ ...route, pools: [...route.pools].reverse() })) };
+      const { env } = await setup({ grc20Balances: { [GNS]: '5000000' }, route: reversed });
       const prepare = jest.spyOn(env.container.swapService, 'prepare');
 
       await pickGnsToGnot();
@@ -568,9 +570,32 @@ describe('SwapScreen', () => {
       const message = await confirmAndRead();
       const signed = await prepare.mock.results.at(-1)!.value;
 
-      // The requested 1 GNOT less the router's per-hop rounding tolerance is what Withdraw unwraps.
-      expect(signed.minAmountOut).not.toBe('1000000');
-      expect(message).toBe(`Swapped ~0.962929 GNS for ${Number(signed.minAmountOut) / 1e6} GNOT.`);
+      // The requested 1 GNOT less the router's per-hop rounding tolerance (3 hops) is what Withdraw unwraps.
+      expect(signed.minAmountOut).toBe('999997');
+      expect(signed.draft.messages.at(-1).value.args).toEqual(['999997']);
+      expect(message).toBe('Swapped ~0.962929 GNS for 0.999997 GNOT.');
+    });
+
+    it('unwraps and names exactly the reviewed GNOT when an exact-output swap uses a single pool', async () => {
+      const direct = { ...routeOutMainnet, estimatedRoutes: [{ ...routeOutMainnet.estimatedRoutes[1], quote: 100 }] };
+      const { env } = await setup({ grc20Balances: { [GNS]: '5000000' }, route: direct });
+      const prepare = jest.spyOn(env.container.swapService, 'prepare');
+
+      await pickGnsToGnot();
+      await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
+      await typeAmount('1');
+      await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
+      await press('Review');
+      await screen.findByText('You’re swapping', undefined, LOOKUP);
+      expect(screen.getByText(/At least 1 GNOT arrives as GNOT/)).toBeTruthy();
+      await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+      await waitFor(() => expect(toastMessage()).toMatch(/^Swapped /), LOOKUP);
+      const signed = await prepare.mock.results.at(-1)!.value;
+      const withdraw = signed.draft.messages.at(-1).value;
+
+      expect(signed.quote.routes.map((route: { hops: unknown[] }) => route.hops.length)).toEqual([1]);
+      expect([withdraw.func, withdraw.args]).toEqual(['Withdraw', ['1000000']]);
+      expect(toastMessage()).toBe('Swapped ~0.962929 GNS for 1 GNOT.');
     });
   });
 
