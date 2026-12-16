@@ -15,6 +15,7 @@ export type TypographyRole
     | 'section'
     | 'row'
     | 'body'
+    | 'input'
     | 'button'
     | 'meta'
     | 'tab';
@@ -26,6 +27,8 @@ export const typography: Record<TypographyRole, TextStyle> = {
   section: { fontFamily: fontFamily.semiBold, fontSize: 18, lineHeight: 24 },
   row: { fontFamily: fontFamily.semiBold, fontSize: 16, lineHeight: 22 },
   body: { fontFamily: fontFamily.regular, fontSize: 16, lineHeight: 24 },
+  // Text typed into fields and their placeholders.
+  input: { fontFamily: fontFamily.regular, fontSize: 14, lineHeight: 20 },
   button: { fontFamily: fontFamily.semiBold, fontSize: 16, lineHeight: 20 },
   meta: { fontFamily: fontFamily.regular, fontSize: 13, lineHeight: 18 },
   tab: { fontFamily: fontFamily.medium, fontSize: 12, lineHeight: 16 },

@@ -23,6 +23,8 @@ export const sizes = {
   iconStroke: 2,
   control: 52,
   controlCompact: 44,
+  // Rounded search field at the top of Explore.
+  searchPill: 48,
   chip: 32,
   assetRow: 60,
   assetRowCompact: 52,
