@@ -69,10 +69,20 @@ const chatAmountMatches = (request: ChatSwap, raw: string, decimals: number): bo
   raw === (request.exactOut?.targetAmountOut ?? request.amountInRaw)
   && compareAmount(toDisplayAmount(raw, decimals), request.amount) === 0;
 
-const chatLimitsMet = (request: ChatSwap, minimum: string, maximum: string): boolean =>
-  (request.minimumAmountOut === undefined
-    || (isRawAmount(request.minimumAmountOut) && compareAmount(minimum, request.minimumAmountOut) >= 0))
-  && (!request.exactOut || (isRawAmount(request.exactOut.maximumAmountIn) && compareAmount(maximum, request.exactOut.maximumAmountIn) <= 0));
+// The fresh quote must stay inside what the proposal allowed: an estimated output not below its minimum, or for exact
+// output an estimated input not above its maximum. Slippage is the proposal's own allowance, so it is not applied to the
+// fresh quote a second time; the page's own slippage then protects the swap as in any other. `exactOutMinimum` is the
+// page's minimum for an exact-output swap, which does not depend on the price.
+const chatLimitsMet = (request: ChatSwap, quote: Pick<SwapQuote, 'amountIn' | 'amountOut'>, exactOutMinimum: string): boolean => {
+  const floor = request.minimumAmountOut;
+
+  if (!request.exactOut) {
+    return floor === undefined || (isRawAmount(floor) && compareAmount(quote.amountOut, floor) >= 0);
+  }
+
+  return (floor === undefined || (isRawAmount(floor) && compareAmount(exactOutMinimum, floor) >= 0))
+    && isRawAmount(request.exactOut.maximumAmountIn) && compareAmount(quote.amountIn, request.exactOut.maximumAmountIn) <= 0;
+};
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
@@ -357,7 +367,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     : undefined;
   const slippageBps = slippageToBps(effectiveSlippage(settings));
   const limits = quote ? swapLimits(quote, slippageBps) : undefined;
-  const chatPriceError = chatSwap && limits && !chatLimitsMet(chatSwap, limits.minAmountOut, limits.maxAmountIn)
+  const chatPriceError = chatSwap && quote && limits && !chatLimitsMet(chatSwap, quote, limits.minAmountOut)
     ? chatPriceMovedMessage(chatSwap)
     : undefined;
   // What may leave the wallet: the typed input, or EXACT_OUT's amountInMax once quoted.
@@ -476,7 +486,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
           throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_UNAVAILABLE);
         }
 
-        if (!chatLimitsMet(chatSwap, prepared.minAmountOut, prepared.maxAmountIn)) {
+        if (!chatLimitsMet(chatSwap, signed, prepared.minAmountOut)) {
           throw new AppError(AppErrorCode.INVALID_REQUEST, chatPriceMovedMessage(chatSwap));
         }
       }

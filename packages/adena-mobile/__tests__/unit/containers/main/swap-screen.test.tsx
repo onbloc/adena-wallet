@@ -145,8 +145,16 @@ describe('SwapScreen Chat proposal', () => {
     expect(recordFailure).not.toHaveBeenCalled();
   });
 
-  it('does not allow review when the fresh minimum is below the Chat minimum, even if the estimated output is higher', async () => {
-    const { env, navigation, recordBroadcast } = await setupChatSwap({ minimumAmountOut: '4130609' });
+  it('does not refuse the same quote because the page rounds its slippage differently from the proposal', async () => {
+    // The quote is 4151365: the proposal's 0.5% minimum rounds to 4130609, the page's own to 4130608.
+    await setupChatSwap({ minimumAmountOut: '4130609' });
+
+    expect(await screen.findByRole('button', { name: 'Review' }, LOOKUP)).toBeTruthy();
+    expect(screen.queryByText(/does not meet the proposal’s minimum received/)).toBeNull();
+  });
+
+  it('does not allow review when the fresh estimated output is below the Chat minimum', async () => {
+    const { env, navigation, recordBroadcast } = await setupChatSwap({ minimumAmountOut: '4151366' });
 
     expect(await screen.findByText(/does not meet the proposal’s minimum received/, undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
