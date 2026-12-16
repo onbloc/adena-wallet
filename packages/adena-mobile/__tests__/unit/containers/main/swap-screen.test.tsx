@@ -8,6 +8,7 @@ import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../../src/queries/query-keys';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { BiometricOutcome } from '../../../../src/security/memory-secure-store';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
@@ -856,6 +857,46 @@ describe('SwapScreen', () => {
     await waitFor(() => expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(1), LOOKUP);
     expect(await screen.findByText(PENDING_NOTICE, undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+  });
+
+  it('leaves the submitting review as an unknown outcome when the node never answers the broadcast', async () => {
+    const { env, account, network } = await setup();
+    const provider = await env.gno.factory();
+
+    provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
+      env.gno.state.broadcasts.push(encoded);
+    });
+
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    const confirm = await screen.findByTestId('review-confirm', undefined, LOOKUP);
+
+    try {
+      // Faked from the tap on, so the broadcast deadline runs on the fake clock.
+      jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+      await fireEvent.press(confirm);
+
+      while (env.gno.state.broadcasts.length === 0) {
+        await act(() => jest.advanceTimersByTimeAsync(0));
+      }
+
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+      expect(screen.getByText('Submitting swap…')).toBeTruthy();
+      await act(() => jest.advanceTimersByTimeAsync(1));
+    }
+    finally {
+      jest.useRealTimers();
+    }
+
+    expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+    expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+    expect(screen.queryByText('Submitting swap…')).toBeNull();
+    expect(screen.queryByText('You’re swapping')).toBeNull();
+    expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
   it('replaces a replaceable pending tx pinned to its sequence and clears the record', async () => {

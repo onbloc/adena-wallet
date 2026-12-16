@@ -22,6 +22,8 @@ import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { StorageKey } from '../../../../src/migration/storage-keys';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry';
+import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
@@ -530,6 +532,56 @@ describe('SendAmountScreen', () => {
       delegateTo(second.transactionService, real.service);
       return { ...second, ...real };
     };
+
+    // The real Gno adapter over a node that takes the broadcast and never answers.
+    const silentNode = async () => {
+      const first = await setup();
+      const real = realService();
+      const gno = new GnoChainRepository(async () => ({ sendTransaction: () => new Promise<never>(() => undefined) }) as never);
+
+      real.chain.broadcastTransaction.mockImplementation(() => gno.broadcastTransaction({ encoded: 'AAAA' }, NETWORK));
+      delegateTo(first.transactionService, real.service);
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      expect(real.chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+
+      return { ...first, ...real };
+    };
+
+    it('leaves the sending review once the broadcast wait ends, and blocks a re-send', async () => {
+      const { chain, transactionService } = await silentNode();
+
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+      expect(screen.getByTestId('review-confirm')).toBeTruthy();
+      expect(screen.queryByText(PENDING_NOTICE)).toBeNull();
+
+      await act(() => jest.advanceTimersByTimeAsync(1));
+
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toMatchObject({ hashes: ['H:1000000@3'] });
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the send blocked when the screen was left while the broadcast was still waiting', async () => {
+      const { chain } = await silentNode();
+
+      await restart();
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS));
+
+      const { transactionService } = await setup();
+
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
 
     it('allows only a pinned resend after a restart while the sequence is unchanged', async () => {
       const { chain, transactionService } = await killedBeforeBroadcast();
