@@ -17,9 +17,9 @@ import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
+import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
-import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { previousTransfersLabel } from '../../../presenters/activity.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
@@ -47,13 +47,15 @@ interface PreparedTransfer {
 const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
 
 export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
-  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { toAddress } = route.params;
   const { transactionService, accountService, addressBookService } = useContainer();
   const wallet = useWalletAssets();
   const { account, network } = wallet;
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
+  // Asset, recipient and amount were entered for this network and account; another selection ends the send.
+  const draftPin = useSendDraftPin(navigation, route.key, network, account);
+  const leaveFlow = draftPin.leave;
 
   const requestedTokenId = route.params.tokenId;
   const [tokenId, setTokenId] = useState(requestedTokenId ?? network.nativeToken.id);
@@ -65,6 +67,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   // Bound to this review: a biometric result for one that closed meanwhile does not send.
   const withTransactionAuth = useTransactionAuth(prepared);
   const sendingRef = useRef(false);
+  // Set once the confirmed send reaches signing and broadcasting; an error before that sent nothing.
+  const signingRef = useRef(false);
   // Set while the full-page review is open; a back gesture then closes the review instead of the screen.
   const reviewingRef = useRef(false);
   // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
@@ -104,7 +108,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const feePreview = useQuery({
     queryKey: queryKeys.transferFee(network.id, account?.id ?? NO_ID_KEY, token?.id ?? NO_ID_KEY, toAddress),
     queryFn: () => transactionService.estimateTransferFee({ account: account as Account, network, token: token as Token, toAddress }),
-    enabled: Boolean(account && token),
+    // An abandoned draft's recipient is never estimated on the new network.
+    enabled: Boolean(account && token) && !draftPin.abandoned,
     retry: false,
     staleTime: 60_000,
   });
@@ -117,6 +122,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     mutationFn: async (): Promise<PreparedTransfer> => {
       if (!account || !token) {
         throw new Error('Select an account and token');
+      }
+
+      if (draftPin.isAbandoned()) {
+        throw new SelectionChangedError();
       }
 
       const input = { account, network, token, toAddress, amount: baseAmount, memo };
@@ -150,12 +159,13 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     sentRef.current = null;
     reviewingRef.current = false;
     setPrepared(null);
-    whenOnTop(() => navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
-  }, [navigation, queryClient, showToast, whenOnTop]);
+    leaveFlow('sent', { tab: 'activity' });
+  }, [leaveFlow, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
-  // A switched network or account drops the review; one being sent is left to the check before signing.
+  // A switched network or account drops the review and the draft; one being sent is left to the check before
+  // signing, and the flow closes once it settles.
   const selection = useSelectionGuard(network, account, () => {
     prepare.reset();
     max.reset();
@@ -172,15 +182,25 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         throw new Error('Nothing to send');
       }
 
-      selection.assertCurrent(prepared);
+      // The latched pin also catches a switch that came back to the reviewed network.
+      const assertSendable = (): void => {
+        selection.assertCurrent(prepared);
+
+        if (draftPin.isAbandoned()) {
+          throw new SelectionChangedError();
+        }
+      };
+
+      assertSendable();
 
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
       const transfer = { token: prepared.token, amount: prepared.amount };
 
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, transfer, prepared.estimate.storageDeposit);
+      signingRef.current = true;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,
-        beforeSign: () => selection.assertCurrent(prepared),
+        beforeSign: assertSendable,
       });
     },
   });
@@ -207,6 +227,12 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   }, [feeSelection.fee, feeSelection.selectorProps, prepared, recipientNameOf, fiatOf, feeLabelOf]);
 
   const reviewing = prepared !== null;
+
+  useEffect(() => {
+    if (draftPin.abandoned && !sendingRef.current) {
+      leaveFlow('canceled');
+    }
+  }, [draftPin.abandoned, leaveFlow]);
 
   useEffect(() => {
     reviewingRef.current = reviewing;
@@ -250,17 +276,25 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   };
 
   const handleMax = (): void => {
+    if (draftPin.abandoned) {
+      return;
+    }
+
     prepare.reset();
     max.mutate(undefined, { onSuccess: setAmount });
   };
 
   const handleReview = (): void => {
-    if (!pendingBroadcast.canSend) {
+    if (!pendingBroadcast.canSend || draftPin.abandoned) {
       return;
     }
 
     prepare.mutate(undefined, {
       onSuccess: (result) => {
+        if (draftPin.isAbandoned()) {
+          return;
+        }
+
         feeSelection.reset();
         setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
       },
@@ -279,9 +313,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     sentRef.current = sent;
     sendingRef.current = true;
+    signingRef.current = false;
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
+        draftPin.markSent();
 
         if (result.committed) {
           handleCommitted(result.hash);
@@ -292,16 +328,33 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
         send.reset();
         setPrepared(null);
+
+        if (draftPin.isAbandoned()) {
+          draftPin.leave('sent');
+        }
       }, (error) => {
         if (error instanceof TransactionPendingError) {
           sent.hash = error.hash;
         }
 
         // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
-        // network or account that is no longer selected closes too, as nothing was signed.
-        if (pendingBroadcast.track(error, sender, sentNetwork) || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
+        // network or account that is no longer selected closes too.
+        const tracked = pendingBroadcast.track(error, sender, sentNetwork);
+
+        if (tracked) {
+          draftPin.markSent();
+        }
+
+        if (tracked || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
           send.reset();
           setPrepared(null);
+        }
+
+        // Only a send stopped before signing is a cancel; a broadcast that failed (e.g. on chain) shows its error.
+        if (draftPin.isAbandoned()) {
+          const nothingSent = error instanceof SelectionChangedError || !signingRef.current;
+
+          draftPin.leave(nothingSent ? 'canceled' : 'sent', { error: nothingSent || tracked ? undefined : toErrorMessage(error) });
         }
       })
       .finally(() => {
@@ -356,7 +409,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
             ? toErrorMessage(prepare.error)
             : max.error ? toErrorMessage(max.error) : undefined}
       notice={pendingBroadcast.notice}
-      canReview={isPositiveAmount(amount) && !exceedsBalance && Boolean(token) && pendingBroadcast.canSend}
+      canReview={isPositiveAmount(amount) && !exceedsBalance && Boolean(token) && pendingBroadcast.canSend && !draftPin.abandoned}
       preparing={prepare.isPending || max.isPending}
       onKeyPress={handleKeyPress}
       onMax={handleMax}
