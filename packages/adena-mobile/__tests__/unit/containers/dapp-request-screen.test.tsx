@@ -369,6 +369,37 @@ describe('DappRequestScreen', () => {
     expect(useDappRequestStore.getState().active).toBeNull();
   });
 
+  it.each([
+    ['returns to the Home right below on Activity', 'Main', true],
+    ['keeps the screen below (e.g. a send in progress)', 'SendAmount', false],
+  ])('%s when a request without a callback is not committed yet', async (_name, below, home) => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    activate({ ...callRequest(address), callback: undefined, dapp: { name: 'Example', url: `${ORIGIN}/swap` } });
+    jest.spyOn(env.container.dappService, 'broadcastOf').mockReturnValue({ hash: 'HASH', committed: false } as never);
+    const navigation = createMockNavigation();
+
+    navigation.getState.mockReturnValue({ routes: [{ key: 'below', name: below }, { key: 'test-route', name: 'DappRequest' }] });
+    await renderScreen(DappRequestScreen, { env, client: client(), navigation });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().active).toBeNull());
+
+    if (home) {
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+      expect(navigation.goBack).not.toHaveBeenCalled();
+    }
+    else {
+      expect(navigation.goBack).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).not.toHaveBeenCalled();
+    }
+
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
   it('closes a rejected request without a callback and answers nobody', async () => {
     const { env, address } = await setupWallet();
 
