@@ -403,6 +403,7 @@ export class WalletService {
 
   // `verify` also reads the credential back where saving does not prompt, so turning it on always passes biometrics.
   async enableBiometricUnlock(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT, { verify = false } = {}): Promise<void> {
+    const epoch = this.keyringSession.epoch;
     const justCreated = this.consumeCreatedWith(password);
 
     if (!(await this.biometricRepository.getBiometryKind())) {
@@ -412,6 +413,11 @@ export class WalletService {
     // Skips a second scrypt run right after creation; any lock, reset or vault write since then forces it.
     if (!justCreated) {
       await this.vaultService.verifyPassword(password);
+    }
+
+    // A lock during the check wins: no biometric prompt over the unlock screen.
+    if (this.keyringSession.epoch !== epoch) {
+      throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet was locked');
     }
 
     await this.biometricRepository.saveCredential(password, prompt);
@@ -533,6 +539,11 @@ export class WalletService {
       }
       catch (error) {
         if (error instanceof VaultWriteUnconfirmedError) {
+          // Neither password can be re-escrowed safely, so the setting follows the removed credential.
+          if (cleared) {
+            this.preferenceRepository.update({ biometricUnlockEnabled: false });
+          }
+
           throw new VaultWriteUnconfirmedError(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE, { cause: error });
         }
 

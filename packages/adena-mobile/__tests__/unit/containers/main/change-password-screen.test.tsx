@@ -185,6 +185,7 @@ describe('ChangePasswordScreen', () => {
       expect(await screen.findByText(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE)).toBeTruthy();
       await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
       expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast).toMatchObject({ tone: 'warning', message: 'Face ID turned off for app access' });
       expect(navigation.goBack).not.toHaveBeenCalled();
     });
 
@@ -204,6 +205,21 @@ describe('ChangePasswordScreen', () => {
 
       await waitFor(() => expect(screen.getByTestId('change-password-submit')).toBeEnabled());
       expect(walletService.enableBiometricUnlock).not.toHaveBeenCalled();
+      expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1);
+    });
+
+    it('turns biometric unlock off when a lock lands during the re-arm', async () => {
+      notSaved();
+      walletService.enableBiometricUnlock.mockImplementation(async () => {
+        useSessionStore.getState().setStatus(SessionStatus.LOCKED);
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet was locked');
+      });
+      await ready();
+      await fill();
+      await submit();
+
+      await waitFor(() => expect(walletService.disableBiometricUnlock).toHaveBeenCalledTimes(1));
+      expect(walletService.enableBiometricUnlock).toHaveBeenCalledTimes(1);
     });
   });
 

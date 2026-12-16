@@ -5,7 +5,7 @@ import { TextInputInstance } from 'react-native';
 
 import { ChangePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { AppErrorCode, isAppError, PasswordNotChangedError } from '../../../core/errors';
+import { AppErrorCode, isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { useBiometricPassword } from '../../../hooks/use-biometric-password';
 import { MainStackParamList } from '../../../navigation/types';
@@ -120,8 +120,9 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
       return true;
     }
 
-    // Locked meanwhile: no prompt over the unlock screen; the missing credential already keeps it off.
+    // Locked meanwhile: no prompt over the unlock screen, and the setting follows the removed credential.
     if (useSessionStore.getState().status !== SessionStatus.UNLOCKED) {
+      await walletService.disableBiometricUnlock().catch(() => undefined);
       await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
       return false;
     }
@@ -188,8 +189,12 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
         }
       }
       else {
-        // Other failures leave the credential, or (outcome unknown) leave it removed.
+        // Other failures leave the credential; an unknown outcome removed it and turned the setting off.
         await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
+
+        if (error instanceof VaultWriteUnconfirmedError && biometric.data?.enabled) {
+          showToast(`${biometricLabel ?? 'Biometrics'} turned off for app access`, 'warning');
+        }
       }
 
       submittingRef.current = false;

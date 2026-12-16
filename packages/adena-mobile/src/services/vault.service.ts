@@ -17,6 +17,9 @@ export class VaultService {
   // Key of the stored vault from the last password check or write, so an unlocked session can
   // write without the password. Never persisted; WalletService wipes it on lock, reset wipes it too.
   private sessionKey: VaultKey | null = null;
+  // After a write whose outcome is unknown: the key of that write, which opens the vault if it landed.
+  // Whichever of the two matches the stored vault becomes the session key on the next use.
+  private pendingKey: VaultKey | null = null;
   // Bumped whenever the session key is forgotten, so work that awaited across a lock can tell.
   private sessionGeneration = 0;
 
@@ -108,8 +111,8 @@ export class VaultService {
     });
   }
 
-  // Replaces a vault copy an interrupted write left behind (e.g. one still under an old password).
-  // Callers run it where vault writes of every root are serialized.
+  // Replaces a vault copy an interrupted write left behind (e.g. one still under an old password). WalletService runs it
+  // under the cross-root wallet lock; resets and migration re-saves are not under it, so the repository re-checks.
   sync(): Promise<void> {
     return this.queue.run(() => this.vaultRepository.sync().catch(() => undefined));
   }
@@ -120,16 +123,18 @@ export class VaultService {
 
   forgetSessionKey(): void {
     wipeVaultKey(this.sessionKey);
+    wipeVaultKey(this.pendingKey);
     this.sessionKey = null;
+    this.pendingKey = null;
     this.sessionGeneration += 1;
   }
 
   // Adds a keyring with the session key instead of a password. Not a password guess, so not throttled.
   addKeyringWithSessionKey(keyring: KeyringRecord): Promise<VaultContent> {
     return this.queue.run(async () => {
-      const key = this.sessionKey;
       const generation = this.sessionGeneration;
       const record = await this.vaultRepository.read();
+      const key = record && this.keyFor(record);
 
       if (!key || !record) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'Unlock the wallet again');
@@ -150,8 +155,9 @@ export class VaultService {
       this.assertSession(key, generation);
       const payload = this.cipher.encryptWithKey(JSON.stringify(seeded), key);
 
+      // Same key either way, so even an unconfirmed outcome leaves the session key valid.
       this.writes += 1;
-      await this.writeRecord({ contentVersion: VAULT_CONTENT_VERSION, payload });
+      await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
       return seeded;
     });
   }
@@ -222,28 +228,34 @@ export class VaultService {
     this.writes += 1;
 
     try {
-      await this.writeRecord({ contentVersion: VAULT_CONTENT_VERSION, payload });
+      await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
     }
     catch (error) {
-      wipeVaultKey(key);
+      if (error instanceof VaultWriteUnconfirmedError && this.sessionGeneration === generation) {
+        wipeVaultKey(this.pendingKey);
+        this.pendingKey = key;
+      }
+      else {
+        wipeVaultKey(key);
+      }
+
       throw error;
     }
 
     this.rememberKey(key, generation);
   }
 
-  // When the stored vault is unknown, the session key may not open it; the next unlock caches the right one.
-  private async writeRecord(record: VaultRecord): Promise<void> {
-    try {
-      await this.vaultRepository.write(record);
-    }
-    catch (error) {
-      if (error instanceof VaultWriteUnconfirmedError) {
-        this.forgetSessionKey();
-      }
+  // The cached key whose salt matches the stored vault; settles which one an unconfirmed write left.
+  private keyFor(record: VaultRecord): VaultKey | null {
+    const matches = (key: VaultKey | null): key is VaultKey => key !== null && key.kdf.salt === record.payload.kdf.salt;
 
-      throw error;
+    if (!matches(this.sessionKey) && matches(this.pendingKey)) {
+      wipeVaultKey(this.sessionKey);
+      this.sessionKey = this.pendingKey;
+      this.pendingKey = null;
     }
+
+    return this.sessionKey;
   }
 
   // A key derived across a lock is dropped, so no session key outlives the session it was made for.
@@ -257,6 +269,8 @@ export class VaultService {
       wipeVaultKey(this.sessionKey);
     }
 
+    wipeVaultKey(this.pendingKey);
+    this.pendingKey = null;
     this.sessionKey = key;
   }
 }

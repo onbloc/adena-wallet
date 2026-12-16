@@ -1,4 +1,4 @@
-import { AppError, isAppError } from '../../../src/core/errors';
+import { AppError, isAppError, VaultWriteUnconfirmedError } from '../../../src/core/errors';
 import { KeyringRecord, KeyringType } from '../../../src/crypto/keyring';
 import { SecurePasswordAttemptRepository } from '../../../src/repositories/password-attempt.repository';
 import { SecureVaultRepository } from '../../../src/repositories/vault.repository';
@@ -73,6 +73,24 @@ describe('VaultService consistency', () => {
 
     await service.open(PASSWORD);
     expect(await weak.secureStore.getItem(SecureKey.VAULT)).not.toBe(before);
+  });
+});
+
+describe('VaultService session key after an unconfirmed write', () => {
+  it('keeps the new key of a password change whose check re-saved the vault unconfirmed', async () => {
+    const weak = setup({ N: 2 ** 9, r: 8, p: 1 });
+
+    await weak.service.create([pk('a', '1')], PASSWORD);
+    const service = new VaultService(weak.repository, new ScryptXChaChaVaultCipher(LOW_COST), weak.limiter);
+
+    // The password check re-encrypts with newer settings; that write's outcome is unknown.
+    jest.spyOn(weak.repository, 'write').mockRejectedValueOnce(new VaultWriteUnconfirmedError());
+    await service.changePassword(PASSWORD, 'another sturdy passphrase 42');
+    jest.restoreAllMocks();
+
+    expect(service.hasSessionKey()).toBe(true);
+    await service.addKeyringWithSessionKey(pk('b', '2'));
+    expect((await service.open('another sturdy passphrase 42')).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
   });
 });
 

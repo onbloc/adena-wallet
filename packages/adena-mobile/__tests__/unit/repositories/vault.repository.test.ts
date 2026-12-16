@@ -224,6 +224,77 @@ describe('SecureVaultRepository', () => {
       expect(await recordsOf()).toEqual([record, record]);
     });
 
+    // Staging holds the newest record, the primary a stale one.
+    const stale = async (): Promise<void> => {
+      await secureStore.setItem(SecureKey.VAULT, JSON.stringify({ seq: 1, record }));
+      await secureStore.setItem(SecureKey.VAULT_STAGING, JSON.stringify({ seq: 2, record: next }));
+    };
+    // Runs `during` once, right before the given call of `method` on a vault item.
+    const interleave = (method: 'getItem' | 'setItem', call: number, during: () => Promise<void>): void => {
+      const original = (secureStore[method] as (...args: unknown[]) => Promise<unknown>).bind(secureStore);
+      let calls = 0;
+
+      jest.spyOn(secureStore, method).mockImplementation((async (...args: unknown[]) => {
+        if (++calls === call) {
+          await during();
+        }
+
+        return original(...args);
+      }) as never);
+    };
+    const reset = (): Promise<void> => new SecureVaultRepository(secureStore).clear();
+
+    it.each([
+      ['before the re-check', 'getItem', 4],
+      ['between the re-check and the copy', 'setItem', 1],
+    ] as const)('does not bring back a vault another root reset %s', async (_name, method, call) => {
+      await stale();
+      interleave(method, call, async () => {
+        jest.restoreAllMocks();
+        await reset();
+      });
+      await repository.sync();
+      jest.restoreAllMocks();
+
+      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
+    });
+
+    it('leaves a newer write of another root alone', async () => {
+      await stale();
+      const newest = { ...record, contentVersion: 7 };
+
+      interleave('getItem', 4, async () => {
+        jest.restoreAllMocks();
+        await new SecureVaultRepository(secureStore).write(newest);
+      });
+      await repository.sync();
+      jest.restoreAllMocks();
+
+      await expect(repository.read()).resolves.toEqual(newest);
+      expect(await recordsOf()).toEqual([newest, newest]);
+    });
+
+    it('lets a reset remove a copy made between its two removals', async () => {
+      await stale();
+      const removeItem = secureStore.removeItem.bind(secureStore);
+      let removals = 0;
+
+      // The other root's sync copies the vault back right after the reset removed the primary.
+      jest.spyOn(secureStore, 'removeItem').mockImplementation(async (key) => {
+        await removeItem(key);
+
+        if (++removals === 1) {
+          await secureStore.setItem(SecureKey.VAULT, JSON.stringify({ seq: 3, record: next }));
+        }
+      });
+      await repository.clear();
+      jest.restoreAllMocks();
+
+      expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
+      expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
+    });
+
     it('leaves matching copies, a missing copy and an empty store alone', async () => {
       await repository.sync();
       expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);

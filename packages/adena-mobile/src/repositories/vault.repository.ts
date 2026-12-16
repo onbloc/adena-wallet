@@ -22,6 +22,7 @@ export interface VaultRepository {
 
 interface VaultCopy {
   key: SecureKey;
+  raw: string;
   seq: number;
   record: VaultRecord;
 }
@@ -80,14 +81,33 @@ export class SecureVaultRepository implements VaultRepository {
     const raw = await this.secureStore.getItem(other);
 
     // A missing copy holds nothing stale, and a vault being cleared must not be copied back.
-    if (raw && JSON.stringify((JSON.parse(raw) as Omit<VaultCopy, 'key'>).record) !== JSON.stringify(latest.record)) {
-      await this.secureStore.setItem(other, JSON.stringify({ seq: latest.seq + 1, record: latest.record }));
+    if (!raw || JSON.stringify((JSON.parse(raw) as Pick<VaultCopy, 'record'>).record) === JSON.stringify(latest.record)) {
+      return;
+    }
+
+    // Another root may write or reset outside this caller's lock: both items must still be as read.
+    if ((await this.secureStore.getItem(latest.key)) !== latest.raw || (await this.secureStore.getItem(other)) !== raw) {
+      return;
+    }
+
+    await this.secureStore.setItem(other, JSON.stringify({ seq: latest.seq + 1, record: latest.record }));
+
+    // A reset that removed the newest item meanwhile must not find this copy.
+    if ((await this.secureStore.getItem(latest.key)) === null) {
+      await this.secureStore.removeItem(other);
     }
   }
 
   async clear(): Promise<void> {
     await this.secureStore.removeItem(SecureKey.VAULT);
     await this.secureStore.removeItem(SecureKey.VAULT_STAGING);
+
+    // Another root's `sync` may have copied an item back between the two removals.
+    for (const key of COPIES) {
+      if (await this.secureStore.hasItem(key)) {
+        await this.secureStore.removeItem(key);
+      }
+    }
   }
 
   // Corrupt data is surfaced rather than silently replaced by the other copy.
@@ -98,10 +118,10 @@ export class SecureVaultRepository implements VaultRepository {
       const raw = await this.secureStore.getItem(key);
 
       if (raw) {
-        const copy = JSON.parse(raw) as Omit<VaultCopy, 'key'>;
+        const copy = JSON.parse(raw) as Pick<VaultCopy, 'seq' | 'record'>;
 
         if (!latest || copy.seq > latest.seq) {
-          latest = { ...copy, key };
+          latest = { ...copy, key, raw };
         }
       }
     }

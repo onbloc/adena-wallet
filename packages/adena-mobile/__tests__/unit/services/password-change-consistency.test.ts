@@ -1,4 +1,5 @@
 import { isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../src/core/errors';
+import { StoragePreferenceRepository } from '../../../src/repositories/preference.repository';
 import { MemorySecureStore } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
 import { PASSWORD_CHANGE_UNCONFIRMED_MESSAGE } from '../../../src/services/wallet.service';
@@ -159,20 +160,97 @@ describe('WalletService.changePassword when a vault write fails or the app is ki
     it.each([
       [true, NEXT_PASSWORD],
       [false, TEST_PASSWORD],
-    ])('reports the change as unconfirmed (landed: %s) and fails closed on the session key', async (landed, opens) => {
+    ])('reports the change as unconfirmed (landed: %s) and keeps the session writing with the right key', async (landed, opens) => {
       const env = await setup();
+
+      await env.wallet.enableBiometricUnlock(TEST_PASSWORD);
       const { heal } = unconfirmed(env.secureStore, landed);
       const error = await catchError(() => env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD));
 
       heal();
       expect(error).toBeInstanceOf(VaultWriteUnconfirmedError);
       expect((error as Error).message).toBe(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE);
-      // The cached key may not match the stored vault, so an import asks for an unlock instead of writing with it.
-      expect(await codeOf(() => env.wallet.importPrivateKey(PRIVATE_KEY))).toBe('WALLET_LOCKED');
+      // The escrowed password is gone and the setting says so.
+      expect(new StoragePreferenceRepository(env.keyValueStore).get().biometricUnlockEnabled).toBe(false);
+      expect(await env.wallet.isBiometricUnlockEnabled()).toBe(false);
+
+      // The unlocked session keeps working: the import picks whichever cached key opens the stored vault.
+      const imported = await env.wallet.importPrivateKey(PRIVATE_KEY);
+
       env.wallet.lock();
       expect(await opensAfterRestart(env)).toEqual([opens]);
       await env.wallet.unlock(opens);
-      await expect(env.wallet.importPrivateKey(PRIVATE_KEY)).resolves.toBeDefined();
+      expect(env.accounts.getAccounts().map(account => account.id)).toContain(imported.id);
     });
+  });
+
+  describe('repairing a stale copy on unlock', () => {
+    // Leaves the item the change did not reach holding the old-password vault.
+    const staleAfterChange = async (env: Env): Promise<void> => {
+      const spy = failVaultWrite(env.secureStore, 2, 'error');
+
+      await env.wallet.changePassword(TEST_PASSWORD, NEXT_PASSWORD);
+      spy.mockRestore();
+    };
+    const copiesMatch = async (env: Env): Promise<boolean> => {
+      const [a, b] = await Promise.all(VAULT_COPIES.map(async key => JSON.parse((await env.secureStore.getItem(key))!).record));
+
+      return JSON.stringify(a) === JSON.stringify(b);
+    };
+
+    it('repairs it after a biometric unlock too', async () => {
+      const env = await setup();
+
+      await staleAfterChange(env);
+      await env.wallet.enableBiometricUnlock(NEXT_PASSWORD);
+      env.wallet.lock();
+      expect(await copiesMatch(env)).toBe(false);
+      await env.wallet.unlockWithBiometrics({ title: 'Unlock' });
+      expect(await copiesMatch(env)).toBe(true);
+    });
+
+    it('still unlocks when the repair fails, and repairs on a later unlock', async () => {
+      const env = await setup();
+
+      await staleAfterChange(env);
+      env.wallet.lock();
+      const setItem = env.secureStore.setItem.bind(env.secureStore);
+      const spy = jest.spyOn(env.secureStore, 'setItem').mockImplementation((key, value, options) => (
+        VAULT_COPIES.includes(key) ? Promise.reject(new Error('keychain write failed')) : setItem(key, value, options)
+      ));
+
+      await expect(env.wallet.unlock(NEXT_PASSWORD)).resolves.toBeUndefined();
+      spy.mockRestore();
+      expect(await copiesMatch(env)).toBe(false);
+
+      env.wallet.lock();
+      await env.wallet.unlock(NEXT_PASSWORD);
+      expect(await copiesMatch(env)).toBe(true);
+    });
+  });
+
+  it('does not save the biometric credential when the wallet locks during its password check', async () => {
+    const env = await setup();
+
+    // Not the creation password shortcut: a lock happened since, so the check runs.
+    env.wallet.lock();
+    await env.wallet.unlock(TEST_PASSWORD);
+    const getItem = env.secureStore.getItem.bind(env.secureStore);
+    const save = jest.spyOn(env.secureStore, 'setItem');
+    let locked = false;
+
+    // The auto-lock lands while the password check reads the vault.
+    jest.spyOn(env.secureStore, 'getItem').mockImplementation(async (key) => {
+      if (!locked && VAULT_COPIES.includes(key)) {
+        locked = true;
+        env.wallet.lock();
+      }
+
+      return getItem(key);
+    });
+
+    expect(await codeOf(() => env.wallet.enableBiometricUnlock(TEST_PASSWORD))).toBe('WALLET_LOCKED');
+    expect(save.mock.calls.map(([key]) => key)).not.toContain(SecureKey.BIOMETRIC_PASSWORD);
+    expect(await env.secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD)).toBe(false);
   });
 });
