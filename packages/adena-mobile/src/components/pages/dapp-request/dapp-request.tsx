@@ -34,7 +34,7 @@ export interface DappRequestBodyProps {
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
-  // The answer goes back through a link another installed app could open.
+  // The answer goes back through a link another installed app could open; shown beside the actions, not in the body.
   callbackWarning?: string;
   memo?: string;
   expandedCode?: string[];
@@ -68,9 +68,18 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} accountName={props.accountName} />
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
-    {props.callbackWarning && <InlineAlert tone='warning' title='Unprotected return link' description={props.callbackWarning} />}
   </>
 );
+
+// Pinned outside the scrolling body, beside the signing controls, so it cannot be scrolled past.
+export const DappCallbackWarning = ({ warning }: { warning?: string }): ReactElement | null =>
+  (warning
+    ? (
+        <View testID='dapp-callback-warning'>
+          <InlineAlert tone='warning' title='Unprotected return link' description={warning} />
+        </View>
+      )
+    : null);
 
 export interface DappRequestActionsProps {
   risk?: DappRiskView;
@@ -135,6 +144,7 @@ export const DappRequestPage = ({ title, approveLabel, approving, canApprove, on
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} bounces={false} keyboardShouldPersistTaps='handled'>
         <DappRequestBody {...body} />
       </ScrollView>
+      <DappCallbackWarning warning={body.callbackWarning} />
       <DappRequestActions
         risk={body.risk}
         approveLabel={approveLabel}
