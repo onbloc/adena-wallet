@@ -8,7 +8,6 @@ import { Avatar, Button, Divider, Icon, Text } from '../../atoms';
 import {
   AssetRow,
   BottomSheet,
-  FeeSelector,
   FeeSelectorProps,
   InlineAlert,
   KeypadKey,
@@ -16,7 +15,6 @@ import {
   NumericKeypad,
   Screen,
   SearchField,
-  SectionLabel,
   TextField,
   TokenImage,
   TopBar,
@@ -102,17 +100,17 @@ interface TokenSelectorProps {
   onPress: () => void;
 }
 
-// Token pill at the right end of the amount row that opens the token picker.
+// Token selector at the right end of the amount row that opens the token picker.
 const TokenSelector = ({ symbol, localIcon, imageUrl, onPress }: TokenSelectorProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenSelector, pressed && styles.pressed];
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.tokenSelector, pressed && styles.dimmed];
 
   return (
-    <Pressable accessibilityRole='button' accessibilityLabel={`Select token, ${symbol}`} onPress={onPress} style={stylePressable}>
-      <TokenImage symbol={symbol} localIcon={localIcon} imageUrl={imageUrl} size={28} />
+    <Pressable accessibilityRole='button' accessibilityLabel={`Select token, ${symbol}`} onPress={onPress} hitSlop={8} style={stylePressable}>
+      <TokenImage symbol={symbol} localIcon={localIcon} imageUrl={imageUrl} size={24} />
       <Text variant='row'>{symbol}</Text>
-      <Icon name='chevronDown' size={20} color={colors.icon.primary} />
+      <Icon name='chevronDown' size={16} color={colors.icon.primary} />
     </Pressable>
   );
 };
@@ -204,7 +202,7 @@ const TokenPickerSheet = ({ visible, options, onSelect, onClose }: TokenPickerSh
   return (
     <BottomSheet visible={visible} title='Select a token' hideClose onClose={onClose}>
       <SearchField value={query} onChangeText={setQuery} placeholder='Search tokens' />
-      <SectionLabel label='Your tokens' />
+      <Text variant='body' color='secondary' accessibilityRole='header'>Your tokens</Text>
       <ScrollView
         style={[styles.tokenList, { maxHeight: Math.round(height * TOKEN_LIST_MAX_HEIGHT_RATIO) }]}
         contentContainerStyle={styles.tokenListContent}
@@ -241,16 +239,13 @@ interface SendReviewProps {
 
 const STORAGE_DEPOSIT_UNKNOWN_DESCRIPTION = 'It could not be measured before approval, so the transaction may lock more than the fee shown.';
 
-// Full-page review; the fee tier is picked in a sheet from the Network fee row.
+// Full-page review; the network fee is the default tier's, shown as a static row.
 const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReviewProps): ReactElement => {
   const styles = useStyles();
-  const colors = useThemeColors();
-  const [feeSheetVisible, setFeeSheetVisible] = useState(false);
   // The card shows a shortened address; a tap reveals the full one to verify before sending.
   const [fullAddressShown, setFullAddressShown] = useState(false);
   const shortAddress = formatAddress(review.recipientAddress);
   const shownAddress = fullAddressShown ? review.recipientAddress : shortAddress;
-  const styleFee = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.reviewRow, pressed && styles.pressed];
 
   // Leaving mid-broadcast would let the same draft be confirmed again.
   const handleBack = (): void => {
@@ -259,11 +254,7 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
     }
   };
 
-  const openFeeSheet = (): void => setFeeSheetVisible(true);
-
   const toggleFullAddress = (): void => setFullAddressShown(shown => !shown);
-
-  const closeFeeSheet = (): void => setFeeSheetVisible(false);
 
   return (
     <Screen
@@ -281,15 +272,15 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
       )}
     >
       <View style={styles.reviewAmount}>
-        <Text variant='meta' color='secondary' style={styles.caps}>You send</Text>
+        <Text variant='tab' color='secondary' style={styles.caps}>You send</Text>
         {review.amountParts
           ? (
               <View style={styles.reviewAmountRow}>
-                <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.reviewAmountLabel}>{review.amountParts.value}</Text>
-                <Text variant='row'>{review.amountParts.symbol}</Text>
+                <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.heroAmount}>{review.amountParts.value}</Text>
+                <Text variant='section'>{review.amountParts.symbol}</Text>
               </View>
             )
-          : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1}>{review.amountLabel}</Text>}
+          : <Text variant='display' tabular adjustsFontSizeToFit numberOfLines={1} style={styles.heroAmount}>{review.amountLabel}</Text>}
         {review.amountFiatLabel ? <Text variant='body' color='secondary' tabular>{review.amountFiatLabel}</Text> : null}
       </View>
       <Pressable
@@ -301,32 +292,29 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
         style={styles.reviewRecipient}
         testID='review-recipient'
       >
-        <Text variant='meta' style={[styles.caps, styles.inverseMuted]}>To</Text>
-        <Text variant='section' color='inverse' tabular={!review.recipientName} numberOfLines={fullAddressShown && !review.recipientName ? undefined : 1}>{review.recipientName ?? shownAddress}</Text>
-        {review.recipientName ? <Text variant='meta' color='inverse' tabular style={styles.inverseMuted}>{shownAddress}</Text> : null}
+        <Text variant='tab' color='inverse' style={[styles.caps, styles.toLabel]}>To</Text>
+        <Text
+          variant='section'
+          color='inverse'
+          tabular={!review.recipientName}
+          numberOfLines={fullAddressShown && !review.recipientName ? undefined : 1}
+          style={!review.recipientName && styles.toAddress}
+        >
+          {review.recipientName ?? shownAddress}
+        </Text>
+        {review.recipientName ? <Text variant='meta' color='inverse' tabular style={styles.toAddress}>{shownAddress}</Text> : null}
       </Pressable>
       <View>
         {review.fromName && (
-          <>
-            <View style={styles.reviewRowWrap}><KeyValueRow label='From wallet' value={review.fromName} emphasis /></View>
-            <Divider />
-          </>
-        )}
-        <Pressable
-          accessibilityRole='button'
-          accessibilityLabel={`Network fee, ${review.feeLabel}`}
-          accessibilityHint='Changes the fee speed'
-          onPress={openFeeSheet}
-          style={styleFee}
-          testID='review-fee'
-        >
-          <Text variant='meta' color='secondary'>Network fee</Text>
-          <View style={styles.reviewRowValue}>
-            <Text variant='row' tabular numberOfLines={1} style={styles.reviewRowText}>{review.feeLabel}</Text>
-            <Icon name='chevronRight' size={16} color={colors.icon.secondary} />
+          <View style={styles.reviewRow}>
+            <Text variant='meta' color='secondary'>From wallet</Text>
+            <Text variant='row' numberOfLines={1} style={styles.reviewRowText}>{review.fromName}</Text>
           </View>
-        </Pressable>
-        <Divider />
+        )}
+        <View accessible accessibilityLabel={`Network fee, ${review.feeLabel}`} style={styles.reviewRow} testID='review-fee'>
+          <Text variant='meta' color='secondary'>Network fee</Text>
+          <Text variant='row' tabular numberOfLines={1} style={styles.reviewRowText}>{review.feeLabel}</Text>
+        </View>
         {review.memo
           ? (
               <>
@@ -336,14 +324,9 @@ const SendReview = ({ review, confirming, error, onConfirm, onBack }: SendReview
             )
           : null}
       </View>
-      {/* The fee sheet carries its own warning while open. */}
-      {review.fee.tooLow && !feeSheetVisible && <InlineAlert tone='error' title='Network fee too low' />}
+      {review.fee.tooLow && <InlineAlert tone='error' title='Network fee too low' />}
       {review.storageDepositUnknown && <InlineAlert tone='warning' title='Storage deposit not estimated' description={STORAGE_DEPOSIT_UNKNOWN_DESCRIPTION} />}
       {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
-      <BottomSheet visible={feeSheetVisible} title='Network fee' onClose={closeFeeSheet}>
-        <FeeSelector {...review.fee} />
-        <Button label='Done' onPress={closeFeeSheet} />
-      </BottomSheet>
     </Screen>
   );
 };
@@ -390,7 +373,7 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
         <RecipientHeader label={props.recipientLabel} address={props.recipientAddress} caption={props.recipientCaption} onPress={props.onChangeRecipient} />
         <Divider />
         <View style={styles.amountRow}>
-          <Text variant='display' tabular numberOfLines={1} adjustsFontSizeToFit style={styles.amount}>
+          <Text variant='display' tabular numberOfLines={1} adjustsFontSizeToFit style={styles.heroAmount}>
             {props.amount || '0'}
           </Text>
           <TokenSelector symbol={props.symbol} localIcon={props.tokenLocalIcon} imageUrl={props.tokenImageUrl} onPress={props.onOpenTokenPicker} />
@@ -399,7 +382,7 @@ export const SendAmountPage = (props: SendAmountPageProps): ReactElement => {
           <Text variant='meta' color='secondary' tabular numberOfLines={1} style={styles.fiat}>{props.fiatLabel ?? ''}</Text>
           <Text variant='meta' color='secondary' tabular numberOfLines={1} style={styles.available}>{`${props.available ?? '…'} ${props.symbol}`}</Text>
           <Pressable accessibilityRole='button' accessibilityLabel='Max' accessibilityState={{ disabled: maxDisabled }} disabled={maxDisabled} onPress={props.onMax} hitSlop={8}>
-            <Text variant='meta' color={maxDisabled ? 'disabled' : 'primary'} style={styles.max}>Max</Text>
+            <Text variant='meta' color={maxDisabled ? 'disabled' : 'primary'}>Max</Text>
           </Pressable>
         </View>
         <Divider />

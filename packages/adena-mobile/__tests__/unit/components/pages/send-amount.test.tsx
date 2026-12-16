@@ -189,7 +189,7 @@ describe('SendAmountPage', () => {
     expect(page.onReview).not.toHaveBeenCalled();
   });
 
-  it('reviews the memo and reports confirm, the fee sheet and back', async () => {
+  it('reviews the memo with a static fee row and reports confirm and back', async () => {
     const transfer = review({ memo: 'Rent for November' });
     const page = props({ amount: '999999999999.123456', memo: 'Rent for November', review: transfer, reviewError: 'Out of gas' });
 
@@ -198,15 +198,14 @@ describe('SendAmountPage', () => {
     expect(screen.getByText('Memo')).toBeTruthy();
     expect(screen.getByText('Rent for November')).toBeTruthy();
     expect(screen.getByText('Out of gas')).toBeTruthy();
-    expect(screen.queryByText('Slow')).toBeNull();
-    await fireEvent.press(screen.getByRole('button', { name: 'Network fee, 0.0001 GNOT' }));
-    await fireEvent.press(screen.getByText('Slow'));
-    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    // The default tier's fee is shown; no tier sheet opens from it.
+    expect(screen.getByLabelText('Network fee, 0.0001 GNOT')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Network fee, 0.0001 GNOT' })).toBeNull();
     expect(screen.queryByText('Slow')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Send 12.5 GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
-    expect(transfer.fee.onSelect).toHaveBeenCalledWith(FeeTier.SLOW);
+    expect(transfer.fee.onSelect).not.toHaveBeenCalled();
     expect(page.onConfirm).toHaveBeenCalledTimes(1);
     expect(page.onCloseReview).toHaveBeenCalledTimes(1);
   });
