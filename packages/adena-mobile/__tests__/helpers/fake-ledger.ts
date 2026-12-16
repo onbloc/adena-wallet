@@ -226,7 +226,13 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     connects: 0,
     scans: 0,
     connections: [] as ReturnType<FakeLedger['connect']>[],
+    // Holds the next connect, like a device still pairing, until `releaseConnect` runs.
+    holdNextConnect: false,
+    // False when a cancel reaches Bluetooth too late to stop the held connect.
+    cancelStopsConnect: true,
+    cancelledConnects: [] as string[],
   };
+  let heldConnects: { deviceId: string; release: () => void; cancel: () => void }[] = [];
 
   const factory: LedgerTransportFactory = {
     getBluetoothState: async () => control.state,
@@ -246,6 +252,13 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     connect: async (deviceId) => {
       control.connects += 1;
 
+      if (control.holdNextConnect) {
+        control.holdNextConnect = false;
+        await new Promise<void>((resolve, reject) => {
+          heldConnects.push({ deviceId, release: resolve, cancel: () => reject(Object.assign(new Error('Operation was cancelled'), { name: 'BleError' })) });
+        });
+      }
+
       if (control.connectError !== undefined) {
         const error = control.connectError;
 
@@ -264,6 +277,14 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
       control.connections.push(connection);
       return connection;
     },
+    cancelConnect: async (deviceId) => {
+      control.cancelledConnects.push(deviceId);
+
+      if (control.cancelStopsConnect) {
+        heldConnects.filter(held => held.deviceId === deviceId).forEach(held => held.cancel());
+        heldConnects = heldConnects.filter(held => held.deviceId !== deviceId);
+      }
+    },
   };
 
   return {
@@ -275,5 +296,19 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     },
     // The open link drops, as when the Ledger goes out of range.
     dropLink: (): void => control.connections[control.connections.length - 1]?.drop(),
+    // Resolves once a connect is held.
+    whenConnectHeld: async (): Promise<void> => {
+      for (let attempt = 0; attempt < 200 && heldConnects.length === 0; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    },
+    // Lets the held connects finish, then waits for the service to handle them.
+    releaseConnect: async (): Promise<void> => {
+      const held = heldConnects;
+
+      heldConnects = [];
+      held.forEach(item => item.release());
+      await new Promise(resolve => setTimeout(resolve, 10));
+    },
   };
 };

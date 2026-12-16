@@ -13,8 +13,9 @@ export interface LedgerApduTransport {
 }
 
 export const COSMOS_APP_NAME = 'Cosmos';
-// Same floor as @cosmjs/ledger-amino.
-export const MIN_COSMOS_APP_VERSION: readonly [number, number, number] = [1, 5, 3];
+// The APDUs below (INIT/ADD/LAST chunks, P2 0, 20-byte path) are the Cosmos app 2.x format; 1.x apps take a
+// length-prefixed path and chunk indexes in P1/P2 instead.
+export const MIN_COSMOS_APP_VERSION: readonly [number, number, number] = [2, 0, 0];
 
 const CLA = 0x55;
 const INS_GET_VERSION = 0x00;
@@ -126,6 +127,12 @@ export const isSupportedCosmosAppVersion = ({ major, minor, patch }: CosmosAppVe
 
   return major !== minMajor ? major > minMajor : minor !== minMinor ? minor > minMinor : patch >= minPatch;
 };
+
+export const outdatedCosmosAppError = ({ major, minor, patch }: CosmosAppVersion): LedgerError =>
+  new LedgerError(
+    LedgerErrorKind.APP_OUTDATED,
+    `Your Ledger has Cosmos app ${major}.${minor}.${patch}; Adena needs ${MIN_COSMOS_APP_VERSION.join('.')} or later. Update it with Ledger Live and try again.`,
+  );
 
 // Reading a key needs no approval on the device.
 export const getPublicKey = async (transport: LedgerApduTransport, hdIndex: number): Promise<Uint8Array> => {

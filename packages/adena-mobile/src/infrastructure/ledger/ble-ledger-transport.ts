@@ -118,4 +118,8 @@ export const bleLedgerTransportFactory: LedgerTransportFactory = {
 
     return new BleLedgerConnection(transport, { id: deviceId, name });
   },
+
+  async cancelConnect(deviceId) {
+    await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
+  },
 };

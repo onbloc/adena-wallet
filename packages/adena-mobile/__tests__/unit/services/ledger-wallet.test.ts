@@ -228,6 +228,36 @@ describe('Ledger wallets', () => {
       expect(container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(0);
     });
 
+    // The device answers first and the lock lands before the signature is used, so no Ledger request is left for
+    // the lock to cancel: only the session check after signing stops the send.
+    it.each([
+      ['locked', false],
+      ['locked and unlocked again', true],
+    ])('sends nothing when the wallet is %s after the Ledger signed', async (_label, unlockAgain) => {
+      const { container, service, account, network, gno, ledger } = await ledgerEnv();
+      const { ledgerService, walletService } = container;
+      const deviceSign = ledgerService.sign.bind(ledgerService);
+
+      jest.spyOn(ledgerService, 'sign').mockImplementation(async (...args) => {
+        const signature = await deviceSign(...args);
+
+        walletService.lock();
+
+        if (unlockAgain) {
+          await walletService.unlock(TEST_PASSWORD);
+        }
+
+        return signature;
+      });
+
+      const error = await catchError(async () => service.signAndBroadcast(await pricedTransfer({ service }, account, network), account, network));
+
+      expect(isAppError(error, AppErrorCode.WALLET_LOCKED)).toBe(true);
+      expect(ledger.state.signed).toHaveLength(1);
+      expect(gno.state.broadcasts).toHaveLength(0);
+      expect(container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(0);
+    });
+
     it('checks the send is still current after the Ledger signature, before anything is journaled', async () => {
       const { container, service, account, network, gno, ledger } = await ledgerEnv();
       const draft = await pricedTransfer({ service }, account, network);

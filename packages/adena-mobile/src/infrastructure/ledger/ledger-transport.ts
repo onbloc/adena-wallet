@@ -43,4 +43,6 @@ export interface LedgerTransportFactory {
   scan(onDevice: (device: LedgerDevice) => void, onError: (error: unknown) => void): () => void;
   // Pairs on first use (the OS shows the pairing prompt).
   connect(deviceId: string, timeoutMs: number): Promise<LedgerConnection>;
+  // Stops a connect still in progress to the device (it then rejects), or drops the device's link.
+  cancelConnect(deviceId: string): Promise<void>;
 }

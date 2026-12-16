@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
+import { Platform } from 'react-native';
 
 import { LedgerSignHost } from '../../../../src/containers/ledger/ledger-sign-host';
 import { LedgerActivity, LedgerPhase } from '../../../../src/services/ledger.service';
@@ -26,6 +27,9 @@ const fakeLedgerService = () => {
     },
   };
 };
+
+// The Modal is the only node that takes onRequestClose (Android back).
+const modalNodes = () => screen.root!.queryAll(node => typeof node.props.onRequestClose === 'function');
 
 const setup = async () => {
   const ledgerService = fakeLedgerService();
@@ -64,6 +68,34 @@ describe('LedgerSignHost', () => {
 
     await act(async () => ledgerService.publish({ phase: LedgerPhase.CONFIRM }));
     await fireEvent.press(screen.getByTestId('ledger-sign-cancel'));
+    expect(ledgerService.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws the sheet in a full-window overlay on iOS so it shows over native modal screens', async () => {
+    const { ledgerService } = await setup();
+
+    await act(async () => ledgerService.publish({ phase: LedgerPhase.CONFIRM }));
+    const overlay = screen.getByTestId('ledger-sign-overlay');
+
+    expect(modalNodes()).toHaveLength(0);
+    expect(overlay.props.accessibilityViewIsModal).toBe(true);
+    // The scrim covers the window, so the app behind takes no touches.
+    expect(screen.getByTestId('sheet-scrim')).toBeTruthy();
+
+    await fireEvent(overlay, 'accessibilityEscape');
+    expect(ledgerService.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Modal on Android, where the back button cancels', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const { ledgerService } = await setup();
+
+    await act(async () => ledgerService.publish({ phase: LedgerPhase.CONFIRM }));
+    expect(screen.queryByTestId('ledger-sign-overlay')).toBeNull();
+
+    const [modal] = modalNodes();
+
+    await act(async () => modal.props.onRequestClose());
     expect(ledgerService.cancel).toHaveBeenCalledTimes(1);
   });
 });

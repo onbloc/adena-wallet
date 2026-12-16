@@ -101,13 +101,15 @@ describe('Cosmos Ledger app APDUs', () => {
     await expect(getCosmosAppVersion(answering(payload))).resolves.toEqual(expected);
   });
 
-  it('requires Cosmos app 1.5.3 or later', () => {
+  // 1.x apps take another sign and address APDU format.
+  it('requires Cosmos app 2.0.0 or later', () => {
     const version = (major: number, minor: number, patch: number) => ({ testMode: false, major, minor, patch });
 
-    expect(isSupportedCosmosAppVersion(version(1, 5, 3))).toBe(true);
     expect(isSupportedCosmosAppVersion(version(2, 0, 0))).toBe(true);
-    expect(isSupportedCosmosAppVersion(version(1, 5, 2))).toBe(false);
-    expect(isSupportedCosmosAppVersion(version(1, 4, 9))).toBe(false);
+    expect(isSupportedCosmosAppVersion(version(2, 35, 0))).toBe(true);
+    expect(isSupportedCosmosAppVersion(version(3, 0, 0))).toBe(true);
+    expect(isSupportedCosmosAppVersion(version(1, 5, 3))).toBe(false);
+    expect(isSupportedCosmosAppVersion(version(1, 99, 99))).toBe(false);
   });
 
   it('surfaces device status words as classified Ledger errors', async () => {

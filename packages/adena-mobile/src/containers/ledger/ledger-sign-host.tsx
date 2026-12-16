@@ -1,5 +1,6 @@
 import React, { ReactElement, useCallback, useSyncExternalStore } from 'react';
-import { Modal } from 'react-native';
+import { Modal, Platform, StyleSheet, View } from 'react-native';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { SheetPresentation } from '../../components/molecules';
 import { LedgerSignSheet } from '../../components/pages/ledger';
@@ -18,12 +19,27 @@ export const LedgerSignHost = (): ReactElement | null => {
   }
 
   const cancel = (): void => ledgerService.cancel();
+  const sheet = (
+    <SheetPresentation dismissible={false} onDismiss={cancel}>
+      <LedgerSignSheet stage={activity.phase} accountName={activity.accountName} locked={activity.locked} onCancel={cancel} />
+    </SheetPresentation>
+  );
+
+  // An iOS Modal is presented from the root view controller, which refuses while a native modal screen (swap, dApp
+  // request) is up; the overlay window sits above those. Its full-screen scrim takes every touch outside the sheet.
+  if (Platform.OS === 'ios') {
+    return (
+      <FullWindowOverlay>
+        <View style={StyleSheet.absoluteFill} accessibilityViewIsModal onAccessibilityEscape={cancel} testID='ledger-sign-overlay'>
+          {sheet}
+        </View>
+      </FullWindowOverlay>
+    );
+  }
 
   return (
     <Modal visible transparent animationType='none' statusBarTranslucent onRequestClose={cancel}>
-      <SheetPresentation dismissible={false} onDismiss={cancel}>
-        <LedgerSignSheet stage={activity.phase} accountName={activity.accountName} locked={activity.locked} onCancel={cancel} />
-      </SheetPresentation>
+      {sheet}
     </Modal>
   );
 };

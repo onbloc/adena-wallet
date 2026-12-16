@@ -6,6 +6,7 @@ import {
   getCosmosAppVersion,
   getPublicKey,
   isSupportedCosmosAppVersion,
+  outdatedCosmosAppError,
   signAminoBytes,
 } from '../crypto/ledger/cosmos-ledger-app';
 import { classifyLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
@@ -117,6 +118,8 @@ export class LedgerService implements HardwareSignerSource {
   private readonly queue = new SerialQueue();
   private connection: LedgerConnection | null = null;
   private lastDeviceId: string | null = null;
+  // Devices with a connect still in flight; a settled request may leave one behind.
+  private readonly connecting = new Set<{ deviceId: string }>();
   private abortCurrent: AbortHandler | null = null;
   // Bumped by cancel(), so requests queued before it never start.
   private cancels = 0;
@@ -198,7 +201,7 @@ export class LedgerService implements HardwareSignerSource {
 
   // Opens a link to the device the user picked, replacing any other.
   connect(device: LedgerDevice, token?: LedgerCancelToken): Promise<LedgerDevice> {
-    return this.run(this.timing.connectMs, token, async () => {
+    return this.run(this.timing.connectMs, token, async (isCurrent) => {
       await this.assertBluetoothReady();
 
       if (this.connection?.device.id === device.id) {
@@ -206,7 +209,7 @@ export class LedgerService implements HardwareSignerSource {
       }
 
       await this.dropConnection();
-      return (await this.open(device.id)).device;
+      return (await this.open(device.id, isCurrent)).device;
     });
   }
 
@@ -331,8 +334,30 @@ export class LedgerService implements HardwareSignerSource {
     });
   }
 
-  private async open(deviceId: string): Promise<LedgerConnection> {
-    const connection = await this.requireTransports().connect(deviceId, this.timing.connectMs);
+  private async open(deviceId: string, isCurrent: () => boolean): Promise<LedgerConnection> {
+    const attempt = { deviceId };
+    let connection: LedgerConnection;
+
+    this.connecting.add(attempt);
+
+    try {
+      connection = await this.requireTransports().connect(deviceId, this.timing.connectMs);
+    }
+    finally {
+      this.connecting.delete(attempt);
+    }
+
+    // The request settled (cancel, lock, timeout) while connecting: a newer request may own the link by now, so this
+    // one is never adopted, and closed unless it is the same device link a newer request uses or is opening.
+    if (!isCurrent()) {
+      const inUse = this.connection?.device.id === deviceId || [...this.connecting].some(pending => pending.deviceId === deviceId);
+
+      if (!inUse) {
+        await connection.close().catch(() => undefined);
+      }
+
+      throw new LedgerError(LedgerErrorKind.CANCELLED);
+    }
 
     this.connection = connection;
     this.lastDeviceId = deviceId;
@@ -359,7 +384,7 @@ export class LedgerService implements HardwareSignerSource {
       this.assertCurrent(isCurrent);
 
       try {
-        return await this.open(id);
+        return await this.open(id, isCurrent);
       }
       catch (error) {
         const classified = classifyLedgerError(error);
@@ -372,7 +397,7 @@ export class LedgerService implements HardwareSignerSource {
     }
 
     this.assertCurrent(isCurrent);
-    return this.open((await this.findDevice()).id);
+    return this.open((await this.findDevice()).id, isCurrent);
   }
 
   private findDevice(): Promise<LedgerDevice> {
@@ -411,7 +436,7 @@ export class LedgerService implements HardwareSignerSource {
           }
 
           if (!isSupportedCosmosAppVersion(version)) {
-            throw new LedgerError(LedgerErrorKind.APP_OUTDATED);
+            throw outdatedCosmosAppError(version);
           }
 
           return;
@@ -439,6 +464,12 @@ export class LedgerService implements HardwareSignerSource {
 
     this.connection = null;
     await connection?.close().catch(() => undefined);
+  }
+
+  private cancelConnects(): void {
+    const transports = this.transports;
+
+    this.connecting.forEach(({ deviceId }) => void transports?.cancelConnect(deviceId).catch(() => undefined));
   }
 
   private publish(activity: LedgerActivity): void {
@@ -480,6 +511,7 @@ export class LedgerService implements HardwareSignerSource {
       };
       const abort: AbortHandler = (error) => {
         finish(() => reject(error));
+        this.cancelConnects();
         void this.dropConnection();
       };
 

@@ -98,12 +98,20 @@ describe('LedgerService', () => {
     });
 
     it.each([
-      ['an outdated', { version: [1, 5, 2] as [number, number, number] }, LedgerErrorKind.APP_OUTDATED],
+      ['a 1.x', { version: [1, 5, 3] as [number, number, number] }, LedgerErrorKind.APP_OUTDATED],
       ['a test-mode', { testMode: true }, LedgerErrorKind.UNAVAILABLE],
     ])('refuses %s Cosmos app', async (_label, options, kind) => {
       const { service, request } = await setup(options);
 
       expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(kind);
+    });
+
+    it('asks to update a 1.x Cosmos app to 2.0.0 or later', async () => {
+      const { service, ledger, request } = await setup({ version: [1, 5, 3] });
+      const error = await service.sign(request, SIGN_BYTES).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ kind: LedgerErrorKind.APP_OUTDATED, message: expect.stringContaining('Cosmos app 1.5.3; Adena needs 2.0.0 or later') });
+      expect(signRequests(ledger.state.apdus)).toBe(0);
     });
 
     it('fails a signature whose link drops mid-request, then signs on retry over a new link', async () => {
@@ -131,6 +139,81 @@ describe('LedgerService', () => {
       ledger.releaseSign();
       await new Promise(resolve => setTimeout(resolve, 10));
       expect(ledger.state.signed).toHaveLength(0);
+    });
+
+    describe('a request that settles while the link is still opening', () => {
+      const OTHER_DEVICE = { id: 'nano-x-9f8e', name: 'Nano X 9F8E' };
+
+      it('a lock stops the pending connect and leaves no link open', async () => {
+        const { service, bluetooth, request } = await setup();
+
+        bluetooth.control.holdNextConnect = true;
+        const signing = service.sign(request, SIGN_BYTES);
+
+        await bluetooth.whenConnectHeld();
+        // What locking the wallet runs.
+        await service.disconnect();
+        expect(await kindOf(signing)).toBe(LedgerErrorKind.CANCELLED);
+        expect(bluetooth.control.cancelledConnects).toEqual([FAKE_DEVICE.id]);
+        await bluetooth.releaseConnect();
+        expect(bluetooth.control.connections).toHaveLength(0);
+        expect(service.connectedDevice).toBeNull();
+      });
+
+      it('a lock closes the link that opens anyway once the cancel came too late', async () => {
+        const { service, bluetooth, request } = await setup();
+
+        bluetooth.control.holdNextConnect = true;
+        bluetooth.control.cancelStopsConnect = false;
+        const signing = service.sign(request, SIGN_BYTES);
+
+        await bluetooth.whenConnectHeld();
+        await service.disconnect();
+        expect(await kindOf(signing)).toBe(LedgerErrorKind.CANCELLED);
+        await bluetooth.releaseConnect();
+        expect(bluetooth.control.connections).toHaveLength(1);
+        expect(bluetooth.control.connections[0].closed()).toBe(true);
+        expect(service.connectedDevice).toBeNull();
+      });
+
+      it('a connect that times out and opens late does not replace the next request\'s link', async () => {
+        const { service, bluetooth, request } = await setup({}, { ...TEST_LEDGER_TIMING, signMs: 100 });
+
+        bluetooth.control.devices = [FAKE_DEVICE, OTHER_DEVICE];
+        bluetooth.control.holdNextConnect = true;
+        bluetooth.control.cancelStopsConnect = false;
+        expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.TIMEOUT);
+
+        await expect(service.sign({ ...request, deviceId: OTHER_DEVICE.id }, SIGN_BYTES)).resolves.toHaveLength(64);
+        await bluetooth.releaseConnect();
+
+        const [next, late] = bluetooth.control.connections;
+
+        expect(late.device.id).toBe(FAKE_DEVICE.id);
+        expect(late.closed()).toBe(true);
+        expect(next.closed()).toBe(false);
+        expect(service.connectedDevice?.id).toBe(OTHER_DEVICE.id);
+        await expect(service.sign({ ...request, deviceId: OTHER_DEVICE.id }, SIGN_BYTES)).resolves.toHaveLength(64);
+        expect(bluetooth.control.connects).toBe(2);
+      });
+
+      it('a late link to the same device is not adopted and does not close the next request\'s link', async () => {
+        const { service, bluetooth, request } = await setup({}, { ...TEST_LEDGER_TIMING, signMs: 100 });
+
+        bluetooth.control.holdNextConnect = true;
+        bluetooth.control.cancelStopsConnect = false;
+        expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.TIMEOUT);
+
+        await expect(service.sign(request, SIGN_BYTES)).resolves.toHaveLength(64);
+        await bluetooth.releaseConnect();
+
+        const [next] = bluetooth.control.connections;
+
+        expect(next.closed()).toBe(false);
+        // Only the adopted link reports its drop to the service.
+        next.drop();
+        expect(service.connectedDevice).toBeNull();
+      });
     });
 
     it('searches nearby when the account\'s device id is unknown', async () => {
