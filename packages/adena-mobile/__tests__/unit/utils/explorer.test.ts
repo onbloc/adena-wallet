@@ -70,3 +70,57 @@ describe('explorerName', () => {
     expect(explorerName(network({ family: ChainFamily.COSMOS, linkUrl: 'https://mintscan.io.evil.example' }))).toBe('explorer');
   });
 });
+
+describe('custom networks with a private rpc url', () => {
+  const custom = (rpcUrl: string): Network => network({ id: `custom:test 13:${rpcUrl}`, rpcUrl, isCustom: true });
+  const builders = (target: Network): (string | null)[] => [
+    transactionExplorerUrl(target, 'h'),
+    accountExplorerUrl(target, 'g1abc'),
+    tokenExplorerUrl(target, 'gno.land/r/foo'),
+    realmExplorerUrl(target, 'gno.land/r/demo/nft'),
+  ];
+
+  it.each([
+    ['userinfo', 'https://user:p4ss@rpc.example.com', 'p4ss'],
+    ['a bare username', 'https://apikey0123@rpc.example.com', 'apikey0123'],
+    ['a query token', 'https://rpc.example.com/rpc?apikey=s3cret', 's3cret'],
+    ['a fragment', 'https://rpc.example.com#token=s3cret', 's3cret'],
+    ['a hex key in the path', 'https://rpc.example.com/v1/0123456789abcdef0123456789abcdef', '0123456789abcdef'],
+    ['a uuid in the path', 'https://rpc.example.com/3f2c9a8e-4b1d-4e6f-9a2b-7c8d9e0f1a2b', '3f2c9a8e'],
+    ['a long letters-only key in the path', 'https://rpc.example.com/AbCdEfGhIjKlMnOpQrStUvWxYz', 'AbCdEfGhIjKlMnOp'],
+    ['a short mixed key in the path', 'https://rpc.example.com/gno/k3yAbC9xYz12QwEr', 'k3yAbC9xYz12QwEr'],
+    ['a percent-encoded path', 'https://rpc.example.com/key%3Ds3cret', 's3cret'],
+    ['a matrix parameter', 'https://rpc.example.com/rpc;token=s3cret', 's3cret'],
+    ['a path with an equals sign', 'https://rpc.example.com/token=s3cret', 's3cret'],
+  ])('omits the explorer link for an rpc url with %s', (_label, rpcUrl, secret) => {
+    const links = builders(custom(rpcUrl));
+
+    expect(links).toEqual([null, null, null, null]);
+    links.forEach(link => expect(link ?? '').not.toContain(encodeURIComponent(secret)));
+  });
+
+  it.each([
+    ['a bare host', 'https://rpc.example.com'],
+    ['a host and port', 'https://rpc.example.com:443'],
+    ['a short path', 'https://rpc.example.com/gno/rpc'],
+    ['a versioned path', 'https://gno.example.com/v1/testnet5-rpc'],
+    ['a local node', 'http://localhost:26657'],
+    ['an IPv6 node', 'http://[::1]:26657'],
+  ])('keeps the rpc url for a shareable custom rpc with %s', (_label, rpcUrl) => {
+    expect(transactionExplorerUrl(custom(rpcUrl), 'h'))
+      .toBe(`https://gnoscan.io/transactions/details?type=custom&rpcUrl=${encodeURIComponent(rpcUrl)}&txhash=h`);
+    expect(accountExplorerUrl(custom(rpcUrl), 'g1abc'))
+      .toBe(`https://gnoscan.io/account/g1abc?type=custom&rpcUrl=${encodeURIComponent(rpcUrl)}`);
+  });
+
+  it('keeps built-in network links unchanged whatever their rpc url looks like', () => {
+    const builtIn = network({ rpcUrl: 'https://dev.rpc.example.com/0123456789abcdef0123456789abcdef', linkUrl: 'https://gnoscan.io' });
+
+    expect(transactionExplorerUrl(builtIn, 'h'))
+      .toBe(`https://gnoscan.io/transactions/details?type=custom&rpcUrl=${encodeURIComponent(builtIn.rpcUrl)}&txhash=h`);
+  });
+
+  it('leaves custom cosmos networks without an explorer', () => {
+    expect(transactionExplorerUrl({ ...custom('https://lcd.example.com?key=s3cret'), family: ChainFamily.COSMOS }, 'H')).toBeNull();
+  });
+});

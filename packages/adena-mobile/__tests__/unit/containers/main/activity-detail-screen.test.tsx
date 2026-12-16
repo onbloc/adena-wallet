@@ -58,6 +58,19 @@ describe('ActivityDetailScreen', () => {
     await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Couldn’t open Gnoscan' }));
   });
 
+  it('hides the explorer for a custom network whose rpc url carries a key', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockClear().mockResolvedValue(undefined);
+    const rpcUrl = 'https://rpc.example.com/rpc?apikey=s3cret';
+
+    await setup({ network: { ...NETWORK, id: `custom:test:${rpcUrl}`, rpcUrl, isCustom: true } });
+
+    expect(screen.queryByRole('button', { name: 'View on Gnoscan' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy transaction hash' })).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('activity-menu'));
+    expect(screen.queryByText('View on Gnoscan')).toBeNull();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
   it('names the Cosmos network explorer', async () => {
     await setup({ network: { ...NETWORK, family: ChainFamily.COSMOS, addressPrefix: 'atone', linkUrl: 'https://www.mintscan.io/atomone' } });
 

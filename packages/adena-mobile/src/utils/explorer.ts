@@ -4,8 +4,27 @@ import { ChainFamily, Network } from '../domain/network';
 // Gnoscan query value for networks it does not know by chain id.
 const GNOSCAN_CUSTOM_NETWORK_TYPE = 'custom';
 
+// scheme://host[:port][/path] with plain path segments: no userinfo, query, fragment or escapes.
+const PLAIN_RPC_URL = /^https?:\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(:\d{1,5})?((\/[a-z0-9._~-]+)*)\/?$/i;
+
+// Long or mixed letter-and-digit segments read like API keys, ids or tokens.
+const looksLikeSecret = (segment: string): boolean =>
+  segment.length >= 24 || (segment.length >= 16 && /[a-z]/i.test(segment) && /\d/.test(segment));
+
+// A custom RPC URL may embed credentials, so Gnoscan only gets one that is plainly a host and short path.
+export const isShareableRpcUrl = (rpcUrl: string): boolean => {
+  const match = PLAIN_RPC_URL.exec(rpcUrl.trim());
+
+  return Boolean(match) && !(match?.[3] ?? '').split('/').some(looksLikeSecret);
+};
+
 // Gnoscan rules from the extension: official networks pass chainId, custom ones their RPC.
-const gnoscanUrl = (network: Network, path: string, extra: Record<string, string> = {}): string => {
+// Custom networks whose RPC URL may carry a secret get no link at all.
+const gnoscanUrl = (network: Network, path: string, extra: Record<string, string> = {}): string | null => {
+  if (network.isCustom && !isShareableRpcUrl(network.rpcUrl)) {
+    return null;
+  }
+
   const base = network.linkUrl ?? DEFAULT_EXPLORER_URL;
   const params = network.apiUrl
     ? { chainId: network.chainId, ...extra }
