@@ -262,6 +262,27 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     expect(owner.result.current.canSend).toBe(true);
   });
 
+  it('does not block the next screen on an entry whose tx was settled while no screen was mounted', async () => {
+    const env = await setup();
+    const first = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      first.result.current.track(error, env.account, env.network);
+    });
+    await act(async () => first.unmount());
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+
+    const next = await env.screenHook();
+
+    // Before any poll: nothing is stored, so nothing may block or show a pending notice.
+    expect(next.result.current.canSend).toBe(true);
+    expect(next.result.current.notice).toBeUndefined();
+    expect(usePendingBroadcastStore.getState().entries).toEqual({});
+  });
+
   it('notifies nobody without a mounted screen and replays nothing on the next mount', async () => {
     const env = await setup();
     const error = await env.sendUnknown();
