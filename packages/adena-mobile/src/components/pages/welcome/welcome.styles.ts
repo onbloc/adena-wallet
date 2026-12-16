@@ -1,10 +1,14 @@
 import { makeStyles, spacing } from '../../../theme';
 
-// welcome-arc.png is 390 x 330; it spans the screen width from the top edge.
-export const ARC_ASPECT = 390 / 330;
+// The 394 x 385 hologram sits 52pt below the top edge; the wordmark centre sits 52pt above the screen centre.
+export const HOLOGRAM_WIDTH = 394;
+export const HOLOGRAM_HEIGHT = 385;
+const HOLOGRAM_TOP = 52;
+const BRAND_OFFSET = 52;
+export const WORDMARK_WIDTH = 223;
 
 export const useStyles = makeStyles(() => ({
-  brand: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: spacing.space32 },
-  tokens: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.space24, marginBottom: spacing.space24 },
+  hologram: { position: 'absolute', top: HOLOGRAM_TOP, left: 0, right: 0, alignItems: 'center' },
+  brand: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', paddingBottom: BRAND_OFFSET * 2 },
   terms: { paddingHorizontal: spacing.space16, paddingTop: spacing.space4 },
 }));
