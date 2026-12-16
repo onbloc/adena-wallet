@@ -207,7 +207,7 @@ export const ChatSessionReview = ({ review, session, now }: Pick<ChatSessionProp
 
   return (
     <BottomSheet visible title={kindTitle[proposal.kind]} onClose={review.onClose} dismissible={phase !== 'confirming'}>
-      <ScrollView style={[styles.details, { maxHeight: height * 0.55 }]} contentContainerStyle={styles.detailRows} nestedScrollEnabled testID='chat-session-review-details'>
+      <ScrollView style={[styles.details, { maxHeight: height * 0.55 }]} contentContainerStyle={styles.detailRows} nestedScrollEnabled keyboardShouldPersistTaps='handled' testID='chat-session-review-details'>
         <KeyValueRow label='Network' value={review.network} />
         <KeyValueRow label='Master wallet' value={proposal.masterAddress} multiline />
         <KeyValueRow label='Proposal expires (UTC)' value={expiresUtc(proposal.expiresAt)} />
