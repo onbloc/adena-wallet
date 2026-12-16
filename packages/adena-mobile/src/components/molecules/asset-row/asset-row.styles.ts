@@ -12,6 +12,6 @@ export const useStyles = makeStyles(colors => ({
   },
   compact: { minHeight: sizes.assetRowCompact, paddingVertical: spacing.space4 },
   skeleton: { backgroundColor: colors.background.subtle },
-  name: { flex: 1, gap: 2 },
-  values: { alignItems: 'flex-end', gap: 2, maxWidth: '55%' },
+  name: { flex: 1, gap: spacing.space4 },
+  values: { alignItems: 'flex-end', gap: spacing.space4, maxWidth: '55%' },
 }));

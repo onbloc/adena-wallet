@@ -1,4 +1,4 @@
-import { fontFamily, makeStyles, sizes, spacing } from '../../../theme';
+import { makeStyles, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   row: { flexDirection: 'row', gap: spacing.space24 },
@@ -13,6 +13,4 @@ export const useStyles = makeStyles(colors => ({
     borderBottomColor: 'transparent',
   },
   active: { borderBottomColor: colors.border.focus },
-  label: { fontFamily: fontFamily.medium },
-  activeLabel: { fontFamily: fontFamily.semiBold },
 }));
