@@ -28,7 +28,26 @@ const props = (overrides: Partial<DappRequestPageProps> = {}): DappRequestPagePr
   ...overrides,
 });
 
+// True when the element is rendered inside a scroll view (and can be scrolled out of sight).
+const insideScroll = (element: { type: unknown; parent: unknown }): boolean => {
+  for (let node = element.parent as { type: unknown; parent: unknown } | null; node; node = node.parent as typeof node) {
+    if (node.type === 'RCTScrollView') {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 describe('DappRequestPage', () => {
+  it('keeps the return-link warning beside the actions, outside the scrolling details', async () => {
+    await renderPage(<DappRequestPage {...props({ callbackWarning: 'Another app could open it.' })} />);
+
+    expect(screen.getByText('Unprotected return link')).toBeTruthy();
+    expect(insideScroll(screen.getByTestId('dapp-callback-warning'))).toBe(false);
+    expect(insideScroll(screen.getByText('0.001 GNOT'))).toBe(true);
+  });
+
   it('renders a multi-message request and reports every action', async () => {
     const page = props();
 
