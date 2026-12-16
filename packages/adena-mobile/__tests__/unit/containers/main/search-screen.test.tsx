@@ -42,17 +42,22 @@ const deferred = <T, >() => {
   return { promise, resolve };
 };
 
+type ResolveUsername = (input: string) => Promise<{ address: string; username?: string }>;
+
 const lookupMock = (impl: (tokenId: string, network: Network) => Promise<Token | null> = async () => null) => jest.fn(impl);
 
 const setup = async ({
   current = { network: NETWORK },
   findToken = lookupMock(),
   getTokenList = async (): Promise<ManagedToken[]> => [token(NETWORK.id)],
+  resolveUsername = jest.fn(async () => {
+    throw new Error('not found');
+  }) as ResolveUsername,
 } = {}) => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
   const { Wrapper } = createWrapper({
-    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}` },
+    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}`, resolveUsername },
     networkService: { getCurrentNetwork: () => current.network, getNetworks: () => [NETWORK, OTHER, CUSTOM], selectNetwork },
     tokenService: {
       getTokenList,
@@ -85,13 +90,18 @@ const setup = async ({
     </SafeAreaProvider>,
   );
 
-  return { navigation, selectNetwork, getCachedTokenList, findToken, Wrapper };
+  return { navigation, selectNetwork, getCachedTokenList, findToken, resolveUsername, Wrapper };
 };
 
 const type = (value: string): Promise<void> => fireEvent.changeText(screen.getByLabelText('Search tokens, NFTs, and wallets'), value);
 
 const settle = (): Promise<void> => act(() => new Promise<void>((done) => {
   setTimeout(done, 250);
+}));
+
+// Username lookups wait out a longer pause than the other results.
+const settleUsername = (): Promise<void> => act(() => new Promise<void>((done) => {
+  setTimeout(done, 450);
 }));
 
 const search = async (value: string): Promise<void> => {
@@ -125,13 +135,63 @@ describe('SearchScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
+  describe('usernames', () => {
+    it('shows the wallet a username resolves to and opens its profile', async () => {
+      const resolveUsername = jest.fn(async (input: string) => ({ address: CONTACT_ADDRESS, username: input }));
+      const { navigation } = await setup({ resolveUsername });
+
+      await type('gnome');
+      await settleUsername();
+
+      expect(resolveUsername).toHaveBeenCalledWith('gnome', NETWORK);
+      await fireEvent.press(await screen.findByTestId('search-username-result'));
+      expect(navigation.navigate).toHaveBeenLastCalledWith('AccountProfile', { address: CONTACT_ADDRESS });
+    });
+
+    it('shows nothing when the lookup fails', async () => {
+      const resolveUsername = jest.fn(async () => {
+        throw new Error('No user named gnome');
+      }) as ResolveUsername;
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+
+      expect(resolveUsername).toHaveBeenCalled();
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('drops an answer that arrives after the query moved on', async () => {
+      const pending = deferred<{ address: string; username?: string }>();
+      const resolveUsername = jest.fn((input: string) => (input === 'gnome' ? pending.promise : Promise.reject(new Error('not found'))));
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+      await type('gnomes');
+      await settleUsername();
+      await act(async () => pending.resolve({ address: CONTACT_ADDRESS, username: 'gnome' }));
+
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('skips the lookup for input that cannot be a username', async () => {
+      const { resolveUsername } = await setup();
+
+      await type(CONTACT_ADDRESS);
+      await settleUsername();
+
+      expect(resolveUsername).not.toHaveBeenCalled();
+    });
+  });
+
   it('searches only the current network', async () => {
     const { getCachedTokenList } = await setup();
 
     await search('gno');
 
     expect(screen.getByRole('button', { name: 'Gno.land, GNOT' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeNull();
     expect(getCachedTokenList).not.toHaveBeenCalled();
   });
@@ -141,8 +201,8 @@ describe('SearchScreen', () => {
 
     await search('gn');
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks, Gno.land · NFT collection' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks' }));
 
     expect(screen.queryByText('Gnome Hidden')).toBeNull();
     expect(navigation.navigate.mock.calls).toEqual([
@@ -189,7 +249,7 @@ describe('SearchScreen', () => {
       const { navigation, Wrapper } = await setup({ findToken });
 
       await search(`  ${FOO_KEY} `);
-      await fireEvent.press(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' }));
 
       expect(findToken).toHaveBeenCalledTimes(1);
       expect(findToken).toHaveBeenCalledWith(FOO_KEY, NETWORK);
@@ -267,12 +327,12 @@ describe('SearchScreen', () => {
       await search(FOO_KEY);
 
       expect(screen.getAllByText('Foo Token')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
 
       await search(REGISTRY_TOKEN.id);
 
       expect(screen.getAllByText('Gnome Token')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
       expect(findToken).not.toHaveBeenCalled();
     });
 
@@ -283,11 +343,11 @@ describe('SearchScreen', () => {
       await setup({ findToken: lookupMock(async () => FOO), getTokenList: () => list.promise });
       await search(FOO_KEY);
 
-      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
 
       await act(async () => list.resolve([token(NETWORK.id), owned]));
 
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy());
       expect(screen.getAllByText('Foo Token')).toHaveLength(1);
     });
 
@@ -319,7 +379,7 @@ describe('SearchScreen', () => {
       // The late result was kept for its own key.
       await search(FOO_KEY);
 
-      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
     });
 
     it('ignores a lookup that resolves after the network changed', async () => {

@@ -1,12 +1,12 @@
 import React, { ReactElement, ReactNode } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { formatAddress } from '../../../utils/address';
 import { Avatar, IconButton, Text } from '../../atoms';
 import { AssetRow, AssetRowSkeleton, EmptyState, InlineAlert, ListRow, NftImage, Screen, SearchField, SectionLabel, TokenImage } from '../../molecules';
 import { Trend } from '../../view-models';
-import { styles } from './search.styles';
+import { styles, useStyles } from './search.styles';
 
 export interface SearchTokenView {
   key: string;
@@ -14,7 +14,7 @@ export interface SearchTokenView {
   symbol: string;
   localIcon?: LocalTokenIcon;
   imageUrl?: string;
-  // e.g. "GNOT" or "GNOT · Not added".
+  // e.g. "GNOT" or "GNS · gno.land/r/gnoswap/gns".
   caption: string;
   // Trailing figure, e.g. "3d ago" or "119 transfers".
   value?: string;
@@ -25,12 +25,13 @@ export interface SearchWalletView {
   address: string;
   // e.g. "Your account · Main" or "Contact · Alice".
   caption: string;
+  // A gno.land username the query resolved to; the row then leads with the name.
+  username?: string;
 }
 
 export interface SearchCollectionView {
   key: string;
   name: string;
-  caption: string;
   imageUri?: string | null;
   imageLoading: boolean;
   // Curated collection logo, used when there is no item image.
@@ -80,8 +81,8 @@ export interface SearchPageProps {
 const ACCOUNT_AVATAR_LABEL = 'Acc';
 const SKELETON_ROWS = 3;
 
-const Section = ({ title, trailing, children }: { title: string; trailing?: string; children: ReactNode }): ReactElement => (
-  <View style={styles.section}>
+const Section = ({ title, trailing, flat = false, children }: { title: string; trailing?: string; flat?: boolean; children: ReactNode }): ReactElement => (
+  <View style={flat ? styles.flatSection : styles.section}>
     <View style={styles.sectionHeader}>
       <SectionLabel label={title} />
       {trailing && <Text variant='meta'>{trailing}</Text>}
@@ -90,16 +91,44 @@ const Section = ({ title, trailing, children }: { title: string; trailing?: stri
   </View>
 );
 
+interface ResultRowProps {
+  leading: ReactNode;
+  label: string;
+  description?: string;
+  value?: string;
+  onPress: () => void;
+}
+
+// Flat result row: no fill, a hairline under it.
+const ResultRow = ({ leading, label, description, value, onPress }: ResultRowProps): ReactElement => {
+  const rowStyles = useStyles();
+
+  return (
+    <Pressable
+      accessibilityRole='button'
+      accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
+      onPress={onPress}
+      style={({ pressed }) => [rowStyles.resultRow, pressed && rowStyles.pressed]}
+    >
+      {leading}
+      <View style={rowStyles.resultTexts}>
+        <Text variant='row' numberOfLines={1}>{label}</Text>
+        {description && <Text variant='meta' color='secondary' numberOfLines={1}>{description}</Text>}
+      </View>
+      {value !== undefined && <Text variant='meta' color='secondary' numberOfLines={1}>{value}</Text>}
+    </Pressable>
+  );
+};
+
 const TokenRow = ({ token, onOpen }: { token: SearchTokenView; onOpen: (key: string) => void }): ReactElement => {
   const handlePress = (): void => onOpen(token.key);
 
   return (
-    <ListRow
+    <ResultRow
       leading={<TokenImage symbol={token.symbol} localIcon={token.localIcon} imageUrl={token.imageUrl} />}
       label={token.name}
       description={token.caption}
       value={token.value}
-      showChevron={false}
       onPress={handlePress}
     />
   );
@@ -109,16 +138,14 @@ const CollectionRow = ({ collection, onOpen }: { collection: SearchCollectionVie
   const handlePress = (): void => onOpen(collection.key);
 
   return (
-    <ListRow
+    <ResultRow
       leading={collection.imageUri || collection.imageLoading
         ? <View style={styles.collectionThumbnail}><NftImage uri={collection.imageUri} loading={collection.imageLoading} /></View>
         : collection.logoUrl
           ? <TokenImage symbol={collection.name} imageUrl={collection.logoUrl} />
           : <Avatar name={collection.name} />}
       label={collection.name}
-      description={collection.caption}
       value={collection.value}
-      showChevron={false}
       onPress={handlePress}
     />
   );
@@ -178,12 +205,12 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (
-        <Section title='Tokens'>
+        <Section title='Tokens' flat>
           {props.tokens.map(token => <TokenRow key={token.key} token={token} onOpen={props.onOpenToken} />)}
         </Section>
       )}
       {props.searching && props.collections.length > 0 && (
-        <Section title='NFT Collections'>
+        <Section title='NFT Collections' flat>
           {props.collections.map(collection => <CollectionRow key={collection.key} collection={collection} onOpen={props.onOpenCollection} />)}
         </Section>
       )}
@@ -192,17 +219,29 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
           {props.wallets.map((wallet) => {
             const handlePress = (): void => props.onOpenWallet(wallet.key);
 
-            return (
-              <ListRow
-                key={wallet.key}
-                leading={<Avatar name={ACCOUNT_AVATAR_LABEL} label={ACCOUNT_AVATAR_LABEL} />}
-                label={formatAddress(wallet.address)}
-                description={wallet.caption}
-                showChevron={false}
-                onPress={handlePress}
-                testID='search-account-result'
-              />
-            );
+            return wallet.username
+              ? (
+                  <ListRow
+                    key={wallet.key}
+                    leading={<Avatar name={wallet.username} />}
+                    label={wallet.username}
+                    description={formatAddress(wallet.address)}
+                    showChevron
+                    onPress={handlePress}
+                    testID='search-username-result'
+                  />
+                )
+              : (
+                  <ListRow
+                    key={wallet.key}
+                    leading={<Avatar name={ACCOUNT_AVATAR_LABEL} label={ACCOUNT_AVATAR_LABEL} />}
+                    label={formatAddress(wallet.address)}
+                    description={wallet.caption}
+                    showChevron={false}
+                    onPress={handlePress}
+                    testID='search-account-result'
+                  />
+                );
           })}
         </Section>
       )}
