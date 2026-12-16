@@ -1,8 +1,11 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
 
 import { NftDetailScreen } from '../../../src/containers/main/nft-detail-screen';
+import { KeyringType } from '../../../src/crypto/keyring';
 import { NftCollection, NftItem } from '../../../src/domain/nft';
-import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
+import { SEND_NETWORK_CHANGED_NOTICE, SEND_WALLET_CHANGED_NOTICE } from '../../../src/hooks/use-send-draft-pin';
+import { useSessionStore } from '../../../src/stores/session.store';
+import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 
 jest.setTimeout(20_000);
 
@@ -72,6 +75,47 @@ describe('NftDetailScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: `Demo collection, ${collection.packagePath}` }));
     expect(navigation.popTo).toHaveBeenCalledWith('NftCollection', { collection, allItems: true });
     await act(async () => undefined);
+  });
+
+  // The item was listed for the network the details opened on; its realm path exists on other Gno networks too.
+  it('does not start a send on another network than the one the NFT was opened on', async () => {
+    const { env, network } = await setupWallet();
+
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue(null);
+    jest.spyOn(env.container.nftService, 'getMetadata').mockResolvedValue(null);
+    const { navigation } = await renderScreen(NftDetailScreen, { env, params: { collection, item } });
+
+    expect(await screen.findByText('Demo #7')).toBeTruthy();
+    expect(network.id).not.toBe('onyx-1');
+    env.container.networkService.selectNetwork('onyx-1');
+    await act(async () => useSessionStore.getState().bumpRevision());
+    // Switching back does not make the stale details sendable again.
+    env.container.networkService.selectNetwork(network.id);
+    await act(async () => useSessionStore.getState().bumpRevision());
+    await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+
+    expect(navigation.navigate).not.toHaveBeenCalledWith('SendNft', expect.anything());
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+    expect(toastMessage()).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('does not start a send from another account than the one the NFT was opened for', async () => {
+    const { env, account } = await setupWallet();
+
+    jest.spyOn(env.container.nftService, 'getTokenUri').mockResolvedValue(null);
+    jest.spyOn(env.container.nftService, 'getMetadata').mockResolvedValue(null);
+    const { navigation } = await renderScreen(NftDetailScreen, { env, params: { collection, item } });
+
+    expect(await screen.findByText('Demo #7')).toBeTruthy();
+    const second = await env.container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET);
+
+    env.container.accountService.selectAccount(second.id);
+    await act(async () => useSessionStore.getState().bumpRevision());
+    await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
+
+    expect(navigation.navigate).not.toHaveBeenCalledWith('SendNft', expect.anything());
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+    expect(toastMessage()).toBe(SEND_WALLET_CHANGED_NOTICE);
   });
 
   it('falls back to the item name without metadata or an account', async () => {

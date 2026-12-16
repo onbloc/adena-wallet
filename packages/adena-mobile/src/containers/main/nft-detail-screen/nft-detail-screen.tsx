@@ -3,6 +3,7 @@ import React, { ReactElement } from 'react';
 
 import { NftDetailPage } from '../../../components/pages';
 import { isWatchAccount } from '../../../domain/account';
+import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftMetadataQuery, useNftTokenUriQuery } from '../../../queries/nft.queries';
@@ -14,6 +15,8 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   const fromCollection = Boolean(route.params.viewOnly);
   const viewOnly = fromCollection || Boolean(ownerAddress);
   const { account, network } = useWalletSnapshot();
+  // The item was listed for this network and account; its realm path exists on other Gno networks too.
+  const sendPin = useSendDraftPin(navigation, route.key, network, account);
   const uri = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const metadata = useNftMetadataQuery(network, item.packagePath, item.nftId, collection.supportsMetadata);
   const meta = metadata.data;
@@ -21,7 +24,14 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
   // Details open from the collection page, so return to it instead of stacking another copy.
   const handleOpenCollection = (): void => navigation.popTo('NftCollection', fromCollection ? { collection, allItems: true } : { collection, ownerAddress });
 
-  const handleSend = (): void => navigation.navigate('SendNft', { collection, item });
+  const handleSend = (): void => {
+    if (sendPin.isAbandoned()) {
+      sendPin.leave('canceled');
+      return;
+    }
+
+    navigation.navigate('SendNft', { collection, item });
+  };
 
   return (
     <NftDetailPage

@@ -11,6 +11,8 @@ import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
+import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -36,6 +38,10 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const { account, accounts, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
+  // The NFT and recipient were picked on this network and account; realm paths repeat across Gno networks,
+  // so another selection ends the send instead of carrying the NFT over.
+  const draftPin = useSendDraftPin(navigation, route.key, network, account);
+  const leaveFlow = draftPin.leave;
   const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
   const [prepared, setPrepared] = useState<PreparedNftTransfer | null>(null);
@@ -43,6 +49,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const withTransactionAuth = useTransactionAuth(prepared);
   const [appliedScan, setAppliedScan] = useState<string>();
   const sendingRef = useRef(false);
+  // Set once the confirmed send reaches signing and broadcasting; an error before that sent nothing.
+  const signingRef = useRef(false);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
 
   const trimmed = recipient.trim();
@@ -63,6 +71,10 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
         throw new Error('Enter a valid recipient');
       }
 
+      if (draftPin.isAbandoned()) {
+        throw new SelectionChangedError();
+      }
+
       const draft = nftService.createTransferDraft(account, network, item, toAddress);
 
       return { account, network, toAddress, draft, estimate: await transactionService.estimateFee(draft, account, network) };
@@ -76,10 +88,22 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'nft-items'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     showToast('NFT sent', 'success');
-    navigation.popToTop();
-  }, [navigation, queryClient, showToast]);
+    setPrepared(null);
+    leaveFlow('sent');
+  }, [leaveFlow, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
+
+  // A switched network or account drops the review and the draft; one being sent is left to the check before
+  // signing, and the flow closes once it settles.
+  const selection = useSelectionGuard(network, account, () => {
+    prepare.reset();
+
+    if (!sendingRef.current) {
+      send.reset();
+      setPrepared(null);
+    }
+  });
 
   const send = useMutation({
     mutationFn: async () => {
@@ -87,11 +111,17 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
         throw new Error('Nothing to send');
       }
 
+      selection.assertCurrent(prepared);
+
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
 
       // The storage deposit is paid in the fee token on top of the fee, as for token sends.
       await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, prepared.estimate.storageDeposit);
-      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
+      signingRef.current = true;
+      return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
+        replacePending: prepared.replacesPending,
+        beforeSign: () => selection.assertCurrent(prepared),
+      });
     },
   });
 
@@ -118,13 +148,23 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     }
   }, [navigation, resetPrepare, scannedAddress]);
 
+  useEffect(() => {
+    if (draftPin.abandoned && !sendingRef.current) {
+      leaveFlow('canceled');
+    }
+  }, [draftPin.abandoned, leaveFlow]);
+
   const handleReview = (): void => {
-    if (!pendingBroadcast.canSend) {
+    if (!pendingBroadcast.canSend || draftPin.abandoned) {
       return;
     }
 
     prepare.mutate(undefined, {
       onSuccess: (result) => {
+        if (draftPin.isAbandoned()) {
+          return;
+        }
+
         feeSelection.reset();
         setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
       },
@@ -140,6 +180,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     const { account: sender, network: sentNetwork } = prepared;
 
     sendingRef.current = true;
+    signingRef.current = false;
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         if (result.committed) {
@@ -151,11 +192,25 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
         send.reset();
         setPrepared(null);
+
+        if (draftPin.isAbandoned()) {
+          draftPin.leave('sent');
+        }
       }, (error) => {
-        // Unknown outcome: close the review so the same draft cannot be confirmed again.
-        if (pendingBroadcast.track(error, sender, sentNetwork)) {
+        // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
+        // network or account that is no longer selected closes too.
+        const tracked = pendingBroadcast.track(error, sender, sentNetwork);
+
+        if (tracked || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
           send.reset();
           setPrepared(null);
+        }
+
+        // Only a send stopped before signing is a cancel; a broadcast that failed (e.g. on chain) shows its error.
+        if (draftPin.isAbandoned()) {
+          const nothingSent = error instanceof SelectionChangedError || !signingRef.current;
+
+          draftPin.leave(nothingSent ? 'canceled' : 'sent', { error: nothingSent || tracked ? undefined : toErrorMessage(error) });
         }
       })
       .finally(() => {
@@ -183,7 +238,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       recipientError={trimmed && !valid ? (isSelf ? 'This is your current account.' : `Enter a valid ${network.chainName} address.`) : undefined}
       suggestions={valid ? [] : suggestions}
       onSelectSuggestion={handleChangeRecipient}
-      canReview={valid && pendingBroadcast.canSend}
+      canReview={valid && pendingBroadcast.canSend && !draftPin.abandoned}
       preparing={prepare.isPending}
       prepareError={prepare.error ? toErrorMessage(prepare.error) : undefined}
       notice={pendingBroadcast.notice}

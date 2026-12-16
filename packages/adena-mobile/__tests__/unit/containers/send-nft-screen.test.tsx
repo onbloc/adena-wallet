@@ -67,7 +67,7 @@ describe('SendNftScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
 
-    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
     expect(toastMessage()).toBe('NFT sent');
   });
@@ -86,7 +86,7 @@ describe('SendNftScreen', () => {
 
     env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
-    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 
@@ -110,11 +110,11 @@ describe('SendNftScreen', () => {
     await screen.findByText('Review NFT transfer');
     await act(async () => pass());
     expect(env.gno.state.broadcasts).toHaveLength(0);
-    expect(navigation.popToTop).not.toHaveBeenCalled();
+    expect(navigation.popTo).not.toHaveBeenCalled();
 
     // The open review still sends after its own check.
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
-    await waitFor(() => expect(navigation.popToTop).toHaveBeenCalled());
+    await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 

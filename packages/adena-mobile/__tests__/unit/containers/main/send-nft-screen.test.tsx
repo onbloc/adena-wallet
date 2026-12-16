@@ -16,6 +16,7 @@ import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { createMockNavigation } from '../../../helpers/render-screen';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const FIRST = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -57,7 +58,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
     walletService: { confirmTransactionBiometrics: async () => undefined },
   });
-  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
+  const navigation = createMockNavigation();
   const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };
   const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -125,7 +126,7 @@ describe('SendNftScreen', () => {
     await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
   });
 
   it('normalizes an uppercase recipient so the self-send check still applies', async () => {
@@ -160,17 +161,21 @@ describe('SendNftScreen', () => {
     expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBe('2500000');
   });
 
-  it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
-    await setup();
+  it('keeps formatting the fee with the reviewed network while its send is in flight across a network change', async () => {
+    const { transactionService } = await setup();
+    const broadcast = deferred<BroadcastResult>();
 
     await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
-    await screen.findByTestId('review-confirm');
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
     currentNetwork = OTHER_NETWORK;
     await act(async () => useSessionStore.getState().bumpRevision());
 
+    expect(screen.getByTestId('review-confirm')).toBeTruthy();
     expect(screen.getByText(/ GNOT$/)).toBeTruthy();
     expect(screen.queryByText(/ FOO$/)).toBeNull();
+    await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
   });
 
   describe('when the broadcast outcome is unknown', () => {
@@ -195,7 +200,7 @@ describe('SendNftScreen', () => {
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
     });
 
     it('waits for a tx only accepted into the mempool, then reports it once committed', async () => {
@@ -207,14 +212,14 @@ describe('SendNftScreen', () => {
       await fireEvent.press(await screen.findByTestId('review-confirm'));
       await act(() => jest.advanceTimersByTimeAsync(500));
 
-      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
       expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
 
       transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'SYNC' }] });
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
-      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
     });
 
@@ -234,7 +239,7 @@ describe('SendNftScreen', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
-      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: true });
+      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toMatchObject({ replacePending: true });
     });
   });
 });

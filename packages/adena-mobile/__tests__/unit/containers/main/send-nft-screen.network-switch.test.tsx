@@ -1,0 +1,422 @@
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import React from 'react';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+import { SendNftScreen } from '../../../../src/containers/main/send-nft-screen';
+import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
+import { Network } from '../../../../src/domain/network';
+import { NftCollection, NftItem } from '../../../../src/domain/nft';
+import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
+import { SEND_NETWORK_CHANGED_NOTICE, SEND_WALLET_CHANGED_NOTICE } from '../../../../src/hooks/use-send-draft-pin';
+import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
+import { PendingReconciliation, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
+import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
+import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
+import { useSessionStore } from '../../../../src/stores/session.store';
+import { useToastStore } from '../../../../src/stores/toast.store';
+import { normalizeAddress } from '../../../../src/utils/address';
+import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { createMockNavigation } from '../../../helpers/render-screen';
+
+const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
+const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+const ESTIMATE: FeeEstimate = { gasUsed: '100000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY };
+// NFT realm paths are the same on every Gno network, so the item alone does not say which chain it came from.
+const COLLECTION: NftCollection = { id: 'c', packagePath: 'gno.land/r/demo/nft', name: 'Gnophers', symbol: 'GNO', ownedCount: 1, supportsTokenUri: false, supportsMetadata: false };
+const ITEM: NftItem = { collectionId: 'c', packagePath: 'gno.land/r/demo/nft', nftId: '42', name: 'Gnopher', symbol: 'GNO' };
+const OTHER_NETWORK: Network = { ...NETWORK, id: 'other', chainId: 'other', networkName: 'Other' };
+const OTHER_ACCOUNT = { ...ACCOUNT, id: 'acc-2' };
+
+const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } => {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+
+  return { promise, resolve, reject };
+};
+
+// The wallet's live selection; a test changes it the way a dApp request or the Networks screen does.
+let currentNetwork = NETWORK;
+let currentAccount = ACCOUNT;
+
+const setup = async () => {
+  const nftService = {
+    createTransferDraft: jest.fn((_account: unknown, network: Network, _item: unknown, toAddress: string): TransactionDraft => (
+      { networkId: network.id, chainId: network.chainId, messages: [{ toAddress }], fee: { gasWanted: '0', gasFee: '' }, memo: '' })),
+    getTokenUri: jest.fn(),
+  };
+  const transactionService = {
+    estimateFee: jest.fn(async (..._args: unknown[]) => ESTIMATE),
+    assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
+    signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
+    reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+  };
+  const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
+  const { Wrapper } = createWrapper({
+    nftService,
+    transactionService,
+    pendingBroadcastRepository: new StoragePendingBroadcastRepository(new MemoryKeyValueStore()),
+    accountService: { getCurrentAccount: () => currentAccount, getAccounts: () => [ACCOUNT, OTHER_ACCOUNT], getAddress: () => 'g1self' },
+    networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK] },
+    addressBookService: { getEntriesFor: () => [] },
+    chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
+    walletService: { confirmTransactionBiometrics },
+  });
+  const navigation = createMockNavigation();
+  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM } };
+  const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
+
+  await render(
+    <SafeAreaProvider initialMetrics={metrics}>
+      <Wrapper><Screen navigation={navigation} route={route} /></Wrapper>
+    </SafeAreaProvider>,
+  );
+
+  return { nftService, transactionService, confirmTransactionBiometrics, navigation };
+};
+
+const enterRecipient = (): Promise<unknown> => fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), RECIPIENT);
+
+const reviewButton = () => screen.getByRole('button', { name: 'Review transfer' });
+
+const openReview = async (): Promise<void> => {
+  await enterRecipient();
+  await fireEvent.press(reviewButton());
+  await screen.findByTestId('review-confirm');
+};
+
+// The Networks screen (or a dApp request) selects another network and bumps the session revision.
+const switchTo = async (network = OTHER_NETWORK, account = ACCOUNT): Promise<void> => {
+  currentNetwork = network;
+  currentAccount = account;
+  await act(async () => useSessionStore.getState().bumpRevision());
+};
+
+type Navigation = ReturnType<typeof createMockNavigation>;
+
+// Another screen covers the send while the network switches: a dApp request, or the QR scanner replaced by
+// Receive and then by Networks. The send is on top again once that screen closes.
+const coverWith = (navigation: Navigation, name: string): void => {
+  navigation.isFocused.mockReturnValue(false);
+  navigation.getState.mockReturnValue({ routes: [{ key: 'SendNft', name: 'SendNft' }, { key: `${name}-1`, name }] });
+};
+
+const uncover = async (navigation: Navigation): Promise<void> => {
+  navigation.isFocused.mockReturnValue(true);
+  await act(async () => navigation.emit('focus'));
+};
+
+const WALLET = ['Main', { screen: 'Wallet' }];
+
+describe('SendNftScreen when the selected network or account changes', () => {
+  beforeEach(() => {
+    currentNetwork = NETWORK;
+    currentAccount = ACCOUNT;
+    usePendingBroadcastStore.setState({ entries: {} });
+    useToastStore.setState({ toast: null });
+  });
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  it('cancels the NFT send instead of building it on the new network', async () => {
+    const { nftService, navigation } = await setup();
+
+    await enterRecipient();
+    await switchTo();
+
+    expect(reviewButton().props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(reviewButton());
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(navigation.popToTop).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toast).toMatchObject({ message: SEND_NETWORK_CHANGED_NOTICE, tone: 'info', placement: 'top' });
+  });
+
+  it('cancels once back on top after the network was switched from Receive via the QR scanner', async () => {
+    const { nftService, transactionService, navigation } = await setup();
+
+    await enterRecipient();
+    coverWith(navigation, 'Networks');
+    await switchTo();
+
+    // The screen above keeps its own close path; nothing leaves or is announced while it is open.
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    expect(useToastStore.getState().toast).toBeNull();
+
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    await fireEvent.press(reviewButton());
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+  });
+
+  it('stays canceled when the network switches back before the send is on top again', async () => {
+    const { nftService, navigation } = await setup();
+
+    await enterRecipient();
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+    await switchTo(NETWORK);
+    await fireEvent.press(reviewButton());
+
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('names the wallet when the account changed instead', async () => {
+    const { nftService, navigation } = await setup();
+
+    await enterRecipient();
+    await switchTo(NETWORK, OTHER_ACCOUNT);
+    await fireEvent.press(reviewButton());
+
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_WALLET_CHANGED_NOTICE);
+  });
+
+  it('builds no draft when Review is pressed after the switch but before the screen re-rendered', async () => {
+    const { nftService } = await setup();
+
+    await enterRecipient();
+    currentNetwork = OTHER_NETWORK;
+    await fireEvent.press(reviewButton());
+
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+  });
+
+  it('drops a review estimated for the pinned network when the switch lands during the estimate', async () => {
+    const { nftService, transactionService, navigation } = await setup();
+    const slow = deferred<FeeEstimate>();
+
+    coverWith(navigation, 'DappRequest');
+    transactionService.estimateFee.mockImplementationOnce(() => slow.promise);
+    await enterRecipient();
+    await fireEvent.press(reviewButton());
+    expect(nftService.createTransferDraft.mock.calls[0][1]).toBe(NETWORK);
+    currentNetwork = OTHER_NETWORK;
+    await act(async () => slow.resolve(ESTIMATE));
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    await switchTo();
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+  });
+
+  it('closes an open review without signing when the network changes', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await openReview();
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    await uncover(navigation);
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+  });
+
+  it('signs nothing when Confirm is pressed after the switch but before the screen re-rendered', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await openReview();
+    currentNetwork = OTHER_NETWORK;
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('signs nothing when the network changes while the funds check runs', async () => {
+    const { transactionService, navigation } = await setup();
+    const funds = deferred<undefined>();
+    let signed = false;
+
+    await openReview();
+    transactionService.assertSufficientFunds.mockImplementationOnce(() => funds.promise);
+    transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+      (options as SignAndBroadcastOptions).beforeSign?.();
+      signed = true;
+      return { hash: 'h', height: '1', committed: true };
+    });
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo();
+    await act(async () => funds.resolve(undefined));
+
+    expect(signed).toBe(false);
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('leaves with the cancel notice when the biometric prompt is canceled after the switch', async () => {
+    const { transactionService, confirmTransactionBiometrics, navigation } = await setup();
+    const prompt = deferred<void>();
+
+    await openReview();
+    confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+    await act(async () => prompt.reject(new AppError(AppErrorCode.BIOMETRICS_CANCELED, 'canceled')));
+    await uncover(navigation);
+
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('signs nothing and leaves with the cancel notice when the biometric prompt passes after the switch', async () => {
+    const { transactionService, confirmTransactionBiometrics, navigation } = await setup();
+    const prompt = deferred<void>();
+
+    await openReview();
+    confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+    await act(async () => prompt.resolve(undefined));
+    await uncover(navigation);
+
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('finishes a send in flight on its pinned network and reports it as sent', async () => {
+    const { transactionService, navigation } = await setup();
+    const broadcast = deferred<BroadcastResult>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await switchTo();
+
+    // Signing already started on the reviewed network; the review stays until the result decides.
+    expect(screen.getByTestId('review-confirm')).toBeTruthy();
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
+
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(transactionService.signAndBroadcast.mock.calls[0][2]).toBe(NETWORK);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+  });
+
+  it('leaves without a cancel notice when a send in flight was accepted into the mempool after the switch', async () => {
+    const { transactionService, navigation } = await setup();
+    const broadcast = deferred<BroadcastResult>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    await act(async () => broadcast.resolve({ hash: 'h', height: '0', committed: false }));
+    expect(transactionService.signAndBroadcast.mock.calls[0][2]).toBe(NETWORK);
+    expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
+
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
+  });
+
+  it('shows the on-chain failure instead of a cancel when the broadcast fails after the switch', async () => {
+    const { transactionService, navigation } = await setup();
+    const broadcast = deferred<void>();
+
+    await openReview();
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise.then(() => {
+      throw new AppError(AppErrorCode.TRANSACTION_FAILED, 'out of gas');
+    }));
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    coverWith(navigation, 'DappRequest');
+    await switchTo();
+    await act(async () => broadcast.resolve(undefined));
+
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'out of gas', tone: 'error' });
+  });
+
+  describe('when an in-flight send commits under a dApp request', () => {
+    const confirmInFlight = async () => {
+      const env = await setup();
+      const broadcast = deferred<BroadcastResult>();
+
+      await openReview();
+      env.transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      coverWith(env.navigation, 'DappRequest');
+
+      return { ...env, commit: () => act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true })) };
+    };
+
+    it('does not pop the dApp request and returns to the wallet once it closes', async () => {
+      const { navigation, commit } = await confirmInFlight();
+
+      await commit();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+
+      await uncover(navigation);
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    });
+
+    it('keeps the sent outcome when the network switched before the commit', async () => {
+      const { navigation, commit } = await confirmInFlight();
+
+      await switchTo();
+      await commit();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      await uncover(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+    });
+
+    it('keeps the sent outcome when the network switches after the commit', async () => {
+      const { navigation, commit } = await confirmInFlight();
+
+      await commit();
+      await switchTo();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      await uncover(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+    });
+  });
+
+  it('keeps the draft and sends normally while the selection is unchanged', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await enterRecipient();
+    await switchTo(NETWORK, ACCOUNT);
+    expect(screen.getByPlaceholderText('Recipient address').props.value).toBe(RECIPIENT);
+    await fireEvent.press(reviewButton());
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
+
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+  });
+});

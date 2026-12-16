@@ -6,6 +6,7 @@ import { NftCollectionScreen } from '../../../../src/containers/main/nft-collect
 import { NftDetailScreen } from '../../../../src/containers/main/nft-detail-screen/nft-detail-screen';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { createMockNavigation } from '../../../helpers/render-screen';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const PKG = 'gno.land/r/gnoswap/gnft';
@@ -71,7 +72,7 @@ describe('NftCollectionScreen', () => {
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
       nftService: { isSupported: () => true, getCollectionLogos: async () => ({}), getItems: async () => ({ items: [first, second], cursor: null, hasNext: false }), getTokenUri: async () => null, getMetadata: async () => null },
     });
-    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popTo: jest.fn() };
+    const navigation = createMockNavigation();
     const Screen = NftCollectionScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
     const Detail = NftDetailScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
