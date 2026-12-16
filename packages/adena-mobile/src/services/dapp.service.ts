@@ -12,6 +12,7 @@ import {
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
+import { FeeEstimate } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
@@ -21,6 +22,7 @@ import {
   ProcessedDappRequestRepository,
   ProcessedDappRequestState,
 } from '../repositories/processed-dapp-request.repository';
+import { getDefaultTokensFor } from '../resources';
 import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
@@ -134,6 +136,18 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
     && new BigNumber(fee.amount).gt(new BigNumber(estimate.amount).times(DAPP_FEE_WARNING_MULTIPLIER)));
 };
 
+// Coins in `denom` the messages move out of the signer: a bank send's amount, a call/run/package's send.
+const spentIn = (messages: unknown[], denom: string): string => messages.reduce<BigNumber>((total, message) => {
+  const value = (message as { value?: { amount?: unknown; send?: unknown } }).value;
+  const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
+
+  return coins.split(',').reduce((sum, coin) => {
+    const parsed = parseCoin(coin.trim());
+
+    return parsed?.denom === denom ? sum.plus(parsed.amount) : sum;
+  }, total);
+}, new BigNumber(0)).toFixed(0);
+
 export interface DappRequestContext {
   network: Network;
   // dApps always talk to the selected account, which must be able to sign.
@@ -148,7 +162,12 @@ export interface PreparedDappTransaction {
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
+  // Simulated net storage deposit in the fee token; unset with storageDepositUnknown when it could not be estimated.
+  storageDeposit?: string;
+  storageDepositUnknown?: boolean;
 }
+
+export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit'>;
 
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
@@ -315,23 +334,48 @@ export class DappService {
       : null;
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
-    const estimate = (): Promise<TransactionDraft> => this.transactionService.withEstimatedFee(draft, account, network, undefined, { signing: false });
+    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
+    const depositOf = (estimated: FeeEstimate | null): Pick<PreparedDappTransaction, 'storageDeposit' | 'storageDepositUnknown'> =>
+      (estimated && !estimated.storageDepositUnknown ? { storageDeposit: estimated.storageDeposit ?? '0' } : { storageDepositUnknown: true });
+    const checked = async (prepared: PreparedDappTransaction): Promise<PreparedDappTransaction> => {
+      // Shown up front; an unreadable balance is left to the check right before signing.
+      await this.assertFunds(prepared, context).catch((error: unknown) => {
+        if (isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)) {
+          throw error;
+        }
+      });
+
+      return prepared;
+    };
 
     if (!requestedFee) {
-      const priced = await estimate();
+      const estimated = await estimate();
+      const priced = this.transactionService.applyFee(draft, estimated);
 
-      return { draft: priced, summaries: summaries(priced) };
+      return checked({ draft: priced, summaries: summaries(priced), ...depositOf(estimated) });
     }
 
     const priced = { ...draft, fee: requestedFee };
-    // The estimate only informs a warning; a failed estimate keeps the dApp's fee as before.
+    // The estimate informs the fee warning and the deposit; a failed estimate keeps the dApp's fee as before.
     const estimated = await estimate().catch(() => null);
+    const estimatedFee = estimated ? this.transactionService.applyFee(draft, estimated).fee : null;
 
-    return {
+    return checked({
       draft: priced,
       summaries: summaries(priced),
-      ...(estimated && exceedsEstimate(requestedFee, estimated.fee) ? { estimatedFee: estimated.fee } : {}),
-    };
+      ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
+      ...depositOf(estimated),
+    });
+  }
+
+  // The fee token must cover the fee, the storage deposit and any of it the messages send.
+  private async assertFunds({ draft, storageDeposit }: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
+    const denom = network.feeToken.denom;
+    const spent = spentIn(draft.messages, denom);
+    const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
+    const transfer = feeToken && spent !== '0' ? { token: feeToken, amount: spent } : undefined;
+
+    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, storageDeposit);
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {
@@ -379,15 +423,18 @@ export class DappService {
   async approveTransaction(
     request: DappTransactionRequest,
     context: DappRequestContext,
-    draft: TransactionDraft,
+    reviewed: ReviewedDappTransaction,
   ): Promise<string | null> {
     const { account, network } = context;
+    const { draft } = reviewed;
     const key = processedKey(request);
 
     this.begin(request);
     this.approving.add(key);
 
     try {
+      // Re-read right before signing: the balance may have changed since the review.
+      await this.assertFunds(reviewed, context);
       this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
 
       if (request.method === DappMethod.SIGN_TRANSACTION) {

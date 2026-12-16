@@ -35,6 +35,7 @@ import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-sel
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { storageDepositLabel } from '../../../presenters/fee.presenter';
 import {
   carriedAmountOnFocus,
   displayAmount,
@@ -86,11 +87,9 @@ export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[
 
 // Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
 const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[] => {
-  const deposit = estimate.storageDeposit ?? '0';
+  const value = storageDepositLabel(estimate, network.feeToken);
 
-  return compareAmount(deposit, '0') > 0
-    ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}`, pinned: true }]
-    : [];
+  return value ? [{ label: 'Storage deposit', value, pinned: true }] : [];
 };
 
 const fullLabel = (raw: string, token: SwapToken): string => `${formatTokenAmount(raw, token.decimals)} ${token.symbol}`;

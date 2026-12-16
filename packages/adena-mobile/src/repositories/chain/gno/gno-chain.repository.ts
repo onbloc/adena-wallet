@@ -283,9 +283,10 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     const gasPrice = chainPrice ?? this.feePolicy.defaultGasPrice;
     const denom = network.nativeToken.denom;
     const probeFee: TransactionFee = { gasWanted: await this.simulationGasWanted(provider), gasFee: `1${denom}` };
-    const toEstimate = (gasUsed: bigint, storageDeposit = '0'): FeeEstimate => ({
+    // Without a simulation the deposit is unknown, not zero.
+    const toEstimate = (gasUsed: bigint, storageDeposit?: string): FeeEstimate => ({
       gasUsed: gasUsed.toString(),
-      storageDeposit,
+      ...(storageDeposit === undefined ? { storageDepositUnknown: true } : { storageDeposit }),
       gasPrice: new BigNumber(gasPrice.amount).dividedBy(gasPrice.gas).toFixed(),
       denom: network.feeToken.denom,
       policy: GNO_FEE_POLICY,

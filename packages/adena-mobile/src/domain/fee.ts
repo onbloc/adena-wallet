@@ -30,6 +30,8 @@ export interface FeeEstimate {
   gasUsed: string;
   // Net storage deposit (locked minus released) in the fee token's smallest unit; Gno only.
   storageDeposit?: string;
+  // Gno estimate that could not measure the deposit (static gas table); storageDeposit is then unset.
+  storageDepositUnknown?: boolean;
   // Price per gas unit in the smallest unit of `denom`, as a decimal string.
   gasPrice: string;
   denom: string;

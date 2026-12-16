@@ -14,10 +14,10 @@ import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { storageDepositLabel } from '../../../presenters/fee.presenter';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
 import { useToastStore } from '../../../stores/toast.store';
-import { compareAmount, formatTokenAmount } from '../../../utils/amount';
 
 // Everything the review shows and the broadcast signs, captured when the fee was estimated.
 interface PreparedNftTransfer {
@@ -168,9 +168,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     setPrepared(null);
   };
 
-  const deposit = prepared?.estimate.storageDeposit ?? '0';
-  const feeToken = prepared?.network.feeToken;
-  const storageDeposit = feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
+  const storageDeposit = prepared ? storageDepositLabel(prepared.estimate, prepared.network.feeToken) : undefined;
 
   return (
     <SendNftPage

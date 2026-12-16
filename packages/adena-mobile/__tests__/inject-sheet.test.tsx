@@ -30,6 +30,11 @@ const renderSheet = async (container: ReturnType<typeof createTestContainer>['co
   );
 };
 
+// Approval checks the fee-token balance of the signer.
+const fund = (env: ReturnType<typeof createTestContainer>, address: string): void => {
+  env.gno.state.balances[address] = '1000000000ugnot';
+};
+
 const request = (overrides: object): string => buildDappRequestUrl({
   version: 1,
   id: 'req-1',
@@ -55,6 +60,8 @@ describe('Android overlay inject sheet', () => {
 
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
     const address = env.container.accountService.getAddress(account, network);
+
+    fund(env, address);
 
     await renderSheet(env.container, request({
       method: 'sign-and-broadcast',
@@ -84,6 +91,7 @@ describe('Android overlay inject sheet', () => {
 
     env.container.walletService.lock();
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    fund(env, env.container.accountService.getAddress(account, network));
     jest.spyOn(env.container.transactionService, 'signAndBroadcast')
       .mockRejectedValue(new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, 'A previous transaction is not confirmed yet.'));
     await renderSheet(env.container, request({
@@ -147,6 +155,7 @@ describe('Android overlay inject sheet', () => {
     const network = env.container.networkService.getCurrentNetwork();
     const address = env.container.accountService.getAddress(account, network);
 
+    fund(env, address);
     env.container.walletService.lock();
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
     await renderSheet(env.container, request({

@@ -33,6 +33,8 @@ export interface DappRequestBodyProps {
   signMessage?: DappSignMessageProps;
   messages: DappMessageView[];
   fee?: string;
+  // Storage deposit locked on top of the fee, or a notice when it could not be estimated.
+  storageDeposit?: string;
   feeWarning?: string;
   memo?: string;
   expandedCode?: string[];
@@ -64,7 +66,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
       codeReviewPending={props.codeReviewPending}
       danger={props.risk?.level === DappRisk.MALICIOUS}
     />
-    <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} accountName={props.accountName} />
+    <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} storageDeposit={props.storageDeposit} accountName={props.accountName} />
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
   </>
 );

@@ -342,7 +342,11 @@ describe('GnoChainRepository', () => {
       const { repository, state } = setup();
       const locked = { publicKey: keyPair.publicKey };
 
-      await expect(repository.estimateFee(draftOf([run()]), locked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+      // The static table cannot know the deposit, so it is reported unknown rather than zero.
+      const estimate = await repository.estimateFee(draftOf([run()]), locked, network);
+
+      expect(estimate).toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
+      expect(estimate.storageDeposit).toBeUndefined();
       await expect(repository.estimateFee(draftOf([run('grc20reg x.Transfer(')]), locked, network)).resolves.toMatchObject({ gasUsed: '50000000' });
       await expect(repository.estimateFee(draftOf([addpkg(), send()]), locked, network)).resolves.toMatchObject({ gasUsed: '1000000000' });
       expect(state.simulated).toHaveLength(0);

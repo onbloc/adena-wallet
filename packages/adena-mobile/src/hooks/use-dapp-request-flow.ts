@@ -12,6 +12,7 @@ import { useContainer } from '../di/container-provider';
 import { classifyOrigin, classifyTransaction, DappMethod, DappRequest, DappRisk, isDappTransactionRequest } from '../domain/dapp';
 import { Token, tokenPriceKey, TokenType } from '../domain/token';
 import { MessageKind, MessageSummary } from '../domain/transaction';
+import { storageDepositLabel } from '../presenters/fee.presenter';
 import { queryKeys } from '../queries/query-keys';
 import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext } from '../services/dapp.service';
 import { PriceService, TokenPriceMap } from '../services/price.service';
@@ -69,6 +70,8 @@ export interface DappRequestFlow {
   feeLabel: string | undefined;
   // Raw gas fee of the prepared draft, e.g. "1000ugnot".
   draftFee: string | undefined;
+  // Locked on top of the fee when positive, or a notice when it could not be estimated.
+  storageDeposit: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
   feeWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
@@ -189,13 +192,13 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
         return authorized(() => attempted(() => dappService.approveSignArbitrary(request, context)));
       }
 
-      const draft = prepared.data?.draft;
+      const reviewed = prepared.data;
 
-      if (!draft) {
+      if (!reviewed) {
         throw new Error('Transaction is not ready');
       }
 
-      return authorized(() => attempted(() => dappService.approveTransaction(request, context, draft)));
+      return authorized(() => attempted(() => dappService.approveTransaction(request, context, reviewed)));
     },
   });
 
@@ -287,6 +290,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     acknowledgeRisk: (acknowledged: boolean): void => setAcknowledgement({ key: digest, acknowledged }),
     feeLabel: fee ? formatFee(fee.amount) : undefined,
     draftFee: prepared.data?.draft.fee.gasFee,
+    storageDeposit: prepared.data && feeToken ? storageDepositLabel(prepared.data, feeToken) : undefined,
     feeWarning: estimated
       ? `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.`
       : undefined,

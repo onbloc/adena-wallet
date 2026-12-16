@@ -130,7 +130,7 @@ describe('useDappRequestFlow', () => {
     });
     expect(authorize).toHaveBeenCalled();
     expect(release).toHaveBeenCalled();
-    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, prepared.draft);
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, expect.objectContaining({ draft: prepared.draft }));
   });
 
   it('releases even when signing fails and resets the approval error', async () => {
@@ -259,6 +259,34 @@ describe('useDappRequestFlow', () => {
     expect(result.current).toMatchObject({ codeReviewPending: true, canApprove: false, expandedCode: [] });
   });
 
+  it.each([
+    [{ storageDeposit: '2500000' }, '2.5 GNOT'],
+    [{ storageDepositUnknown: true }, 'Not estimated'],
+    [{ storageDeposit: '0' }, undefined],
+    [{}, undefined],
+  ])('labels the storage deposit of %p as %p', async (deposit, label) => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, ...deposit });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.storageDeposit).toBe(label);
+  });
+
+  it('approves with the storage deposit that was reviewed', async () => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, storageDeposit: '2500000' });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await result.current.approve();
+    });
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, expect.objectContaining({ draft: prepared.draft, storageDeposit: '2500000' }));
+  });
+
   it('warns about a dApp fee far above the estimate', async () => {
     const dapp = createDapp();
 
@@ -294,7 +322,7 @@ describe('useDappRequestFlow', () => {
     await act(async () => {
       await b.result.current.approve();
     });
-    expect(dapp.approveTransaction).toHaveBeenLastCalledWith(fromB, context, second.draft);
+    expect(dapp.approveTransaction).toHaveBeenLastCalledWith(fromB, context, expect.objectContaining({ draft: second.draft }));
   });
 
   it('answers a failed approval with its error and a skipped one with a rejection', async () => {

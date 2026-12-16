@@ -118,6 +118,21 @@ describe('netStorageDeposit', () => {
     expect(netStorageDeposit([storageEvent('/tm.StorageDepositEvent', '123456789012345678901234567890ugnot')], 'ugnot'))
       .toBe('123456789012345678901234567890');
   });
+
+  // StorageUnlockEvent field 4 (refund_withheld): with ugnot restricted the refund goes to the fee collector.
+  const unlockEvent = (fee: string, withheld: boolean): Any => Any.create({
+    type_url: '/tm.StorageUnlockEvent',
+    value: new Uint8Array([...varintField(1, 1234), ...lengthField(2, fee), ...lengthField(3, 'gno.land/r/demo/x'), ...varintField(4, withheld ? 1 : 0)]),
+  });
+
+  it('does not offset the deposit with a refund the chain withholds', () => {
+    expect(netStorageDeposit([storageEvent('/tm.StorageDepositEvent', '500ugnot'), unlockEvent('600ugnot', true)], 'ugnot')).toBe('500');
+    expect(netStorageDeposit([unlockEvent('600ugnot', true), storageEvent('/tm.StorageDepositEvent', '500ugnot')], 'ugnot')).toBe('500');
+  });
+
+  it('still offsets a refund paid back to the caller', () => {
+    expect(netStorageDeposit([storageEvent('/tm.StorageDepositEvent', '500ugnot'), unlockEvent('200ugnot', false)], 'ugnot')).toBe('300');
+  });
 });
 
 describe('toSimulationError', () => {
