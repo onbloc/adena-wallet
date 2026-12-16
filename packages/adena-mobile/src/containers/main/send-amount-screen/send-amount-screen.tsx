@@ -106,7 +106,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const feePreview = useQuery({
     queryKey: queryKeys.transferFee(network.id, account?.id ?? NO_ID_KEY, token?.id ?? NO_ID_KEY, toAddress),
     queryFn: () => transactionService.estimateTransferFee({ account: account as Account, network, token: token as Token, toAddress }),
-    enabled: Boolean(account && token),
+    // An abandoned draft's recipient is never estimated on the new network.
+    enabled: Boolean(account && token) && !draftPin.abandoned,
     retry: false,
     staleTime: 60_000,
   });
@@ -178,7 +179,16 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         throw new Error('Nothing to send');
       }
 
-      selection.assertCurrent(prepared);
+      // The latched pin also catches a switch that came back to the reviewed network.
+      const assertSendable = (): void => {
+        selection.assertCurrent(prepared);
+
+        if (draftPin.isAbandoned()) {
+          throw new SelectionChangedError();
+        }
+      };
+
+      assertSendable();
 
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
       const transfer = { token: prepared.token, amount: prepared.amount };
@@ -187,7 +197,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       signingRef.current = true;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,
-        beforeSign: () => selection.assertCurrent(prepared),
+        beforeSign: assertSendable,
       });
     },
   });
@@ -291,6 +301,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
+        draftPin.markSent();
 
         if (result.committed) {
           handleCommitted(result.hash);
@@ -313,6 +324,10 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
         // network or account that is no longer selected closes too.
         const tracked = pendingBroadcast.track(error, sender, sentNetwork);
+
+        if (tracked) {
+          draftPin.markSent();
+        }
 
         if (tracked || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
           send.reset();

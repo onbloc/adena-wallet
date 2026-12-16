@@ -16,6 +16,8 @@ export interface UseSendDraftPinReturn {
   abandoned: boolean;
   // Live check for async callbacks: also true before the switch has re-rendered this screen.
   isAbandoned: () => boolean;
+  // Records that a tx of this draft went out or may have, so a later leave never announces a cancel.
+  markSent: () => void;
   // Closes the send flow back to the wallet home, now if on top, else once back on top (a dApp request above is
   // never popped). 'canceled' (nothing was signed) announces the cancel; 'sent' (a tx went out or may have) never
   // turns into a cancel later, and shows `error` when it failed.
@@ -53,19 +55,25 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
 
   const leaveWhenOnTop = useLeaveWhenOnTop(navigation, routeKey);
   const sentRef = useRef(false);
+  const leftAsSentRef = useRef(false);
+
+  const markSent = useCallback((): void => {
+    sentRef.current = true;
+  }, []);
 
   const leave = useCallback((exit: 'canceled' | 'sent', { tab, error }: { tab?: LeaveOptions['tab']; error?: string } = {}): void => {
-    if (exit === 'canceled' && sentRef.current) {
+    if (exit === 'canceled' && leftAsSentRef.current) {
       return;
     }
 
     sentRef.current ||= exit === 'sent';
+    leftAsSentRef.current = sentRef.current;
 
     const announce = (): void => {
       if (error) {
         showToast(error, 'error', { placement: 'top' });
       }
-      else if (exit === 'canceled') {
+      else if (!sentRef.current) {
         const networkChanged = (changedRef.current ?? (networkService.getCurrentNetwork().id !== pinned.networkId ? 'network' : 'wallet')) === 'network';
 
         showToast(networkChanged ? SEND_NETWORK_CHANGED_NOTICE : SEND_WALLET_CHANGED_NOTICE, 'info', { placement: 'top' });
@@ -75,5 +83,5 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
     leaveWhenOnTop({ tab, onLeave: announce });
   }, [leaveWhenOnTop, networkService, pinned, showToast]);
 
-  return { abandoned: changed !== null || moved, isAbandoned, leave };
+  return { abandoned: changed !== null || moved, isAbandoned, markSent, leave };
 };

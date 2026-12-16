@@ -3,7 +3,7 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendAmountScreen } from '../../../../src/containers/main/send-amount-screen';
-import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { Token, TokenType } from '../../../../src/domain/token';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
@@ -439,6 +439,134 @@ describe('SendAmountScreen when the selected network or account changes under th
 
     expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
     expect(useToastStore.getState().toast).toMatchObject({ message: 'out of gas', tone: 'error' });
+  });
+
+  describe('when a sent transfer is still pending and the network switches later', () => {
+    const PENDING_NOTICE = 'Transaction sent. Waiting for confirmation.';
+
+    it.each([
+      ['accepted into the mempool', (broadcast: ReturnType<typeof deferred<BroadcastResult>>) => broadcast.resolve({ hash: 'h', height: '0', committed: false })],
+      ['with an unknown outcome', (broadcast: ReturnType<typeof deferred<BroadcastResult>>) => broadcast.reject(new TransactionPendingError('h'))],
+    ])('leaves without a cancel notice when %s', async (_label, settle) => {
+      const { transactionService, navigation, rerender } = await setup();
+      const broadcast = deferred<BroadcastResult>();
+
+      await openReview();
+      transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await act(async () => settle(broadcast));
+      expect(navigation.popTo).not.toHaveBeenCalled();
+
+      coverWithDappRequest(navigation);
+      await switchTo(rerender);
+      await closeDappRequest(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+      expect(useToastStore.getState().toast?.message).toBe(PENDING_NOTICE);
+    });
+
+    it('leaves without a cancel notice when the send screen is on top during the switch', async () => {
+      const { transactionService, navigation, rerender } = await setup();
+
+      await openReview();
+      transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'h', height: '0', committed: false });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchTo(rerender);
+
+      expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+      expect(useToastStore.getState().toast?.message).toBe(PENDING_NOTICE);
+    });
+  });
+
+  describe('when the network switches away and back while the confirm is pending', () => {
+    const switchAwayAndBack = async (rerender: () => unknown): Promise<void> => {
+      await switchTo(rerender);
+      await switchTo(rerender, NETWORK, ACCOUNT);
+    };
+
+    it('signs nothing when the funds check resolves after the round trip', async () => {
+      const { transactionService, navigation, rerender } = await setup();
+      const funds = deferred<undefined>();
+      let signed = false;
+
+      await openReview();
+      coverWithDappRequest(navigation);
+      transactionService.assertSufficientFunds.mockImplementationOnce(() => funds.promise);
+      transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+        (options as SignAndBroadcastOptions).beforeSign?.();
+        signed = true;
+        return { hash: 'h', height: '1', committed: true };
+      });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchAwayAndBack(rerender);
+      await act(async () => funds.resolve(undefined));
+      await closeDappRequest(navigation);
+
+      expect(signed).toBe(false);
+      expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+
+    it('signs nothing when the biometric prompt passes after the round trip', async () => {
+      const { transactionService, confirmTransactionBiometrics, navigation, rerender } = await setup();
+      const prompt = deferred<void>();
+
+      await openReview();
+      coverWithDappRequest(navigation);
+      confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchAwayAndBack(rerender);
+      await act(async () => prompt.resolve(undefined));
+      await closeDappRequest(navigation);
+
+      expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+
+    it('stops before signing when the round trip lands inside the broadcast', async () => {
+      const { transactionService, navigation, rerender } = await setup();
+      let signed = false;
+
+      await openReview();
+      coverWithDappRequest(navigation);
+      transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+        await switchAwayAndBack(rerender);
+        (options as SignAndBroadcastOptions).beforeSign?.();
+        signed = true;
+        return { hash: 'h', height: '1', committed: true };
+      });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await closeDappRequest(navigation);
+
+      expect(signed).toBe(false);
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+  });
+
+  describe('the fee preview', () => {
+    it('does not estimate the old recipient on the new network while a dApp request covers the send', async () => {
+      const { transactionService, navigation, rerender } = await setup();
+
+      expect(transactionService.estimateTransferFee).toHaveBeenCalledTimes(1);
+      coverWithDappRequest(navigation);
+      await switchTo(rerender);
+      await act(async () => undefined);
+
+      expect(transactionService.estimateTransferFee).toHaveBeenCalledTimes(1);
+      expect(transactionService.estimateTransferFee.mock.calls[0][0]).toMatchObject({ network: NETWORK });
+    });
+
+    it('stays off on a later network switch', async () => {
+      const { transactionService, navigation, rerender } = await setup();
+
+      coverWithDappRequest(navigation);
+      await switchTo(rerender);
+      await switchTo(rerender, { ...OTHER_NETWORK, id: 'third', chainId: 'third' });
+      await act(async () => undefined);
+
+      expect(transactionService.estimateTransferFee).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('when an in-flight send commits under a dApp request', () => {
