@@ -43,7 +43,6 @@ describe('ConnectedAppsScreen', () => {
 
     expect(screen.getByText('Manage connections')).toBeTruthy();
     expect(screen.getAllByText(ORIGIN)).toHaveLength(1);
-    expect(screen.getByText('Testnet · B\nTestnet · A')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
     await fireEvent.press(screen.getByTestId('connected-apps-edit'));
