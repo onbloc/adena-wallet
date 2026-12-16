@@ -19,6 +19,7 @@ import {
   TransactionLookup,
   TransactionStatus,
 } from '../../../domain/transaction';
+import { BUILT_IN_NETWORKS } from '../../../resources';
 import { isValidAddress, normalizeAddress } from '../../../utils/address';
 import { formatTokenAmount, parseCoin } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
@@ -53,6 +54,19 @@ export const DEFAULT_GNO_FEE_POLICY: GnoFeePolicy = {
   unboundedSimulationGasWanted: '3000000000',
   txSizeCostPerByte: 10,
 };
+
+// An RPC endpoint allowed to receive a signed simulation probe for its chain.
+export interface SignedSimulationEndpoint {
+  chainId: string;
+  rpcUrl: string;
+}
+
+const endpointKey = (chainId: string, rpcUrl: string): string => `${chainId}|${rpcUrl.trim().replace(/\/+$/, '')}`;
+
+// Only the RPC the app ships and connects to for each chain; any other endpoint never gets a signed tx before approval.
+export const BUILT_IN_SIGNED_SIMULATION_ENDPOINTS: readonly SignedSimulationEndpoint[] = Object.freeze(BUILT_IN_NETWORKS
+  .filter(network => network.family === ChainFamily.GNO)
+  .map(({ chainId, rpcUrl }) => Object.freeze({ chainId, rpcUrl })));
 
 const decodeAbciData = (data: string | null): string => {
   if (!data) {
@@ -117,10 +131,15 @@ export const buildResolveUsernameExpression = (username: string): string =>
 export class GnoChainRepository implements ChainRepository<GnoMessage> {
   readonly family = ChainFamily.GNO;
 
+  private readonly signedSimulationEndpoints: Set<string>;
+
   constructor(
     private readonly providerFactory: GnoProviderFactory,
     private readonly feePolicy: GnoFeePolicy = DEFAULT_GNO_FEE_POLICY,
-  ) {}
+    signedSimulationEndpoints: readonly SignedSimulationEndpoint[] = BUILT_IN_SIGNED_SIMULATION_ENDPOINTS,
+  ) {
+    this.signedSimulationEndpoints = new Set(signedSimulationEndpoints.map(({ chainId, rpcUrl }) => endpointKey(chainId, rpcUrl)));
+  }
 
   private provider(network: Network): Promise<GnoProvider> {
     return this.providerFactory(network.rpcUrl);
@@ -276,13 +295,14 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
   }
 
   async estimateFee(draft: TransactionDraft<GnoMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate> {
-    const provider = await this.provider(network).catch((error) => {
+    // Read once: the trust check below covers exactly the endpoint the probe is sent to.
+    const rpcUrl = network.rpcUrl;
+    const provider = await this.providerFactory(rpcUrl).catch((error) => {
       throw toNetworkError(error);
     });
     const chainPrice = await provider.getGasPrice().catch(() => null);
     const gasPrice = chainPrice ?? this.feePolicy.defaultGasPrice;
     const denom = network.nativeToken.denom;
-    const probeFee: TransactionFee = { gasWanted: await this.simulationGasWanted(provider), gasFee: `1${denom}` };
     const toEstimate = (gasUsed: bigint, storageDeposit = '0'): FeeEstimate => ({
       gasUsed: gasUsed.toString(),
       storageDeposit,
@@ -291,13 +311,17 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
       policy: GNO_FEE_POLICY,
     });
 
-    // Code-bearing messages are only simulated with a real signature; without a key
-    // (locked overlay session) the extension's static gas table stands in.
+    // Code-bearing messages are only simulated with a real signature, which goes to built-in endpoints only.
+    // Without a key (locked overlay session) or on any other RPC, the extension's static gas table stands in.
     const signed = requiresSignedSimulation(draft.messages);
 
-    if (signed && !signer.withKey) {
+    if (signed && (!signer.withKey || !this.signedSimulationEndpoints.has(endpointKey(draft.chainId, rpcUrl)))) {
       return toEstimate(staticCodeGasUsed(draft.messages));
     }
+
+    // 1ugnot over the whole block gas: nodes with a gas price keep it out of the mempool, but only the
+    // endpoint check above keeps the signed probe away from untrusted RPCs.
+    const probeFee: TransactionFee = { gasWanted: await this.simulationGasWanted(provider), gasFee: `1${denom}` };
 
     try {
       const tx = signed && signer.withKey

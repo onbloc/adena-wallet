@@ -7,7 +7,8 @@ import { AppError } from '../../../../../src/core/errors';
 import { deriveKeyPair, KeyPair } from '../../../../../src/crypto/key-pair';
 import { mnemonicToSeed } from '../../../../../src/crypto/mnemonic';
 import { GNO_FEE_POLICY } from '../../../../../src/domain/fee';
-import { DEFAULT_GNO_FEE_POLICY, GnoChainRepository } from '../../../../../src/repositories/chain/gno/gno-chain.repository';
+import { SimulationSigner } from '../../../../../src/repositories/chain/chain-repository';
+import { BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, DEFAULT_GNO_FEE_POLICY, GnoChainRepository } from '../../../../../src/repositories/chain/gno/gno-chain.repository';
 import { GnoMessage } from '../../../../../src/repositories/chain/gno/gno-messages';
 import { feeSizeHeadroomBytes } from '../../../../../src/repositories/chain/gno/gno-tx-encoder';
 import { BUILT_IN_NETWORKS } from '../../../../../src/resources';
@@ -35,7 +36,10 @@ beforeAll(async () => {
 const setup = (overrides: Parameters<typeof createFakeGnoProvider>[0] = {}) => {
   const fake = createFakeGnoProvider({ chainId: network.chainId, ...overrides });
 
-  return { ...fake, mutable: fake.provider as unknown as MutableProvider, repository: new GnoChainRepository(fake.factory) };
+  // The test chain id is not shipped, so its endpoint is trusted explicitly.
+  const repository = new GnoChainRepository(fake.factory, DEFAULT_GNO_FEE_POLICY, [{ chainId: network.chainId, rpcUrl: network.rpcUrl }]);
+
+  return { ...fake, mutable: fake.provider as unknown as MutableProvider, repository };
 };
 
 const failingFactory = async () => {
@@ -400,6 +404,112 @@ describe('GnoChainRepository', () => {
     it('wraps provider creation failures as NETWORK_ERROR', async () => {
       await expect(errorOf(new GnoChainRepository(failingFactory).estimateFee(draftOf([send()]), { publicKey: keyPair.publicKey }, network)))
         .resolves.toMatchObject({ code: 'NETWORK_ERROR', message: 'dial failed' });
+    });
+  });
+
+  // A signed probe is broadcastable, so it may only reach the RPC shipped with the app for that chain.
+  describe('signed simulation endpoints', () => {
+    const gnoland = BUILT_IN_NETWORKS.find(item => item.id === 'gnoland-1')!;
+    const CUSTOM_RPC = 'https://my-node.example:443';
+    const customNetwork = { ...gnoland, id: `custom:gnoland-1:${CUSTOM_RPC}`, rpcUrl: CUSTOM_RPC, fallbackRpcUrl: undefined, isCustom: true, isMainnet: false };
+
+    // One fake node per URL; the repository uses the shipped endpoint list.
+    const routed = () => {
+      const builtIn = createFakeGnoProvider({ chainId: 'gnoland-1', gasUsed: 777n });
+      const other = createFakeGnoProvider({ chainId: 'gnoland-1', gasUsed: 555n });
+      const urls: string[] = [];
+      const factory = async (url: string) => {
+        urls.push(url);
+        return url.replace(/\/+$/, '') === gnoland.rpcUrl ? builtIn.provider : other.provider;
+      };
+      const withKey = jest.fn(async <T>(task: (key: KeyPair) => Promise<T>) => task(keyPair));
+
+      return { builtIn, other, urls, withKey, repository: new GnoChainRepository(factory), unlocked: { publicKey: keyPair.publicKey, withKey: withKey as SimulationSigner['withKey'] } };
+    };
+    const draftFor = (messages: GnoMessage[], chainId = 'gnoland-1') => ({ ...draftOf(messages), chainId });
+
+    it('lists only the Gno endpoints shipped with the app', () => {
+      const shipped = BUILT_IN_NETWORKS.filter(item => item.family === 'gno');
+
+      expect(BUILT_IN_SIGNED_SIMULATION_ENDPOINTS).toEqual(shipped.map(({ chainId, rpcUrl }) => ({ chainId, rpcUrl })));
+      // The fallback is not an endpoint the app connects to.
+      expect(BUILT_IN_SIGNED_SIMULATION_ENDPOINTS.map(item => item.rpcUrl)).not.toContain(gnoland.fallbackRpcUrl);
+    });
+
+    it.each([
+      ['the shipped URL', gnoland.rpcUrl],
+      ['the shipped URL with a trailing slash', `${gnoland.rpcUrl}/`],
+    ])('signs the probe of code messages for %s', async (_, rpcUrl) => {
+      const { builtIn, other, withKey, repository, unlocked } = routed();
+
+      await expect(repository.estimateFee(draftFor([run()]), unlocked, { ...gnoland, rpcUrl })).resolves.toMatchObject({ gasUsed: String(777 + FEE_HEADROOM_GAS) });
+      expect(withKey).toHaveBeenCalledTimes(1);
+      expect(builtIn.state.simulated).toHaveLength(1);
+      expect(builtIn.state.simulated[0].signatures[0].signature).not.toEqual(new Uint8Array(64));
+      expect(other.state.simulated).toHaveLength(0);
+    });
+
+    // The last column is the draft's chain id where it differs from the network's.
+    it.each([
+      ['a user-added network', customNetwork, null],
+      ['a built-in network whose RPC URL differs from the shipped one', { ...gnoland, rpcUrl: CUSTOM_RPC }, null],
+      ['a shipped URL of another chain', { ...customNetwork, chainId: 'onyx-1', rpcUrl: gnoland.rpcUrl }, null],
+      ['the shipped host under another scheme', { ...gnoland, rpcUrl: gnoland.rpcUrl.replace('https://', 'http://') }, null],
+      ['the shipped fallback URL', { ...customNetwork, rpcUrl: gnoland.fallbackRpcUrl! }, null],
+      ['the shipped URL with a draft signed for another chain', gnoland, 'onyx-1'],
+    ])('uses the static table for code messages on %s, without signing or simulating them', async (_, network, draftChainId) => {
+      const { builtIn, other, withKey, repository, unlocked } = routed();
+      const chainId = draftChainId ?? network.chainId;
+
+      await expect(repository.estimateFee(draftFor([run()], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+      await expect(repository.estimateFee(draftFor([run('grc20reg x.Transfer(')], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '50000000' });
+      await expect(repository.estimateFee(draftFor([addpkg(), send()], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '1000000000' });
+      expect(withKey).not.toHaveBeenCalled();
+      expect(builtIn.state.simulated).toHaveLength(0);
+      expect(other.state.simulated).toHaveLength(0);
+    });
+
+    it('still simulates other messages on a user-added RPC with a zeroed signature only', async () => {
+      const { builtIn, other, withKey, repository, unlocked } = routed();
+      const call: GnoMessage = { type: '/vm.m_call', value: { caller, send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo20', func: 'Transfer', args: [RECIPIENT, '1'] } };
+
+      await expect(repository.estimateFee(draftFor([send()]), unlocked, customNetwork)).resolves.toMatchObject({ gasUsed: String(555 + FEE_HEADROOM_GAS) });
+      await repository.estimateFee(draftFor([call]), unlocked, customNetwork);
+      expect(withKey).not.toHaveBeenCalled();
+      expect(other.state.simulated).toHaveLength(2);
+      other.state.simulated.forEach(tx => expect(tx.signatures[0].signature).toEqual(new Uint8Array(64)));
+      expect(builtIn.state.simulated).toHaveLength(0);
+    });
+
+    it('decides by the URL it connects to, even if the network changes while connecting', async () => {
+      const { builtIn, other, urls, withKey, repository, unlocked } = routed();
+      const network = { ...customNetwork };
+      const estimate = repository.estimateFee(draftFor([run()]), unlocked, network);
+
+      // Switched to the shipped endpoint after the estimate started: the custom node it connected to gets nothing signed.
+      network.rpcUrl = gnoland.rpcUrl;
+      await expect(estimate).resolves.toMatchObject({ gasUsed: '1000000000' });
+      expect(urls).toEqual([CUSTOM_RPC]);
+      expect(withKey).not.toHaveBeenCalled();
+      expect(other.state.simulated).toHaveLength(0);
+      expect(builtIn.state.simulated).toHaveLength(0);
+
+      // And the other way round: started on the shipped endpoint, the probe stays with it.
+      const shipped = { ...gnoland };
+      const signed = repository.estimateFee(draftFor([run()]), unlocked, shipped);
+
+      shipped.rpcUrl = CUSTOM_RPC;
+      await signed;
+      expect(urls).toEqual([CUSTOM_RPC, gnoland.rpcUrl]);
+      expect(builtIn.state.simulated).toHaveLength(1);
+      expect(other.state.simulated).toHaveLength(0);
+    });
+
+    it('keeps the static table when locked, even on the shipped endpoint', async () => {
+      const { builtIn, repository } = routed();
+
+      await expect(repository.estimateFee(draftFor([run()]), { publicKey: keyPair.publicKey }, gnoland)).resolves.toMatchObject({ gasUsed: '1000000000' });
+      expect(builtIn.state.simulated).toHaveLength(0);
     });
   });
 

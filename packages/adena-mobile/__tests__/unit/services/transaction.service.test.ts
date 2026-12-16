@@ -108,6 +108,43 @@ describe('TransactionService', () => {
       expect(spy.mock.calls[1][1].publicKey).toHaveLength(33);
     });
 
+    describe('a code-bearing tx while the network changes', () => {
+      const runMessage = (address: string) => ({
+        type: '/vm.m_run',
+        value: { caller: address, send: '', max_deposit: '', package: { name: 'main', path: '', files: [{ name: 'main.gno', body: 'package main\nfunc main() {}' }] } },
+      });
+      const addCustom = (container: Awaited<ReturnType<typeof setup>>['container']) =>
+        container.networkService.addCustomNetwork({ networkName: 'My node', rpcUrl: 'https://my.node', chainId: 'gnoland-1' });
+
+      it('signs no probe once a user-added RPC is selected after the review was drafted', async () => {
+        const { container, gno, service, account, network, address } = await setup();
+        const withKeyPair = jest.spyOn(container.keyringSession, 'withKeyPair');
+        const draft = service.createDraft(account, network, [runMessage(address)], '');
+        const custom = await addCustom(container);
+
+        container.networkService.selectNetwork(custom.id);
+        const estimate = await service.estimateFee(draft, account, container.networkService.getCurrentNetwork());
+
+        expect(estimate).toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+        expect(withKeyPair).not.toHaveBeenCalled();
+        expect(gno.state.simulated).toHaveLength(0);
+      });
+
+      it('signs the probe only for the shipped RPC when switching back from a user-added one', async () => {
+        const { container, gno, service, account, network, address } = await setup();
+        const withKeyPair = jest.spyOn(container.keyringSession, 'withKeyPair');
+        const custom = container.networkService.selectNetwork((await addCustom(container)).id);
+        const draft = service.createDraft(account, custom, [runMessage(address)], '');
+
+        await service.estimateFee(draft, account, custom);
+        expect(withKeyPair).not.toHaveBeenCalled();
+        container.networkService.selectNetwork(network.id);
+        await service.estimateFee(draft, account, container.networkService.getCurrentNetwork());
+        expect(withKeyPair).toHaveBeenCalledTimes(1);
+        expect(gno.state.simulated).toHaveLength(1);
+      });
+    });
+
     it('applies the selected tier and adjustment', async () => {
       const { service, account, network, gnot } = await setup();
       const draft = await service.createTransferDraft({ account, network, token: gnot, toAddress: RECIPIENT, amount: '10' });
