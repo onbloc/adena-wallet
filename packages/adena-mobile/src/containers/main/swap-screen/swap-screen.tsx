@@ -29,12 +29,12 @@ import {
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
-import { useLeaveWhenOnTop } from '../../../hooks/use-leave-when-on-top';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import {
   carriedAmountOnFocus,
@@ -384,11 +384,11 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // A landed swap closes the modal and lands on the wallet home, where the toast names it; under another
   // screen, it is announced now and leaves once the swap is back on top.
-  const leaveSwap = useLeaveWhenOnTop(navigation, route.key);
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const finishSwap = useCallback((message: string): void => {
     announceConfirmed(message);
-    leaveSwap();
-  }, [announceConfirmed, leaveSwap]);
+    whenOnTop(() => navigation.popTo('Main', { screen: 'Wallet' }));
+  }, [announceConfirmed, navigation, whenOnTop]);
 
   // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
   // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.

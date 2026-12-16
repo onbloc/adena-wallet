@@ -56,6 +56,7 @@ platform :ios do
     ensure_newer_than('TestFlight', latest_ios_build)
 
     # Xcode cloud signing: the API key lets xcodebuild fetch certificates and profiles.
+    # gym also appends xcargs to -exportArchive, so the key flags must not go in export_xcargs too.
     auth = [
       '-allowProvisioningUpdates',
       "-authenticationKeyPath #{ENV['ASC_KEY_PATH'].shellescape}",
@@ -71,7 +72,6 @@ platform :ios do
       export_team_id: ENV['APPLE_TEAM_ID'],
       export_options: { signingStyle: 'automatic', teamID: ENV['APPLE_TEAM_ID'] },
       xcargs: "#{auth} DEVELOPMENT_TEAM=#{ENV['APPLE_TEAM_ID']} CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION=#{build_number}",
-      export_xcargs: auth,
       output_directory: 'build/ios',
       output_name: 'AdenaMobile.ipa'
     )

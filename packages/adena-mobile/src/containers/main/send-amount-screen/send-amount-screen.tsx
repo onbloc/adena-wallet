@@ -253,6 +253,19 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     }
   }), [navigation, resetSend]);
 
+  // Back to the recipient step; a send started elsewhere (e.g. a profile) opens that step in its place.
+  const handleChangeRecipient = (): void => {
+    const routes = navigation.getState().routes;
+    const index = routes.findIndex(item => item.key === route.key);
+
+    if (routes[index - 1]?.name === 'SendRecipient') {
+      navigation.goBack();
+    }
+    else if (!reviewingRef.current) {
+      navigation.replace('SendRecipient', requestedTokenId ? { tokenId: requestedTokenId } : undefined);
+    }
+  };
+
   const handleKeyPress = (key: KeypadKey): void => {
     prepare.reset();
     max.reset();
@@ -384,7 +397,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       recipientLabel={recipientName ?? 'Recipient'}
       recipientCaption={recipientCaption}
       feeLabel={previewFee}
-      onChangeRecipient={navigation.goBack}
+      onChangeRecipient={handleChangeRecipient}
       error={tokenUnavailable
         ? 'This token isn’t in your token list. Turn it on in Manage tokens or pick another token.'
         : exceedsBalance

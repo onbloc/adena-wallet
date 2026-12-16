@@ -28,6 +28,7 @@ describe('ChangePasswordScreen', () => {
   const blurListener = (): void => listeners.blur();
   const navigation = {
     goBack: jest.fn(),
+    isFocused: () => true,
     addListener: jest.fn((event: string, handler: (event?: unknown) => void) => {
       listeners[event] = handler;
       return jest.fn();
