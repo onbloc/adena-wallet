@@ -77,6 +77,28 @@ export class AppError extends Error {
 export const isAppError = (error: unknown, code?: AppErrorCode): error is AppError =>
   error instanceof AppError && (code === undefined || error.code === code);
 
+// A vault write reported an error and could not be read back, so whether it was stored is unknown.
+export class VaultWriteUnconfirmedError extends AppError {
+  constructor(message = 'Could not confirm the wallet was saved', options?: { cause?: unknown }) {
+    super(AppErrorCode.STORAGE_ERROR, message, options);
+  }
+}
+
+// The outcome of a password change is unknown. `biometricUnlockRemoved`: biometric unlock was on and is now off.
+export class PasswordChangeUnconfirmedError extends VaultWriteUnconfirmedError {
+  constructor(message: string, readonly biometricUnlockRemoved: boolean, options?: { cause?: unknown }) {
+    super(message, options);
+  }
+}
+
+// A password change failed after the escrowed password was removed, and the vault still takes the current password.
+// `biometricUnlockRemoved`: biometric unlock was on, so its credential needs re-arming with the current password.
+export class PasswordNotChangedError extends AppError {
+  constructor(cause: unknown, readonly biometricUnlockRemoved: boolean) {
+    super(isAppError(cause) ? cause.code : AppErrorCode.STORAGE_ERROR, cause instanceof Error && cause.message ? cause.message : 'Something went wrong. Try again.', { cause });
+  }
+}
+
 // The broadcast outcome is unknown (timeout, network error): the tx may still commit, so it must not be re-sent blindly.
 export class TransactionPendingError extends AppError {
   constructor(readonly hash: string, message = 'The transaction was sent but not confirmed yet', options?: { cause?: unknown }) {
