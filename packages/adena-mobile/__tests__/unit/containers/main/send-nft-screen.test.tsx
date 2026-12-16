@@ -19,6 +19,7 @@ import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createSettlementFeed, createStackNavigation } from '../../../helpers/stack-navigation';
+import { journaling } from '../../../helpers/pending-journal';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const FIRST = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -52,10 +53,11 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     onPendingSettled: settlements.onPendingSettled,
   };
+  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore());
   const { Wrapper } = createWrapper({
     nftService,
-    transactionService,
-    pendingBroadcastRepository: new StoragePendingBroadcastRepository(new MemoryKeyValueStore()),
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
+    pendingBroadcastRepository,
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => ownAddress },
     networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK] },
     addressBookService: { getEntriesFor: () => [] },

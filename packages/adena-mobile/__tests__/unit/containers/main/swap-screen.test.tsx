@@ -17,6 +17,7 @@ import { useToastStore } from '../../../../src/stores/toast.store';
 import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
+import { submittedPending } from '../../../helpers/pending-journal';
 
 // Records each sheet's latest props so a test can dismiss it the way a drag or scrim tap does.
 const mockSheetProps = new Map<string, { onClose: () => void }>();
@@ -497,7 +498,7 @@ describe('SwapScreen', () => {
       const { env, account, network, navigation } = await setup();
       let committed = false;
 
-      jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+      jest.spyOn(env.container.swapService, 'submit').mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }));
       jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
         const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
@@ -739,7 +740,7 @@ describe('SwapScreen', () => {
   it('waits for a swap that was only accepted into the mempool instead of reporting it confirmed', async () => {
     const { env, navigation } = await setup();
 
-    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.swapService, 'submit').mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }));
     await pickGns();
     await typeAmount('1');
     await screen.findByText('4.15136', undefined, LOOKUP);
@@ -755,7 +756,7 @@ describe('SwapScreen', () => {
     const { env, account, network, navigation } = await setup();
     let committed = false;
 
-    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.swapService, 'submit').mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }));
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
       const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
@@ -780,7 +781,7 @@ describe('SwapScreen', () => {
     const { env, account, network, navigation } = await setup();
     let committed = false;
 
-    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.swapService, 'submit').mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }));
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
       const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
@@ -811,7 +812,7 @@ describe('SwapScreen', () => {
     let rejectReplacement!: (error: unknown) => void;
 
     jest.spyOn(env.container.swapService, 'submit')
-      .mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false })
+      .mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }))
       .mockReturnValueOnce(new Promise((_, reject) => {
         rejectReplacement = reject;
       }));
@@ -1304,7 +1305,7 @@ describe('SwapScreen pending settlement', () => {
     const { env, account, network } = await setup();
     let failed = false;
 
-    jest.spyOn(env.container.swapService, 'submit').mockResolvedValueOnce({ hash: 'SUBMITTED', height: '0', committed: false });
+    jest.spyOn(env.container.swapService, 'submit').mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }));
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
       const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 

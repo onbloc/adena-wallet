@@ -60,14 +60,14 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
   };
 
   // A send claimed on signing like the send screens do, whose broadcast fails only when `fail` is called.
-  const sendHeld = async (claim: (hash: string, ...rest: [typeof account, typeof network]) => void) => {
+  const sendHeld = async (claim: (hash: string, ...rest: [typeof account, typeof network]) => void, { replacePending = false } = {}) => {
     const draft = await env.container.transactionService.createTransferDraft({ account, network, token: getNativeTokenFor(network), toAddress: address, amount: '1' });
     const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
     let reject: ((error: Error) => void) | undefined;
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementationOnce(() => new Promise((_resolve, fail) => {
       reject = fail;
     }));
-    const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { onSigned: hash => claim(hash, account, network) }));
+    const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { replacePending, onSigned: hash => claim(hash, account, network) }));
 
     for (let tick = 0; tick < 100 && !reject; tick++) {
       await new Promise(resolve => setImmediate(resolve));
@@ -554,5 +554,43 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
       await env.dappApprove('req-1');
       expect(env.gno.state.broadcasts).toHaveLength(1);
     }
+  });
+  it('keeps a settled tx out of the journal when two attempts of the same hash time out after its first sender unmounted', async () => {
+    const env = await setup();
+    const first = await env.screenHook();
+    const heldFirst = await env.sendHeld(first.result.current.claim);
+    const { track: lateTrack } = first.result.current;
+
+    await act(async () => first.unmount());
+
+    // The reopened screen retries the identical draft pinned to the same sequence, which signs to the same hash.
+    const second = await env.screenHook();
+    const heldSecond = await env.sendHeld(second.result.current.claim, { replacePending: true });
+
+    expect(heldSecond.hash).toBe(heldFirst.hash);
+    expect(env.records().map(record => record.hashes)).toEqual([[heldFirst.hash]]);
+
+    const secondError = await heldSecond.fail();
+
+    await act(async () => {
+      second.result.current.track(secondError, env.account, env.network);
+    });
+    expect(env.records().map(record => record.hashes)).toEqual([[heldFirst.hash]]);
+
+    env.gno.state.sequence = '4';
+    await act(async () => {
+      await env.container.transactionService.reconcilePending(env.account, env.network);
+    });
+    expect(env.records()).toEqual([]);
+
+    const firstError = await heldFirst.fail();
+
+    await act(async () => {
+      lateTrack(firstError, env.account, env.network);
+    });
+    expect(env.records()).toEqual([]);
+
+    await env.dappApprove('req-1');
+    expect(env.gno.state.broadcasts).toHaveLength(1);
   });
 });

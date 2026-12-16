@@ -64,9 +64,6 @@ interface Claim {
 
 // The screen that sent each record, by record id; kept apart from the polling entry, which another reconcile may clear.
 const claims = new Map<string, Claim>();
-// Hashes journaled before sending, kept past the screen's lifetime: once one's record is gone it was settled, so a
-// late broadcast result (even one reaching an unmounted screen) never writes it again.
-const journaledHashes = new Set<string>();
 // Settlements already handled: each arrives once as an event and again in the result of the reconcile that made it.
 const delivered = new WeakSet<SettledPending>();
 
@@ -299,7 +296,6 @@ export const usePendingBroadcast = (
     owned.hashes.add(hash);
     owned.inFlight.add(hash);
     claims.set(record.id, owned);
-    journaledHashes.add(hash);
   }, [ownerId, repository]);
 
   // Hands over an outcome that waited for the broadcast results once none is left.
@@ -317,13 +313,13 @@ export const usePendingBroadcast = (
     const key = pendingScope(sender.id, sentNetwork.chainId);
     const claimed = [...claims.entries()].find(([, item]) => item.ownerId === ownerId && item.hashes.has(hash));
     const record = repository.find(sender.id, sentNetwork.chainId, hash);
-    const journaled = journaledHashes.delete(hash);
 
     claimed?.[1].inFlight.delete(hash);
 
-    // Claimed but gone from the journal: a reconcile settled it, whether or not it has published the outcome yet.
-    // It must not be written again; the outcome reaches this screen when it is (or was) published.
-    if ((claimed || journaled) && !record) {
+    // signAndBroadcast journals every tx before sending, so one missing from the journal was settled by a reconcile,
+    // whether or not it has published the outcome yet. It is never written again; a claimed one's outcome reaches
+    // this screen when it is (or was) published.
+    if (!record) {
       if (claimed) {
         settleLanded(...claimed);
       }
@@ -335,17 +331,15 @@ export const usePendingBroadcast = (
       return;
     }
 
-    // TransactionService normally saved it before broadcasting; only write when it is missing.
-    const tracked = record ?? repository.add({ hashes: [hash], accountId: sender.id, chainId: sentNetwork.chainId, createdAt: Date.now() });
-    const current = claims.get(tracked.id);
+    const current = claims.get(record.id);
     const owned = current?.ownerId === ownerId ? current : { ownerId, hashes: new Set<string>(), inFlight: new Set<string>() };
 
-    if (claimed && claimed[0] !== tracked.id) {
+    if (claimed && claimed[0] !== record.id) {
       claims.delete(claimed[0]);
     }
 
     owned.hashes.add(hash);
-    claims.set(tracked.id, owned);
+    claims.set(record.id, owned);
     setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
   }, [ownerId, repository, setEntry, settleLanded, showToast]);
@@ -355,7 +349,6 @@ export const usePendingBroadcast = (
   const release = useCallback((): void => {
     claims.forEach((owned, id) => {
       if (owned.ownerId === ownerId && owned.inFlight.size > 0) {
-        owned.inFlight.forEach(hash => journaledHashes.delete(hash));
         owned.inFlight.clear();
         settleLanded(id, owned);
       }
