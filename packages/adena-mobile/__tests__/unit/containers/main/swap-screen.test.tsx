@@ -8,12 +8,13 @@ import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../../src/queries/query-keys';
+import { POOL_PAGE_SIZE } from '../../../../src/repositories/chain/gno/gno-swap.repository';
 import { BiometricOutcome } from '../../../../src/security/memory-secure-store';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
 import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
-import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
+import { GNOSWAP_API, GnoswapFakeOptions, GNS, installGnoswapFakes, poolsDev, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
@@ -370,6 +371,40 @@ describe('SwapScreen', () => {
     await typeAmount('1');
     expect(await screen.findByText('Retry quote', undefined, LOOKUP)).toBeTruthy();
     expect(screen.queryByText('Insufficient liquidity')).toBeNull();
+  });
+
+  it('reviews the pool route found after the suggested one is refused, and ignores a slower search for an older amount', async () => {
+    // The suggested split is refused; the direct 0.3% pool fills at 4 GNS per GNOT.
+    const { env } = await setup({
+      drySwap: (expression) => {
+        const [, amount, routeArr] = /^DrySwapRoute\("[^"]*", "[^"]*", "(\d+)", "EXACT_IN", "([^"]*)"/.exec(expression) ?? [];
+
+        return routeArr === `${WUGNOT}:${GNS}:3000` ? `("${amount}" string)\n("${BigInt(amount) * 4n}" string)\n(undefined)` : qeval.drySwapMissingPool;
+      },
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => {
+      release = done;
+    });
+    let poolSearches = 0;
+
+    // Only the first pool search (for the amount 1) is held back.
+    env.http.on(`${GNOSWAP_API}/pools?page=1&limit=${POOL_PAGE_SIZE}`, () => {
+      poolSearches += 1;
+
+      return poolSearches === 1 ? gate.then(() => ({ data: poolsDev.data })) : { data: poolsDev.data };
+    });
+    await pickGns();
+    await typeAmount('1');
+    await waitFor(() => expect(poolSearches).toBe(1), LOOKUP);
+    await typeAmount('2');
+    expect(await within(screen.getByTestId('swap-buy')).findByText('48', undefined, LOOKUP)).toBeTruthy();
+    await act(async () => release());
+
+    expect(within(screen.getByTestId('swap-buy')).getByText('48')).toBeTruthy();
+    await press('Review');
+    expect(await screen.findByLabelText(/^You receive \(estimated\), 48 GNS/, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.getByLabelText(/^You pay, 12 GNOT/)).toBeTruthy();
   });
 
   it('stops offering review when a background quote refresh fails, until a retry succeeds', async () => {

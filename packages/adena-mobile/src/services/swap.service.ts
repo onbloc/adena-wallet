@@ -26,7 +26,7 @@ import { Token, TokenType } from '../domain/token';
 import { BroadcastResult, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { SwapDataError } from '../repositories/chain/gno/gno-swap-parsers';
-import { SwapRepository } from '../repositories/chain/swap-repository';
+import { SwapRepository, SwapRouteCandidate, SwapRouteRequest } from '../repositories/chain/swap-repository';
 import { DEX_API_CONFIG, DexApiConfig, DexApiConfigMap, DexSwapConfig, isTokenPath } from '../resources';
 import { AccountService } from './account.service';
 import { EstimateFeeOptions, maxFeeReserve, SignAndBroadcastOptions, TransactionService } from './transaction.service';
@@ -91,6 +91,13 @@ export interface SwapMaxResult {
 }
 
 type SupportedConfig = DexApiConfig & { swap: DexSwapConfig };
+
+// A candidate the router dry run filled, with the exact encoding that was checked.
+interface CheckedRoute {
+  candidate: SwapRouteCandidate;
+  encoded: ReturnType<typeof encodeRoutes>;
+  dry: { amountIn: string; amountOut: string };
+}
 
 const isWrappedNative = (config: DexSwapConfig, token: Token): boolean => token.type === TokenType.NATIVE && token.denom === config.wrappedNative.denom;
 
@@ -242,53 +249,30 @@ export class SwapService {
     }
 
     const request = { inputPath: input.swapPath, outputPath: output.swapPath, exactType, amount };
-    const [{ candidates, exhaustive }, feeBps] = await Promise.all([
-      repository.findRouteCandidates(network, config, request),
-      repository.getRouterFeeBps(network, config).catch(() => null),
-    ]);
-    let transportFailed = false;
-    const results = await Promise.all(candidates.map(async (candidate) => {
-      let encoded: ReturnType<typeof encodeRoutes>;
+    const fee = repository.getRouterFeeBps(network, config).catch(() => null);
+    const suggested = await repository.findSuggestedRoute(network, config, request);
+    let checked = await this.checkCandidates(network, config, repository, request, suggested ? [suggested] : []);
+    let exhaustive = true;
 
-      try {
-        validateRoutes(candidate.routes, request.inputPath, request.outputPath, config.swap.feeTiers, isTokenPath);
-        encoded = encodeRoutes(candidate.routes);
-      }
-      catch {
-        return null;
-      }
+    // A route the router refused or only partly fills sends the search to the pools; an unanswered check
+    // does not, so a timeout never trades the suggested route for a pool route.
+    if (!checked.best && !checked.transportFailed) {
+      const pools = await repository.findPoolCandidates(network, config, request);
 
-      try {
-        const dry = await repository.drySwap(network, config, { ...request, ...encoded });
+      checked = await this.checkCandidates(network, config, repository, request, pools.candidates, checked.tried);
+      exhaustive = pools.exhaustive;
+    }
 
-        if (!this.fills(exactType, amount, dry, hopCount(candidate.routes))) {
-          return null;
-        }
-
-        return { candidate, encoded, dry };
-      }
-      catch (error) {
-        // Only the router's own answer refuses the route; timeouts and transport failures say nothing about it.
-        if (!(error instanceof SwapDataError)) {
-          transportFailed = true;
-        }
-
-        return null;
-      }
-    }));
-    // EXACT_IN keeps the largest output, EXACT_OUT the smallest input.
-    const better = (next: NonNullable<(typeof results)[number]>, current: NonNullable<(typeof results)[number]>): boolean =>
-      exactType === SwapType.EXACT_IN ? BigInt(next.dry.amountOut) > BigInt(current.dry.amountOut) : BigInt(next.dry.amountIn) < BigInt(current.dry.amountIn);
-    const best = results.reduce<(typeof results)[number]>((current, next) => (next && (!current || better(next, current)) ? next : current), null);
+    const { best } = checked;
 
     if (!best) {
       // No liquidity only when every candidate of a full search was refused; any unanswered one leaves a retry.
-      throw transportFailed || !exhaustive
+      throw checked.transportFailed || !exhaustive
         ? new AppError(AppErrorCode.SWAP_QUOTE_FAILED, 'Couldn’t get a quote. Check your connection and try again.')
         : new AppError(AppErrorCode.SWAP_NO_ROUTE, 'Not enough liquidity for this swap');
     }
 
-    const routerFeeBps = feeBps ?? 0;
+    const routerFeeBps = (await fee) ?? 0;
 
     return {
       kind,
@@ -309,6 +293,59 @@ export class SwapService {
       source: best.candidate.source,
       quotedAt: this.now(),
     };
+  }
+
+  // Dry-runs every candidate not in `tried` at once and keeps the best fill: EXACT_IN the largest output,
+  // EXACT_OUT the smallest input.
+  private async checkCandidates(
+    network: Network,
+    config: SupportedConfig,
+    repository: SwapRepository,
+    request: SwapRouteRequest,
+    candidates: SwapRouteCandidate[],
+    tried: ReadonlySet<string> = new Set(),
+  ): Promise<{ best: CheckedRoute | null; transportFailed: boolean; tried: Set<string> }> {
+    const { exactType, amount } = request;
+    const checking = new Set(tried);
+    let transportFailed = false;
+    const results = await Promise.all(candidates.map(async (candidate): Promise<CheckedRoute | null> => {
+      let encoded: ReturnType<typeof encodeRoutes>;
+
+      try {
+        validateRoutes(candidate.routes, request.inputPath, request.outputPath, config.swap.feeTiers, isTokenPath);
+        encoded = encodeRoutes(candidate.routes);
+      }
+      catch {
+        return null;
+      }
+
+      const key = `${encoded.routeArr}|${encoded.quoteArr}`;
+
+      if (checking.has(key)) {
+        return null;
+      }
+
+      checking.add(key);
+
+      try {
+        const dry = await repository.drySwap(network, config, { ...request, ...encoded });
+
+        return this.fills(exactType, amount, dry, hopCount(candidate.routes)) ? { candidate, encoded, dry } : null;
+      }
+      catch (error) {
+        // Only the router's own answer refuses the route; timeouts and transport failures say nothing about it.
+        if (!(error instanceof SwapDataError)) {
+          transportFailed = true;
+        }
+
+        return null;
+      }
+    }));
+    const better = (next: CheckedRoute, current: CheckedRoute): boolean =>
+      exactType === SwapType.EXACT_IN ? BigInt(next.dry.amountOut) > BigInt(current.dry.amountOut) : BigInt(next.dry.amountIn) < BigInt(current.dry.amountIn);
+    const best = results.reduce<CheckedRoute | null>((current, next) => (next && (!current || better(next, current)) ? next : current), null);
+
+    return { best, transportFailed, tried: checking };
   }
 
   // Exact-in must consume the whole input (a partial fill means no liquidity); exact-out must deliver
