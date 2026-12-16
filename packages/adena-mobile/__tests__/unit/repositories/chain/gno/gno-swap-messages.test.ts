@@ -59,36 +59,36 @@ describe('buildSwapMessages', () => {
     expect(messages[2]).toEqual(call('gno.land/r/gnoland/wugnot', 'Withdraw', ['240000']));
   });
 
-  it('prefers a curated approve route of the token realm', () => {
+  it('approves directly on the token realm with its trusted layout', () => {
     const [approve] = buildSwapMessages(base({
-      input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args: ['$spender', '$amount'] } },
+      input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args: ['$spender', '$amount'] }, callLayout: 'token' },
       output: { native: false, swapPath: WUGNOT },
     }));
 
     expect(approve).toEqual(call('gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '1000000']));
   });
 
-  it('accepts the registry symbol as an approve route selector', () => {
+  it('passes the registry symbol first for a factory token', () => {
+    const PERUN = 'gno.land/r/demo/defi/grc20factory.PERUN';
     const [approve] = buildSwapMessages(base({
-      input: { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args: ['GNS', '$spender', '$amount'] } },
+      input: { native: false, swapPath: PERUN, approveRoute: { name: 'Approve', args: ['PERUN', '$spender', '$amount'] }, callLayout: 'factory' },
       output: { native: false, swapPath: WUGNOT },
     }));
 
-    expect(approve).toEqual(call('gno.land/r/gnoswap/gns', 'Approve', ['GNS', ROUTER_ADDRESS, '1000000']));
+    expect(approve).toEqual(call('gno.land/r/demo/defi/grc20factory', 'Approve', ['PERUN', ROUTER_ADDRESS, '1000000']));
   });
 
-  it('approves through the registry unless the route is Approve binding exactly the spender and the amount', () => {
-    const routes = [
-      ...[['$spender'], ['$amount'], [ROUTER_ADDRESS, '$amount'], ['$spender', '1000000000000'], ['$spender', '$amount', '$spender'], ['$to', '$amount'], ['0000001', '$spender', '$amount']]
-        .map(args => ({ name: 'Approve', args })),
-      { name: 'Transfer', args: ['$spender', '$amount'] },
+  it('approves through the registry unless the route matches the trusted layout', () => {
+    const inputs: SwapMessagesInput['input'][] = [
+      ...[['$spender'], ['$amount'], [ROUTER_ADDRESS, '$amount'], ['$spender', '1000000000000'], ['$spender', '$amount', '$spender'], ['$to', '$amount'], ['$amount', '$spender'], ['GNS', '$spender', '$amount'], ['0000001', '$spender', '$amount']]
+        .map(args => ({ native: false, swapPath: GNS, approveRoute: { name: 'Approve', args }, callLayout: 'token' as const })),
+      { native: false, swapPath: GNS, approveRoute: { name: 'Transfer', args: ['$spender', '$amount'] }, callLayout: 'token' },
+      { native: false, swapPath: GNS, approveRoute: { name: 'Approve', args: ['$spender', '$amount'] } },
+      { native: false, swapPath: GNS, callLayout: 'token' },
     ];
 
-    for (const approveRoute of routes) {
-      const [approve] = buildSwapMessages(base({
-        input: { native: false, swapPath: GNS, approveRoute },
-        output: { native: false, swapPath: WUGNOT },
-      }));
+    for (const input of inputs) {
+      const [approve] = buildSwapMessages(base({ input, output: { native: false, swapPath: WUGNOT } }));
 
       expect(approve.type).toBe(GnoMessageType.VM_RUN);
       expect(JSON.stringify(approve)).toContain(`grc20reg0.Approve(0, cur, \\"${GNS}\\", address(\\"${ROUTER_ADDRESS}\\"), 1000000)`);
@@ -123,7 +123,7 @@ describe('buildSwapMessages', () => {
     it('GRC20 -> GRC20 approves and clears through the token route', () => {
       const approveRoute = { name: 'Approve', args: ['$spender', '$amount'] };
 
-      expect(buildSwapMessages(exactOut({ input: { native: false, swapPath: GNS, approveRoute }, output: { native: false, swapPath: GNOMIC } }))).toEqual([
+      expect(buildSwapMessages(exactOut({ input: { native: false, swapPath: GNS, approveRoute, callLayout: 'token' }, output: { native: false, swapPath: GNOMIC } }))).toEqual([
         call('gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '967744']),
         swap(GNS, GNOMIC),
         call('gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '0']),

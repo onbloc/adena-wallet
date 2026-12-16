@@ -26,6 +26,8 @@ export interface GnoswapFakeOptions {
   grc20Balances?: Record<string, string>;
   // On-chain decimals per token path (defaults to 6).
   decimals?: Record<string, number>;
+  // On-chain name and symbol per token path (default to the key's symbol).
+  labels?: Record<string, { name: string; symbol: string }>;
   // Raw `/pools` data served as page 1 (later pages are empty); `null` makes the pools API fail.
   pools?: unknown | null;
   // Raw `/pools` data per page, overriding `pools`; pages past the list are empty.
@@ -92,8 +94,9 @@ export const installGnoswapFakes = (env: TestEnv, options: GnoswapFakeOptions = 
     if (expression.includes('GetDecimals()')) {
       return keysOf(expression).map((key) => {
         const symbol = key.slice(key.lastIndexOf('.') + 1);
+        const labels = options.labels?.[key] ?? { name: symbol, symbol };
 
-        return `("${symbol}" string)\n("${symbol}" string)\n(${options.decimals?.[key] ?? 6} int)`;
+        return `("${labels.name}" string)\n("${labels.symbol}" string)\n(${options.decimals?.[key] ?? 6} int)`;
       }).join('\n');
     }
 

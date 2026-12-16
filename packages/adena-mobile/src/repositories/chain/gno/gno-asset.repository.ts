@@ -4,7 +4,7 @@ import { AppError, AppErrorCode } from '../../../core/errors';
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token, TokenType } from '../../../domain/token';
 import { OnblocApiClient } from '../../../infrastructure/http/onbloc-api.client';
-import { getGrc20RegistryConfig, getNativeTokenFor, getWrappedNativeTokenPath, withWrappedNativeDecimals } from '../../../resources';
+import { getGrc20CallLayout, getGrc20RegistryConfig, getNativeTokenFor, getWrappedNativeTokenPath, withWrappedNativeDecimals } from '../../../resources';
 import { parseCoin } from '../../../utils/amount';
 import { AssetRepository, BuiltTransfer, RegistryPage, TransferParams } from '../asset-repository';
 import { verifyChainToken } from './gno-chain-token';
@@ -179,6 +179,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
         toAddress,
         amount,
         route: routes[verified.id]?.transfer,
+        layout: getGrc20CallLayout(network.chainId, verified.id),
         config: getGrc20RegistryConfig(network.chainId),
       })],
       token: verified,

@@ -5,6 +5,7 @@ import { OnblocApiClient } from '../../../../../src/infrastructure/http/onbloc-a
 import { GnoAssetRepository } from '../../../../../src/repositories/chain/gno/gno-asset.repository';
 import { GnoGrc20Registry } from '../../../../../src/repositories/chain/gno/gno-grc20-registry';
 import { GnoTokenResourceRepository } from '../../../../../src/repositories/chain/gno/gno-token-resource.repository';
+import * as resources from '../../../../../src/resources';
 import { BUILT_IN_NETWORKS, getNativeTokenFor } from '../../../../../src/resources';
 import { createFakeGnoProvider } from '../../../../helpers/fake-gno-provider';
 import { FakeHttpClient } from '../../../../helpers/fake-http';
@@ -241,6 +242,8 @@ describe('GnoAssetRepository', () => {
     const curatedRoute = (http: FakeHttpClient, transfer: unknown) =>
       withCurated(http, [{ name: 'Foo', symbol: 'FOO', decimals: 6, pkg_path: 'gno.land/r/demo/foo', routes: { funcs: { transfer } } }]);
     const messagesOf = async (repository: GnoAssetRepository, token: Token = fooToken) => (await repository.buildTransfer({ ...params, token })).messages;
+    // FOO is not bundled; these tests give it a trusted layout.
+    const trustLayout = (layout: resources.Grc20CallLayout) => jest.spyOn(resources, 'getGrc20CallLayout').mockImplementation((_, key) => (key === FOO ? layout : undefined));
 
     it('sends native coins with MsgSend', async () => {
       await expect(setup().repository.buildTransfer({ ...params, token: native })).resolves.toEqual({
@@ -249,9 +252,10 @@ describe('GnoAssetRepository', () => {
       });
     });
 
-    it('uses the curated transfer route', async () => {
+    it('calls the token realm directly with its trusted layout and a matching route', async () => {
       const { repository, http } = setupFoo();
 
+      trustLayout('token');
       curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
       await expect(repository.buildTransfer({ ...params, token: fooToken })).resolves.toEqual({
         messages: [{
@@ -265,6 +269,7 @@ describe('GnoAssetRepository', () => {
     it('calls the realm named by the token id, whatever pkgPath the token carries', async () => {
       const { repository, http } = setupFoo();
 
+      trustLayout('token');
       curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
 
       for (const pkgPath of [undefined, 'gno.land/r/evil/foo']) {
@@ -287,8 +292,17 @@ describe('GnoAssetRepository', () => {
       await expect(messagesOf(failing.repository)).resolves.toMatchObject([{ type: '/vm.m_run' }]);
     });
 
-    it('falls back to the registry when the curated route could move something other than the review shows', async () => {
+    it('falls back to the registry for a matching route of a token without a trusted layout', async () => {
+      const { repository, http } = setupFoo();
+
+      curatedRoute(http, { name: 'Transfer', args: ['$to', '$amount'] });
+      await expect(messagesOf(repository)).resolves.toMatchObject([{ type: '/vm.m_run' }]);
+    });
+
+    it('falls back to the registry when the curated route disagrees with the trusted layout', async () => {
+      trustLayout('token');
       const routes = [
+        { name: 'Transfer', args: ['$amount', '$to'] },
         { name: 'Transfer', args: ['$to'] },
         { name: 'Transfer', args: ['$amount'] },
         { name: 'Transfer', args: ['g1attacker', '$amount'] },
@@ -310,9 +324,10 @@ describe('GnoAssetRepository', () => {
       }
     });
 
-    it('accepts a token selector equal to the registry symbol', async () => {
+    it('passes the registry symbol first for a factory-layout token', async () => {
       const { repository, http } = setupFoo();
 
+      trustLayout('factory');
       curatedRoute(http, { name: 'Transfer', args: ['FOO', '$to', '$amount'] });
       await expect(messagesOf(repository)).resolves.toMatchObject([{ type: '/vm.m_call', value: { func: 'Transfer', args: ['FOO', 'g1to', '1000'] } }]);
     });
@@ -364,6 +379,25 @@ describe('GnoAssetRepository', () => {
       // Listed with anything but the native decimals, it is blocked; on a chain without it the registry decimals apply.
       await expect(repository.buildTransfer({ ...params, network: gnoland, token: { ...wugnot, decimals: 0 } })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
       await expect(repository.buildTransfer({ ...params, network: { ...network, id: 'no-dex', chainId: 'other-1' }, token: wugnot })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+    });
+
+    it('names wugnot by its registry labels, not stale listed ones', async () => {
+      const { repository, gno, http } = setup();
+      const gnoland = { ...network, id: 'gnoland-1' };
+      const stale = { ...wugnot, networkId: 'gnoland-1', name: 'Old Wrapped', symbol: 'OLDW' };
+
+      gno.state.evaluate = () => '("Wrapped GNOT" string)\n("WGNOT" string)\n(0 int)';
+      withCurated(http, [{ name: 'Old Wrapped', symbol: 'OLDW', decimals: 6, pkg_path: 'gno.land/r/gnoland/wugnot', routes: { funcs: { transfer: { name: 'Transfer', args: ['$to', '$amount'] } } } }]);
+
+      await expect(repository.buildTransfer({ ...params, network: gnoland, token: stale })).resolves.toMatchObject({
+        token: { id: WUGNOT, decimals: 6, symbol: 'WGNOT', name: 'Wrapped GNOT' },
+      });
+
+      // Unusable or missing registry labels block it like any other GRC20.
+      for (const entry of ['("Wrapped GNOT" string)\n("W GNOT" string)\n(0 int)', '("" string)\n("" string)\n(0 int)']) {
+        gno.state.evaluate = () => entry;
+        await expect(repository.buildTransfer({ ...params, network: gnoland, token: stale })).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+      }
     });
 
     it('blocks a token the registry does not know, and unparseable ids', async () => {

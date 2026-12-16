@@ -370,6 +370,22 @@ describe('SwapService', () => {
       await expectCode(service.prepare({ account, network, input: { ...wugnot, decimals: 0 }, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
     });
 
+    it('shows the registry labels of wugnot instead of the listed ones', async () => {
+      const labels = { [WUGNOT]: { name: 'Wrapped GNOT', symbol: 'WGNOT' } };
+      const { service, network, account, gnot, tokens } = await setup({ decimals: { [WUGNOT]: 0 }, labels });
+      const wugnot = { ...tokens.find(token => token.id === WUGNOT)!, name: 'Old Wrapped', symbol: 'OLDW' };
+      const quote = await service.getQuote({ network, input: wugnot, output: gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expect(service.prepare({ account, network, input: wugnot, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ input: { id: WUGNOT, decimals: 6, name: 'Wrapped GNOT', symbol: 'WGNOT' } });
+
+      const unusable = await setup({ decimals: { [WUGNOT]: 0 }, labels: { [WUGNOT]: { name: 'Wrapped GNOT', symbol: 'W GNOT' } } });
+      const listed = unusable.tokens.find(token => token.id === WUGNOT)!;
+      const unusableQuote = await unusable.service.getQuote({ network: unusable.network, input: listed, output: unusable.gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expectCode(unusable.service.prepare({ account: unusable.account, network: unusable.network, input: listed, output: unusable.gnot, quote: unusableQuote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
+    });
+
     it('wraps into and routes to wugnot although its registry reports 0', async () => {
       const { service, network, account, gnot, gns, tokens } = await setup({ decimals: { [WUGNOT]: 0 }, grc20Balances: { [GNS]: '100000000' } });
       const wugnot = tokens.find(token => token.id === WUGNOT)!;

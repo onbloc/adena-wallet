@@ -5,6 +5,7 @@ import atomoneNetworks from './chains/atomone-networks.json';
 import gnoNetworks from './chains/gno-networks.json';
 import dexApis from './dex/dex-apis.json';
 import onrampProviders from './onramp/onramp-providers.json';
+import grc20CallLayouts from './tokens/grc20-call-layouts.json';
 import grc20Registry from './tokens/grc20reg.json';
 import nativeTokens from './tokens/native-tokens.json';
 import priceBindings from './tokens/price-bindings.json';
@@ -158,6 +159,20 @@ const GRC20_REGISTRY = grc20Registry as Record<string, Grc20RegistryConfig>;
 
 export const getGrc20RegistryConfig = (chainId: string): Grc20RegistryConfig =>
   GRC20_REGISTRY[chainId] ?? GRC20_REGISTRY.default;
+
+// Argument layouts of direct token-realm calls, checked against each realm's exported signatures:
+// "token" is a single-token realm's Transfer(to, amount) / Approve(spender, amount); "factory" passes the symbol first.
+export type Grc20CallLayout = 'token' | 'factory';
+
+const GRC20_CALL_LAYOUTS = new Map(Object.entries(grc20CallLayouts as Record<string, Record<string, string>>)
+  .map(([chainId, layouts]) => [chainId, new Map(Object.entries(layouts))]));
+
+// The trusted layout of a token by chain id and registry key; tokens without one take the registry path.
+export const getGrc20CallLayout = (chainId: string, registryKey: string): Grc20CallLayout | undefined => {
+  const layout = GRC20_CALL_LAYOUTS.get(chainId)?.get(registryKey);
+
+  return layout === 'token' || layout === 'factory' ? layout : undefined;
+};
 
 export const PRICE_CONFIG = priceBindings as PriceConfig;
 

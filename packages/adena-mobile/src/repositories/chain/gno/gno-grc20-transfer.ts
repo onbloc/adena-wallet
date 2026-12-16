@@ -1,4 +1,4 @@
-import { Grc20RegistryConfig } from '../../../resources';
+import { Grc20CallLayout, Grc20RegistryConfig } from '../../../resources';
 import { GnoMessage, GnoMessageType } from './gno-messages';
 import { gnoLiteral } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
@@ -6,77 +6,57 @@ import { Grc20RouteFunc } from './gno-token-resource.repository';
 
 export interface Grc20TransferInput {
   caller: string;
-  // "{pkgPath}.{symbol}": the only source of the realm a route calls.
+  // "{pkgPath}.{symbol}": the only source of the realm a direct call targets.
   registryKey: string;
   toAddress: string;
   amount: string;
   route?: Grc20RouteFunc;
+  layout?: Grc20CallLayout;
   config: Grc20RegistryConfig;
 }
 
-const PLACEHOLDERS = new Set(['to', 'from', 'spender', 'owner', 'amount']);
+// Direct-call args built from the token's trusted layout, never from the route: the curated route only opts in,
+// and must call `func` with exactly that layout. Anything else takes the registry path.
+export const directCallArgs = (
+  layout: Grc20CallLayout | undefined,
+  route: Grc20RouteFunc | undefined,
+  func: 'Transfer' | 'Approve',
+  registryKey: string,
+  target: string,
+  amount: string,
+): string[] | null => {
+  const symbol = parseRegistryKey(registryKey)?.symbol;
 
-// Resolves "$to"/"$amount" placeholders; unknown or empty placeholders abort the route.
-export const resolveRouteArgs = (route: Grc20RouteFunc, values: Record<string, string | undefined>): string[] | null => {
-  const resolved: string[] = [];
-
-  for (const arg of route.args) {
-    if (arg.startsWith('$$')) {
-      resolved.push(arg.slice(1));
-      continue;
-    }
-
-    if (!arg.startsWith('$')) {
-      resolved.push(arg);
-      continue;
-    }
-
-    const key = arg.slice(1);
-    const value = PLACEHOLDERS.has(key) ? values[key] : undefined;
-
-    if (!value) {
-      return null;
-    }
-
-    resolved.push(value);
+  if (!layout || !route || !symbol || symbol.startsWith('$') || !target || !amount) {
+    return null;
   }
 
-  return resolved;
-};
+  const placeholder = func === 'Transfer' ? '$to' : '$spender';
+  const template = layout === 'factory' ? [symbol, placeholder, '$amount'] : [placeholder, '$amount'];
+  const agrees = route.name === func && route.args.length === template.length && route.args.every((arg, index) => arg === template[index]);
 
-type RouteValues = Partial<Record<'to' | 'from' | 'spender' | 'owner' | 'amount', string>>;
+  if (!agrees) {
+    return null;
+  }
 
-// A curated route is used only when it calls `func`, binds every given value exactly once with no other
-// placeholder, and its only literal is the registry key's symbol (a token selector such as grc20factory's).
-// Anything else, e.g. an opaque selector that could name another token of the realm, takes the registry path.
-export const resolveTokenRouteArgs = (route: Grc20RouteFunc, func: string, registryKey: string, values: RouteValues): string[] | null => {
-  const symbol = parseRegistryKey(registryKey)?.symbol;
-  const placeholders = route.args.filter(arg => arg.startsWith('$') && !arg.startsWith('$$')).map(arg => arg.slice(1));
-  const literals = route.args.filter(arg => !arg.startsWith('$') || arg.startsWith('$$')).map(arg => (arg.startsWith('$$') ? arg.slice(1) : arg));
-  const keys = Object.keys(values) as (keyof RouteValues)[];
-  const bound = route.name === func
-    && placeholders.length === keys.length
-    && keys.every(key => Boolean(values[key]) && placeholders.filter(placeholder => placeholder === key).length === 1)
-    && literals.every(literal => literal === symbol);
-
-  return bound ? resolveRouteArgs(route, values) : null;
+  return layout === 'factory' ? [symbol, target, amount] : [target, amount];
 };
 
 // Same precedence as the extension: token route, chain helper realm, then a registry MsgRun.
 export const buildGrc20TransferMessage = (input: Grc20TransferInput): GnoMessage => {
-  const { caller, registryKey, toAddress, amount, route, config } = input;
+  const { caller, registryKey, toAddress, amount, route, layout, config } = input;
   const pkgPath = parseRegistryKey(registryKey)?.pkgPath;
 
   if (!pkgPath) {
     throw new Error('invalid GRC20 token key');
   }
 
-  const routeArgs = route ? resolveTokenRouteArgs(route, 'Transfer', registryKey, { to: toAddress, amount }) : null;
+  const directArgs = directCallArgs(layout, route, 'Transfer', registryKey, toAddress, amount);
 
-  if (route && routeArgs) {
+  if (directArgs) {
     return {
       type: GnoMessageType.VM_CALL,
-      value: { caller, send: '', max_deposit: '', pkg_path: pkgPath, func: route.name, args: routeArgs },
+      value: { caller, send: '', max_deposit: '', pkg_path: pkgPath, func: 'Transfer', args: directArgs },
     };
   }
 

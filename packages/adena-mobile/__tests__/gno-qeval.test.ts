@@ -1,4 +1,4 @@
-import { buildGrc20TransferMessage, resolveRouteArgs } from '../src/repositories/chain/gno/gno-grc20-transfer';
+import { buildGrc20TransferMessage } from '../src/repositories/chain/gno/gno-grc20-transfer';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from '../src/repositories/chain/gno/gno-qeval';
 import { parseRegistryKey, stripTokenSequence } from '../src/repositories/chain/gno/gno-token-key';
 import { getGrc20RegistryConfig } from '../src/resources';
@@ -41,16 +41,12 @@ describe('GRC20 transfer messages', () => {
     config: getGrc20RegistryConfig('gnoland-1'),
   };
 
-  it('prefers the token route', () => {
-    expect(buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args: ['$to', '$amount'] } })).toEqual({
+  it('prefers the token route when the token has a trusted layout', () => {
+    expect(buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args: ['$to', '$amount'] }, layout: 'token' })).toEqual({
       type: '/vm.m_call',
       value: { caller: 'g1caller', send: '', max_deposit: '', pkg_path: 'gno.land/r/demo/foo', func: 'Transfer', args: ['g1to', '1500'] },
     });
-  });
-
-  it('rejects routes with unknown placeholders', () => {
-    expect(resolveRouteArgs({ name: 'Transfer', args: ['$reciever'] }, { to: 'g1to' })).toBeNull();
-    expect(resolveRouteArgs({ name: 'Transfer', args: ['$$literal'] }, {})).toEqual(['$literal']);
+    expect(buildGrc20TransferMessage({ ...base, route: { name: 'Transfer', args: ['$to', '$amount'] } }).type).toBe('/vm.m_run');
   });
 
   it('uses the helper realm when configured', () => {

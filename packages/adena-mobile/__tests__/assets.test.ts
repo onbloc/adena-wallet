@@ -88,7 +88,7 @@ describe('TokenService', () => {
     await expect(container.tokenService.getBalances(account, network, tokens)).resolves.toEqual({ ugnot: '2500000', [PERUN]: '7000000' });
   });
 
-  it('builds GRC20 transfers from the curated route, wugnot with the native decimals its registry lacks', async () => {
+  it('builds GRC20 transfers from the trusted layout, wugnot with the native decimals its registry lacks', async () => {
     const { container, account, network, gno } = await setup();
     const wugnot = { id: WUGNOT, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'wGNOT', symbol: 'wugnot', decimals: 6, pkgPath: 'gno.land/r/gnoland/wugnot', isNative: false };
 
@@ -96,7 +96,8 @@ describe('TokenService', () => {
     const { draft, token } = await container.transactionService.prepareTransfer({ account, network, token: wugnot, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
 
     expect(draft.messages[0]).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Transfer', args: ['g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', '10'] } });
-    expect(token).toEqual(wugnot);
+    // The registry labels replace the listed ones.
+    expect(token).toEqual({ ...wugnot, name: 'wrapped GNOT' });
   });
 
   it('prepares a GRC20 send under the registry symbol and name', async () => {
