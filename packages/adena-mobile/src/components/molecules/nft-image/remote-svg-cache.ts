@@ -1,22 +1,12 @@
-import { parse } from 'react-native-svg';
+import { fetchLimitedText } from '../../../infrastructure/http/fetch-limited-text';
+import { MAX_SVG_BYTES, parseSafeSvg } from '../../../utils/safe-svg';
 
 // Loaded artwork of remote SVGs, so a card mounted again (e.g. lifted above the
 // long-press menu) draws what is already on screen instead of fetching it anew.
 const MAX_UNUSED_ENTRIES = 32;
+// A host that never finishes the body must not keep the artwork loading forever.
+const SVG_LOAD_TIMEOUT_MS = 15_000;
 
-// The parser accepts a document cut off before its closing tags, and draws it
-// empty. A closing tag that matches no open element throws, so one appended
-// after the document fails exactly when the <svg> root was left open.
-const END_CHECK = '</adena-end-check>';
-
-const isCompleteSvg = (xml: string): boolean => {
-  try {
-    return parse(`${xml}${END_CHECK}`)?.tag === 'svg';
-  }
-  catch {
-    return false;
-  }
-};
 const loaded = new Map<string, string>();
 const loading = new Map<string, Promise<string>>();
 // Mounted images per URI; their artwork is never evicted while they show it.
@@ -58,13 +48,6 @@ export const retainSvg = (uri: string): (() => void) => {
   };
 };
 
-// Forgets artwork that could not be drawn, so a retry fetches it again.
-export const evictLoadedSvg = (uri: string, xml: string): void => {
-  if (loaded.get(uri) === xml) {
-    loaded.delete(uri);
-  }
-};
-
 // Fetches once per URI, shares an in-flight request, and keeps only successes so a retry fetches again.
 export const loadSvg = (uri: string): Promise<string> => {
   const hit = loaded.get(uri);
@@ -79,19 +62,13 @@ export const loadSvg = (uri: string): Promise<string> => {
     return pending;
   }
 
-  const request = fetch(uri)
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Failed to load ${uri}: ${response.status}`);
-      }
-
-      return response.text();
-    })
+  const request = fetchLimitedText(uri, { maxBytes: MAX_SVG_BYTES, timeoutMs: SVG_LOAD_TIMEOUT_MS })
     .then((xml) => {
-      // A 200 without a whole <svg> document (blank body, HTML error page, a
-      // truncated download) is a failed load: it must not be cached, so a retry refetches.
-      if (!isCompleteSvg(xml)) {
-        throw new Error(`No complete SVG in ${uri}`);
+      // A 200 without a whole, drawable <svg> document (blank body, HTML error page, a
+      // truncated or over-complex download) is a failed load: it is not cached, so a retry refetches.
+      // The markup is kept rather than the parsed tree, which is far larger.
+      if (parseSafeSvg(xml) === null) {
+        throw new Error(`No drawable SVG in ${uri}`);
       }
 
       loaded.delete(uri);
