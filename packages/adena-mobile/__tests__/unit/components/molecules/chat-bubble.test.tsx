@@ -83,6 +83,25 @@ describe('ChatBubble', () => {
     expect(screen.getByText('Some NFTs are not shown.')).toBeTruthy();
   });
 
+  it('sends the swap line the reply asks for with one tap, only when it can be sent', async () => {
+    const onSendLine = jest.fn();
+    const line = '10 GNOT -> gno.land/r/gnoswap/gns.GNS';
+    const text = `To confirm, send \`${line}\` as your next message.`;
+    const { rerender } = await render(<ChatBubble message={message({ text })} onSendLine={onSendLine} />);
+
+    await fireEvent.press(screen.getByLabelText(`Send ${line}`));
+    expect(onSendLine).toHaveBeenCalledWith(line);
+
+    await rerender(<ChatBubble message={message({ text })} onSendLine={onSendLine} sendLineDisabled />);
+    expect(screen.getByLabelText(`Send ${line}`)).toBeDisabled();
+
+    await rerender(<ChatBubble message={message({ text, streaming: true })} onSendLine={onSendLine} />);
+    expect(screen.queryByTestId('chat-confirm-line')).toBeNull();
+
+    await rerender(<ChatBubble message={message({ text })} />);
+    expect(screen.queryByTestId('chat-confirm-line')).toBeNull();
+  });
+
   it('draws a ranking as rows under its title', async () => {
     const ranking = {
       title: 'Most active NFT collections',

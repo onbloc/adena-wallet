@@ -2,10 +2,12 @@ import React, { ReactElement } from 'react';
 import { View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
+import { swapConfirmationLines } from '../../../utils/swap-confirmation';
 import { Icon, Spinner, Text } from '../../atoms';
 import { ChatDraftView, ChatMessageView, ChatSwapView, ChatToolView } from '../../view-models';
 import { ActivityList } from '../activity-list';
 import { ChatAssetList, ChatOwnerLabel } from '../chat-asset-list';
+import { ChatConfirmLine } from '../chat-confirm-line';
 import { ChatDraftCard } from '../chat-draft-card';
 import { ChatLookupCard } from '../chat-lookup-card';
 import { ChatNftGrid } from '../chat-nft-grid';
@@ -28,6 +30,9 @@ export interface ChatBubbleProps {
   // For the transaction card: copy a full value, open the explorer.
   onCopyValue?: (value: string, message?: string) => void;
   onOpenExplorer?: (url: string) => void;
+  // Sends a line the reply asked the user to send back (a swap's terms); without it the line is only text.
+  onSendLine?: (line: string) => void;
+  sendLineDisabled?: boolean;
 }
 
 const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
@@ -45,7 +50,7 @@ const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
 };
 
 // Structured cards replace the assistant's raw reply.
-export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatBubbleProps): ReactElement => {
+export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer, onSendLine, sendLineDisabled }: ChatBubbleProps): ReactElement => {
   const styles = useStyles();
   const isUser = message.role === 'user';
   const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.lookup || message.ranking || message.drafts?.length || message.swap);
@@ -58,6 +63,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
     || (message.tools?.filter(tool => tool.drawn).length === 1 && !message.tools.some(tool => tool.status !== 'running' && !tool.drawn)),
   );
   const hasBody = !repeatsCard && (message.text.length > 0 || message.streaming);
+  const confirmLines = onSendLine && !isUser && !message.streaming ? swapConfirmationLines(message.text) : [];
   const handleReview = (draft: ChatDraftView): void => onReviewDraft?.(draft.id);
   const handleDismiss = (draft: ChatDraftView): void => onDismissDraft?.(draft.id);
 
@@ -70,6 +76,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
             : <Text variant='body' color='secondary' accessibilityLabel='Assistant is typing' testID='chat-typing'>…</Text>}
         </View>
       )}
+      {confirmLines.map(line => <ChatConfirmLine key={line} line={line} disabled={sendLineDisabled} onPress={onSendLine!} />)}
       {message.tools && message.tools.length > 0 && (
         <View style={styles.tools}>
           {message.tools.map(tool => <ToolChip key={tool.id} tool={tool} />)}

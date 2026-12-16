@@ -22,6 +22,8 @@ export interface ChatProps {
   sendDisabled?: boolean;
   sendNotice?: string;
   onSend: () => void;
+  // Sends a line of the latest reply the user is asked to send back (a swap's terms) as their own message.
+  onSendLine?: (line: string) => void;
   onStop: () => void;
   // Only enabled when there are messages and no reply is streaming.
   onNewChat: () => void;
@@ -52,6 +54,21 @@ export interface ChatProps {
   onSelectSuggestion?: (text: string) => void;
 }
 
+// The latest reply that has words, while the user has not answered it: only its lines can be confirmed with a tap.
+const unansweredReplyId = (messages: ChatMessageView[]): string | undefined => {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') {
+      return undefined;
+    }
+
+    if (messages[index].text.length > 0) {
+      return messages[index].id;
+    }
+  }
+
+  return undefined;
+};
+
 const keyExtractor = (message: ChatMessageView): string => message.id;
 
 // Lets a card finish laying out its image before the list scrolls to the end.
@@ -75,6 +92,7 @@ export const Chat = ({
   sendDisabled,
   sendNotice,
   onSend,
+  onSendLine,
   onStop,
   onNewChat,
   onBack,
@@ -115,8 +133,10 @@ export const Chat = ({
     return (): void => clearTimeout(timer);
   }, [artworkKey]);
 
+  const confirmableId = unansweredReplyId(messages);
+
   const renderMessage = ({ item }: { item: ChatMessageView }): ReactElement => {
-    const bubble = <ChatBubble message={item} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />;
+    const bubble = <ChatBubble message={item} onSendLine={item.id === confirmableId ? onSendLine : undefined} sendLineDisabled={sending || sendDisabled} onReviewDraft={onReviewDraft} onDismissDraft={onDismissDraft} onViewActivity={onOpenActivity} onOpenNft={onOpenNft} onOpenTransaction={onOpenTransaction} onOpenAsset={onOpenAsset} onOpenSwap={onOpenSwap} onCopyValue={onCopyValue} onOpenExplorer={onOpenExplorer} />;
     const entries = sessions?.entries.get(item.id);
 
     return sessions && entries

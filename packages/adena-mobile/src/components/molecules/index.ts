@@ -13,6 +13,7 @@ export * from './card';
 export * from './chat-asset-list';
 export * from './chat-bubble';
 export * from './chat-composer';
+export * from './chat-confirm-line';
 export * from './chat-draft-card';
 export * from './chat-lookup-card';
 export * from './chat-nft-grid';

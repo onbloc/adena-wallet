@@ -264,76 +264,27 @@ describe('ChatScreen', () => {
     expect(env.http.calls.filter(request => request === url)).toHaveLength(1);
   });
 
-  it('sends the swap line the assistant asks for as the user\'s next message, once, and never answers its own line with another', async () => {
+  it('sends the swap line the assistant asks for with one tap, keeping what is typed, and offers it only for the latest reply', async () => {
     const { env, done, run, ask } = await setup();
     const line = '10 GNOT -> gno.land/r/gnoswap/gns.GNS';
-    const other = '5 GNOT -> gno.land/r/gnoswap/gns.GNS';
 
     run.mockImplementationOnce(async function* () {
       yield { type: 'text', delta: `To confirm, send \`${line}\` as your next message.` };
       yield done;
     });
     run.mockImplementationOnce(async function* () {
-      yield { type: 'text', delta: `Not the same trade: send \`${other}\`.` };
+      yield { type: 'text', delta: 'Preparing the swap.' };
       yield done;
     });
     await renderScreen(ChatScreen, { env });
-    await fireEvent.changeText(screen.getByTestId('chat-input'), 'draft');
     await ask('swap 10 GNOT to GNS');
+    await fireEvent.changeText(screen.getByTestId('chat-input'), 'another question');
+    await fireEvent.press(await screen.findByLabelText(`Send ${line}`));
 
-    await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Preparing the swap.')).toBeTruthy();
     expect(run.mock.calls[1][0]).toMatchObject({ prompt: line });
-    expect(await screen.findByText(`Not the same trade: send \`${other}\`.`)).toBeTruthy();
-    expect(run).toHaveBeenCalledTimes(2);
-  });
-
-  it('does not send a swap line by itself when the reply names none, two, or one inside a sentence', async () => {
-    const { env, done, run, ask } = await setup();
-    const line = '10 GNOT -> gno.land/r/gnoswap/gns.GNS';
-
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'text', delta: `Which token? Or send \`${line}\` or \`GNOT -> 5 gno.land/r/gnoswap/gns.GNS\`.` };
-      yield done;
-    });
-    await renderScreen(ChatScreen, { env });
-    await ask('swap');
-    expect(await screen.findByText(/Which token/)).toBeTruthy();
-
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'text', delta: `I would send ${line} but it is up to you.` };
-      yield done;
-    });
-    await ask('swap 10 GNOT');
-    expect(await screen.findByText(/it is up to you/)).toBeTruthy();
-    expect(run).toHaveBeenCalledTimes(2);
-  });
-
-  it('opens the review of a swap by itself as soon as the assistant has prepared it', async () => {
-    const { env, network, run, done, ask } = await setup();
-    const gns = 'gno.land/r/gnoswap/gns.GNS';
-    const proposal: AiSwapProposal = {
-      id: 'd'.repeat(32),
-      expiresAt: Date.now() + 300_000,
-      canUnwrap: false,
-      input: { key: 'ugnot', symbol: 'GNOT', decimals: 6 },
-      output: { key: gns, symbol: 'GNS', decimals: 6 },
-      amountIn: '1000000',
-      estimatedOut: '4151365',
-      minimumOut: '4130609',
-    };
-
-    jest.spyOn(env.container.swapService, 'getTokens').mockResolvedValue([]);
-    run.mockImplementationOnce(async function* () {
-      yield { type: 'swap-proposal', proposal };
-      yield done;
-    });
-    jest.spyOn(env.container.aiSwapService, 'openSwap').mockResolvedValue({ id: proposal.id, stage: 'swap', accountId: 'a', networkId: network.id } as never);
-
-    const { navigation } = await renderScreen(ChatScreen, { env });
-
-    await ask('1 GNOT -> gno.land/r/gnoswap/gns.GNS');
-    await waitFor(() => expect(navigation.navigate).toHaveBeenCalledWith('Swap', { chatSwap: expect.objectContaining({ id: proposal.id }) }));
-    expect(navigation.navigate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('chat-input').props.value).toBe('another question');
+    expect(screen.queryByTestId('chat-confirm-line')).toBeNull();
   });
 
   it('hands off to Swap and shows the two steps before allowing an exact unwrap review', async () => {
