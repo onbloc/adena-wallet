@@ -1,4 +1,4 @@
-import { getTokenPriceKey } from '@common/utils/price-utils';
+import { getTokenPriceKey, getTokenPriceKeyOf } from '@common/utils/price-utils';
 import { TokenBalanceType, TokenPriceMap } from '@types';
 
 export interface PortfolioBalanceState {
@@ -33,9 +33,9 @@ export function getPortfolioBalanceState(
   let unavailable = false;
   let incomplete = false;
 
-  for (const { tokenId, networkId } of displayedBalances) {
-    const key = getTokenPriceKey(tokenId, networkId);
-    if (!tokenPrices[key]) {
+  for (const balance of displayedBalances) {
+    const { tokenId, networkId } = balance;
+    if (!tokenPrices[getTokenPriceKeyOf(balance)]) {
       continue;
     }
 
@@ -44,10 +44,10 @@ export function getPortfolioBalanceState(
       continue;
     }
 
-    // loadingTokenKeys uses the same `tokenId:networkId` shape, and holds only
-    // balances that have never arrived — a background refetch keeps the last
-    // value, so this cannot flicker on every poll.
-    if (loadingTokenKeys.has(key)) {
+    // loadingTokenKeys is keyed by the row's own `tokenId:networkId`, not the
+    // price key, and holds only balances that have never arrived — a background
+    // refetch keeps the last value, so this cannot flicker on every poll.
+    if (loadingTokenKeys.has(getTokenPriceKey(tokenId, networkId))) {
       incomplete = true;
     }
   }

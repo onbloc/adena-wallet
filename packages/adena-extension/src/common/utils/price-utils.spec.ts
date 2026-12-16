@@ -1,3 +1,5 @@
+import { TokenModel } from '@types';
+
 import {
   aggregateTokenValues,
   formatChangeRate,
@@ -5,8 +7,11 @@ import {
   formatUSD,
   formatUSDChange,
   getChangeTone,
+  getPriceTokenId,
   getTokenPriceKey,
+  getTokenPriceKeyOf,
   makeTokenValue,
+  toTokenPriceRequest,
 } from './price-utils';
 
 describe('formatFeeUSD', () => {
@@ -174,5 +179,45 @@ describe('getTokenPriceKey', () => {
     expect(getTokenPriceKey('uatone', 'atomone-1')).not.toBe(
       getTokenPriceKey('uatone', 'atomone-testnet-1'),
     );
+  });
+});
+
+describe('price identity', () => {
+  const token = (fields: Partial<TokenModel> & { denom?: string }): TokenModel =>
+    ({ networkId: 'gnoland-1', decimals: 6, ...fields }) as TokenModel;
+
+  it('quotes GNOT by denom whether it is stored as "ugnot" or as its symbol', () => {
+    const legacy = token({ tokenId: 'GNOT', type: 'gno-native', denom: 'ugnot' });
+    const current = token({ tokenId: 'ugnot', type: 'gno-native', denom: 'ugnot' });
+
+    expect(getPriceTokenId(legacy)).toBe('ugnot');
+    expect(getTokenPriceKeyOf(legacy)).toBe(getTokenPriceKeyOf(current));
+    expect(toTokenPriceRequest(legacy)).toEqual({
+      tokenId: 'ugnot',
+      networkId: 'gnoland-1',
+      decimals: 6,
+    });
+  });
+
+  it('falls back to tokenId for a native token without a denom', () => {
+    expect(getPriceTokenId(token({ tokenId: 'GNOT', type: 'gno-native', denom: '' }))).toBe(
+      'GNOT',
+    );
+  });
+
+  it('keeps tokenId for GRC20 and cosmos tokens, even when they carry a denom', () => {
+    expect(getPriceTokenId(token({ tokenId: 'gno.land/r/gnoswap/gns.GNS', type: 'grc20' }))).toBe(
+      'gno.land/r/gnoswap/gns.GNS',
+    );
+    expect(
+      getPriceTokenId(
+        token({
+          tokenId: 'atomone-1:uatone',
+          networkId: 'atomone-1',
+          type: 'cosmos-native',
+          denom: 'uatone',
+        }),
+      ),
+    ).toBe('atomone-1:uatone');
   });
 });
