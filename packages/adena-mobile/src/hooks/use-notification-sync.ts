@@ -80,9 +80,16 @@ export const useNotificationSync = (navigationReady: boolean): void => {
     };
   }, [notificationService, unlocked]);
 
+  // A relay request is shown by the relay once the app reconnects, so its tap never replaces a tap still waiting.
   useEffect(() => {
-    notificationService.getInitialNotification().then(message => message && setOpened(message), () => undefined);
-    return notificationService.onNotificationOpened(setOpened);
+    const openTap = (message: PushMessage | null): void => {
+      if (message && !isRelayPush(message)) {
+        setOpened(message);
+      }
+    };
+
+    notificationService.getInitialNotification().then(openTap, () => undefined);
+    return notificationService.onNotificationOpened(openTap);
   }, [notificationService]);
 
   const dappRequestActive = useDappRequestStore(state => state.active !== null);
@@ -96,8 +103,7 @@ export const useNotificationSync = (navigationReady: boolean): void => {
     // The same tap can come from the launch read and the opened listener.
     const sameTap = opened.messageId !== undefined && opened.messageId === handledRef.current?.messageId;
 
-    // A relay request is shown by the relay once the app reconnects.
-    if (sameTap || isRelayPush(opened)) {
+    if (sameTap) {
       handledRef.current = opened;
       return;
     }

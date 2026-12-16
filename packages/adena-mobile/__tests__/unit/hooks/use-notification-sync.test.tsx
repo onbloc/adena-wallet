@@ -115,4 +115,20 @@ describe('useNotificationSync', () => {
     expect(navigate).toHaveBeenCalledTimes(1);
     expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }, { pop: true });
   });
+
+  it('keeps a held tap when a relay push is tapped before the dApp request closes', async () => {
+    const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
+
+    accountService.findByAddress.mockReturnValue({ id: 'acc-2' } as never);
+    accountService.getCurrentAccount.mockReturnValue({ id: 'acc-1' } as never);
+    jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
+    useDappRequestStore.setState({ active: { request: { requestId: 'r1' } as never } });
+    await render(true);
+    await act(async () => open({ messageId: 'm5', data: { chainId: 'gnoland-1', address: 'g1abc' } }));
+    await act(async () => open({ messageId: 'm6', title: 'Adena', data: { type: 'relay_request' } }));
+    await act(async () => useDappRequestStore.getState().setActive(null));
+
+    expect(accountService.selectAccount).toHaveBeenCalledWith('acc-2');
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
 });
