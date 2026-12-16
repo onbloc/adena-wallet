@@ -117,6 +117,25 @@ describe('useDappRequestFlow', () => {
     await waitFor(() => expect(cross.result.current.canApprove).toBe(true));
   });
 
+  it('warns about an unprotected answer link without blocking approval, and passes the reviewed context to signing', async () => {
+    const dapp = createDapp();
+    const warned = { ...context, unprotectedCallback: 'exampleapp://cb' };
+
+    dapp.resolveContext.mockReturnValue(warned);
+    const { result } = await setup(dapp, request(DappMethod.SIGN_TRANSACTION));
+
+    expect(result.current.callbackWarning).toMatch(/another installed app could also open/);
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await result.current.approve();
+    });
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, prepared.draft);
+
+    const plain = await setup(createDapp(), request(DappMethod.SIGN_TRANSACTION, 'plain'));
+
+    expect(plain.result.current.callbackWarning).toBeUndefined();
+  });
+
   it('prepares, authorizes, signs and releases a transaction', async () => {
     const dapp = createDapp();
     const authorize = jest.fn().mockResolvedValue(undefined);

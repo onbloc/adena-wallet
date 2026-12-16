@@ -6,6 +6,7 @@ import { ErrorBoundary } from '../../../app/error-boundary';
 import { SheetPresentation } from '../../../components/molecules';
 import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
 import { TransactionPendingError } from '../../../core/errors';
+import { deliversPinnedOnly } from '../../../deeplink/answer-target';
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
@@ -55,15 +56,15 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
   const showToast = useToastStore(state => state.show);
 
   // Clearing the active request lets the next queued one be presented.
-  const finish = async (callbackUrl: string | null): Promise<void> => {
+  const finish = async (callbackUrl: string | null, pinnedOnly = false): Promise<void> => {
     setActive(null);
 
     if (navigation.canGoBack()) {
       navigation.goBack();
     }
 
-    if (callbackUrl) {
-      await openDappCallback(callbackUrl);
+    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly))) {
+      showToast('Could not open the app to return the response.', 'error');
     }
   };
 
@@ -152,7 +153,8 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
       return;
     }
 
-    finish(approved.callbackUrl);
+    // A signed answer reviewed without a warning, or to https, must reach only one target, never a fallback.
+    finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback));
   };
 
   return (
@@ -174,6 +176,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         memo={isDappTransactionRequest(request) ? request.memo : undefined}
         fee={flow.feeLabel}
         feeWarning={flow.feeWarning}
+        callbackWarning={flow.callbackWarning}
         expandedCode={flow.expandedCode}
         onToggleCode={flow.toggleCode}
         codeReviewPending={flow.codeReviewPending}

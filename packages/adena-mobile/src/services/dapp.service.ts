@@ -9,6 +9,7 @@ import {
   SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
   validateArbitraryOrigin,
 } from '../crypto/sign-arbitrary';
+import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
@@ -30,8 +31,6 @@ import { NetworkService } from './network.service';
 import { TransactionService } from './transaction.service';
 
 const GAS_WANTED_PATTERN = /^[1-9]\d{0,17}$/;
-// Android package names; anything else from the native side is ignored.
-const PACKAGE_NAME_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
 
 // A dApp fee above this multiple of the wallet's estimate is flagged (never blocked).
 export const DAPP_FEE_WARNING_MULTIPLIER = 3;
@@ -174,6 +173,8 @@ export interface DappRequestContext {
   address: string;
   // True when the request targets a network other than the selected one.
   requiresNetworkSwitch: boolean;
+  // Set when a signed answer goes back through a link another installed app could open; the review warns about it.
+  unprotectedCallback?: string;
 }
 
 export interface PreparedDappTransaction {
@@ -240,7 +241,37 @@ export class DappService {
     private readonly assertActive: (request: DappRequest) => void = () => undefined,
     // User rejections, bounded apart from approvals: losing one only lets the request be asked again.
     private readonly rejectedRequests: ProcessedDappRequestRepository = new MemoryProcessedDappRequestRepository(),
+    // True when only the requester can open the answer (platform check: verified links, Android launcher).
+    private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
   ) {}
+
+  // The review's answer target per request, so re-renders do not repeat the (sync, native) check or flip the warning.
+  private readonly reviewedTargets = new WeakMap<DappRequest, { unprotected?: string }>();
+
+  // The callback a signed answer would be returned through although another app could open it.
+  private unprotectedCallbackOf(request: DappRequest): string | undefined {
+    return carriesSignature(request.method) && !this.isAnswerPinned(request) ? request.callbackUrl : undefined;
+  }
+
+  private reviewedUnprotectedCallbackOf(request: DappRequest): string | undefined {
+    let reviewed = this.reviewedTargets.get(request);
+
+    if (!reviewed) {
+      reviewed = { unprotected: this.unprotectedCallbackOf(request) };
+      this.reviewedTargets.set(request, reviewed);
+    }
+
+    return reviewed.unprotected;
+  }
+
+  // Checked again right before signing: a target pinned at review (no warning) may have stopped resolving.
+  private assertReviewedTarget(request: DappRequest, context: DappRequestContext): void {
+    const unprotected = this.unprotectedCallbackOf(request);
+
+    if (unprotected !== undefined && unprotected !== context.unprotectedCallback) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Where the answer goes changed after it was reviewed. Send the request again.');
+    }
+  }
 
   // callerPackage: Android's launching package (InjectSheetActivity), never a payload field.
   parseRequestUrl(url: string, callerPackage?: string): DappRequest {
@@ -340,7 +371,9 @@ export class DappService {
       assertSignable(request, network, address);
     }
 
-    return { network, account, address, requiresNetworkSwitch: network.id !== current.id };
+    const unprotectedCallback = this.reviewedUnprotectedCallbackOf(request);
+
+    return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {
@@ -395,6 +428,7 @@ export class DappService {
   async approveSignArbitrary(request: DappSignArbitraryRequest, context: DappRequestContext): Promise<string | null> {
     const { account, network } = context;
 
+    this.assertReviewedTarget(request, context);
     this.begin(request);
 
     try {
@@ -422,6 +456,7 @@ export class DappService {
     const { account, network } = context;
     const key = processedKey(request);
 
+    this.assertReviewedTarget(request, context);
     this.begin(request);
     this.approving.add(key);
     // Set once the tx is journaled for broadcast: from then on a failure is final for this request.
