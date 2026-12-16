@@ -489,7 +489,7 @@ describe('WalletService', () => {
     const secureStore = new MemorySecureStore();
     const accountService = new AccountService(new StorageAccountRepository(store), session, createFakeRegistry().registry);
     const vault = { addKeyringWithSessionKey: jest.fn(async () => ({ keyrings: [] })) } as unknown as VaultService;
-    const wallet = new WalletService(vault, session, accountService, [], new SecureBiometricCredentialRepository(secureStore), new StoragePreferenceRepository(store));
+    const wallet = new WalletService(vault, session, accountService, [], new SecureBiometricCredentialRepository(secureStore), new StoragePreferenceRepository(store), { withAccountRemoval: jest.fn() });
 
     session.open([]);
     const imported = await wallet.importPrivateKey(PRIVATE_KEY);

@@ -42,7 +42,15 @@ const amount = (raw: string, path: string, tokens: Token[]): string => formatAct
 
 const isZero = (raw?: string): boolean => raw === undefined || raw.replace(/^0+/, '') === '';
 
-const date = (seconds?: number): string | undefined => (seconds === undefined ? undefined : formatShortDateTime(new Date(seconds * 1000).toISOString()));
+const date = (seconds?: number): string | undefined => {
+  if (seconds === undefined) {
+    return undefined;
+  }
+
+  const timestamp = new Date(seconds * 1000);
+
+  return Number.isNaN(timestamp.getTime()) ? undefined : formatShortDateTime(timestamp.toISOString());
+};
 
 const usd = (value?: string): string | undefined => (value === undefined ? undefined : formatUSD(Number(value)));
 

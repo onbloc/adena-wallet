@@ -13,13 +13,14 @@ import { Network } from '../domain/network';
 import { Token } from '../domain/token';
 import { queryKeys } from '../queries/query-keys';
 import { useTokenPricesQuery } from '../queries/token.queries';
+import { PendingBroadcastOutcome } from '../repositories/pending-broadcast.repository';
 import { getNativeTokenFor } from '../resources';
 import { PROPOSAL_EXPIRED_MESSAGE } from '../services/ai-wallet.service';
 import { PriceService } from '../services/price.service';
 import { useToastStore } from '../stores/toast.store';
 import { addAmount, compareAmount, formatTokenAmount, parseCoin } from '../utils/amount';
 import { useFeeSelection } from './use-fee-selection';
-import { PENDING_POLL_ATTEMPTS, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
+import { REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
 
 const STATUS_CHANGED_NOTICE = 'The status of your previous transaction changed while you were reviewing. ';
 const REPLACED_MESSAGE = 'A different transaction of yours was confirmed instead, so this one was not sent.';
@@ -54,7 +55,7 @@ export const useAiDraftReview = (
   network: Network,
   onSettled: AiDraftSettled,
 ): { review?: TransactionReviewSheetProps; open: (draft: AiDraft) => Promise<void>; invalidate: (id?: string) => boolean } => {
-  const { transactionService, accountService, networkService, keyringSession } = useContainer();
+  const { transactionService, accountService, networkService, keyringSession, pendingBroadcastRepository } = useContainer();
   const queryClient = useQueryClient();
   const toast = useToastStore(state => state.show);
   const [prepared, setPrepared] = useState<ReviewState>();
@@ -64,12 +65,8 @@ export const useAiDraftReview = (
   const sendingRef = useRef(false);
   const reviewingRef = useRef<string>(undefined);
   const broadcastingRef = useRef<string>(undefined);
-  // The draft whose sent transaction is still being confirmed, so its card follows the outcome.
-  const trackedRef = useRef<string>(undefined);
-  // The hash sent for that draft, and the hash the pending record was confirmed with (it may be the replaced original).
-  const trackedHashRef = useRef<string>(undefined);
-  const confirmedHashRef = useRef<string>(undefined);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [subscriptions] = useState(() => new Set<() => void>());
+  const onSettledRef = useRef(onSettled);
   const liveRef = useRef(true);
   const fee = useFeeSelection(prepared?.estimate ?? null, prepared?.draft.network ?? network);
   const prices = useTokenPricesQuery(prepared?.draft.network ?? network, prepared?.draft.kind === 'transfer' ? [prepared.draft.token] : []);
@@ -78,66 +75,7 @@ export const useAiDraftReview = (
     void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     toast('Transaction confirmed', 'success');
   }, [queryClient, toast]);
-  const settleTracked = (status: keyof typeof SETTLED_MESSAGES | 'committed', confirmedHash = confirmedHashRef.current): void => {
-    const id = trackedRef.current;
-    const sentHash = trackedHashRef.current;
-
-    trackedRef.current = undefined;
-    trackedHashRef.current = undefined;
-    confirmedHashRef.current = undefined;
-    clearTimeout(timerRef.current);
-
-    if (id) {
-      if (status === 'committed') {
-        // A record holds the original and its replacement: only the hash that was confirmed was actually sent.
-        if (sentHash && confirmedHash && sentHash.toLowerCase() !== confirmedHash.toLowerCase()) {
-          onSettled(id, 'dismissed', REPLACED_MESSAGE);
-        }
-        else {
-          onSettled(id, 'sent');
-        }
-      }
-      else {
-        onSettled(id, 'dismissed', SETTLED_MESSAGES[status]);
-      }
-    }
-  };
-  // Whoever settles the pending record first reports it: this screen's own watcher, or a poll of the hash below when
-  // another screen of the same account and chain got there first.
-  const pending = usePendingBroadcast(account, network, (hash) => {
-    confirmedHashRef.current = hash;
-    committed();
-  }, status => settleTracked(status));
-
-  const watch = (id: string, hash: string | undefined, sentNetwork: Network): void => {
-    trackedRef.current = id;
-    trackedHashRef.current = hash;
-    confirmedHashRef.current = undefined;
-    clearTimeout(timerRef.current);
-
-    if (!hash) {
-      return;
-    }
-
-    let attempts = 0;
-    const poll = async (): Promise<void> => {
-      attempts += 1;
-      const status = await transactionService.getTransactionStatus(hash, sentNetwork).catch((): 'pending' => 'pending');
-
-      if (!liveRef.current || trackedRef.current !== id) {
-        return;
-      }
-
-      if (status !== 'pending') {
-        settleTracked(status === 'committed' ? 'committed' : 'failed', hash);
-      }
-      else if (attempts < PENDING_POLL_ATTEMPTS) {
-        timerRef.current = setTimeout(() => void poll(), PENDING_POLL_INTERVAL_MS);
-      }
-    };
-
-    timerRef.current = setTimeout(() => void poll(), PENDING_POLL_INTERVAL_MS);
-  };
+  const pending = usePendingBroadcast(account, network, () => toast('Transaction confirmed', 'success'));
 
   const assertScope = (reviewed: AiDraft): void => {
     const selected = accountService.getCurrentAccount();
@@ -168,13 +106,17 @@ export const useAiDraftReview = (
   }, []);
 
   useEffect(() => {
+    onSettledRef.current = onSettled;
+  }, [onSettled]);
+
+  useEffect(() => {
     liveRef.current = true;
 
     return (): void => {
       liveRef.current = false;
-      clearTimeout(timerRef.current);
+      subscriptions.forEach(stop => stop());
     };
-  }, []);
+  }, [subscriptions]);
 
   const open = async (reviewed: AiDraft): Promise<void> => {
     if (sendingRef.current) {
@@ -192,7 +134,10 @@ export const useAiDraftReview = (
     reviewingRef.current = reviewed.id;
     setPrepared(undefined);
     setError(undefined);
-    const estimate = await transactionService.estimateFee(reviewed.draft, reviewed.account, reviewed.network, { signing: false });
+    const estimate = await transactionService.estimateFee(reviewed.draft, reviewed.account, reviewed.network, {
+      signing: false,
+      requireSimulation: reviewed.kind === 'action',
+    });
 
     if (!liveRef.current || token !== operationRef.current) {
       return;
@@ -210,7 +155,62 @@ export const useAiDraftReview = (
 
     const { draft: reviewed, estimate, replacesPending } = prepared;
     const token = operationRef.current;
-    let signed = false;
+    let signedHash: string | undefined;
+    let settlement: PendingBroadcastOutcome | undefined;
+    let reportedPending = false;
+    let stopWatching: (() => void) | undefined;
+
+    const reportSettlement = (outcome: PendingBroadcastOutcome): void => {
+      if (outcome.status === 'not_included') {
+        onSettledRef.current(reviewed.id, 'dismissed', SETTLED_MESSAGES.not_included);
+      }
+      else if (outcome.hash.toLowerCase() !== signedHash?.toLowerCase()) {
+        onSettledRef.current(reviewed.id, 'dismissed', outcome.status === 'committed' ? REPLACED_MESSAGE : SETTLED_MESSAGES.not_included);
+      }
+      else if (outcome.status === 'committed') {
+        onSettledRef.current(reviewed.id, 'sent');
+      }
+      else {
+        onSettledRef.current(reviewed.id, 'dismissed', SETTLED_MESSAGES.failed);
+      }
+    };
+
+    const watch = (hash: string): void => {
+      if (signedHash) {
+        return;
+      }
+
+      signedHash = hash;
+
+      if (!liveRef.current) {
+        return;
+      }
+
+      const normalized = hash.toLowerCase();
+      const unsubscribe = pendingBroadcastRepository.subscribeSettlements((record, outcome) => {
+        if (record.accountId !== reviewed.account.id || record.chainId !== reviewed.network.chainId
+          || !record.hashes.some(item => item.toLowerCase() === normalized)) {
+          return;
+        }
+
+        // Reconciliation may finish before this broadcast's response arrives. Don't publish
+        // a later submitted/unknown result over the terminal status or re-journal that hash.
+        settlement = outcome;
+        stopWatching?.();
+
+        if (reportedPending) {
+          reportSettlement(outcome);
+        }
+      });
+
+      const stop = (): void => {
+        unsubscribe();
+        subscriptions.delete(stop);
+      };
+
+      stopWatching = stop;
+      subscriptions.add(stop);
+    };
 
     sendingRef.current = true;
     setConfirming(true);
@@ -252,24 +252,30 @@ export const useAiDraftReview = (
       broadcastingRef.current = reviewed.id;
       const result = await transactionService.signAndBroadcast(draft, reviewed.account, reviewed.network, {
         replacePending: replacesPending,
-        onSigned: (): void => {
+        onSigned: (hash): void => {
           if (token !== operationRef.current) {
             throw new Error('Wallet context changed. Prepare the transaction again.');
           }
 
           assertScope(reviewed);
-          signed = true;
+          watch(hash);
         },
       });
 
       if (result.committed) {
         committed();
-        onSettled(reviewed.id, 'sent');
+        onSettledRef.current(reviewed.id, 'sent');
+      }
+      else if (settlement) {
+        reportSettlement(settlement);
       }
       else {
-        watch(reviewed.id, result.hash, reviewed.network);
-        pending.trackSubmitted(result, reviewed.account, reviewed.network);
-        onSettled(reviewed.id, 'submitted', 'Submitted. Confirmation is pending.');
+        const hash = signedHash ?? result.hash;
+
+        watch(hash);
+        pending.trackSubmitted(hash === result.hash ? result : { ...result, hash }, reviewed.account, reviewed.network);
+        reportedPending = true;
+        onSettledRef.current(reviewed.id, 'submitted', 'Submitted. Confirmation is pending.');
       }
 
       if (liveRef.current) {
@@ -278,22 +284,39 @@ export const useAiDraftReview = (
     }
     catch (failure) {
       // A node's explicit rejection is a failure. Only a send whose outcome is unknown is left to be confirmed.
-      if (pending.track(failure, reviewed.account, reviewed.network) || (signed && !isAppError(failure))) {
-        watch(reviewed.id, failure instanceof TransactionPendingError ? failure.hash : undefined, reviewed.network);
-        onSettled(reviewed.id, 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.');
+      const unknownHash = failure instanceof TransactionPendingError ? signedHash ?? failure.hash : !isAppError(failure) ? signedHash : undefined;
 
-        if (liveRef.current) {
-          invalidate(reviewed.id);
+      if (settlement) {
+        reportSettlement(settlement);
+      }
+      else if (unknownHash) {
+        watch(unknownHash);
+        pending.track(failure instanceof TransactionPendingError && failure.hash === unknownHash
+          ? failure
+          : new TransactionPendingError(unknownHash), reviewed.account, reviewed.network);
+        reportedPending = true;
+        onSettledRef.current(reviewed.id, 'unconfirmed', 'Outcome not confirmed. Check Activity before sending again.');
+      }
+      else {
+        if (token === operationRef.current && liveRef.current) {
+          setError(toErrorMessage(failure));
         }
+        else if (broadcastingRef.current === reviewed.id) {
+          onSettledRef.current(reviewed.id, 'dismissed', signedHash ? toErrorMessage(failure) : undefined);
+        }
+
+        return;
       }
-      else if (token === operationRef.current && liveRef.current) {
-        setError(toErrorMessage(failure));
-      }
-      else if (broadcastingRef.current === reviewed.id) {
-        onSettled(reviewed.id, 'dismissed', signed ? toErrorMessage(failure) : undefined);
+
+      if (liveRef.current) {
+        invalidate(reviewed.id);
       }
     }
     finally {
+      if (!reportedPending) {
+        stopWatching?.();
+      }
+
       sendingRef.current = false;
       broadcastingRef.current = undefined;
 

@@ -80,11 +80,12 @@ export class VaultService {
     });
   }
 
-  removeKeyring(keyringId: string, password: string): Promise<VaultContent> {
+  removeKeyring(keyringId: string, password: string, beforeSave?: () => Promise<void>): Promise<VaultContent> {
     return this.queue.run(async () => {
       const generation = this.sessionGeneration;
       const content = await this.openChecked(password);
 
+      await beforeSave?.();
       return this.save({ ...content, keyrings: content.keyrings.filter(keyring => keyring.id !== keyringId) }, password, generation);
     });
   }

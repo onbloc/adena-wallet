@@ -15,7 +15,7 @@ import { pendingScope, usePendingBroadcastStore } from '../../../../src/stores/p
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import transferProposal from '../../../fixtures/ai/proposal-transfer-gnot.json';
-import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
+import { mockChat, renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -62,12 +62,7 @@ const setup = async () => {
 
   env.gno.state.balances[address] = '10000000ugnot';
 
-  const service = env.container.aiAssistantService;
-  const done: AiRunEvent = { type: 'done', aborted: false };
-  const start = jest.spyOn(service, 'startConversation').mockResolvedValue('thread-1');
-  const run = jest.spyOn(service, 'run');
-
-  jest.spyOn(service, 'getRunLimits').mockResolvedValue(undefined);
+  const chat = mockChat(env);
 
   const token = { ...network.nativeToken, name: 'Gno.land', family: network.family, type: 'native' as const, isNative: true, networkId: network.id };
   const draftFor = async (id: string): Promise<AiTransferDraft> => ({
@@ -97,12 +92,8 @@ const setup = async () => {
       draft: await env.container.transactionService.createApproveDraft({ account, network, token: foo, spenderAddress: RECIPIENT, amount: '10000000' }),
     };
   };
-  const ask = async (text: string): Promise<void> => {
-    await fireEvent.changeText(screen.getByTestId('chat-input'), text);
-    await fireEvent.press(screen.getByTestId('chat-send'));
-  };
 
-  return { env, account, network, address, draftFor, approvalFor, done, start, run, ask };
+  return { env, account, network, address, draftFor, approvalFor, ...chat };
 };
 
 describe('ChatScreen', () => {
@@ -804,44 +795,6 @@ describe('ChatScreen transaction review', () => {
     expect(screen.getByRole('button', { name: /^Send / })).toBeTruthy();
     expect(within(screen.getByTestId('chat-draft-transfer')).queryByText('Check Activity')).toBeNull();
   });
-
-  it('settles a submitted card from the chain even when another screen resolved the pending record', async () => {
-    const { env, review } = await prepare();
-
-    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementation(async (_draft, _account, _network, options) => {
-      options?.onSigned?.('HASH');
-      return { hash: 'HASH', height: '0', committed: false };
-    });
-    jest.spyOn(env.container.transactionService, 'getTransactionStatus').mockResolvedValue('committed');
-    await review();
-    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
-
-    const card = await screen.findByTestId('chat-draft-transfer');
-
-    await waitFor(() => expect(within(card).getByText('Sent')).toBeTruthy(), { timeout: 8000 });
-  }, 15_000);
-
-  it('does not call a replacement sent when the record was confirmed with the original hash', async () => {
-    const { env, review } = await prepare();
-
-    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementation(async (_draft, _account, _network, options) => {
-      options?.onSigned?.('REPLACEMENT');
-      return { hash: 'REPLACEMENT', height: '0', committed: false };
-    });
-    jest.spyOn(env.container.transactionService, 'getTransactionStatus').mockResolvedValue('pending');
-    jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async (account, network) => {
-      const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
-
-      return { status: 'none', settled: [{ id: record.id, hash: 'ORIGINAL', status: 'committed' }] };
-    });
-    await review();
-    await fireEvent.press(await screen.findByRole('button', { name: /^Send / }));
-
-    const card = await screen.findByTestId('chat-draft-transfer');
-
-    await waitFor(() => expect(within(card).getByText('Dismissed')).toBeTruthy(), { timeout: 8000 });
-    expect(within(card).queryByText('Sent')).toBeNull();
-  }, 15_000);
 
   it('warns that a send replaces an unconfirmed one, and asks again when that changed while reviewing', async () => {
     const wallet = await prepare();

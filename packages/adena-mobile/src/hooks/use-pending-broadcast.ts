@@ -7,8 +7,9 @@ import { Account } from '../domain/account';
 import { Network } from '../domain/network';
 import { BroadcastResult } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
+import { PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { PendingReconciliation, SettledPending } from '../services/transaction.service';
-import { PendingBroadcast, pendingScope, usePendingBroadcastStore } from '../stores/pending-broadcast.store';
+import { pendingScope, usePendingBroadcastStore } from '../stores/pending-broadcast.store';
 import { useToastStore } from '../stores/toast.store';
 import { StatusTone } from '../theme/colors';
 
@@ -41,6 +42,20 @@ export interface PendingBroadcastGuard {
 let nextOwnerId = 1;
 let nextRound = 1;
 
+interface PollObserver {
+  committed: (hash: string) => void;
+  settled: (status: SettledPending['status']) => void;
+}
+
+interface PendingPoll {
+  round: number;
+  observers: Map<number, PollObserver>;
+  stop: () => void;
+}
+
+// The first mounted screen starts the round; all screens in scope share it and can receive their own outcome.
+const activePolls = new WeakMap<PendingBroadcastRepository, Map<string, PendingPoll>>();
+
 // A broadcast that timed out may still commit, so re-sending could pay twice.
 // Records are persisted per account and chain and each is reconciled against the chain; sending stays
 // blocked until every one commits, fails, or has its sequence consumed by another tx. While a single
@@ -49,7 +64,7 @@ let nextRound = 1;
 export const usePendingBroadcast = (
   account: Account | null,
   network: Network,
-  // Gets the committed hash, which may be another hash of the same record (e.g. the original, not its replacement).
+  // Gets the committed hash, which may be another hash of the same record (e.g. the original).
   onCommitted: (hash: string) => void,
   onSettled?: (status: SettledPending['status']) => void,
 ): PendingBroadcastGuard => {
@@ -90,6 +105,20 @@ export const usePendingBroadcast = (
     }
   }, [accountId, network, repository, setEntry]);
 
+  useEffect(() => {
+    if (!scope || !accountId) {
+      return;
+    }
+
+    return repository.subscribeSettlements((record, _outcome, source) => {
+      // An immediate commit can settle a record after polling has already stopped.
+      if (source === 'broadcast' && record.accountId === accountId && record.chainId === network.chainId
+        && usePendingBroadcastStore.getState().entries[scope] && repository.list(accountId, network.chainId).length === 0) {
+        setEntry(scope, null);
+      }
+    });
+  }, [accountId, network.chainId, repository, scope, setEntry]);
+
   // Keyed by round, so updating `replaceable` mid-round does not restart polling.
   const checkingRound = pending?.phase === 'checking' && scope ? pending.round : null;
 
@@ -102,23 +131,54 @@ export const usePendingBroadcast = (
     }
 
     const key = scope;
+    const scopes = activePolls.get(repository) ?? new Map<string, PendingPoll>();
+
+    activePolls.set(repository, scopes);
+
+    const subscribe = (shared: PendingPoll): (() => void) => {
+      shared.observers.set(ownerId, {
+        committed: hash => onCommittedRef.current(hash),
+        settled: status => onSettledRef.current?.(status),
+      });
+
+      return (): void => {
+        shared.observers.delete(ownerId);
+
+        if (shared.observers.size === 0) {
+          shared.stop();
+
+          if (scopes.get(key) === shared) {
+            scopes.delete(key);
+          }
+        }
+      };
+    };
+
+    const existing = scopes.get(key);
+
+    if (existing?.round === checkingRound) {
+      return subscribe(existing);
+    }
+
+    existing?.stop();
     let cancelled = false;
     let attempts = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const settle = (next: PendingBroadcast | null): boolean => {
-      // Another mounted screen may have settled the same entry already.
-      if (cancelled || usePendingBroadcastStore.getState().entries[key]?.round !== checkingRound) {
-        return false;
-      }
-
-      setEntry(key, next);
-      return true;
+    const shared: PendingPoll = {
+      round: checkingRound,
+      observers: new Map(),
+      stop: (): void => {
+        cancelled = true;
+        clearTimeout(timer);
+      },
     };
 
     const poll = async (): Promise<void> => {
-      attempts += 1;
+      if (usePendingBroadcastStore.getState().entries[key]?.round !== checkingRound) {
+        return;
+      }
 
+      attempts += 1;
       const result: PendingReconciliation = await transactionService.reconcilePending(sender, checking.network)
         .catch(() => ({ status: 'pending' as const, settled: [] }));
 
@@ -126,53 +186,59 @@ export const usePendingBroadcast = (
         return;
       }
 
-      let ownSettled: SettledPending['status'] | null = null;
-      let ownCommittedHash = '';
+      let movedBalances = false;
+      let ownStatus: SettledPending['status'] | undefined;
+      let ownCommittedHash: string | undefined;
+      const owner = shared.observers.get(checking.ownerId);
 
-      // Each settled record is reported once, by the reconcile that removed it.
       for (const item of result.settled) {
-        // reconcilePending already dropped the record; repeated here in case another writer re-saved it.
         if (item.status !== 'not_included') {
           repository.remove(checking.accountId, checking.network.chainId, item.hash);
+          movedBalances = true;
         }
 
-        const own = checking.ownerId === ownerId && checking.ownedRecordId === item.id;
+        if (owner && checking.ownedRecordId === item.id) {
+          ownStatus = item.status;
 
-        if (own) {
-          ownSettled = item.status;
-          ownCommittedHash = item.status === 'committed' ? item.hash : '';
+          if (item.status === 'committed') {
+            ownCommittedHash = item.hash;
+            continue;
+          }
         }
 
-        if (!own || item.status !== 'committed') {
-          showToast(...SETTLED_TOASTS[item.status]);
-        }
+        showToast(...SETTLED_TOASTS[item.status]);
       }
 
       // Any landed tx moved balances (a failed one still paid its fee), whichever screen sent it.
-      if (result.settled.some(item => item.status !== 'not_included')) {
+      if (movedBalances) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
         void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
       }
 
-      if (ownSettled === 'committed') {
-        onCommittedRef.current(ownCommittedHash);
+      if (ownCommittedHash) {
+        owner?.committed(ownCommittedHash);
       }
 
-      if (ownSettled) {
-        onSettledRef.current?.(ownSettled);
+      if (ownStatus) {
+        owner?.settled(ownStatus);
+      }
+
+      const latest = usePendingBroadcastStore.getState().entries[key];
+
+      if (latest?.round !== checkingRound) {
+        return;
       }
 
       if (result.status === 'none') {
-        settle(null);
+        setEntry(key, null);
         return;
       }
 
       const replaceable = result.status === 'replaceable';
       const exhausted = attempts >= PENDING_POLL_ATTEMPTS;
-      const latest = usePendingBroadcastStore.getState().entries[key];
 
-      if (latest && (exhausted || latest.replaceable !== replaceable)) {
-        settle({ ...latest, replaceable, phase: exhausted ? 'unconfirmed' : 'checking' });
+      if (exhausted || latest.replaceable !== replaceable) {
+        setEntry(key, { ...latest, replaceable, phase: exhausted ? 'unconfirmed' : 'checking' });
       }
 
       if (!exhausted) {
@@ -180,12 +246,10 @@ export const usePendingBroadcast = (
       }
     };
 
+    scopes.set(key, shared);
     timer = setTimeout(poll, PENDING_POLL_INTERVAL_MS);
 
-    return (): void => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
+    return subscribe(shared);
   }, [checkingRound, ownerId, queryClient, repository, scope, setEntry, showToast, transactionService]);
 
   const watch = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {

@@ -4,14 +4,15 @@ import { Account, isWatchAccount } from '../domain/account';
 import { AiActionDraft, AiDraft } from '../domain/ai';
 import { Network } from '../domain/network';
 import { Token, TokenType } from '../domain/token';
+import { describeAction } from '../presenters/chat.presenter';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
+import { DEX_API_CONFIG } from '../resources';
 import { AccountService } from './account.service';
 import { AddressBookService } from './address-book.service';
 import {
   ActionIntent,
   actionPieces,
   approvePieces,
-  describeAction,
   Funding,
   fundingOf,
   isActionArtifact,
@@ -21,6 +22,7 @@ import {
   tokenKeys,
   wrapPiece,
   WUGNOT_KEY,
+  WUGNOT_PATH,
   wugnotApprove,
 } from './ai-action-proposal';
 import { parseProposal, sameMessages } from './ai-proposal';
@@ -157,9 +159,20 @@ export class AiWalletService {
 
     const wugnot: Token | undefined = tokens[WUGNOT_KEY];
 
-    // Wrapping is one to one only while both coins count in the same units.
-    if (native?.type !== TokenType.NATIVE || (wugnot && wugnot.decimals !== native.decimals)) {
+    if (native?.type !== TokenType.NATIVE) {
       return refuse();
+    }
+
+    if (wugnot && wugnot.decimals !== native.decimals) {
+      // The configured wrapper moves native base units 1:1, despite its zero-decimal registry entry.
+      const wrapper = DEX_API_CONFIG[network.id]?.swap?.wrappedNative;
+
+      if (wugnot.decimals !== 0 || network.isCustom || wrapper?.denom !== native.denom
+        || wrapper?.tokenPath !== WUGNOT_KEY || wrapper.packagePath !== WUGNOT_PATH) {
+        return refuse();
+      }
+
+      tokens[WUGNOT_KEY] = { ...wugnot, decimals: native.decimals };
     }
 
     if (proposal.expiresAt <= this.now()) {

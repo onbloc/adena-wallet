@@ -1,10 +1,11 @@
 import { NavigationContext } from '@react-navigation/native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import React, { ComponentType } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ContainerProvider } from '../../src/di/container-provider';
+import { AiRunEvent } from '../../src/domain/ai';
 import { useDappRequestStore } from '../../src/stores/dapp-request.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
 import { SessionStatus, useSessionStore } from '../../src/stores/session.store';
@@ -94,6 +95,22 @@ export const setupWallet = async (env: TestEnv = createTestContainer()) => {
   const address = env.container.accountService.getAddress(account, network);
 
   return { env, account, network, address };
+};
+
+export const mockChat = (env: TestEnv) => {
+  const assistant = env.container.aiAssistantService;
+  const start = jest.spyOn(assistant, 'startConversation').mockResolvedValue('thread-1');
+  const run = jest.spyOn(assistant, 'run');
+  const done: AiRunEvent = { type: 'done', aborted: false };
+
+  jest.spyOn(assistant, 'getRunLimits').mockResolvedValue(undefined);
+
+  const ask = async (prompt: string): Promise<void> => {
+    await fireEvent.changeText(screen.getByTestId('chat-input'), prompt);
+    await fireEvent.press(screen.getByTestId('chat-send'));
+  };
+
+  return { start, run, done, ask };
 };
 
 export const toastMessage = (): string | undefined => useToastStore.getState().toast?.message;

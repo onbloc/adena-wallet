@@ -205,7 +205,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const swapService = overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now);
   const aiSwapService = overrides.aiSwapService ?? new AiSwapService(swapService, activityService, transactionService, keyValueStore, infra.now);
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiSwapService], biometricRepository, preferenceRepository, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiSwapService], biometricRepository, preferenceRepository, aiSessionService, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),

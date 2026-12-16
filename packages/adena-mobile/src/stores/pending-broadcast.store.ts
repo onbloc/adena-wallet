@@ -13,7 +13,7 @@ export interface PendingBroadcast {
   replaceable: boolean;
   // Hook instance that sent it (0 when restored from storage); only that screen runs its post-commit navigation.
   ownerId: number;
-  // Record that owner sent; only its commit runs the navigation, others are reported by a toast.
+  // Record this screen is watching for its own send.
   ownedRecordId?: string;
 }
 

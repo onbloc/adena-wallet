@@ -98,6 +98,21 @@ export class AiSessionService {
       : undefined;
   }
 
+  hasUnexpiredSession(accountId: string): boolean {
+    const local = this.local;
+
+    return local?.accountId === accountId && local.expiresAt * 1000 > this.now();
+  }
+
+  withAccountRemoval(accountId: string, remove: (discardLocalSession: () => Promise<void>) => Promise<void>): Promise<void> {
+    // Hold the same queue as signing until the wallet has removed the account itself.
+    return this.queue.run(() => remove(async () => {
+      if (this.local?.accountId === accountId) {
+        await this.discard();
+      }
+    }));
+  }
+
   async beforeWalletReset(): Promise<void> {
     // Reset has already closed the wallet, so queued work cannot start a new signature.
     await this.queue.run(async () => undefined);
@@ -134,7 +149,11 @@ export class AiSessionService {
       }
     };
     const execute = (action: (check: () => void, onSigned: (hash: string) => void) => Promise<BroadcastResult>): PreparedSessionAction['execute'] =>
-      assertCurrent => this.queue.run(() => this.executeOnce(proposal, network, () => guard(assertCurrent), action));
+      assertCurrent => this.queue.run(() => {
+        // The signing keyring can still exist after one of its HD accounts was removed.
+        this.accounts.getAccount(account.id);
+        return this.executeOnce(proposal, network, () => guard(assertCurrent), action);
+      });
 
     if (proposal.kind === 'session_create') {
       await this.refresh(account, network);
@@ -431,7 +450,7 @@ export class AiSessionService {
     await this.secure.removeItem(KEY);
 
     if (await this.secure.hasItem(KEY)) {
-      throw new AppError(AppErrorCode.STORAGE_ERROR, 'Could not delete the Onyx session key. Retry from Chat.');
+      throw new AppError(AppErrorCode.STORAGE_ERROR, 'Could not delete the Onyx session key. Try again.');
     }
 
     this.store.remove(AI_SESSION_STORAGE_KEY);

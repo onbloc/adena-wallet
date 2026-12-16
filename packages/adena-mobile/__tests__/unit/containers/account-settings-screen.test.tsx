@@ -67,6 +67,26 @@ describe('AccountSettingsScreen', () => {
     expect(env.container.accountService.getKeyAccounts().map(item => item.keyringType)).toEqual([KeyringType.HD_WALLET]);
   });
 
+  it('warns about chain revocation before starting authentication for Onyx session owners', async () => {
+    const { env } = await setupWallet();
+    const imported = await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+
+    jest.spyOn(env.container.aiSessionService, 'hasUnexpiredSession').mockReturnValue(true);
+    await renderScreen(AccountSettingsScreen, { env, params: { accountId: imported.id } });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove account' }));
+    expect(screen.getByText(/does not revoke the session on-chain/)).toBeTruthy();
+    expect(screen.queryByTestId('password-sheet-input')).toBeNull();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('password-sheet-input')).toBeNull();
+    expect(env.container.accountService.getKeyAccounts().map(account => account.id)).toContain(imported.id);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove account' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByTestId('password-sheet-input')).toBeTruthy();
+  });
+
   it('renders nothing for an unknown account', async () => {
     const { env } = await setupWallet();
 

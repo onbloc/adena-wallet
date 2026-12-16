@@ -1,15 +1,16 @@
-import { fireEvent, screen } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 
 import { AI_AGENT_SERVER } from '../../../../src/config/ai';
 import { ChatHistoryDetailScreen } from '../../../../src/containers/main/chat-history-detail-screen';
 import { ChatScreen } from '../../../../src/containers/main/chat-screen';
-import { AiRunEvent } from '../../../../src/domain/ai';
+import { AiActionDraft, AiRunEvent } from '../../../../src/domain/ai';
 import { AiLimitOrder, AiPosition } from '../../../../src/domain/ai-lookups';
 import { Network } from '../../../../src/domain/network';
 import { SwapToken } from '../../../../src/domain/swap';
 import { HttpRequest } from '../../../../src/infrastructure/http/http-client';
-import { renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
+import { GnoMessageType } from '../../../../src/repositories/chain/gno/gno-messages';
+import { mockChat, renderScreen, resetStores, setupWallet } from '../../../helpers/render-screen';
 import { createTestContainer } from '../../../helpers/test-container';
 
 const BASE = AI_AGENT_SERVER.baseUrl;
@@ -66,20 +67,12 @@ const swapToken = (network: Network, path: string, symbol: string): SwapToken =>
 
 const setup = async (swapTokens: [string, string][] = [[WUGNOT, 'WGNOT'], [GNS, 'GNS']]) => {
   const { env, network, address } = await setupWallet(createTestContainer());
-  const { aiAssistantService: service, swapService } = env.container;
+  const { swapService } = env.container;
 
-  jest.spyOn(service, 'startConversation').mockResolvedValue('thread-1');
-  jest.spyOn(service, 'getRunLimits').mockResolvedValue(undefined);
   jest.spyOn(swapService, 'isSupported').mockReturnValue(true);
   jest.spyOn(swapService, 'getTokens').mockResolvedValue(swapTokens.map(([path, symbol]) => swapToken(network, path, symbol)));
 
-  const run = jest.spyOn(service, 'run');
-  const ask = async (text: string): Promise<void> => {
-    await fireEvent.changeText(screen.getByTestId('chat-input'), text);
-    await fireEvent.press(screen.getByTestId('chat-send'));
-  };
-
-  return { env, address, run, ask };
+  return { env, address, ...mockChat(env) };
 };
 
 const reply = (...events: AiRunEvent[]) => async function* (): AsyncGenerator<AiRunEvent> {
@@ -88,6 +81,52 @@ const reply = (...events: AiRunEvent[]) => async function* (): AsyncGenerator<Ai
   }
 
   yield { type: 'done', aborted: false };
+};
+
+const setupAction = async (balance = '10000000ugnot') => {
+  const { env, account, network, address } = await setupWallet();
+  const { ask, run } = mockChat(env);
+
+  env.gno.state.balances[address] = balance;
+
+  const prepare = async (nativeSend = '2000000', long = false): Promise<AiActionDraft> => {
+    const call = (pkg_path: string, func: string, args: string[] | null, send = '') => ({
+      type: GnoMessageType.VM_CALL,
+      value: { caller: address, send, max_deposit: '', pkg_path, func, args },
+    });
+    const draft: AiActionDraft = {
+      kind: 'action',
+      action: 'limit_order',
+      id: 'order',
+      account,
+      network,
+      title: 'Create limit order',
+      rows: long
+        ? Array.from({ length: 11 }, (_, index) => ({ label: `Row ${index + 1}`, value: `Value ${index + 1}` }))
+        : [
+            { label: 'Sell', value: '2 GNOT' },
+            { label: 'Buy', value: 'GNS' },
+            { label: 'Limit price', value: '3 GNS per GNOT' },
+          ],
+      steps: ['Wrap 2 GNOT into WGNOT', 'Approve WGNOT for limit orders', 'Create the limit order'],
+      notices: ['The order stays open until it fills or you cancel it.'],
+      nativeSend,
+      expiresAt: Date.now() + 300_000,
+      draft: env.container.transactionService.createDraft(account, network, [
+        call(WUGNOT, 'Deposit', null, `${nativeSend}ugnot`),
+        call(WUGNOT, 'Approve', [LIMIT, nativeSend]),
+        call(LIMIT, 'CreateOrder', ['wugnot', 'gns', nativeSend, '3']),
+      ], ''),
+    };
+
+    run.mockImplementationOnce(reply({ type: 'draft', draft }));
+    await renderScreen(ChatScreen, { env });
+    await ask('place a limit order');
+
+    return draft;
+  };
+
+  return { env, prepare };
 };
 
 beforeEach(resetStores);
@@ -107,8 +146,8 @@ describe('ChatScreen order and liquidity cards', () => {
     await renderScreen(ChatScreen, { env });
     await ask('show my orders and position 7');
 
-    expect(await screen.findByText('Active limit orders')).toBeTruthy();
-    expect(screen.getByText('WGNOT → GNS')).toBeTruthy();
+    expect(await screen.findByText('WGNOT → GNS')).toBeTruthy();
+    expect(screen.getByText('Active limit orders')).toBeTruthy();
     expect(screen.getByText('Limit order #12')).toBeTruthy();
     expect(screen.getByText('Partially filled')).toBeTruthy();
     expect(screen.getByText('10 WGNOT')).toBeTruthy();
@@ -128,6 +167,17 @@ describe('ChatScreen order and liquidity cards', () => {
     expect(screen.getByText('Your limit order is 20% filled.')).toBeTruthy();
     expect(screen.getByLabelText('Orders, done')).toBeTruthy();
     expect(screen.getByLabelText('Position, done')).toBeTruthy();
+  });
+
+  it('displays a lookup without its expiry when the timestamp is outside the date range', async () => {
+    const { env, run, ask } = await setup();
+
+    run.mockImplementation(reply({ type: 'order', order: { ...limitOrder, expiresAt: Number.MAX_SAFE_INTEGER } }));
+    await renderScreen(ChatScreen, { env });
+    await ask('show order 12');
+
+    expect(await screen.findByText('Limit order #12')).toBeTruthy();
+    expect(screen.queryByText('Expires')).toBeNull();
   });
 
   it('marks an amount of a token it cannot resolve as raw instead of guessing its decimals', async () => {
@@ -278,5 +328,78 @@ describe('ChatHistoryDetailScreen order and liquidity cards', () => {
     expect(screen.getByLabelText('Orders, done')).toBeTruthy();
     expect(screen.getByLabelText('Liquidity positions, error')).toBeTruthy();
     expect(screen.getAllByTestId('chat-lookup')).toHaveLength(1);
+  });
+});
+
+describe('ChatScreen prepared GnoSwap actions', () => {
+  it('reviews each step and signs every message in one transaction', async () => {
+    const { env, prepare } = await setupAction();
+    const sign = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
+    const order = await prepare();
+    const card = await screen.findByTestId('chat-draft-order');
+
+    expect(within(card).getByText('Create limit order')).toBeTruthy();
+    expect(within(card).getByText('3 GNS per GNOT')).toBeTruthy();
+    expect(sign).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByTestId('chat-draft-review-order'));
+
+    const review = within(await screen.findByTestId('review-body'));
+
+    expect(review.getByText('You sign')).toBeTruthy();
+    expect(review.getByText('Sell')).toBeTruthy();
+    expect(review.getByText('Step 1')).toBeTruthy();
+    expect(review.getByText('Wrap 2 GNOT into WGNOT')).toBeTruthy();
+    expect(review.getByText('Step 3')).toBeTruthy();
+    expect(review.getByText('The order stays open until it fills or you cancel it.')).toBeTruthy();
+    expect(review.getByText('Sends')).toBeTruthy();
+    expect(review.getByText('Network fee')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    await waitFor(() => expect(within(card).getByText('Sent')).toBeTruthy());
+    expect(sign).toHaveBeenCalledTimes(1);
+    expect(sign.mock.calls[0][0].messages).toEqual(order.draft.messages);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('requires enough native balance to cover the coins the action spends', async () => {
+    const { env, prepare } = await setupAction('1000000ugnot');
+    const sign = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
+
+    await prepare('5000000');
+    await fireEvent.press(await screen.findByTestId('chat-draft-review-order'));
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
+
+    expect(await screen.findByText('Insufficient GNOT balance')).toBeTruthy();
+    expect(sign).not.toHaveBeenCalled();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(within(screen.getByTestId('chat-draft-order')).queryByText('Sent')).toBeNull();
+  });
+
+  it('dismisses an action without signing', async () => {
+    const { env, prepare } = await setupAction();
+
+    await prepare();
+    await fireEvent.press(await screen.findByTestId('chat-draft-dismiss-order'));
+
+    expect(within(screen.getByTestId('chat-draft-order')).getByText('Dismissed')).toBeTruthy();
+    expect(screen.queryByTestId('chat-draft-review-order')).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
+
+  it('caps a long card and leaves the rest to the review', async () => {
+    const { prepare } = await setupAction();
+
+    await prepare(undefined, true);
+
+    const card = await screen.findByTestId('chat-draft-order');
+
+    expect(within(card).getByText('Row 7')).toBeTruthy();
+    expect(within(card).queryByText('Row 8')).toBeNull();
+    expect(within(card).getByText('4 more in the review')).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId('chat-draft-review-order'));
+    expect(await within(await screen.findByTestId('review-body')).findByText('Row 11')).toBeTruthy();
   });
 });

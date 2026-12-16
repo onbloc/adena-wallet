@@ -17,12 +17,13 @@ import { useToastStore } from '../../../stores/toast.store';
 
 export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AccountSettings'>): ReactElement | null => {
   const { accountId } = route.params;
-  const { accountService, accountPhotoService, walletService, connectedAppService } = useContainer();
+  const { accountService, accountPhotoService, walletService, connectedAppService, aiSessionService } = useContainer();
   const { accounts, network } = useWalletSnapshot();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const showToast = useToastStore(state => state.show);
   const copy = useCopyToClipboard();
   const account = accounts.find(item => item.id === accountId);
+  const [confirmingSessionRemoval, setConfirmingSessionRemoval] = useState(false);
   const [confirmingWatchRemoval, setConfirmingWatchRemoval] = useState(false);
   const [removingWatch, setRemovingWatch] = useState(false);
 
@@ -51,6 +52,20 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
     if (isKeyAccount(account)) {
       navigation.navigate('RecoveryPhrase', { keyringId: account.keyringId });
     }
+  };
+
+  const handleRequestKeyRemoval = (): void => {
+    if (aiSessionService.hasUnexpiredSession(accountId)) {
+      setConfirmingSessionRemoval(true);
+    }
+    else {
+      removeGate.open();
+    }
+  };
+
+  const handleConfirmSessionRemoval = (): void => {
+    setConfirmingSessionRemoval(false);
+    removeGate.open();
   };
 
   const handleRequestWatchRemoval = (): void => setConfirmingWatchRemoval(true);
@@ -96,10 +111,21 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
         onCopyAddress={handleCopyAddress}
         onOpenConnectedApps={viewOnly ? undefined : handleOpenConnectedApps}
         onOpenRecoveryPhrase={viewOnly ? undefined : handleOpenRecoveryPhrase}
-        onRequestRemove={viewOnly ? handleRequestWatchRemoval : removeGate.open}
+        onRequestRemove={viewOnly ? handleRequestWatchRemoval : handleRequestKeyRemoval}
         removeSheet={viewOnly ? undefined : removeGate.sheetProps}
         onBack={navigation.goBack}
       />
+      {confirmingSessionRemoval && (
+        <Dialog
+          visible
+          title='Remove account without revoking?'
+          description='Removal deletes the Onyx Chat session key from this device, but does not revoke the session on-chain. To revoke it first, cancel and use Revoke session in Chat on Onyx.'
+          confirmLabel='Continue'
+          destructive
+          onConfirm={handleConfirmSessionRemoval}
+          onCancel={() => setConfirmingSessionRemoval(false)}
+        />
+      )}
       {viewOnly && (
         <Dialog
           visible={confirmingWatchRemoval}

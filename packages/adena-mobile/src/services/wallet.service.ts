@@ -15,6 +15,7 @@ import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-
 import { BiometryKind, SecurePrompt } from '../security/secure-store';
 import { createId } from '../utils/id';
 import { AccountService } from './account.service';
+import type { AiSessionService } from './ai-session.service';
 import { BackupReminder } from './backup-reminder';
 import { KeyringSession } from './keyring-session';
 import { ResetMarker } from './reset-marker';
@@ -91,6 +92,7 @@ export class WalletService {
     private readonly accountScopedData: AccountScopedData[],
     private readonly biometricRepository: BiometricCredentialRepository,
     private readonly preferenceRepository: PreferenceRepository,
+    private readonly aiSessionService: Pick<AiSessionService, 'withAccountRemoval'>,
     private readonly resetMarker?: ResetMarker,
     private readonly restoreMarker?: RestoreMarker,
     private readonly restoreScopedData?: RestoreScopedData,
@@ -489,12 +491,12 @@ export class WalletService {
   }
 
   // Queued work issued before a lock or reset is dropped before it touches storage.
-  private runCurrent<T>(task: () => Promise<T>): Promise<T> {
+  private runCurrent<T>(task: (epoch: number) => Promise<T>): Promise<T> {
     const epoch = this.keyringSession.epoch;
 
     return this.accountService.runExclusive(() => {
       this.assertCurrent(epoch);
-      return task();
+      return task(epoch);
     });
   }
 
@@ -544,25 +546,37 @@ export class WalletService {
     );
   }
 
-  // The vault is updated first: if that fails, the account stays instead of coming back on the next unlock.
   removeAccount(accountId: string, password: string): Promise<void> {
-    return this.runCurrent(async () => {
+    return this.runCurrent(async (epoch) => {
       const { removed, keyringEmpty } = this.accountService.planRemoval(accountId);
 
       if (isWatchAccount(removed)) {
         throw new AppError(AppErrorCode.INVALID_REQUEST, 'Remove view-only accounts with removeWatchAccount');
       }
 
-      if (keyringEmpty) {
-        await this.vaultService.removeKeyring(removed.keyringId, password);
-        this.keyringSession.remove(removed.keyringId);
-      }
-      else {
-        await this.vaultService.verifyPassword(password);
-      }
+      await this.aiSessionService.withAccountRemoval(accountId, async (discardLocalSession) => {
+        this.assertCurrent(epoch);
 
-      this.accountService.removeAccount(accountId);
-      this.accountScopedData.forEach(store => store.removeAccount(accountId));
+        // Authenticate before erasing the local session. A cleanup failure leaves the account and vault intact.
+        const discard = async (): Promise<void> => {
+          this.assertCurrent(epoch);
+          await discardLocalSession();
+          this.assertCurrent(epoch);
+        };
+
+        // Write the vault before the account list so a failed vault write won't resurrect a removed account.
+        if (keyringEmpty) {
+          await this.vaultService.removeKeyring(removed.keyringId, password, discard);
+          this.keyringSession.remove(removed.keyringId);
+        }
+        else {
+          await this.vaultService.verifyPassword(password);
+          await discard();
+        }
+
+        this.accountService.removeAccount(accountId);
+        this.accountScopedData.forEach(store => store.removeAccount(accountId));
+      });
     });
   }
 

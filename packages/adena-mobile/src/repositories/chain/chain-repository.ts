@@ -21,6 +21,7 @@ export interface SigningKey {
 export interface SimulationSigner {
   publicKey: Uint8Array;
   withKey?: <T>(task: (key: SigningKey) => Promise<T>) => Promise<T>;
+  requireSimulation?: boolean;
 }
 
 // Chain-family adapter: every network access and chain-specific encoding goes through here.

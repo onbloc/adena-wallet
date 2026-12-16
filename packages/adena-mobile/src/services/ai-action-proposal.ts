@@ -1,9 +1,8 @@
-import { AiActionKind, AiActionRow } from '../domain/ai';
+import { AiActionKind } from '../domain/ai';
 import { Token } from '../domain/token';
 import { GnoMessage, GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import { isTokenPath } from '../resources';
 import { formatTokenAmount } from '../utils/amount';
-import { BigNumber } from '../utils/big-number';
 import { isRecord, Json } from './ai-json';
 
 // GnoSwap orders and liquidity as the agent server prepares them. Only the call a proposal ends with is read, and only for
@@ -310,7 +309,7 @@ export interface Piece {
 export type TokenInfo = Pick<Token, 'id' | 'symbol' | 'decimals'>;
 export type Tokens = Readonly<Record<string, TokenInfo>>;
 
-const amountText = (token: TokenInfo, amount: bigint): string => `${formatTokenAmount(amount.toString(), token.decimals)} ${token.symbol}`;
+export const amountText = (token: TokenInfo, amount: bigint): string => `${formatTokenAmount(amount.toString(), token.decimals)} ${token.symbol}`;
 
 // The token keys whose symbol and decimals the review needs.
 export const tokenKeys = (intent: ActionIntent): string[] => {
@@ -364,144 +363,11 @@ export const wrapPiece = (caller: string, funding: Funding, native: TokenInfo, w
 
 const SECONDS = [['day', 86_400n], ['hour', 3600n], ['minute', 60n]] as const;
 
-const duration = (seconds: bigint): string => {
+export const duration = (seconds: bigint): string => {
   const [name, size] = seconds === 0n ? ['second', 1n] : (SECONDS.find(([, unit]) => seconds % unit === 0n) ?? ['second', 1n]);
   const count = seconds / size;
 
   return `${count} ${name}${count === 1n ? '' : 's'}`;
-};
-
-const percent = (basisPoints: bigint, base: number): string => `${Number(basisPoints) / base}%`;
-
-const utc = (seconds: bigint): string => `${new Date(Number(seconds) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-
-// How much of `quote` one `base` is worth in this order.
-const price = (quoteAmount: bigint, quote: TokenInfo, baseAmount: bigint, base: TokenInfo): string =>
-  new BigNumber(quoteAmount.toString()).shiftedBy(-quote.decimals).dividedBy(new BigNumber(baseAmount.toString()).shiftedBy(-base.decimals)).precision(6).toFixed();
-
-// A token and its amount with the key that identifies it; `native` when the transaction wraps the coin it pays with.
-const tokenRow = (label: string, tokens: Tokens, key: string, amount: bigint, native?: TokenInfo): AiActionRow => ({
-  label,
-  value: native ? `${amountText(native, amount)}, wrapped into ${tokens[key].symbol}\n${key}` : `${amountText(tokens[key], amount)}\n${key}`,
-  multiline: true,
-});
-
-const rawAmounts = (label: string, first: bigint, second: bigint): AiActionRow[] => [
-  { label: `${label} token 0 (base units)`, value: first.toString() },
-  { label: `${label} token 1 (base units)`, value: second.toString() },
-];
-
-const positionRow = (positionId: bigint): AiActionRow => ({ label: 'Position', value: `#${positionId}` });
-
-const UNKNOWN_TOKENS = 'The proposal does not name the position\'s tokens, so the amounts are shown in their smallest units.';
-
-export interface ActionReview { title: string; rows: AiActionRow[]; notices: string[] }
-
-// What the user agrees to, from the values the wallet checked. `wrapped` is the native coin when the transaction wraps it.
-export const describeAction = (intent: ActionIntent, tokens: Tokens, wrapped?: TokenInfo): ActionReview => {
-  const wrapNotice = wrapped ? ['Your GNOT is wrapped into WGNOT by this transaction.'] : [];
-  const unusedNotice = wrapped ? [...wrapNotice, 'Wrapped GNOT the pool does not use stays in your account as WGNOT.'] : [];
-
-  switch (intent.action) {
-    case 'limit_order': {
-      const [input, output] = [tokens[intent.tokenIn], tokens[intent.tokenOut]];
-      const sell = intent.baseToken === intent.tokenIn;
-      const [base, quote] = sell ? [input, output] : [output, input];
-      const [quoteAmount, baseAmount] = sell ? [intent.taking, intent.making] : [intent.making, intent.taking];
-
-      return {
-        title: 'Create limit order',
-        rows: [
-          { label: 'Order', value: `${sell ? 'Sell' : 'Buy'} ${base.symbol}` },
-          tokenRow('You pay', tokens, intent.tokenIn, intent.making, wrapped),
-          tokenRow('Target receive', tokens, intent.tokenOut, intent.taking),
-          { label: 'Limit price', value: `1 ${base.symbol} = ${price(quoteAmount, quote, baseAmount, base)} ${quote.symbol}` },
-          { label: 'Slippage', value: percent(intent.slippageBps, 100) },
-          { label: 'Order expires', value: utc(intent.expiry) },
-        ],
-        notices: ['What you pay is held in escrow until the order fills, expires or you cancel it.', 'The order may fill in part, or not at all.', ...wrapNotice],
-      };
-    }
-
-    case 'dca_order': {
-      const total = intent.amount * intent.count;
-
-      return {
-        title: 'Create DCA order',
-        rows: [
-          tokenRow('Sell each round', tokens, intent.tokenIn, intent.amount, wrapped),
-          { label: 'Buy', value: `${tokens[intent.tokenOut].symbol}\n${intent.tokenOut}`, multiline: true },
-          { label: 'Rounds', value: intent.count.toString() },
-          { label: 'Every', value: duration(intent.interval) },
-          { label: 'Slot offset (UTC)', value: duration(intent.slotOffset) },
-          { label: 'Total escrowed', value: amountText(tokens[intent.tokenIn], total) },
-        ],
-        notices: ['The total for every round is held in escrow when the order is created.', 'Later rounds trade at the market price of their time; it is not guaranteed.', ...wrapNotice],
-      };
-    }
-
-    case 'order_cancel': {
-      const limit = intent.path === LIMIT.path;
-
-      return {
-        title: limit ? 'Cancel limit order' : 'Cancel DCA order',
-        rows: [{ label: 'Type', value: limit ? 'Limit order' : 'DCA order' }, { label: 'Order ID', value: intent.orderId.toString() }],
-        notices: ['What is still held in escrow for the order comes back to your account.'],
-      };
-    }
-
-    case 'dca_claim':
-      return {
-        title: 'Claim DCA order',
-        rows: [{ label: 'Type', value: 'DCA order' }, { label: 'Order ID', value: intent.orderId.toString() }],
-        notices: ['The output claimed is what the executed rounds have produced so far; it is not known until the transaction runs.'],
-      };
-    case 'lp_open':
-    case 'lp_increase': {
-      const [token0, token1] = [tokens[intent.token0], tokens[intent.token1]];
-
-      return {
-        title: intent.action === 'lp_open' ? 'Add liquidity' : 'Increase liquidity',
-        rows: [
-          ...(intent.action === 'lp_increase' ? [positionRow(intent.positionId)] : []),
-          { label: 'Pool', value: `${token0.symbol} / ${token1.symbol}, ${percent(intent.fee, 10_000)} fee` },
-          tokenRow('Up to', tokens, intent.token0, intent.amount0, intent.token0 === WUGNOT_KEY ? wrapped : undefined),
-          tokenRow('And up to', tokens, intent.token1, intent.amount1, intent.token1 === WUGNOT_KEY ? wrapped : undefined),
-          { label: `Minimum ${token0.symbol}`, value: amountText(token0, intent.min0) },
-          { label: `Minimum ${token1.symbol}`, value: amountText(token1, intent.min1) },
-          ...(intent.action === 'lp_open' ? [{ label: 'Ticks', value: `${intent.tickLower} to ${intent.tickUpper}` }] : []),
-        ],
-        notices: ['The pool takes only what the range needs, up to the amounts above; the rest stays in your account.', 'Token approvals can remain after the transaction.', ...unusedNotice],
-      };
-    }
-
-    case 'lp_remove':
-      return {
-        title: 'Remove liquidity',
-        rows: [positionRow(intent.positionId), { label: 'Liquidity to remove', value: intent.liquidity.toString() }, ...rawAmounts('Minimum', intent.min0, intent.min1)],
-        notices: [UNKNOWN_TOKENS],
-      };
-    case 'lp_stake':
-      return {
-        title: 'Stake position',
-        rows: [positionRow(intent.positionId)],
-        notices: ['The position\'s NFT moves to the staker and cannot be transferred until you unstake it.'],
-      };
-    case 'lp_unstake':
-      return {
-        title: 'Unstake position',
-        rows: [positionRow(intent.positionId)],
-        notices: ['The position\'s NFT returns to your account. Rewards are not paid by this transaction.'],
-      };
-    case 'lp_collect_fees':
-      return { title: 'Collect fees', rows: [positionRow(intent.positionId)], notices: ['What you receive depends on the fees the position has earned.'] };
-    case 'lp_claim_rewards':
-      return {
-        title: 'Claim staking rewards',
-        rows: [positionRow(intent.positionId)],
-        notices: ['Rewards can be reduced by warm-up penalties and a staking reward fee.'],
-      };
-  }
 };
 
 // The messages of the call itself with the line the review shows for each, built from the values the wallet checked.

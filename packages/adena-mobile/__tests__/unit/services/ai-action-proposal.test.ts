@@ -36,7 +36,7 @@ const recorded = actionFixtures as unknown as Record<string, Recorded>;
 
 const REGISTRY: Record<string, string> = {
   [GNS]: '("Gnoswap" string)\n("GNS" string)\n(6 int)',
-  [WUGNOT]: '("Wrapped GNOT" string)\n("WGNOT" string)\n(6 int)',
+  [WUGNOT]: '("Wrapped GNOT" string)\n("WGNOT" string)\n(0 int)',
   'gno.land/r/demo/foo.FOO': '("Foo" string)\n("FOO" string)\n(3 int)',
 };
 
@@ -562,6 +562,19 @@ describe('GnoSwap order and liquidity proposals', () => {
       await expect(ctx.wallet.createDraft(proposal('lp-collect-fees').artifact, watch, ctx.network)).rejects.toThrow(refusal);
       await expect(ctx.wallet.createDraft(proposal('lp-collect-fees').artifact, ctx.account, { ...ctx.network, chainId: 'onyx-1' })).rejects.toThrow(refusal);
       await expect(ctx.wallet.createDraft(proposal('lp-collect-fees').artifact, ctx.account, { ...ctx.network, rpcUrl: 'https://rpc.example' })).rejects.toThrow(refusal);
+    });
+
+    it('does not treat a different nonzero WGNOT precision as the registry placeholder', async () => {
+      const original = REGISTRY[WUGNOT];
+
+      REGISTRY[WUGNOT] = original.replace('(0 int)', '(3 int)');
+
+      try {
+        await expect(create('limit-native-approve-wrap')).rejects.toThrow(refusal);
+      }
+      finally {
+        REGISTRY[WUGNOT] = original;
+      }
     });
 
     it('refuses a token whose metadata the wallet cannot read', async () => {

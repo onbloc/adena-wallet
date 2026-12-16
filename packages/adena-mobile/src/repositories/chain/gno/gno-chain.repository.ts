@@ -533,6 +533,13 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     network: Network,
     sessionAddress?: string,
   ): Promise<FeeEstimate> {
+    // Code-bearing messages are simulated only with a real signature.
+    const signed = requiresSignedSimulation(draft.messages);
+
+    if (signed && !signer.withKey && signer.requireSimulation) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_MESSAGE, 'This transaction needs a signature to estimate its fee, so it cannot be reviewed without signing first.');
+    }
+
     const provider = await this.provider(network).catch((error) => {
       throw toNetworkError(error);
     });
@@ -548,10 +555,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
       policy: GNO_FEE_POLICY,
     });
 
-    // Code-bearing messages are only simulated with a real signature; without a key
-    // (locked overlay session) the extension's static gas table stands in.
-    const signed = requiresSignedSimulation(draft.messages);
-
+    // When permitted, the extension's static gas table stands in for an unavailable key.
     if (signed && !signer.withKey) {
       return toEstimate(staticCodeGasUsed(draft.messages));
     }

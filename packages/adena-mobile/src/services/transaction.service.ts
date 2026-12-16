@@ -17,7 +17,7 @@ import {
 } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
 import { SigningKey, SimulationSigner } from '../repositories/chain/chain-repository';
-import { PendingBroadcastRecord, PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
+import { PendingBroadcastOutcome, PendingBroadcastRecord, PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { getDefaultTokensFor } from '../resources';
 import { addAmount, compareAmount, parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
@@ -70,13 +70,13 @@ export interface SignAndBroadcastOptions {
 export interface EstimateFeeOptions {
   // false never hands the key to the simulation, e.g. before the user approved the tx.
   signing?: boolean;
+  // Do not substitute a static estimate when the simulation needs a key that is not available.
+  requireSimulation?: boolean;
 }
 
 // A record settled by a reconcile. committed/failed: one of its hashes is on chain; not_included: its
 // sequence went to another tx. Each removes only that record.
-export type SettledPending
-  = { id: string; status: 'committed' | 'failed'; hash: string }
-    | { id: string; status: 'not_included' };
+export type SettledPending = PendingBroadcastOutcome & { id: string };
 
 // Combined state of an account and chain after checking every record. none: nothing left. replaceable:
 // every record left is off chain and pinned to the current sequence, so only a replacement with that
@@ -157,10 +157,11 @@ export class TransactionService {
     return this.chainRegistry.forNetwork(network).describeMessages(draft.messages, network);
   }
 
-  estimateFee(draft: TransactionDraft, account: Account, network: Network, { signing = true }: EstimateFeeOptions = {}): Promise<FeeEstimate> {
+  estimateFee(draft: TransactionDraft, account: Account, network: Network, { signing = true, requireSimulation }: EstimateFeeOptions = {}): Promise<FeeEstimate> {
     const keyAccount = requireKeyAccount(account);
     const signer: SimulationSigner = {
       publicKey: fromBase64(keyAccount.publicKey),
+      requireSimulation,
       withKey: signing && this.keyringSession.isUnlocked()
         ? <T>(task: (key: SigningKey) => Promise<T>): Promise<T> => this.keyringSession.withKeyPair(keyAccount.keyringId, keyAccount.hdIndex, task)
         : undefined,
@@ -333,23 +334,10 @@ export class TransactionService {
       throw error;
     }
 
+    let result: BroadcastResult;
+
     try {
-      const result = await this.broadcast(signed, network);
-
-      // Committed with the shared sequence, so no other tx of the record can commit. A tx only
-      // accepted into the mempool keeps the record for reconcilePending.
-      if (result.committed) {
-        this.pendingBroadcasts.remove(account.id, network.chainId, hash);
-
-        // The pinned sequence is now used, so no record pinned to it can still commit.
-        if (pin) {
-          this.pendingBroadcasts.list(account.id, network.chainId)
-            .filter(record => record.sequence === pin.sequence)
-            .forEach(record => this.pendingBroadcasts.remove(account.id, network.chainId, record.hashes[0]));
-        }
-      }
-
-      return result;
+      result = await this.broadcast(signed, network);
     }
     catch (error) {
       if (error instanceof TransactionPendingError) {
@@ -368,6 +356,21 @@ export class TransactionService {
       // Not a classified rejection, so the node may still have received it.
       throw new TransactionPendingError(hash, undefined, { cause: error });
     }
+
+    // An immediate commit settles the record just like a lookup would, including any older hashes.
+    if (result.committed) {
+      this.pendingBroadcasts.settle(account.id, network.chainId, hash, { status: 'committed', hash }, 'broadcast');
+
+      if (pin) {
+        for (const record of this.pendingBroadcasts.list(account.id, network.chainId)) {
+          if (record.sequence === pin.sequence) {
+            this.pendingBroadcasts.settle(account.id, network.chainId, record.hashes[0], { status: 'not_included' }, 'broadcast');
+          }
+        }
+      }
+    }
+
+    return result;
   }
 
   // Checks every record of the account and chain on its own: by its hashes, then by the signer
@@ -465,9 +468,8 @@ export class TransactionService {
     const recorded = BigInt(record.sequence);
 
     if (onChain > recorded) {
-      return this.pendingBroadcasts.remove(record.accountId, record.chainId, record.hashes[0])
-        ? { id: record.id, status: 'not_included' }
-        : { status: 'pending' };
+      return this.pendingBroadcasts.settle(record.accountId, record.chainId, record.hashes[0], { status: 'not_included' }, 'reconcile')
+        ?? { status: 'pending' };
     }
 
     return onChain === recorded ? { status: 'replaceable', sequence } : { status: 'pending' };
@@ -489,9 +491,8 @@ export class TransactionService {
 
   // Reported only by the call that removed the record, so concurrent reconciles do not report it twice.
   private resolve(record: PendingBroadcastRecord, found: { hash: string; status: NonNullable<TransactionLookup> }): RecordOutcome {
-    return this.pendingBroadcasts.remove(record.accountId, record.chainId, found.hash)
-      ? { id: record.id, ...found }
-      : { status: 'pending' };
+    return this.pendingBroadcasts.settle(record.accountId, record.chainId, found.hash, found, 'reconcile')
+      ?? { status: 'pending' };
   }
 
   // A pinned replacement needs every record pinned to one sequence, already checked against the chain.

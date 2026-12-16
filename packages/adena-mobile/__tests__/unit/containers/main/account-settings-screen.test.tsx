@@ -46,6 +46,7 @@ describe('AccountSettingsScreen', () => {
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
       connectedAppService: { getConnectedApps: () => [] },
       walletService,
+      aiSessionService: { hasUnexpiredSession: () => false },
     });
     const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn() };
     const Screen = AccountSettingsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;

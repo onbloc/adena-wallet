@@ -8,6 +8,7 @@ import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
 import { parseAiSessionProposal } from '../../../src/services/ai-proposal';
 import { setupWallet } from '../../helpers/render-screen';
+import { TEST_PASSWORD } from '../../helpers/test-container';
 
 const NOW = 1_800_000_000_000;
 const REALM = 'gno.land/r/demo/counter';
@@ -16,10 +17,12 @@ const FEE = { gasWanted: '1000', gasFee: '10000ugnot' };
 const current = (): void => undefined;
 const KEY = SecureKey.AI_SESSION_KEY;
 
-const setup = async () => {
-  const { env, account, address } = await setupWallet();
-  const { aiSessionService: service, networkService, transactionService: transactions, chainRegistry } = env.container;
+const setup = async (importOwner = false) => {
+  const { env, account: first } = await setupWallet();
+  const { aiSessionService: service, networkService, transactionService: transactions, chainRegistry, walletService, accountService } = env.container;
+  const account = importOwner ? await walletService.importPrivateKey('01'.repeat(32)) : first;
   const network = networkService.selectNetwork('onyx-1');
+  const address = accountService.getAddress(account, network);
   const chain = chainRegistry.forNetwork(network) as GnoChainRepository;
   const issue: AiSessionProposal = {
     kind: 'session_create',
@@ -86,6 +89,98 @@ describe('Onyx Chat sessions', () => {
     await expect(service.revoke(account, network, current)).resolves.toEqual({ hash: HASH, confirmed: true });
     expect(await env.secureStore.hasItem(KEY)).toBe(false);
     expect(service.activeSession(account, network)).toBeUndefined();
+  });
+
+  it('erases the local session only when its owner is deleted, without an on-chain revocation', async () => {
+    const { env, service, account, network, create, lookup, submit } = await setup();
+    const { accountService, walletService } = env.container;
+    const unrelated = await walletService.importPrivateKey('01'.repeat(32));
+
+    await create();
+    lookup.mockRejectedValue(new Error('Offline'));
+    env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+
+    await walletService.removeAccount(unrelated.id, TEST_PASSWORD);
+    expect(service.activeSession(account, network)?.state).toBe('active');
+    expect(await env.secureStore.hasItem(KEY)).toBe(true);
+
+    await accountService.createAccount(account.keyringId, account.keyringType);
+    await walletService.removeAccount(account.id, TEST_PASSWORD);
+    expect(service.activeSession(account, network)).toBeUndefined();
+    expect(await env.secureStore.hasItem(KEY)).toBe(false);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the account and vault keyring if authorized local session cleanup fails', async () => {
+    const { env, service, account, network, create } = await setup(true);
+    const { accountService, keyringSession, walletService } = env.container;
+
+    await create();
+
+    const removeItem = env.secureStore.removeItem.bind(env.secureStore);
+    const remove = jest.spyOn(env.secureStore, 'removeItem').mockImplementation(async (key) => {
+      if (key !== KEY) {
+        await removeItem(key);
+      }
+    });
+
+    await expect(walletService.removeAccount(account.id, 'wrong password')).rejects.toMatchObject({ code: 'INVALID_PASSWORD' });
+    expect(remove).not.toHaveBeenCalledWith(KEY);
+    await expect(walletService.removeAccount(account.id, TEST_PASSWORD)).rejects.toMatchObject({ code: 'STORAGE_ERROR' });
+    expect(await env.secureStore.hasItem(KEY)).toBe(true);
+    expect(service.activeSession(account, network)?.state).toBe('active');
+    expect(accountService.getAccount(account.id)).toEqual(account);
+    walletService.lock();
+    await walletService.unlock(TEST_PASSWORD);
+    await expect(keyringSession.withKeyPair(account.keyringId, 0, async pair => pair.publicKey.length)).resolves.toBe(33);
+
+    remove.mockRestore();
+    await walletService.removeAccount(account.id, TEST_PASSWORD);
+    expect(await env.secureStore.hasItem(KEY)).toBe(false);
+    expect(service.activeSession(account, network)).toBeUndefined();
+    expect(accountService.getKeyAccounts().map(item => item.id)).not.toContain(account.id);
+  });
+
+  it('serializes removal behind ongoing signing and rejects stale approvals for the removed account', async () => {
+    const { env, service, account, network, issue, call, chain, create } = await setup();
+    const { accountService } = env.container;
+
+    await accountService.createAccount(account.keyringId, account.keyringType);
+
+    const staleIssue = await service.prepare({ ...issue, id: 'c'.repeat(32) }, account, network);
+
+    await create();
+    jest.spyOn(chain, 'estimateSessionCallFee').mockResolvedValue({ gasUsed: '1000', gasPrice: '1', denom: 'ugnot', policy: GNO_FEE_POLICY });
+    jest.spyOn(chain, 'preflightSessionCall').mockResolvedValue();
+    jest.spyOn(chain, 'broadcastTransaction').mockResolvedValue({ hash: HASH, height: '11', committed: true });
+    const draft = await service.prepare(call, account, network);
+
+    const signed = Promise.withResolvers<{ encoded: string }>();
+    const signing = Promise.withResolvers<void>();
+
+    jest.spyOn(chain, 'signSessionCall').mockImplementation(() => {
+      signing.resolve();
+      return signed.promise;
+    });
+
+    const execute = draft.execute(current);
+
+    await signing.promise;
+
+    const removal = service.withAccountRemoval(account.id, async (discardLocalSession) => {
+      await discardLocalSession();
+      accountService.removeAccount(account.id);
+    });
+
+    expect(await env.secureStore.hasItem(KEY)).toBe(true);
+    signed.resolve({ encoded: 'AA==' });
+
+    await expect(execute).resolves.toMatchObject({ confirmed: true });
+    await removal;
+    await expect(staleIssue.execute(current)).rejects.toMatchObject({ code: 'WALLET_NOT_FOUND' });
+    expect(service.activeSession(account, network)).toBeUndefined();
+    expect(await env.secureStore.hasItem(KEY)).toBe(false);
   });
 
   it('blocks session calls while revocation is pending, then erases the key on confirmation', async () => {
