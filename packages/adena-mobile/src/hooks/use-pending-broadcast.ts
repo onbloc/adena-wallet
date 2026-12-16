@@ -332,14 +332,19 @@ export const usePendingBroadcast = (
     }
 
     const current = claims.get(record.id);
-    const owned = current?.ownerId === ownerId ? current : { ownerId, hashes: new Set<string>(), inFlight: new Set<string>() };
 
-    if (claimed && claimed[0] !== record.id) {
-      claims.delete(claimed[0]);
+    // A result reaching a screen that already closed (or one another live screen now waits on) leaves the claim alone.
+    if (owners.has(ownerId) && (!current || current.ownerId === ownerId || !owners.has(current.ownerId))) {
+      const owned = current?.ownerId === ownerId ? current : { ownerId, hashes: new Set<string>(), inFlight: new Set<string>() };
+
+      if (claimed && claimed[0] !== record.id) {
+        claims.delete(claimed[0]);
+      }
+
+      owned.hashes.add(hash);
+      claims.set(record.id, owned);
     }
 
-    owned.hashes.add(hash);
-    claims.set(record.id, owned);
     setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
   }, [ownerId, repository, setEntry, settleLanded, showToast]);

@@ -593,4 +593,43 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
     await env.dappApprove('req-1');
     expect(env.gno.state.broadcasts).toHaveLength(1);
   });
+  it('keeps the reopened screen as owner when the unmounted sender times out first for the same hash', async () => {
+    const env = await setup();
+    const first = await env.screenHook();
+    const heldFirst = await env.sendHeld(first.result.current.claim);
+    const { track: lateTrack } = first.result.current;
+
+    await act(async () => first.unmount());
+
+    const second = await env.screenHook();
+    const heldSecond = await env.sendHeld(second.result.current.claim, { replacePending: true });
+
+    expect(heldSecond.hash).toBe(heldFirst.hash);
+
+    // The closed screen's timeout arrives while the record is still journaled.
+    const firstError = await heldFirst.fail();
+
+    await act(async () => {
+      lateTrack(firstError, env.account, env.network);
+    });
+
+    // A dApp approval settles the commit while the retry is still out.
+    env.gno.state.transactions[heldFirst.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+    expect(second.onCommitted).not.toHaveBeenCalled();
+
+    const secondError = await heldSecond.fail();
+
+    await act(async () => {
+      second.result.current.track(secondError, env.account, env.network);
+    });
+
+    expect(second.onCommitted).toHaveBeenCalledTimes(1);
+    expect(second.onCommitted).toHaveBeenCalledWith(heldFirst.hash);
+    expect(second.onSettled).toHaveBeenCalledTimes(1);
+    expect(second.onSettled).toHaveBeenCalledWith('committed');
+    expect(env.settledToasts()).toEqual([]);
+    expect(env.records()).toEqual([]);
+  });
 });
