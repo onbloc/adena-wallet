@@ -366,7 +366,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         <BalanceCard
           value={props.headline}
           caption={props.headlineCaption}
-          captionColor={props.headlineCaptionColor}
+          captionColor={firstWallet ? 'disabled' : props.headlineCaptionColor}
           loading={props.headlineLoading}
           series={firstWallet ? undefined : props.headlineSeries}
           seriesTrend={props.headlineSeriesTrend}

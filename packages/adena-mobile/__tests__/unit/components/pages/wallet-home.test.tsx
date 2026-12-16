@@ -3,7 +3,7 @@ import React from 'react';
 
 import { WalletHomePage, WalletHomePageProps } from '../../../../src/components/pages';
 import { AmountTone, Trend } from '../../../../src/components/view-models';
-import { darkColors } from '../../../../src/theme';
+import { darkColors, lightColors } from '../../../../src/theme';
 import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage, wrapPage } from './render-page';
 
@@ -144,6 +144,8 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
     expect(screen.queryByLabelText('Portfolio value today')).toBeNull();
+    expect(screen.getByTestId('balance-card')).toHaveStyle({ backgroundColor: lightColors.action.primary });
+    expect(screen.getByTestId('balance-card-caption')).toHaveStyle({ color: lightColors.text.disabled });
     expect(screen.getByText('Welcome to ADENA')).toBeTruthy();
     expect(screen.getByText('Finish setting up your wallet to begin swapping in seconds.')).toBeTruthy();
     // The first card hints at the swipe; the backup card keeps its status.
@@ -178,7 +180,7 @@ describe('WalletHomePage', () => {
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.queryByText('Welcome to ADENA')).toBeNull();
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
-    expect(screen.getByTestId('balance-card')).toHaveStyle({ backgroundColor: darkColors.action.primary });
+    expect(screen.getByTestId('balance-card')).toHaveStyle({ backgroundColor: lightColors.action.primary });
 
     // View-only wallets never get the first-wallet layout, so they keep the regular loading state.
     await rerender(wrapPage(<WalletHomePage {...props({ layoutPending: true, viewOnly: true })} />));
