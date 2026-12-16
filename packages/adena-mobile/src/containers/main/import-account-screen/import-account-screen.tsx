@@ -18,7 +18,7 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
   // A fixed mode (e.g. the recovery phrase a new HD account needs) hides the method switch.
   const fixedMode = route.params?.mode;
   const [mode, setMode] = useState(fixedMode ?? SecretImportMode.MNEMONIC);
-  const { walletService } = useContainer();
+  const { walletService, accountService } = useContainer();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const showToast = useToastStore(state => state.show);
   const [secret, setSecret] = useState('');
@@ -39,13 +39,18 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
     Keyboard.dismiss();
 
     try {
+      // Selected only when leaving: a dApp request opened meanwhile stays bound to the current account.
       const account = mode === SecretImportMode.MNEMONIC
-        ? await walletService.addMnemonicKeyring(secret, accountName)
-        : await walletService.importPrivateKey(secret, accountName);
+        ? await walletService.addMnemonicKeyring(secret, accountName, { select: false })
+        : await walletService.importPrivateKey(secret, accountName, { select: false });
 
       bumpRevision();
       showToast(`${account.name} imported`, 'success');
-      whenOnTop(() => navigation.popToTop());
+      whenOnTop(() => {
+        accountService.selectAccount(account.id);
+        bumpRevision();
+        navigation.popToTop();
+      });
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));

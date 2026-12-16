@@ -67,11 +67,16 @@ export const AddWatchAccountScreen = ({ navigation, route }: NativeStackScreenPr
 
     try {
       const target = await accountService.resolveWatchTarget(value, network);
-      const account = await accountService.addWatchAccount(target.address, network, target.username);
+      // Selected only when leaving: a dApp request opened meanwhile stays bound to the current account.
+      const account = await accountService.addWatchAccount(target.address, network, target.username, { select: false });
 
       bumpRevision();
       showToast(`${account.name} added`, 'success');
-      whenOnTop(() => navigation.popToTop());
+      whenOnTop(() => {
+        accountService.selectAccount(account.id);
+        bumpRevision();
+        navigation.popToTop();
+      });
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));

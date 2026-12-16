@@ -46,10 +46,14 @@ export const AddWalletScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     try {
       const created = await accountService.createAccount(source.keyringId, KeyringType.HD_WALLET);
 
-      accountService.selectAccount(created.id);
       bumpRevision();
       showToast(`${created.name} added`, 'success');
-      whenOnTop(() => navigation.goBack());
+      // Selected only when leaving: a dApp request opened meanwhile stays bound to the current account.
+      whenOnTop(() => {
+        accountService.selectAccount(created.id);
+        bumpRevision();
+        navigation.goBack();
+      });
     }
     catch (error) {
       showToast(toErrorMessage(error), 'error');

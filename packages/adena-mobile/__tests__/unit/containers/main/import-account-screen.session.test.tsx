@@ -16,7 +16,7 @@ const setup = async (mode: SecretImportMode = SecretImportMode.MNEMONIC) => {
     importPrivateKey: jest.fn(async () => ACCOUNT),
     readBiometricPassword: jest.fn(),
   };
-  const { Wrapper } = createWrapper({ walletService });
+  const { Wrapper } = createWrapper({ walletService, accountService: { selectAccount: jest.fn() } });
   const navigation = { goBack: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
   const Screen = ImportAccountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -36,7 +36,7 @@ describe('ImportAccountScreen while unlocked', () => {
     await fireEvent.changeText(screen.getByTestId('import-account-name'), 'Second');
     await fireEvent(screen.getByTestId('import-account-name'), 'submitEditing');
 
-    await waitFor(() => expect(walletService.addMnemonicKeyring).toHaveBeenCalledWith('word word', 'Second'));
+    await waitFor(() => expect(walletService.addMnemonicKeyring).toHaveBeenCalledWith('word word', 'Second', { select: false }));
     expect(navigation.popToTop).toHaveBeenCalledTimes(1);
     expect(walletService.readBiometricPassword).not.toHaveBeenCalled();
     expect(screen.queryByTestId('password-sheet-input', { includeHiddenElements: true })).toBeNull();
@@ -76,7 +76,7 @@ describe('ImportAccountScreen while unlocked', () => {
     await fireEvent.press(screen.getByTestId('import-reveal'));
     expect(screen.getByDisplayValue('a'.repeat(64))).toBeTruthy();
     await fireEvent.press(screen.getByTestId('import-submit'));
-    await waitFor(() => expect(walletService.importPrivateKey).toHaveBeenCalledWith('a'.repeat(64), ''));
+    await waitFor(() => expect(walletService.importPrivateKey).toHaveBeenCalledWith('a'.repeat(64), '', { select: false }));
     jest.restoreAllMocks();
   });
 });
