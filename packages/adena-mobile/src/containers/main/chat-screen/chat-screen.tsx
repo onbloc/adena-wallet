@@ -228,7 +228,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             update(message => ({ ...message, text: message.text + event.delta }));
             break;
           case 'tool': {
-            const tool = { id: event.id, label: toolLabel(event.name), status: event.status, drawn: event.drawn };
+            const tool = { id: event.id, label: toolLabel(event.name), status: event.status };
 
             update(message => ({ ...message, tools: [...(message.tools ?? []).filter(item => item.id !== event.id), tool] }));
             break;

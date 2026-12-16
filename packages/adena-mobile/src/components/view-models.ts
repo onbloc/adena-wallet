@@ -70,8 +70,6 @@ export interface ChatToolView {
   id: string;
   label: string;
   status: ChatToolStatus;
-  // The wallet drew a card or proposal from this tool's result, so the reply text only repeats it.
-  drawn?: boolean;
 }
 
 // One transaction as the Activity detail shows it; the chat draws it in place and the detail screen as a page.
@@ -159,8 +157,6 @@ export interface ChatMessageView {
   error?: string;
   warnings?: string[];
   tools?: ChatToolView[];
-  // How many lookup cards follow this reply.
-  cardCount?: number;
   drafts?: ChatDraftView[];
   // NFTs the assistant looked up, drawn like the NFT tab does; `nftsMore` counts the ones not shown.
   nfts?: NftCardView[];

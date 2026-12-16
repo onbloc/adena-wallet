@@ -105,8 +105,7 @@ export type AiDraftOutcome = 'sent' | 'submitted' | 'unconfirmed' | 'dismissed';
 // What a run reports to the UI, in order.
 export type AiRunEvent
   = { type: 'text'; delta: string }
-    // `drawn`: the wallet drew a card (or a proposal) from the result, so the reply text only repeats it.
-    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string; drawn?: boolean }
+    | { type: 'tool'; id: string; name: string; status: AiToolStatus; detail?: string }
     // A transaction the assistant prepared, to be reviewed before anything is signed.
     | { type: 'draft'; draft: AiDraft }
     | { type: 'session-proposal'; proposal: AiSessionProposal }

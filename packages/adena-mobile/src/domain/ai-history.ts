@@ -5,7 +5,7 @@ export interface AiHistoryTurn {
   id: string;
   prompt: string;
   text: string;
-  tools?: { id: string; label: string; status: AiToolStatus; drawn?: boolean }[];
+  tools?: { id: string; label: string; status: AiToolStatus }[];
   // One card per looked-up target, in the order the lookups ran.
   cards?: AiCardEvent[];
   swap?: AiSwapProposal;

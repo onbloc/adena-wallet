@@ -201,11 +201,8 @@ export class AiAssistantService implements AccountScopedData {
         const card = failed || !shouldDrawLookup(lookup, prompt, address)
           ? null
           : toToolResultEvent(event.name, event.content, lookup?.address ?? address);
-        // A proposal the wallet verifies is drawn as a card too, so its reply text only repeats it.
-        const proposalTool = !failed && (event.name === 'prepare_session' || event.name === 'prepare_realm_call' || event.name === 'prepare_swap'
-          || isPreparedProposal(event.name, event.content, event.artifact));
 
-        yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done', drawn: card !== null || proposalTool };
+        yield { type: 'tool', id: event.id, name: event.name, status: failed ? 'error' : 'done' };
 
         if (card) {
           yield card;

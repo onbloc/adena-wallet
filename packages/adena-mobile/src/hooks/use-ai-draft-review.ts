@@ -20,6 +20,7 @@ import { useFeeSelection } from './use-fee-selection';
 import { PENDING_POLL_ATTEMPTS, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE, usePendingBroadcast } from './use-pending-broadcast';
 
 const STATUS_CHANGED_NOTICE = 'The status of your previous transaction changed while you were reviewing. ';
+const REPLACED_MESSAGE = 'A different transaction of yours was confirmed instead, so this one was not sent.';
 const SETTLED_MESSAGES = {
   failed: 'The transaction failed on chain.',
   not_included: 'The transaction was not included. Ask the assistant again if you still want it.',
@@ -52,6 +53,9 @@ export const useAiDraftReview = (
   const broadcastingRef = useRef<string>(undefined);
   // The draft whose sent transaction is still being confirmed, so its card follows the outcome.
   const trackedRef = useRef<string>(undefined);
+  // The hash sent for that draft, and the hash the pending record was confirmed with (it may be the replaced original).
+  const trackedHashRef = useRef<string>(undefined);
+  const confirmedHashRef = useRef<string>(undefined);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const liveRef = useRef(true);
   const fee = useFeeSelection(prepared?.estimate ?? null, prepared?.draft.network ?? network);
@@ -61,15 +65,24 @@ export const useAiDraftReview = (
     void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     toast('Transaction confirmed', 'success');
   }, [queryClient, toast]);
-  const settleTracked = (status: keyof typeof SETTLED_MESSAGES | 'committed'): void => {
+  const settleTracked = (status: keyof typeof SETTLED_MESSAGES | 'committed', confirmedHash = confirmedHashRef.current): void => {
     const id = trackedRef.current;
+    const sentHash = trackedHashRef.current;
 
     trackedRef.current = undefined;
+    trackedHashRef.current = undefined;
+    confirmedHashRef.current = undefined;
     clearTimeout(timerRef.current);
 
     if (id) {
       if (status === 'committed') {
-        onSettled(id, 'sent');
+        // A record holds the original and its replacement: only the hash that was confirmed was actually sent.
+        if (sentHash && confirmedHash && sentHash.toLowerCase() !== confirmedHash.toLowerCase()) {
+          onSettled(id, 'dismissed', REPLACED_MESSAGE);
+        }
+        else {
+          onSettled(id, 'sent');
+        }
       }
       else {
         onSettled(id, 'dismissed', SETTLED_MESSAGES[status]);
@@ -78,10 +91,15 @@ export const useAiDraftReview = (
   };
   // Whoever settles the pending record first reports it: this screen's own watcher, or a poll of the hash below when
   // another screen of the same account and chain got there first.
-  const pending = usePendingBroadcast(account, network, committed, settleTracked);
+  const pending = usePendingBroadcast(account, network, (hash) => {
+    confirmedHashRef.current = hash;
+    committed();
+  }, status => settleTracked(status));
 
   const watch = (id: string, hash: string | undefined, sentNetwork: Network): void => {
     trackedRef.current = id;
+    trackedHashRef.current = hash;
+    confirmedHashRef.current = undefined;
     clearTimeout(timerRef.current);
 
     if (!hash) {
@@ -98,7 +116,7 @@ export const useAiDraftReview = (
       }
 
       if (status !== 'pending') {
-        settleTracked(status === 'committed' ? 'committed' : 'failed');
+        settleTracked(status === 'committed' ? 'committed' : 'failed', hash);
       }
       else if (attempts < PENDING_POLL_ATTEMPTS) {
         timerRef.current = setTimeout(() => void poll(), PENDING_POLL_INTERVAL_MS);
