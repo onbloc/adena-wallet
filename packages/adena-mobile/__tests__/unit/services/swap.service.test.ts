@@ -579,6 +579,116 @@ describe('SwapService', () => {
     });
   });
 
+  describe('a wrapped pair whose underlying token is not in the registry', () => {
+    const BUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE';
+    const BUBBLE_PKG = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble';
+    const WBUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE';
+    const FEE = { gasWanted: '5000000', gasFee: '5000ugnot' };
+    const funcsOf = (broadcast: string): string[] => Tx.decode(fromBase64(broadcast)).messages.map(message => MsgCall.decode(message.value).func);
+
+    const wrapSetup = async (options: Parameters<typeof installGnoswapFakes>[1] = {}) => {
+      const realmBalances = { [BUBBLE_PKG]: '5000000', ...options.realmBalances };
+      const env = await setup({ unregistered: [BUBBLE], ...options, realmBalances });
+      const bubble = env.tokens.find(token => token.id === BUBBLE)!;
+      const wbubble = env.tokens.find(token => token.id === WBUBBLE)!;
+      const review = async (input: SwapToken, output: SwapToken, amount: string) => {
+        const quote = await env.service.getQuote({ network: env.network, input, output, exactType: 'EXACT_IN', amount });
+
+        return env.service.prepare({ account: env.account, network: env.network, input, output, quote, settings: DEFAULT_SWAP_SETTINGS });
+      };
+
+      return { ...env, realmBalances, bubble, wbubble, review };
+    };
+
+    const rejection = async (promise: Promise<unknown>): Promise<unknown> => promise.then(() => null, (caught: unknown) => caught);
+
+    it('signs a wrap of the whole shown balance, checked against the same realm balance', async () => {
+      const { service, account, network, bubble, wbubble, gnot, env, review } = await wrapSetup();
+      const shown = await service.getBalances(account, network, [bubble, gnot]);
+
+      expect(shown[BUBBLE]).toBe('5000000');
+      await service.submit(await review(bubble, wbubble, shown[BUBBLE]), FEE);
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+      expect(funcsOf(env.gno.state.broadcasts[0])).toEqual(['Approve', 'Wrap']);
+    });
+
+    it('still blocks a wrap above the realm balance', async () => {
+      const { service, bubble, wbubble, env, review } = await wrapSetup();
+      const error = await rejection(service.submit(await review(bubble, wbubble, '5000001'), FEE));
+
+      expect(isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)).toBe(true);
+      expect((error as Error).message).toBe('Insufficient BUBBLE balance');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('still blocks a covered wrap when GNOT cannot pay the network fee', async () => {
+      const { service, bubble, wbubble, env, address, review } = await wrapSetup();
+      const prepared = await review(bubble, wbubble, '1000000');
+
+      env.gno.state.balances[address] = '4999ugnot';
+      const error = await rejection(service.submit(prepared, FEE));
+
+      expect(isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)).toBe(true);
+      expect((error as Error).message).toBe('Insufficient GNOT for the network fee');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('re-reads the realm balance at confirm, after the review was prepared', async () => {
+      const dropped = await wrapSetup();
+      const reviewed = await dropped.review(dropped.bubble, dropped.wbubble, '5000000');
+
+      dropped.realmBalances[BUBBLE_PKG] = '4999999';
+      await expectCode(dropped.service.submit(reviewed, FEE), AppErrorCode.INSUFFICIENT_BALANCE);
+      expect(dropped.env.gno.state.broadcasts).toHaveLength(0);
+
+      // Funds that arrive between the review and the confirm count.
+      const topped = await wrapSetup({ realmBalances: { [BUBBLE_PKG]: '1000000' } });
+      const pending = await topped.review(topped.bubble, topped.wbubble, '3000000');
+
+      topped.realmBalances[BUBBLE_PKG] = '3000000';
+      await topped.service.submit(pending, FEE);
+      expect(topped.env.gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it('signs nothing when the realm balance cannot be read at confirm', async () => {
+      const { service, bubble, wbubble, env, review } = await wrapSetup();
+      const prepared = await review(bubble, wbubble, '1000000');
+      const evaluate = env.gno.state.evaluate;
+
+      env.gno.state.evaluate = (pkgPath: string, expression: string): string => {
+        if (pkgPath === BUBBLE_PKG) {
+          throw new Error('socket hang up');
+        }
+
+        return evaluate(pkgPath, expression);
+      };
+
+      await expect(service.submit(prepared, FEE)).rejects.toThrow('socket hang up');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('checks an unwrap against the registered wrapped token', async () => {
+      const covered = await wrapSetup({ grc20Balances: { [WBUBBLE]: '2000000' } });
+
+      await covered.service.submit(await covered.review(covered.wbubble, covered.bubble, '2000000'), FEE);
+      expect(funcsOf(covered.env.gno.state.broadcasts[0])).toEqual(['Unwrap']);
+
+      const short = await wrapSetup({ grc20Balances: { [WBUBBLE]: '2000000' } });
+
+      await expectCode(short.service.submit(await short.review(short.wbubble, short.bubble, '2000001'), FEE), AppErrorCode.INSUFFICIENT_BALANCE);
+      expect(short.env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('shows and checks the same balance even when the registry lists the underlying token', async () => {
+      const { service, account, network, bubble, wbubble, env, review } = await wrapSetup({ unregistered: [], grc20Balances: { [BUBBLE]: '1' } });
+      const shown = await service.getBalances(account, network, [bubble]);
+
+      expect(shown[BUBBLE]).toBe('5000000');
+      await service.submit(await review(bubble, wbubble, shown[BUBBLE]), FEE);
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+    });
+  });
+
   describe('maxInputAmount', () => {
     const estimate = (storageDeposit = '0'): FeeEstimate => ({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, storageDeposit });
     const maxOf = async (balance: string, options: { estimate?: FeeEstimate | Error; output?: boolean } = {}) => {

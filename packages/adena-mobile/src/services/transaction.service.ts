@@ -196,13 +196,15 @@ export class TransactionService {
   }
 
   // Every token involved (fee token, transferred token) must cover its own total,
-  // including a Gno storage deposit paid in the fee token.
+  // including a Gno storage deposit paid in the fee token. `readBalances` lets a flow check
+  // the same balances it showed, e.g. tokens the registry does not list.
   async assertSufficientFunds(
     draft: TransactionDraft,
     account: Account,
     network: Network,
     transfer?: { token: Token; amount: string },
     storageDeposit = '0',
+    readBalances?: (tokens: Token[]) => Promise<Record<string, string>>,
   ): Promise<void> {
     const fee = parseCoin(draft.fee.gasFee);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === (fee?.denom ?? network.feeToken.denom));
@@ -222,8 +224,10 @@ export class TransactionService {
       return;
     }
 
-    const address = this.accountService.getAddress(account, network);
-    const balances = await this.chainRegistry.assets(network).getBalances(address, [...required.values()].map(item => item.token), network);
+    const tokens = [...required.values()].map(item => item.token);
+    const balances = readBalances
+      ? await readBalances(tokens)
+      : await this.chainRegistry.assets(network).getBalances(this.accountService.getAddress(account, network), tokens, network);
 
     for (const { token, amount } of required.values()) {
       if (compareAmount(balances[token.id] ?? '0', amount) < 0) {
