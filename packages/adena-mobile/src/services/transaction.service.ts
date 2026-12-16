@@ -220,13 +220,24 @@ export class TransactionService {
     }
 
     const address = this.accountService.getAddress(account, network);
-    const balances = await this.chainRegistry.assets(network).getBalances(address, [...required.values()].map(item => item.token), network);
+    const balances = await this.chainRegistry.assets(network).getBalances(address, [...required.values()].map(item => item.token), network)
+      .catch((error: unknown) => {
+        throw error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message ?? 'The balance could not be read', { cause: error });
+      });
 
     for (const { token, amount } of required.values()) {
-      if (compareAmount(balances[token.id] ?? '0', amount) < 0) {
-        const forFee = token.id === feeToken?.id && transfer?.token.id !== token.id;
+      const balance = balances[token.id] ?? '0';
 
-        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`);
+      if (compareAmount(balance, amount) < 0) {
+        const isFeeToken = token.id === feeToken?.id;
+        // Everything else fits; only the deposit locked on top does not.
+        const forDeposit = isFeeToken && compareAmount(storageDeposit, '0') > 0 && compareAmount(addAmount(balance, storageDeposit), amount) >= 0;
+        const forFee = isFeeToken && transfer?.token.id !== token.id;
+        const message = forDeposit
+          ? `Insufficient ${token.symbol} for the network fee and storage deposit`
+          : forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`;
+
+        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, message);
       }
     }
   }

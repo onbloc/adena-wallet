@@ -16,6 +16,7 @@ import { FeeEstimate } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
+import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
@@ -335,24 +336,21 @@ export class DappService {
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
     const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
-    const depositOf = (estimated: FeeEstimate | null): Pick<PreparedDappTransaction, 'storageDeposit' | 'storageDepositUnknown'> =>
-      (estimated && !estimated.storageDepositUnknown ? { storageDeposit: estimated.storageDeposit ?? '0' } : { storageDepositUnknown: true });
-    const checked = async (prepared: PreparedDappTransaction): Promise<PreparedDappTransaction> => {
-      // Shown up front; an unreadable balance is left to the check right before signing.
-      await this.assertFunds(prepared, context).catch((error: unknown) => {
-        if (isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)) {
-          throw error;
-        }
-      });
+    // Only VM messages can lock storage; plain bank sends never do.
+    const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
+    const depositOf = (estimated: FeeEstimate | null): Pick<PreparedDappTransaction, 'storageDeposit' | 'storageDepositUnknown'> => {
+      if (estimated && !estimated.storageDepositUnknown) {
+        return { storageDeposit: estimated.storageDeposit ?? '0' };
+      }
 
-      return prepared;
+      return locksStorage ? { storageDepositUnknown: true } : { storageDeposit: '0' };
     };
 
     if (!requestedFee) {
       const estimated = await estimate();
       const priced = this.transactionService.applyFee(draft, estimated);
 
-      return checked({ draft: priced, summaries: summaries(priced), ...depositOf(estimated) });
+      return { draft: priced, summaries: summaries(priced), ...depositOf(estimated) };
     }
 
     const priced = { ...draft, fee: requestedFee };
@@ -360,16 +358,17 @@ export class DappService {
     const estimated = await estimate().catch(() => null);
     const estimatedFee = estimated ? this.transactionService.applyFee(draft, estimated).fee : null;
 
-    return checked({
+    return {
       draft: priced,
       summaries: summaries(priced),
       ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
       ...depositOf(estimated),
-    });
+    };
   }
 
-  // The fee token must cover the fee, the storage deposit and any of it the messages send.
-  private async assertFunds({ draft, storageDeposit }: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
+  // The fee token must cover the fee, the storage deposit and any of it the messages send. Reads the balance
+  // only, so the review can run it again (e.g. after a top-up) without simulating again.
+  async checkFunds({ draft, storageDeposit }: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
     const denom = network.feeToken.denom;
     const spent = spentIn(draft.messages, denom);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
@@ -434,7 +433,7 @@ export class DappService {
 
     try {
       // Re-read right before signing: the balance may have changed since the review.
-      await this.assertFunds(reviewed, context);
+      await this.checkFunds(reviewed, context);
       this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
 
       if (request.method === DappMethod.SIGN_TRANSACTION) {

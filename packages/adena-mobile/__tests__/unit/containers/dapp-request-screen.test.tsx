@@ -314,8 +314,13 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(await screen.findByText('Insufficient GNOT for the network fee', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(await screen.findByText('Insufficient GNOT for the network fee and storage deposit', {}, { timeout: 10_000 })).toBeTruthy();
     expect(pageProps().canApprove).toBe(false);
+
+    // Cancelling tells the dApp why it could not be approved.
+    await fireEvent.press(screen.getByTestId('dapp-reject'));
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0]).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Insufficient GNOT for the network fee and storage deposit' });
     expect(env.gno.state.broadcasts).toHaveLength(0);
   });
 

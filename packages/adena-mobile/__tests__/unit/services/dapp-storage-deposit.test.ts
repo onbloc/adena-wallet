@@ -1,6 +1,7 @@
 import { Any } from '@gnolang/gno-js-client';
 
 import { isAppError } from '../../../src/core/errors';
+import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../../../src/domain/dapp';
 import { catchError } from '../../helpers/service-fakes';
@@ -21,6 +22,9 @@ const withDeposit = (deposit: string) => () => ({
   gas_used: 100_000n,
   response_base: { events: [storageEvent('/tm.StorageDepositEvent', deposit)], data: new Uint8Array(), log: '', info: '' },
 });
+
+const readResponse = (callbackUrl: string | null) =>
+  JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '')));
 
 const codeOf = async (run: () => unknown) => {
   const error = await catchError(run);
@@ -114,19 +118,84 @@ describe('dApp storage deposit', () => {
       expect(prepared.storageDepositUnknown).toBe(true);
     });
 
-    it('refuses up front when the balance cannot cover the fee and the deposit', async () => {
-      const { gno, call, txRequest, prepare } = await setup(`${ESTIMATED_FEE + 1_499_999}ugnot`);
+    it('keeps a deposit of zero, not unknown, for bank sends whose estimate failed', async () => {
+      const { container, bankSend, call, txRequest, prepare } = await setup();
 
-      gno.state.simulate = withDeposit('1500000ugnot');
-      expect(await codeOf(() => prepare(txRequest({ messages: [call()] })))).toBe('INSUFFICIENT_BALANCE');
+      jest.spyOn(container.transactionService, 'estimateFee').mockRejectedValue(new Error('rpc down'));
+      const sends = (await prepare(txRequest({ messages: [bankSend('1000ugnot')], gasWanted: '500000', gasFee: '600ugnot' }))).prepared;
+
+      expect(sends.storageDeposit).toBe('0');
+      expect(sends.storageDepositUnknown).toBeFalsy();
+
+      // A call next to it can still lock storage.
+      const mixed = (await prepare(txRequest({ messages: [bankSend('1000ugnot'), call()], gasWanted: '500000', gasFee: '600ugnot' }))).prepared;
+
+      expect(mixed.storageDepositUnknown).toBe(true);
     });
 
-    it('still prepares when the balance cannot be read; approval checks it again', async () => {
+    it('prepares without reading the balance, so the check can run again on its own', async () => {
       const { container, call, txRequest, prepare } = await setup();
-      const assets = container.chainRegistry.assets(container.networkService.getCurrentNetwork());
+      const balances = jest.spyOn(container.chainRegistry.assets(container.networkService.getCurrentNetwork()), 'getBalances');
 
-      jest.spyOn(assets, 'getBalances').mockRejectedValueOnce(new Error('rpc down'));
-      await expect(prepare(txRequest({ messages: [call()] }))).resolves.toBeTruthy();
+      await prepare(txRequest({ messages: [call()] }));
+      expect(balances).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('checkFunds', () => {
+    it('refuses when the balance covers the fee but not the deposit, naming the deposit', async () => {
+      const { gno, service, call, txRequest, prepare } = await setup(`${ESTIMATED_FEE + 1_499_999}ugnot`);
+
+      gno.state.simulate = withDeposit('1500000ugnot');
+      const { context, prepared } = await prepare(txRequest({ messages: [call()] }));
+      const error = await catchError(() => service.checkFunds(prepared, context));
+
+      expect(isAppError(error, 'INSUFFICIENT_BALANCE')).toBe(true);
+      expect((error as Error).message).toBe('Insufficient GNOT for the network fee and storage deposit');
+
+      // Topped up: the same prepared request now passes without simulating again.
+      gno.state.balances[context.address] = `${ESTIMATED_FEE + 1_500_000}ugnot`;
+      await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
+      expect(gno.state.simulated).toHaveLength(1);
+    });
+
+    it('leaves coins in other denoms to the chain', async () => {
+      const { gno, service, bankSend, call, txRequest, prepare } = await setup();
+
+      gno.state.simulate = withDeposit('1000ugnot');
+      const request = txRequest({ messages: [bankSend('5000000ufoo'), call('7000000ufoo,2000ugnot')] });
+      const { context, prepared } = await prepare(request);
+      const fee = Number(prepared.draft.fee.gasFee.replace('ugnot', ''));
+
+      gno.state.balances[context.address] = `${fee + 1000 + 2000}ugnot`;
+      await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
+      gno.state.balances[context.address] = `${fee + 1000 + 1999}ugnot`;
+      expect(await codeOf(() => service.checkFunds(prepared, context))).toBe('INSUFFICIENT_BALANCE');
+    });
+
+    it('reads the balance on the requested network when it differs from the selected one', async () => {
+      const { container, gno, service, call, txRequest } = await setup();
+      const account = container.accountService.getCurrentAccount()!;
+      const onyx = container.networkService.findByChainId('onyx-1')!;
+
+      container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, onyx.id);
+      const request = { ...txRequest({ messages: [call()] }), chainId: 'onyx-1' };
+      const context = service.resolveContext(request);
+      const balances = jest.spyOn(container.chainRegistry.assets(onyx), 'getBalances');
+
+      expect(context.requiresNetworkSwitch).toBe(true);
+      const prepared = await service.prepareTransaction(request, context);
+
+      gno.state.balances[context.address] = '1000000000ugnot';
+      // The fake node serves every network; it must report the requested chain to sign there.
+      gno.state.chainId = 'onyx-1';
+      await service.checkFunds(prepared, context);
+      await service.approveTransaction(request, context, prepared);
+      expect(balances).toHaveBeenCalledTimes(2);
+      balances.mock.calls.forEach(([address, , network]) => {
+        expect(address).toBe(container.accountService.getAddress(account, onyx));
+        expect(network.id).toBe('onyx-1');
+      });
     });
   });
 
@@ -173,7 +242,7 @@ describe('dApp storage deposit', () => {
       expect(await codeOf(() => service.approveTransaction(request, context, prepared))).toBe('INSUFFICIENT_BALANCE');
     });
 
-    it('fails closed without signing when the balance cannot be read', async () => {
+    it('fails closed without signing when the balance cannot be read, telling the dApp it was the network', async () => {
       const { container, gno, service, call, txRequest, prepare } = await setup();
       const request = txRequest({ messages: [call()] });
       const { context, prepared } = await prepare(request);
@@ -181,10 +250,14 @@ describe('dApp storage deposit', () => {
       const withKeyPair = jest.spyOn(container.keyringSession, 'withKeyPair');
 
       jest.spyOn(assets, 'getBalances').mockRejectedValueOnce(new Error('rpc down'));
-      await expect(service.approveTransaction(request, context, prepared)).rejects.toThrow('rpc down');
+      const error = await catchError(() => service.approveTransaction(request, context, prepared));
+
+      expect(isAppError(error, 'NETWORK_ERROR')).toBe(true);
+      expect((error as Error).message).toBe('rpc down');
       expect(withKeyPair).not.toHaveBeenCalled();
       expect(gno.state.broadcasts).toEqual([]);
       expect(service.isProcessed(request)).toBe(false);
+      expect(readResponse(service.fail(request, error)).error).toEqual({ code: 'NETWORK_ERROR', message: 'rpc down' });
     });
   });
 });
