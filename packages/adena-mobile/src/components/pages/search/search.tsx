@@ -66,6 +66,10 @@ export interface SearchPageProps {
   // False while the input is empty, so the page shows the top tokens instead of results.
   searching: boolean;
   tokens: SearchTokenView[];
+  // True while registry tokens are still loading for the query.
+  tokensLoading?: boolean;
+  // Set when part of the registry could not be loaded, so token results may be incomplete.
+  tokensError?: string;
   wallets: SearchWalletView[];
   collections: SearchCollectionView[];
   topTokens: TopTokensView;
@@ -174,7 +178,13 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         testID='search-input'
       />
       {!props.searching && <TopTokens topTokens={props.topTokens} onOpen={props.onOpenTopToken} />}
-      {props.searching && empty && (
+      {props.searching && props.tokensError && <InlineAlert tone='error' title='Unable to search all tokens' description={props.tokensError} />}
+      {props.searching && empty && props.tokensLoading && (
+        <View accessibilityLabel='Searching tokens' accessibilityState={{ busy: true }} style={styles.section}>
+          {Array.from({ length: SKELETON_ROWS }, (_, index) => <AssetRowSkeleton key={index} />)}
+        </View>
+      )}
+      {props.searching && empty && !props.tokensLoading && !props.tokensError && (
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (

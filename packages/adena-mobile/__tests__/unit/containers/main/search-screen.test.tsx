@@ -42,12 +42,20 @@ const deferred = <T, >() => {
   return { promise, resolve };
 };
 
+type SearchRegistry = (network: Network, offset: number, limit: number) => Promise<{ tokens: Token[]; total: number }>;
+
 const lookupMock = (impl: (tokenId: string, network: Network) => Promise<Token | null> = async () => null) => jest.fn(impl);
 
 const setup = async ({
   current = { network: NETWORK },
   findToken = lookupMock(),
   getTokenList = async (): Promise<ManagedToken[]> => [token(NETWORK.id)],
+  searchRegistry = (async () => ({ tokens: [REGISTRY_TOKEN, token(NETWORK.id)], total: 2 })) as SearchRegistry,
+}: {
+  current?: { network: Network };
+  findToken?: ReturnType<typeof lookupMock>;
+  getTokenList?: () => Promise<ManagedToken[]>;
+  searchRegistry?: SearchRegistry;
 } = {}) => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
@@ -57,7 +65,7 @@ const setup = async ({
     tokenService: {
       getTokenList,
       getCachedTokenList,
-      searchRegistry: async () => ({ tokens: [REGISTRY_TOKEN, token(NETWORK.id)], total: 2 }),
+      searchRegistry,
     },
     addressBookService: {
       getEntries: () => [{ id: 'c1', name: 'Gnad', address: CONTACT_ADDRESS, createdAt: 0 }],
@@ -347,6 +355,142 @@ describe('SearchScreen', () => {
       expect(await screen.findByText('Tokens')).toBeTruthy();
       expect(screen.queryByText('Wallets')).toBeNull();
       expect(screen.queryByText('NFT Collections')).toBeNull();
+    });
+  });
+  describe('across the whole registry', () => {
+    const PAGE = 50;
+    const filler = (networkId: string, index: number): Token => ({ ...REGISTRY_TOKEN, networkId, id: `gno.land/r/demo/f${index}.F${index}`, name: `Filler ${index}`, symbol: `F${index}` });
+    // The 51st registered token, on the second registry page.
+    const ZETA: Token = { ...REGISTRY_TOKEN, id: 'gno.land/r/demo/zeta.ZETA', name: 'Zeta Token', symbol: 'ZETA' };
+    const ZETA_ROW = { name: 'Zeta Token, ZETA · Not added' };
+
+    // `pages` maps an offset to its page; any other offset returns fillers.
+    const registryOf = (total: number, pages: Record<number, () => Promise<Token[]>> = {}, networkId = NETWORK.id) =>
+      jest.fn(async (_network: Network, offset: number, limit: number) => {
+        const tokens = pages[offset]
+          ? await pages[offset]()
+          : Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, index) => filler(networkId, offset + index));
+
+        return { tokens, total };
+      });
+
+    it('finds a token past the first page on a fresh search', async () => {
+      const searchRegistry = registryOf(PAGE + 1, { [PAGE]: async () => [ZETA] });
+
+      await setup({ searchRegistry });
+      await search('zeta');
+
+      expect(await screen.findByRole('button', ZETA_ROW)).toBeTruthy();
+      expect(searchRegistry.mock.calls).toEqual([[NETWORK, 0, PAGE], [NETWORK, PAGE, PAGE]]);
+    });
+
+    it('loads only the first page until there is a name query, and none more for a full key', async () => {
+      const searchRegistry = registryOf(PAGE * 3);
+
+      await setup({ searchRegistry, findToken: lookupMock(async () => null) });
+      await settle();
+      await search(FOO_KEY);
+
+      expect(searchRegistry).toHaveBeenCalledTimes(1);
+
+      await search('zeta');
+      await waitFor(() => expect(searchRegistry).toHaveBeenCalledTimes(3));
+    });
+
+    it('shows loading instead of no results while the remaining pages load', async () => {
+      const second = deferred<Token[]>();
+
+      await setup({ searchRegistry: registryOf(PAGE + 1, { [PAGE]: () => second.promise }) });
+      await search('zeta');
+
+      expect(screen.queryByText('No results for "zeta"')).toBeNull();
+      expect(screen.getByLabelText('Searching tokens')).toBeTruthy();
+
+      await act(async () => second.resolve([ZETA]));
+
+      expect(await screen.findByRole('button', ZETA_ROW)).toBeTruthy();
+      expect(screen.queryByLabelText('Searching tokens')).toBeNull();
+    });
+
+    it('settles on no results once every page is loaded', async () => {
+      await setup({ searchRegistry: registryOf(PAGE + 1) });
+      await search('zeta');
+
+      expect(await screen.findByText('No results for "zeta"')).toBeTruthy();
+      expect(screen.queryByLabelText('Searching tokens')).toBeNull();
+    });
+
+    it('reports a failed page instead of claiming no results', async () => {
+      const searchRegistry = registryOf(PAGE * 3, { [PAGE]: async () => Promise.reject(new Error('rpc down')) });
+
+      await setup({ searchRegistry });
+      await search('zeta');
+
+      expect(await screen.findByText('Unable to search all tokens')).toBeTruthy();
+      expect(screen.queryByText('No results for "zeta"')).toBeNull();
+      expect(screen.queryByLabelText('Searching tokens')).toBeNull();
+      // No retry loop on the failed page.
+      await settle();
+      expect(searchRegistry).toHaveBeenCalledTimes(2);
+    });
+
+    it('loads one page at a time and stops when the query is cleared', async () => {
+      let inFlight = 0;
+      let peak = 0;
+      const gates: (() => void)[] = [];
+      const searchRegistry = jest.fn(async (_network: Network, offset: number) => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise<void>((done) => {
+          gates.push(done);
+        });
+        inFlight--;
+
+        return { tokens: Array.from({ length: PAGE }, (_, index) => filler(NETWORK.id, offset + index)), total: PAGE * 10 };
+      });
+
+      await setup({ searchRegistry });
+      await act(async () => gates.shift()?.());
+      await search('zeta');
+      await act(async () => gates.shift()?.());
+      await settle();
+      await search('');
+      await act(async () => gates.shift()?.());
+      await settle();
+
+      expect(peak).toBe(1);
+      expect(searchRegistry).toHaveBeenCalledTimes(3);
+    });
+
+    it('caps how many pages a search loads', async () => {
+      const searchRegistry = registryOf(PAGE * 1000);
+
+      await setup({ searchRegistry });
+      await search('zeta');
+
+      expect(await screen.findByText('No results for "zeta"', {}, { timeout: 3000 })).toBeTruthy();
+      expect(searchRegistry).toHaveBeenCalledTimes(20);
+    });
+
+    it('does not show a page that lands after the network changed', async () => {
+      const current = { network: NETWORK };
+      const second = deferred<Token[]>();
+      const main = registryOf(PAGE + 1, { [PAGE]: () => second.promise });
+      const other = registryOf(1, {}, OTHER.id);
+      const searchRegistry = jest.fn((network: Network, offset: number, limit: number) =>
+        (network.id === NETWORK.id ? main : other)(network, offset, limit));
+
+      await setup({ current, searchRegistry });
+      await search('zeta');
+
+      current.network = OTHER;
+      await act(async () => useSessionStore.getState().bumpRevision());
+      await act(async () => second.resolve([ZETA]));
+      await settle();
+
+      expect(screen.queryByText('Zeta Token')).toBeNull();
+      expect(screen.getByText('No results for "zeta"')).toBeTruthy();
+      expect(other.mock.calls).toEqual([[OTHER, 0, PAGE]]);
     });
   });
 });

@@ -1,4 +1,5 @@
 import { InfiniteData, Query, QueryKey, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQueryResult } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
@@ -11,6 +12,8 @@ import { NO_ID_KEY, queryKeys } from './query-keys';
 const BALANCE_POLL_MS = 10_000;
 const PRICE_POLL_MS = 30_000;
 const REGISTRY_PAGE_SIZE = 50;
+// Anyone can register a token, so a name search loads at most this many registry pages.
+const REGISTRY_SEARCH_MAX_PAGES = 20;
 
 // Keeps the previous data while the token set changes, but only within the same scope (network/account) key segments.
 const keepWithinScope = <T>(queryKey: QueryKey, scopeLength: number) =>
@@ -74,4 +77,40 @@ export const useTokenRegistryQuery = (network: Network): UseInfiniteQueryResult<
     },
     staleTime: 5 * 60_000,
   });
+};
+
+// The registry realm has no name search, so matching is client-side over the loaded pages. While `active`, this loads
+// the remaining pages one at a time into the shared registry cache. Returns true while the search is still incomplete.
+export const useRegistrySearchCoverage = (
+  registry: UseInfiniteQueryResult<InfiniteData<RegistryPage, unknown>, Error>,
+  active: boolean,
+): boolean => {
+  const { fetchNextPage, hasNextPage, isError, isFetching, isPending } = registry;
+  const loadedPages = registry.data?.pages.length ?? 0;
+  const canLoadMore = active && hasNextPage && !isError && loadedPages < REGISTRY_SEARCH_MAX_PAGES;
+  const retryArmedRef = useRef(true);
+
+  // A failure already in the cache when a search starts (screen opened, or query retyped after clearing) is retried
+  // once; one that happens during the search is not, so a failing page never loops.
+  useEffect(() => {
+    if (!active) {
+      retryArmedRef.current = true;
+    }
+    else if (!isError) {
+      retryArmedRef.current = false;
+    }
+    else if (retryArmedRef.current && hasNextPage && !isFetching && loadedPages < REGISTRY_SEARCH_MAX_PAGES) {
+      retryArmedRef.current = false;
+      fetchNextPage({ cancelRefetch: false });
+    }
+  }, [active, fetchNextPage, hasNextPage, isError, isFetching, loadedPages]);
+
+  useEffect(() => {
+    if (canLoadMore && !isFetching) {
+      // Never abort a running refetch; a failed page stops the loop through isError.
+      fetchNextPage({ cancelRefetch: false });
+    }
+  }, [canLoadMore, fetchNextPage, isFetching, loadedPages]);
+
+  return active && !isError && (isPending || canLoadMore);
 };
