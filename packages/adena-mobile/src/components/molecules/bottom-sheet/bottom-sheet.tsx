@@ -2,19 +2,21 @@ import { NavigationContext, StackActions } from '@react-navigation/native';
 import React, { PropsWithChildren, ReactElement, ReactNode, use, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import type { IconName } from '../../atoms';
-import { SheetFrame } from './sheet-frame';
+import { SheetFrame, SheetTitleVariant } from './sheet-frame';
 import { SHEET_ROUTE } from './sheet-screen';
 import { sheetStore } from './sheet-store';
 
 export interface BottomSheetProps {
   visible: boolean;
   title: string;
+  // 'section' for confirm and review sheets.
+  titleVariant?: SheetTitleVariant;
   description?: string;
-  // Glyph tile above the title for decision sheets; those carry their own Close action, so the X is omitted.
+  // Glyph tile above the title for decision sheets.
   icon?: IconName;
   // Shown above the title in place of the icon (decision sheets about a value, e.g. a password to save).
   lead?: ReactNode;
-  // Leaves out the close button; the sheet still closes by drag, scrim or its own action.
+  // No longer used: sheets have no close button and close by drag, scrim, back or their own action.
   hideClose?: boolean;
   onClose: () => void;
   dismissible?: boolean;
@@ -46,7 +48,7 @@ type NativeBottomSheetProps = PropsWithChildren<BottomSheetProps> & { navigation
 
 // Describes the sheet to the store; the sheet route renders it as a native form sheet.
 const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
-  const { visible, title, description, icon, lead, hideClose, onClose, dismissible = true, navigation, children } = props;
+  const { visible, title, titleVariant, description, icon, lead, hideClose, onClose, dismissible = true, navigation, children } = props;
   const id = useId();
   const latestRef = useRef(props);
   const mountedRef = useRef(true);
@@ -58,7 +60,7 @@ const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
     latestRef.current = props;
     presentRef.current = (): void => navigation.dispatch(StackActions.push(SHEET_ROUTE, { id }));
     sheetStore.setOwner(id, {
-      content: { title, description, icon, lead, hideClose, dismissible, onClose, children },
+      content: { title, titleVariant, description, icon, lead, hideClose, dismissible, onClose, children },
       onWillOpen: () => latestRef.current.onWillOpen?.(),
       onOpened: () => latestRef.current.onOpened?.(),
       onRemoved: (requested) => {
@@ -105,7 +107,7 @@ const NativeBottomSheet = (props: NativeBottomSheetProps): null => {
 };
 
 // Without a navigator that hosts sheets (Storybook, isolated renders) the content shows in place.
-const InlineBottomSheet = ({ visible, title, description, icon, lead, hideClose, onClose, dismissible = true, onDismissed, onOpened, children }: PropsWithChildren<BottomSheetProps>): ReactElement | null => {
+const InlineBottomSheet = ({ visible, title, titleVariant, description, icon, lead, hideClose, onClose, dismissible = true, onDismissed, onOpened, children }: PropsWithChildren<BottomSheetProps>): ReactElement | null => {
   const callbacksRef = useRef({ onDismissed, onOpened });
   const wasVisibleRef = useRef(false);
 
@@ -137,7 +139,7 @@ const InlineBottomSheet = ({ visible, title, description, icon, lead, hideClose,
     return null;
   }
 
-  return <SheetFrame title={title} description={description} icon={icon} lead={lead} hideClose={hideClose} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>;
+  return <SheetFrame title={title} titleVariant={titleVariant} description={description} icon={icon} lead={lead} hideClose={hideClose} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>;
 };
 
 // Declarative native sheet: while `visible`, the content is presented through the stack's sheet route.
