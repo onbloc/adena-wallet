@@ -28,6 +28,10 @@ export interface GnoswapFakeOptions {
   decimals?: Record<string, number>;
   // On-chain name and symbol per token path (default to the key's symbol).
   labels?: Record<string, { name: string; symbol: string }>;
+  // Token paths grc20reg does not list: Get() returns nil for them.
+  unregistered?: string[];
+  // Balances a token realm answers to its own BalanceOf(address), keyed by package path; read on every query.
+  realmBalances?: Record<string, string>;
   // Raw `/pools` data served as page 1 (later pages are empty); `null` makes the pools API fail.
   pools?: unknown | null;
   // Raw `/pools` data per page, overriding `pools`; pages past the list are empty.
@@ -87,12 +91,22 @@ export const installGnoswapFakes = (env: TestEnv, options: GnoswapFakeOptions = 
         : qeval.drySwapSplit.replace('"1000000"', `"${amount}"`);
     }
 
+    if (expression.startsWith('BalanceOf(address(')) {
+      return `(${options.realmBalances?.[pkgPath] ?? '0'} int64)`;
+    }
+
+    const listed = (key: string): boolean => !options.unregistered?.includes(key);
+
     if (expression.includes('BalanceOf(')) {
-      return keysOf(expression).map(key => `(true bool)\n(${options.grc20Balances?.[key] ?? '0'} int64)`).join('\n');
+      return keysOf(expression).map(key => (listed(key) ? `(true bool)\n(${options.grc20Balances?.[key] ?? '0'} int64)` : '(false bool)\n(0 int64)')).join('\n');
     }
 
     if (expression.includes('GetDecimals()')) {
       return keysOf(expression).map((key) => {
+        if (!listed(key)) {
+          return '("" string)\n("" string)\n(0 int)';
+        }
+
         const symbol = key.slice(key.lastIndexOf('.') + 1);
         const labels = options.labels?.[key] ?? { name: symbol, symbol };
 
