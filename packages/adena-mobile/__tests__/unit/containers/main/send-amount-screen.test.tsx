@@ -34,6 +34,8 @@ import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadca
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { ACCOUNT, createTestQueryClient, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
+import { createSettlementFeed } from '../../../helpers/stack-navigation';
+import { journaling } from '../../../helpers/pending-journal';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -78,6 +80,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
   const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
     { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo }));
+  const settlements = createSettlementFeed();
   const transactionService = {
     createTransferDraft,
     estimateFee: jest.fn(async () => ESTIMATE),
@@ -88,10 +91,12 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     // The token the chain reports; the listed one unless a test overrides it.
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
+    onPendingSettled: settlements.onPendingSettled,
   };
+  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
   const { Wrapper } = createWrapper({
-    transactionService,
-    pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
+    pendingBroadcastRepository,
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
@@ -110,7 +115,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, route, rerender: () => rerender(tree()) };
+  return { transactionService, navigation, route, settlements, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen', () => {
@@ -145,6 +150,8 @@ describe('SendAmountScreen', () => {
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][0].messages).toEqual([{ amount: '12000000' }]);
+    // Claimed on signing, so a reconcile settling it mid-broadcast still reaches this screen.
+    expect(transactionService.signAndBroadcast.mock.calls[0][3]).toMatchObject({ onSigned: expect.any(Function) });
     expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toEqual({ token: GNOT, amount: '12000000' });
   });
 
@@ -318,6 +325,26 @@ describe('SendAmountScreen', () => {
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
       expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves only after a dApp request covering the screen closes when the tx commits', async () => {
+      const { transactionService, navigation, settlements } = await setup();
+
+      await confirmOnce(transactionService, new TransactionPendingError('ABC'));
+      const { routes } = navigation.getState();
+
+      // A dApp request is pushed over the screen.
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ routes: [...routes, { key: 'over', name: 'DappRequest' }] });
+      // A dApp approval reconciles first and settles this screen's tx while its sheet is on top.
+      await act(async () => settlements.publish({ accountId: ACCOUNT.id, chainId: NETWORK.chainId, settled: [{ id: 'ABC', status: 'committed', hash: 'ABC' }] }));
+
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      navigation.isFocused.mockReturnValue(true);
+      navigation.getState.mockReturnValue({ routes });
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     });
 
     it('allows a retry once the tx is found failed', async () => {
@@ -605,7 +632,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
@@ -623,7 +650,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
     });
 

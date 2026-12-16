@@ -468,7 +468,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return swapService.submit(
         prepared,
         { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared) },
+        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared), onSigned: hash => pendingBroadcast.claim(hash, prepared.account, prepared.network) },
       );
     },
   });

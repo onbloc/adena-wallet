@@ -16,6 +16,7 @@ import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadca
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
+import { journaling } from '../../../helpers/pending-journal';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -65,12 +66,14 @@ const setup = async (params: Record<string, unknown> = {}) => {
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
   };
   const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
+  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
   const { Wrapper } = createWrapper({
-    transactionService,
-    pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
+    pendingBroadcastRepository,
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },

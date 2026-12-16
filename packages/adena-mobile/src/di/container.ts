@@ -62,7 +62,7 @@ import { RestoreMarker } from '../services/restore-marker';
 import { KeyringSubscriptionSigner } from '../services/subscription-signer';
 import { SwapService } from '../services/swap.service';
 import { TokenService } from '../services/token.service';
-import { TransactionService } from '../services/transaction.service';
+import { PendingSettlementFeed, TransactionService } from '../services/transaction.service';
 import { VaultService } from '../services/vault.service';
 import { WalletService } from '../services/wallet.service';
 import { KeyValueStore } from '../storage/key-value-store';
@@ -97,6 +97,8 @@ export interface Infrastructure {
   random?: () => number;
   // Wallet mutation queue; defaults to the one shared by every container in this JS runtime.
   walletMutations?: SerialQueue;
+  // Pending-broadcast settlements; defaults to the feed shared by every container in this JS runtime.
+  pendingSettlements?: PendingSettlementFeed;
   // FCM in the native container; push is unavailable when omitted.
   pushMessaging?: PushMessaging;
   // Push registration server; defaults to REMOTE_RESOURCES.notificationApiBase (no-op while empty).
@@ -110,6 +112,8 @@ export interface Infrastructure {
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
 // this queue lets a restore and another root's rollback check never interleave; keyring sessions stay separate.
 const runtimeWalletMutations = new SerialQueue();
+// Likewise a tx settled by the inject sheet's dApp approval still reaches the main app's send screens.
+const runtimePendingSettlements = new PendingSettlementFeed();
 
 export interface Services {
   walletService: WalletService;
@@ -180,7 +184,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const networkService = overrides.networkService ?? new NetworkService(networkRepository, chainRegistry);
   const balanceService = overrides.balanceService ?? new BalanceService(chainRegistry, accountService);
   const transactionService = overrides.transactionService
-    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository);
+    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository, infra.pendingSettlements ?? runtimePendingSettlements);
   const connectedAppService = overrides.connectedAppService ?? new ConnectedAppService(connectedAppRepository);
   const priceService = overrides.priceService ?? new PriceService(priceRepository);
   const tokenService = overrides.tokenService ?? new TokenService(chainRegistry, accountService, tokenListRepository);
