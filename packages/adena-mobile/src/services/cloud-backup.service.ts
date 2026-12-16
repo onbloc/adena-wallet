@@ -207,10 +207,11 @@ export class CloudBackupService {
 
     // The wallet this backup is for; a reset or another wallet written meanwhile makes it stale.
     const vaultRevision = this.vaultService.revision;
+    const { resetGeneration } = this.vaultService;
 
     return this.queue.run(async () => {
       await this.store.signIn();
-      this.assertSameVault(vaultRevision);
+      this.assertSameVault(vaultRevision, resetGeneration);
       const saved = this.stateRepository.get();
       const pending = this.pendingWriteFor(saved);
       // A first backup whose write was never confirmed keeps its backupId, so a retry leaves no orphan file.
@@ -232,17 +233,17 @@ export class CloudBackupService {
       const revision = previous || versions.length > 0 ? Math.max(previous?.revision ?? 0, newestStored) + 1 : 1;
       const fileName = backupVersionFileName(backupId, revision, bytesToHex(randomBytes(8)));
 
-      this.assertSameVault(vaultRevision);
+      this.assertSameVault(vaultRevision, resetGeneration);
       const { content, fingerprint, addressLabel } = await this.snapshot(walletPassword, backupId, revision);
       // Opening the vault may cache its seed, which is a write; compare against the vault as read here.
       const snapshotRevision = this.vaultService.revision;
       const encoded = await this.codec.encode(content, backupPassword, addressLabel);
       const next: CloudBackupState = { backupId, fileName, backedUpAt: content.createdAt, revision, fingerprint, ...countKeyrings(content.keyrings) };
 
-      this.assertSameVault(snapshotRevision);
+      this.assertSameVault(snapshotRevision, resetGeneration);
       this.stateRepository.savePendingWrite(next);
       await this.store.write(fileName, encoded);
-      this.assertSameVault(snapshotRevision);
+      this.assertSameVault(snapshotRevision, resetGeneration);
       // Recorded as uploading until the provider confirms the upload; a local copy alone is no backup.
       this.stateRepository.save({ ...next, uploading: true });
       this.stateRepository.clearPendingWrite();
@@ -278,9 +279,9 @@ export class CloudBackupService {
         throw new AppError(AppErrorCode.INVALID_REQUEST, 'Only the backup of this wallet can be deleted');
       }
 
-      // Fails with WALLET_NOT_FOUND when no wallet exists. The verified wallet must still be the stored one
-      // when each file goes, so a reset meanwhile stops the deletion.
-      const vaultRevision = await this.vaultService.verifyPasswordRevision(walletPassword);
+      // Fails with WALLET_NOT_FOUND when no wallet exists. The verified wallet must still be the stored one when each file
+      // goes, and no reset requested from the check on, even one whose wipe still waits behind other vault work.
+      const verified = await this.vaultService.verifyPasswordRevision(walletPassword);
 
       await this.store.signIn();
       // Oldest first, so a deletion stopped midway leaves the newest version in place.
@@ -288,7 +289,7 @@ export class CloudBackupService {
         .sort((a, b) => (parseBackupFileName(a)?.revision ?? 0) - (parseBackupFileName(b)?.revision ?? 0));
 
       for (const name of names) {
-        this.assertSameVault(vaultRevision, 'The wallet changed while deleting the backup');
+        this.assertSameVault(verified.revision, verified.resetGeneration, 'The wallet changed while deleting the backup');
 
         try {
           await this.store.remove(name);
@@ -559,8 +560,9 @@ export class CloudBackupService {
   }
 
   // Keyrings and accounts are read together on the account queue, so the backup matches one consistent state.
-  private assertSameVault(revision: number, message = 'The wallet changed while backing up'): void {
-    if (this.vaultService.revision !== revision) {
+  // The reset generation also catches a reset requested after the revision was read, while its wipe still waits.
+  private assertSameVault(revision: number, resetGeneration: number, message = 'The wallet changed while backing up'): void {
+    if (this.vaultService.revision !== revision || this.vaultService.resetGeneration !== resetGeneration) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, message);
     }
   }

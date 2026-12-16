@@ -142,6 +142,53 @@ describe('CloudBackupService deleteBackup', () => {
     expect(cloudBackupStore.files.has(fileName)).toBe(true);
   });
 
+  it('deletes nothing when a reset is requested while the password is being checked', async () => {
+    const { backup, cloudBackupStore, container } = await setup();
+
+    await create(backup);
+    const [fileName] = [...cloudBackupStore.files.keys()];
+    const openChecked = (VaultService.prototype as unknown as { openChecked: (password: string) => Promise<unknown> }).openChecked;
+    let busy: Promise<void> | undefined;
+    let reset: Promise<void> | undefined;
+
+    // The reset is requested mid-check, behind other vault work, so its wipe runs only after that work.
+    jest.spyOn(VaultService.prototype as unknown as { openChecked: (password: string) => Promise<unknown> }, 'openChecked')
+      .mockImplementationOnce(async function (this: VaultService, password: string) {
+        busy = backup.verifyWalletPassword(TEST_PASSWORD);
+        reset = container.appResetService.resetAll();
+        return openChecked.call(this, password);
+      });
+    const removed = jest.spyOn(cloudBackupStore, 'remove');
+
+    expect(await codeOf(() => backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD }))).toBe(AppErrorCode.WALLET_LOCKED);
+    await busy?.catch(() => undefined);
+    await reset;
+    expect(removed).not.toHaveBeenCalled();
+    expect(cloudBackupStore.files.has(fileName)).toBe(true);
+  });
+
+  it('records no backup for a wallet whose reset was requested while it was being read', async () => {
+    const { backup, cloudBackupStore, container } = await setup();
+    const open = VaultService.prototype.open;
+    let busy: Promise<void> | undefined;
+    let reset: Promise<void> | undefined;
+
+    // Requested while the snapshot reads the vault, behind other vault work, so the wipe waits for that work.
+    jest.spyOn(VaultService.prototype, 'open').mockImplementationOnce(function (this: VaultService, password: string) {
+      const opened = open.call(this, password);
+
+      busy = backup.verifyWalletPassword(TEST_PASSWORD);
+      reset = container.appResetService.resetAll();
+      return opened;
+    });
+
+    expect(await codeOf(() => create(backup))).toBe(AppErrorCode.WALLET_LOCKED);
+    await busy?.catch(() => undefined);
+    await reset;
+    expect(cloudBackupStore.files.size).toBe(0);
+    expect(backup.getLocalStatus()).toEqual({ kind: 'none' });
+  });
+
   it('stops when a reset is queued behind other vault work', async () => {
     const { backup, cloudBackupStore, container } = await setup();
 
