@@ -396,7 +396,8 @@ export class DappService {
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
 
-      // A tx left pending earlier (e.g. a timed-out broadcast) may have settled since; still unknown, it keeps blocking.
+      // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
+      // unresolved, or a failed check, keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
       await this.transactionService.reconcilePending(account, network).catch(() => undefined);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
