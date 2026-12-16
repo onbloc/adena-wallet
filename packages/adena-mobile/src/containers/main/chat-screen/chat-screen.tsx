@@ -246,7 +246,13 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
             draftsRef.current.set(draft.id, draft);
             draftMetaRef.current.set(draft.id, draft);
             turnDraftsRef.current.add(draft.id);
-            setDraftTokens(current => current.some(item => item.id === draft.token.id) ? current : [...current, draft.token]);
+
+            if (draft.kind !== 'action') {
+              const { token } = draft;
+
+              setDraftTokens(current => current.some(item => item.id === token.id) ? current : [...current, token]);
+            }
+
             update(message => ({ ...message, drafts: [...(message.drafts ?? []), view] }));
             break;
           }
@@ -268,6 +274,14 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
           case 'activities':
           case 'transaction':
           case 'balances':
+          case 'orders':
+          case 'order':
+          case 'order-fills':
+          case 'reference-price':
+          case 'positions':
+          case 'position':
+          case 'reward-summary':
+          case 'pools':
             // Several lookups of one target in a reply (native coin, tokens) share one card; another target gets its own.
             addCard(id, event);
             break;

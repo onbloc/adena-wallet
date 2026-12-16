@@ -33,6 +33,22 @@ export const RealmCall: Story = {
   },
 };
 
+export const LimitOrder: Story = {
+  args: {
+    draft: {
+      id: 'order',
+      title: 'Create limit order',
+      rows: [
+        { label: 'Sell', value: '10 GNS' },
+        { label: 'Buy', value: 'GNOT' },
+        { label: 'Limit price', value: '0.5 GNOT per GNS' },
+        { label: 'Expires', value: 'In 7 days' },
+      ],
+      state: 'pending',
+    },
+  },
+};
+
 export const Sent: Story = { args: { draft: { ...CHAT_DRAFT, state: 'sent' } } };
 
 export const Dismissed: Story = { args: { draft: { ...CHAT_DRAFT, state: 'dismissed' } } };

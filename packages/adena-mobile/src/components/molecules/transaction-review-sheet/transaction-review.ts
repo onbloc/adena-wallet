@@ -99,3 +99,36 @@ export const toRealmCallReview = (data: RealmCallReviewData): TransactionReview 
   ],
   fee: data.fee,
 });
+
+export interface ActionReviewData {
+  // e.g. "Create limit order".
+  title: string;
+  // What the user agrees to, then one line per message of the transaction, in order.
+  rows: { label: string; value: string; multiline?: boolean }[];
+  steps: string[];
+  notices: string[];
+  // Native coins the transaction spends itself (e.g. "1 GNOT" wrapped), already formatted; empty when none.
+  nativeSend?: string;
+  fromName?: string;
+  networkName: string;
+  storageDeposit?: string;
+  fee: FeeSelectorProps;
+}
+
+// A GnoSwap order or liquidity action as the shared transaction review shows it: every verified detail, each step the
+// one signature covers, and every warning.
+export const toActionReview = (data: ActionReviewData): TransactionReview => ({
+  title: data.title,
+  confirmLabel: 'Confirm',
+  headline: { caption: 'You sign', value: data.title },
+  rows: [
+    ...fromWallet(data.fromName),
+    { label: 'Network', value: data.networkName, emphasis: true },
+    ...data.rows,
+    ...(data.nativeSend ? [{ label: 'Sends', value: data.nativeSend, emphasis: true }] : []),
+    ...data.steps.map((step, index) => ({ label: `Step ${index + 1}`, value: step, multiline: true })),
+    ...storageRows(data.storageDeposit),
+  ],
+  notices: data.notices,
+  fee: data.fee,
+});

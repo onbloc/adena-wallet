@@ -6,17 +6,20 @@ import { isWrapKind, MAX_INT64, SwapApproveRoute, SwapKind, SwapQuoteSource, Swa
 import { Token, TokenType } from '../../../domain/token';
 import { GnoswapApiClient } from '../../../infrastructure/http/gnoswap-api.client';
 import { DexApiConfig, DexSwapConfig, getGrc20RegistryConfig } from '../../../resources';
-import { DrySwapRequest, SwapMessagesRequest, SwapRepository, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
+import { DrySwapRequest, LiquidityPosition, SwapMessagesRequest, SwapRepository, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
 import { GnoMessage } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
 import { gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { buildSwapMessages, buildWrapMessages, swapMessageTargets } from './gno-swap-messages';
-import { buildPoolCandidates, parseDrySwapResult, parsePools, parseRouteResponse, parseSwapFee, parseSwapPrices, parseSwapTokens, SwapDataError, SwapPool } from './gno-swap-parsers';
+import { buildPoolCandidates, parseDrySwapResult, parseLiquidityPosition, parsePools, parseRouteResponse, parseSwapFee, parseSwapPrices, parseSwapTokens, SwapDataError, SwapPool } from './gno-swap-parsers';
 import { parseRegistryKey } from './gno-token-key';
 import { GnoTokenResourceRepository } from './gno-token-resource.repository';
 
 const TOKENS_TTL_MS = 5 * 60_000;
 const FEE_TTL_MS = 10 * 60_000;
+
+// The realm that owns the liquidity positions.
+const GNOSWAP_POSITION_REALM = 'gno.land/r/gnoswap/position';
 
 export const POOL_PAGE_SIZE = 100;
 export const MAX_POOL_PAGES = 10;
@@ -192,6 +195,21 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
     const list = await this.tokenResources.get(network).catch(() => null);
 
     return list?.routes[input.id]?.approve ?? null;
+  }
+
+  async getLiquidityPosition(network: Network, positionId: string): Promise<LiquidityPosition> {
+    // Only digits reach the expression.
+    if (!/^(?:0|[1-9]\d{0,19})$/.test(positionId) || BigInt(positionId) > 18_446_744_073_709_551_615n) {
+      throw new SwapDataError('position id is malformed');
+    }
+
+    const provider = await this.providerFactory(network.rpcUrl);
+    const [owner, poolKey] = await Promise.all([
+      provider.evaluateExpression(GNOSWAP_POSITION_REALM, `GetPositionOwner(${positionId})`),
+      provider.evaluateExpression(GNOSWAP_POSITION_REALM, `GetPositionPoolKey(${positionId})`),
+    ]);
+
+    return parseLiquidityPosition(owner, poolKey, network.addressPrefix);
   }
 
   async buildSwapMessages(request: SwapMessagesRequest): Promise<GnoMessage[]> {

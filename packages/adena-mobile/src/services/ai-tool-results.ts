@@ -5,24 +5,15 @@ import { AgentStreamEvent } from '../infrastructure/ai/agent-server.client';
 import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
 import { toHexHash } from '../repositories/chain/gno/history/gno-api-history.mapper';
 import { normalizeAddress } from '../utils/address';
+import { GNOSWAP_DRAWERS } from './ai-gnoswap-results';
+import { isRecord, Json, list, text, units } from './ai-json';
 
 // The agent server's tool results are JSON texts built for the model, not the indexer's records. Each lookup that the
 // chat draws as the app does is checked here shape by shape; anything that does not fit is not drawn.
-type Json = Record<string, unknown>;
-
 const NATIVE_DENOM = 'ugnot';
 const MAX_NFT_REFS = 200;
 const MAX_ACTIVITIES = 50;
 const MAX_ASSETS = 500;
-
-const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const text = (value: unknown, max = 512): string | undefined => (typeof value === 'string' && value.length <= max ? value : undefined);
-
-// A raw integer amount in a smallest unit.
-const units = (value: unknown): string | undefined => (typeof value === 'string' && /^\d{1,78}$/.test(value) ? value : undefined);
-
-const list = (value: unknown, max: number): unknown[] => (Array.isArray(value) ? value.slice(0, max) : []);
 
 const amountOf = (value: unknown): ActivityAmount | undefined => {
   if (!isRecord(value)) {
@@ -253,12 +244,36 @@ export const mergeChatActivities = (current: ActivitySet | undefined, address: s
   return { address, activities: [...current.activities, ...added].sort((a, b) => (b.timestamp ?? '').localeCompare(a.timestamp ?? '')) };
 };
 
-// Lookups of the same reply about the same target (one account's balances, one hash) share a card.
-export const cardKey = (replyId: string, card: AiCardEvent): string => {
-  const target = card.type === 'balances' ? card.account : card.type === 'transaction' ? card.activity.hash : card.address ?? '';
-
-  return `${replyId}:${card.type}:${target.toLowerCase()}`;
+const cardTarget = (card: AiCardEvent): string => {
+  switch (card.type) {
+    case 'balances':
+      return card.account;
+    case 'transaction':
+      return card.activity.hash;
+    case 'orders':
+      return `${card.address}:${card.orderKind}:${card.status}`;
+    case 'order':
+      return `${card.order.packagePath}:${card.order.orderId}`;
+    case 'order-fills':
+      return `${card.packagePath}:${card.orderId}`;
+    case 'reference-price':
+      return `${card.orderKind}:${card.tokenIn}:${card.tokenOut}`;
+    case 'position':
+      return `${card.address}:${card.position.id}`;
+    case 'reward-summary':
+      return `${card.address}:${card.poolPath ?? ''}:${card.positionId ?? ''}`;
+    case 'pools':
+      return `${card.tokenA}:${card.tokenB}`;
+    default:
+      return card.address ?? '';
+  }
 };
+
+// Lookups of the same reply about the same target (one account's balances, one hash) share a card.
+export const cardKey = (replyId: string, card: AiCardEvent): string => `${replyId}:${card.type}:${cardTarget(card).toLowerCase()}`;
+
+// What a later page or lookup adds to the entries a card already has.
+const withNew = <T>(current: T[], added: T[], same: (a: T, b: T) => boolean): T[] => [...current, ...added.filter(item => !current.some(known => same(known, item)))];
 
 export const mergeCard = (current: AiCardEvent | undefined, card: AiCardEvent): AiCardEvent => {
   if (current?.type === 'balances' && card.type === 'balances') {
@@ -270,7 +285,33 @@ export const mergeCard = (current: AiCardEvent | undefined, card: AiCardEvent): 
   }
 
   if (current?.type === 'nfts' && card.type === 'nfts') {
-    return { ...card, items: [...current.items, ...card.items.filter(item => !current.items.some(known => nftItemKey(known) === nftItemKey(item)))] };
+    return { ...card, items: withNew(current.items, card.items, (a, b) => nftItemKey(a) === nftItemKey(b)) };
+  }
+
+  if (current?.type === 'orders' && card.type === 'orders') {
+    const orders = withNew(current.orders, card.orders, (a, b) => a.orderId === b.orderId && a.packagePath === b.packagePath);
+
+    return { ...card, orders, total: Math.max(current.total, card.total, orders.length) };
+  }
+
+  if (current?.type === 'order-fills' && card.type === 'order-fills') {
+    const fills = withNew(current.fills, card.fills, (a, b) => a.txHash === b.txHash);
+
+    return { ...card, fills, total: Math.max(current.total, card.total, fills.length) };
+  }
+
+  if (current?.type === 'positions' && card.type === 'positions') {
+    const positions = withNew(current.positions, card.positions, (a, b) => a.id === b.id);
+
+    return { ...card, positions, total: Math.max(current.total, card.total, positions.length) };
+  }
+
+  if (current?.type === 'position' && card.type === 'position') {
+    return { ...card, rewards: card.rewards ?? current.rewards };
+  }
+
+  if (current?.type === 'pools' && card.type === 'pools') {
+    return { ...card, pools: withNew(current.pools, card.pools, (a, b) => a.poolPath === b.poolPath) };
   }
 
   return card;
@@ -292,6 +333,7 @@ const DRAWERS: Readonly<Partial<Record<string, (data: Json, account: string) => 
   list_transactions: toTransactions,
   list_transfers: toTransfers,
   get_transaction: toTransaction,
+  ...GNOSWAP_DRAWERS,
 };
 
 // Account-scoped cards use the address the tool queried. A hash lookup uses the active wallet for direction.

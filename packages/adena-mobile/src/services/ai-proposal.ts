@@ -1,5 +1,6 @@
 import { AiRealmCallExecution, AiSessionProposal, AiSwapProposal, AiSwapToken } from '../domain/ai';
 import { isTokenPath } from '../resources';
+import { actionArtifactKind } from './ai-action-proposal';
 
 // What the agent server hands over when the assistant prepares a transaction: the unsigned proposal that travels as the
 // tool message's artifact. It is checked field by field and only read for what the user asked for; the wallet then builds
@@ -25,8 +26,9 @@ const isRecord = (value: unknown): value is Json => typeof value === 'object' &&
 
 const text = (value: unknown, max: number): string | undefined => (typeof value === 'string' && value.length > 0 && value.length <= max ? value : undefined);
 
+// An order or liquidity tool counts only when the proposal it handed over ends with the call that tool prepares.
 export const isPreparedProposal = (name: string, content: string, artifact: unknown): boolean => {
-  const kind = name === 'prepare_transfer' ? 'transfer' : name === 'prepare_approve' ? 'approval' : undefined;
+  const kind = name === 'prepare_transfer' ? 'transfer' : name === 'prepare_approve' ? 'approval' : actionArtifactKind(name, artifact);
 
   if (!kind || !isRecord(artifact) || artifact.kind !== kind || typeof artifact.id !== 'string') {
     return false;

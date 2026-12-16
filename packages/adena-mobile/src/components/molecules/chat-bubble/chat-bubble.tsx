@@ -7,6 +7,7 @@ import { ChatDraftView, ChatMessageView, ChatSwapView, ChatToolView } from '../.
 import { ActivityList } from '../activity-list';
 import { ChatAssetList, ChatOwnerLabel } from '../chat-asset-list';
 import { ChatDraftCard } from '../chat-draft-card';
+import { ChatLookupCard } from '../chat-lookup-card';
 import { ChatNftGrid } from '../chat-nft-grid';
 import { ChatSwapCard } from '../chat-swap-card';
 import { ChatTransactionCard } from '../chat-transaction-card';
@@ -46,7 +47,7 @@ const ToolChip = ({ tool }: { tool: ChatToolView }): ReactElement => {
 export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActivity, onOpenNft, onOpenTransaction, onOpenAsset, onOpenSwap, onCopyValue, onOpenExplorer }: ChatBubbleProps): ReactElement => {
   const styles = useStyles();
   const isUser = message.role === 'user';
-  const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.drafts?.length || message.swap);
+  const hasCard = Boolean(message.assets?.length || message.nfts?.length || message.activities?.length || message.transaction || message.lookup || message.drafts?.length || message.swap);
   // Only what the wallet verified decides what is signed, so the model's own words about a proposal are not shown next to
   // it. A lookup's text stays: it may compare or add up what the cards show.
   const hasBody = (isUser || !(message.drafts?.length || message.swap)) && (message.text.length > 0 || message.streaming);
@@ -98,6 +99,7 @@ export const ChatBubble = ({ message, onReviewDraft, onDismissDraft, onViewActiv
                     </View>
                   )
                 : null}
+              {message.lookup ? <ChatLookupCard lookup={message.lookup} /> : null}
               {message.transaction ? <ChatTransactionCard transaction={message.transaction} onCopy={(value, text) => onCopyValue?.(value, text)} onOpenExplorer={url => onOpenExplorer?.(url)} /> : null}
               {message.error && <InlineAlert tone='error' title={message.error} />}
             </View>

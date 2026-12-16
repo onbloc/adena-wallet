@@ -1,5 +1,6 @@
 import { Account } from './account';
 import { Activity } from './activity';
+import { AiOrder, AiOrderFill, AiOrderKind, AiOrderListStatus, AiPool, AiPosition, AiPositionReward, AiReferencePrice, AiRewardSummary } from './ai-lookups';
 import { Network } from './network';
 import { Token } from './token';
 import { TransactionDraft } from './transaction';
@@ -57,8 +58,37 @@ export interface AiApprovalDraft extends AiDraftBase {
   spenderName?: string;
 }
 
+export type AiActionKind
+  = | 'limit_order' | 'dca_order' | 'order_cancel' | 'dca_claim'
+    | 'lp_open' | 'lp_increase' | 'lp_remove' | 'lp_stake' | 'lp_unstake' | 'lp_collect_fees' | 'lp_claim_rewards';
+
+export interface AiActionRow { label: string; value: string; multiline?: boolean }
+
+// A GnoSwap order or liquidity action: a few realm calls (approve, wrap, then the action itself) signed as one transaction.
+// Every message is rebuilt by the wallet from arguments it checked itself; the server's text is never shown as fact.
+export interface AiActionDraft {
+  kind: 'action';
+  action: AiActionKind;
+  id: string;
+  account: Account;
+  network: Network;
+  // e.g. 'Create limit order'.
+  title: string;
+  // What the user agrees to, from the verified message arguments.
+  rows: AiActionRow[];
+  // One line per message of the transaction, in order, e.g. 'Approve 10 GNS for limit orders'.
+  steps: string[];
+  // Warnings the user must see before signing.
+  notices: string[];
+  // Raw ugnot the transaction wraps into WGNOT itself (sum of the messages' `send`); '0' when none.
+  nativeSend: string;
+  draft: TransactionDraft;
+  // Epoch milliseconds after which the proposal is stale.
+  expiresAt: number;
+}
+
 // Anything the assistant hands over for the user to review and sign.
-export type AiDraft = AiTransferDraft | AiApprovalDraft;
+export type AiDraft = AiTransferDraft | AiApprovalDraft | AiActionDraft;
 
 export type AiRealmCallExecution = 'wallet' | 'session';
 
@@ -119,8 +149,21 @@ export type AiRunEvent
     | { type: 'transaction'; activity: Activity }
     // An account's verified balances, as the balance lookup returned them.
     | { type: 'balances'; account: string; assets: AiBalanceAsset[] }
+    // An account's limit or DCA orders; `total` counts all the lookup's pages.
+    | { type: 'orders'; address: string; orderKind: AiOrderKind; status: AiOrderListStatus; orders: AiOrder[]; total: number }
+    | { type: 'order'; order: AiOrder }
+    | { type: 'order-fills'; orderId: string; packagePath: string; fills: AiOrderFill[]; total: number }
+    | { type: 'reference-price'; orderKind: AiOrderKind; tokenIn: string; tokenOut: string; price: AiReferencePrice }
+    | { type: 'positions'; address: string; positions: AiPosition[]; total: number }
+    // `rewards` is only there when the lookup asked for them.
+    | { type: 'position'; address: string; position: AiPosition; rewards?: AiPositionReward[] }
+    | { type: 'reward-summary'; address: string; poolPath?: string; positionId?: string; summary: AiRewardSummary }
+    | { type: 'pools'; tokenA: string; tokenB: string; pools: AiPool[] }
     | { type: 'done'; aborted: boolean }
     | { type: 'error'; message: string };
 
 // The events that draw a lookup result as a card of its own.
-export type AiCardEvent = Extract<AiRunEvent, { type: 'nfts' | 'activities' | 'transaction' | 'balances' }>;
+export type AiCardEvent = Extract<AiRunEvent, { type: 'nfts' | 'activities' | 'transaction' | 'balances' | AiLookupCard['type'] }>;
+
+// The GnoSwap lookups, drawn by one generic card.
+export type AiLookupCard = Extract<AiRunEvent, { type: 'orders' | 'order' | 'order-fills' | 'reference-price' | 'positions' | 'position' | 'reward-summary' | 'pools' }>;

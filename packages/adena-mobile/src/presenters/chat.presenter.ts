@@ -1,6 +1,6 @@
 import { ActivityDetailRowView, ChatDraftView, ChatMessageView, ChatSwapView, ChatTransactionView } from '../components/view-models';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
-import { AiCardEvent, AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
+import { AiActionRow, AiCardEvent, AiDraft, AiSwapProgress, AiSwapProposal } from '../domain/ai';
 import { AiHistoryTurn } from '../domain/ai-history';
 import { Network } from '../domain/network';
 import { Token } from '../domain/token';
@@ -34,12 +34,42 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   prepare_transfer: 'Transfer',
   prepare_approve: 'Approval',
   prepare_swap: 'Swap',
+  list_account_orders: 'Orders',
+  get_order: 'Order',
+  get_order_reference_price: 'Reference price',
+  list_limit_order_fills: 'Order fills',
+  list_account_positions: 'Liquidity positions',
+  get_position: 'Position',
+  get_account_position_reward_summary: 'Liquidity rewards',
+  list_pools: 'Pools',
+  prepare_limit_order: 'Limit order',
+  prepare_dca_order: 'DCA order',
+  prepare_cancel_order: 'Cancel order',
+  prepare_claim_dca: 'Claim DCA',
+  prepare_add_liquidity: 'Add liquidity',
+  prepare_increase_liquidity: 'Increase liquidity',
+  prepare_remove_liquidity: 'Remove liquidity',
+  prepare_stake_lp: 'Stake position',
+  prepare_unstake_lp: 'Unstake position',
+  prepare_collect_lp_fees: 'Collect fees',
+  prepare_claim_staking_rewards: 'Claim rewards',
 };
 
 export const toolLabel = (name: string): string => TOOL_LABELS[name] ?? name.replace(/_/g, ' ');
 
+// The card stays short; the review shows every row.
+const ACTION_CARD_MAX_ROWS = 8;
+
+const cardRows = (rows: AiActionRow[]): ChatDraftView['rows'] => rows.length <= ACTION_CARD_MAX_ROWS
+  ? rows
+  : [...rows.slice(0, ACTION_CARD_MAX_ROWS - 1), { label: 'More', value: `${rows.length - ACTION_CARD_MAX_ROWS + 1} more in the review` }];
+
 // A prepared transaction as the chat's card shows it; the fiat estimate is added where the prices are known.
 export const draftView = (draft: AiDraft): ChatDraftView => {
+  if (draft.kind === 'action') {
+    return { id: draft.id, title: draft.title, rows: cardRows(draft.rows), state: 'pending' };
+  }
+
   const amount = `${formatTokenAmount(draft.amount, draft.token.decimals)} ${draft.token.symbol}`;
   const token = { symbol: draft.token.symbol, tokenLocalIcon: draft.token.localIcon, tokenImageUrl: draft.token.imageUrl };
 
@@ -158,7 +188,7 @@ export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress
 
 // What each lookup of a reply returned, as the sets the cards are drawn from; keys are `cardKey`s.
 export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => {
-  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {} };
+  const sets: ChatCardSets = { nfts: {}, balances: {}, activities: {}, transactions: {}, lookups: {} };
 
   for (const [key, card] of Object.entries(cards)) {
     if (card.type === 'nfts') {
@@ -170,8 +200,11 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
     else if (card.type === 'activities') {
       sets.activities[key] = { address: card.address, activities: card.activities };
     }
-    else {
+    else if (card.type === 'transaction') {
       sets.transactions[key] = card.activity;
+    }
+    else {
+      sets.lookups[key] = card;
     }
   }
 

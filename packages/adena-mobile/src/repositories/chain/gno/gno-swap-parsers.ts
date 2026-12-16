@@ -2,7 +2,9 @@ import { ChainFamily, Network } from '../../../domain/network';
 import { isRawAmount, SWAP_MAX_ROUTES, SwapHop, SwapRoute, SwapToken, validateRoutes } from '../../../domain/swap';
 import { TokenType } from '../../../domain/token';
 import { DexSwapConfig, getNativeTokenFor, isTokenPath } from '../../../resources';
+import { isValidAddress } from '../../../utils/address';
 import { BigNumber } from '../../../utils/big-number';
+import { LiquidityPosition } from '../swap-repository';
 import { decodeGoString } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
 
@@ -299,6 +301,24 @@ export const parseDrySwapResult = (raw: string): { amountIn: string; amountOut: 
   }
 
   return { amountIn, amountOut };
+};
+
+// GetPositionOwner and GetPositionPoolKey answer with their value and an `(undefined)` error; anything else is a failure.
+const POSITION_OWNER = /^\("([0-9a-z]+)" \.uverse\.address\)\n\(undefined\)$/;
+const POSITION_POOL = /^\("([^"\\]*)" string\)\n\(undefined\)$/;
+const MAX_UINT32 = 4_294_967_295;
+
+// The pool key is "{token0}:{token1}:{fee}" with the tokens in key order, as GnoSwap writes it.
+export const parseLiquidityPosition = (ownerRaw: string, poolKeyRaw: string, addressPrefix: string): LiquidityPosition => {
+  const owner = POSITION_OWNER.exec(ownerRaw.trim())?.[1];
+  const [token0, token1, fee, ...rest] = (POSITION_POOL.exec(poolKeyRaw.trim())?.[1] ?? '').split(':');
+
+  if (!owner || !isValidAddress(owner, addressPrefix) || rest.length > 0 || !isTokenPath(token0) || !isTokenPath(token1) || token0 >= token1
+    || !/^[1-9]\d{0,9}$/.test(fee ?? '') || Number(fee) > MAX_UINT32) {
+    throw new SwapDataError('position is malformed');
+  }
+
+  return { owner, token0, token1, fee: Number(fee) };
 };
 
 // Router fee in basis points, bounded by the realm to 0-1000.

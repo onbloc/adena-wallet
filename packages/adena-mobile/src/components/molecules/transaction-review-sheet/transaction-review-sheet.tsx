@@ -3,6 +3,7 @@ import { View } from 'react-native';
 
 import { Divider, Text } from '../../atoms';
 import { FeeSelectorProps } from '../fee-selector';
+import { InlineAlert } from '../inline-alert';
 import { KeyValueRow } from '../key-value-row';
 import { ReviewSheet, ReviewSheetProps } from '../review-sheet';
 import { useStyles } from './transaction-review-sheet.styles';
@@ -27,6 +28,8 @@ export interface TransactionReview {
   rows: ReviewSheetProps['rows'];
   // A warning shown before anything else, e.g. that this send replaces an unconfirmed one.
   notice?: string;
+  // Warnings that come with the transaction itself, shown after `notice`.
+  notices?: string[];
   totalLabel?: string;
   totalFiatLabel?: string;
   fee: FeeSelectorProps;
@@ -69,6 +72,7 @@ export const TransactionReviewSheet = ({ review, error, confirming, onConfirm, o
       onConfirm={onConfirm}
       onClose={onClose}
     >
+      {review.notices?.map(item => <InlineAlert key={item} tone='warning' title={item} />)}
       <View style={styles.headline}>
         {headline.caption ? <Text variant='meta' color='secondary' style={styles.caps}>{headline.caption}</Text> : null}
         {headline.unit

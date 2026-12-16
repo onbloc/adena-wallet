@@ -1,5 +1,6 @@
 import type { AiSwapProposal } from '../domain/ai';
 import { LocalTokenIcon } from '../domain/token';
+import type { StatusTone } from '../theme';
 import { Trend } from '../utils/price';
 
 export { Trend };
@@ -173,7 +174,30 @@ export interface ChatMessageView {
   assetsOpenKeys?: string[];
   // Whose balances they are: the wallet's account name for its own, the address otherwise.
   assetsOwner?: ChatAssetOwner;
+  // A GnoSwap order or liquidity lookup (orders, positions, pools, rewards), drawn as a card of its own.
+  lookup?: ChatLookupView;
   swap?: ChatSwapView;
+}
+
+export interface ChatLookupItemView {
+  key: string;
+  // Tokens the item is about, drawn as icons before the title.
+  tokens: { key: string; symbol: string; localIcon?: LocalTokenIcon; imageUrl?: string }[];
+  title: string;
+  subtitle?: string;
+  badge?: { label: string; tone: StatusTone };
+  rows: { label: string; value: string }[];
+  // 0..1 share of an order that is filled or has run.
+  progress?: number;
+}
+
+export interface ChatLookupView {
+  title: string;
+  owner?: ChatAssetOwner;
+  items: ChatLookupItemView[];
+  // Entries the lookup found that are not drawn.
+  more: number;
+  notice?: string;
 }
 
 export interface ChatAssetOwner {

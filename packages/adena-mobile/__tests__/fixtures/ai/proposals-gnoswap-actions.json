@@ -1,0 +1,901 @@
+{
+ "limit-sell-approve": {
+  "tool": "prepare_limit_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"c6bdca0b7df04c1eb75173f8db4cbf25\",\"display\":\"Limit order (sell): escrow 10 GNS (gno.land/r/gnoswap/gns.GNS) for a target owner-net 20 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 19.9 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 10 GNS (gno.land/r/gnoswap/gns.GNS) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Create the limit order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "c6bdca0b7df04c1eb75173f8db4cbf25",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Limit order (sell): escrow 10 GNS (gno.land/r/gnoswap/gns.GNS) for a target owner-net 20 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 19.9 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 10 GNS (gno.land/r/gnoswap/gns.GNS) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Create the limit order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/gns",
+      "func": "Approve",
+      "args": [
+       "g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se",
+       "10000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoswap/gns.GNS",
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "10000000",
+       "20000000",
+       "50",
+       "1797325200",
+       "gno.land/r/gnoswap/gns.GNS"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "limit-buy-sufficient": {
+  "tool": "prepare_limit_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"2067905fce3b4bd59de3b10a2564648e\",\"display\":\"Limit order (buy): escrow 10 GNS (gno.land/r/gnoswap/gns.GNS) for a target owner-net 20 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 19.9 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Existing allowance to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se is sufficient; no new approval. Messages in order: Create the limit order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "2067905fce3b4bd59de3b10a2564648e",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Limit order (buy): escrow 10 GNS (gno.land/r/gnoswap/gns.GNS) for a target owner-net 20 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 19.9 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Existing allowance to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se is sufficient; no new approval. Messages in order: Create the limit order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoswap/gns.GNS",
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "10000000",
+       "20000000",
+       "50",
+       "1797325200",
+       "gno.land/r/gnoland/wugnot.wugnot"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "limit-native-approve-wrap": {
+  "tool": "prepare_limit_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"7731bbb94f024660ab3605265c591356\",\"display\":\"Limit order (buy): escrow 10 GNOT (gno.land/r/gnoland/wugnot.wugnot) for a target owner-net 20 GNS (gno.land/r/gnoswap/gns.GNS); slippage 50 bps; minimum owner-net 19.9 GNS if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Wrap 10 GNOT into 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the limit order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "7731bbb94f024660ab3605265c591356",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Limit order (buy): escrow 10 GNOT (gno.land/r/gnoland/wugnot.wugnot) for a target owner-net 20 GNS (gno.land/r/gnoswap/gns.GNS); slippage 50 bps; minimum owner-net 19.9 GNS if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Wrap 10 GNOT into 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the limit order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Approve",
+      "args": [
+       "g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se",
+       "10000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "10000000ugnot",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Deposit",
+      "args": null
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "gno.land/r/gnoswap/gns.GNS",
+       "10000000",
+       "20000000",
+       "50",
+       "1797325200",
+       "gno.land/r/gnoswap/gns.GNS"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "limit-native-wrap-only": {
+  "tool": "prepare_limit_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"375c8603cb27401d82a6d77cfa94c482\",\"display\":\"Limit order (sell): escrow 10 GNOT (gno.land/r/gnoland/wugnot.wugnot) for a target owner-net 20 GNS (gno.land/r/gnoswap/gns.GNS); slippage 50 bps; minimum owner-net 19.9 GNS if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Existing allowance to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se is sufficient; no new approval. Messages in order: Wrap 10 GNOT into 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the limit order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "375c8603cb27401d82a6d77cfa94c482",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Limit order (sell): escrow 10 GNOT (gno.land/r/gnoland/wugnot.wugnot) for a target owner-net 20 GNS (gno.land/r/gnoswap/gns.GNS); slippage 50 bps; minimum owner-net 19.9 GNS if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Existing allowance to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se is sufficient; no new approval. Messages in order: Wrap 10 GNOT into 10 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the limit order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "10000000ugnot",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Deposit",
+      "args": null
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "gno.land/r/gnoswap/gns.GNS",
+       "10000000",
+       "20000000",
+       "50",
+       "1797325200",
+       "gno.land/r/gnoland/wugnot.wugnot"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "limit-registry-approve": {
+  "tool": "prepare_limit_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"7d5f6cc3448440888f24fbf6511639a1\",\"display\":\"Limit order (sell): escrow 1.5 FOO (gno.land/r/demo/foo.FOO) for a target owner-net 3 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 2.985 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 1.5 FOO (gno.land/r/demo/foo.FOO) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Create the limit order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "7d5f6cc3448440888f24fbf6511639a1",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Limit order (sell): escrow 1.5 FOO (gno.land/r/demo/foo.FOO) for a target owner-net 3 WGNOT (gno.land/r/gnoland/wugnot.wugnot); slippage 50 bps; minimum owner-net 2.985 WGNOT if fully filled, rounded up for each partial fill. Expires at Unix time 1797325200 (UTC). Partial fills pay output immediately; the order may not fill. Execution fee is currently 15 bps of gross output and is set at creation. Messages in order: Approve 1.5 FOO (gno.land/r/demo/foo.FOO) to g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se, replacing the existing allowance. Create the limit order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_run",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "package": {
+       "name": "main",
+       "path": "",
+       "files": [
+        {
+         "name": "main.gno",
+         "body": "package main\n\nimport (\n\tgrc20reg0 \"gno.land/r/nt/grc20reg/v0\"\n)\n\nfunc main(cur realm) {\n\tif grc20reg0.Get(\"gno.land/r/demo/foo.FOO\") != nil { grc20reg0.Approve(0, cur, \"gno.land/r/demo/foo.FOO\", address(\"g18ntft4q6hf9pzjcp0aupgdyku0lcdgqcrcq4se\"), 1500); return }\n\tpanic(\"token is not registered: \" + \"gno.land/r/demo/foo.FOO\")\n}\n"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/demo/foo.FOO",
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "1500",
+       "3000000",
+       "50",
+       "1797325200",
+       "gno.land/r/demo/foo.FOO"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "dca-approve": {
+  "tool": "prepare_dca_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"dca_order\",\"proposal_id\":\"e9d95356f0054097aac131d5af4c3a67\",\"display\":\"DCA: sell 2.5 GNS (gno.land/r/gnoswap/gns.GNS) per execution for WGNOT (gno.land/r/gnoland/wugnot.wugnot), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNS in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Messages in order: Approve 7.5 GNS (gno.land/r/gnoswap/gns.GNS) to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3, replacing the existing allowance. Create the DCA order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "e9d95356f0054097aac131d5af4c3a67",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "DCA: sell 2.5 GNS (gno.land/r/gnoswap/gns.GNS) per execution for WGNOT (gno.land/r/gnoland/wugnot.wugnot), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNS in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Messages in order: Approve 7.5 GNS (gno.land/r/gnoswap/gns.GNS) to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3, replacing the existing allowance. Create the DCA order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/gns",
+      "func": "Approve",
+      "args": [
+       "g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3",
+       "7500000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/dca",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoswap/gns.GNS",
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "86400",
+       "32400",
+       "2500000",
+       "3"
+      ]
+     }
+    }
+   ],
+   "kind": "dca_order"
+  }
+ },
+ "dca-native-approve-wrap": {
+  "tool": "prepare_dca_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"dca_order\",\"proposal_id\":\"abfa8c8536de48b3be7596352fb26a78\",\"display\":\"DCA: sell 2.5 GNOT (native GNOT) per execution for GNS (gno.land/r/gnoswap/gns.GNS), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNOT in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Messages in order: Approve 7.5 WGNOT (gno.land/r/gnoland/wugnot.wugnot) to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3, replacing the existing allowance. Wrap 7.5 GNOT into 7.5 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the DCA order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "abfa8c8536de48b3be7596352fb26a78",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "DCA: sell 2.5 GNOT (native GNOT) per execution for GNS (gno.land/r/gnoswap/gns.GNS), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNOT in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Messages in order: Approve 7.5 WGNOT (gno.land/r/gnoland/wugnot.wugnot) to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3, replacing the existing allowance. Wrap 7.5 GNOT into 7.5 WGNOT (gno.land/r/gnoland/wugnot.wugnot). Create the DCA order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Approve",
+      "args": [
+       "g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3",
+       "7500000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "7500000ugnot",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Deposit",
+      "args": null
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/dca",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "gno.land/r/gnoswap/gns.GNS",
+       "86400",
+       "32400",
+       "2500000",
+       "3"
+      ]
+     }
+    }
+   ],
+   "kind": "dca_order"
+  }
+ },
+ "dca-sufficient": {
+  "tool": "prepare_dca_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"dca_order\",\"proposal_id\":\"440d3d5816784164a57a4d371f4a56c1\",\"display\":\"DCA: sell 2.5 GNS (gno.land/r/gnoswap/gns.GNS) per execution for WGNOT (gno.land/r/gnoland/wugnot.wugnot), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNS in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Existing allowance to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3 is sufficient; no new approval. Messages in order: Create the DCA order.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "440d3d5816784164a57a4d371f4a56c1",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "DCA: sell 2.5 GNS (gno.land/r/gnoswap/gns.GNS) per execution for WGNOT (gno.land/r/gnoland/wugnot.wugnot), 3 executions every 86400 seconds at epoch-relative UTC slot offset 32400 seconds. Escrow 7.5 GNS in total. Current execution fee: 15 basis points of gross output when paid; the rate can change before order creation. Future output and execution times are not guaranteed. Transaction gas and execution-log storage deposit are additional; log storage refunds go to the party releasing the logs. Existing allowance to g1t2am5k2200zr0nyqnc2hc6hd0ye50l52pngam3 is sufficient; no new approval. Messages in order: Create the DCA order.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/dca",
+      "func": "CreateOrder",
+      "args": [
+       "gno.land/r/gnoswap/gns.GNS",
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "86400",
+       "32400",
+       "2500000",
+       "3"
+      ]
+     }
+    }
+   ],
+   "kind": "dca_order"
+  }
+ },
+ "cancel-limit": {
+  "tool": "prepare_cancel_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"limit_order\",\"proposal_id\":\"aa93521262b9423db0d5a17fc97b7d32\",\"display\":\"Cancel limit order 12 at gno.land/r/gnoswap/order/limit; refund its remaining input.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "aa93521262b9423db0d5a17fc97b7d32",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Cancel limit order 12 at gno.land/r/gnoswap/order/limit; refund its remaining input.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/limit",
+      "func": "CancelOrder",
+      "args": [
+       "12"
+      ]
+     }
+    }
+   ],
+   "kind": "limit_order"
+  }
+ },
+ "cancel-dca": {
+  "tool": "prepare_cancel_order",
+  "content": "{\"status\":\"prepared\",\"kind\":\"dca_order\",\"proposal_id\":\"3287fadcfdff43a2ad099bef4d75193f\",\"display\":\"Cancel DCA order 11 at gno.land/r/gnoswap/order/dca; pay accrued output, refund any unsold input and close the order, or complete it if all rounds have executed. Released storage deposits go to the caller.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "3287fadcfdff43a2ad099bef4d75193f",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Cancel DCA order 11 at gno.land/r/gnoswap/order/dca; pay accrued output, refund any unsold input and close the order, or complete it if all rounds have executed. Released storage deposits go to the caller.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/dca",
+      "func": "CancelOrder",
+      "args": [
+       "11"
+      ]
+     }
+    }
+   ],
+   "kind": "dca_order"
+  }
+ },
+ "claim-dca": {
+  "tool": "prepare_claim_dca",
+  "content": "{\"status\":\"prepared\",\"kind\":\"dca_order\",\"proposal_id\":\"f35d9f28dae9404fb648523a5dbd2cd2\",\"display\":\"Claim DCA order 11 at gno.land/r/gnoswap/order/dca; currently 2000000 output-token base units are claimable after execution fees. The order completes if all rounds have executed. Released storage deposits go to the caller; chain state may change before submission.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "f35d9f28dae9404fb648523a5dbd2cd2",
+   "chain_id": "gnoland-1",
+   "from_address": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+   "display": "Claim DCA order 11 at gno.land/r/gnoswap/order/dca; currently 2000000 output-token base units are claimable after execution fees. The order completes if all rounds have executed. Released storage deposits go to the caller; chain state may change before submission.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/order/dca",
+      "func": "Claim",
+      "args": [
+       "11"
+      ]
+     }
+    }
+   ],
+   "kind": "dca_order"
+  }
+ },
+ "lp-open-native": {
+  "tool": "prepare_add_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"8f68dd134a394b56b006bfd0885a0ccc\",\"display\":\"Open liquidity position in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per GNOT). Maximum 2 GNOT and 1 GNS; estimated 0.286096 GNOT and 1 GNS; minimum 0.284666 GNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction. Native GNOT is wrapped; unused wrapped GNOT remains in the wallet.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "8f68dd134a394b56b006bfd0885a0ccc",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Open liquidity position in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per GNOT). Maximum 2 GNOT and 1 GNS; estimated 0.286096 GNOT and 1 GNS; minimum 0.284666 GNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction. Native GNOT is wrapped; unused wrapped GNOT remains in the wallet.",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Approve",
+      "args": [
+       "g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v",
+       "2000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "2000000ugnot",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Deposit",
+      "args": null
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/gns",
+      "func": "Approve",
+      "args": [
+       "g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v",
+       "1000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "Mint",
+      "args": [
+       "gno.land/r/gnoland/wugnot.wugnot",
+       "gno.land/r/gnoswap/gns.GNS",
+       "3000",
+       "7200",
+       "21060",
+       "2000000",
+       "1000000",
+       "284666",
+       "995000",
+       "1797321900",
+       "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+       ""
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "open",
+   "position_id": null
+  }
+ },
+ "lp-increase": {
+  "tool": "prepare_increase_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"3d02a3256bc147719459c75442350d1a\",\"display\":\"Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per WGNOT). Maximum 2 WGNOT and 1 GNS; estimated 0.286096 WGNOT and 1 GNS; minimum 0.284666 WGNOT and 0.995 GNS (50 bps slippage).\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "3d02a3256bc147719459c75442350d1a",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per WGNOT). Maximum 2 WGNOT and 1 GNS; estimated 0.286096 WGNOT and 1 GNS; minimum 0.284666 WGNOT and 0.995 GNS (50 bps slippage).",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "IncreaseLiquidity",
+      "args": [
+       "2",
+       "2000000",
+       "1000000",
+       "284666",
+       "995000",
+       "1797321900"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "increase",
+   "position_id": "2"
+  }
+ },
+ "lp-increase-approve": {
+  "tool": "prepare_increase_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"1c6353ce77ac43eeb0b72c26bf7af5ce\",\"display\":\"Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per WGNOT). Maximum 2 WGNOT and 1 GNS; estimated 0.286096 WGNOT and 1 GNS; minimum 0.284666 WGNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "1c6353ce77ac43eeb0b72c26bf7af5ce",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per WGNOT). Maximum 2 WGNOT and 1 GNS; estimated 0.286096 WGNOT and 1 GNS; minimum 0.284666 WGNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction.",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Approve",
+      "args": [
+       "g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v",
+       "2000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/gns",
+      "func": "Approve",
+      "args": [
+       "g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v",
+       "1000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "IncreaseLiquidity",
+      "args": [
+       "2",
+       "2000000",
+       "1000000",
+       "284666",
+       "995000",
+       "1797321900"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "increase",
+   "position_id": "2"
+  }
+ },
+ "lp-increase-native": {
+  "tool": "prepare_increase_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"c9eb4995dfbd4f2f91539df951381ec6\",\"display\":\"Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per GNOT). Maximum 2 GNOT and 1 GNS; estimated 0.286096 GNOT and 1 GNS; minimum 0.284666 GNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction. Native GNOT is wrapped; unused wrapped GNOT remains in the wallet.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "c9eb4995dfbd4f2f91539df951381ec6",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Increase position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000, ticks 7200 to 21060 (2.05435925731 to 8.21444924814 GNS per GNOT). Maximum 2 GNOT and 1 GNS; estimated 0.286096 GNOT and 1 GNS; minimum 0.284666 GNOT and 0.995 GNS (50 bps slippage). Token spending approvals may remain after the transaction. Native GNOT is wrapped; unused wrapped GNOT remains in the wallet.",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "2000000ugnot",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Deposit",
+      "args": null
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "IncreaseLiquidity",
+      "args": [
+       "2",
+       "2000000",
+       "1000000",
+       "284666",
+       "995000",
+       "1797321900"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "increase",
+   "position_id": "2"
+  }
+ },
+ "lp-remove": {
+  "tool": "prepare_remove_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"82fe51993c774005be2833c23d76ad3e\",\"display\":\"Remove 50% of liquidity from position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000; estimated principal 156.192969 WGNOT and 545.947668 GNS, minimum 155.412005 WGNOT and 543.21793 GNS (50 bps slippage). Accrued swap fees are automatically paid after withdrawal fee deduction. Outputs remain wrapped tokens.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "82fe51993c774005be2833c23d76ad3e",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Remove 50% of liquidity from position 2 in gno.land/r/gnoland/wugnot.wugnot:gno.land/r/gnoswap/gns.GNS:3000; estimated principal 156.192969 WGNOT and 545.947668 GNS, minimum 155.412005 WGNOT and 543.21793 GNS (50 bps slippage). Accrued swap fees are automatically paid after withdrawal fee deduction. Outputs remain wrapped tokens.",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "DecreaseLiquidity",
+      "args": [
+       "2",
+       "999524113",
+       "155412005",
+       "543217930",
+       "1797321900"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "remove",
+   "position_id": "2"
+  }
+ },
+ "lp-stake": {
+  "tool": "prepare_stake_lp",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"c307225cdf104921b743f296e30a64cc\",\"display\":\"Stake LP position 123. Its NFT moves into staker custody and cannot be transferred until unstaked. Out-of-range liquidity earns no staking rewards. Claiming rewards can incur warm-up penalties and staking reward fees.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "c307225cdf104921b743f296e30a64cc",
+   "chain_id": "gnoland-1",
+   "from_address": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+   "display": "Stake LP position 123. Its NFT moves into staker custody and cannot be transferred until unstaked. Out-of-range liquidity earns no staking rewards. Claiming rewards can incur warm-up penalties and staking reward fees.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/gnft",
+      "func": "Approve",
+      "args": [
+       "g1q6d4ns7zkr492rgl0pcgf5ajaf2dlz0nnptky3",
+       "123"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/staker",
+      "func": "StakeToken",
+      "args": [
+       "123",
+       ""
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "stake",
+   "position_id": "123"
+  }
+ },
+ "lp-unstake": {
+  "tool": "prepare_unstake_lp",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"d6b15ee63476448993fed423e8e68ea6\",\"display\":\"Unstake LP position 123 and return its NFT to your wallet. There is no staking lock period. Rewards are not paid now: an exit checkpoint stops accrual and fixes the reward window and warm-up penalty at exit. Claim the checkpoint separately before staking again.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "d6b15ee63476448993fed423e8e68ea6",
+   "chain_id": "gnoland-1",
+   "from_address": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+   "display": "Unstake LP position 123 and return its NFT to your wallet. There is no staking lock period. Rewards are not paid now: an exit checkpoint stops accrual and fixes the reward window and warm-up penalty at exit. Claim the checkpoint separately before staking again.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/staker",
+      "func": "UnStakeToken",
+      "args": [
+       "123"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "unstake",
+   "position_id": "123"
+  }
+ },
+ "lp-collect-fees": {
+  "tool": "prepare_collect_lp_fees",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"da9974e2d1854b74bcf3e6904c09e7df\",\"display\":\"Collect swap fees for LP position 123 to your wallet. The pool withholds its withdrawal fee; the final payout and ability to collect depend on chain state. Staking rewards are not claimed.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "da9974e2d1854b74bcf3e6904c09e7df",
+   "chain_id": "gnoland-1",
+   "from_address": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+   "display": "Collect swap fees for LP position 123 to your wallet. The pool withholds its withdrawal fee; the final payout and ability to collect depend on chain state. Staking rewards are not claimed.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "CollectFee",
+      "args": [
+       "123"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "collect_fees",
+   "position_id": "123"
+  }
+ },
+ "lp-claim-rewards": {
+  "tool": "prepare_claim_staking_rewards",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"1d58fdabe1ec439fb025af67362ca57c\",\"display\":\"Claim staking rewards for LP position 123 to the recorded reward owner. GNS emissions and external incentives may be reduced by warm-up penalties and a staking reward fee. Amounts are not guaranteed; emission may remain pending if halted. Unavailable token delivery may defer live rewards or cause a checkpoint claim to fail. If an exit checkpoint's external incentive has an insufficient remaining reward allocation, the reward may instead be permanently forfeited and marked settled without payment. Swap fees are not claimed.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "1d58fdabe1ec439fb025af67362ca57c",
+   "chain_id": "gnoland-1",
+   "from_address": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+   "display": "Claim staking rewards for LP position 123 to the recorded reward owner. GNS emissions and external incentives may be reduced by warm-up penalties and a staking reward fee. Amounts are not guaranteed; emission may remain pending if halted. Unavailable token delivery may defer live rewards or cause a checkpoint claim to fail. If an exit checkpoint's external incentive has an insufficient remaining reward allocation, the reward may instead be permanently forfeited and marked settled without payment. Swap fees are not claimed.",
+   "expires_at": "2026-12-15T08:05:00.123456Z",
+   "messages": [
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g1gdg8jjm56xnk4jckj3x9yuc3fp5zh2ekaq48ty",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/staker",
+      "func": "CollectReward",
+      "args": [
+       "123"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "claim_rewards",
+   "position_id": "123"
+  }
+ },
+ "lp-increase-registry-approve": {
+  "tool": "prepare_increase_liquidity",
+  "content": "{\"status\":\"prepared\",\"kind\":\"lp_position\",\"proposal_id\":\"ac355fb85e8340229231e0ac24d9a46b\",\"display\":\"Increase position 2 in gno.land/r/demo/foo.FOO:gno.land/r/gnoland/wugnot.wugnot:3000, ticks 7200 to 21060 (0.00205435925731 to 0.00821444924814 WGNOT per FOO). Maximum 1 FOO and 2 WGNOT; estimated 1 FOO and 0.003496 WGNOT; minimum 0.995 FOO and 0.003479 WGNOT (50 bps slippage). Token spending approvals may remain after the transaction.\",\"expires_in_seconds\":300,\"note\":\"Nothing is signed or sent: the user reviews and confirms it in the app.\"}",
+  "artifact": {
+   "id": "ac355fb85e8340229231e0ac24d9a46b",
+   "chain_id": "gnoland-1",
+   "from_address": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+   "display": "Increase position 2 in gno.land/r/demo/foo.FOO:gno.land/r/gnoland/wugnot.wugnot:3000, ticks 7200 to 21060 (0.00205435925731 to 0.00821444924814 WGNOT per FOO). Maximum 1 FOO and 2 WGNOT; estimated 1 FOO and 0.003496 WGNOT; minimum 0.995 FOO and 0.003479 WGNOT (50 bps slippage). Token spending approvals may remain after the transaction.",
+   "expires_at": "2026-12-15T08:05:00Z",
+   "messages": [
+    {
+     "type": "/vm.m_run",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "package": {
+       "name": "main",
+       "path": "",
+       "files": [
+        {
+         "name": "main.gno",
+         "body": "package main\n\nimport (\n\tgrc20reg0 \"gno.land/r/nt/grc20reg/v0\"\n)\n\nfunc main(cur realm) {\n\tif grc20reg0.Get(\"gno.land/r/demo/foo.FOO\") != nil { grc20reg0.Approve(0, cur, \"gno.land/r/demo/foo.FOO\", address(\"g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v\"), 1000); return }\n\tpanic(\"token is not registered: \" + \"gno.land/r/demo/foo.FOO\")\n}\n"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoland/wugnot",
+      "func": "Approve",
+      "args": [
+       "g1dexaf6aqkkyr9yfy9d5up69lsn7ra80af34g5v",
+       "2000000"
+      ]
+     }
+    },
+    {
+     "type": "/vm.m_call",
+     "value": {
+      "caller": "g17290cwvmrapvp869xfnhhawa8sm9edpufzat7d",
+      "send": "",
+      "max_deposit": "",
+      "pkg_path": "gno.land/r/gnoswap/position",
+      "func": "IncreaseLiquidity",
+      "args": [
+       "2",
+       "1000",
+       "2000000",
+       "995",
+       "3479",
+       "1797321900"
+      ]
+     }
+    }
+   ],
+   "kind": "lp_position",
+   "action": "increase",
+   "position_id": "2"
+  }
+ }
+}

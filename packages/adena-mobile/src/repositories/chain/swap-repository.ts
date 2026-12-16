@@ -50,6 +50,15 @@ export interface SwapMessagesRequest {
   approveRoute: SwapApproveRoute | null;
 }
 
+// Whose liquidity position it is and which pool it is in, as the node reports it. Token keys are in the pool's order.
+export interface LiquidityPosition {
+  owner: string;
+  token0: string;
+  token1: string;
+  // The pool's fee tier, a uint32.
+  fee: number;
+}
+
 // DEX access for one chain family: token list, route candidates, read-only router quotes and swap messages.
 export interface SwapRepository<TMessage = unknown> {
   // Includes the unregistered tokens of the configured wrapped pairs, which only wrap and unwrap.
@@ -63,6 +72,8 @@ export interface SwapRepository<TMessage = unknown> {
   getRouterFeeBps(network: Network, config: DexApiConfig): Promise<number>;
   // Null when the input has no curated approve route or the curated list is unavailable.
   getApproveRoute(network: Network, input: Token): Promise<SwapApproveRoute | null>;
+  // Read from the node for an unstaked position; rejects on a failed read and on any answer that is not exactly that.
+  getLiquidityPosition(network: Network, positionId: string): Promise<LiquidityPosition>;
   buildSwapMessages(request: SwapMessagesRequest): Promise<TMessage[]>;
   // One entry per message naming what it executes, ignoring the deadline.
   messageTargets(messages: TMessage[]): string[];

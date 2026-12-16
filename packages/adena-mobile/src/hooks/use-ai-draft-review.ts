@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
+import { toActionReview, toApprovalReview, toTransferReview, TransactionReview, TransactionReviewSheetProps } from '../components/molecules';
 import { toErrorMessage } from '../core/error-message';
 import { isAppError, TransactionPendingError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
@@ -10,8 +10,10 @@ import { Account, accountIdentity, isWatchAccount } from '../domain/account';
 import { AiDraft, AiDraftOutcome } from '../domain/ai';
 import { FeeEstimate } from '../domain/fee';
 import { Network } from '../domain/network';
+import { Token } from '../domain/token';
 import { queryKeys } from '../queries/query-keys';
 import { useTokenPricesQuery } from '../queries/token.queries';
+import { getNativeTokenFor } from '../resources';
 import { PROPOSAL_EXPIRED_MESSAGE } from '../services/ai-wallet.service';
 import { PriceService } from '../services/price.service';
 import { useToastStore } from '../stores/toast.store';
@@ -26,6 +28,17 @@ const SETTLED_MESSAGES = {
   not_included: 'The transaction was not included. Ask the assistant again if you still want it.',
 };
 
+// What the transaction spends besides the fee: a transfer's amount, or the native coins an action wraps itself.
+const spentBy = (reviewed: AiDraft): { token: Token; amount: string } | undefined => {
+  if (reviewed.kind === 'transfer') {
+    return { token: reviewed.token, amount: reviewed.amount };
+  }
+
+  return reviewed.kind === 'action' && compareAmount(reviewed.nativeSend, '0') > 0
+    ? { token: getNativeTokenFor(reviewed.network), amount: reviewed.nativeSend }
+    : undefined;
+};
+
 interface ReviewState {
   draft: AiDraft;
   estimate: FeeEstimate;
@@ -35,7 +48,7 @@ interface ReviewState {
 
 export type AiDraftSettled = (id: string, outcome: AiDraftOutcome, message?: string) => void;
 
-// Reviews and signs what the assistant prepared: a transfer or an approval, through the app's own signing.
+// Reviews and signs what the assistant prepared: a transfer, an approval or an order/liquidity action, through the app's own signing.
 export const useAiDraftReview = (
   account: Account | null,
   network: Network,
@@ -226,7 +239,7 @@ export const useAiDraftReview = (
         draft,
         reviewed.account,
         reviewed.network,
-        reviewed.kind === 'transfer' ? { token: reviewed.token, amount: reviewed.amount } : undefined,
+        spentBy(reviewed),
         estimate.storageDeposit,
       );
 
@@ -312,6 +325,19 @@ export const useAiDraftReview = (
         fromName: reviewed.account.name,
         networkName: reviewed.network.networkName,
         tokenRealm: token.pkgPath,
+        storageDeposit,
+        fee: fee.selectorProps,
+      });
+    }
+    else if (reviewed.kind === 'action') {
+      content = toActionReview({
+        title: reviewed.title,
+        rows: reviewed.rows,
+        steps: reviewed.steps,
+        notices: reviewed.notices,
+        nativeSend: compareAmount(reviewed.nativeSend, '0') > 0 ? `${formatTokenAmount(reviewed.nativeSend, feeToken.decimals)} ${feeToken.symbol}` : undefined,
+        fromName: reviewed.account.name,
+        networkName: reviewed.network.networkName,
         storageDeposit,
         fee: fee.selectorProps,
       });
