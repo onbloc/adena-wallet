@@ -106,6 +106,25 @@ const setup = async () => {
 describe('ChatScreen', () => {
   beforeEach(resetStores);
 
+  it('offers chain trend questions and shows the ranking read alongside the answer', async () => {
+    const { env, run, done } = await setup();
+    const prompt = 'Which tokens are most active today?';
+
+    run.mockImplementation(async function* () {
+      yield { type: 'tool', id: 'ranking', name: 'list_active_tokens', status: 'done' };
+      yield { type: 'text', delta: 'GNS ranks first by transactions over the last 24 hours.' };
+      yield done;
+    });
+    await renderScreen(ChatScreen, { env });
+
+    expect(screen.getByText('Show active NFT collections today')).toBeTruthy();
+    await fireEvent.press(screen.getByText(prompt));
+    await fireEvent.press(screen.getByTestId('chat-send'));
+    expect(await screen.findByText('GNS ranks first by transactions over the last 24 hours.')).toBeTruthy();
+    expect(screen.getByText('Active tokens')).toBeTruthy();
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ prompt }));
+  });
+
   it('asks for a signature on entry and checks usage again on focus without another signature', async () => {
     const { env } = await setupAgent(() => []);
     const endpoint = `${BASE}/me/run-limits`;

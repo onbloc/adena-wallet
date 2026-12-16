@@ -156,6 +156,40 @@ describe('SwapScreen Chat proposal', () => {
     expect(recordBroadcast).not.toHaveBeenCalled();
   });
 
+  it('locks the requested receive amount and only broadcasts an exact-output swap after approval', async () => {
+    const { env, navigation, routeBodies, recordBroadcast } = await setupChatSwap({
+      amount: '4',
+      amountInRaw: undefined,
+      minimumAmountOut: '3999997',
+      exactOut: { targetAmountOut: '4000000', maximumAmountIn: '970000' },
+    });
+
+    await screen.findByRole('button', { name: 'Review' }, LOOKUP);
+    expect(within(screen.getByTestId('swap-buy')).getByText('4')).toBeTruthy();
+    expect(routeBodies.at(-1)).toEqual({ inputTokenPath: WUGNOT, outputTokenPath: GNS, exactType: 'EXACT_OUT', amount: '4000000' });
+
+    await press('Review');
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(navigation.goBack).toHaveBeenCalled(), LOOKUP);
+    expect(env.gno.state.broadcasts).toHaveLength(1);
+    expect(recordBroadcast).toHaveBeenCalledWith('chat-swap', 'swap', expect.any(String));
+  });
+
+  it('refuses a new exact-output quote above the maximum spend', async () => {
+    const { env, recordBroadcast } = await setupChatSwap({
+      amount: '4',
+      amountInRaw: undefined,
+      minimumAmountOut: '3999997',
+      exactOut: { targetAmountOut: '4000000', maximumAmountIn: '900000' },
+    });
+
+    expect(await screen.findByText(/exceeds the proposal’s maximum spend/, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+    expect(recordBroadcast).not.toHaveBeenCalled();
+  });
+
   it('routes a Chat unwrap through the normal unwrap review without a router quote', async () => {
     const { env, navigation, routeBodies, recordBroadcast } = await setupChatSwap({
       stage: 'unwrap',

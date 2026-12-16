@@ -61,15 +61,18 @@ type Side = 'sell' | 'buy';
 type ChatSwap = NonNullable<NonNullable<MainStackParamList['Swap']>['chatSwap']>;
 
 const CHAT_SWAP_UNAVAILABLE = 'This proposal is no longer available for this account and network. Return to Chat to check its status.';
-const CHAT_SWAP_PRICE_MOVED = 'The new quote does not meet the proposal’s minimum received. Return to Chat for a new proposal.';
+const chatPriceMovedMessage = (request: ChatSwap): string => request.exactOut
+  ? 'The new quote exceeds the proposal’s maximum spend or falls below its minimum received. Return to Chat for a new proposal.'
+  : 'The new quote does not meet the proposal’s minimum received. Return to Chat for a new proposal.';
 
 const chatAmountMatches = (request: ChatSwap, raw: string, decimals: number): boolean =>
-  (request.amountInRaw === undefined || raw === request.amountInRaw)
+  raw === (request.exactOut?.targetAmountOut ?? request.amountInRaw)
   && compareAmount(toDisplayAmount(raw, decimals), request.amount) === 0;
 
-const chatMinimumMet = (request: ChatSwap, minimum: string): boolean =>
-  request.minimumAmountOut === undefined
-  || (isRawAmount(request.minimumAmountOut) && compareAmount(minimum, request.minimumAmountOut) >= 0);
+const chatLimitsMet = (request: ChatSwap, minimum: string, maximum: string): boolean =>
+  (request.minimumAmountOut === undefined
+    || (isRawAmount(request.minimumAmountOut) && compareAmount(minimum, request.minimumAmountOut) >= 0))
+  && (!request.exactOut || (isRawAmount(request.exactOut.maximumAmountIn) && compareAmount(maximum, request.exactOut.maximumAmountIn) <= 0));
 
 const QUOTE_DEBOUNCE_MS = 400;
 const QUOTE_STALE_MS = 15_000;
@@ -265,7 +268,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const inputId = chatSwap?.inputTokenId ?? selectedInputId;
   const outputId = chatSwap?.outputTokenId ?? selectedOutputId;
   const amount = chatSwap?.amount ?? typedAmount;
-  const exactSide = chatSwap ? 'sell' : typedSide;
+  const exactSide = chatSwap?.exactOut ? 'buy' : chatSwap ? 'sell' : typedSide;
   const [sheetSide, setSheetSide] = useState<Side | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -313,7 +316,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const { pairKind, unsupportedPairMessage, sameToken } = pairStateOf(swapService, network, input, output);
   const chatKind = chatSwap?.stage === 'unwrap' ? SwapKind.UNWRAP : SwapKind.ROUTE;
   const chatRequestMismatch = Boolean(chatSwap && tokensQuery.isSuccess
-    && (!input || !output || !hasAmount || pairKind !== chatKind || !chatAmountMatches(chatSwap, amountRaw, input.decimals)));
+    && (!input || !output || !exactToken || !hasAmount || pairKind !== chatKind || !chatAmountMatches(chatSwap, amountRaw, exactToken.decimals)));
   const quoteEnabled = supported && chatSwapActive && !chatRequestMismatch && Boolean(input && output)
     && !sameToken && pairKind !== null && debouncedRaw !== '0' && debouncedRaw === amountRaw && !tooLarge
     && !(exactType === SwapType.EXACT_IN && input?.isNative && minDeposit && compareAmount(amountRaw, minDeposit) < 0);
@@ -354,7 +357,9 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     : undefined;
   const slippageBps = slippageToBps(effectiveSlippage(settings));
   const limits = quote ? swapLimits(quote, slippageBps) : undefined;
-  const chatPriceMoved = Boolean(chatSwap && limits && !chatMinimumMet(chatSwap, limits.minAmountOut));
+  const chatPriceError = chatSwap && limits && !chatLimitsMet(chatSwap, limits.minAmountOut, limits.maxAmountIn)
+    ? chatPriceMovedMessage(chatSwap)
+    : undefined;
   // What may leave the wallet: the typed input, or EXACT_OUT's amountInMax once quoted.
   const spendRaw = exactType === SwapType.EXACT_IN ? (hasAmount ? amountRaw : undefined) : limits?.maxAmountIn;
   const insufficient = inputBalance !== undefined && spendRaw !== undefined && compareAmount(spendRaw, inputBalance) > 0;
@@ -423,8 +428,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
       checkChatSwapActive();
 
-      if (chatPriceMoved) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_PRICE_MOVED);
+      if (chatPriceError) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, chatPriceError);
       }
 
       return swapService.prepare({ account, network, input, output, quote, settings });
@@ -441,7 +446,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
       return { pairId, estimate: result.estimate };
     },
-    enabled: Boolean(account && input && output && quote) && !chatPriceMoved && !insufficient && !prepared && !prepare.isPending,
+    enabled: Boolean(account && input && output && quote) && !chatPriceError && !insufficient && !prepared && !prepare.isPending,
     staleTime: QUOTE_STALE_MS,
     retry: false,
     // A new amount for the same pair, account and network keeps the last fee instead of blanking the line.
@@ -465,14 +470,14 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
         if (sender.id !== chatSwap.accountId || signedNetwork.id !== chatSwap.networkId
           || paid.id !== chatSwap.inputTokenId || received.id !== chatSwap.outputTokenId
-          || signed.kind !== chatKind || signed.exactType !== SwapType.EXACT_IN
-          || signed.requestedAmount !== prepared.maxAmountIn
-          || !chatAmountMatches(chatSwap, prepared.maxAmountIn, paid.decimals)) {
+          || signed.kind !== chatKind || signed.exactType !== (chatSwap.exactOut ? SwapType.EXACT_OUT : SwapType.EXACT_IN)
+          || !chatAmountMatches(chatSwap, signed.requestedAmount, chatSwap.exactOut ? received.decimals : paid.decimals)
+          || (!chatSwap.exactOut && signed.requestedAmount !== prepared.maxAmountIn)) {
           throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_UNAVAILABLE);
         }
 
-        if (!chatMinimumMet(chatSwap, prepared.minAmountOut)) {
-          throw new AppError(AppErrorCode.INVALID_REQUEST, CHAT_SWAP_PRICE_MOVED);
+        if (!chatLimitsMet(chatSwap, prepared.minAmountOut, prepared.maxAmountIn)) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, chatPriceMovedMessage(chatSwap));
         }
       }
 
@@ -508,7 +513,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
     ? CHAT_SWAP_UNAVAILABLE
     : chatRequestMismatch
       ? 'The pair or amount no longer matches the Chat proposal. Return to Chat for a new proposal.'
-      : chatPriceMoved ? CHAT_SWAP_PRICE_MOVED : undefined;
+      : chatPriceError;
   const action = chatError
     ? { label: 'Back to Chat', action: SwapAction.NONE, disabled: false, loading: false }
     : swapActionState({

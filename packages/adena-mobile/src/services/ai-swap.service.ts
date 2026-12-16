@@ -24,8 +24,9 @@ interface SwapHandoff {
   inputTokenId: string;
   outputTokenId: string;
   amount: string;
-  amountInRaw: string;
+  amountInRaw?: string;
   minimumAmountOut?: string;
+  exactOut?: { targetAmountOut: string; maximumAmountIn: string };
 }
 
 export class AiSwapService {
@@ -97,8 +98,12 @@ export class AiSwapService {
       networkId: network.id,
       inputTokenId: input.id,
       outputTokenId: output.id,
-      amount: toDisplayAmount(proposal.amountIn, input.decimals),
-      amountInRaw: proposal.amountIn,
+      ...(proposal.exactOut
+        ? {
+            amount: toDisplayAmount(proposal.estimatedOut, output.decimals),
+            exactOut: { targetAmountOut: proposal.estimatedOut, maximumAmountIn: proposal.exactOut.maximumIn },
+          }
+        : { amount: toDisplayAmount(proposal.amountIn, input.decimals), amountInRaw: proposal.amountIn }),
       minimumAmountOut: proposal.minimumOut,
     };
   }
@@ -182,9 +187,15 @@ export class AiSwapService {
         return current;
       }
 
-      if (receipt?.sent.denom === current.proposal.input.key && receipt.sent.value === current.proposal.amountIn
-        && received?.denom === current.proposal.output.key && /^[1-9]\d{0,18}$/.test(received.value)
-        && BigInt(received.value) >= BigInt(current.proposal.minimumOut) && BigInt(received.value) <= 9_223_372_036_854_775_807n) {
+      const { proposal } = current;
+      const spent = receipt?.sent.value;
+
+      if (receipt?.sent.denom === proposal.input.key
+        && (proposal.exactOut
+          ? spent !== undefined && /^[1-9]\d{0,18}$/.test(spent) && BigInt(spent) <= BigInt(proposal.exactOut.maximumIn)
+          : spent === proposal.amountIn)
+        && received?.denom === proposal.output.key && /^[1-9]\d{0,18}$/.test(received.value)
+        && BigInt(received.value) >= BigInt(proposal.minimumOut) && BigInt(received.value) <= 9_223_372_036_854_775_807n) {
         flow = { ...current, received: received.value };
         this.save(id, flow);
       }

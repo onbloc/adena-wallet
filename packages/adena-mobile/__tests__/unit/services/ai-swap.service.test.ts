@@ -79,6 +79,24 @@ describe('assistant swap progress', () => {
     expect(() => reopened.openUnwrap(swap.id, account, network)).toThrow();
   });
 
+  it('uses the receive target for review and unwraps the confirmed amount after a variable spend', async () => {
+    const { service, account, network, status, receipt } = await setup();
+    const swap = await service.openSwap({ ...proposal, minimumOut: '1999997', exactOut: { maximumIn: '1005000' } }, account, network, true);
+
+    expect(swap).toMatchObject({ amount: '2', minimumAmountOut: '1999997', exactOut: { targetAmountOut: '2000000', maximumAmountIn: '1005000' } });
+    service.recordBroadcast(swap.id, 'swap', HASH);
+    status.mockResolvedValue('committed');
+    const received = { value: '1999999', denom: WGNOT };
+
+    receipt.mockResolvedValue({ sent: { value: '1005001', denom: GNS }, received });
+    await service.refresh(swap.id, account.id, network);
+    expect(() => service.openUnwrap(swap.id, account, network)).toThrow();
+
+    receipt.mockResolvedValue({ sent: { value: '1002000', denom: GNS }, received });
+    await service.refresh(swap.id, account.id, network);
+    expect(service.openUnwrap(swap.id, account, network)).toMatchObject({ amountInRaw: '1999999', amount: '1.999999' });
+  });
+
   it('stops on a failed swap and never unwraps when WGNOT was selected', async () => {
     const { service, account, network, status, receipt } = await setup();
     const swap = await service.openSwap(proposal, account, network, true);
@@ -121,4 +139,35 @@ it('accepts the deployed exact-input proposal format but rejects cross-wallet, s
   expect(parseAiSwapProposal(summary, artifact, 'onyx-1', 'wrong', NOW)).toBeUndefined();
   expect(parseAiSwapProposal(summary, artifact, 'onyx-1', address, proposal.expiresAt)).toBeUndefined();
   expect(parseAiSwapProposal(summary, { ...artifact, minimum_amount_out: '1' }, 'onyx-1', address, NOW)).toBeUndefined();
+});
+
+it('enforces the server exact-output target, rounding bound and maximum spend', () => {
+  const address = 'g1wallet';
+  const summary = JSON.stringify({ status: 'prepared', kind: 'swap', proposal_id: proposal.id });
+  const artifact = {
+    id: proposal.id,
+    kind: 'swap',
+    side: 'exact_out',
+    chain_id: 'onyx-1',
+    from_address: address,
+    expires_at: new Date(proposal.expiresAt).toISOString(),
+    deadline: proposal.expiresAt / 1000,
+    input_token: { ...proposal.input, kind: 'grc20' },
+    output_token: { ...proposal.output, kind: 'grc20' },
+    amount_in: '1000000',
+    estimated_amount_in: '1000000',
+    estimated_amount_out: '2000000',
+    amount_out_target: '2000000',
+    maximum_amount_in: '1005000',
+    minimum_amount_out: null,
+    output_rounding_tolerance: 3,
+    slippage_bps: 50,
+  };
+  const parse = (overrides = {}): AiSwapProposal | undefined => parseAiSwapProposal(summary, { ...artifact, ...overrides }, 'onyx-1', address, NOW);
+
+  expect(parse()).toMatchObject({ estimatedOut: '2000000', minimumOut: '1999997', exactOut: { maximumIn: '1005000' } });
+
+  for (const changed of [{ maximum_amount_in: '1005001' }, { amount_out_target: '1999999' }, { output_rounding_tolerance: 22 }, { output_rounding_tolerance: 1.5 }, { side: 'unknown' }]) {
+    expect(parse(changed)).toBeUndefined();
+  }
 });

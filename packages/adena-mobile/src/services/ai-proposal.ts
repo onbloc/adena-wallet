@@ -203,15 +203,15 @@ export const parseAiSwapProposal = (content: string, artifact: unknown, chainId:
     return undefined;
   }
 
-  const { id, amount_in: amountIn, estimated_amount_out: estimatedOut, minimum_amount_out: minimumOut } = artifact;
+  const { id, amount_in: amountIn, estimated_amount_out: estimatedOut, side } = artifact;
   const expiresAt = typeof artifact.expires_at === 'string' ? Date.parse(artifact.expires_at) : Number.NaN;
   const input = swapToken(artifact.input_token);
   const output = swapToken(artifact.output_token);
 
   if (!input || !output || output.key === 'ugnot' || input.key === output.key
     || !(expiresAt > now && expiresAt <= now + 360_000) || artifact.deadline !== expiresAt / 1000
-    || !positiveInt64(amountIn) || !positiveInt64(estimatedOut) || !positiveInt64(minimumOut)
-    || artifact.slippage_bps !== 50 || BigInt(minimumOut) !== BigInt(estimatedOut) - BigInt(estimatedOut) * 50n / 10_000n) {
+    || !positiveInt64(amountIn) || !positiveInt64(estimatedOut) || artifact.slippage_bps !== 50
+    || (side !== undefined && side !== 'exact_in' && side !== 'exact_out')) {
     return undefined;
   }
 
@@ -226,6 +226,28 @@ export const parseAiSwapProposal = (content: string, artifact: unknown, chainId:
     return undefined;
   }
 
-  // Only validate the intent fields. The swap screen independently obtains its own quote and builds the transaction.
-  return { id, expiresAt, input, output, amountIn, estimatedOut, minimumOut, canUnwrap: output.key === 'gno.land/r/gnoland/wugnot.wugnot' };
+  // The swap screen independently obtains a quote and builds the transaction.
+  const common = { id, expiresAt, input, output, amountIn, estimatedOut, canUnwrap: output.key === 'gno.land/r/gnoland/wugnot.wugnot' };
+  const slippage = BigInt(side === 'exact_out' ? amountIn : estimatedOut) * 50n / 10_000n;
+
+  if (side === 'exact_out') {
+    const { amount_out_target: target, maximum_amount_in: maximumIn, output_rounding_tolerance: tolerance } = artifact;
+
+    // The router allows at most seven routes with three pools each.
+    if (target !== estimatedOut || artifact.estimated_amount_in !== amountIn || artifact.minimum_amount_out != null
+      || !positiveInt64(maximumIn) || BigInt(maximumIn) !== BigInt(amountIn) + slippage
+      || typeof tolerance !== 'number' || !Number.isInteger(tolerance) || tolerance < 1 || tolerance > 21 || BigInt(target) <= BigInt(tolerance)) {
+      return undefined;
+    }
+
+    return { ...common, minimumOut: (BigInt(target) - BigInt(tolerance)).toString(), exactOut: { maximumIn } };
+  }
+
+  const minimumOut = artifact.minimum_amount_out;
+
+  if (!positiveInt64(minimumOut) || BigInt(minimumOut) !== BigInt(estimatedOut) - slippage) {
+    return undefined;
+  }
+
+  return { ...common, minimumOut };
 };

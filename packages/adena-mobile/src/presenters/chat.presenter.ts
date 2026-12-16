@@ -22,6 +22,14 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   get_token_info: 'Token info',
   list_token_transfers: 'Token transfers',
   get_nfts: 'NFTs',
+  list_active_tokens: 'Active tokens',
+  list_recent_tokens: 'Recent tokens',
+  list_top_holder_tokens: 'Tokens by holders',
+  list_active_nft_collections: 'Active NFT collections',
+  list_top_nft_collections: 'Top NFT collections',
+  list_recent_nft_collections: 'Recent NFT collections',
+  list_recent_nft_mints: 'Recent NFT mints',
+  get_swap_quote: 'Swap quote',
   prepare_transfer: 'Transfer',
   prepare_approve: 'Approval',
   prepare_swap: 'Swap',
@@ -107,7 +115,7 @@ export const toChatTransaction = (activity: Activity, tokens: Token[], network: 
 const STEP_LABELS = { pending: 'Awaiting confirmation', committed: 'Confirmed', failed: 'Failed' };
 
 export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress, canStart = true, now = Date.now()): ChatSwapView => {
-  const { input, output, amountIn, estimatedOut, minimumOut } = proposal;
+  const { input, output, amountIn, estimatedOut, minimumOut, exactOut } = proposal;
   const expired = now >= proposal.expiresAt;
   const swap = progress?.swap?.status;
   const withdrawal = progress?.withdrawal?.status;
@@ -115,11 +123,18 @@ export const chatSwapView = (proposal: AiSwapProposal, progress?: AiSwapProgress
   const waitingForAmount = unwrap && swap === 'committed' && !progress?.received;
 
   return {
-    title: `Swap ${formatTokenAmount(amountIn, input.decimals)} ${input.symbol} → ${unwrap ? 'GNOT' : output.symbol}`,
+    title: exactOut
+      ? `Swap ${input.symbol} for ${formatTokenAmount(estimatedOut, output.decimals)} ${unwrap ? 'GNOT' : output.symbol}`
+      : `Swap ${formatTokenAmount(amountIn, input.decimals)} ${input.symbol} → ${unwrap ? 'GNOT' : output.symbol}`,
     quote: {
       status: 'ready',
       rows: [
-        { label: 'Estimated output', value: `${formatTokenAmount(estimatedOut, output.decimals)} ${output.symbol}` },
+        ...(exactOut
+          ? [
+              { label: 'Estimated spend', value: `${formatTokenAmount(amountIn, input.decimals)} ${input.symbol}` },
+              { label: 'Maximum spend', value: `${formatTokenAmount(exactOut.maximumIn, input.decimals)} ${input.symbol}` },
+            ]
+          : [{ label: 'Estimated output', value: `${formatTokenAmount(estimatedOut, output.decimals)} ${output.symbol}` }]),
         { label: 'Minimum output', value: `${formatTokenAmount(minimumOut, output.decimals)} ${output.symbol}` },
         ...(progress?.received ? [{ label: 'Received', value: `${formatTokenAmount(progress.received, output.decimals)} ${output.symbol}` }] : []),
       ],

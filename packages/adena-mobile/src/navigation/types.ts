@@ -111,6 +111,7 @@ export type MainStackParamList = {
       amount: string;
       amountInRaw?: string;
       minimumAmountOut?: string;
+      exactOut?: { targetAmountOut: string; maximumAmountIn: string };
     };
   } | undefined;
   Chat: undefined;

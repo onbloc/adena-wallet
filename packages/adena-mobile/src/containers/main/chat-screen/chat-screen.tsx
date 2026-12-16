@@ -459,7 +459,7 @@ const Conversation = ({ wallet, navigation, onBack, onOpenHistory, onOpenActivit
       onOpenSwap={handleReviewSwap}
       onDismissDraft={dismissDraft}
       onNewChat={handleNewChat}
-      suggestions={['What is my GNOT balance?', 'Show my recent transactions']}
+      suggestions={['What is my GNOT balance?', 'Show my recent transactions', 'Which tokens are most active today?', 'Show active NFT collections today']}
       onSelectSuggestion={setInput}
     />
   );

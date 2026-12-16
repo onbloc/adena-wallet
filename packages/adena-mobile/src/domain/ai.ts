@@ -85,6 +85,8 @@ export interface AiSwapProposal {
   amountIn: string;
   estimatedOut: string;
   minimumOut: string;
+  // For exact output, estimatedOut is the fixed target and amountIn is only an estimate.
+  exactOut?: { maximumIn: string };
   canUnwrap: boolean;
 }
 

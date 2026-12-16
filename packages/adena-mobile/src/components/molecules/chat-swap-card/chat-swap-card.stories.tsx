@@ -29,6 +29,22 @@ export const Unavailable: Story = { args: { swap: { title: 'Swap 1 GNOT → GNS'
 
 export const WithoutAmount: Story = { args: { swap: { title: 'Swap GNOT → GNS' } } };
 
+export const ExactOutput: Story = {
+  args: {
+    swap: chatSwapView({
+      id: 'c'.repeat(32),
+      expiresAt: 1_900_000_000_000,
+      input: { key: 'ugnot', symbol: 'GNOT', decimals: 6 },
+      output: { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', decimals: 6 },
+      amountIn: '962929',
+      estimatedOut: '4000000',
+      minimumOut: '3999997',
+      exactOut: { maximumIn: '967743' },
+      canUnwrap: false,
+    }),
+  },
+};
+
 export const UnwrapReady: Story = {
   args: {
     swap: chatSwapView({
