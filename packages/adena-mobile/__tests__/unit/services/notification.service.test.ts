@@ -10,6 +10,19 @@ import { KeyringSubscriptionSigner } from '../../../src/services/subscription-si
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
+let mockAppEnv: 'dev' | 'prd' = 'dev';
+
+jest.mock('../../../src/config/endpoints', () => {
+  const actual = jest.requireActual('../../../src/config/endpoints');
+
+  return {
+    ...actual,
+    get APP_ENV() {
+      return mockAppEnv;
+    },
+  };
+});
+
 const createMessaging = (initial: NotificationPermission = NotificationPermission.NOT_DETERMINED) => {
   let permission = initial;
   let refresh: ((token: string) => void) | undefined;
@@ -218,15 +231,12 @@ describe('NotificationService', () => {
     expect(api.register).not.toHaveBeenCalled();
   });
 
-  describe('in a release build', () => {
-    const globals = globalThis as { __DEV__?: boolean };
-    const dev = globals.__DEV__;
-
+  describe('on the prd push server', () => {
     beforeEach(() => {
-      globals.__DEV__ = false;
+      mockAppEnv = 'prd';
     });
     afterEach(() => {
-      globals.__DEV__ = dev;
+      mockAppEnv = 'dev';
     });
 
     it('registers no address on a chain the push server does not follow', async () => {
@@ -237,6 +247,28 @@ describe('NotificationService', () => {
       await service.setEnabled(true);
       expect(registrations).toHaveLength(1);
       expect(registrations[0].registration.subscriptions).toEqual([]);
+    });
+  });
+
+  describe('in a qa upload (release build on the dev push server)', () => {
+    const globals = globalThis as { __DEV__?: boolean };
+    const dev = globals.__DEV__;
+
+    beforeEach(() => {
+      globals.__DEV__ = false;
+    });
+    afterEach(() => {
+      globals.__DEV__ = dev;
+    });
+
+    it('subscribes on the test networks the dev server follows', async () => {
+      const { service, registrations, container } = await setup();
+      const testnet = container.networkService.getNetworks().find(network => network.chainId === 'onyx-1');
+
+      container.networkService.selectNetwork(testnet!.id);
+      await service.setEnabled(true);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0].registration.subscriptions.map(subscription => subscription.chainId)).toEqual(['onyx-1']);
     });
   });
 

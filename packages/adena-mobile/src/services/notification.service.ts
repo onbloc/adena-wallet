@@ -2,6 +2,7 @@ import { sha256 } from '@cosmjs/crypto';
 import { toHex } from '@cosmjs/encoding';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
+import { APP_ENV } from '../config/endpoints';
 import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
@@ -280,7 +281,7 @@ export class NotificationService {
     const network = this.networkService.getCurrentNetwork();
 
     // The server rejects the whole registration for a chain it does not follow.
-    if (!isPushSupportedChain(network.chainId)) {
+    if (!isPushSupportedChain(network.chainId, APP_ENV === 'dev')) {
       return [];
     }
 
