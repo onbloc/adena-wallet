@@ -230,7 +230,7 @@ describe('SendAmountPage', () => {
 
     await fireEvent.changeText(screen.getByLabelText('Memo (optional)'), 'hello');
     await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByLabelText('Memo (optional)'), 'accessibilityEscape');
 
     expect(page.onChangeMemo).toHaveBeenCalledWith('hello');
     expect(page.onCloseMemo).toHaveBeenCalledTimes(2);

@@ -32,16 +32,22 @@ describe('BottomSheet without a sheet navigator', () => {
 
   afterEach(() => jest.useRealTimers());
 
-  it('renders the title as a header, the description and content, and closes from the button', async () => {
+  it('renders the title as a header, the description and content, without a close button', async () => {
     const onClose = jest.fn();
 
     await render(renderSheet({ description: 'Details', onClose }));
-    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 34 });
-    expect(screen.getByText('Details')).toHaveStyle({ fontSize: 13 });
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 26, lineHeight: 34 });
+    expect(screen.getByText('Details')).toHaveStyle({ fontSize: 16 });
     expect(screen.getByText('Body')).toBeTruthy();
+    expect(screen.queryByLabelText('Close')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByText('Body'), 'accessibilityEscape');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the section title for confirm and review sheets', async () => {
+    await render(renderSheet({ titleVariant: 'section' }));
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 18, lineHeight: 24 });
   });
 
   it('does not announce a blank title kept only for its row height', async () => {
@@ -57,16 +63,21 @@ describe('BottomSheet without a sheet navigator', () => {
     expect(screen.getByText('Body').parent?.props.collapsable).toBe(false);
   });
 
-  it('shows a lead above the title in place of the close button', async () => {
+  it('shows a lead above the title at the same title size', async () => {
     await render(renderSheet({ lead: <Text>Lead</Text> }));
     expect(screen.getByText('Lead')).toBeTruthy();
-    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 28 });
+    expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 26 });
     expect(screen.queryByLabelText('Close')).toBeNull();
   });
 
-  it('hides the close button when not dismissible', async () => {
-    await render(renderSheet({ dismissible: false }));
+  it('ignores the accessibility escape when not dismissible', async () => {
+    const onClose = jest.fn();
+
+    await render(renderSheet({ dismissible: false, onClose }));
     expect(screen.queryByLabelText('Close')).toBeNull();
+
+    await fireEvent(screen.getByText('Body'), 'accessibilityEscape');
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('reports onOpened when shown and onDismissed once the exit time has passed', async () => {
@@ -179,12 +190,20 @@ describe('BottomSheet presented through the sheet route', () => {
     expect(sheetScreen().props.gestureEnabled).toBe(false);
   });
 
-  it('closes through the owner from the close button and a native dismissal', async () => {
+  it('has no close button and closes through the owner from a scrim tap or a native dismissal', async () => {
     await show({ visible: true });
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByLabelText('Close')).toBeNull();
+
+    // iOS: the scrim slides the sheet away, then pops the route.
+    await fireEvent.press(screen.getByTestId('sheet-scrim'));
+    await act(async () => jest.advanceTimersByTime(SHEET_EXIT_MS));
+    expect(routeNames()).toEqual(['Owner']);
     expect(onCloseA).toHaveBeenCalledTimes(1);
 
-    // Android back, a swipe or a scrim tap removes the route natively.
+    // Android back or a native swipe removes the route.
+    await show({ visible: false });
+    await show({ visible: true });
+    expect(routeNames()).toEqual(['Owner', SHEET_ROUTE]);
     await act(async () => ref.goBack());
     expect(routeNames()).toEqual(['Owner']);
     expect(onCloseA).toHaveBeenCalledTimes(2);

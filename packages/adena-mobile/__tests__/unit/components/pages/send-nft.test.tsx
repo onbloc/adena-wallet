@@ -92,7 +92,7 @@ describe('SendNftPage', () => {
     expect(screen.getByText(recipient)).toBeTruthy();
     expect(screen.getByText('Rejected')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByText('Review NFT transfer'), 'accessibilityEscape');
 
     expect(page.review.onConfirm).toHaveBeenCalledTimes(1);
     expect(page.review.onClose).toHaveBeenCalledTimes(1);

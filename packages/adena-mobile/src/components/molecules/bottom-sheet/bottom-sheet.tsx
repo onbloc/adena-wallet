@@ -1,5 +1,6 @@
 import { NavigationContext, StackActions } from '@react-navigation/native';
 import React, { PropsWithChildren, ReactElement, ReactNode, use, useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { View } from 'react-native';
 
 import type { IconName } from '../../atoms';
 import { SheetFrame, SheetTitleVariant } from './sheet-frame';
@@ -139,7 +140,12 @@ const InlineBottomSheet = ({ visible, title, titleVariant, description, icon, le
     return null;
   }
 
-  return <SheetFrame title={title} titleVariant={titleVariant} description={description} icon={icon} lead={lead} hideClose={hideClose} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>;
+  // No scrim or drag here, so the accessibility escape is what dismisses the sheet.
+  return (
+    <View onAccessibilityEscape={dismissible ? onClose : undefined}>
+      <SheetFrame title={title} titleVariant={titleVariant} description={description} icon={icon} lead={lead} hideClose={hideClose} onClose={dismissible ? onClose : undefined}>{children}</SheetFrame>
+    </View>
+  );
 };
 
 // Declarative native sheet: while `visible`, the content is presented through the stack's sheet route.
