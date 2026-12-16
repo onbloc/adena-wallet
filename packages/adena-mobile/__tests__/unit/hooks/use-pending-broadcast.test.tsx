@@ -1,0 +1,282 @@
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook } from '@testing-library/react-native';
+import React, { PropsWithChildren } from 'react';
+
+import { TransactionPendingError } from '../../../src/core/errors';
+import { buildDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
+import { ContainerProvider } from '../../../src/di/container-provider';
+import { DappTransactionRequest } from '../../../src/domain/dapp';
+import { NOT_INCLUDED_MESSAGE, PENDING_POLL_INTERVAL_MS, usePendingBroadcast } from '../../../src/hooks/use-pending-broadcast';
+import { queryKeys } from '../../../src/queries/query-keys';
+import { usePendingBroadcastStore } from '../../../src/stores/pending-broadcast.store';
+import { useToastStore } from '../../../src/stores/toast.store';
+import { createTestQueryClient } from '../../helpers/query-wrapper';
+import { catchError } from '../../helpers/service-fakes';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+// A screen watches a tx of unknown outcome while something else (a dApp approval) reconciles the same
+// account and chain first: the outcome must still reach the UI, exactly once.
+
+const ORIGIN = 'https://dapp.example.com';
+const SETTLED_TOASTS = ['Your previous transaction was confirmed.', 'The transaction failed. You can try again.', NOT_INCLUDED_MESSAGE];
+
+const setup = async (options: { sameRuntime?: boolean } = {}) => {
+  const env = createTestContainer(options);
+  const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+  const network = env.container.networkService.getCurrentNetwork();
+  const address = env.container.accountService.getAddress(account, network);
+  const client = createTestQueryClient();
+  const invalidate = jest.spyOn(client, 'invalidateQueries');
+  const show = jest.fn();
+
+  useToastStore.setState({ show });
+  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+
+  const wrapper = ({ children }: PropsWithChildren) => (
+    <QueryClientProvider client={client}>
+      <ContainerProvider container={env.container}>{children}</ContainerProvider>
+    </QueryClientProvider>
+  );
+
+  const screenHook = async () => {
+    const onCommitted = jest.fn();
+    const onSettled = jest.fn();
+    const hook = await renderHook(() => usePendingBroadcast(account, network, onCommitted, onSettled), { wrapper });
+
+    return { ...hook, onCommitted, onSettled };
+  };
+
+  // A send whose broadcast outcome is unknown, journaled like the send screens do.
+  const sendUnknown = async () => {
+    const draft = await env.container.transactionService.createTransferDraft({ account, network, token: network.feeToken as never, toAddress: address, amount: '1' });
+    const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
+    const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockRejectedValueOnce(new Error('socket hang up'));
+    const error = await catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network));
+
+    broadcast.mockRestore();
+    expect(error).toBeInstanceOf(TransactionPendingError);
+    return error as TransactionPendingError;
+  };
+
+  // `dappService` of another container stands in for the Android sheet's root.
+  const dappApprove = async (id: string, dappService = env.container.dappService) => {
+    const call = { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } };
+    const request = dappService.parseRequestUrl(buildDappRequestUrl({
+      version: 1, id, method: 'sign-and-broadcast', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, chainId: network.chainId, expiresAt: Date.now() + 600_000, params: { messages: [call] },
+    })) as DappTransactionRequest;
+    const context = dappService.resolveContext(request);
+    const { draft } = await dappService.prepareTransaction(request, context);
+
+    let answer: string | null = null;
+
+    await act(async () => {
+      answer = await dappService.approveTransaction(request, context, draft);
+    });
+    return answer;
+  };
+
+  const settledToasts = () => show.mock.calls.filter(([message]) => SETTLED_TOASTS.includes(message));
+  const invalidated = (key: readonly unknown[]) => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === JSON.stringify(key)).length;
+  const poll = () => act(async () => {
+    await jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS * 2);
+  });
+
+  return { ...env, account, network, show, screenHook, sendUnknown, dappApprove, settledToasts, invalidated, poll };
+};
+
+describe('usePendingBroadcast when another caller settles the watched tx', () => {
+  beforeEach(() => {
+    usePendingBroadcastStore.setState({ entries: {} });
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  });
+
+  // Each setup swaps in its own toast spy; restoring it here would re-render hooks outside act.
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('runs the owner commit handling once when a dApp approval reconciles first', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    expect(owner.result.current.canSend).toBe(false);
+
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.onCommitted).toHaveBeenCalledWith(error.hash);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(owner.onSettled).toHaveBeenCalledWith('committed');
+    // The owner announces its own commit, so no generic toast.
+    expect(env.settledToasts()).toEqual([]);
+    expect(env.invalidated(queryKeys.balances())).toBeGreaterThanOrEqual(1);
+    expect(env.invalidated([...queryKeys.all, 'activities'])).toBeGreaterThanOrEqual(1);
+    expect(owner.result.current.canSend).toBe(true);
+
+    await env.poll();
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(env.settledToasts()).toEqual([]);
+  });
+
+  it.each([
+    ['failed', 'The transaction failed. You can try again.'],
+    ['not_included', NOT_INCLUDED_MESSAGE],
+  ] as const)('reports a %s tx to its owner and one toast', async (status, toast) => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+
+    if (status === 'failed') {
+      env.gno.state.transactions[error.hash] = 'failed';
+    }
+
+    env.gno.state.sequence = '4';
+    const invalidatedBefore = env.invalidated(queryKeys.balances());
+
+    await env.dappApprove('req-1');
+    await env.poll();
+
+    expect(owner.onCommitted).not.toHaveBeenCalled();
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(owner.onSettled).toHaveBeenCalledWith(status);
+    expect(env.settledToasts()).toEqual([[toast, expect.any(String)]]);
+    // A tx that never landed moved no balance.
+    expect(env.invalidated(queryKeys.balances()) > invalidatedBefore).toBe(status === 'failed');
+  });
+
+  it('still finds the owner when one reconcile settles an older record before its own', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    // An older record of the same account and chain, e.g. one written before an update.
+    env.container.pendingBroadcastRepository.add({ hashes: ['OLDER'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 0, sequence: '3' });
+    env.gno.state.transactions.OLDER = 'committed';
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+    await env.poll();
+
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.onCommitted).toHaveBeenCalledWith(error.hash);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(env.settledToasts()).toEqual([['Your previous transaction was confirmed.', 'success']]);
+    // The owner's own announcement comes after the generic toast, so it is the one left on screen.
+    expect(owner.onCommitted.mock.invocationCallOrder[0]).toBeGreaterThan(Math.max(...env.show.mock.invocationCallOrder));
+    expect(owner.result.current.canSend).toBe(true);
+  });
+
+  it('delivers once with two screens mounted', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const other = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    env.gno.state.transactions[error.hash] = 'failed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+    await env.poll();
+
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(other.onSettled).not.toHaveBeenCalled();
+    expect(other.onCommitted).not.toHaveBeenCalled();
+    expect(env.settledToasts()).toHaveLength(1);
+    expect(other.result.current.canSend).toBe(true);
+  });
+
+  it('delivers once when the screen settles it by its own poll', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const other = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.poll();
+    await env.poll();
+
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.onSettled).toHaveBeenCalledTimes(1);
+    expect(other.onSettled).not.toHaveBeenCalled();
+    expect(env.settledToasts()).toEqual([]);
+  });
+
+  it('unblocks a screen that gave up polling once a dApp approval settles the tx', async () => {
+    const env = await setup();
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+
+    const [scope, entry] = Object.entries(usePendingBroadcastStore.getState().entries)[0];
+
+    await act(async () => usePendingBroadcastStore.getState().set(scope, { ...entry, phase: 'unconfirmed' }));
+    expect(owner.result.current.canSend).toBe(false);
+
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.result.current.canSend).toBe(true);
+  });
+
+  it('reaches the main app screen when the inject sheet root approves the dApp request', async () => {
+    const env = await setup({ sameRuntime: true });
+    const owner = await env.screenHook();
+    const error = await env.sendUnknown();
+    const sheet = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: env.keyValueStore }, sameRuntime: true });
+
+    await act(async () => {
+      owner.result.current.track(error, env.account, env.network);
+    });
+    await sheet.container.walletService.unlock(TEST_PASSWORD);
+    sheet.gno.state.transactions[error.hash] = 'committed';
+    sheet.gno.state.sequence = '4';
+    await env.dappApprove('req-1', sheet.container.dappService);
+
+    expect(sheet.gno.state.broadcasts).toHaveLength(1);
+    expect(owner.onCommitted).toHaveBeenCalledTimes(1);
+    expect(owner.result.current.canSend).toBe(true);
+  });
+
+  it('notifies nobody without a mounted screen and replays nothing on the next mount', async () => {
+    const env = await setup();
+    const error = await env.sendUnknown();
+
+    env.gno.state.transactions[error.hash] = 'committed';
+    env.gno.state.sequence = '4';
+    await env.dappApprove('req-1');
+    expect(env.show).not.toHaveBeenCalled();
+
+    const later = await env.screenHook();
+
+    await env.poll();
+    expect(later.onCommitted).not.toHaveBeenCalled();
+    expect(later.onSettled).not.toHaveBeenCalled();
+    expect(env.settledToasts()).toEqual([]);
+    expect(later.result.current.canSend).toBe(true);
+  });
+});

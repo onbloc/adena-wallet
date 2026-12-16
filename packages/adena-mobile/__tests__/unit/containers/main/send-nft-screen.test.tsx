@@ -48,6 +48,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
   };
   const { Wrapper } = createWrapper({
     nftService,

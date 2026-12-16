@@ -246,3 +246,36 @@ describe('DappService after a restart once the interrupted tx settled', () => {
     expect(relaunched.container.pendingBroadcastRepository.list(env.account.id, env.network.chainId)).toEqual([]);
   });
 });
+
+describe('TransactionService settlement feed', () => {
+  it('publishes each settled record once, as the object the reconcile returns, past a failing listener', async () => {
+    const { container, gno, account, network, txRequest, service } = await setup();
+    const request = txRequest();
+    const context = service.resolveContext(request);
+    const { draft } = await service.prepareTransaction(request, context);
+
+    jest.spyOn(container.transactionService, 'broadcast').mockRejectedValueOnce(new Error('socket hang up'));
+    await catchError(() => container.transactionService.signAndBroadcast(draft, account, network));
+
+    const [record] = container.pendingBroadcastRepository.list(account.id, network.chainId);
+    const received: unknown[] = [];
+    const unsubscribe = container.transactionService.onPendingSettled((settlement) => {
+      received.push(settlement);
+      throw new Error('screen handler failed');
+    });
+
+    gno.state.transactions[record.hashes[0]] = 'committed';
+    gno.state.sequence = '4';
+    const results = await Promise.all([container.transactionService.reconcilePending(account, network), container.transactionService.reconcilePending(account, network)]);
+    const settled = results.flatMap(result => result.settled);
+
+    expect(settled).toEqual([{ id: record.id, status: 'committed', hash: record.hashes[0] }]);
+    expect(received).toEqual([{ accountId: account.id, chainId: network.chainId, settled }]);
+    expect((received[0] as { settled: unknown[] }).settled[0]).toBe(settled[0]);
+    expect(results.map(result => result.status)).toEqual(['none', 'none']);
+
+    unsubscribe();
+    expect(await container.transactionService.reconcilePending(account, network)).toEqual({ status: 'none', settled: [] });
+    expect(received).toHaveLength(1);
+  });
+});

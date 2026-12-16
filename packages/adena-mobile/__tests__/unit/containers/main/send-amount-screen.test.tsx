@@ -88,6 +88,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     // The token the chain reports; the listed one unless a test overrides it.
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
+    onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
   };
   const { Wrapper } = createWrapper({
     transactionService,

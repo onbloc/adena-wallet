@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { TransactionPendingError } from '../core/errors';
@@ -7,7 +7,8 @@ import { Account } from '../domain/account';
 import { Network } from '../domain/network';
 import { BroadcastResult } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
-import { PendingReconciliation, SettledPending } from '../services/transaction.service';
+import { PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
+import { PendingReconciliation, PendingSettlement, SettledPending } from '../services/transaction.service';
 import { PendingBroadcast, pendingScope, usePendingBroadcastStore } from '../stores/pending-broadcast.store';
 import { useToastStore } from '../stores/toast.store';
 import { StatusTone } from '../theme/colors';
@@ -41,6 +42,60 @@ export interface PendingBroadcastGuard {
 let nextOwnerId = 1;
 let nextRound = 1;
 
+interface Owner {
+  onCommitted: (hash: string) => void;
+  onSettled?: (status: SettledPending['status']) => void;
+}
+
+// Mounted hooks by ownerId, so a tx settled by any reconcile (e.g. a dApp approval) reaches the screen that sent it.
+const owners = new Map<number, Owner>();
+// Settlements already handled: each arrives once as an event and again in the result of the reconcile that made it.
+const delivered = new WeakSet<SettledPending>();
+
+interface DeliveryContext {
+  repository: PendingBroadcastRepository;
+  showToast: (message: string, tone?: StatusTone) => void;
+  queryClient: QueryClient;
+}
+
+// Runs each settled record once, whichever reconcile settled it and however it arrived. Like a poll used to:
+// toasts first, one refresh, then the owner's callbacks, so its own announcement is the last one shown.
+const deliver = ({ accountId, chainId, settled }: PendingSettlement, { repository, showToast, queryClient }: DeliveryContext): void => {
+  const fresh = settled.filter(item => !delivered.has(item));
+  // Read before any callback runs, as the owner's handling may change it.
+  const entry = usePendingBroadcastStore.getState().entries[pendingScope(accountId, chainId)];
+  const ownerOf = (item: SettledPending): Owner | undefined => (entry?.ownedRecordId === item.id ? owners.get(entry.ownerId) : undefined);
+
+  for (const item of fresh) {
+    delivered.add(item);
+
+    // reconcilePending already dropped the record; repeated here in case another writer re-saved it.
+    if (item.status !== 'not_included') {
+      repository.remove(accountId, chainId, item.hash);
+    }
+
+    if (!ownerOf(item) || item.status !== 'committed') {
+      showToast(...SETTLED_TOASTS[item.status]);
+    }
+  }
+
+  // Any landed tx moved balances (a failed one still paid its fee), whichever screen sent it.
+  if (fresh.some(item => item.status !== 'not_included')) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
+    void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
+  }
+
+  for (const item of fresh) {
+    const owner = ownerOf(item);
+
+    if (owner && item.status === 'committed') {
+      owner.onCommitted(item.hash);
+    }
+
+    owner?.onSettled?.(item.status);
+  }
+};
+
 // A broadcast that timed out may still commit, so re-sending could pay twice.
 // Records are persisted per account and chain and each is reconciled against the chain; sending stays
 // blocked until every one commits, fails, or has its sequence consumed by another tx. While a single
@@ -71,6 +126,28 @@ export const usePendingBroadcast = (
     onSettledRef.current = onSettled;
     accountRef.current = account;
   }, [account, onCommitted, onSettled]);
+
+  useEffect(() => {
+    owners.set(ownerId, {
+      onCommitted: hash => onCommittedRef.current(hash),
+      onSettled: status => onSettledRef.current?.(status),
+    });
+
+    return (): void => {
+      owners.delete(ownerId);
+    };
+  }, [ownerId]);
+
+  // Records settled outside this hook's poll, e.g. by a dApp approval, are reported here instead.
+  useEffect(() => transactionService.onPendingSettled((settlement) => {
+    deliver(settlement, { repository, showToast, queryClient });
+
+    // Cleared only after the whole batch, which finds owners through the entry. Nothing is left to wait for,
+    // so a screen that gave up polling is not kept blocked.
+    if (repository.list(settlement.accountId, settlement.chainId).length === 0) {
+      setEntry(pendingScope(settlement.accountId, settlement.chainId), null);
+    }
+  }), [queryClient, repository, setEntry, showToast, transactionService]);
 
   // Opening a send screen checks a given-up or persisted tx again, whoever wrote the record
   // (e.g. TransactionService right before the app was killed mid-broadcast).
@@ -126,41 +203,8 @@ export const usePendingBroadcast = (
         return;
       }
 
-      let ownSettled: SettledPending['status'] | null = null;
-      let ownCommittedHash = '';
-
-      // Each settled record is reported once, by the reconcile that removed it.
-      for (const item of result.settled) {
-        // reconcilePending already dropped the record; repeated here in case another writer re-saved it.
-        if (item.status !== 'not_included') {
-          repository.remove(checking.accountId, checking.network.chainId, item.hash);
-        }
-
-        const own = checking.ownerId === ownerId && checking.ownedRecordId === item.id;
-
-        if (own) {
-          ownSettled = item.status;
-          ownCommittedHash = item.status === 'committed' ? item.hash : '';
-        }
-
-        if (!own || item.status !== 'committed') {
-          showToast(...SETTLED_TOASTS[item.status]);
-        }
-      }
-
-      // Any landed tx moved balances (a failed one still paid its fee), whichever screen sent it.
-      if (result.settled.some(item => item.status !== 'not_included')) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
-        void queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
-      }
-
-      if (ownSettled === 'committed') {
-        onCommittedRef.current(ownCommittedHash);
-      }
-
-      if (ownSettled) {
-        onSettledRef.current?.(ownSettled);
-      }
+      // Each settled record is reported once, by the reconcile that removed it; usually already delivered as an event.
+      deliver({ accountId: checking.accountId, chainId: checking.network.chainId, settled: result.settled }, { repository, showToast, queryClient });
 
       if (result.status === 'none') {
         settle(null);
@@ -186,7 +230,7 @@ export const usePendingBroadcast = (
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [checkingRound, ownerId, queryClient, repository, scope, setEntry, showToast, transactionService]);
+  }, [checkingRound, queryClient, repository, scope, setEntry, showToast, transactionService]);
 
   const watch = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {
     // TransactionService normally saved it before broadcasting; only write when it is missing.
