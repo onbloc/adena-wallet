@@ -123,6 +123,31 @@ describe('StorageProcessedDappRequestRepository', () => {
     expect(repository.has('a')).toBe(true);
   });
 
+  it('keeps a key through its request deadline plus the skew allowance, even when written by a clock set back', () => {
+    let now = 1_000;
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), () => now, 100);
+    const deadline = 1_000 + 100 + 50;
+
+    repository.set('a', { ...DONE, expiresAt: deadline });
+    // A later update without the deadline keeps it.
+    repository.set('a', DONE);
+    now = deadline + PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    expect(repository.get('a')).toEqual({ state: 'done', expiresAt: deadline });
+    now += 1;
+    expect(repository.has('a')).toBe(false);
+  });
+
+  it('bounds how long a far-off deadline keeps a key', () => {
+    let now = 1_000;
+    const repository = new StorageProcessedDappRequestRepository(new MemoryKeyValueStore(), () => now, 100);
+
+    repository.set('a', { ...DONE, expiresAt: Number.MAX_SAFE_INTEGER });
+    now = 1_000 + 100 + 2 * PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    expect(repository.has('a')).toBe(true);
+    now += 1;
+    expect(repository.has('a')).toBe(false);
+  });
+
   it('keeps a key written while the clock was ahead once the clock is back', () => {
     let now = 1_000;
     const store = new MemoryKeyValueStore();

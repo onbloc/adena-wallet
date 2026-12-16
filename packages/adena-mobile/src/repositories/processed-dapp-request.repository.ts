@@ -25,6 +25,8 @@ export interface ProcessedDappRequest {
   chainId?: string;
   // Digest of what a relay session request asked to sign; a reused id with other content is not this request.
   digest?: string;
+  // The request's deadline (ms); the entry is kept through it plus the clock skew allowance, whatever the clock said when it was written.
+  expiresAt?: number;
 }
 
 // Remembers answered dApp requests so reopening the same link cannot prompt again.
@@ -58,13 +60,16 @@ export type ProcessedOverflow = (typeof ProcessedOverflow)[keyof typeof Processe
 
 const STATES: string[] = Object.values(ProcessedDappRequestState);
 
-const toRecord = ({ state, tx, error, chainId, digest }: ProcessedEntry): ProcessedDappRequest => ({
+const isDeadline = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+const toRecord = ({ state, tx, error, chainId, digest, expiresAt }: ProcessedEntry): ProcessedDappRequest => ({
   // Entries written before states existed only say the request was answered.
   state: state && STATES.includes(state) ? state : ProcessedDappRequestState.DONE,
   ...(typeof tx?.hash === 'string' ? { tx } : {}),
   ...(typeof error?.code === 'string' && typeof error.message === 'string' ? { error } : {}),
   ...(typeof chainId === 'string' ? { chainId } : {}),
   ...(typeof digest === 'string' ? { digest } : {}),
+  ...(isDeadline(expiresAt) ? { expiresAt } : {}),
 });
 
 export class StorageProcessedDappRequestRepository implements ProcessedDappRequestRepository {
@@ -100,10 +105,14 @@ export class StorageProcessedDappRequestRepository implements ProcessedDappReque
 
     // An update never moves the entry's time back (e.g. after a clock correction), so it is never kept for less.
     const at = Math.max(previous?.at ?? 0, this.now());
+    const deadlines = [previous?.expiresAt, record.expiresAt].filter(isDeadline);
+    // Bounded like the parser bounds it, so a far-off deadline cannot keep an entry for good.
+    const expiresAt = deadlines.length > 0 ? Math.min(Math.max(...deadlines), at + this.ttlMs + PROCESSED_REQUEST_CLOCK_SKEW_MS) : undefined;
     // Only reached when evicting: the oldest entries go.
     const kept = full ? others.slice(others.length - this.maxEntries + 1) : others;
+    const { expiresAt: _ignored, ...rest } = record;
 
-    writeJson(this.store, this.storageKey, [...kept, { ...record, key, at }]);
+    writeJson(this.store, this.storageKey, [...kept, { ...rest, key, at, ...(expiresAt === undefined ? {} : { expiresAt }) }]);
   }
 
   remove(key: string): void {
@@ -112,10 +121,13 @@ export class StorageProcessedDappRequestRepository implements ProcessedDappReque
 
   private live(): ProcessedEntry[] {
     const entries = readJson<ProcessedEntry[]>(this.store, this.storageKey);
-    const cutoff = this.now() - this.ttlMs - PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    const now = this.now();
+    const cutoff = now - this.ttlMs - PROCESSED_REQUEST_CLOCK_SKEW_MS;
+    // A request may still be accepted until its deadline even when the entry was written by a clock set back.
+    const live = (entry: ProcessedEntry): boolean => entry.at > cutoff || (isDeadline(entry.expiresAt) && entry.expiresAt + PROCESSED_REQUEST_CLOCK_SKEW_MS >= now);
 
     return Array.isArray(entries)
-      ? entries.filter(entry => typeof entry?.key === 'string' && typeof entry.at === 'number' && entry.at > cutoff)
+      ? entries.filter(entry => typeof entry?.key === 'string' && typeof entry.at === 'number' && live(entry))
       : [];
   }
 }

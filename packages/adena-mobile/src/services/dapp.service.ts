@@ -138,6 +138,14 @@ const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was alr
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
   record?.digest !== undefined && record.digest !== contentDigest(request);
 
+// Every record of a relay session request names what it signed, so a reused id is told apart, and keeps the
+// request's deadline, so the record outlives it.
+const recordOf = (request: DappRequest, record: ProcessedDappRequest): ProcessedDappRequest => {
+  const digest = contentDigest(request);
+
+  return { ...record, ...(digest ? { digest } : {}), ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}) };
+};
+
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
   const fee = parseCoin(requested.gasFee);
   const estimate = parseCoin(estimated.gasFee);
@@ -455,9 +463,8 @@ export class DappService {
     }
 
     const response = failure(AppErrorCode.USER_REJECTED, 'User rejected the request');
-    const digest = contentDigest(request);
 
-    this.rejectedRequests.set(processedKey(request), { ...toProcessed(response), ...(digest ? { digest } : {}) });
+    this.rejectedRequests.set(processedKey(request), recordOf(request, toProcessed(response)));
     return answerUrl(request, response);
   }
 
@@ -487,11 +494,8 @@ export class DappService {
     this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS });
   }
 
-  // Every record of a relay session request names what it signed, so a reused id is told apart.
   private mark(request: DappRequest, record: ProcessedDappRequest): void {
-    const digest = contentDigest(request);
-
-    this.processedRequests.set(processedKey(request), digest ? { ...record, digest } : record);
+    this.processedRequests.set(processedKey(request), recordOf(request, record));
   }
 
   // The outcome of this service's own approval; it replaces the in-progress mark.

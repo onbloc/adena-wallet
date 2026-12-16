@@ -244,6 +244,20 @@ describe('dApp replay guard', () => {
     await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
   });
 
+  it('keeps the record until the request deadline when the clock moved back before the approval', async () => {
+    const env = await setup();
+    // Received at START with the longest deadline the parser allows.
+    const original = env.txRequest({ expiresAt: START + DAY });
+
+    env.clock.now = START - 20 * HOUR;
+    await env.approve(original);
+    // Ahead again within the skew allowance while another request rewrites the store, then back before the deadline.
+    env.clock.now = START + 30 * HOUR;
+    env.connect('connect-1');
+    env.clock.now = START + 23 * HOUR;
+    await expectReplayRefused(env, env.txRequest({ expiresAt: START + DAY }));
+  });
+
   it('does not shorten the record when the clock moves back before the approval finishes', async () => {
     const env = await setup();
     const original = env.txRequest({ expiresAt: START + DAY });
