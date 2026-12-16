@@ -30,22 +30,19 @@ export interface SheetSession {
 
 export const createSheetSession = (token?: string): SheetSession => ({ token, inFlight: false, done: false });
 
-// Hands the response back natively (Android) and closes the sheet with this token.
-export const finishSheet = (token: string | undefined, callbackUrl: string | null): void => {
+// Hands the response back natively (Android) and closes the sheet with this token; false when nothing opened the
+// callback (the sheet then stays open). pinnedOnly: the answer may reach only the launching package.
+export const finishSheet = async (token: string | undefined, callbackUrl: string | null, pinnedOnly = false): Promise<boolean> => {
   if (NativeAdenaInjectSheet && token) {
     if (callbackUrl) {
-      NativeAdenaInjectSheet.complete(token, callbackUrl);
-    }
-    else {
-      NativeAdenaInjectSheet.dismiss(token);
+      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly)).catch(() => false)) !== false;
     }
 
-    return;
+    NativeAdenaInjectSheet.dismiss(token);
+    return true;
   }
 
-  if (callbackUrl) {
-    Linking.openURL(callbackUrl).catch(() => undefined);
-  }
+  return callbackUrl ? Linking.openURL(callbackUrl).then(() => true, () => false) : true;
 };
 
 const setSheetBusy = (token: string | undefined, busy: boolean): void => {
@@ -88,6 +85,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   const [focusRequest, setFocusRequest] = useState(0);
   const passwordRef = useRef<TextInputInstance>(null);
   const [done, setDone] = useState(false);
+  const [undelivered, setUndelivered] = useState(false);
   const biometricMode = Boolean(biometricLabel) && !usePassword;
 
   // Focus follows the switch to the password, once the field is rendered.
@@ -166,9 +164,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       ? { title: 'Set up Adena first', description: 'Create or import a wallet in Adena, then try again from the app.' }
       : parsed.duplicate
         ? { title: 'Request already handled', description: 'Adena already received this request. Close to send its status back to the app.' }
-        : done
-          ? { title: 'Response sent', description: 'You can return to the app.' }
-          : undefined;
+        : undelivered
+          ? { title: 'Response not delivered', description: 'Adena could not open the app to return the response. Go back to the app and try again.' }
+          : done
+            ? { title: 'Response sent', description: 'You can return to the app.' }
+            : undefined;
 
   const { request, context } = flow;
 
@@ -193,9 +193,14 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
     : undefined;
 
-  const answer = (callbackUrl: string | null): void => {
+  const answer = (callbackUrl: string | null, pinnedOnly = false): void => {
     session.done = true;
-    finishSheet(session.token, callbackUrl);
+    finishSheet(session.token, callbackUrl, pinnedOnly).then((delivered) => {
+      if (!delivered) {
+        setDone(true);
+        setUndelivered(true);
+      }
+    });
   };
 
   // A second tap before the re-render must not authorize, sign or answer twice.
@@ -237,7 +242,8 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     if (approved || answered) {
       setPassword('');
       setDone(true);
-      answer(answered);
+      // A signed tx reviewed without a warning must reach the launching package only, as it did at review.
+      answer(answered, request?.method === DappMethod.SIGN_TRANSACTION && !context?.unprotectedCallback);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

@@ -4,8 +4,10 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import com.adena.specs.NativeAdenaInjectSheetSpec
+import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import java.lang.ref.WeakReference
 import java.util.Collections
@@ -20,28 +22,33 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
 
   override fun getName(): String = NAME
 
-  override fun complete(sheetToken: String, callbackUrl: String) {
+  override fun complete(sheetToken: String, callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
     val caller = launched.remove(sheetToken)
     val activity = sheet(sheetToken)
     if (activity == null) {
       // The sheet closed while JS was still signing; the dApp must still get the result.
       // Without a caller entry the token is unknown or already answered.
-      if (caller != null && isAllowedCallback(callbackUrl)) {
-        openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName)
-      }
+      val opened = caller != null && isAllowedCallback(callbackUrl) &&
+          openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName, pinnedOnly)
+      promise.resolve(opened)
       return
     }
     // Each live sheet answers once, even if its caller entry is gone.
-    if (!activity.claimAnswer()) return
+    if (!activity.claimAnswer()) {
+      promise.resolve(true)
+      return
+    }
     val callerPackage = caller?.packageName ?: activity.callerPackage
     activity.runOnUiThread {
       // The response goes only to the callback the user reviewed, never back to the launching app:
       // a caller can claim any callback origin, so a result intent would hand it another origin's response.
-      activity.setResult(Activity.RESULT_OK)
-      if (isAllowedCallback(callbackUrl)) {
-        openCallback(activity, Uri.parse(callbackUrl), callerPackage)
+      val opened = isAllowedCallback(callbackUrl) && openCallback(activity, Uri.parse(callbackUrl), callerPackage, pinnedOnly)
+      // Left open when nothing opened, so the user learns the dApp got no answer; JS then dismisses it.
+      if (opened) {
+        activity.setResult(Activity.RESULT_OK)
+        activity.finish()
       }
-      activity.finish()
+      promise.resolve(opened)
     }
   }
 
@@ -55,29 +62,47 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     }
   }
 
-  override fun openBrowsable(callbackUrl: String) {
-    if (!isAllowedCallback(callbackUrl)) return
-    openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null)
+  override fun openBrowsable(callbackUrl: String, promise: Promise) {
+    promise.resolve(
+        isAllowedCallback(callbackUrl) &&
+            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, false))
   }
+
+  override fun canOpenInPackage(callbackUrl: String, packageName: String): Boolean =
+      isAllowedCallback(callbackUrl) && packageIntent(reactApplicationContext, Uri.parse(callbackUrl), packageName) != null
 
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }
 
-  // Any app can claim an app scheme, so an app callback goes only to the launching (connected) package. https reaches
-  // its domain's verified app or a browser; without a known launcher, BROWSABLE limits it to untrusted-link handlers.
-  private fun openCallback(context: Context, uri: Uri, callerPackage: String?) {
-    if (callerPackage != null && !uri.scheme.equals("https", ignoreCase = true)) {
-      startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
-      return
+  // Any app can claim an app scheme, so an app callback goes to the launching package when that package opens it.
+  // Otherwise (a browser launched it, or pinnedOnly is false after a warning) only BROWSABLE handlers may open it.
+  // https reaches its domain's verified app or a browser. False when nothing opened.
+  private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
+    val https = uri.scheme.equals("https", ignoreCase = true)
+    if (!https && callerPackage != null) {
+      val pinned = packageIntent(context, uri, callerPackage)
+      if (pinned != null && startQuietly(context, pinned)) return true
     }
+    if (!https && pinnedOnly) return false
     val browsable = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-    if (!startQuietly(context, browsable) && callerPackage != null) {
-      startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
-    }
+    if (startQuietly(context, browsable)) return true
+    return https && callerPackage != null && startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
   }
 
-  // False when nothing may handle the intent (e.g. the dApp was uninstalled); finishing still returns to the previous screen.
+  // An intent only packageName opens for uri: a BROWSABLE component first, then any exported VIEW handler.
+  // The launching app is visible to Adena without a <queries> entry, as it started Adena's activity.
+  private fun packageIntent(context: Context, uri: Uri, packageName: String): Intent? {
+    val browsable = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(packageName)
+    val plain = Intent(Intent.ACTION_VIEW, uri).setPackage(packageName)
+    return listOf(browsable, plain).firstOrNull { resolves(context, it) }
+  }
+
+  @Suppress("DEPRECATION")
+  private fun resolves(context: Context, intent: Intent): Boolean =
+      context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+
+  // False when nothing may handle the intent (e.g. the dApp was uninstalled).
   private fun startQuietly(context: Context, intent: Intent): Boolean =
       try {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

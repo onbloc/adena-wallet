@@ -48,7 +48,9 @@ const InjectSheetRoot = ({ requestUrl, sheetToken, callerPackage }: InjectSheetA
   // The window is transparent, so a failed boot must still render something the user can close.
   const handleApprove = (): void => undefined;
 
-  const handleReject = (): void => finishSheet(session.token, null);
+  const handleReject = (): void => {
+    void finishSheet(session.token, null);
+  };
 
   if (bootError) {
     return (

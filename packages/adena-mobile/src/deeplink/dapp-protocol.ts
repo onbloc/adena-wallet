@@ -19,9 +19,10 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  * sign-arbitrary takes params { signer, data, purpose } and needs an https callback: its origin is bound
  * into the signed document.
  *
- * Any installed app can register an app scheme, so on Android an app-scheme answer goes only to the package that
- * launched the request (the one that connected). Where that package is unknown (iOS, QR), a sign-transaction answer
- * (a broadcastable tx) through an app scheme is shown with a warning before approval; https callbacks need none.
+ * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
+ * the request (the one that connected) when that package opens it. Otherwise (iOS, QR, a browser launcher; also https
+ * before Android 12, where unverified apps may claim links) a sign-transaction answer, a broadcastable tx, is warned
+ * about before approval and then opened by any handler.
  */
 export const PROTOCOL_VERSION = 1;
 export const REQUEST_HOST = 'request';

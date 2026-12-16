@@ -4,12 +4,16 @@ import { TurboModuleRegistry } from 'react-native';
 // Android-only module that finishes the overlay inject sheet (InjectSheetActivity).
 // Every call names the sheet by the token it received in its launch options.
 export interface Spec extends TurboModule {
-  // Opens the callback URL (never returned as an activity result) and closes that sheet. An app-scheme callback goes
-  // only to the package that launched the sheet; https to its domain's app or a browser.
-  complete(sheetToken: string, callbackUrl: string): void;
+  // Opens the callback URL (never returned as an activity result) and closes that sheet; resolves false, leaving the
+  // sheet open, when nothing could open it. An app-scheme callback goes to the launching package when it opens it,
+  // else (pinnedOnly false) to any BROWSABLE handler; https to its domain's app or a browser.
+  complete(sheetToken: string, callbackUrl: string, pinnedOnly: boolean): Promise<boolean>;
+  // True when packageName itself has an activity that opens callbackUrl.
+  canOpenInPackage(callbackUrl: string, packageName: string): boolean;
   dismiss(sheetToken: string): void;
   // Opens a callback from the main app (QR requests): BROWSABLE targets only, as there is no verified caller.
-  openBrowsable(callbackUrl: string): void;
+  // Resolves false when nothing could open it.
+  openBrowsable(callbackUrl: string): Promise<boolean>;
   // True while an approval signs or broadcasts: back then cannot close the sheet before it answers.
   setBusy(sheetToken: string, busy: boolean): void;
   // Back was pressed on the sheet with this token; JS answers the dApp, then completes or dismisses.

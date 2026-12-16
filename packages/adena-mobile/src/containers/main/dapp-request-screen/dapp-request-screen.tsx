@@ -62,8 +62,8 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
       navigation.goBack();
     }
 
-    if (callbackUrl) {
-      await openDappCallback(callbackUrl);
+    if (callbackUrl && !(await openDappCallback(callbackUrl))) {
+      showToast('Could not open the app to return the response.', 'error');
     }
   };
 

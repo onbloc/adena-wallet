@@ -9,12 +9,13 @@ import {
   SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
   validateArbitraryOrigin,
 } from '../crypto/sign-arbitrary';
+import { AnswerTarget, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
-import { isRelayCallbackUrl, relayCallbackTopic } from '../relay/relay-protocol';
+import { relayCallbackTopic } from '../relay/relay-protocol';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
@@ -30,8 +31,6 @@ import { NetworkService } from './network.service';
 import { TransactionService } from './transaction.service';
 
 const GAS_WANTED_PATTERN = /^[1-9]\d{0,17}$/;
-// Android package names; anything else from the native side is ignored.
-const PACKAGE_NAME_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
 
 // A dApp fee above this multiple of the wallet's estimate is flagged (never blocked).
 export const DAPP_FEE_WARNING_MULTIPLIER = 3;
@@ -152,15 +151,6 @@ export interface PreparedDappTransaction {
   estimatedFee?: TransactionFee;
 }
 
-// A signed tx reaches only the requester through https, the relay, or on Android the launching package (native sends
-// app-scheme answers to it only). Otherwise (iOS, QR) another app may own the scheme, so the review warns.
-const deliversOnlyToRequester = ({ callbackUrl, callerPackage }: DappRequest): boolean => Boolean(callbackUrl
-  && (/^https:/i.test(callbackUrl) || isRelayCallbackUrl(callbackUrl) || callerPackage));
-
-// The callback a signed transaction is returned through when another app could open it.
-const unprotectedCallbackOf = (request: DappRequest): string | undefined =>
-  (request.method === DappMethod.SIGN_TRANSACTION && !deliversOnlyToRequester(request) ? request.callbackUrl : undefined);
-
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
   const invalidRequest = (message: string): never => {
@@ -216,7 +206,14 @@ export class DappService {
     private readonly now: () => number = Date.now,
     // Throws when the transport behind a request is gone (e.g. a disconnected relay session).
     private readonly assertActive: (request: DappRequest) => void = () => undefined,
+    // True when only the requester can open the answer (platform check: verified links, Android launcher).
+    private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
   ) {}
+
+  // The callback a signed transaction would be returned through although another app could open it.
+  private unprotectedCallbackOf(request: DappRequest): string | undefined {
+    return request.method === DappMethod.SIGN_TRANSACTION && !this.isAnswerPinned(request) ? request.callbackUrl : undefined;
+  }
 
   // callerPackage: Android's launching package (InjectSheetActivity), never a payload field.
   parseRequestUrl(url: string, callerPackage?: string): DappRequest {
@@ -313,7 +310,7 @@ export class DappService {
       assertSignable(request, network, address);
     }
 
-    const unprotectedCallback = unprotectedCallbackOf(request);
+    const unprotectedCallback = this.unprotectedCallbackOf(request);
 
     return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
   }
@@ -397,9 +394,11 @@ export class DappService {
     const { account, network } = context;
     const key = processedKey(request);
 
-    // Signs only for the answer target the review showed (and warned about, if any).
-    if (unprotectedCallbackOf(request) !== context.unprotectedCallback) {
-      throw new AppError(AppErrorCode.INVALID_REQUEST, 'The request changed after it was reviewed. Send it again.');
+    // Checked again right before signing: a target pinned at review (no warning) may have stopped resolving.
+    const unprotected = this.unprotectedCallbackOf(request);
+
+    if (unprotected !== undefined && unprotected !== context.unprotectedCallback) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Where the answer goes changed after it was reviewed. Send the request again.');
     }
 
     this.begin(request);

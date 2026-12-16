@@ -1,5 +1,6 @@
 import { REMOTE_RESOURCES } from '../config/endpoints';
 import { FEATURES } from '../config/features';
+import { isAnswerPinned } from '../deeplink/callback-delivery';
 import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
@@ -245,6 +246,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
         new StorageProcessedDappRequestRepository(keyValueStore, infra.now),
         infra.now,
         request => relayService.assertActive(request),
+        isAnswerPinned,
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
     migrationService,

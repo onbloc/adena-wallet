@@ -168,6 +168,17 @@ describe('DappRequestScreen', () => {
     expect(useDappRequestStore.getState().active).toBeNull();
   });
 
+  it('tells the user when no app could open the answer', async () => {
+    const { env } = await setupWallet();
+
+    openURL.mockRejectedValue(new Error('no handler'));
+    activate({ callback: 'exampleapp://cb' });
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Could not open the app to return the response.', tone: 'error' }));
+  });
+
   describe('Android back', () => {
     type BeforeRemove = (event: { data: { action: { type: string } }; preventDefault: () => void }) => void;
     const beforeRemove = (navigation: ReturnType<typeof createMockNavigation>): BeforeRemove => (navigation.addListener.mock.calls as unknown as [string, BeforeRemove][])
