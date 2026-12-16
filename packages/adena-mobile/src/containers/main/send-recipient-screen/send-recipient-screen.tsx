@@ -4,6 +4,7 @@ import React, { ReactElement, useEffect, useState } from 'react';
 import { RecipientItem, SendRecipientPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
 import { useRecentRecipients } from '../../../hooks/use-recent-recipients';
+import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { formatAddress } from '../../../utils/address';
@@ -16,6 +17,8 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   const { accountService, chainRegistry, addressBookService } = useContainer();
   const { accounts, account: current, address: currentAddress, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
+  // The typed recipient and the requested token belong to the network the send started on.
+  const { abandoned, isAbandoned, leave } = useSendDraftPin(navigation, route.key, network, current);
   // Own wallets are left to "Your wallets", so no recipient is listed twice.
   const ownAddresses = [currentAddress, ...accounts.map(item => accountService.getAddress(item, network))].filter(Boolean);
   // Recent recipients come from the account's on-chain send history (shared with Activity), so they follow
@@ -34,6 +37,12 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
   }
 
   useEffect(() => {
+    if (abandoned) {
+      leave(true);
+    }
+  }, [abandoned, leave]);
+
+  useEffect(() => {
     if (!scannedAddress) {
       return;
     }
@@ -42,10 +51,10 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
     // A valid scan goes straight to the amount step; otherwise it stays in the field to fix.
     const scanned = chainRegistry.forNetwork(network).normalizeAddress(scannedAddress.trim(), network);
 
-    if (scanned) {
+    if (scanned && !isAbandoned()) {
       navigation.navigate('SendAmount', { toAddress: scanned, tokenId });
     }
-  }, [chainRegistry, navigation, network, scannedAddress, tokenId]);
+  }, [chainRegistry, isAbandoned, navigation, network, scannedAddress, tokenId]);
 
   const trimmed = query.trim();
   // Canonical lowercase form, so `G1…` input matches own accounts and saved entries and is what gets signed.
@@ -68,7 +77,11 @@ export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProp
     .map(item => ({ key: item.id, label: item.name, address: accountService.getAddress(item, network) }))
     .filter(matches);
 
-  const handleSelectRecipient = (toAddress: string): void => navigation.navigate('SendAmount', { toAddress, tokenId });
+  const handleSelectRecipient = (toAddress: string): void => {
+    if (!isAbandoned()) {
+      navigation.navigate('SendAmount', { toAddress, tokenId });
+    }
+  };
 
   const handleScan = (): void => navigation.navigate('QrScanner', { returnKey: route.key });
 
