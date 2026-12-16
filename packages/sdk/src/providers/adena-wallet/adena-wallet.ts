@@ -33,6 +33,12 @@ import {
 import { isSuccessType, mapResponseByAdenaResponse, mapTxToTransactionParams } from './mapper.utils';
 import { AdenaWallet } from './types';
 
+// The {signer, data} document an extension that predates the sign-data format signs.
+function isLegacyArbitrarySignDoc(signed: unknown): boolean {
+  const value = (signed as { msgs?: { value?: Record<string, unknown> }[] } | undefined)?.msgs?.[0]?.value;
+  return value !== undefined && value.origin === undefined && value.purpose === undefined;
+}
+
 export class AdenaWalletProvider implements WalletProvider {
   private getAdena(): AdenaWallet {
     if (!window) {
@@ -139,7 +145,9 @@ export class AdenaWalletProvider implements WalletProvider {
           makeResponseMessage(WalletResponseFailureType.UNSUPPORTED_TYPE),
           content
             ? `Adena returned a proof whose ${mismatch} differs from the request.`
-            : `This Adena version does not sign the gno sign-data format. Please update Adena. (${error})`,
+            : isLegacyArbitrarySignDoc(response.data?.signed)
+              ? `This Adena version does not sign the gno sign-data format. Please update Adena. (${error})`
+              : `Adena returned a proof that verifiers refuse: ${error}. Please update Adena.`,
         );
       }
     }

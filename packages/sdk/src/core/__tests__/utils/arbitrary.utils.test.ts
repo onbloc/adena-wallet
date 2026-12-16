@@ -1,4 +1,4 @@
-import { serializeSignDoc, StdSignDoc } from '@cosmjs/amino';
+import { encodeSecp256k1Pubkey, pubkeyToAddress, serializeSignDoc, StdSignDoc } from '@cosmjs/amino';
 import { fromBase64, fromUtf8, toBase64 } from '@cosmjs/encoding';
 import { Secp256k1PubKeyType, TxSignPayload, Wallet } from '@gnolang/tm2-js-client';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
@@ -353,6 +353,17 @@ describe('verifyArbitrarySignature', () => {
     };
 
     await expect(verifyArbitrarySignature(proof)).resolves.toBe(false);
+  });
+
+  it.each(['cosmos', 'atone'])('rejects a signer with the %s prefix, as tm2 takes only g', async (prefix) => {
+    const publicKey = await (await Wallet.fromMnemonic(MNEMONIC)).getSigner().getPublicKey();
+    const signer = pubkeyToAddress(encodeSecp256k1Pubkey(publicKey), prefix);
+    const proof = await sign(MNEMONIC, CHAIN_ID, signer, 'hello');
+
+    await expect(checkArbitrarySignature(proof)).resolves.toEqual({
+      valid: false,
+      error: `the signer ${signer} is not a gno address (prefix "g")`,
+    });
   });
 
   it('rejects a key that does not derive the signer address', async () => {

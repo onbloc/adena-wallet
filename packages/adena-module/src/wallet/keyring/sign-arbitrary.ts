@@ -282,6 +282,11 @@ export function getArbitraryMessageSignBytes(doc: TxSignPayload): Uint8Array {
 export const LEDGER_MAX_ARBITRARY_SIGN_BYTES = 16384;
 
 export function validateLedgerArbitraryMessage(content: ArbitraryMessageContent): string | null {
+  // signArbitraryMessage would throw a plain Error, which the Ledger flow retries.
+  const invalid = validateArbitraryMessageContent(content);
+  if (invalid) {
+    return invalid;
+  }
   if (content.data.includes('\n')) {
     return 'Ledger cannot sign a message with line breaks';
   }

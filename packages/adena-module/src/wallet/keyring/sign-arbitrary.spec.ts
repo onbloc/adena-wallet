@@ -294,6 +294,15 @@ describe('validateLedgerArbitraryMessage', () => {
     expect(validateLedgerArbitraryMessage(content('a\nb'))).not.toBeNull();
   });
 
+  it.each([
+    ['a chain id with a space', { chainId: 'gno land' }],
+    ['a chain id over 50 bytes', { chainId: 'x'.repeat(51) }],
+    ['U+FFFD in the message', { data: 'a\ufffdb' }],
+    ['an origin with ftp\'s default port', { origin: 'ftp://ftp.example:21' }],
+  ])('refuses content signArbitraryMessage would throw on: %s', (_label, change) => {
+    expect(validateLedgerArbitraryMessage({ ...content('hello'), ...change })).not.toBeNull();
+  });
+
   it('measures the escaped sign bytes against the 16 KiB buffer', () => {
     // 2,800 `<` escape to 16,800 bytes as \u003c.
     expect(validateLedgerArbitraryMessage(content('<'.repeat(2800)))).not.toBeNull();

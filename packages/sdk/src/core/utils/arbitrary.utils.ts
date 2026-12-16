@@ -23,6 +23,8 @@ const SECP256K1_COMPRESSED_PUBKEY_LENGTH = 33;
 // which the bundled `@scure/base` rejects as a non-integer.
 const BECH32_MAX_LENGTH = 90;
 
+const GNO_ADDRESS_PREFIX = 'g';
+
 export interface ArbitrarySignDocContent {
   chainId: string;
   signer: string;
@@ -343,8 +345,11 @@ export async function checkArbitrarySignature(
       );
     }
 
-    const prefix = fromBech32(content.signer, BECH32_MAX_LENGTH).prefix;
-    const keyAddress = pubkeyToAddress(encodeSecp256k1Pubkey(publicKey), prefix);
+    // tm2 reads the signer with AddressFromBech32, which takes only the `g` prefix.
+    if (fromBech32(content.signer, BECH32_MAX_LENGTH).prefix !== GNO_ADDRESS_PREFIX) {
+      return refuse(`the signer ${content.signer} is not a gno address (prefix "${GNO_ADDRESS_PREFIX}")`);
+    }
+    const keyAddress = pubkeyToAddress(encodeSecp256k1Pubkey(publicKey), GNO_ADDRESS_PREFIX);
     if (keyAddress !== content.signer) {
       return refuse(`the public key belongs to ${keyAddress}, not to the signer ${content.signer}`);
     }

@@ -34,6 +34,7 @@ import {
   isLedgerAccount,
   isMultisigAccount,
   isSessionAccount,
+  validateArbitraryMessageContent,
   validateLedgerArbitraryMessage,
 } from 'adena-module';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -230,6 +231,23 @@ const ApproveSignArbitraryContainer: React.FC = () => {
           { error: 'Sign state not ready' },
           key,
         ),
+      );
+      closeApprovalSurface(key);
+      return;
+    }
+
+    // The network can change while the window is open, so check the chain id it
+    // has now; a document verifiers refuse is not signed.
+    const invalid = validateArbitraryMessageContent({
+      chainId: currentNetwork.networkId,
+      signer,
+      data: message,
+      origin,
+      purpose,
+    });
+    if (invalid) {
+      chrome.runtime.sendMessage(
+        InjectionMessageInstance.failure(WalletResponseFailureType.INVALID_FORMAT, { error: invalid }, key),
       );
       closeApprovalSurface(key);
       return;

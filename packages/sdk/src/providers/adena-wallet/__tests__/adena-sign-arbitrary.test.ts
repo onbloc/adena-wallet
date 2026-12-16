@@ -113,6 +113,20 @@ describe('AdenaWalletProvider.signArbitrary', () => {
       },
     ],
     [
+      'a document for a chain id verifiers refuse',
+      'Adena returned a proof that verifiers refuse: chain id "my chain" must be 1-50 ASCII letters, digits or . _ / -. Please update Adena.',
+      {
+        ...makeArbitrarySignDoc({
+          chainId: 'gnoland-1',
+          signer: SIGNER,
+          data: 'hello',
+          origin: 'https://gnoswap.io',
+          purpose: 'auth/SignIn',
+        }),
+        chain_id: 'my chain',
+      },
+    ],
+    [
       'a document for another purpose',
       'Adena returned a proof whose purpose differs from the request.',
       makeArbitrarySignDoc({
