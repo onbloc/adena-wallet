@@ -7,12 +7,14 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { SecretImportMode } from '../../../domain/account';
 import { useHideWhenInactive } from '../../../hooks/use-hide-when-inactive';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 
 // The wallet is unlocked here, so the vault is updated with the session key and no password is asked.
 export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ImportAccount'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   // A fixed mode (e.g. the recovery phrase a new HD account needs) hides the method switch.
   const fixedMode = route.params?.mode;
   const [mode, setMode] = useState(fixedMode ?? SecretImportMode.MNEMONIC);
@@ -43,7 +45,7 @@ export const ImportAccountScreen = ({ navigation, route }: NativeStackScreenProp
 
       bumpRevision();
       showToast(`${account.name} imported`, 'success');
-      navigation.popToTop();
+      whenOnTop(() => navigation.popToTop());
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));

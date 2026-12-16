@@ -17,7 +17,7 @@ const setup = async (mode: SecretImportMode = SecretImportMode.MNEMONIC) => {
     readBiometricPassword: jest.fn(),
   };
   const { Wrapper } = createWrapper({ walletService });
-  const navigation = { goBack: jest.fn(), popToTop: jest.fn() };
+  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
   const Screen = ImportAccountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   await render(

@@ -109,6 +109,9 @@ export const useNotificationSync = (navigationReady: boolean): void => {
       useSessionStore.getState().bumpRevision();
     }
 
-    navigationRef.navigate('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+    // A dApp request on screen is answered first. Otherwise back to the existing Home: a plain navigate stacks a second one.
+    if (!navigationRef.getRootState()?.routes.some(route => route.name === 'DappRequest')) {
+      navigationRef.navigate('Main', { screen: 'Wallet', params: { tab: 'activity' } }, { pop: true });
+    }
   }, [accountService, navigationReady, networkService, opened, unlocked]);
 };

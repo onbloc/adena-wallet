@@ -9,6 +9,7 @@ import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
 import { looksLikeUsername, WATCH_ADDRESS_PREFIX } from '../../../services/account.service';
@@ -19,7 +20,8 @@ import { normalizeAddress } from '../../../utils/address';
 const RESOLVE_DEBOUNCE_MS = 400;
 
 // "Enter a wallet address": an address or a username resolved on the current network becomes a view-only account.
-export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddWatchAccount'>): ReactElement => {
+export const AddWatchAccountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AddWatchAccount'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { accountService } = useContainer();
   const { network } = useWalletSnapshot();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -69,7 +71,7 @@ export const AddWatchAccountScreen = ({ navigation }: NativeStackScreenProps<Mai
 
       bumpRevision();
       showToast(`${account.name} added`, 'success');
-      navigation.popToTop();
+      whenOnTop(() => navigation.popToTop());
     }
     catch (submitError) {
       setError(toErrorMessage(submitError));

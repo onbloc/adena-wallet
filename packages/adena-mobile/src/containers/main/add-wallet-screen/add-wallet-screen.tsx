@@ -8,12 +8,14 @@ import { KeyringType } from '../../../crypto/keyring';
 import { useContainer } from '../../../di/container-provider';
 import { isKeyAccount, SecretImportMode } from '../../../domain/account';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 
 // "Add wallet" sheet: a new account of the recovery phrase, a view-only address, or an import.
-export const AddWalletScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddWallet'>): ReactElement => {
+export const AddWalletScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AddWallet'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key, { relative: true });
   const { accountService } = useContainer();
   const { accounts, account: current } = useWalletSnapshot();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -47,7 +49,7 @@ export const AddWalletScreen = ({ navigation }: NativeStackScreenProps<MainStack
       accountService.selectAccount(created.id);
       bumpRevision();
       showToast(`${created.name} added`, 'success');
-      navigation.goBack();
+      whenOnTop(() => navigation.goBack());
     }
     catch (error) {
       showToast(toErrorMessage(error), 'error');

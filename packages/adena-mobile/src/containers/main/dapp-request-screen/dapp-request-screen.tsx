@@ -39,7 +39,7 @@ const dappActivity = (tx: { hash: string; height?: string }, titles: string[], f
   };
 };
 
-const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
+const DappRequestContent = ({ navigation, route }: Props): ReactElement | null => {
   const { networkService, dappService } = useContainer();
 
   useSessionStore(state => state.revision);
@@ -122,7 +122,16 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       setActive(null);
 
       if (tx.committed === false) {
-        navigation.replace('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+        const routes = navigation.getState().routes;
+
+        // Activity on the Home right below; a screen in between (e.g. a send in progress) is kept and shown instead.
+        // Replacing this route with Main would stack a second Home.
+        if (routes[routes.findIndex(item => item.key === route.key) - 1]?.name === 'Main') {
+          navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+        }
+        else {
+          navigation.goBack();
+        }
       }
       else {
         navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });

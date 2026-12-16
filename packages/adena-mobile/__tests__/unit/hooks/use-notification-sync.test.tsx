@@ -67,12 +67,13 @@ describe('useNotificationSync', () => {
     const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
 
     jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
+    jest.spyOn(navigationRef, 'getRootState').mockReturnValue({ routes: [{ name: 'Main' }, { name: 'Settings' }] } as never);
     initial = { messageId: 'm1', data: { chainId: 'gnoland-1', address: 'g1abc' } };
     await render(true);
     await act(async () => open({ messageId: 'm1', data: { chainId: 'gnoland-1', address: 'g1abc' } }));
 
     expect(navigate).toHaveBeenCalledTimes(1);
-    expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+    expect(navigate).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }, { pop: true });
 
     await act(async () => open({ messageId: 'm2', data: {} }));
     expect(navigate).toHaveBeenCalledTimes(2);
@@ -88,6 +89,17 @@ describe('useNotificationSync', () => {
     await act(async () => open({ messageId: 'm3', ...relayPush }));
 
     expect(useToastStore.getState().toast).toBeNull();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('leaves a dApp request on screen in place when a push is tapped', async () => {
+    const navigate = jest.spyOn(navigationRef, 'navigate').mockImplementation(() => undefined);
+
+    jest.spyOn(navigationRef, 'isReady').mockReturnValue(true);
+    jest.spyOn(navigationRef, 'getRootState').mockReturnValue({ routes: [{ name: 'Main' }, { name: 'DappRequest' }] } as never);
+    await render(true);
+    await act(async () => open({ messageId: 'm4', data: {} }));
+
     expect(navigate).not.toHaveBeenCalled();
   });
 });
