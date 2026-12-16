@@ -9,6 +9,7 @@ import {
   checkArbitrarySignature,
   getArbitraryOriginError,
   getArbitrarySignBytes,
+  isValidArbitraryChainId,
   isValidArbitraryData,
   isValidArbitraryOrigin,
   isValidArbitraryPurpose,
@@ -121,7 +122,7 @@ describe('sign-data value rules', () => {
     expect(isValidArbitraryData(data)).toBe(true);
   });
 
-  it.each(['', 'a\tb', 'a\r\nb', 'a\u0000b', 'a\u007fb', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\ud83db'])(
+  it.each(['', 'a\tb', 'a\r\nb', 'a\u0000b', 'a\u007fb', 'a\u0085b', 'a\u2028b', 'a\u2029b', 'a\ud83db', 'a\ufffdb', '\ufffd'])(
     'rejects data %j',
     (data) => {
       expect(isValidArbitraryData(data)).toBe(false);
@@ -141,6 +142,8 @@ describe('sign-data value rules', () => {
     'wss://gno.land',
     'ws://localhost:8080',
     'https://a.0xg',
+    'ftp://ftp.example',
+    'ftp://ftp.example:2121',
   ])('accepts origin %s', (origin) => {
     expect(isValidArbitraryOrigin(origin)).toBe(true);
   });
@@ -161,6 +164,7 @@ describe('sign-data value rules', () => {
     // tm2 signdata_test.go invalid vectors
     'wss://gno.land:443',
     'ws://gno.land:80',
+    'ftp://ftp.example:21',
     'https://gno.land:65536',
     'https://127.1',
     'https://0x7f000001',
@@ -183,6 +187,17 @@ describe('sign-data value rules', () => {
   it.each(['', 'sign in', 'auth\nSignIn', 'ａuth', 'x'.repeat(65)])('rejects purpose %j', (purpose) => {
     expect(isValidArbitraryPurpose(purpose)).toBe(false);
   });
+
+  it.each(['gnoland-1', 'test13', 'a.b_c/d-e', 'x'.repeat(50)])('accepts chain id %s', (chainId) => {
+    expect(isValidArbitraryChainId(chainId)).toBe(true);
+  });
+
+  it.each(['', 'x'.repeat(51), 'gno land', 'gnoland\n1', 'gnoland:1', 'gnoland-\ufffd', 'ｇnoland'])(
+    'rejects chain id %j',
+    (chainId) => {
+      expect(isValidArbitraryChainId(chainId)).toBe(false);
+    },
+  );
 });
 
 describe('parseArbitrarySignDoc', () => {
@@ -201,6 +216,10 @@ describe('parseArbitrarySignDoc', () => {
     ['another message type', { ...doc, msgs: [{ ...doc.msgs[0], type: '/bank.MsgSend' }] }],
     ['the earlier format without origin and purpose', withValue({ signer: SIGNER, data: 'YQ==' })],
     ['an empty chain id', { ...doc, chain_id: '' }],
+    ['a chain id over 50 bytes', { ...doc, chain_id: 'x'.repeat(51) }],
+    ['a chain id with a space', { ...doc, chain_id: 'gno land' }],
+    ['U+FFFD in data', withValue({ ...doc.msgs[0].value, data: 'a\ufffdb' })],
+    ['an origin with ftp\'s default port', withValue({ ...doc.msgs[0].value, origin: 'ftp://ftp.example:21' })],
     ['an invalid origin', withValue({ ...doc.msgs[0].value, origin: 'https://gno.land/' })],
     ['an invalid purpose', withValue({ ...doc.msgs[0].value, purpose: 'sign in' })],
     ['a control character in data', withValue({ ...doc.msgs[0].value, data: 'a\tb' })],
@@ -239,6 +258,16 @@ describe('verifyArbitrarySignature', () => {
     const proof = await sign(MNEMONIC, '', SIGNER, 'hello');
 
     await expect(verifyArbitrarySignature(proof, { chainId: '' })).resolves.toBe(false);
+  });
+
+  it.each([
+    ['U+FFFD in data', CHAIN_ID, 'a\ufffdb'],
+    ['a chain id with a space', 'gno land', 'hello'],
+    ['a chain id over 50 bytes', 'x'.repeat(51), 'hello'],
+  ])('rejects a validly signed proof with %s', async (_, chainId, data) => {
+    const proof = await sign(MNEMONIC, chainId, SIGNER, data);
+
+    await expect(checkArbitrarySignature(proof)).resolves.toMatchObject({ valid: false });
   });
 
   it('rejects a proof in the earlier {signer, data} format', async () => {

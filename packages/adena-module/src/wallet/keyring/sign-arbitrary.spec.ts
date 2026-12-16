@@ -11,6 +11,7 @@ import {
   getArbitraryMessageSignBytes,
   makeArbitraryMessageDoc,
   signArbitraryMessage,
+  validateArbitraryChainId,
   validateArbitraryData,
   validateArbitraryOrigin,
   validateArbitraryPurpose,
@@ -116,14 +117,44 @@ describe('validateArbitraryData', () => {
     ['U+2029', 'a\u2029b'],
     ['a lone high surrogate', 'a\ud83db'],
     ['a lone low surrogate', 'a\udd11b'],
+    ['U+FFFD', 'a\ufffdb'],
+    ['U+FFFD alone', '\ufffd'],
   ])('rejects %s', (_label, data) => {
     expect(validateArbitraryData(data)).not.toBeNull();
+  });
+
+  it('accepts the characters next to U+FFFD', () => {
+    expect(validateArbitraryData('a\ufffcb\ufffeb')).toBeNull();
+  });
+});
+
+describe('validateArbitraryChainId', () => {
+  it.each(['gnoland-1', 'test13', 'dev', 'a.b_c/d-e', 'x'.repeat(50)])('accepts %s', (chainId) => {
+    expect(validateArbitraryChainId(chainId)).toBeNull();
+  });
+
+  it.each([
+    '',
+    'x'.repeat(51),
+    'gno land',
+    'gnoland\n1',
+    'gnoland:1',
+    'gnoland-\ufffd',
+    'ｇnoland',
+    'gnoland-1🔑',
+  ])('rejects %j', (chainId) => {
+    expect(validateArbitraryChainId(chainId)).not.toBeNull();
   });
 });
 
 describe('validation messages', () => {
   it('names the offending character and its index', () => {
     expect(validateArbitraryData('ok\u2028')).toContain('U+2028 at index 2');
+    expect(validateArbitraryData('ok\ufffd')).toContain('U+FFFD at index 2');
+  });
+
+  it('names the rejected chain id', () => {
+    expect(validateArbitraryChainId('gno land')).toContain('chain id "gno land"');
   });
 
   it('names the rejected origin and why', () => {
@@ -152,6 +183,8 @@ describe('validateArbitraryOrigin', () => {
     'wss://gno.land',
     'ws://localhost:8080',
     'https://a.0xg',
+    'ftp://ftp.example:2121',
+    'ftp://ftp.example',
   ])('accepts %s', (origin) => {
     expect(validateArbitraryOrigin(origin)).toBeNull();
   });
@@ -176,6 +209,7 @@ describe('validateArbitraryOrigin', () => {
     // tm2 signdata_test.go rejection vectors
     'wss://gno.land:443',
     'ws://gno.land:80',
+    'ftp://ftp.example:21',
     'https://127.1',
     'https://0x7f000001',
     'https://a.0x10',
@@ -234,6 +268,10 @@ describe('signArbitraryMessage', () => {
 
   it.each([
     ['an empty chain id', { chainId: '' }, 'requires a chain id'],
+    ['a chain id over 50 bytes', { chainId: 'x'.repeat(51) }, 'chain id'],
+    ['a chain id with a space', { chainId: 'gno land' }, 'chain id'],
+    ['U+FFFD in the message', { data: 'a\ufffdb' }, 'U+FFFD'],
+    ['an origin with ftp\'s default port', { origin: 'ftp://ftp.example:21' }, 'default port'],
     ['an empty message', { data: '' }, 'non-empty message'],
     ['an invalid origin', { origin: 'https://gno.land/' }, 'origin'],
     ['an empty purpose', { purpose: '' }, 'requires a purpose'],
