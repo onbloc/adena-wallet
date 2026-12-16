@@ -24,20 +24,29 @@ export const journalPending = (repository: PendingBroadcastRepository, accountId
 type SignAndBroadcast = (draft: TransactionDraft, account: Account, network: Network, options?: SignAndBroadcastOptions) => Promise<BroadcastResult>;
 
 // Wraps a signAndBroadcast mock so a tx left unknown or only in the mempool stays journaled, as the real service does.
+// A hash the mock journaled itself is left alone, so a test can settle (remove) it before the response arrives.
 export const journaling = (mock: SignAndBroadcast, repository: PendingBroadcastRepository): SignAndBroadcast =>
   async (draft, account, network, options = {}) => {
+    const outcome = mock(draft, account, network, options);
+    const journaledByMock = new Set(repository.list(account.id, network.chainId).flatMap(record => record.hashes));
+    const journal = (hash: string): void => {
+      if (!journaledByMock.has(hash)) {
+        journalPending(repository, account.id, network.chainId, hash, options.replacePending);
+      }
+    };
+
     try {
-      const result = await mock(draft, account, network, options);
+      const result = await outcome;
 
       if (!result.committed) {
-        journalPending(repository, account.id, network.chainId, result.hash, options.replacePending);
+        journal(result.hash);
       }
 
       return result;
     }
     catch (error) {
       if (error instanceof TransactionPendingError) {
-        journalPending(repository, account.id, network.chainId, error.hash, options.replacePending);
+        journal(error.hash);
       }
 
       throw error;

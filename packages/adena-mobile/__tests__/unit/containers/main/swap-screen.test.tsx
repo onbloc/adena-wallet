@@ -2,10 +2,11 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-
 import { AccessibilityInfo, StyleSheet } from 'react-native';
 
 import { percentOfBalance, searchSwapTokens, sortSwapTokens, SwapScreen } from '../../../../src/containers/main/swap-screen';
-import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { KeyringType } from '../../../../src/crypto/keyring';
 import { GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { SwapToken } from '../../../../src/domain/swap';
+import { BroadcastResult } from '../../../../src/domain/transaction';
 import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
@@ -1324,6 +1325,89 @@ describe('SwapScreen pending settlement', () => {
     await waitFor(() => expect(toastMessage()).toBe('The transaction failed. You can try again.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     expect(screen.queryByText('Swap pending')).toBeNull();
   }, 15_000);
+});
+
+describe.each([
+  ['accepted into the mempool', (hash: string): Promise<BroadcastResult> => Promise.resolve({ hash, height: '0', committed: false })],
+  ['of unknown outcome', (hash: string): Promise<BroadcastResult> => Promise.reject(new TransactionPendingError(hash))],
+])('SwapScreen when a replacement %s shares its record with an earlier tx', (_label, outcome) => {
+  beforeEach(resetStores);
+
+  afterEach(() => act(() => new Promise<void>((done) => {
+    setTimeout(done, 0);
+  })));
+
+  // An earlier tx the swap did not send, off chain with its sequence still current; the swap replaces it.
+  const replace = async () => {
+    const chain: { landed: 'ORIGINAL' | 'REPLACEMENT' | null } = { landed: null };
+    const rendered = await setup({}, undefined, ({ env: testEnv, account: sender, network: current }) => {
+      const repository = testEnv.container.pendingBroadcastRepository;
+
+      repository.add({ hashes: ['ORIGINAL'], accountId: sender.id, chainId: current.chainId, createdAt: Date.now(), sequence: '3', accountNumber: '7' });
+      jest.spyOn(testEnv.container.transactionService, 'reconcilePending').mockImplementation(async () => {
+        const [record] = repository.list(sender.id, current.chainId);
+
+        if (!record) {
+          return { status: 'none', settled: [] };
+        }
+
+        if (!chain.landed) {
+          return record.hashes.includes('REPLACEMENT') ? { status: 'pending', settled: [] } : { status: 'replaceable', sequence: '3', settled: [] };
+        }
+
+        repository.remove(sender.id, current.chainId, chain.landed);
+        return { status: 'none', settled: [{ id: record.id, status: 'committed', hash: chain.landed }] };
+      });
+      // Like TransactionService, the replacement's hash joins the original's record.
+      jest.spyOn(testEnv.container.swapService, 'submit').mockImplementationOnce(async () => {
+        const [record] = repository.list(sender.id, current.chainId);
+
+        repository.update({ ...record, hashes: [...record.hashes, 'REPLACEMENT'] });
+        return outcome('REPLACEMENT');
+      });
+    });
+
+    expect(await screen.findByText(REPLACEABLE_NOTICE, undefined, { timeout: PENDING_POLL_INTERVAL_MS + 2000 })).toBeTruthy();
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
+    expect(jest.mocked(rendered.env.container.swapService.submit).mock.calls[0][2]).toMatchObject({ replacePending: true });
+
+    return { ...rendered, chain };
+  };
+
+  it('says the earlier tx confirmed and keeps the swap open when only the original commits', async () => {
+    const { chain, navigation } = await replace();
+
+    chain.landed = 'ORIGINAL';
+    await waitFor(() => expect(toastMessage()).toBe('Your previous transaction was confirmed.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    await waitFor(() => expect(screen.queryByText('Swap pending')).toBeNull(), LOOKUP);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+    expect(toastMessage()).not.toMatch(/^Swap/);
+    // Nothing was swapped, so the form stays as typed.
+    expect(within(screen.getByTestId('swap-sell')).getByText('1')).toBeTruthy();
+  }, 20_000);
+
+  it('reports the swap and closes when the replacement commits', async () => {
+    const { chain, navigation } = await replace();
+
+    chain.landed = 'REPLACEMENT';
+    await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet' });
+  }, 20_000);
+
+  it('reports nothing as swapped while neither commits', async () => {
+    const { env, navigation } = await replace();
+    const polls = jest.mocked(env.container.transactionService.reconcilePending).mock.calls.length;
+
+    await waitFor(() => expect(jest.mocked(env.container.transactionService.reconcilePending).mock.calls.length).toBeGreaterThan(polls + 1), { timeout: 2 * PENDING_POLL_INTERVAL_MS + 2000 });
+    expect(screen.getByText('Swap pending')).toBeTruthy();
+    expect(toastMessage()).not.toMatch(/^Swap|confirmed/);
+    expect(navigation.popTo).not.toHaveBeenCalled();
+  }, 20_000);
 });
 
 describe('SwapScreen Max estimate', () => {
