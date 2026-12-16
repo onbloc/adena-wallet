@@ -57,6 +57,8 @@ export type MainStackParamList = {
   ActivityDetail: { activity: Activity };
   TokenDetails: { tokenId: string };
   ManageTokens: undefined;
+  // Every token of the account, hidden ones included.
+  Assets: undefined;
   // `query` prefills the registry search (e.g. from a Search result that is not in the wallet yet).
   AddToken: { query?: string } | undefined;
   // `ownerAddress` lists another address's items (a Search profile); `allItems` lists every item of the collection

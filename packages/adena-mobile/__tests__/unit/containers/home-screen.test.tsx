@@ -243,7 +243,7 @@ describe('HomeScreen', () => {
     expect(screen.queryByRole('button', { name: 'Demo' })).toBeNull();
   });
 
-  it('lists only user-hidden tokens under Hidden tokens and loads their balances on expand', async () => {
+  it('counts only user-hidden tokens, leaves their balances unloaded and opens the Assets screen', async () => {
     const { env } = await setupWallet();
     const network = env.container.networkService.getCurrentNetwork();
     const native: ManagedToken = { ...getNativeTokenFor(network), visible: true, source: TokenSource.DEFAULT };
@@ -252,25 +252,20 @@ describe('HomeScreen', () => {
     const empty = { ...hidden, id: 'gno.land/r/demo/zero.ZERO', name: 'Zero Token', symbol: 'ZERO', visible: true } as ManagedToken;
 
     jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([native, hidden, empty]);
-    // A funded wallet loads hidden balances only on expand.
+    // A funded wallet leaves hidden balances to the Assets screen.
     const getBalances = jest.spyOn(env.container.tokenService, 'getBalances').mockImplementation(async (_account, _network, tokens) =>
       Object.fromEntries(tokens.map(token => [token.id, token.id === hidden.id ? '2500000' : token.id === native.id ? '1000000' : '0'])));
 
     jest.spyOn(env.container.priceService, 'getPrices').mockResolvedValue({});
     const { navigation } = await renderScreen(HomeScreen, { env });
 
-    const toggle = await screen.findByText('Hidden tokens (1)');
+    const entry = await screen.findByText('Hidden tokens (1)');
 
     expect(screen.queryByText('Bar Token')).toBeNull();
     expect(getBalances.mock.calls.some(([, , tokens]) => tokens.some(token => token.id === hidden.id))).toBe(false);
 
-    await fireEvent.press(toggle);
-    expect(await screen.findByText('2.5 BAR')).toBeTruthy();
-    await fireEvent.press(screen.getByText('Bar Token'));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('TokenDetails', { tokenId: hidden.id });
-
-    await fireEvent.press(screen.getByTestId('home-hidden-tokens'));
-    expect(screen.queryByText('Bar Token')).toBeNull();
+    await fireEvent.press(entry);
+    expect(navigation.navigate).toHaveBeenLastCalledWith('Assets');
   });
 
   it('shares the Gnoscan realm page of a collection from its long-press menu', async () => {
@@ -292,7 +287,7 @@ describe('HomeScreen', () => {
     await fireEvent(card, 'longPress');
     await fireEvent.press(screen.getByRole('menuitem', { name: 'Share' }));
 
-    expect(share).toHaveBeenCalledWith({ message: expect.stringContaining('/realms/details?') });
+    expect(share).toHaveBeenCalledWith({ message: expect.stringContaining('/realms/details?'), title: 'Demo' });
     expect(share.mock.calls[0][0]).toEqual({ message: expect.stringContaining(`path=${encodeURIComponent(collection().packagePath)}`) });
   });
 
@@ -562,8 +557,7 @@ describe('HomeScreen', () => {
       jest.spyOn(env.container.nftService, 'getCollections').mockResolvedValue([]);
       await renderScreen(HomeScreen, { env });
 
-      await fireEvent.press(await screen.findByText('Hidden tokens (1)'));
-      expect(await screen.findByText('2.5 BAR')).toBeTruthy();
+      expect(await screen.findByText('Hidden tokens (1)')).toBeTruthy();
       expect(screen.getAllByRole('tab')).toHaveLength(3);
       expect(screen.queryByText('Welcome to ADENA')).toBeNull();
     });

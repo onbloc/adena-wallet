@@ -14,6 +14,7 @@ import { AddWatchAccountScreen } from '../containers/main/add-watch-account-scre
 import { AddressBookEditScreen } from '../containers/main/address-book-edit-screen';
 import { AddressBookScreen } from '../containers/main/address-book-screen';
 import { AdvancedSettingsScreen } from '../containers/main/advanced-settings-screen';
+import { AssetsScreen } from '../containers/main/assets-screen';
 import { BackupMethodScreen as MainBackupMethodScreen } from '../containers/main/backup-method-screen';
 import { BuyCryptoScreen } from '../containers/main/buy-crypto-screen';
 import { ChangePasswordScreen } from '../containers/main/change-password-screen';
@@ -144,6 +145,7 @@ const MainNavigator = (): ReactElement => {
       <MainStack.Screen name='ActivityDetail' component={ActivityDetailScreen} />
       <MainStack.Screen name='TokenDetails' component={TokenDetailsScreen} />
       <MainStack.Screen name='ManageTokens' component={ManageTokensScreen} />
+      <MainStack.Screen name='Assets' component={AssetsScreen} />
       <MainStack.Screen name='AddToken' component={AddTokenScreen} />
       <MainStack.Screen name='NftCollection' component={NftCollectionScreen} />
       <MainStack.Screen name='NftDetail' component={NftDetailScreen} />

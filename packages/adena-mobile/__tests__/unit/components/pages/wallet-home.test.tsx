@@ -171,14 +171,14 @@ describe('WalletHomePage', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
   });
 
-  it('shows a neutral skeleton without tabs, cards or a filled card while the layout is pending', async () => {
+  it('shows a neutral skeleton without tabs or cards on the filled balance card while the layout is pending', async () => {
     const { rerender } = await renderPage(<WalletHomePage {...props({ layoutPending: true, firstWallet: true, onBackUpPhrase: jest.fn(), headlineLoading: true, headline: undefined })} />);
 
     expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
     expect(screen.queryByRole('tab')).toBeNull();
     expect(screen.queryByText('Welcome to ADENA')).toBeNull();
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
-    expect(screen.getByTestId('balance-card')).not.toHaveStyle({ backgroundColor: darkColors.action.primary });
+    expect(screen.getByTestId('balance-card')).toHaveStyle({ backgroundColor: darkColors.action.primary });
 
     // View-only wallets never get the first-wallet layout, so they keep the regular loading state.
     await rerender(wrapPage(<WalletHomePage {...props({ layoutPending: true, viewOnly: true })} />));
@@ -204,26 +204,14 @@ describe('WalletHomePage', () => {
     expect(screen.getByTestId('balance-card-caption')).toHaveStyle({ color: darkColors.status.success });
   });
 
-  it('toggles the hidden tokens section and opens a hidden token', async () => {
-    const onToggleHidden = jest.fn();
-    const onOpenToken = jest.fn();
-    const hiddenAssets = [{ key: 'bar', symbol: 'BAR', name: 'Bar Token', quantity: '2.5 BAR', value: '$9.00', trend: Trend.NEUTRAL, loading: false }];
-    const { rerender } = await renderPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, onToggleHidden, onOpenToken })} />);
+  it('opens the Assets screen from the hidden tokens line', async () => {
+    const onOpenHidden = jest.fn();
+    const { rerender } = await renderPage(<WalletHomePage {...props({ hiddenCount: 1, onOpenHidden })} />);
 
-    expect(screen.queryByText('Bar Token')).toBeNull();
     await fireEvent.press(screen.getByText('Hidden tokens (1)'));
-    expect(onToggleHidden).toHaveBeenCalledTimes(1);
+    expect(onOpenHidden).toHaveBeenCalledTimes(1);
 
-    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 1, hiddenAssets, hiddenExpanded: true, onToggleHidden, onOpenToken })} />));
-    expect(screen.getByTestId('home-hidden-tokens').props.accessibilityState).toEqual({ expanded: true });
-    expect(screen.getByText('2.5 BAR')).toBeTruthy();
-    expect(screen.queryByText('$9.00')).toBeNull();
-    await fireEvent.press(screen.getByText('Bar Token'));
-    expect(onOpenToken).toHaveBeenCalledWith('bar');
-    await fireEvent.press(screen.getByTestId('home-hidden-tokens-help'));
-    expect(screen.getByText(/tokens you hid from Manage tokens/)).toBeTruthy();
-
-    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 0, hiddenAssets: [], onToggleHidden })} />));
+    await rerender(wrapPage(<WalletHomePage {...props({ hiddenCount: 0, onOpenHidden })} />));
     expect(screen.queryByText(/Hidden tokens \(/)).toBeNull();
   });
 
@@ -236,7 +224,7 @@ describe('WalletHomePage', () => {
     expect(onBackUpPhrase).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('This is a view-only wallet')).toBeNull();
 
-    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true, hiddenCount: 2, onToggleHidden: jest.fn() })} />));
+    await rerender(wrapPage(<WalletHomePage {...props({ onBackUpPhrase, viewOnly: true, hiddenCount: 2, onOpenHidden: jest.fn() })} />));
     expect(screen.getByText('This is a view-only wallet')).toBeTruthy();
     expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
 
@@ -244,7 +232,7 @@ describe('WalletHomePage', () => {
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
 
-    // The header Scan stays; the hidden tokens line drops its chevron.
+    // The header Scan and the hidden tokens line stay.
     expect(screen.getByTestId('home-scan')).toBeTruthy();
     expect(screen.getByText('Hidden tokens (2)')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Switch account' })).toBeTruthy();
