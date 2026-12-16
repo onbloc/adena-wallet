@@ -600,7 +600,7 @@ export class WalletService {
 
     const password = await this.readEscrowedPassword(prompt);
 
-    await this.vaultService.openWithEscrowedPassword(password);
+    await this.vaultService.verifyEscrowedPassword(password);
     return password;
   }
 

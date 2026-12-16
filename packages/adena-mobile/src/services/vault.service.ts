@@ -57,6 +57,7 @@ export class VaultService {
   }
 
   // Every typed password goes through the shared attempt limit. The key is cached only if no lock comes after this call.
+  // May re-save the vault in the current format, so callers hold the cross-root wallet lock (unlock, backup snapshot).
   open(password: string): Promise<VaultContent> {
     const generation = this.sessionGeneration;
 
@@ -64,19 +65,21 @@ export class VaultService {
   }
 
   // For a password released by biometrics: not throttled, and success clears earlier failures.
+  // Re-saves like `open`, so it is for the locked unlock path; checks use verifyEscrowedPassword.
   openWithEscrowedPassword(password: string): Promise<VaultContent> {
-    const generation = this.sessionGeneration;
-
-    return this.queue.run(async () => {
-      const content = await this.decrypt(password, generation);
-
-      await this.attemptLimiter.reset();
-      return content;
-    });
+    return this.openEscrowed(password, { resave: true });
   }
 
+  // Checks only: never writes, so it is safe outside the wallet lock.
+  async verifyEscrowedPassword(password: string): Promise<void> {
+    await this.openEscrowed(password, { resave: false });
+  }
+
+  // Checks only: never writes, so it is safe outside the wallet lock.
   async verifyPassword(password: string): Promise<void> {
-    await this.open(password);
+    const generation = this.sessionGeneration;
+
+    await this.queue.run(() => this.openChecked(password, generation, { resave: false }));
   }
 
   // Resolves with the revision of the vault the password was checked against and the reset generation read before the
@@ -86,7 +89,7 @@ export class VaultService {
     const generation = this.sessionGeneration;
 
     return this.queue.run(async () => {
-      await this.openChecked(password, generation);
+      await this.openChecked(password, generation, { resave: false });
 
       if (resetGeneration !== this.resets) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'The wallet is being reset');
@@ -212,13 +215,24 @@ export class VaultService {
     }
   }
 
+  private openEscrowed(password: string, options: { resave: boolean }): Promise<VaultContent> {
+    const generation = this.sessionGeneration;
+
+    return this.queue.run(async () => {
+      const content = await this.decrypt(password, generation, options);
+
+      await this.attemptLimiter.reset();
+      return content;
+    });
+  }
+
   private openChecked(password: string, generation: number, options?: { resave: boolean }): Promise<VaultContent> {
     return this.attemptLimiter.run(() => this.decrypt(password, generation, options));
   }
 
   // Decrypts and migrates. Re-encrypting with current settings only changes the stored format,
-  // so a failed re-save does not block the unlock; it is retried on the next one. Callers about to
-  // write the vault skip the re-save, since their own write stores the migrated content.
+  // so a failed re-save does not block the unlock; it is retried on the next one. Only callers under the wallet
+  // lock re-save: checks skip it, and callers about to write store the migrated content themselves.
   private async decrypt(password: string, generation: number, { resave = true } = {}): Promise<VaultContent> {
     const record = await this.vaultRepository.read();
 

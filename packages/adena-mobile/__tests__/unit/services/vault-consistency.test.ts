@@ -140,6 +140,24 @@ describe('VaultService session key after an unconfirmed write', () => {
     expect((await service.open(NEXT)).keyrings.map(keyring => keyring.id)).toEqual(['a', 'b']);
   });
 
+  it.each([
+    ['verifyPassword', (service: VaultService) => service.verifyPassword(PASSWORD)],
+    ['verifyPasswordRevision', (service: VaultService) => service.verifyPasswordRevision(PASSWORD)],
+    ['verifyEscrowedPassword', (service: VaultService) => service.verifyEscrowedPassword(PASSWORD)],
+  ])('never writes the vault from %s, even when it is in an older format', async (_name, check) => {
+    const { service, repository, secureStore } = await olderFormat();
+    const before = await secureStore.getItem(SecureKey.VAULT);
+    const write = jest.spyOn(repository, 'write');
+
+    await check(service);
+    expect(write).not.toHaveBeenCalled();
+    expect(await secureStore.getItem(SecureKey.VAULT)).toBe(before);
+
+    // The locked unlock paths still re-save it.
+    await service.open(PASSWORD);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it('drops a key derived by a check that was called before a lock', async () => {
     const { service } = setup();
 
