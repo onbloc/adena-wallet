@@ -313,6 +313,7 @@ const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapR
     <BottomSheet
       visible={Boolean(review)}
       title={current?.title ?? ''}
+      titleVariant='section'
       description={current?.providerLabel}
       hideClose
       dismissible={!confirming}

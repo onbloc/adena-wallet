@@ -192,6 +192,7 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         value={props.query}
         onChangeText={props.onChangeQuery}
         placeholder='Search tokens, NFTs, and wallets'
+        shape='pill'
         autoFocus
         autoCapitalize='none'
         autoCorrect={false}

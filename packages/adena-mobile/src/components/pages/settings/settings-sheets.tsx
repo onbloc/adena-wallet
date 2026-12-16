@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
 import { Icon, Switch, Text } from '../../atoms';
-import { BottomSheet } from '../../molecules';
+import { BottomSheet, SheetTitleVariant } from '../../molecules';
 import { styles, useSheetStyles } from './settings.styles';
 
 export interface SettingsOptionView {
@@ -101,13 +101,14 @@ export interface ToggleSheetProps {
   onClose: () => void;
   // Switch before the title with the description under both, instead of a trailing switch.
   leadingSwitch?: boolean;
+  titleVariant?: SheetTitleVariant;
 }
 
-export const ToggleSheet = ({ visible, title, toggles, onClose, leadingSwitch = false }: ToggleSheetProps): ReactElement => {
+export const ToggleSheet = ({ visible, title, titleVariant, toggles, onClose, leadingSwitch = false }: ToggleSheetProps): ReactElement => {
   const sheetStyles = useSheetStyles();
 
   return (
-    <BottomSheet visible={visible} title={title} onClose={onClose}>
+    <BottomSheet visible={visible} title={title} titleVariant={titleVariant} onClose={onClose}>
       <View style={leadingSwitch ? undefined : styles.options}>
         {toggles.map(toggle => (leadingSwitch
           ? (

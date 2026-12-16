@@ -219,6 +219,7 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
         <ToggleSheet
           visible={sheet === SettingsSheet.FACE_ID}
           title={biometrics.label}
+          titleVariant='section'
           leadingSwitch
           onClose={close}
           toggles={[
