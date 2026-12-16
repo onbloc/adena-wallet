@@ -184,40 +184,37 @@ describe('Android overlay inject sheet', () => {
       expect(native.canOpenInPackage).not.toHaveBeenCalled();
     });
 
-    it('warns about an https callback on any API level unless the launching package opens it', async () => {
-      await renderSignTx('com.android.chrome', 'https://dapp.example.com/cb');
-      expect(screen.getByText(WARNING)).toBeTruthy();
-      screen.unmount();
-
+    it('warns about an https callback even when the launching package opens it, and never pins it', async () => {
       native.canOpenInPackage.mockReturnValue(true);
-      await renderSignTx('com.android.chrome', 'https://dapp.example.com/cb');
-      expect(screen.queryByText(WARNING)).toBeNull();
+      await renderSignTx('com.example.dapp', 'https://dapp.example.com/cb');
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), false);
     });
 
-    it.each([
-      ['pins a sign-arbitrary answer to the launcher when it opens the callback', true],
-      ['warns about a sign-arbitrary answer the launcher cannot be confirmed to open', false],
-    ])('%s', async (_name, launcherOpens) => {
-      native.canOpenInPackage.mockReturnValue(launcherOpens);
+    it('warns about a sign-arbitrary answer: its https callback is never pinned to the launcher', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
       const env = createTestContainer();
       const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const network = env.container.networkService.getCurrentNetwork();
 
       env.container.walletService.lock();
-      env.container.connectedAppService.touch('https://dapp.example.com', { name: 'Example' }, account.id, network.id, 'com.android.chrome');
+      env.container.connectedAppService.touch('https://dapp.example.com', { name: 'Example' }, account.id, network.id, 'com.example.dapp');
       await renderSheet(env.container, request({
         method: 'sign-arbitrary',
         callback: 'https://dapp.example.com/cb',
         expiresAt: Date.now() + 600_000,
         params: { signer: env.container.accountService.getAddress(account, network), data: 'Sign in to Example', purpose: 'auth/SignIn' },
-      }), 'com.android.chrome');
+      }), 'com.example.dapp');
       await screen.findByRole('button', { name: 'Sign' });
 
-      expect(Boolean(screen.queryByText(WARNING))).toBe(!launcherOpens);
+      expect(screen.getByText(WARNING)).toBeTruthy();
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), launcherOpens);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), false);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
     });
 

@@ -68,23 +68,30 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
             openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, false))
   }
 
-  // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility).
-  override fun canOpenInPackage(callbackUrl: String, packageName: String): Boolean =
-      isAllowedCallback(callbackUrl) && packageIntents(Uri.parse(callbackUrl), packageName).any { resolves(reactApplicationContext, it) }
+  // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility),
+  // and always for https, which is never delivered to the launcher.
+  override fun canOpenInPackage(callbackUrl: String, packageName: String): Boolean {
+    if (!isAllowedCallback(callbackUrl)) return false
+    val uri = Uri.parse(callbackUrl)
+    return !isHttps(uri) && packageIntents(uri, packageName).any { resolves(reactApplicationContext, it) }
+  }
 
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }
 
-  // Any app can claim an app scheme, and a user-chosen handler may open https unverified, so the answer goes to the
-  // launching package first. Launched directly: a package query can miss a launcher hidden by package visibility.
-  // Otherwise (no launcher, or it does not open the link) only BROWSABLE handlers may, unless pinnedOnly.
-  // False when nothing opened.
+  // Any app can claim an app scheme, so an app-scheme answer goes to the launching package first. Launched directly:
+  // a package query can miss a launcher hidden by package visibility. https is bound to its origin, so it only goes
+  // to the domain's verified app or a browser and never counts as pinned. Otherwise only BROWSABLE handlers may open
+  // it, unless pinnedOnly. False when nothing opened.
   private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
-    if (callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
+    val https = isHttps(uri)
+    if (!https && callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
     if (pinnedOnly) return false
     return startQuietly(context, Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
   }
+
+  private fun isHttps(uri: Uri): Boolean = uri.scheme.equals("https", ignoreCase = true)
 
   // Intents only packageName opens for uri: a BROWSABLE component first, then any exported VIEW handler.
   private fun packageIntents(uri: Uri, packageName: String): Sequence<Intent> = sequenceOf(

@@ -43,18 +43,15 @@ describe('isAnswerPinned', () => {
     expect(mockNative.current!.canOpenInPackage).not.toHaveBeenCalled();
   });
 
-  it('pins Android https on any API level only when the launching package opens it itself', () => {
-    // A user-chosen handler may open https without App Links verification, also on Android 12+.
-    onAndroid(34);
-    expect(isAnswerPinned({ callbackUrl: HTTPS })).toBe(false);
-    expect(isAnswerPinned({ callbackUrl: 'HTTPS://dapp.example.com/cb', callerPackage: 'com.android.chrome' })).toBe(true);
-    expect(mockNative.current!.canOpenInPackage).toHaveBeenCalledWith('HTTPS://dapp.example.com/cb', 'com.android.chrome');
+  it('never pins Android https, even when the launching package opens it: it need not own the host', () => {
+    // A user may also let an unverified app open the link, on any API level.
+    for (const api of [30, 34]) {
+      onAndroid(api);
+      expect(isAnswerPinned({ callbackUrl: HTTPS })).toBe(false);
+      expect(isAnswerPinned({ callbackUrl: 'HTTPS://dapp.example.com/cb', callerPackage: 'com.example.dapp' })).toBe(false);
+    }
 
-    // Not confirmed, e.g. package visibility hides the launcher.
-    mockNative.current!.canOpenInPackage.mockReturnValue(false);
-    expect(isAnswerPinned({ callbackUrl: HTTPS, callerPackage: 'com.example.dapp' })).toBe(false);
-    onAndroid(30);
-    expect(isAnswerPinned({ callbackUrl: HTTPS, callerPackage: 'com.example.dapp' })).toBe(false);
+    expect(mockNative.current!.canOpenInPackage).not.toHaveBeenCalled();
   });
 
   it('never pins an app scheme on iOS', () => {

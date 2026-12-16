@@ -5,10 +5,11 @@ import { TurboModuleRegistry } from 'react-native';
 // Every call names the sheet by the token it received in its launch options.
 export interface Spec extends TurboModule {
   // Opens the callback URL (never returned as an activity result) and closes that sheet; resolves false, leaving the
-  // sheet open, when nothing could open it. The callback goes to the launching package when it opens it, else
-  // (pinnedOnly false) to any BROWSABLE handler.
+  // sheet open, when nothing could open it. An app-scheme callback goes to the launching package when it opens it,
+  // else (pinnedOnly false) to any BROWSABLE handler; https only to its domain's app or a browser (never pinned).
   complete(sheetToken: string, callbackUrl: string, pinnedOnly: boolean): Promise<boolean>;
-  // True when packageName itself has an activity that opens callbackUrl; false when package visibility hides it.
+  // True when packageName itself has an activity that opens an app-scheme callbackUrl; false when package visibility
+  // hides it, and always for https.
   canOpenInPackage(callbackUrl: string, packageName: string): boolean;
   dismiss(sheetToken: string): void;
   // Opens a callback from the main app (QR requests): BROWSABLE targets only, as there is no verified caller.

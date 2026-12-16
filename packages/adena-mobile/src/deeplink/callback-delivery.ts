@@ -16,9 +16,9 @@ const launcherOpens = (callbackUrl: string, callerPackage: string): boolean => {
 };
 
 // True when no app but the requester can receive an answer sent to the callback. On Android any app can register an
-// app scheme, and a user-chosen handler may open https without App Links verification, so either counts only when the
-// launching package opens it itself (native then sends it there only). Unconfirmed (e.g. hidden by package
-// visibility) means not pinned, so the review warns.
+// app scheme, so it counts only when the launching package opens it itself (native then sends it there only);
+// unconfirmed (e.g. hidden by package visibility) means not pinned. Android https is never pinned: a user may let an
+// unverified app open the link, and a launcher that opens it need not own the host the answer is bound to.
 export const isAnswerPinned = (target: AnswerTarget): boolean => {
   const { callbackUrl, callerPackage } = target;
 
@@ -32,6 +32,10 @@ export const isAnswerPinned = (target: AnswerTarget): boolean => {
 
   if (Platform.OS !== 'android') {
     return isPinnedByTransport(target);
+  }
+
+  if (/^https:/i.test(callbackUrl)) {
+    return false;
   }
 
   return Boolean(callerPackage) && launcherOpens(callbackUrl, callerPackage!);
