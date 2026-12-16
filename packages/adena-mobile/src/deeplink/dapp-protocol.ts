@@ -19,10 +19,11 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  * sign-arbitrary takes params { signer, data, purpose } and needs an https callback: its origin is bound
  * into the signed document.
  *
- * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
- * the request (the one that connected) when that package opens it. Otherwise (iOS, QR, a browser launcher; also https
- * before Android 12, where unverified apps may claim links) a sign-transaction answer, a broadcastable tx, is warned
- * about before approval and then opened by any handler.
+ * Any installed app can register an app scheme, and on Android a user-chosen handler may open https without App Links
+ * verification, so on Android an answer goes to the package that launched the request (the one that connected) when
+ * that package opens it. Otherwise (an app scheme on iOS, QR, an Android launcher that does not open the link or that
+ * Adena cannot see) a sign-transaction or sign-arbitrary answer, which holds a signature, is warned about before
+ * approval and then opened by any handler.
  */
 export const PROTOCOL_VERSION = 1;
 export const REQUEST_HOST = 'request';

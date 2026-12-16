@@ -6,9 +6,6 @@ import { AnswerTarget, isPinnedByTransport } from './answer-target';
 
 export { PACKAGE_NAME_PATTERN } from './answer-target';
 
-// Android 12 (API 31) opens https links only in a browser or an app the domain verified.
-const VERIFIED_WEB_LINKS_API = 31;
-
 const launcherOpens = (callbackUrl: string, callerPackage: string): boolean => {
   try {
     return NativeAdenaInjectSheet?.canOpenInPackage(callbackUrl, callerPackage) === true;
@@ -18,8 +15,10 @@ const launcherOpens = (callbackUrl: string, callerPackage: string): boolean => {
   }
 };
 
-// True when no app but the requester can receive an answer sent to the callback. Any app can register an app scheme,
-// so it counts only on Android when the launching package opens it itself (native then sends it there only).
+// True when no app but the requester can receive an answer sent to the callback. On Android any app can register an
+// app scheme, and a user-chosen handler may open https without App Links verification, so either counts only when the
+// launching package opens it itself (native then sends it there only). Unconfirmed (e.g. hidden by package
+// visibility) means not pinned, so the review warns.
 export const isAnswerPinned = (target: AnswerTarget): boolean => {
   const { callbackUrl, callerPackage } = target;
 
@@ -33,10 +32,6 @@ export const isAnswerPinned = (target: AnswerTarget): boolean => {
 
   if (Platform.OS !== 'android') {
     return isPinnedByTransport(target);
-  }
-
-  if (/^https:/i.test(callbackUrl)) {
-    return Number(Platform.Version) >= VERIFIED_WEB_LINKS_API;
   }
 
   return Boolean(callerPackage) && launcherOpens(callbackUrl, callerPackage!);

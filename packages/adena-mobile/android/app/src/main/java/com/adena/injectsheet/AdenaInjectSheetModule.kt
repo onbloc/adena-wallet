@@ -68,35 +68,29 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
             openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, false))
   }
 
+  // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility).
   override fun canOpenInPackage(callbackUrl: String, packageName: String): Boolean =
-      isAllowedCallback(callbackUrl) && packageIntent(reactApplicationContext, Uri.parse(callbackUrl), packageName) != null
+      isAllowedCallback(callbackUrl) && packageIntents(Uri.parse(callbackUrl), packageName).any { resolves(reactApplicationContext, it) }
 
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }
 
-  // Any app can claim an app scheme, so an app callback goes to the launching package when that package opens it.
-  // Otherwise (a browser launched it, or pinnedOnly is false after a warning) only BROWSABLE handlers may open it.
-  // https reaches its domain's verified app or a browser. False when nothing opened.
+  // Any app can claim an app scheme, and a user-chosen handler may open https unverified, so the answer goes to the
+  // launching package first. Launched directly: a package query can miss a launcher hidden by package visibility.
+  // Otherwise (no launcher, or it does not open the link) only BROWSABLE handlers may, unless pinnedOnly.
+  // False when nothing opened.
   private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
-    val https = uri.scheme.equals("https", ignoreCase = true)
-    if (!https && callerPackage != null) {
-      val pinned = packageIntent(context, uri, callerPackage)
-      if (pinned != null && startQuietly(context, pinned)) return true
-    }
-    if (!https && pinnedOnly) return false
-    val browsable = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-    if (startQuietly(context, browsable)) return true
-    return https && callerPackage != null && startQuietly(context, Intent(Intent.ACTION_VIEW, uri).setPackage(callerPackage))
+    if (callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
+    if (pinnedOnly) return false
+    return startQuietly(context, Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
   }
 
-  // An intent only packageName opens for uri: a BROWSABLE component first, then any exported VIEW handler.
-  // The launching app is visible to Adena without a <queries> entry, as it started Adena's activity.
-  private fun packageIntent(context: Context, uri: Uri, packageName: String): Intent? {
-    val browsable = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(packageName)
-    val plain = Intent(Intent.ACTION_VIEW, uri).setPackage(packageName)
-    return listOf(browsable, plain).firstOrNull { resolves(context, it) }
-  }
+  // Intents only packageName opens for uri: a BROWSABLE component first, then any exported VIEW handler.
+  private fun packageIntents(uri: Uri, packageName: String): Sequence<Intent> = sequenceOf(
+      Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(packageName),
+      Intent(Intent.ACTION_VIEW, uri).setPackage(packageName),
+  )
 
   @Suppress("DEPRECATION")
   private fun resolves(context: Context, intent: Intent): Boolean =

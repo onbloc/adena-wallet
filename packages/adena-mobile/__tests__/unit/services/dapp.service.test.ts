@@ -861,6 +861,47 @@ describe('DappService', () => {
       expect(readResponse(service.fail(request, error)).data).toBeUndefined();
     });
 
+    it('checks the answer target once per reviewed request, so re-renders keep what the review showed', async () => {
+      const { service, appTx, pinned } = await setupApp('com.example.dapp');
+      const request = appTx();
+
+      pinned.mockReturnValue(true);
+      expect(service.resolveContext(request).unprotectedCallback).toBeUndefined();
+      pinned.mockReturnValue(false);
+      expect(service.resolveContext(request).unprotectedCallback).toBeUndefined();
+      expect(pinned).toHaveBeenCalledTimes(1);
+
+      // Another request is checked on its own.
+      expect(service.resolveContext(appTx({ id: 'req-2' })).unprotectedCallback).toBe(APP_CALLBACK);
+      expect(pinned).toHaveBeenCalledTimes(2);
+    });
+
+    it('flags and re-checks a sign-arbitrary answer: its signature is bound to the dApp origin', async () => {
+      const { container, service, signRequest, pinned, account, network } = await setupApp('com.android.chrome');
+      const signArbitrary = jest.spyOn(container.transactionService, 'signArbitrary');
+      const fromBrowser = (id: string) => ({ ...signRequest({}, { id }), callerPackage: 'com.android.chrome' }) as DappSignArbitraryRequest;
+
+      container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id, 'com.android.chrome');
+      const warned = fromBrowser('sign-1');
+      const warnedContext = service.resolveContext(warned);
+
+      expect(warnedContext.unprotectedCallback).toBe(`${ORIGIN}/cb`);
+      expect(readResponse(await service.approveSignArbitrary(warned, warnedContext)).data.signature).toEqual(expect.anything());
+
+      const request = fromBrowser('sign-2');
+
+      pinned.mockReturnValue(true);
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      pinned.mockReturnValue(false);
+      const error = await catchError(() => service.approveSignArbitrary(request, context));
+
+      expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
+      expect(signArbitrary).toHaveBeenCalledTimes(1);
+      expect(service.isProcessed(request)).toBe(false);
+    });
+
     it('still signs a warned request whose answer became pinned meanwhile', async () => {
       const { service, appTx, pinned } = await setupApp('com.example.dapp');
       const request = appTx();

@@ -5,6 +5,7 @@ import { Linking, TextInputInstance } from 'react-native';
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
+import { carriesSignature } from '../../deeplink/answer-target';
 import { useContainer } from '../../di/container-provider';
 import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
@@ -242,8 +243,8 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     if (approved || answered) {
       setPassword('');
       setDone(true);
-      // A signed tx reviewed without a warning must reach the launching package only, as it did at review.
-      answer(answered, request?.method === DappMethod.SIGN_TRANSACTION && !context?.unprotectedCallback);
+      // A signed answer reviewed without a warning must reach the launching package only, as it did at review.
+      answer(answered, Boolean(request && carriesSignature(request.method)) && !context?.unprotectedCallback);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.

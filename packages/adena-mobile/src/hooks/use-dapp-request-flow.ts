@@ -71,7 +71,7 @@ export interface DappRequestFlow {
   draftFee: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
   feeWarning: string | undefined;
-  // Set when the signed transaction is returned through a link another app could open; approval stays possible.
+  // Set when the signed response is returned through a link another app could open; approval stays possible.
   callbackWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
   expandedCode: string[];
@@ -94,7 +94,7 @@ const requestDigest = (request: DappRequest | null): string =>
 
 const PRICE_STALE_MS = 30_000;
 
-export const CALLBACK_WARNING = 'The signed transaction is returned through a link that another installed app could also open. Approve only if you trust the apps on this device.';
+export const CALLBACK_WARNING = 'The signed response is returned through a link that another installed app could also open. Approve only if you trust the apps on this device.';
 
 export const useDappRequestFlow = (request: DappRequest | null, options: DappRequestFlowOptions): DappRequestFlow => {
   const { dappService, tokenService, priceService } = useContainer();

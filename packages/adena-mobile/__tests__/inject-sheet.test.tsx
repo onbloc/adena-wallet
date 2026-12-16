@@ -184,15 +184,41 @@ describe('Android overlay inject sheet', () => {
       expect(native.canOpenInPackage).not.toHaveBeenCalled();
     });
 
-    it('warns about an https callback before Android 12, and not after', async () => {
-      jest.spyOn(Platform, 'Version', 'get').mockReturnValue(30);
+    it('warns about an https callback on any API level unless the launching package opens it', async () => {
       await renderSignTx('com.android.chrome', 'https://dapp.example.com/cb');
       expect(screen.getByText(WARNING)).toBeTruthy();
       screen.unmount();
 
-      jest.spyOn(Platform, 'Version', 'get').mockReturnValue(31);
+      native.canOpenInPackage.mockReturnValue(true);
       await renderSignTx('com.android.chrome', 'https://dapp.example.com/cb');
       expect(screen.queryByText(WARNING)).toBeNull();
+    });
+
+    it.each([
+      ['pins a sign-arbitrary answer to the launcher when it opens the callback', true],
+      ['warns about a sign-arbitrary answer the launcher cannot be confirmed to open', false],
+    ])('%s', async (_name, launcherOpens) => {
+      native.canOpenInPackage.mockReturnValue(launcherOpens);
+      const env = createTestContainer();
+      const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const network = env.container.networkService.getCurrentNetwork();
+
+      env.container.walletService.lock();
+      env.container.connectedAppService.touch('https://dapp.example.com', { name: 'Example' }, account.id, network.id, 'com.android.chrome');
+      await renderSheet(env.container, request({
+        method: 'sign-arbitrary',
+        callback: 'https://dapp.example.com/cb',
+        expiresAt: Date.now() + 600_000,
+        params: { signer: env.container.accountService.getAddress(account, network), data: 'Sign in to Example', purpose: 'auth/SignIn' },
+      }), 'com.android.chrome');
+      await screen.findByRole('button', { name: 'Sign' });
+
+      expect(Boolean(screen.queryByText(WARNING))).toBe(!launcherOpens);
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), launcherOpens);
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
     });
 
     it('refuses to sign when the launching package stops opening the callback before signing', async () => {

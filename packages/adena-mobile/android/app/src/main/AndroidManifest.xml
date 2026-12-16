@@ -8,6 +8,15 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Lets the review confirm that a launching browser opens an https callback itself (package visibility). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
       android:name=".MainApplication"
       android:label="@string/app_name"
