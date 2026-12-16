@@ -7,19 +7,25 @@ import { TransactionPendingError } from '../../../../src/core/errors';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
-import { PENDING_NOTICE, PENDING_POLL_INTERVAL_MS, REPLACEABLE_NOTICE } from '../../../../src/hooks/use-pending-broadcast';
+import {
+  PENDING_NOTICE,
+  PENDING_POLL_ATTEMPTS,
+  PENDING_POLL_INTERVAL_MS,
+  REPLACEABLE_NOTICE,
+  UNCONFIRMED_NOTICE,
+} from '../../../../src/hooks/use-pending-broadcast';
 import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
-import { PendingReconciliation } from '../../../../src/services/transaction.service';
+import { PendingReconciliation, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
+import { journaling } from '../../../helpers/pending-journal';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createSettlementFeed, createStackNavigation } from '../../../helpers/stack-navigation';
-import { journaling } from '../../../helpers/pending-journal';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const FIRST = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -30,16 +36,18 @@ const ITEM: NftItem = { collectionId: 'c', packagePath: 'gno.land/r/demo/nft', n
 const OTHER_NETWORK = { ...NETWORK, id: 'other', feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } };
 let currentNetwork = NETWORK;
 
-const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } => {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
 
-  return { promise, resolve };
+  return { promise, resolve, reject };
 };
 
-const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1self') => {
+const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1self', repository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore())) => {
   const nftService = {
     createTransferDraft: jest.fn((_account: unknown, _network: unknown, _item: unknown, toAddress: string): TransactionDraft => (
       { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ toAddress }], fee: { gasWanted: '0', gasFee: '' }, memo: '' })),
@@ -53,11 +61,10 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     onPendingSettled: settlements.onPendingSettled,
   };
-  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore());
   const { Wrapper } = createWrapper({
     nftService,
-    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
-    pendingBroadcastRepository,
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, repository) },
+    pendingBroadcastRepository: repository,
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => ownAddress },
     networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK] },
     addressBookService: { getEntriesFor: () => [] },
@@ -74,7 +81,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     </SafeAreaProvider>,
   );
 
-  return { transactionService, navigation, settlements };
+  return { transactionService, navigation, settlements, repository };
 };
 
 describe('SendNftScreen', () => {
@@ -274,6 +281,292 @@ describe('SendNftScreen', () => {
 
       expect(navigation.popToTop).toHaveBeenCalledTimes(1);
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+    });
+
+    describe.each([
+      ['accepted into the mempool', (hash: string) => Promise.resolve({ hash, height: '0', committed: false })],
+      ['of unknown outcome', (hash: string) => Promise.reject(new TransactionPendingError(hash))],
+    ])('when a replacement %s shares its record with an earlier tx', (_label, outcome) => {
+      // An earlier tx this screen did not send, off chain with its sequence still current.
+      const replace = async () => {
+        const repository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore());
+
+        repository.add({ hashes: ['ORIGINAL'], accountId: ACCOUNT.id, chainId: NETWORK.chainId, createdAt: 0, sequence: '3', accountNumber: '7' });
+        const env = await setup({}, 'g1self', repository);
+
+        env.transactionService.reconcilePending.mockResolvedValue({ status: 'replaceable', sequence: '3', settled: [] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+        expect(screen.getByText(REPLACEABLE_NOTICE)).toBeTruthy();
+
+        // Like TransactionService, the replacement's hash joins the original's record.
+        env.transactionService.signAndBroadcast.mockImplementationOnce(() => {
+          const [record] = repository.list(ACCOUNT.id, NETWORK.chainId);
+
+          repository.update({ ...record, hashes: [...record.hashes, 'REPLACEMENT'] });
+          return outcome('REPLACEMENT');
+        });
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        expect(env.transactionService.signAndBroadcast.mock.calls[0][3]).toEqual(expect.objectContaining({ replacePending: true }));
+
+        return env;
+      };
+
+      it('says the earlier tx confirmed and stays open when only the original commits', async () => {
+        const { transactionService, navigation } = await replace();
+
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'ORIGINAL', status: 'committed', hash: 'ORIGINAL' }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+        // The NFT is still here, so it can be sent again.
+        expect(screen.queryByText(REPLACEABLE_NOTICE)).toBeNull();
+        expect(screen.getByRole('button', { name: 'Review transfer' }).props.accessibilityState?.disabled).toBeFalsy();
+      });
+
+      it('reports the NFT sent and closes when the replacement commits', async () => {
+        const { transactionService, navigation } = await replace();
+
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'ORIGINAL', status: 'committed', hash: 'REPLACEMENT' }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+        expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      });
+
+      it('reports nothing as sent while neither commits', async () => {
+        const { transactionService, navigation } = await replace();
+
+        transactionService.reconcilePending.mockResolvedValue({ status: 'pending', settled: [] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS * PENDING_POLL_ATTEMPTS));
+
+        expect(screen.getByText(UNCONFIRMED_NOTICE)).toBeTruthy();
+        expect(useToastStore.getState().toast?.message).not.toBe('NFT sent');
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+      });
+    });
+
+    it('reports the NFT sent when its own earlier send commits instead of its replacement', async () => {
+      const { transactionService, navigation } = await setup();
+
+      transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('FIRST'));
+      await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      await act(() => jest.advanceTimersByTimeAsync(500));
+      transactionService.reconcilePending.mockResolvedValue({ status: 'replaceable', sequence: '3', settled: [] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('SECOND'));
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      await act(() => jest.advanceTimersByTimeAsync(500));
+      // Like TransactionService, the replacement joined the record of the send it replaced.
+      transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'FIRST', status: 'committed', hash: 'FIRST' }] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+    });
+
+    describe('when the replacement goes to another recipient', () => {
+      // FIRST is sent and left replaceable, then replaced with a transfer to SECOND.
+      const replaceRecipient = async () => {
+        const env = await setup();
+
+        env.transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('TO_FIRST'));
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        env.transactionService.reconcilePending.mockResolvedValue({ status: 'replaceable', sequence: '3', settled: [] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        // Like TransactionService, the replacement's hash joins the first transfer's record.
+        env.transactionService.signAndBroadcast.mockImplementationOnce(() => {
+          const [record] = env.repository.list(ACCOUNT.id, NETWORK.chainId);
+
+          env.repository.update({ ...record, hashes: [...record.hashes, 'TO_SECOND'] });
+          return Promise.reject(new TransactionPendingError('TO_SECOND'));
+        });
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), SECOND);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        expect(env.transactionService.signAndBroadcast.mock.calls[1][0].messages).toEqual([{ toAddress: SECOND }]);
+
+        return env;
+      };
+
+      it('says the earlier tx confirmed and stays open when only the transfer to the first recipient commits', async () => {
+        const { transactionService, navigation } = await replaceRecipient();
+
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'TO_FIRST', status: 'committed', hash: 'TO_FIRST' }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+      });
+
+      it('does not finish a send back to the first recipient that reuses its hash when the second transfer commits', async () => {
+        const { transactionService, navigation } = await replaceRecipient();
+
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+        // Re-signing the identical draft to FIRST yields its already tracked hash again.
+        transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('TO_FIRST'));
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(3);
+
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'TO_FIRST', status: 'committed', hash: 'TO_SECOND' }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(useToastStore.getState().toast?.message).toBe('Your previous transaction was confirmed.');
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+      });
+
+      it('reports the NFT sent and closes when the transfer to the new recipient commits', async () => {
+        const { transactionService, navigation } = await replaceRecipient();
+
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'TO_FIRST', status: 'committed', hash: 'TO_SECOND' }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+        expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe('when the earlier transfer settles while the response for a new recipient is in flight', () => {
+      type Response = ReturnType<typeof deferred<BroadcastResult>>;
+
+      const responses: [string, (response: Response) => void][] = [
+        ['accepted into the mempool', response => response.resolve({ hash: 'TO_SECOND', height: '0', committed: false })],
+        ['of unknown outcome', response => response.reject(new TransactionPendingError('TO_SECOND'))],
+      ];
+
+      // FIRST is left replaceable, then the transfer to SECOND is journaled and its response held.
+      const holdSecond = async () => {
+        const env = await setup();
+
+        env.transactionService.signAndBroadcast.mockRejectedValueOnce(new TransactionPendingError('TO_FIRST'));
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        env.transactionService.reconcilePending.mockResolvedValue({ status: 'replaceable', sequence: '3', settled: [] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        // Like TransactionService, the replacement's hash is journaled before its broadcast is answered.
+        const response = deferred<BroadcastResult>();
+
+        env.transactionService.signAndBroadcast.mockImplementationOnce((_draft: TransactionDraft, ...rest: unknown[]) => {
+          const [record] = env.repository.list(ACCOUNT.id, NETWORK.chainId);
+
+          env.repository.update({ ...record, hashes: [...record.hashes, 'TO_SECOND'] });
+          (rest[2] as SignAndBroadcastOptions | undefined)?.onSigned?.('TO_SECOND');
+          return response.promise;
+        });
+        await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), SECOND);
+        await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+
+        return { ...env, response };
+      };
+
+      const expectSettled = (navigation: { popToTop: jest.Mock }, repository: StoragePendingBroadcastRepository, toast: string | undefined): void => {
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+        expect(useToastStore.getState().toast?.message).toBe(toast);
+        expect(repository.list(ACCOUNT.id, NETWORK.chainId)).toEqual([]);
+        expect(screen.queryByText(PENDING_NOTICE)).toBeNull();
+        expect(screen.queryByText(REPLACEABLE_NOTICE)).toBeNull();
+        expect(screen.queryByTestId('review-confirm')).toBeNull();
+      };
+
+      it.each(responses)('does not finish or reopen it when this screen settles the record (%s)', async (_label, respond) => {
+        const { transactionService, navigation, repository, response } = await holdSecond();
+
+        // Like reconcilePending, settling the record removes it with every hash it holds.
+        transactionService.reconcilePending.mockImplementationOnce(async () => {
+          repository.remove(ACCOUNT.id, NETWORK.chainId, 'TO_FIRST');
+          return { status: 'none', settled: [{ id: 'TO_FIRST', status: 'committed', hash: 'TO_FIRST' }] };
+        });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        // The outcome waits for the screen to take the broadcast result.
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+
+        await act(async () => respond(response));
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expectSettled(navigation, repository, 'Your previous transaction was confirmed.');
+      });
+
+      it.each([
+        ...responses,
+        ['committed', (response: Response) => response.resolve({ hash: 'TO_SECOND', height: '5', committed: true })] as [string, (response: Response) => void],
+      ])('reports the NFT sent once when the transfer to the new recipient commits before its response (%s)', async (_label, respond) => {
+        const { transactionService, navigation, repository, response } = await holdSecond();
+
+        transactionService.reconcilePending.mockImplementationOnce(async () => {
+          repository.remove(ACCOUNT.id, NETWORK.chainId, 'TO_SECOND');
+          return { status: 'none', settled: [{ id: 'TO_FIRST', status: 'committed', hash: 'TO_SECOND' }] };
+        });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        // The outcome waits for the screen to take the broadcast result.
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+
+        await act(async () => respond(response));
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+        expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+        expect(repository.list(ACCOUNT.id, NETWORK.chainId)).toEqual([]);
+        expect(screen.queryByText(PENDING_NOTICE)).toBeNull();
+      });
+
+      it('reports the NFT sent once when the committed response arrives before any poll settles it', async () => {
+        const { navigation, response } = await holdSecond();
+
+        await act(async () => response.resolve({ hash: 'TO_SECOND', height: '5', committed: true }));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+
+        expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+        expect(useToastStore.getState().toast?.message).toBe('NFT sent');
+      });
+
+      it.each(responses)('does not reopen it when another reconcile settles the record first (%s)', async (_label, respond) => {
+        const { transactionService, navigation, repository, response } = await holdSecond();
+
+        // Another consumer (e.g. a dApp request) reconciles the same account and chain first.
+        repository.remove(ACCOUNT.id, NETWORK.chainId, 'TO_FIRST');
+        transactionService.reconcilePending.mockResolvedValue({ status: 'none', settled: [] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+        const toast = useToastStore.getState().toast?.message;
+
+        await act(async () => respond(response));
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+        expectSettled(navigation, repository, toast);
+      });
+
+      it.each(responses)('keeps waiting for it while the record is still pending (%s)', async (_label, respond) => {
+        const { navigation, repository, response } = await holdSecond();
+
+        await act(async () => respond(response));
+        await act(() => jest.advanceTimersByTimeAsync(500));
+
+        expect(navigation.popToTop).not.toHaveBeenCalled();
+        expect(repository.find(ACCOUNT.id, NETWORK.chainId, 'TO_SECOND')?.hashes).toEqual(['TO_FIRST', 'TO_SECOND']);
+        expect(screen.queryByTestId('review-confirm')).toBeNull();
+        expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
+      });
     });
 
     it('sends a replacement through the pinned path while the previous tx is replaceable', async () => {

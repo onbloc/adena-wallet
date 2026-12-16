@@ -20,9 +20,10 @@ export const PENDING_NOTICE = 'Your transaction was sent but is not confirmed ye
 export const UNCONFIRMED_NOTICE = 'We still couldn’t confirm your previous transaction. Sending stays paused until it is confirmed or fails. Check Activity, or reopen this screen to check again.';
 export const REPLACEABLE_NOTICE = 'Your previous transaction was not confirmed. Sending again replaces it, so only one can go through.';
 export const NOT_INCLUDED_MESSAGE = 'Your previous transaction was not sent. You can send again.';
+export const PREVIOUS_CONFIRMED_MESSAGE = 'Your previous transaction was confirmed.';
 
 const SETTLED_TOASTS: Record<SettledPending['status'], [string, StatusTone]> = {
-  committed: ['Your previous transaction was confirmed.', 'success'],
+  committed: [PREVIOUS_CONFIRMED_MESSAGE, 'success'],
   failed: ['The transaction failed. You can try again.', 'error'],
   not_included: [NOT_INCLUDED_MESSAGE, 'info'],
 };
@@ -131,7 +132,8 @@ const notifyOwner = (owner: Owner, item: SettledPending): void => {
 export const usePendingBroadcast = (
   account: Account | null,
   network: Network,
-  // Gets the committed hash, which may be another hash of the same record (e.g. the original, not its replacement).
+  // Gets the committed hash, which may be another hash of the same record (e.g. the original, not its replacement):
+  // a screen reports its own success only for a hash it submitted, and PREVIOUS_CONFIRMED_MESSAGE otherwise.
   onCommitted: (hash: string) => void,
   onSettled?: (status: SettledPending['status']) => void,
 ): PendingBroadcastGuard => {
