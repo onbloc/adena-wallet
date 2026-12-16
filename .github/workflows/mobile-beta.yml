@@ -52,7 +52,7 @@ jobs:
     environment: mobile-release
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
     concurrency:
-      group: mobile-tag-ios
+      group: mobile-beta-ios
       cancel-in-progress: false
     defaults:
       run:
@@ -154,7 +154,7 @@ jobs:
     environment: mobile-release
     # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
     concurrency:
-      group: mobile-tag-android
+      group: mobile-beta-android
       cancel-in-progress: false
     defaults:
       run:

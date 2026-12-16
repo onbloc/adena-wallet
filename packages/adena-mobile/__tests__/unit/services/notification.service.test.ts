@@ -307,6 +307,38 @@ describe('NotificationService', () => {
     expect(registrations[1].registration.token).toBe('token-2');
   });
 
+  it('registers again when the same install and token move to another push server', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    expect(registrations).toHaveLength(1);
+
+    mockAppEnv = 'prd';
+
+    try {
+      await service.sync();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].id).toBe(registrations[0].id);
+  });
+
+  it('registers again when the stored fingerprint predates the server key', async () => {
+    const { service, store, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const repository = new StorageNotificationSettingRepository(store);
+    const { server, ...legacy } = JSON.parse(repository.getSyncedFingerprint()!);
+
+    expect(server).toBeDefined();
+    repository.setSyncedFingerprint(JSON.stringify(legacy));
+    await service.sync();
+    expect(registrations).toHaveLength(2);
+  });
+
   it('unregisters when turned off or when the OS permission is revoked', async () => {
     const { service, api, push } = await setup();
 

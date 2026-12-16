@@ -2,7 +2,7 @@ import { sha256 } from '@cosmjs/crypto';
 import { toHex } from '@cosmjs/encoding';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
-import { APP_ENV } from '../config/endpoints';
+import { APP_ENV, REMOTE_RESOURCES } from '../config/endpoints';
 import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
@@ -251,7 +251,9 @@ export class NotificationService {
   private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
     const identity = this.identity();
     const registration = await this.buildRegistration(identity, settings);
-    const fingerprint = JSON.stringify({ installationId: identity.installationId, registration });
+    // The server is part of the key, so a build that talks to another push server registers again (and old keys never match).
+    const server = `${APP_ENV}:${REMOTE_RESOURCES.notificationApiBase}`;
+    const fingerprint = JSON.stringify({ installationId: identity.installationId, server, registration });
 
     if (fingerprint === synced) {
       return;

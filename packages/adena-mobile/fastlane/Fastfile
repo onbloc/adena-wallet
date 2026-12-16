@@ -1,4 +1,4 @@
-# QA/RC uploads run from .github/workflows/mobile-tag.yml; secrets come from the environment.
+# QA/RC uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
 require_relative 'lib/store_build_number'
 
 default_platform(:ios)
@@ -18,7 +18,7 @@ def build_number
   value
 end
 
-# Uploads are serialized per store (job concurrency in mobile-tag.yml), so a run
+# Uploads are serialized per store (job concurrency in mobile-beta.yml), so a run
 # that is not above the store's latest build is stale: a later run already shipped.
 def ensure_newer_than(store, latest)
   return if StoreBuildNumber.newer?(build_number, latest)
