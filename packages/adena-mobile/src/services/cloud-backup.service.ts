@@ -662,7 +662,7 @@ const newestFile = (files: CloudBackupFile[]): CloudBackupFile => [...files].sor
 // View-only accounts are not backed up, so they do not count either.
 // Ledger accounts are not backed up either.
 export const fingerprintOf = (accounts: Account[]): string => {
-  const layout = accounts.filter(account => isKeyAccount(account) && !isLedgerAccount(account)).map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
+  const layout = accounts.filter(isKeyAccount).filter(account => !isLedgerAccount(account)).map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
 
   return bytesToHex(sha256(new TextEncoder().encode(layout)));
 };

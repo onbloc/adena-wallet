@@ -516,7 +516,7 @@ export class DappService {
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
         // Runs again after a Ledger signature, before anything is journaled or sent.
-        ...(isLedgerAccount(account) && { beforeSign: () => this.assertStillValid(request) }),
+        ...(isLedgerAccount(account) && { beforeSign: (): void => this.assertStillValid(request) }),
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
         onSigned: (hash) => {
           this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });

@@ -10,7 +10,7 @@ import { useContainer } from '../../di/container-provider';
 import { BluetoothState } from '../../infrastructure/ledger/ledger-transport';
 import { LedgerCancelToken } from '../../services/ledger.service';
 import { loadLedgerAccountPage } from '../../services/ledger-account-preview';
-import { LedgerAccountsInput, ledgerAccountName } from '../../services/wallet.service';
+import { ledgerAccountName, LedgerAccountsInput } from '../../services/wallet.service';
 import { useToastStore } from '../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../utils/amount';
 

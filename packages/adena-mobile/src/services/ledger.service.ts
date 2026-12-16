@@ -460,16 +460,16 @@ export class LedgerService implements HardwareSignerSource {
 
     return this.queue.run(() => new Promise<T>((resolve, reject) => {
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let stopListening: (() => void) | undefined;
+      // Filled in below; `finish` may run before either is set.
+      const pending: { timer?: ReturnType<typeof setTimeout>; stopListening?: () => void } = {};
       const finish = (settle: () => void): void => {
         if (settled) {
           return;
         }
 
         settled = true;
-        clearTimeout(timer);
-        stopListening?.();
+        clearTimeout(pending.timer);
+        pending.stopListening?.();
 
         if (this.abortCurrent === abort) {
           this.abortCurrent = null;
@@ -489,8 +489,8 @@ export class LedgerService implements HardwareSignerSource {
       }
 
       this.abortCurrent = abort;
-      stopListening = token?.onCancel(() => abort(new LedgerError(LedgerErrorKind.CANCELLED)));
-      timer = setTimeout(() => abort(new LedgerError(LedgerErrorKind.TIMEOUT)), timeoutMs);
+      pending.stopListening = token?.onCancel(() => abort(new LedgerError(LedgerErrorKind.CANCELLED)));
+      pending.timer = setTimeout(() => abort(new LedgerError(LedgerErrorKind.TIMEOUT)), timeoutMs);
 
       task(() => !settled).then(
         value => finish(() => resolve(value)),

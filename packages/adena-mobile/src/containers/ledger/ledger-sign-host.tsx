@@ -1,4 +1,4 @@
-import React, { ReactElement, useEffect, useState } from 'react';
+import React, { ReactElement, useCallback, useSyncExternalStore } from 'react';
 import { Modal } from 'react-native';
 
 import { SheetPresentation } from '../../components/molecules';
@@ -10,12 +10,8 @@ import { LedgerActivity, LedgerPhase } from '../../services/ledger.service';
 // flows need no Ledger handling of their own. Cancel rejects the pending signature with nothing signed.
 export const LedgerSignHost = (): ReactElement | null => {
   const { ledgerService } = useContainer();
-  const [activity, setActivity] = useState<LedgerActivity>(() => ledgerService.getActivity());
-
-  useEffect(() => {
-    setActivity(ledgerService.getActivity());
-    return ledgerService.onActivity(setActivity);
-  }, [ledgerService]);
+  const subscribe = useCallback((listener: () => void) => ledgerService.onActivity(listener), [ledgerService]);
+  const activity: LedgerActivity = useSyncExternalStore(subscribe, () => ledgerService.getActivity());
 
   if (activity.phase === LedgerPhase.IDLE) {
     return null;

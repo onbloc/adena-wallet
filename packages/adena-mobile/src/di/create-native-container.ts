@@ -1,8 +1,8 @@
 import { Platform } from 'react-native';
 
 import { nativeHapticEngine } from '../infrastructure/haptics/native-haptic-engine';
-import { createFirebaseAppCheckTokenSource } from '../infrastructure/push/firebase-app-check';
 import { bleLedgerTransportFactory } from '../infrastructure/ledger/ble-ledger-transport';
+import { createFirebaseAppCheckTokenSource } from '../infrastructure/push/firebase-app-check';
 import { createFirebasePushMessaging } from '../infrastructure/push/firebase-push-messaging';
 import NativeAdenaBiometricVault from '../native/NativeAdenaBiometricVault';
 import NativeAdenaCloudBackup from '../native/NativeAdenaCloudBackup';
