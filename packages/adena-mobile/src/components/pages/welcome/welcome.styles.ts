@@ -5,6 +5,7 @@ export const HOLOGRAM_WIDTH = 394;
 export const HOLOGRAM_HEIGHT = 385;
 const HOLOGRAM_TOP = 52;
 const BRAND_OFFSET = 52;
+
 export const WORDMARK_WIDTH = 223;
 
 export const useStyles = makeStyles(() => ({
