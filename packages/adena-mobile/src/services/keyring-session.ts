@@ -81,7 +81,7 @@ export class KeyringSession {
   }
 
   // Ledger accounts read the key stored with the keyring; software keyrings derive it and wipe the private key.
-  getPublicKey(keyringId: string, hdIndex: number): Promise<Uint8Array> {
+  async getPublicKey(keyringId: string, hdIndex: number): Promise<Uint8Array> {
     return this.getKeyring(keyringId).getPublicKey(hdIndex);
   }
 

@@ -1,4 +1,5 @@
 import { createContainer } from '../../src/di/container';
+import { LedgerTransportFactory } from '../../src/infrastructure/ledger/ledger-transport';
 import { BiometricCredentialRepository } from '../../src/repositories/biometric-credential.repository';
 import { createCosmosModule } from '../../src/repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../../src/repositories/chain/gno/gno-module';
@@ -18,6 +19,9 @@ export const TEST_PASSWORD = 'correct horse battery';
 export const API_URL = 'https://api.onbloc.xyz';
 export const RESOURCE_BASE = 'https://raw.githubusercontent.com/onbloc/gno-token-resource/main';
 
+// Short waits so Ledger timeouts and polling settle quickly in tests.
+export const TEST_LEDGER_TIMING = { connectMs: 2_000, scanMs: 200, readMs: 2_000, signMs: 3_000, openAppMs: 2_000, pollMs: 5, stateSettleMs: 50 };
+
 // Small scrypt cost so backup tests stay fast; the limits accept it.
 export const createTestBackupCodec = (): BackupCodec =>
   new BackupCodec(new ScryptXChaChaVaultCipher({ N: 2 ** 10, r: 8, p: 1 }), { minN: 2 ** 10, maxN: 2 ** 18 });
@@ -35,6 +39,8 @@ export const createTestContainer = (options: {
   sameRuntime?: boolean;
   // Replaces the default (keychain-style) Transactions credential, e.g. with the Android vault one.
   transactionBiometrics?: (secureStore: MemorySecureStore) => BiometricCredentialRepository;
+  // A fake Bluetooth Ledger; without one Ledger accounts cannot sign.
+  ledgerTransport?: LedgerTransportFactory;
 } = {}) => {
   const secureStore = options.relaunch?.secureStore ?? new MemorySecureStore();
   const keyValueStore = options.relaunch?.keyValueStore ?? new MemoryKeyValueStore();
@@ -53,6 +59,8 @@ export const createTestContainer = (options: {
     transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),
     chainModules: [createGnoModule({ providerFactory: gno.factory, signedProbeProviderFactory: gno.factory, http }), createCosmosModule({ http })],
+    ledgerTransport: options.ledgerTransport,
+    ledgerTiming: TEST_LEDGER_TIMING,
   });
 
   return { container, secureStore, keyValueStore, gno, http, cloudBackupStore };

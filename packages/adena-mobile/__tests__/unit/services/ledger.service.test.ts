@@ -1,0 +1,262 @@
+import { Secp256k1, Secp256k1Signature, sha256 } from '@cosmjs/crypto';
+import { toBase64, toHex } from '@cosmjs/encoding';
+
+import { LedgerError, LedgerErrorKind } from '../../../src/crypto/ledger/ledger-errors';
+import { BluetoothPermission, BluetoothState } from '../../../src/infrastructure/ledger/ledger-transport';
+import { LedgerActivity, LedgerCancelToken, LedgerPhase, LedgerService } from '../../../src/services/ledger.service';
+import { createFakeLedger, createFakeLedgerTransport, FAKE_DEVICE, statusError } from '../../helpers/fake-ledger';
+import { TEST_LEDGER_TIMING } from '../../helpers/test-container';
+
+const SIGN_BYTES = new TextEncoder().encode('{"account_number":"7","chain_id":"test","fee":{"amount":[{"amount":"1","denom":"ugnot"}],"gas":"1"},"memo":"","msgs":[],"sequence":"3"}');
+const SIGN_INS = 0x02;
+
+const setup = async (options: Parameters<typeof createFakeLedger>[0] = {}, timing = TEST_LEDGER_TIMING) => {
+  const ledger = createFakeLedger(options);
+  const bluetooth = createFakeLedgerTransport(ledger);
+  const service = new LedgerService(bluetooth.factory, timing);
+  const key = await ledger.keyPairAt(0);
+  const activity: LedgerActivity[] = [];
+
+  service.onActivity(item => activity.push(item));
+
+  return { ledger, bluetooth, service, key, activity, request: { hdIndex: 0, publicKey: toBase64(key.publicKey), accountName: 'Ledger 1', deviceId: FAKE_DEVICE.id } };
+};
+
+const kindOf = async (promise: Promise<unknown>): Promise<string | undefined> => {
+  const error = await promise.then(() => undefined, (caught: unknown) => caught);
+
+  return error instanceof LedgerError ? error.kind : String(error);
+};
+
+const signRequests = (apdus: number[][]): number => apdus.filter(([cla, ins]) => cla === 0x55 && ins === SIGN_INS).length;
+
+describe('LedgerService', () => {
+  describe('sign', () => {
+    it('connects to the account\'s device, checks its key and returns the software signature for the same key', async () => {
+      const { service, ledger, bluetooth, key, request, activity } = await setup();
+      const signature = await service.sign(request, SIGN_BYTES);
+      const software = await Secp256k1.createSignature(sha256(SIGN_BYTES), key.privateKey);
+
+      expect(toHex(signature)).toBe(toHex(new Uint8Array([...software.r(32), ...software.s(32)])));
+      expect(await Secp256k1.verifySignature(Secp256k1Signature.fromFixedLength(signature), sha256(SIGN_BYTES), key.publicKey)).toBe(true);
+      expect(ledger.state.signed.map(bytes => toHex(bytes))).toEqual([toHex(SIGN_BYTES)]);
+      expect(bluetooth.control.connects).toBe(1);
+      expect(bluetooth.control.scans).toBe(0);
+      expect(activity.map(item => item.phase)).toEqual([LedgerPhase.CONNECTING, LedgerPhase.OPEN_APP, LedgerPhase.CONFIRM, LedgerPhase.IDLE]);
+      expect(service.getActivity().phase).toBe(LedgerPhase.IDLE);
+    });
+
+    it('reuses the open link for the next signature', async () => {
+      const { service, bluetooth, request } = await setup();
+
+      await service.sign(request, SIGN_BYTES);
+      await service.sign(request, SIGN_BYTES);
+      expect(bluetooth.control.connects).toBe(1);
+    });
+
+    it('refuses a device holding another seed before asking for approval', async () => {
+      const { service, ledger, request } = await setup({ mnemonic: 'legal winner thank year wave sausage worth useful legal winner thank yellow' });
+
+      expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.ACCOUNT_MISMATCH);
+      expect(signRequests(ledger.state.apdus)).toBe(0);
+    });
+
+    it.each<[number, LedgerErrorKind, string]>([
+      [0x6985, LedgerErrorKind.USER_REJECTED, 'USER_REJECTED'],
+      [0x6986, LedgerErrorKind.USER_REJECTED, 'USER_REJECTED'],
+      [0x6984, LedgerErrorKind.DATA_REJECTED, 'LEDGER_ERROR'],
+      [0x6988, LedgerErrorKind.DATA_REJECTED, 'LEDGER_ERROR'],
+    ])('reports status 0x%s from the device as %s', async (status, kind, code) => {
+      const { service, request, activity } = await setup({ signStatus: status });
+      const error = await service.sign(request, SIGN_BYTES).catch((caught: unknown) => caught);
+
+      expect(error).toMatchObject({ kind, code });
+      expect(activity[activity.length - 1].phase).toBe(LedgerPhase.IDLE);
+    });
+
+    it('waits for the device to be unlocked and the Cosmos app opened', async () => {
+      const { service, ledger, request, activity } = await setup({ locked: true, appName: 'BOLOS' });
+      const signing = service.sign(request, SIGN_BYTES);
+
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(activity.some(item => item.phase === LedgerPhase.OPEN_APP && item.locked)).toBe(true);
+      ledger.state.locked = false;
+      await new Promise(resolve => setTimeout(resolve, 30));
+      expect(activity[activity.length - 1]).toMatchObject({ phase: LedgerPhase.OPEN_APP, locked: false });
+      ledger.state.appName = 'Cosmos';
+
+      await expect(signing).resolves.toHaveLength(64);
+    });
+
+    it('times out when the Cosmos app is never opened, with nothing signed', async () => {
+      const { service, ledger, request } = await setup({ appName: 'Bitcoin' }, { ...TEST_LEDGER_TIMING, signMs: 100 });
+
+      expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.TIMEOUT);
+      expect(signRequests(ledger.state.apdus)).toBe(0);
+    });
+
+    it.each([
+      ['an outdated', { version: [1, 5, 2] as [number, number, number] }, LedgerErrorKind.APP_OUTDATED],
+      ['a test-mode', { testMode: true }, LedgerErrorKind.UNAVAILABLE],
+    ])('refuses %s Cosmos app', async (_label, options, kind) => {
+      const { service, request } = await setup(options);
+
+      expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(kind);
+    });
+
+    it('fails a signature whose link drops mid-request, then signs on retry over a new link', async () => {
+      const { service, ledger, bluetooth, request } = await setup({ holdSign: true });
+      const first = service.sign(request, SIGN_BYTES);
+
+      await ledger.whenSignHeld();
+      bluetooth.dropLink();
+      expect(await kindOf(first)).toBe(LedgerErrorKind.DISCONNECTED);
+      expect(ledger.state.signed).toHaveLength(0);
+
+      await expect(service.sign(request, SIGN_BYTES)).resolves.toHaveLength(64);
+      expect(bluetooth.control.connects).toBe(2);
+    });
+
+    it('cancels at once, closes the link and ignores the late device answer', async () => {
+      const { service, ledger, bluetooth, request, activity } = await setup({ holdSign: true });
+      const signing = service.sign(request, SIGN_BYTES);
+
+      await ledger.whenSignHeld();
+      service.cancel();
+      expect(await kindOf(signing)).toBe(LedgerErrorKind.CANCELLED);
+      expect(bluetooth.control.connections[0].closed()).toBe(true);
+      expect(activity[activity.length - 1].phase).toBe(LedgerPhase.IDLE);
+      ledger.releaseSign();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(ledger.state.signed).toHaveLength(0);
+    });
+
+    it('searches nearby when the account\'s device id is unknown', async () => {
+      const { service, bluetooth, request } = await setup();
+
+      await expect(service.sign({ ...request, deviceId: 'forgotten' }, SIGN_BYTES)).resolves.toHaveLength(64);
+      expect(bluetooth.control.scans).toBe(1);
+    });
+
+    it('reports no device when none is found', async () => {
+      const { service, bluetooth, request } = await setup();
+
+      bluetooth.control.devices = [];
+      expect(await kindOf(service.sign({ ...request, deviceId: undefined }, SIGN_BYTES))).toBe(LedgerErrorKind.NO_DEVICE);
+    });
+
+    it('reports a failed pairing instead of searching elsewhere', async () => {
+      const { service, bluetooth, request } = await setup();
+
+      bluetooth.control.connectError = Object.assign(new Error('pairing failed'), { name: 'PairingFailed' });
+      expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(LedgerErrorKind.PAIRING_FAILED);
+      expect(bluetooth.control.scans).toBe(0);
+    });
+
+    it('runs requests one at a time', async () => {
+      const { service, ledger, request } = await setup({ holdSign: true });
+      const first = service.sign(request, SIGN_BYTES);
+      const second = service.sign(request, SIGN_BYTES);
+
+      await ledger.whenSignHeld();
+      expect(signRequests(ledger.state.apdus)).toBe(2);
+      ledger.releaseSign();
+      await expect(first).resolves.toHaveLength(64);
+      await expect(second).resolves.toHaveLength(64);
+    });
+  });
+
+  describe('Bluetooth state', () => {
+    it.each<[string, Partial<{ state: BluetoothState; permission: BluetoothPermission }>, LedgerErrorKind]>([
+      ['off', { state: BluetoothState.POWERED_OFF }, LedgerErrorKind.BLUETOOTH_OFF],
+      ['unauthorized', { state: BluetoothState.UNAUTHORIZED }, LedgerErrorKind.PERMISSION_DENIED],
+      ['unsupported', { state: BluetoothState.UNSUPPORTED }, LedgerErrorKind.BLUETOOTH_UNSUPPORTED],
+      ['denied', { permission: BluetoothPermission.DENIED }, LedgerErrorKind.PERMISSION_DENIED],
+      ['blocked', { permission: BluetoothPermission.BLOCKED }, LedgerErrorKind.PERMISSION_DENIED],
+    ])('reports Bluetooth %s', async (_label, control, kind) => {
+      const { service, bluetooth, request } = await setup();
+
+      Object.assign(bluetooth.control, control);
+      expect(await kindOf(service.assertBluetoothReady())).toBe(kind);
+      expect(await kindOf(service.sign(request, SIGN_BYTES))).toBe(kind);
+      expect(bluetooth.control.connects).toBe(0);
+    });
+
+    it('waits for an unknown state to settle', async () => {
+      const { service, bluetooth } = await setup();
+
+      bluetooth.control.state = BluetoothState.UNKNOWN;
+      const ready = service.assertBluetoothReady();
+
+      await new Promise(resolve => setTimeout(resolve, 10));
+      bluetooth.setState(BluetoothState.POWERED_OFF);
+      expect(await kindOf(ready)).toBe(LedgerErrorKind.BLUETOOTH_OFF);
+    });
+
+    it('is unavailable without a transport', async () => {
+      const service = new LedgerService(null);
+
+      expect(service.available).toBe(false);
+      expect(await kindOf(service.sign({ hdIndex: 0, publicKey: 'x' }, SIGN_BYTES))).toBe(LedgerErrorKind.UNAVAILABLE);
+    });
+  });
+
+  describe('account picker requests', () => {
+    it('connects, waits for the app and reads five public keys at a time', async () => {
+      const { service, ledger } = await setup();
+
+      await expect(service.connect(FAKE_DEVICE)).resolves.toEqual(FAKE_DEVICE);
+      await service.waitForCosmosApp();
+      const accounts = await service.loadAccounts(5, 5);
+
+      expect(accounts.map(account => account.hdIndex)).toEqual([5, 6, 7, 8, 9]);
+      expect(accounts[0].publicKey).toBe(toBase64((await ledger.keyPairAt(5)).publicKey));
+      expect(signRequests(ledger.state.apdus)).toBe(0);
+    });
+
+    it('needs a connection to read accounts', async () => {
+      const { service } = await setup();
+
+      expect(await kindOf(service.loadAccounts(0, 5))).toBe(LedgerErrorKind.DISCONNECTED);
+    });
+
+    it('a token cancels only the requests it was given', async () => {
+      const { service, ledger, request } = await setup({ holdSign: true });
+      const token = new LedgerCancelToken();
+
+      await service.connect(FAKE_DEVICE);
+      const signing = service.sign(request, SIGN_BYTES);
+      const reading = service.loadAccounts(0, 5, token);
+
+      await ledger.whenSignHeld();
+      token.cancel();
+      ledger.releaseSign();
+      // The queued read settles as cancelled once it is its turn; the signature is not affected.
+      await expect(signing).resolves.toHaveLength(64);
+      expect(await kindOf(reading)).toBe(LedgerErrorKind.CANCELLED);
+    });
+
+    it('reports a locked device while waiting for the app', async () => {
+      const { service, ledger } = await setup({ locked: true });
+      const waiting: boolean[] = [];
+
+      await service.connect(FAKE_DEVICE);
+      const ready = service.waitForCosmosApp(({ locked }) => waiting.push(locked));
+
+      await new Promise(resolve => setTimeout(resolve, 20));
+      ledger.state.locked = false;
+      await ready;
+      expect(waiting[0]).toBe(true);
+    });
+
+    it('classifies an unexpected status from the device', async () => {
+      const { service, bluetooth } = await setup();
+
+      await service.connect(FAKE_DEVICE);
+      bluetooth.control.connections[0].send = async () => {
+        throw statusError(0x6e01);
+      };
+      expect(await kindOf(service.loadAccounts(0, 1))).toBe(LedgerErrorKind.APP_NOT_OPEN);
+    });
+  });
+});
