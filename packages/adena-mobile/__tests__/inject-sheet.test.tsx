@@ -184,18 +184,17 @@ describe('Android overlay inject sheet', () => {
       expect(native.canOpenInPackage).not.toHaveBeenCalled();
     });
 
-    it('warns about an https callback even when the launching package opens it, and never pins it', async () => {
-      native.canOpenInPackage.mockReturnValue(true);
+    it('shows no warning for an https callback and completes it pinned, whoever launched it', async () => {
       await renderSignTx('com.example.dapp', 'https://dapp.example.com/cb');
-      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(screen.queryByText(WARNING)).toBeNull();
+      expect(native.canOpenInPackage).not.toHaveBeenCalled();
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), false);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
     });
 
-    it('warns about a sign-arbitrary answer: its https callback is never pinned to the launcher', async () => {
-      native.canOpenInPackage.mockReturnValue(true);
+    it('completes a sign-arbitrary answer pinned, so native opens it only in the default browser', async () => {
       const env = createTestContainer();
       const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
       const network = env.container.networkService.getCurrentNetwork();
@@ -210,11 +209,11 @@ describe('Android overlay inject sheet', () => {
       }), 'com.example.dapp');
       await screen.findByRole('button', { name: 'Sign' });
 
-      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(screen.queryByText(WARNING)).toBeNull();
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), false);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
     });
 

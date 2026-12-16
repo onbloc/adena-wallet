@@ -38,11 +38,15 @@ describe('openDappCallback', () => {
 
     Platform.OS = 'android';
     expect(await openDappCallback(CALLBACK)).toBe(true);
-    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK);
+    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK, false);
     expect(openURL).not.toHaveBeenCalled();
 
     native.openBrowsable.mockResolvedValueOnce(false);
     expect(await openDappCallback(CALLBACK)).toBe(false);
+
+    // A signed answer reviewed without a warning: native opens https only in the default browser.
+    expect(await openDappCallback(CALLBACK, true)).toBe(true);
+    expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true);
   });
 
   it('opens the URL directly on iOS and reports a missing handler', async () => {

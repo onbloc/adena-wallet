@@ -62,10 +62,10 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     }
   }
 
-  override fun openBrowsable(callbackUrl: String, promise: Promise) {
+  override fun openBrowsable(callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
     promise.resolve(
         isAllowedCallback(callbackUrl) &&
-            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, false))
+            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, pinnedOnly))
   }
 
   // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility),
@@ -81,14 +81,30 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
   }
 
   // Any app can claim an app scheme, so an app-scheme answer goes to the launching package first. Launched directly:
-  // a package query can miss a launcher hidden by package visibility. https is bound to its origin, so it only goes
-  // to the domain's verified app or a browser and never counts as pinned. Otherwise only BROWSABLE handlers may open
-  // it, unless pinnedOnly. False when nothing opened.
+  // a package query can miss a launcher hidden by package visibility. https is bound to its origin and never goes to
+  // the launcher: pinnedOnly opens it only in the default browser, as an app may claim the link (even user-approved)
+  // without owning the host. Otherwise only BROWSABLE handlers may open it, unless pinnedOnly. False when nothing opened.
   private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
-    val https = isHttps(uri)
-    if (!https && callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
+    if (isHttps(uri)) {
+      if (!pinnedOnly) return startQuietly(context, browsable(uri))
+      val browser = defaultBrowser(context) ?: return false
+      return startQuietly(context, browsable(uri).setPackage(browser))
+    }
+    if (callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
     if (pinnedOnly) return false
-    return startQuietly(context, Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+    return startQuietly(context, browsable(uri))
+  }
+
+  private fun browsable(uri: Uri): Intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+
+  // The user's default browser: the default handler of an https link without a host, when it is one of the browsers
+  // (without a default the system chooser answers). Visible through the manifest's https <queries>.
+  @Suppress("DEPRECATION")
+  private fun defaultBrowser(context: Context): String? {
+    val probe = browsable(Uri.parse("https://"))
+    val pm = context.packageManager
+    val chosen = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName ?: return null
+    return chosen.takeIf { pkg -> pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).any { it.activityInfo.packageName == pkg } }
   }
 
   private fun isHttps(uri: Uri): Boolean = uri.scheme.equals("https", ignoreCase = true)

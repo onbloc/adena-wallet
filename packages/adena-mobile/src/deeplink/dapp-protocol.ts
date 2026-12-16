@@ -21,10 +21,10 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  *
  * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
  * the request (the one that connected) when that package opens it. https answers stay bound to their origin: on
- * Android they go only to the domain's verified app or a browser, but a user may let an unverified app open the link.
- * Otherwise (an app scheme on iOS, QR, an Android launcher that does not open the link or that Adena cannot see, and
- * any https callback on Android) a sign-transaction or sign-arbitrary answer, which holds a signature, is warned about
- * before approval and then opened by any handler.
+ * Android a sign-transaction or sign-arbitrary answer opens only in the default browser (not delivered without one),
+ * since a user may let an unverified app open the link. Otherwise (an app scheme on iOS, QR, an Android launcher that
+ * does not open the scheme or that Adena cannot see) such a signed answer is warned about before approval and then
+ * opened by any handler.
  */
 export const PROTOCOL_VERSION = 1;
 export const REQUEST_HOST = 'request';

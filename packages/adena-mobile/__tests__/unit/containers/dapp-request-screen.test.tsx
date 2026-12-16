@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { DappRequestPage, DappRequestPageProps } from '../../../src/components/pages';
 import { DappRequestScreen } from '../../../src/containers/main/dapp-request-screen';
@@ -8,11 +8,17 @@ import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/co
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest } from '../../../src/domain/dapp';
+import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
 import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
+
+jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({
+  __esModule: true,
+  default: { openBrowsable: jest.fn(async () => true), canOpenInPackage: jest.fn(() => false) },
+}));
 
 jest.mock('../../../src/components/pages', () => {
   const actual = jest.requireActual('../../../src/components/pages');
@@ -285,6 +291,30 @@ describe('DappRequestScreen', () => {
       expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb\?response=/);
       expect(readResponse(openURL.mock.calls[0][0]).data.signedTx).toEqual(expect.any(String));
       expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens a signed https answer from a QR request on Android only in the default browser', async () => {
+      const os = Platform.OS;
+      const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear();
+
+      Platform.OS = 'android';
+
+      try {
+        const { env, address } = await setupWallet();
+
+        connect(env);
+        activate({ method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } });
+        await renderScreen(DappRequestScreen, { env, client: client() });
+
+        expect(screen.queryByText(WARNING)).toBeNull();
+        await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
+        await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
+        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+        expect(openURL).not.toHaveBeenCalled();
+      }
+      finally {
+        Platform.OS = os;
+      }
     });
 
     it('shows no warning for an https callback', async () => {
