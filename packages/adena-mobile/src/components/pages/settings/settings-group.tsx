@@ -65,7 +65,7 @@ export const SettingsGroup = ({ title, children }: PropsWithChildren<{ title?: s
 
   return (
     <View style={styles.group}>
-      {title && <Text variant='row' color='secondary' accessibilityRole='header' style={styles.title}>{title}</Text>}
+      {title && <Text variant='row' color='secondary' accessibilityRole='header'>{title}</Text>}
       {/* Skipped (false/null) rows drop out here, so the last row never gets a trailing hairline. */}
       {/* eslint-disable-next-line @eslint-react/no-children-to-array */}
       {Children.toArray(children).filter(isValidElement).map((child, index, rows) => (
