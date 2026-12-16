@@ -179,6 +179,16 @@ describe('SendAmountScreen', () => {
     expect(screen.getByText('<$0.01')).toBeTruthy();
   });
 
+  it('discloses an unestimated storage deposit in the review', async () => {
+    const { transactionService } = await setup();
+
+    transactionService.estimateFee.mockResolvedValueOnce({ ...ESTIMATE, storageDepositUnknown: true });
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByText('Storage deposit not estimated')).toBeTruthy();
+  });
+
   it('broadcasts once when confirm is pressed twice before a re-render', async () => {
     const { transactionService, navigation } = await setup();
 

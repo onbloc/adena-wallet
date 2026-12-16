@@ -137,6 +137,8 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     private readonly providerFactory: GnoProviderFactory,
     private readonly feePolicy: GnoFeePolicy = DEFAULT_GNO_FEE_POLICY,
     signedSimulationEndpoints: readonly SignedSimulationEndpoint[] = BUILT_IN_SIGNED_SIMULATION_ENDPOINTS,
+    // Transport for signed probes that refuses redirects; without one, no probe is signed.
+    private readonly signedProbeProviderFactory?: GnoProviderFactory,
   ) {
     this.signedSimulationEndpoints = new Set(signedSimulationEndpoints.map(({ chainId, rpcUrl }) => endpointKey(chainId, rpcUrl)));
   }
@@ -303,31 +305,42 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     const chainPrice = await provider.getGasPrice().catch(() => null);
     const gasPrice = chainPrice ?? this.feePolicy.defaultGasPrice;
     const denom = network.nativeToken.denom;
-    const toEstimate = (gasUsed: bigint, storageDeposit = '0'): FeeEstimate => ({
+    // An unsigned read; the block limit caps every fee tier, static estimates included.
+    const maxGas = await this.blockMaxGas(provider);
+    const maxGasWanted = maxGas !== undefined && maxGas > 0n ? maxGas : undefined;
+    // An absent deposit was not measured, which is not the same as a zero deposit.
+    const toEstimate = (gasUsed: bigint, storageDeposit?: string): FeeEstimate => ({
       gasUsed: gasUsed.toString(),
-      storageDeposit,
+      ...(storageDeposit === undefined ? { storageDepositUnknown: true } : { storageDeposit }),
       gasPrice: new BigNumber(gasPrice.amount).dividedBy(gasPrice.gas).toFixed(),
       denom: network.feeToken.denom,
       policy: GNO_FEE_POLICY,
+      ...(maxGasWanted === undefined ? {} : { maxGasWanted: maxGasWanted.toString() }),
     });
 
-    // Code-bearing messages are only simulated with a real signature, which goes to built-in endpoints only.
-    // Without a key (locked overlay session) or on any other RPC, the extension's static gas table stands in.
+    // Code-bearing messages are only simulated with a real signature, which goes to built-in endpoints only and never
+    // follows a redirect. Without a key (locked overlay session), that transport or on any other RPC, the static table stands in.
     const signed = requiresSignedSimulation(draft.messages);
 
-    if (signed && (!signer.withKey || !this.signedSimulationEndpoints.has(endpointKey(draft.chainId, rpcUrl)))) {
-      return toEstimate(staticCodeGasUsed(draft.messages));
+    const probeProviderFactory = this.signedProbeProviderFactory;
+
+    if (signed && (!signer.withKey || !probeProviderFactory || !this.signedSimulationEndpoints.has(endpointKey(draft.chainId, rpcUrl)))) {
+      const staticGasUsed = staticCodeGasUsed(draft.messages);
+
+      // The table is a budget, not a measurement, and no tx may use more than the block allows.
+      return toEstimate(maxGasWanted !== undefined && staticGasUsed > maxGasWanted ? maxGasWanted : staticGasUsed);
     }
 
     // 1ugnot over the whole block gas: nodes with a gas price keep it out of the mempool, but only the
     // endpoint check above keeps the signed probe away from untrusted RPCs.
-    const probeFee: TransactionFee = { gasWanted: await this.simulationGasWanted(provider), gasFee: `1${denom}` };
+    const probeFee: TransactionFee = { gasWanted: this.simulationGasWanted(maxGas), gasFee: `1${denom}` };
 
     try {
+      const simulator = signed && probeProviderFactory ? await probeProviderFactory(rpcUrl) : provider;
       const tx = signed && signer.withKey
         ? await signer.withKey(async key => (await this.signGnoTx(provider, { ...draft, fee: probeFee }, key, network)).tx)
         : buildSimulationGnoTx(draft.messages, probeFee, draft.memo, signer.publicKey);
-      const simulation = await simulateGnoTx(provider, tx, denom);
+      const simulation = await simulateGnoTx(simulator, tx, denom);
       // The final fee can encode longer than the probe fee, and tx bytes are charged as gas.
       const sizeHeadroom = BigInt(feeSizeHeadroomBytes(probeFee, network.feeToken.denom) * this.feePolicy.txSizeCostPerByte);
 
@@ -342,21 +355,25 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     }
   }
 
-  // Gno rejects a probe whose gas_wanted exceeds the block's MaxGas, even when simulating.
-  private async simulationGasWanted(provider: GnoProvider): Promise<string> {
+  // Block.MaxGas (-1 when unbounded), or undefined when it cannot be read.
+  private async blockMaxGas(provider: GnoProvider): Promise<bigint | undefined> {
     try {
       const params = await provider.getConsensusParams(await provider.getBlockNumber());
-      const maxGas = BigInt(params.consensus_params.Block.MaxGas);
 
-      if (maxGas === -1n) {
-        return this.feePolicy.unboundedSimulationGasWanted;
-      }
-
-      return maxGas > 0n ? maxGas.toString() : this.feePolicy.simulationGasWanted;
+      return BigInt(params.consensus_params.Block.MaxGas);
     }
     catch {
-      return this.feePolicy.simulationGasWanted;
+      return undefined;
     }
+  }
+
+  // Gno rejects a probe whose gas_wanted exceeds the block's MaxGas, even when simulating.
+  private simulationGasWanted(maxGas: bigint | undefined): string {
+    if (maxGas === -1n) {
+      return this.feePolicy.unboundedSimulationGasWanted;
+    }
+
+    return maxGas !== undefined && maxGas > 0n ? maxGas.toString() : this.feePolicy.simulationGasWanted;
   }
 
   // Signs with draft.chainId; Wallet.signTransaction would re-read the chain id from the RPC.

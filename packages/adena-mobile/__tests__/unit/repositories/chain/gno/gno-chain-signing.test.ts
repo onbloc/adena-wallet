@@ -87,7 +87,7 @@ describe('GnoChainRepository', () => {
 
       const trusted = [{ chainId: 'test-chain', rpcUrl: network.rpcUrl }];
 
-      await new GnoChainRepository(gno.factory, DEFAULT_GNO_FEE_POLICY, trusted).estimateFee(draftOf([run]), { publicKey: key.publicKey, withKey: task => task(key) }, network);
+      await new GnoChainRepository(gno.factory, DEFAULT_GNO_FEE_POLICY, trusted, gno.factory).estimateFee(draftOf([run]), { publicKey: key.publicKey, withKey: task => task(key) }, network);
       const [simulated] = gno.state.simulated;
 
       await expect(verifies(simulated, 'test-chain', key.publicKey)).resolves.toBe(true);

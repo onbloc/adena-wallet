@@ -170,7 +170,9 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   const deposit = prepared?.estimate.storageDeposit ?? '0';
   const feeToken = prepared?.network.feeToken;
-  const storageDeposit = feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
+  const storageDeposit = prepared?.estimate.storageDepositUnknown
+    ? 'Not estimated'
+    : feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
 
   return (
     <SendNftPage

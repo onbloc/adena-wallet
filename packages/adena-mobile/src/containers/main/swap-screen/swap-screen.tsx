@@ -86,6 +86,10 @@ export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[
 
 // Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
 const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[] => {
+  if (estimate.storageDepositUnknown) {
+    return [{ label: 'Storage deposit', value: 'Not estimated', pinned: true }];
+  }
+
   const deposit = estimate.storageDeposit ?? '0';
 
   return compareAmount(deposit, '0') > 0

@@ -37,6 +37,8 @@ export interface TransferReview {
   memo?: string;
   // Selected tier's fee (plus any storage deposit): USD when priced, otherwise in the fee token.
   feeLabel: string;
+  // The storage deposit could not be measured, so `feeLabel` may not cover everything the tx locks.
+  storageDepositUnknown?: boolean;
   fee: FeeSelectorProps;
 }
 
@@ -238,6 +240,8 @@ interface SendReviewProps {
   onBack: () => void;
 }
 
+const STORAGE_DEPOSIT_UNKNOWN_DESCRIPTION = 'It could not be measured before approval, so the transaction may lock more than the fee shown.';
+
 // Full-page review; the fee tier is picked in a sheet from the Network fee row.
 const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: SendReviewProps): ReactElement => {
   const styles = useStyles();
@@ -335,6 +339,7 @@ const SendReview = ({ review, symbol, confirming, error, onConfirm, onBack }: Se
       </View>
       {/* The fee sheet carries its own warning while open. */}
       {review.fee.tooLow && !feeSheetVisible && <InlineAlert tone='error' title='Network fee too low' />}
+      {review.storageDepositUnknown && <InlineAlert tone='warning' title='Storage deposit not estimated' description={STORAGE_DEPOSIT_UNKNOWN_DESCRIPTION} />}
       {error && <InlineAlert tone='error' title='Transaction failed' description={error} />}
       <BottomSheet visible={feeSheetVisible} title='Network fee' onClose={closeFeeSheet}>
         <FeeSelector {...review.fee} />

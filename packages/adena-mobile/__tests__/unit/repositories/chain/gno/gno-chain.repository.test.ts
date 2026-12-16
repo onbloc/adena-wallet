@@ -6,7 +6,7 @@ import { InsufficientFeeError, PubKeySecp256k1, Tx } from '@gnolang/tm2-js-clien
 import { AppError } from '../../../../../src/core/errors';
 import { deriveKeyPair, KeyPair } from '../../../../../src/crypto/key-pair';
 import { mnemonicToSeed } from '../../../../../src/crypto/mnemonic';
-import { GNO_FEE_POLICY } from '../../../../../src/domain/fee';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeTier, GNO_FEE_POLICY } from '../../../../../src/domain/fee';
 import { SimulationSigner } from '../../../../../src/repositories/chain/chain-repository';
 import { BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, DEFAULT_GNO_FEE_POLICY, GnoChainRepository } from '../../../../../src/repositories/chain/gno/gno-chain.repository';
 import { GnoMessage } from '../../../../../src/repositories/chain/gno/gno-messages';
@@ -37,7 +37,7 @@ const setup = (overrides: Parameters<typeof createFakeGnoProvider>[0] = {}) => {
   const fake = createFakeGnoProvider({ chainId: network.chainId, ...overrides });
 
   // The test chain id is not shipped, so its endpoint is trusted explicitly.
-  const repository = new GnoChainRepository(fake.factory, DEFAULT_GNO_FEE_POLICY, [{ chainId: network.chainId, rpcUrl: network.rpcUrl }]);
+  const repository = new GnoChainRepository(fake.factory, DEFAULT_GNO_FEE_POLICY, [{ chainId: network.chainId, rpcUrl: network.rpcUrl }], fake.factory);
 
   return { ...fake, mutable: fake.provider as unknown as MutableProvider, repository };
 };
@@ -289,7 +289,7 @@ describe('GnoChainRepository', () => {
       const { repository, state } = setup({ gasUsed: 54_321n });
       const estimate = await repository.estimateFee(draftOf([send()], 'memo'), { publicKey: keyPair.publicKey }, network);
 
-      expect(estimate).toEqual({ gasUsed: String(54_321 + FEE_HEADROOM_GAS), storageDeposit: '0', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY });
+      expect(estimate).toEqual({ gasUsed: String(54_321 + FEE_HEADROOM_GAS), storageDeposit: '0', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, maxGasWanted: '3000000000' });
       const [tx] = state.simulated;
 
       expect(tx.fee).toMatchObject({ gas_wanted: PROBE_GAS_WANTED, gas_fee: '1ugnot' });
@@ -346,7 +346,7 @@ describe('GnoChainRepository', () => {
       const { repository, state } = setup();
       const locked = { publicKey: keyPair.publicKey };
 
-      await expect(repository.estimateFee(draftOf([run()]), locked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+      await expect(repository.estimateFee(draftOf([run()]), locked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
       await expect(repository.estimateFee(draftOf([run('grc20reg x.Transfer(')]), locked, network)).resolves.toMatchObject({ gasUsed: '50000000' });
       await expect(repository.estimateFee(draftOf([addpkg(), send()]), locked, network)).resolves.toMatchObject({ gasUsed: '1000000000' });
       expect(state.simulated).toHaveLength(0);
@@ -407,6 +407,123 @@ describe('GnoChainRepository', () => {
     });
   });
 
+  describe('block gas limit', () => {
+    const grc20Transfer = () => run('grc20reg x.Transfer(');
+
+    it('caps the static estimate and every tier at a node limit below the table', async () => {
+      const { repository, state } = setup({ maxGas: '40000000' });
+      const estimate = await repository.estimateFee(draftOf([grc20Transfer()]), { publicKey: keyPair.publicKey }, network);
+
+      expect(estimate).toMatchObject({ gasUsed: '40000000', maxGasWanted: '40000000' });
+      expect(computeFee(estimate, DEFAULT_FEE_SELECTION)).toEqual({ gasWanted: '40000000', gasFee: '40000ugnot', tooLow: false });
+      expect(computeFee(estimate, { tier: FeeTier.FAST, adjustment: 2 }).gasWanted).toBe('40000000');
+      // Read without signing anything.
+      expect(state.simulated).toHaveLength(0);
+    });
+
+    it('carries the limit with simulated estimates too', async () => {
+      const { repository } = setup({ maxGas: '120000' });
+      const estimate = await repository.estimateFee(draftOf([send()]), { publicKey: keyPair.publicKey }, network);
+
+      expect(estimate.maxGasWanted).toBe('120000');
+      expect(computeFee(estimate, { tier: FeeTier.FAST, adjustment: 1 }).gasWanted).toBe('120000');
+    });
+
+    it.each([
+      ['unbounded', '-1'],
+      ['unreadable', null],
+    ])('sets no cap when the limit is %s', async (_, maxGas) => {
+      const { repository } = setup({ maxGas });
+      const estimate = await repository.estimateFee(draftOf([grc20Transfer()]), { publicKey: keyPair.publicKey }, network);
+
+      expect(estimate).toMatchObject({ gasUsed: '50000000' });
+      expect(estimate).not.toHaveProperty('maxGasWanted');
+      expect(computeFee(estimate, DEFAULT_FEE_SELECTION).gasWanted).toBe('55000000');
+    });
+  });
+
+  describe('storage deposit', () => {
+    it('marks the deposit unknown, not zero, when the static table stands in', async () => {
+      const { repository } = setup();
+      const estimate = await repository.estimateFee(draftOf([run()]), { publicKey: keyPair.publicKey }, network);
+
+      expect(estimate.storageDepositUnknown).toBe(true);
+      expect(estimate).not.toHaveProperty('storageDeposit');
+    });
+
+    it('reports a measured zero deposit as known', async () => {
+      const { repository } = setup();
+      const estimate = await repository.estimateFee(draftOf([send()]), { publicKey: keyPair.publicKey }, network);
+
+      expect(estimate.storageDeposit).toBe('0');
+      expect(estimate).not.toHaveProperty('storageDepositUnknown');
+    });
+  });
+
+  // A signed probe must not follow a redirect to another host, so it has its own transport.
+  describe('signed probe transport', () => {
+    const transports = () => {
+      const regular = createFakeGnoProvider({ chainId: network.chainId, gasUsed: 111n });
+      const probe = createFakeGnoProvider({ chainId: network.chainId, gasUsed: 222n });
+      const probeUrls: string[] = [];
+      const probeFactory = async (url: string) => {
+        probeUrls.push(url);
+        return probe.provider;
+      };
+      const trusted = [{ chainId: network.chainId, rpcUrl: network.rpcUrl }];
+
+      return { regular, probe, probeUrls, probeFactory, trusted };
+    };
+    // keyPair is derived in beforeAll.
+    const unlockedSigner = (): SimulationSigner => ({ publicKey: keyPair.publicKey, withKey: async task => task(keyPair) });
+
+    it('sends the signed probe through it and nothing signed through the regular provider', async () => {
+      const { regular, probe, probeUrls, probeFactory, trusted } = transports();
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, probeFactory);
+
+      await expect(repository.estimateFee(draftOf([run()]), unlockedSigner(), network)).resolves.toMatchObject({ gasUsed: String(222 + FEE_HEADROOM_GAS) });
+      expect(probeUrls).toEqual([network.rpcUrl]);
+      expect(probe.state.simulated).toHaveLength(1);
+      expect(regular.state.simulated).toHaveLength(0);
+    });
+
+    it('keeps unsigned simulations on the regular provider', async () => {
+      const { regular, probe, probeUrls, probeFactory, trusted } = transports();
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, probeFactory);
+
+      await repository.estimateFee(draftOf([send()]), unlockedSigner(), network);
+      expect(regular.state.simulated).toHaveLength(1);
+      expect(probe.state.simulated).toHaveLength(0);
+      expect(probeUrls).toEqual([]);
+    });
+
+    it('signs nothing and uses the static table without it', async () => {
+      const { regular, trusted } = transports();
+      const unlocked = unlockedSigner();
+      const withKey = jest.fn(unlocked.withKey!);
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted);
+
+      await expect(repository.estimateFee(draftOf([run()]), { ...unlocked, withKey: withKey as SimulationSigner['withKey'] }, network))
+        .resolves.toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
+      expect(withKey).not.toHaveBeenCalled();
+      expect(regular.state.simulated).toHaveLength(0);
+    });
+
+    it('signs nothing when it cannot be created', async () => {
+      const { regular, trusted } = transports();
+      const unlocked = unlockedSigner();
+      const withKey = jest.fn(unlocked.withKey!);
+      const repository = new GnoChainRepository(regular.factory, DEFAULT_GNO_FEE_POLICY, trusted, async () => {
+        throw new Error('no transport');
+      });
+
+      await expect(repository.estimateFee(draftOf([run()]), { ...unlocked, withKey: withKey as SimulationSigner['withKey'] }, network))
+        .rejects.toMatchObject({ code: 'TRANSACTION_FAILED' });
+      expect(withKey).not.toHaveBeenCalled();
+      expect(regular.state.simulated).toHaveLength(0);
+    });
+  });
+
   // A signed probe is broadcastable, so it may only reach the RPC shipped with the app for that chain.
   describe('signed simulation endpoints', () => {
     const gnoland = BUILT_IN_NETWORKS.find(item => item.id === 'gnoland-1')!;
@@ -422,9 +539,12 @@ describe('GnoChainRepository', () => {
         urls.push(url);
         return url.replace(/\/+$/, '') === gnoland.rpcUrl ? builtIn.provider : other.provider;
       };
+      // The no-redirect transport reaches the same fake nodes; `urls` keeps recording the regular connections only.
+      const probeFactory = async (url: string) => (url.replace(/\/+$/, '') === gnoland.rpcUrl ? builtIn.provider : other.provider);
       const withKey = jest.fn(async <T>(task: (key: KeyPair) => Promise<T>) => task(keyPair));
+      const repository = new GnoChainRepository(factory, DEFAULT_GNO_FEE_POLICY, BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, probeFactory);
 
-      return { builtIn, other, urls, withKey, repository: new GnoChainRepository(factory), unlocked: { publicKey: keyPair.publicKey, withKey: withKey as SimulationSigner['withKey'] } };
+      return { builtIn, other, urls, withKey, repository, unlocked: { publicKey: keyPair.publicKey, withKey: withKey as SimulationSigner['withKey'] } };
     };
     const draftFor = (messages: GnoMessage[], chainId = 'gnoland-1') => ({ ...draftOf(messages), chainId });
 
@@ -461,7 +581,7 @@ describe('GnoChainRepository', () => {
       const { builtIn, other, withKey, repository, unlocked } = routed();
       const chainId = draftChainId ?? network.chainId;
 
-      await expect(repository.estimateFee(draftFor([run()], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+      await expect(repository.estimateFee(draftFor([run()], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
       await expect(repository.estimateFee(draftFor([run('grc20reg x.Transfer(')], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '50000000' });
       await expect(repository.estimateFee(draftFor([addpkg(), send()], chainId), unlocked, network)).resolves.toMatchObject({ gasUsed: '1000000000' });
       expect(withKey).not.toHaveBeenCalled();

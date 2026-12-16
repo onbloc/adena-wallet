@@ -125,7 +125,7 @@ describe('TransactionService', () => {
         container.networkService.selectNetwork(custom.id);
         const estimate = await service.estimateFee(draft, account, container.networkService.getCurrentNetwork());
 
-        expect(estimate).toMatchObject({ gasUsed: '1000000000', storageDeposit: '0' });
+        expect(estimate).toMatchObject({ gasUsed: '1000000000', storageDepositUnknown: true });
         expect(withKeyPair).not.toHaveBeenCalled();
         expect(gno.state.simulated).toHaveLength(0);
       });

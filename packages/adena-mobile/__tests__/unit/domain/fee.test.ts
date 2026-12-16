@@ -47,6 +47,26 @@ describe('computeFee (gno, scales gas)', () => {
   });
 });
 
+// A gas_wanted above Block.MaxGas is rejected by the node, whatever the tier.
+describe('computeFee (block gas limit)', () => {
+  it.each([
+    [FeeTier.SLOW, 1],
+    [FeeTier.AVERAGE, 1],
+    [FeeTier.FAST, 1],
+    [FeeTier.CUSTOM, 3],
+  ])('caps the %s budget at the limit', (tier, adjustment) => {
+    expect(computeFee(gno({ gasUsed: '40000000', maxGasWanted: '40000000' }), { tier, adjustment })).toEqual({ gasWanted: '40000000', gasFee: '40000ugnot', tooLow: false });
+  });
+
+  it('leaves budgets under the limit alone', () => {
+    expect(computeFee(gno({ maxGasWanted: '40000000' }), DEFAULT_FEE_SELECTION)).toEqual({ gasWanted: '110000', gasFee: '110ugnot', tooLow: false });
+  });
+
+  it('still flags a capped budget below the simulated usage', () => {
+    expect(computeFee(gno({ gasUsed: '40000001', maxGasWanted: '40000000' }), DEFAULT_FEE_SELECTION)).toMatchObject({ gasWanted: '40000000', tooLow: true });
+  });
+});
+
 describe('computeFee (cosmos, scales price)', () => {
   it('applies the gas margin and tier price rate', () => {
     expect(computeFee(cosmos(), { tier: FeeTier.SLOW, adjustment: 1 })).toEqual({ gasWanted: '130000', gasFee: '3250uphoton', tooLow: false });

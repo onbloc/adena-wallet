@@ -197,6 +197,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       fromName: prepared.account.name,
       memo: prepared.memo,
       feeLabel: feeLabelOf(fee, sentNetwork),
+      storageDepositUnknown: prepared.estimate.storageDepositUnknown,
       fee: feeSelection.selectorProps,
     };
   }, [feeSelection.fee, feeSelection.selectorProps, prepared, toAddress, recipientName, fiatOf, feeLabelOf]);
