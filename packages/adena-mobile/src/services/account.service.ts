@@ -31,6 +31,11 @@ export interface AppendAccountOptions {
   avatarColor?: AvatarColor | null;
 }
 
+// Where the HD indexes of each phrase keyring are kept besides the account list (the vault).
+export interface HdIndexStore {
+  saveHdIndexes(hdIndexes: ReadonlyMap<string, number[]>): Promise<unknown>;
+}
+
 const lowestUnusedIndex = (accounts: KeyAccount[]): number => {
   const used = new Set(accounts.map(account => account.hdIndex));
   let index = 0;
@@ -111,6 +116,7 @@ export class AccountService {
     private readonly chainRegistry: ChainRegistry,
     private readonly random: () => number = Math.random,
     private readonly mutations: SerialQueue = new SerialQueue(),
+    private readonly hdIndexStore?: HdIndexStore,
   ) {}
 
   private readonly replacedWatchListeners = new Set<(accountId: string) => void>();
@@ -182,9 +188,9 @@ export class AccountService {
   }
 
   // Derives the account at the lowest free index of an HD keyring (requires an unlocked session), so indexes
-  // skipped on a sparse import stay reachable.
+  // skipped on a sparse import stay reachable. The vault records the new index first; if that fails, nothing is added.
   createAccount(keyringId: string, keyringType: KeyringType, name?: string): Promise<KeyAccount> {
-    return this.mutations.run(() => this.appendAccount(keyringId, keyringType, name));
+    return this.mutations.run(() => this.addKeyAccount(keyringId, keyringType, name, {}, true));
   }
 
   runExclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -195,7 +201,12 @@ export class AccountService {
   // `hdIndex` rebuilds a known layout (backup restore); otherwise the lowest free index is used.
   // A given avatarColor is kept and `null` keeps the default; otherwise the wallet's first account
   // uses the default color and later ones get a random preset.
-  async appendAccount(keyringId: string, keyringType: KeyringType, name?: string, options: AppendAccountOptions = {}): Promise<KeyAccount> {
+  // The caller keeps the vault's HD indexes in step (e.g. it writes them with the keyring).
+  appendAccount(keyringId: string, keyringType: KeyringType, name?: string, options: AppendAccountOptions = {}): Promise<KeyAccount> {
+    return this.addKeyAccount(keyringId, keyringType, name, options, false);
+  }
+
+  private async addKeyAccount(keyringId: string, keyringType: KeyringType, name: string | undefined, options: AppendAccountOptions, recordHdIndex: boolean): Promise<KeyAccount> {
     const { hdIndex: requestedIndex, avatarColor } = options;
     const epoch = this.keyringSession.epoch;
     const keyringAccounts = this.getKeyAccounts().filter(account => account.keyringId === keyringId);
@@ -217,10 +228,23 @@ export class AccountService {
     }
 
     // Re-read so edits made during the derivation (rename, removal) are kept.
-    const accounts = this.getAccounts();
+    let accounts = this.getAccounts();
 
     if (accounts.some(account => isKeyAccount(account) && account.publicKey === publicKey)) {
       throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This account is already added');
+    }
+
+    if (recordHdIndex && keyringType === KeyringType.HD_WALLET && this.hdIndexStore) {
+      const hdIndexes = [...accounts.filter(isKeyAccount).filter(account => account.keyringId === keyringId).map(account => account.hdIndex), hdIndex];
+
+      await this.hdIndexStore.saveHdIndexes(new Map([[keyringId, hdIndexes]]));
+
+      // A lock during the write wins; the next unlock settles the vault back on the list.
+      if (this.keyringSession.epoch !== epoch) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
+      }
+
+      accounts = this.getAccounts();
     }
 
     const account: KeyAccount = {

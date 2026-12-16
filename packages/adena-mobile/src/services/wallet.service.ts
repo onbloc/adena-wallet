@@ -238,7 +238,7 @@ export class WalletService {
       let content: VaultContent;
 
       try {
-        content = await this.vaultService.create(keyrings, password);
+        content = await this.vaultService.create(keyrings.map(keyring => withRestoredHdIndexes(keyring, accounts)), password);
       }
       catch (error) {
         // Another wallet got there first and nothing was written: that vault must stay.
@@ -363,6 +363,33 @@ export class WalletService {
       this.keyringSession.close();
       this.vaultService.forgetSessionKey();
       throw error;
+    }
+
+    // Best effort: a failure leaves the unlock as it is and is retried on the next one.
+    await this.recordHdIndexes(content.keyrings).catch(() => undefined);
+  }
+
+  // Brings the vault's HD indexes in line with the account list: a vault written before they were kept, or a
+  // change cut off between the vault and the list. Only keyrings that have accounts are recorded.
+  private async recordHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
+    const accounts = this.accountService.getKeyAccounts();
+    const changed = new Map<string, number[]>();
+
+    for (const keyring of keyrings) {
+      if (keyring.type !== KeyringType.HD_WALLET) {
+        continue;
+      }
+
+      const listed = accounts.filter(account => account.keyringId === keyring.id).map(account => account.hdIndex);
+      const recorded = keyring.hdIndexes ?? [0];
+
+      if (listed.length > 0 && (listed.length !== recorded.length || listed.some((hdIndex, position) => hdIndex !== recorded[position]))) {
+        changed.set(keyring.id, listed);
+      }
+    }
+
+    if (changed.size > 0) {
+      await this.vaultService.saveHdIndexes(changed);
     }
   }
 
@@ -652,6 +679,12 @@ export class WalletService {
       }
       else {
         await this.vaultService.verifyPassword(password);
+        // The vault drops the index too, so a lost account list does not bring the account back.
+        const remaining = this.accountService.getKeyAccounts()
+          .filter(account => account.keyringId === removed.keyringId && account.id !== removed.id)
+          .map(account => account.hdIndex);
+
+        await this.vaultService.saveHdIndexes(new Map([[removed.keyringId, remaining]]));
       }
 
       this.accountService.removeAccount(accountId);
@@ -673,13 +706,14 @@ export class WalletService {
     });
   }
 
-  // Keychain items survive an iOS reinstall while general storage does not; rebuild index 0 per keyring.
+  // Keychain items survive an iOS reinstall while general storage does not; each keyring's accounts are rebuilt
+  // from the HD indexes the vault recorded, or index 0 without them. Names fall back to "Account N".
   private async restoreMissingAccounts(keyrings: KeyringRecord[]): Promise<void> {
     const accounts = this.accountService.getKeyAccounts();
 
     for (const keyring of keyrings) {
       if (!accounts.some(account => account.keyringId === keyring.id)) {
-        // An imported phrase records the indexes the user picked, rebuilt in one write so a retry never finds half of them.
+        // Rebuilt in one write so a retry never finds half of them.
         if (keyring.type === KeyringType.HD_WALLET && keyring.hdIndexes?.length && keyring.hdIndexes.every(isHdIndex)) {
           await this.accountService.appendHdAccounts(keyring.id, keyring.hdIndexes.map(hdIndex => ({ hdIndex, name: `Account ${hdIndex + 1}` })));
           continue;
@@ -709,3 +743,15 @@ export class WalletService {
     return account;
   }
 }
+
+// A restored phrase keyring records the indexes its restored accounts sit at, in list order; none means index 0.
+const withRestoredHdIndexes = (keyring: KeyringRecord, accounts: RestoreWalletInput['accounts']): KeyringRecord => {
+  if (keyring.type !== KeyringType.HD_WALLET) {
+    return keyring;
+  }
+
+  const { hdIndexes: _ignored, ...rest } = keyring;
+  const hdIndexes = accounts.filter(account => account.keyringId === keyring.id).map(account => account.hdIndex);
+
+  return hdIndexes.length > 0 ? { ...rest, hdIndexes } : rest;
+};

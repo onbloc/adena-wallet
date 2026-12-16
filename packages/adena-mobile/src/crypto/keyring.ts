@@ -13,7 +13,8 @@ export type KeyringType = (typeof KeyringType)[keyof typeof KeyringType];
 // Secret keyring material. Only ever persisted inside the encrypted vault.
 export type KeyringRecord
   // `seed` caches the BIP39 seed (hex) so unlocking skips PBKDF2; older records may lack it.
-  // `hdIndexes` lists the accounts picked when the phrase was imported, for rebuilding a lost account list.
+  // `hdIndexes` lists the indexes the phrase has accounts at, kept in step with the account list so a lost list
+  // rebuilds the same accounts. Older records may lack it (index 0) or hold only the indexes picked on import.
   = | { id: string; type: typeof KeyringType.HD_WALLET; mnemonic: string; seed?: string; hdIndexes?: number[]; createdAt: number }
     | { id: string; type: typeof KeyringType.PRIVATE_KEY; privateKey: string; createdAt: number };
 

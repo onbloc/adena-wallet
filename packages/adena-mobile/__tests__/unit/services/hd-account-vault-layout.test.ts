@@ -1,0 +1,365 @@
+import { AppErrorCode, isAppError } from '../../../src/core/errors';
+import { KeyringType } from '../../../src/crypto/keyring';
+import { isKeyAccount } from '../../../src/domain/account';
+import { SecureKey } from '../../../src/security/secure-keys';
+import { VaultService } from '../../../src/services/vault.service';
+import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { catchError } from '../../helpers/service-fakes';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+const BACKUP_PASSWORD = 'violet orbit lantern 42';
+const NEW_WALLET_PASSWORD = 'quiet meadow trumpet 7';
+const OTHER_MNEMONIC = 'legal winner thank year wave sausage worth useful legal winner thank yellow';
+const PRIVATE_KEY = '1'.repeat(64);
+
+type Env = ReturnType<typeof createTestContainer>;
+
+// HD index and public key per key account, in list order.
+const layoutOf = (env: Env): [string, number, string][] =>
+  env.container.accountService.getKeyAccounts().map(account => [account.keyringId, account.hdIndex, account.publicKey]);
+
+const indexesOf = (env: Env): number[] => env.container.accountService.getKeyAccounts().map(account => account.hdIndex);
+
+const VAULT_KEYS: string[] = [SecureKey.VAULT, SecureKey.VAULT_STAGING];
+
+// Runs `before` ahead of every vault write; a throw fails that write. Other Keychain items are untouched.
+const onVaultWrite = (env: Env, before: () => void) => {
+  const setItem = env.secureStore.setItem.bind(env.secureStore);
+
+  return jest.spyOn(env.secureStore, 'setItem').mockImplementation(async (key, ...rest) => {
+    if (VAULT_KEYS.includes(key)) {
+      before();
+    }
+
+    return setItem(key, ...rest);
+  });
+};
+
+const failVaultWrites = (env: Env) => onVaultWrite(env, () => {
+  throw new Error('keychain write failed');
+});
+
+// The app starts again with general storage (MMKV) gone and the Keychain vault left, e.g. an iOS reinstall.
+const reinstall = async (env: Env, password: string): Promise<Env> => {
+  const next = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: new MemoryKeyValueStore() } });
+
+  expect(await next.container.walletService.getStatus()).toBe('locked');
+  await next.container.walletService.unlock(password);
+  return next;
+};
+
+const accountAt = (env: Env, hdIndex: number, keyringId?: string) =>
+  env.container.accountService.getKeyAccounts().find(account => account.hdIndex === hdIndex && (!keyringId || account.keyringId === keyringId))!;
+
+const backUpAndRestore = async (source: Env): Promise<Env> => {
+  await source.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+  const fileName = [...source.cloudBackupStore.files.keys()][0];
+  const target = createTestContainer({ cloudBackup: { files: source.cloudBackupStore.files } });
+  const content = await target.container.cloudBackupService.openBackup(fileName, BACKUP_PASSWORD);
+
+  await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD);
+  return target;
+};
+
+describe('HD account layout survives a lost account list', () => {
+  describe('accounts added after import', () => {
+    it('rebuilds accounts added from the add-wallet sheet', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      const before = layoutOf(env);
+
+      expect(indexesOf(env)).toEqual([0, 1, 2]);
+      expect(layoutOf(await reinstall(env, TEST_PASSWORD))).toEqual(before);
+    });
+
+    it('rebuilds an account added into the gap of a sparse import', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [2, 7] });
+
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      const before = layoutOf(env);
+
+      expect(indexesOf(env)).toEqual([2, 7, 0]);
+      expect(layoutOf(await reinstall(env, TEST_PASSWORD))).toEqual(before);
+    });
+
+    it('rebuilds accounts added to a second phrase, next to a private key', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const second = await env.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+
+      await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      await env.container.accountService.createAccount(second.keyringId, KeyringType.HD_WALLET);
+      const before = layoutOf(env);
+      const after = layoutOf(await reinstall(env, TEST_PASSWORD));
+
+      expect(after).toHaveLength(before.length);
+      expect(new Set(after.map(entry => entry.join(':')))).toEqual(new Set(before.map(entry => entry.join(':'))));
+    });
+
+    it('still rebuilds after several reinstalls and further changes', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [1] });
+      const once = await reinstall(env, TEST_PASSWORD);
+
+      await once.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      const twice = await reinstall(once, TEST_PASSWORD);
+
+      expect(indexesOf(twice)).toEqual([1, 0]);
+    });
+  });
+
+  describe('removed accounts', () => {
+    it('keeps a removed account removed', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1, 2] });
+      await env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD);
+      const before = layoutOf(env);
+
+      expect(indexesOf(env)).toEqual([0, 2]);
+      expect(layoutOf(await reinstall(env, TEST_PASSWORD))).toEqual(before);
+    });
+
+    it('does not bring back index 0 once it was removed', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      await env.container.walletService.removeAccount(first.id, TEST_PASSWORD);
+
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([1]);
+    });
+
+    it('drops a removed keyring and keeps the other keyrings as they were', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 3] });
+      const second = await env.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+
+      await env.container.walletService.removeAccount(second.id, TEST_PASSWORD);
+      const after = await reinstall(env, TEST_PASSWORD);
+
+      expect(after.container.accountService.getKeyAccounts().map(account => account.keyringId)).not.toContain(second.keyringId);
+      expect(indexesOf(after)).toEqual([0, 3]);
+    });
+
+    it('keeps the account when the vault cannot be updated', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const failing = failVaultWrites(env);
+
+      await expect(env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD)).rejects.toThrow('keychain write failed');
+      failing.mockRestore();
+      expect(indexesOf(env)).toEqual([0, 1]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it('keeps the account when the wallet locks during the password check', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const vault = (env.container.walletService as unknown as { vaultService: VaultService }).vaultService;
+      const verify = vault.verifyPassword.bind(vault);
+      const locking = jest.spyOn(vault, 'verifyPassword').mockImplementation(async (password) => {
+        await verify(password);
+        env.container.walletService.lock();
+      });
+      const error = await catchError(() => env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD));
+
+      locking.mockRestore();
+      expect(isAppError(error, AppErrorCode.WALLET_LOCKED)).toBe(true);
+      expect(indexesOf(env)).toEqual([0, 1]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it('matches the list when an add and a removal are issued together', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const removing = env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD);
+      const adding = env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+
+      await Promise.all([removing, adding]);
+      const before = layoutOf(env);
+
+      // The removal runs first, so the add takes the freed index again.
+      expect(indexesOf(env)).toEqual([0, 1]);
+      expect(layoutOf(await reinstall(env, TEST_PASSWORD))).toEqual(before);
+    });
+
+    it('rejects a wrong password without changing the vault', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const error = await catchError(() => env.container.walletService.removeAccount(accountAt(env, 1).id, 'wrong password!'));
+
+      expect(isAppError(error, AppErrorCode.INVALID_PASSWORD)).toBe(true);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+  });
+
+  describe('adding fails closed', () => {
+    it('adds no account when the vault cannot be updated', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      const failing = failVaultWrites(env);
+
+      await expect(env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET)).rejects.toThrow('keychain write failed');
+      failing.mockRestore();
+
+      expect(indexesOf(env)).toEqual([0]);
+      // The next add takes the same index again.
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it('adds nothing when the wallet locks while the vault is written', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const locking = onVaultWrite(env, () => env.container.walletService.lock());
+      const error = await catchError(() => env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET));
+
+      locking.mockRestore();
+      expect(isAppError(error, AppErrorCode.WALLET_LOCKED)).toBe(true);
+      expect(indexesOf(env)).toEqual([0]);
+
+      // Unlocking with the list intact settles the vault on what the list shows.
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(indexesOf(env)).toEqual([0]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0]);
+    });
+
+    it('keeps a rename made while the vault is written', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const renaming = onVaultWrite(env, () => env.container.accountService.renameAccount(first.id, 'Main'));
+
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      renaming.mockRestore();
+
+      expect(env.container.accountService.getKeyAccounts().map(account => [account.hdIndex, account.name])).toEqual([[0, 'Main'], [1, 'Account 2']]);
+    });
+  });
+
+  describe('cloud restore', () => {
+    it.each([[[3]], [[2, 7]], [[5, 0, 9]]])('rebuilds the restored indexes %j', async (hdIndexes) => {
+      const source = createTestContainer();
+
+      await source.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes });
+      const target = await backUpAndRestore(source);
+      const restored = layoutOf(target);
+
+      expect(restored.map(([, hdIndex]) => hdIndex)).toEqual(hdIndexes);
+      expect(layoutOf(await reinstall(target, NEW_WALLET_PASSWORD))).toEqual(restored);
+    });
+
+    it('rebuilds every restored keyring, and keeps later changes', async () => {
+      const source = createTestContainer();
+
+      await source.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [4] });
+      const second = await source.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+
+      await source.container.accountService.createAccount(second.keyringId, KeyringType.HD_WALLET);
+      await source.container.walletService.importPrivateKey(PRIVATE_KEY);
+      const target = await backUpAndRestore(source);
+      const restored = layoutOf(target);
+
+      expect(new Set(restored.map(entry => entry.join(':')))).toEqual(new Set(layoutOf(source).map(entry => entry.join(':'))));
+      expect(new Set(layoutOf(await reinstall(target, NEW_WALLET_PASSWORD)).map(entry => entry.join(':')))).toEqual(new Set(restored.map(entry => entry.join(':'))));
+
+      // After the restore, a removal still sticks.
+      const removed = accountAt(target, 4);
+
+      await target.container.walletService.removeAccount(removed.id, NEW_WALLET_PASSWORD);
+      const after = await reinstall(target, NEW_WALLET_PASSWORD);
+
+      expect(after.container.accountService.getKeyAccounts().some(account => account.publicKey === removed.publicKey)).toBe(false);
+    });
+
+    it('restores a partial pick with only the picked keyrings', async () => {
+      const source = createTestContainer();
+      const first = await source.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [6] });
+
+      await source.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+      await source.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+      const fileName = [...source.cloudBackupStore.files.keys()][0];
+      const target = createTestContainer({ cloudBackup: { files: source.cloudBackupStore.files } });
+      const content = await target.container.cloudBackupService.openBackup(fileName, BACKUP_PASSWORD);
+
+      await target.container.cloudBackupService.restoreWallet(content, NEW_WALLET_PASSWORD, { keyringIds: [first.keyringId] });
+      expect(indexesOf(await reinstall(target, NEW_WALLET_PASSWORD))).toEqual([6]);
+    });
+  });
+
+  describe('vaults written before the layout was kept', () => {
+    it('records the current list on the next unlock, so a later loss rebuilds it', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0] });
+
+      // Accounts an older version added to the list only.
+      await env.container.accountService.runExclusive(async () => {
+        await env.container.accountService.appendAccount(first.keyringId, KeyringType.HD_WALLET, undefined, { hdIndex: 1 });
+        await env.container.accountService.appendAccount(first.keyringId, KeyringType.HD_WALLET, undefined, { hdIndex: 4 });
+      });
+      env.container.walletService.lock();
+      await env.container.walletService.unlock(TEST_PASSWORD);
+
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1, 4]);
+    });
+
+    it('still unlocks when recording the list fails, and records it on a later unlock', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      await env.container.accountService.runExclusive(() => env.container.accountService.appendAccount(first.keyringId, KeyringType.HD_WALLET, undefined, { hdIndex: 1 }));
+      env.container.walletService.lock();
+      const failing = failVaultWrites(env);
+
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(await env.container.walletService.getStatus()).toBe('unlocked');
+      expect(failing).toHaveBeenCalled();
+      failing.mockRestore();
+
+      env.container.walletService.lock();
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it('does not write the vault on unlock when nothing changed', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      await env.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+      await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      env.container.walletService.lock();
+      // The first unlock may re-save the vault format; the second must not write.
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      env.container.walletService.lock();
+      let writes = 0;
+      const counting = onVaultWrite(env, () => {
+        writes += 1;
+      });
+
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      counting.mockRestore();
+      expect(writes).toBe(0);
+    });
+
+    it('rebuilds index 0 for a phrase keyring with no recorded layout', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      await env.container.walletService.addMnemonicKeyring(OTHER_MNEMONIC);
+      const after = await reinstall(env, TEST_PASSWORD);
+
+      expect(indexesOf(after)).toEqual([0, 0]);
+      expect(after.container.accountService.getAccounts().every(isKeyAccount)).toBe(true);
+    });
+  });
+});

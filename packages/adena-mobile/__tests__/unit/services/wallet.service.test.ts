@@ -121,27 +121,31 @@ describe('WalletService', () => {
       expect(await codeOf(() => container.walletService.unlock(TEST_PASSWORD))).toBe('WALLET_NOT_FOUND');
     });
 
-    it('rebuilds one account per keyring when general storage was lost', async () => {
+    it('rebuilds the accounts of every keyring when general storage was lost', async () => {
       const { wallet, accounts, account, keyValueStore } = await setup();
       const imported = await wallet.importPrivateKey(PRIVATE_KEY);
+      const second = await accounts.createAccount(account.keyringId, 'HD_WALLET');
 
-      await accounts.createAccount(account.keyringId, 'HD_WALLET');
       wallet.lock();
       keyValueStore.clearAll();
       await wallet.unlock(TEST_PASSWORD);
       expect(accounts.getKeyAccounts().map(item => [item.keyringId, item.hdIndex, item.publicKey])).toEqual([
         [account.keyringId, 0, account.publicKey],
+        [account.keyringId, 1, second.publicKey],
         [imported.keyringId, 0, imported.publicKey],
       ]);
     });
 
     it('still unlocks when a keyring holds the same key as another after general storage was lost', async () => {
-      const { wallet, accounts, account, keyValueStore } = await setup();
+      const { container, wallet, accounts, account, keyValueStore } = await setup();
+      // An older version kept no HD indexes in the vault, so the phrase rebuilds index 0 alone.
+      const olderVersion = jest.spyOn((container.walletService as unknown as { vaultService: VaultService }).vaultService, 'saveHdIndexes').mockResolvedValue({ keyrings: [] });
       const second = await accounts.createAccount(account.keyringId, 'HD_WALLET');
       const first = deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
 
       // The first HD account is removed, then its key is imported on its own.
       await wallet.removeAccount(account.id, TEST_PASSWORD);
+      olderVersion.mockRestore();
       const imported = await wallet.importPrivateKey(Buffer.from(first.privateKey).toString('hex'), TEST_PASSWORD);
 
       wallet.lock();

@@ -118,6 +118,35 @@ export class VaultService {
 
   // Adds a keyring with the session key instead of a password. Not a password guess, so not throttled.
   addKeyringWithSessionKey(keyring: KeyringRecord): Promise<VaultContent> {
+    return this.updateWithSessionKey((content) => {
+      if (content.keyrings.some(existing => isSameSecret(existing, keyring))) {
+        throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This wallet is already added');
+      }
+
+      return { ...content, keyrings: [...content.keyrings, keyring] };
+    });
+  }
+
+  // Records the HD indexes each listed phrase keyring has accounts at, in list order, with the session key.
+  saveHdIndexes(hdIndexes: ReadonlyMap<string, number[]>): Promise<VaultContent> {
+    return this.updateWithSessionKey((content) => {
+      const phrases = new Set(content.keyrings.filter(keyring => keyring.type === KeyringType.HD_WALLET).map(keyring => keyring.id));
+
+      if ([...hdIndexes.keys()].some(keyringId => !phrases.has(keyringId))) {
+        throw new AppError(AppErrorCode.WALLET_NOT_FOUND, 'This wallet is no longer on this device');
+      }
+
+      return {
+        ...content,
+        keyrings: content.keyrings.map(keyring => (keyring.type === KeyringType.HD_WALLET && hdIndexes.has(keyring.id)
+          ? { ...keyring, hdIndexes: [...hdIndexes.get(keyring.id)!] }
+          : keyring)),
+      };
+    });
+  }
+
+  // Read-modify-write of the stored content with the session key; `update` sees the vault as stored now.
+  private updateWithSessionKey(update: (content: VaultContent) => VaultContent): Promise<VaultContent> {
     return this.queue.run(async () => {
       const key = this.sessionKey;
       const generation = this.sessionGeneration;
@@ -130,13 +159,7 @@ export class VaultService {
       this.assertSession(key, generation);
 
       const migrated = migrateData<VaultContent>(JSON.parse(this.cipher.decryptWithKey(record.payload, key)), record.contentVersion, VAULT_MIGRATIONS);
-      const content = migrated.data;
-
-      if (content.keyrings.some(existing => isSameSecret(existing, keyring))) {
-        throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This wallet is already added');
-      }
-
-      const seeded = await withCachedSeeds({ ...content, keyrings: [...content.keyrings, keyring] });
+      const seeded = await withCachedSeeds(update(migrated.data));
 
       // A lock during the seed derivation wiped the key; encrypting with it would make the vault unreadable.
       this.assertSession(key, generation);
