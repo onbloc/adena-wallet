@@ -57,7 +57,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
     walletService: { confirmTransactionBiometrics: async () => undefined },
   });
-  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
+  const navigation = { goBack: jest.fn(), popToTop: jest.fn(), navigate: jest.fn(), setParams: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
   const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };
   const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 

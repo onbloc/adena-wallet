@@ -68,6 +68,9 @@ const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   refetch: jest.fn(),
 } as unknown as ReturnType<typeof useWalletAssets>);
 
+// The route under the send screen: the recipient step, or e.g. a profile the send started from.
+let routeBelow = 'SendRecipient';
+
 const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}, client?: QueryClient) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
   const transactionService = {
@@ -88,8 +91,16 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     addressBookService: { findByAddress: () => undefined },
     walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
-  const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
+  const navigation = {
+    goBack: jest.fn(),
+    popTo: jest.fn(),
+    replace: jest.fn(),
+    setOptions: jest.fn(),
+    addListener: jest.fn(() => () => undefined),
+    isFocused: jest.fn(() => true),
+    getState: jest.fn(() => ({ routes: [{ key: 'Main', name: 'Main' }, { key: 'below', name: routeBelow }, route] })),
+  };
   const Screen = SendAmountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   const tree = (): React.ReactElement => (
@@ -104,6 +115,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
 
 describe('SendAmountScreen', () => {
   beforeEach(() => {
+    routeBelow = 'SendRecipient';
     keyValueStore = new MemoryKeyValueStore();
     currentNetwork = NETWORK;
     currentAccount = ACCOUNT;
@@ -823,5 +835,24 @@ describe('SendAmountScreen when the selected network or account changes under th
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(navigation.popTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes back to the recipient step to change the recipient', async () => {
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it('opens the recipient step in place of the send when it started from a profile', async () => {
+    routeBelow = 'AccountProfile';
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', undefined);
+    expect(navigation.goBack).not.toHaveBeenCalled();
   });
 });

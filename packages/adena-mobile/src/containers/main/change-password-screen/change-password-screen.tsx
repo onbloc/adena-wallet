@@ -8,6 +8,7 @@ import { toErrorMessage } from '../../../core/error-message';
 import { AppErrorCode, isAppError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { useBiometricPassword } from '../../../hooks/use-biometric-password';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
 import { useBiometricStatusQuery } from '../../../queries/wallet.queries';
@@ -16,7 +17,8 @@ import { SessionStatus, useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { getBiometryLabel } from '../../../utils/biometry';
 
-export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'ChangePassword'>): ReactElement => {
+export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ChangePassword'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key, { relative: true });
   const { walletService } = useContainer();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
@@ -210,7 +212,7 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
     }
 
     submittingRef.current = false;
-    navigation.goBack();
+    whenOnTop(() => navigation.goBack());
   };
 
   const handleBack = (): void => {

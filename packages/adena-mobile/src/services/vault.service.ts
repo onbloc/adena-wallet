@@ -14,6 +14,8 @@ import { PasswordAttemptLimiter } from './password-attempt-limiter';
 export class VaultService {
   private readonly queue = new SerialQueue();
   private writes = 0;
+  // Bumped when a wipe is requested (before it runs), so a password check made before it authorizes nothing after it.
+  private resets = 0;
   // Key of the stored vault from the last password check or write, so an unlocked session can
   // write without the password. Never persisted; WalletService wipes it on lock, reset wipes it too.
   private sessionKey: VaultKey | null = null;
@@ -32,6 +34,10 @@ export class VaultService {
   // Changes on every vault write or wipe, so a caller can tell the stored vault is still the one it saw.
   get revision(): number {
     return this.writes;
+  }
+
+  get resetGeneration(): number {
+    return this.resets;
   }
 
   exists(): Promise<boolean> {
@@ -67,6 +73,22 @@ export class VaultService {
 
   async verifyPassword(password: string): Promise<void> {
     await this.open(password);
+  }
+
+  // Resolves with the revision of the vault the password was checked against and the reset generation read before the
+  // check was queued. A reset requested meanwhile fails it (WALLET_LOCKED); its wipe may still wait behind other work.
+  verifyPasswordRevision(password: string): Promise<{ revision: number; resetGeneration: number }> {
+    const resetGeneration = this.resets;
+
+    return this.queue.run(async () => {
+      await this.openChecked(password);
+
+      if (resetGeneration !== this.resets) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'The wallet is being reset');
+      }
+
+      return { revision: this.writes, resetGeneration };
+    });
   }
 
   addKeyring(keyring: KeyringRecord, password: string): Promise<VaultContent> {
@@ -164,6 +186,9 @@ export class VaultService {
 
   destroy(): Promise<void> {
     this.forgetSessionKey();
+    // Also bumped at once, so work checking them stops before the queued wipe runs.
+    this.resets += 1;
+    this.writes += 1;
 
     return this.queue.run(async () => {
       this.forgetSessionKey();

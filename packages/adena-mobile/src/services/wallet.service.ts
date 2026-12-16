@@ -89,6 +89,10 @@ export interface RestoreScopedData {
 // Wallet lifecycle: create/import, lock/unlock, biometrics and keyring management.
 // Keyring and account changes run on AccountService's mutation queue, so duplicate checks,
 // index allocation and keyring removal see each other.
+export interface AddKeyringOptions {
+  select?: boolean;
+}
+
 export class WalletService {
   private createdWith: CreatedWithPassword | null = null;
 
@@ -607,12 +611,13 @@ export class WalletService {
 
   // Adding a key reveals nothing, so the unlocked session writes the vault with its cached key and
   // no password is asked. Secret-revealing or destructive actions still take the password.
-  addMnemonicKeyring(mnemonic: string, accountName?: string): Promise<KeyAccount> {
-    return this.runCurrent(() => this.addMnemonic(mnemonic, accountName));
+  // `select: false` leaves the current account as it is, e.g. while a dApp request bound to it is open.
+  addMnemonicKeyring(mnemonic: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
+    return this.runCurrent(() => this.addMnemonic(mnemonic, accountName, options));
   }
 
-  importPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
-    return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName));
+  importPrivateKey(privateKeyHex: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
+    return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName, options));
   }
 
   // Queued work issued before a lock or reset is dropped before it touches storage.
@@ -626,7 +631,7 @@ export class WalletService {
   }
 
   // Early check for a clear message; the vault re-checks against every stored keyring.
-  private async addMnemonic(mnemonic: string, accountName?: string): Promise<KeyAccount> {
+  private async addMnemonic(mnemonic: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
     if (!isValidMnemonic(mnemonic)) {
       throw new AppError(AppErrorCode.INVALID_MNEMONIC, 'Invalid recovery phrase');
     }
@@ -646,10 +651,11 @@ export class WalletService {
     return this.addKeyring(
       { id: createId(), type: KeyringType.HD_WALLET, mnemonic: normalizeMnemonic(mnemonic), createdAt: Date.now() },
       accountName,
+      options,
     );
   }
 
-  private async addPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
+  private async addPrivateKey(privateKeyHex: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
     const normalized = privateKeyHex.trim().replace(/^0x/, '').toLowerCase();
 
     if (!isValidPrivateKeyHex(normalized)) {
@@ -668,6 +674,7 @@ export class WalletService {
     return this.addKeyring(
       { id: createId(), type: KeyringType.PRIVATE_KEY, privateKey: normalized, createdAt: Date.now() },
       accountName,
+      options,
     );
   }
 
@@ -729,7 +736,7 @@ export class WalletService {
     }
   }
 
-  private async addKeyring(record: KeyringRecord, accountName?: string): Promise<KeyAccount> {
+  private async addKeyring(record: KeyringRecord, accountName?: string, { select = true }: AddKeyringOptions = {}): Promise<KeyAccount> {
     if (!this.keyringSession.isUnlocked()) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
     }
@@ -739,7 +746,10 @@ export class WalletService {
     this.keyringSession.add(content.keyrings.find(keyring => keyring.id === record.id) ?? record);
     const account = await this.accountService.appendAccount(record.id, record.type, accountName);
 
-    this.accountService.selectAccount(account.id);
+    if (select) {
+      this.accountService.selectAccount(account.id);
+    }
+
     return account;
   }
 }
