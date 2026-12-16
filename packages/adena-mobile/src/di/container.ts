@@ -209,7 +209,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   );
 
   const relayService: RelayService = overrides.relayService ?? new RelayService(
-    new StorageRelaySessionRepository(keyValueStore),
+    new StorageRelaySessionRepository(keyValueStore, REMOTE_RESOURCES.relayUrl),
     infra.relayClient !== undefined
       ? infra.relayClient
       : REMOTE_RESOURCES.relayUrl ? new WebSocketRelayClient(REMOTE_RESOURCES.relayUrl, () => relayService.clientId()) : null,

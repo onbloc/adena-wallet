@@ -1,5 +1,5 @@
-# Build-number rules for the beta lanes, kept out of the Fastfile so they can be tested without fastlane.
-module BetaBuildNumber
+# Build-number rules for the upload lanes, kept out of the Fastfile so they can be tested without fastlane.
+module StoreBuildNumber
   # Upload states that hold a build number; a FAILED upload never reaches testers.
   TESTFLIGHT_STATES = %w[PROCESSING COMPLETE].freeze
 

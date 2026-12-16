@@ -25,6 +25,8 @@ export interface RelayOutboxEntry {
 interface RelayDocument {
   // Relay client id (64 hex), kept per install so the relay never echoes our own messages.
   clientId?: string;
+  // Relay the sessions and outbox belong to; they are unusable on any other relay.
+  relayUrl?: string;
   sessions?: RelaySession[];
   outbox?: RelayOutboxEntry[];
 }
@@ -38,8 +40,10 @@ export interface RelaySessionRepository {
   saveOutbox(outbox: RelayOutboxEntry[]): void;
 }
 
+// Sessions and pending answers stay bound to the relay they were made on: after a build switches relays
+// (e.g. a QA install updated to RC) they are dropped and the dApp pairs again on the new relay.
 export class StorageRelaySessionRepository implements RelaySessionRepository {
-  constructor(private readonly store: KeyValueStore) {}
+  constructor(private readonly store: KeyValueStore, private readonly relayUrl: string) {}
 
   getClientId(): string | undefined {
     return this.read().clientId;
@@ -66,7 +70,9 @@ export class StorageRelaySessionRepository implements RelaySessionRepository {
   }
 
   private read(): RelayDocument {
-    return readJson<RelayDocument>(this.store, StorageKey.RELAY) ?? {};
+    const stored = readJson<RelayDocument>(this.store, StorageKey.RELAY) ?? {};
+
+    return stored.relayUrl === this.relayUrl ? stored : { clientId: stored.clientId, relayUrl: this.relayUrl };
   }
 }
 
