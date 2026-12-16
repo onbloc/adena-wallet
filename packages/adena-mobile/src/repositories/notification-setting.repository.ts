@@ -15,6 +15,8 @@ interface StoredNotificationState {
   syncedFingerprint?: string | null;
   // Set before a PUT is sent and cleared after a DELETE succeeds: a lost response may still have registered.
   mayBeRegistered?: boolean;
+  // Push server of that possible registration; unset in state written before servers were recorded.
+  registeredServer?: string;
 }
 
 const sanitizeTopics = (stored: Partial<NotificationTopics> | undefined): NotificationTopics => {
@@ -49,7 +51,9 @@ export interface NotificationSettingRepository {
   getSyncedFingerprint(): string | null;
   setSyncedFingerprint(fingerprint: string | null): void;
   mayBeRegistered(): boolean;
-  setMayBeRegistered(value: boolean): void;
+  getRegisteredServer(): string | undefined;
+  // `server` is recorded while a registration may exist and cleared with it.
+  setMayBeRegistered(value: boolean, server?: string): void;
 }
 
 export class StorageNotificationSettingRepository implements NotificationSettingRepository {
@@ -87,7 +91,7 @@ export class StorageNotificationSettingRepository implements NotificationSetting
   }
 
   setIdentity(identity: DeviceIdentity): void {
-    this.write({ ...identity, proofs: {}, syncedFingerprint: null, mayBeRegistered: false });
+    this.write({ ...identity, proofs: {}, syncedFingerprint: null, mayBeRegistered: false, registeredServer: undefined });
   }
 
   getProof(key: string): SubscriptionProof | undefined {
@@ -114,7 +118,13 @@ export class StorageNotificationSettingRepository implements NotificationSetting
     return typeof mayBeRegistered === 'boolean' ? mayBeRegistered : typeof syncedFingerprint === 'string';
   }
 
-  setMayBeRegistered(value: boolean): void {
-    this.write({ mayBeRegistered: value });
+  getRegisteredServer(): string | undefined {
+    const { registeredServer } = this.read();
+
+    return typeof registeredServer === 'string' ? registeredServer : undefined;
+  }
+
+  setMayBeRegistered(value: boolean, server?: string): void {
+    this.write({ mayBeRegistered: value, registeredServer: value ? server : undefined });
   }
 }

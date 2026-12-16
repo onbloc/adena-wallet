@@ -4,9 +4,11 @@ import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
 import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
+import { StorageKey } from '../../../src/migration/storage-keys';
 import { DeviceIdentity, StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
 import { NotificationService, PushMessaging } from '../../../src/services/notification.service';
 import { KeyringSubscriptionSigner } from '../../../src/services/subscription-signer';
+import { readJson, writeJson } from '../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -485,6 +487,81 @@ describe('NotificationService', () => {
 
     await service.setEnabled(false);
     expect(api.unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NotificationService after an update to a build on another push server', () => {
+  // FCM issues a new token once the old one is deleted.
+  const rotateOnDelete = (push: Awaited<ReturnType<typeof setup>>['push']) => {
+    push.messaging.deleteToken = jest.fn(async () => {
+      push.messaging.token = `${push.messaging.token}-next`;
+    });
+    return push.messaging.deleteToken as jest.Mock;
+  };
+  const onPrd = async (run: () => Promise<unknown>) => {
+    mockAppEnv = 'prd';
+
+    try {
+      await run();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+  };
+
+  it('drops the token the old server holds before registering on the new one', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.sync());
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(deleteToken.mock.invocationCallOrder[0]).toBeLessThan((api.register as jest.Mock).mock.invocationCallOrder[1]);
+    expect(registrations.map(item => item.registration.token)).toEqual(['token-1', 'token-1-next']);
+
+    // Turning off on the new build removes the only registration that still has a live token.
+    await onPrd(() => service.setEnabled(false));
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the old token when notifications are turned off before any sync on the new build', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.setEnabled(false));
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(registrations).toHaveLength(1);
+  });
+
+  it('treats a registration saved without its server as one on another server', async () => {
+    const { service, store, push, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    const { registeredServer, ...legacy } = readJson<Record<string, unknown>>(store, StorageKey.NOTIFICATIONS)!;
+
+    expect(registeredServer).toBeDefined();
+    writeJson(store, StorageKey.NOTIFICATIONS, legacy);
+    await service.sync();
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(registrations).toHaveLength(2);
+  });
+
+  it('keeps the token while the server stays the same', async () => {
+    const { service, push } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await service.setTopic('sent', false);
+    await service.setEnabled(false);
+
+    expect(deleteToken).not.toHaveBeenCalled();
   });
 });
 
