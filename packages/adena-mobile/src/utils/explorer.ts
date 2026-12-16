@@ -4,8 +4,13 @@ import { ChainFamily, Network } from '../domain/network';
 // Gnoscan query value for networks it does not know by chain id.
 const GNOSCAN_CUSTOM_NETWORK_TYPE = 'custom';
 
-// Gnoscan rules from the extension: official networks pass chainId, custom ones their RPC.
-const gnoscanUrl = (network: Network, path: string, extra: Record<string, string> = {}): string => {
+// Gnoscan rules from the extension: networks with an API pass chainId, the rest their RPC.
+// A wallet-configured RPC URL may carry credentials, so custom networks get no link at all.
+const gnoscanUrl = (network: Network, path: string, extra: Record<string, string> = {}): string | null => {
+  if (network.isCustom) {
+    return null;
+  }
+
   const base = network.linkUrl ?? DEFAULT_EXPLORER_URL;
   const params = network.apiUrl
     ? { chainId: network.chainId, ...extra }
