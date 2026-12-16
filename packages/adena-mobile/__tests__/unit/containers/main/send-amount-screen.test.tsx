@@ -34,6 +34,7 @@ import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadca
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { ACCOUNT, createTestQueryClient, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
+import { createSettlementFeed } from '../../../helpers/stack-navigation';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -78,6 +79,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
   const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
     { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo }));
+  const settlements = createSettlementFeed();
   const transactionService = {
     createTransferDraft,
     estimateFee: jest.fn(async () => ESTIMATE),
@@ -88,7 +90,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     // The token the chain reports; the listed one unless a test overrides it.
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
-    onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
+    onPendingSettled: settlements.onPendingSettled,
   };
   const { Wrapper } = createWrapper({
     transactionService,
@@ -111,7 +113,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, route, rerender: () => rerender(tree()) };
+  return { transactionService, navigation, route, settlements, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen', () => {
@@ -319,6 +321,26 @@ describe('SendAmountScreen', () => {
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
       expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves only after a dApp request covering the screen closes when the tx commits', async () => {
+      const { transactionService, navigation, settlements } = await setup();
+
+      await confirmOnce(transactionService, new TransactionPendingError('ABC'));
+      const { routes } = navigation.getState();
+
+      // A dApp request is pushed over the screen.
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ routes: [...routes, { key: 'over', name: 'DappRequest' }] });
+      // A dApp approval reconciles first and settles this screen's tx while its sheet is on top.
+      await act(async () => settlements.publish({ accountId: ACCOUNT.id, chainId: NETWORK.chainId, settled: [{ id: 'ABC', status: 'committed', hash: 'ABC' }] }));
+
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      navigation.isFocused.mockReturnValue(true);
+      navigation.getState.mockReturnValue({ routes });
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     });
 
     it('allows a retry once the tx is found failed', async () => {
