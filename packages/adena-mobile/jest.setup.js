@@ -22,3 +22,8 @@ jest.mock('react-native-nitro-image', () => ({ loadImage: jest.fn() }));
 jest.mock('@react-native-firebase/app', () => ({ getApps: () => [] }));
 jest.mock('@react-native-firebase/app-check', () => ({}));
 jest.mock('@react-native-firebase/messaging', () => ({ AuthorizationStatus: { NOT_DETERMINED: -1, DENIED: 0, AUTHORIZED: 1, PROVISIONAL: 2, EPHEMERAL: 3 } }));
+// Tests never reach the real push/relay servers: debug builds would otherwise pick the dev ones.
+jest.mock('./src/config/servers.json', () => ({
+  dev: { notificationApiBase: '', relayUrl: '' },
+  prd: { notificationApiBase: '', relayUrl: '' },
+}));

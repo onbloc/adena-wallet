@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Run first in every mobile-beta upload job, so each attempt (including a
-# partial re-run) is checked before the job reads store credentials.
+# Run first in every Mobile QA/RC Build upload job, so each attempt (including
+# a partial re-run) is checked before the job reads store credentials.
 # Passes only when the actor who started or re-ran the attempt is on the
-# release allow-list, and the ref is a mobile release tag.
+# release allow-list, and the ref is a mobile QA/RC tag.
 set -euo pipefail
 
 fail() {
@@ -30,6 +30,7 @@ elif [ -n "${TEAM:-}" ] && [ -n "${TEAM_TOKEN:-}" ]; then
 fi
 [ "$allowed" = true ] || fail "$ACTOR is not allowed to upload mobile builds"
 
-if ! [[ "$REF" =~ ^refs/tags/adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-  fail "run this from a release tag (adena-wallet/mobile-vX.Y.Z[-label]), not $REF"
+# Same tag rule as scripts/select-server-env.mjs; the label follows Extension QA/RC Build.
+if ! [[ "$REF" =~ ^refs/tags/adena-wallet/mobile-v[0-9]+\.[0-9]+\.[0-9]+-(qa|rc)\.[0-9A-Za-z]([0-9A-Za-z.-]*[0-9A-Za-z])?$ ]] || [[ "$REF" == *..* ]]; then
+  fail "run this from a QA/RC tag (adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>), not $REF"
 fi

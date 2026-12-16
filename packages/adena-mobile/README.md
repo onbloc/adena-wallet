@@ -135,10 +135,10 @@ Settings → *Notifications* opens a screen with *Allow notifications* and one s
   address: <address>
   ```
   `publicKey` is the base64 33-byte compressed key and `signature` the base64 64-byte `r||s`. Proofs are signed while the wallet is unlocked and stored, so syncs while locked reuse them; an address without a proof is left out until the next unlocked sync.
-* **Scope**: only the current network is subscribed, and only on chains the server follows (`PUSH_SUPPORTED_CHAIN_IDS`: `gnoland-1`; development builds also allow `onyx-1`). Switching networks replaces the subscriptions, so pushes for the previous network stop. On other networks the device stays registered with no addresses.
+* **Scope**: only the current network is subscribed, and only on chains the server follows (`PUSH_SUPPORTED_CHAIN_IDS`: `gnoland-1`; builds on the dev servers, including `qa` uploads, also allow `onyx-1`). Switching networks replaces the subscriptions, so pushes for the previous network stop. On other networks the device stays registered with no addresses.
 * **Taps**: tapping a push opens *Activity* after unlock, switching to the account it was sent for when that account is on the current network. Foreground pushes are shown as a toast only while unlocked.
 * **App Check**: requests carry `X-Firebase-AppCheck` (Play Integrity on Android, App Attest with DeviceCheck fallback on iOS, the debug provider in `__DEV__` builds). App Check starts on the first registration, so devices that never turn notifications on never attest.
-* `REMOTE_RESOURCES.notificationApiBase` (`src/config/endpoints.ts`) is empty until the server is live; registration is a no-op meanwhile.
+* `REMOTE_RESOURCES.notificationApiBase` comes from the server environment (see *Server environments*); registration is a no-op while it is empty.
 
 One-time setup outside the repository:
 
@@ -176,11 +176,24 @@ ADENA_UPLOAD_KEY_PASSWORD=...
 
 `packageRelease` / `bundleRelease` fail if any is missing. Release builds are minified with R8 (`android/app/proguard-rules.pro`). Debug builds use the machine's `~/.android/debug.keystore`, which the Android Gradle plugin creates.
 
-### Beta uploads (TestFlight / Play internal testing)
+### Server environments
 
-`.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-vX.Y.Z[-label]` tag push (both stores) or by hand from the Actions tab with that tag selected as the ref (pick `both`, `ios` or `android`; `gh workflow run mobile-beta.yml --ref adena-wallet/mobile-v1.0.0-beta.1 -f platform=ios`). iOS builds on the `xcode-27` runner.
+The push registration server and the relay come from `src/config/servers.json`:
 
-Every upload job runs `scripts/check-beta-release.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), and the ref is a mobile release tag. Any commit can be tagged, and the workflow runs from the tagged commit; the tag ruleset below limits who may create the tags, not which commit they point to. The `mobile-release` approval is therefore the check before the job gets signing credentials: the approver must check the exact tagged commit before approving. Self-approval is allowed, so a release maintainer can tag and approve their own upload.
+| Environment | Push (`notificationApiBase`) | Relay (`relayUrl`) |
+| --- | --- | --- |
+| `dev` | `https://dev-push.adena.app` | `wss://dev-relay.adena.app` |
+| `prd` | not set yet | not set yet |
+
+`src/config/app-env.json` picks one. It stays unset in the repository: debug builds then use `dev` and release builds `prd`. QA/RC uploads write it from the tag (`scripts/select-server-env.mjs`): `qa` builds use `dev`, `rc` builds use `prd`, and the upload fails if the chosen environment has an empty URL. Jest replaces `servers.json` with empty URLs, so tests never reach the real servers. Both environments use the same Firebase project, so the Firebase config does not change.
+
+### QA/RC uploads (TestFlight / Play internal testing)
+
+`.github/workflows/mobile-beta.yml` (*Mobile QA/RC Build*) builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios upload`), Android to the Play *internal testing* track (`fastlane android upload`). It runs on an `adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>` tag push (both stores), e.g. `adena-wallet/mobile-v1.0.0-qa.relay` or `adena-wallet/mobile-v1.0.0-rc.1`, or by hand from the Actions tab with that tag selected as the ref (pick `both`, `ios` or `android`; `gh workflow run mobile-beta.yml --ref adena-wallet/mobile-v1.0.0-qa.1 -f platform=ios`). iOS builds on the `xcode-27` runner.
+
+`qa` builds are for testing against the dev servers. An `rc` build is the store candidate: it uses the prd servers, and the build checked in TestFlight / Play internal testing is the one submitted for review. Both land on the same TestFlight / internal track, told apart only by build number, so check the run's tag before submitting a build; never submit a `qa` build.
+
+Every upload job runs `scripts/check-mobile-tag.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), and the ref is a mobile QA/RC tag. Any commit can be tagged, and the workflow runs from the tagged commit; the tag ruleset below limits who may create the tags, not which commit they point to. The `mobile-release` approval is therefore the check before the job gets signing credentials: the approver must check the exact tagged commit before approving. Self-approval is allowed, so a release maintainer can tag and approve their own upload.
 
 Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the highest upload that is processing or processed, failed ones excluded; Play: the internal track), so an older run or retry of this workflow never lands after a newer one. Start a new run in that case, or raise the offset if a store already holds a higher number. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
 
@@ -242,7 +255,7 @@ A web app on another device (e.g. GnoSwap on a PC) connects through the Adena re
 * **Requests**: `sign-transaction` / `sign-and-broadcast` requests on the session topic go through the same validation and request sheet as deep links; the answer goes back over the relay instead of a callback URL. Sessions last 7 days and are bound to the connected app and the approving account: a request is refused while another account is selected. At most 20 sessions are kept (the oldest end first), and they end when either side sends `session_delete`, the app is disconnected in *Connected apps*, its account is removed, or the wallet is reset. A request is acked to the relay only once answered, so it comes back if Adena is closed before the user decides. An answer is stored until the relay accepts it and is resent after a lost connection or a restart, without signing or broadcasting again.
 * **Wake-ups**: the relay is connected only while Adena is in the foreground. Session topics are added to the push registration (`relayTopics`), so the server can push "A connected app sent a request" while the app is closed; the device registers for them even when activity notifications are off, as long as the OS permission is granted.
 * **Storage**: the relay client id and session keys live in the encrypted MMKV store (`relay`), wiped by a factory reset.
-* `REMOTE_RESOURCES.relayUrl` (`src/config/endpoints.ts`) is empty until the relay is deployed; pairing codes are refused meanwhile.
+* `REMOTE_RESOURCES.relayUrl` comes from the server environment (see *Server environments*); pairing codes are refused while it is empty.
 
 `scripts/relay-dapp.mjs` plays the web app against a running relay (Node 22+):
 
