@@ -535,6 +535,28 @@ describe('DappRequestScreen', () => {
     expect(useDappRequestStore.getState()).toMatchObject({ inFlight: false, active: expect.anything() });
   });
 
+  it('locks approval after a broadcast the chain rejected and answers that failure on cancel', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockRejectedValue(new AppError(AppErrorCode.TRANSACTION_FAILED, 'out of gas'));
+    const request = activate(callRequest(address));
+
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    expect(await screen.findByText('out of gas')).toBeTruthy();
+    // Approving again could only answer DUPLICATE_REQUEST.
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_FAILED', message: 'out of gas' } });
+    expect(env.container.dappService.isProcessed(request)).toBe(true);
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
   it('answers an unknown broadcast outcome with its code and hash, not a rejection', async () => {
     const { env, address } = await setupWallet();
 

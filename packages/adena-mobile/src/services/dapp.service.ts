@@ -59,6 +59,18 @@ const PENDING_MESSAGE = new TransactionPendingError('').message;
 
 const ANSWERED = failure(AppErrorCode.DUPLICATE_REQUEST, 'This request was already answered.');
 
+const UNEXPECTED = failure(AppErrorCode.UNEXPECTED_ERROR, 'The request could not be completed');
+
+// Only AppError messages (written for dApps) are forwarded; anything else stays generic.
+const failureOf = (error: unknown): ResponseBody => {
+  if (!isAppError(error)) {
+    return UNEXPECTED;
+  }
+
+  // An unknown broadcast outcome carries the hash, so the dApp can track the transaction.
+  return failure(error.code, error.message, error instanceof TransactionPendingError ? { hash: error.hash } : undefined);
+};
+
 // What the dApp was (or will be) told, kept so a duplicate gets the same outcome instead of a new prompt.
 const toProcessed = (response: ResponseBody): ProcessedDappRequest => {
   const hash = response.data?.hash;
@@ -137,6 +149,14 @@ const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was alr
 
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
   record?.digest !== undefined && record.digest !== contentDigest(request);
+
+// Every record of a relay session request names what it signed, so a reused id is told apart, and keeps the
+// request's deadline, so the record outlives it.
+const recordOf = (request: DappRequest, record: ProcessedDappRequest): ProcessedDappRequest => {
+  const digest = contentDigest(request);
+
+  return { ...record, ...(digest ? { digest } : {}), ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}) };
+};
 
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
   const fee = parseCoin(requested.gasFee);
@@ -219,6 +239,8 @@ export class DappService {
     private readonly now: () => number = Date.now,
     // Throws when the transport behind a request is gone (e.g. a disconnected relay session).
     private readonly assertActive: (request: DappRequest) => void = () => undefined,
+    // User rejections, bounded apart from approvals: losing one only lets the request be asked again.
+    private readonly rejectedRequests: ProcessedDappRequestRepository = new MemoryProcessedDappRequestRepository(),
     // True when only the requester can open the answer (platform check: verified links, Android launcher).
     private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
   ) {}
@@ -258,15 +280,18 @@ export class DappService {
     return callerPackage && PACKAGE_NAME_PATTERN.test(callerPackage) ? { ...request, callerPackage } : request;
   }
 
-  // True when this request id from this origin was already answered.
+  // True when this request id from this origin was already approved or rejected.
   isProcessed(request: DappRequest): boolean {
-    return this.processedRequests.has(processedKey(request));
+    const key = processedKey(request);
+
+    return this.processedRequests.has(key) || this.rejectedRequests.has(key);
   }
 
   // Answers a repeated request with the state of the first one: still processing, pending with its hash,
   // or the original outcome. Never asks for a new request, which could execute it twice.
   answerDuplicate(request: DappRequest): string | null {
-    const record = this.processedRequests.get(processedKey(request)) ?? { state: ProcessedDappRequestState.DONE };
+    const key = processedKey(request);
+    const record = this.processedRequests.get(key) ?? this.rejectedRequests.get(key) ?? { state: ProcessedDappRequestState.DONE };
 
     return answerUrl(request, reusedId(request, record) ? REUSED_ID : fromProcessed(record));
   }
@@ -434,6 +459,8 @@ export class DappService {
     this.assertReviewedTarget(request, context);
     this.begin(request);
     this.approving.add(key);
+    // Set once the tx is journaled for broadcast: from then on a failure is final for this request.
+    let broadcasting = false;
 
     try {
       this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
@@ -452,7 +479,10 @@ export class DappService {
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
-        onSigned: hash => this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId }),
+        onSigned: (hash) => {
+          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });
+          broadcasting = true;
+        },
       });
 
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
@@ -461,6 +491,10 @@ export class DappService {
       // An unknown broadcast outcome keeps the mark with its hash, so the request cannot be broadcast again.
       if (error instanceof TransactionPendingError) {
         this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
+      }
+      // A rejected broadcast (e.g. a DeliverTx failure) is the request's outcome; one before it sent nothing and may be retried.
+      else if (broadcasting) {
+        this.mark(request, toProcessed(failureOf(error)));
       }
       else {
         this.processedRequests.remove(key);
@@ -473,25 +507,25 @@ export class DappService {
     }
   }
 
+  // The user's decision is final: a redelivered request gets the same rejection instead of a new prompt.
   reject(request: DappRequest): string | null {
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.USER_REJECTED, message: 'User rejected the request' } });
-  }
-
-  // Only AppError messages (written for dApps) are forwarded; anything else stays generic.
-  fail(request: DappRequest, error: unknown): string | null {
-    if (!isAppError(error)) {
-      return this.failUnexpected(request);
+    if (this.isProcessed(request)) {
+      return this.answerDuplicate(request);
     }
 
-    // An unknown broadcast outcome carries the hash, so the dApp can track the transaction.
-    const data = error instanceof TransactionPendingError ? { data: { hash: error.hash } } : {};
+    const response = failure(AppErrorCode.USER_REJECTED, 'User rejected the request');
 
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: error.code, message: error.message }, ...data });
+    this.rejectedRequests.set(processedKey(request), recordOf(request, toProcessed(response)));
+    return answerUrl(request, response);
+  }
+
+  fail(request: DappRequest, error: unknown): string | null {
+    return this.answer(request, failureOf(error));
   }
 
   // Crashes (error boundaries) must not leak internal error text to the dApp.
   failUnexpected(request: DappRequest): string | null {
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.UNEXPECTED_ERROR, message: 'The request could not be completed' } });
+    return this.answer(request, UNEXPECTED);
   }
 
   // Marks the request in the shared store before signing, so another sheet or screen cannot approve it too.
@@ -515,11 +549,8 @@ export class DappService {
     this.assertActive(request);
   }
 
-  // Every record of a relay session request names what it signed, so a reused id is told apart.
   private mark(request: DappRequest, record: ProcessedDappRequest): void {
-    const digest = contentDigest(request);
-
-    this.processedRequests.set(processedKey(request), digest ? { ...record, digest } : record);
+    this.processedRequests.set(processedKey(request), recordOf(request, record));
   }
 
   // The outcome of this service's own approval; it replaces the in-progress mark.
@@ -529,7 +560,21 @@ export class DappService {
   }
 
   // A rejection or failure must not overwrite a request another sheet is approving, or hide a pending hash.
+  // One for a request that never reached approval ran nothing, so it is answered unrecorded and may be asked again.
   private answer(request: DappRequest, response: ResponseBody): string | null {
-    return this.isProcessed(request) ? this.answerDuplicate(request) : this.respond(request, response);
+    if (this.isProcessed(request)) {
+      return this.answerDuplicate(request);
+    }
+
+    if (toProcessed(response).tx) {
+      try {
+        this.mark(request, toProcessed(response));
+      }
+      catch {
+        // A full store must not leave the dApp without its answer.
+      }
+    }
+
+    return answerUrl(request, response);
   }
 }

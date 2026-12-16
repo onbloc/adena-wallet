@@ -31,6 +31,7 @@ const createDapp = () => ({
   approveSignArbitrary: jest.fn().mockResolvedValue('cb://signed'),
   reject: jest.fn(() => 'cb://reject'),
   fail: jest.fn(() => 'cb://fail'),
+  isProcessed: jest.fn(() => false),
 });
 
 const setup = async (
@@ -167,6 +168,25 @@ describe('useDappRequestFlow', () => {
     expect(result.current.error).toBe('broadcast failed');
     await act(async () => result.current.resetApproval());
     await waitFor(() => expect(result.current.error).toBeUndefined());
+  });
+
+  it('locks approval after a failure whose outcome was recorded, but not after one that sent nothing', async () => {
+    const dapp = createDapp();
+
+    dapp.approveTransaction.mockRejectedValue(new Error('rejected by the chain'));
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false });
+
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await expect(result.current.approve()).rejects.toThrow('rejected by the chain');
+    });
+    expect(result.current.canApprove).toBe(true);
+
+    dapp.isProcessed.mockReturnValue(true);
+    await act(async () => {
+      await expect(result.current.approve()).rejects.toThrow('rejected by the chain');
+    });
+    expect(result.current.canApprove).toBe(false);
   });
 
   it('aborts when authorization throws, without signing', async () => {

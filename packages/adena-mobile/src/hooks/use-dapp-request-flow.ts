@@ -136,8 +136,9 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       throw error;
     }
   };
-  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash.
-  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST);
+  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash or the recorded outcome.
+  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST)
+    || (attemptError !== undefined && request !== null && dappService.isProcessed(request));
 
   // Tokens moved by value transfers, from the wallet's known list; an unknown token stays a plain call.
   const transferTokensOf = (summaries: MessageSummary[], { account, network }: DappRequestContext): (Token | undefined)[] => {
