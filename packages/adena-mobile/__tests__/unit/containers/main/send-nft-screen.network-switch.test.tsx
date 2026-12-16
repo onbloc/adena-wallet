@@ -314,6 +314,7 @@ describe('SendNftScreen when the selected network or account changes', () => {
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][2]).toBe(NETWORK);
     expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(navigation.popToTop).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast?.message).toBe('NFT sent');
   });
 
@@ -369,7 +370,7 @@ describe('SendNftScreen when the selected network or account changes', () => {
       return { ...env, commit: () => act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true })) };
     };
 
-    it('does not pop the dApp request and returns to the wallet once it closes', async () => {
+    it('does not pop the dApp request and returns to where the send started once it closes', async () => {
       const { navigation, commit } = await confirmInFlight();
 
       await commit();
@@ -378,10 +379,11 @@ describe('SendNftScreen when the selected network or account changes', () => {
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
 
       await uncover(navigation);
-      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).not.toHaveBeenCalled();
     });
 
-    it('keeps the sent outcome when the network switched before the commit', async () => {
+    it('keeps the sent outcome and closes to the wallet when the network switched before the commit', async () => {
       const { navigation, commit } = await confirmInFlight();
 
       await switchTo();
@@ -390,18 +392,22 @@ describe('SendNftScreen when the selected network or account changes', () => {
       await uncover(navigation);
 
       expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(navigation.popToTop).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
     });
 
-    it('keeps the sent outcome when the network switches after the commit', async () => {
+    it('keeps the sent outcome and its exit when the network switches after the commit', async () => {
       const { navigation, commit } = await confirmInFlight();
 
       await commit();
       await switchTo();
       expect(navigation.popTo).not.toHaveBeenCalled();
+      expect(navigation.popToTop).not.toHaveBeenCalled();
       await uncover(navigation);
 
-      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      // Only the committed exit runs; the switch after it is no cancel.
+      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
     });
   });
@@ -416,7 +422,8 @@ describe('SendNftScreen when the selected network or account changes', () => {
     await fireEvent.press(await screen.findByTestId('review-confirm'));
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+    expect(navigation.popTo).not.toHaveBeenCalled();
     expect(useToastStore.getState().toast?.message).toBe('NFT sent');
   });
 });

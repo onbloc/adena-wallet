@@ -126,7 +126,7 @@ describe('SendNftScreen', () => {
     await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-    expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
   });
 
   it('normalizes an uppercase recipient so the self-send check still applies', async () => {
@@ -200,7 +200,7 @@ describe('SendNftScreen', () => {
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
-      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
     });
 
     it('waits for a tx only accepted into the mempool, then reports it once committed', async () => {
@@ -212,14 +212,14 @@ describe('SendNftScreen', () => {
       await fireEvent.press(await screen.findByTestId('review-confirm'));
       await act(() => jest.advanceTimersByTimeAsync(500));
 
-      expect(navigation.popTo).not.toHaveBeenCalled();
+      expect(navigation.popToTop).not.toHaveBeenCalled();
       expect(useToastStore.getState().toast?.message).toBe('Transaction sent. Waiting for confirmation.');
       expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
 
       transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'SYNC' }] });
       await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
 
-      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popToTop).toHaveBeenCalledTimes(1);
       expect(useToastStore.getState().toast?.message).toBe('NFT sent');
     });
 

@@ -12,10 +12,23 @@ export interface LeaveOptions {
   onLeave?: () => void;
   // The wallet home tab to land on.
   tab?: NonNullable<MainTabParamList['Wallet']>['tab'];
+  // Back to the first screen of the stack, keeping the home tab it was opened from, instead of the wallet home.
+  toTop?: boolean;
 }
 
 const walletTarget = (tab: LeaveOptions['tab']): NavigatorScreenParams<MainTabParamList> =>
   (tab ? { screen: 'Wallet', params: { tab } } : { screen: 'Wallet' });
+
+const leaveNow = <R extends keyof MainStackParamList>(navigation: MainNavigation<R>, { onLeave, tab, toTop }: LeaveOptions): void => {
+  onLeave?.();
+
+  if (toTop) {
+    navigation.popToTop();
+  }
+  else {
+    navigation.popTo('Main', walletTarget(tab));
+  }
+};
 
 // Focused, or covered only by its own sheets; a screen pushed over it (e.g. a deep-linked dApp request) must keep its own close path.
 const isOnTop = <R extends keyof MainStackParamList>(navigation: MainNavigation<R>, routeKey: string): boolean => {
@@ -39,16 +52,14 @@ export const useLeaveWhenOnTop = <R extends keyof MainStackParamList>(navigation
 
     if (pending) {
       pendingRef.current = null;
-      pending.onLeave?.();
-      navigation.popTo('Main', walletTarget(pending.tab));
+      leaveNow(navigation, pending);
     }
   }), [navigation]);
 
   return useCallback((options: LeaveOptions = {}): void => {
     if (isOnTop(navigation, routeKey)) {
       pendingRef.current = null;
-      options.onLeave?.();
-      navigation.popTo('Main', walletTarget(options.tab));
+      leaveNow(navigation, options);
     }
     else {
       pendingRef.current = options;

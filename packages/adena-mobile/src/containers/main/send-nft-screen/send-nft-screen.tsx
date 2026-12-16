@@ -10,6 +10,7 @@ import { FeeEstimate } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
+import { useLeaveWhenOnTop } from '../../../hooks/use-leave-when-on-top';
 import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
@@ -51,6 +52,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   const sendingRef = useRef(false);
   // Set once the confirmed send reaches signing and broadcasting; an error before that sent nothing.
   const signingRef = useRef(false);
+  // Set once the NFT is on chain; the draft is done, so a later switch is no cancel.
+  const committedRef = useRef(false);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
 
   const trimmed = recipient.trim();
@@ -83,14 +86,25 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   const resetPrepare = prepare.reset;
 
+  const leave = useLeaveWhenOnTop(navigation, route.key);
+  const isAbandoned = draftPin.isAbandoned;
   const handleCommitted = useCallback((): void => {
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'nft-collections'] });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'nft-items'] });
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     showToast('NFT sent', 'success');
     setPrepared(null);
-    leaveFlow('sent');
-  }, [leaveFlow, queryClient, showToast]);
+    committedRef.current = true;
+
+    // A dApp request pushed on top (whose approval may have settled this tx) is not popped. An abandoned draft
+    // closes to the wallet home like its cancel, replacing a cancel still waiting to leave.
+    if (isAbandoned()) {
+      leaveFlow('sent');
+    }
+    else {
+      leave({ toTop: true });
+    }
+  }, [isAbandoned, leave, leaveFlow, queryClient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
@@ -149,7 +163,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
   }, [navigation, resetPrepare, scannedAddress]);
 
   useEffect(() => {
-    if (draftPin.abandoned && !sendingRef.current) {
+    if (draftPin.abandoned && !sendingRef.current && !committedRef.current) {
       leaveFlow('canceled');
     }
   }, [draftPin.abandoned, leaveFlow]);
