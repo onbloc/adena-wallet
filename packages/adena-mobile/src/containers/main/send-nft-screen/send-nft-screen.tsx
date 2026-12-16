@@ -6,7 +6,7 @@ import { SendNftPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
-import { FeeEstimate } from '../../../domain/fee';
+import { FeeEstimate, storageDepositOf } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
 import { TransactionDraft } from '../../../domain/transaction';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
@@ -92,7 +92,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
 
       // The storage deposit is paid in the fee token on top of the fee, as for token sends.
-      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, prepared.estimate.storageDeposit);
+      await transactionService.assertSufficientFunds(draft, prepared.account, prepared.network, undefined, storageDepositOf(prepared.estimate));
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, { replacePending: prepared.replacesPending });
     },
   });
@@ -172,7 +172,9 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   const deposit = prepared?.estimate.storageDeposit ?? '0';
   const feeToken = prepared?.network.feeToken;
-  const storageDeposit = feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
+  const storageDeposit = prepared?.estimate.storageDepositUnknown
+    ? 'Not estimated'
+    : feeToken && compareAmount(deposit, '0') > 0 ? `${formatTokenAmount(deposit, feeToken.decimals)} ${feeToken.symbol}` : undefined;
 
   return (
     <SendNftPage

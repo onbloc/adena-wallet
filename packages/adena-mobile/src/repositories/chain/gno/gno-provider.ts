@@ -1,4 +1,5 @@
 import { GnoJSONRPCProvider } from '@gnolang/gno-js-client';
+import { Tm2Client } from '@gnolang/tm2-js-client';
 
 export type GnoProvider = GnoJSONRPCProvider;
 
@@ -82,3 +83,44 @@ export const createCachedGnoProviderFactory = (timeoutMs = DEFAULT_GNO_RPC_TIMEO
     return provider;
   };
 };
+
+// POSTs `body` to exactly `url`, refusing redirects; a 3xx is returned, not followed.
+export type NoRedirectPost = (url: string, body: string, timeoutMs: number) => Promise<{ status: number; body: string }>;
+
+type JsonRpcRequest = Parameters<RpcClient['execute']>[0];
+type JsonRpcSuccessResponse = Awaited<ReturnType<RpcClient['execute']>>;
+type RpcClient = Parameters<typeof Tm2Client.create>[0];
+
+// JSON-RPC client whose request bodies reach only `url`: anything but a 2xx, a redirect included, fails.
+export class NoRedirectRpcClient implements RpcClient {
+  constructor(private readonly url: string, private readonly post: NoRedirectPost, private readonly timeoutMs: number) {}
+
+  readonly execute = async (request: JsonRpcRequest): Promise<JsonRpcSuccessResponse> => {
+    const { status, body } = await this.post(this.url, JSON.stringify(request), this.timeoutMs);
+
+    if (status < 200 || status >= 300) {
+      throw new Error(`Bad status on response: ${status}`);
+    }
+
+    const response = JSON.parse(body) as JsonRpcSuccessResponse & { error?: unknown };
+
+    if (response.error !== undefined) {
+      throw new Error(JSON.stringify(response.error));
+    }
+
+    return response;
+  };
+
+  readonly disconnect = (): void => {};
+}
+
+// The provider's constructor is protected; create() would connect through the redirect-following transport.
+class NoRedirectGnoProvider extends GnoJSONRPCProvider {
+  static from(client: Tm2Client): GnoProvider {
+    return new NoRedirectGnoProvider(client);
+  }
+}
+
+// Providers for payloads that must not follow a redirect (a signed simulation probe). Nothing is probed on creation.
+export const createNoRedirectGnoProviderFactory = (post: NoRedirectPost, timeoutMs = DEFAULT_GNO_RPC_TIMEOUT_MS): GnoProviderFactory =>
+  async rpcUrl => withReadTimeout(NoRedirectGnoProvider.from(await Tm2Client.create(new NoRedirectRpcClient(rpcUrl, post, timeoutMs))), timeoutMs);

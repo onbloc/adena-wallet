@@ -1,6 +1,6 @@
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
-import { FeeEstimate } from '../domain/fee';
+import { FeeEstimate, storageDepositOf } from '../domain/fee';
 import { Network } from '../domain/network';
 import {
   effectiveSlippage,
@@ -529,7 +529,7 @@ export class SwapService {
       account,
       network,
       { token: prepared.input, amount: prepared.maxAmountIn },
-      prepared.estimate.storageDeposit,
+      storageDepositOf(prepared.estimate),
       tokens => this.getBalances(account, network, tokens),
     );
     return this.transactionService.signAndBroadcast(draft, account, network, options);

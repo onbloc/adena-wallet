@@ -162,6 +162,19 @@ describe('SendNftScreen', () => {
     expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBe('2500000');
   });
 
+  it('shows an unestimated storage deposit as not estimated in the review', async () => {
+    const { transactionService } = await setup();
+
+    transactionService.estimateFee.mockResolvedValueOnce({ ...ESTIMATE, storageDepositUnknown: true });
+    await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+
+    expect(await screen.findByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText('Not estimated')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBeNull();
+  });
+
   it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
     await setup();
 

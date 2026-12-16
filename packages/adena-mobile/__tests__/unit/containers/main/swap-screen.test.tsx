@@ -1246,6 +1246,21 @@ describe('SwapScreen review', () => {
     }
   });
 
+  it('discloses an unestimated storage deposit without Show more', async () => {
+    const { env } = await setup();
+
+    jest.spyOn(env.container.transactionService, 'estimateFee')
+      .mockResolvedValue({ gasUsed: '1000000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, storageDepositUnknown: true });
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await screen.findByText('You’re swapping', undefined, LOOKUP);
+
+    expect(screen.getByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText('Not estimated')).toBeTruthy();
+  });
+
   it('reviews the requested exact output when the dry run rounds one unit below it', async () => {
     await setup({ drySwap: '("962929" string)\n("4123455" string)\n(undefined)' });
 

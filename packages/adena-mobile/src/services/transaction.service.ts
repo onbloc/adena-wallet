@@ -196,14 +196,15 @@ export class TransactionService {
   }
 
   // Every token involved (fee token, transferred token) must cover its own total,
-  // including a Gno storage deposit paid in the fee token. `readBalances` lets a flow check
-  // the same balances it showed, e.g. tokens the registry does not list.
+  // including a Gno storage deposit paid in the fee token. A null deposit was not measured:
+  // the fee token must then keep something beyond the known costs. `readBalances` lets a flow
+  // check the same balances it showed, e.g. tokens the registry does not list.
   async assertSufficientFunds(
     draft: TransactionDraft,
     account: Account,
     network: Network,
     transfer?: { token: Token; amount: string },
-    storageDeposit = '0',
+    storageDeposit: string | null = '0',
     readBalances?: (tokens: Token[]) => Promise<Record<string, string>>,
   ): Promise<void> {
     const fee = parseCoin(draft.fee.gasFee);
@@ -211,7 +212,7 @@ export class TransactionService {
     const required = new Map<string, { token: Token; amount: string }>();
 
     if (feeToken && fee) {
-      required.set(feeToken.id, { token: feeToken, amount: addAmount(fee.amount, storageDeposit) });
+      required.set(feeToken.id, { token: feeToken, amount: addAmount(fee.amount, storageDeposit ?? '0') });
     }
 
     if (transfer) {
@@ -230,10 +231,16 @@ export class TransactionService {
       : await this.chainRegistry.assets(network).getBalances(this.accountService.getAddress(account, network), tokens, network);
 
     for (const { token, amount } of required.values()) {
-      if (compareAmount(balances[token.id] ?? '0', amount) < 0) {
+      const shortfall = compareAmount(balances[token.id] ?? '0', amount);
+
+      if (shortfall < 0) {
         const forFee = token.id === feeToken?.id && transfer?.token.id !== token.id;
 
         throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`);
+      }
+
+      if (shortfall === 0 && storageDeposit === null && token.id === feeToken?.id) {
+        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, `Insufficient ${token.symbol} for the storage deposit`);
       }
     }
   }

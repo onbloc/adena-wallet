@@ -50,7 +50,7 @@ export const createTestContainer = (options: {
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
     transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),
-    chainModules: [createGnoModule({ providerFactory: gno.factory, http }), createCosmosModule({ http })],
+    chainModules: [createGnoModule({ providerFactory: gno.factory, signedProbeProviderFactory: gno.factory, http }), createCosmosModule({ http })],
   });
 
   return { container, secureStore, keyValueStore, gno, http, cloudBackupStore };

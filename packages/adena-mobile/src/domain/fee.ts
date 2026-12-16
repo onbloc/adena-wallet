@@ -30,6 +30,10 @@ export interface FeeEstimate {
   gasUsed: string;
   // Net storage deposit (locked minus released) in the fee token's smallest unit; Gno only.
   storageDeposit?: string;
+  // Set when the deposit could not be measured (no simulation was allowed); `storageDeposit` is then absent, not zero.
+  storageDepositUnknown?: boolean;
+  // Largest gas budget a single tx may carry (Gno Block.MaxGas); absent when unbounded or unreadable.
+  maxGasWanted?: string;
   // Price per gas unit in the smallest unit of `denom`, as a decimal string.
   gasPrice: string;
   denom: string;
@@ -46,6 +50,10 @@ export interface FeeSelection {
 export const GNO_FEE_POLICY: FeePolicy = { gasMargin: 1, tierRates: { SLOW: 1, AVERAGE: 1.1, FAST: 1.2 }, rateTarget: FeeRateTarget.GAS };
 export const COSMOS_FEE_POLICY: FeePolicy = { gasMargin: 1.3, tierRates: { SLOW: 1, AVERAGE: 1.2, FAST: 1.5 }, rateTarget: FeeRateTarget.PRICE };
 
+// The deposit to reserve in balance checks: null when it was not measured, so it is never taken as a confirmed zero.
+export const storageDepositOf = (estimate: FeeEstimate): string | null =>
+  estimate.storageDepositUnknown ? null : estimate.storageDeposit ?? '0';
+
 export const DEFAULT_FEE_SELECTION: FeeSelection = { tier: FeeTier.AVERAGE, adjustment: 1 };
 
 export interface ComputedFee extends TransactionFee {
@@ -59,9 +67,11 @@ export const computeFee = (estimate: FeeEstimate, selection: FeeSelection): Comp
   const adjustment = Number.isFinite(selection.adjustment) && selection.adjustment > 0 ? selection.adjustment : 1;
   const rate = tierRate * adjustment;
   const baseGas = new BigNumber(estimate.gasUsed).multipliedBy(policy.gasMargin);
-  const gasWanted = policy.rateTarget === FeeRateTarget.GAS
+  const budget = policy.rateTarget === FeeRateTarget.GAS
     ? baseGas.multipliedBy(rate).integerValue(BigNumber.ROUND_DOWN)
     : baseGas.integerValue(BigNumber.ROUND_CEIL);
+  // The node rejects any tx whose gas_wanted exceeds the block limit.
+  const gasWanted = estimate.maxGasWanted ? BigNumber.min(budget, estimate.maxGasWanted) : budget;
   const price = new BigNumber(estimate.gasPrice).multipliedBy(policy.rateTarget === FeeRateTarget.PRICE ? rate : 1);
   const fee = gasWanted.multipliedBy(price).integerValue(BigNumber.ROUND_UP);
 
