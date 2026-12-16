@@ -55,15 +55,17 @@ const walletAssets = (network = NETWORK) => ({
 
 const setup = async (params: Record<string, unknown> = {}) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK));
+  const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
+    { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo }));
   const transactionService = {
-    createTransferDraft: jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
-      { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo })),
+    createTransferDraft,
     estimateFee: jest.fn(async () => ESTIMATE),
     estimateTransferFee: jest.fn(async (..._args: unknown[]) => ESTIMATE),
     maxTransferAmount: jest.fn(),
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
   };
   const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
   const { Wrapper } = createWrapper({
