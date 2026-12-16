@@ -5,17 +5,20 @@ import { TextInputInstance } from 'react-native';
 
 import { ChangePasswordPage, PasswordStrengthView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { AppErrorCode, isAppError } from '../../../core/errors';
+import { AppErrorCode, isAppError, PasswordChangeUnconfirmedError, PasswordNotChangedError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { useBiometricPassword } from '../../../hooks/use-biometric-password';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
 import { useBiometricStatusQuery } from '../../../queries/wallet.queries';
 import { evaluatePassword, findPasswordIssue, PASSWORD_ISSUE_MESSAGE, PasswordIssue, PasswordStrength } from '../../../security/password-policy';
+import { SessionStatus, useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
 import { getBiometryLabel } from '../../../utils/biometry';
 
-export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'ChangePassword'>): ReactElement => {
+export const ChangePasswordScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ChangePassword'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key, { relative: true });
   const { walletService } = useContainer();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
@@ -28,11 +31,6 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
   const [confirmError, setConfirmError] = useState<string>();
   const biometric = useBiometricStatusQuery();
   const biometricLabel = getBiometryLabel(biometric.data?.kind ?? null);
-  // Follows the stored status until the user flips the switch.
-  const [biometricChoice, setBiometricChoice] = useState<boolean>();
-  const biometricEnabled = biometricChoice ?? Boolean(biometric.data?.enabled);
-  // Turning biometrics back on must not require a new password.
-  const biometricOnly = Boolean(biometricLabel) && biometricEnabled !== Boolean(biometric.data?.enabled) && !newPassword && !confirmPassword;
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const biometricPassword = useBiometricPassword();
@@ -116,69 +114,33 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
       : { label: 'Medium', color: 'warning' }
     : undefined;
 
-  // The password is already changed here, so a biometric failure only warns. Resolves false on failure.
-  const applyBiometricChoice = async (password: string): Promise<boolean> => {
-    try {
-      if (biometricLabel && biometricEnabled) {
-        await walletService.enableBiometricUnlock(password);
-      }
-      else if (biometric.data?.enabled) {
-        await walletService.disableBiometricUnlock();
-      }
+  // The password change cleared the escrowed one; biometric unlock (set in Face ID settings) is re-armed with the password
+  // the vault now takes when the service removed an enabled credential. Resolves false when it stays off, after turning
+  // the setting off where that is safe.
+  const rearmBiometricUnlock = async (password: string, removed: boolean): Promise<boolean> => {
+    if (!removed) {
+      await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
+      return true;
+    }
 
+    // Locked meanwhile: no prompt over the unlock screen, and the setting follows the removed credential.
+    if (useSessionStore.getState().status !== SessionStatus.UNLOCKED) {
+      await walletService.disableBiometricUnlock().catch(() => undefined);
+      await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
+      return false;
+    }
+
+    try {
+      await walletService.enableBiometricUnlock(password);
       return true;
     }
     catch {
-      // Keep the preference consistent: the old credential was already removed before re-encrypting.
       await walletService.disableBiometricUnlock().catch(() => undefined);
-      setBiometricChoice(false);
-      showToast(`Password changed, but ${biometricLabel ?? 'biometric'} unlock could not be updated`, 'warning');
       return false;
     }
     finally {
       await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
     }
-  };
-
-  // Enabling verifies the current password; disabling needs it too, so the screen asks the same either way.
-  const saveBiometricOnly = async (current: string): Promise<void> => {
-    submittingRef.current = true;
-    setSubmitting(true);
-
-    try {
-      if (biometricEnabled) {
-        await walletService.enableBiometricUnlock(current);
-      }
-      else {
-        await walletService.verifyPassword(current);
-        await walletService.disableBiometricUnlock();
-      }
-    }
-    catch (error) {
-      if (isAppError(error, AppErrorCode.INVALID_PASSWORD)) {
-        // Shows the current-password field again, where the error is rendered.
-        verifiedPasswordRef.current = null;
-        setVerifiedWith(undefined);
-        setCurrentError('Incorrect password.');
-      }
-      else {
-        // The field may be hidden after biometric verification, so a save failure needs its own message;
-        // the switch goes back to the stored setting.
-        setBiometricChoice(undefined);
-        showToast(`Couldn’t turn ${biometricEnabled ? 'on' : 'off'} ${biometricLabel ?? 'biometric'} unlock: ${toErrorMessage(error)}`, 'error');
-      }
-
-      submittingRef.current = false;
-      setSubmitting(false);
-      return;
-    }
-    finally {
-      await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
-    }
-
-    showToast(`${biometricLabel ?? 'Biometric'} unlock turned ${biometricEnabled ? 'on' : 'off'}`, 'success');
-    submittingRef.current = false;
-    navigation.goBack();
   };
 
   const submit = async (): Promise<void> => {
@@ -189,11 +151,6 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
     const current = verifiedPasswordRef.current ?? currentPassword;
 
     if (!current) {
-      return;
-    }
-
-    if (biometricOnly) {
-      await saveBiometricOnly(current);
       return;
     }
 
@@ -211,24 +168,35 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
 
     submittingRef.current = true;
     setSubmitting(true);
+    let biometricUnlockRemoved: boolean;
 
     try {
-      await walletService.changePassword(current, newPassword);
+      ({ biometricUnlockRemoved } = await walletService.changePassword(current, newPassword));
     }
     catch (error) {
-      // The biometric credential may already be gone (it is removed before re-encrypting).
-      queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
-
       if (isAppError(error, AppErrorCode.WEAK_PASSWORD)) {
         setNewError(error.message);
       }
       else {
-        if (isAppError(error, AppErrorCode.INVALID_PASSWORD)) {
-          verifiedPasswordRef.current = null;
-          setVerifiedWith(undefined);
-        }
-
+        // The field comes back so its message shows; the biometric banner would replace it.
+        verifiedPasswordRef.current = null;
+        setVerifiedWith(undefined);
         setCurrentError(isAppError(error, AppErrorCode.INVALID_PASSWORD) ? 'Incorrect password.' : toErrorMessage(error));
+      }
+
+      // Nothing was saved after the escrowed password was removed, so it is re-armed with the current one.
+      if (error instanceof PasswordNotChangedError) {
+        if (!(await rearmBiometricUnlock(current, error.biometricUnlockRemoved))) {
+          showToast(`${biometricLabel ?? 'Biometrics'} turned off for app access`, 'warning');
+        }
+      }
+      else {
+        // Other failures leave the credential; an unknown outcome removed it and turned the setting off.
+        await queryClient.invalidateQueries({ queryKey: queryKeys.biometric() });
+
+        if (error instanceof PasswordChangeUnconfirmedError && error.biometricUnlockRemoved) {
+          showToast(`${biometricLabel ?? 'Biometrics'} turned off for app access`, 'warning');
+        }
       }
 
       submittingRef.current = false;
@@ -236,12 +204,15 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
       return;
     }
 
-    if (await applyBiometricChoice(newPassword)) {
+    if (await rearmBiometricUnlock(newPassword, biometricUnlockRemoved)) {
       showToast('Password changed', 'success');
+    }
+    else {
+      showToast(`Password changed, but ${biometricLabel ?? 'biometric'} unlock was turned off`, 'warning');
     }
 
     submittingRef.current = false;
-    navigation.goBack();
+    whenOnTop(() => navigation.goBack());
   };
 
   const handleBack = (): void => {
@@ -277,10 +248,6 @@ export const ChangePasswordScreen = ({ navigation }: NativeStackScreenProps<Main
       currentError={currentError}
       newError={newError}
       confirmError={confirmError}
-      biometricLabel={biometricLabel}
-      biometricEnabled={biometricEnabled}
-      onToggleBiometric={setBiometricChoice}
-      biometricOnly={biometricOnly}
       submitting={submitting}
       onSubmit={submit}
       onBack={handleBack}

@@ -3,7 +3,7 @@ import { fn } from 'storybook/test';
 
 import { BuyCryptoPage } from './buy-crypto';
 
-const gnot = { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', localIcon: 'gnot' as const, balanceLabel: 'Balance: 11,301.850689 GNOT' };
+const gnot = { key: 'ugnot', symbol: 'GNOT', name: 'Gno.land', localIcon: 'gnot' as const, quantity: '11,301.850689', valueLabel: '$4,746.78' };
 
 const meta = {
   title: 'Pages/BuyCrypto',
@@ -14,7 +14,7 @@ const meta = {
     currency: 'USD',
     estimateLabel: '~238.095 GNOT',
     token: gnot,
-    tokenOptions: [gnot, { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', balanceLabel: 'Balance: 49,985 GNS' }],
+    tokenOptions: [gnot, { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', quantity: '49,985', valueLabel: '$2,049.39' }],
     tokenPickerVisible: false,
     onOpenTokenPicker: fn(),
     onCloseTokenPicker: fn(),

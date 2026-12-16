@@ -66,7 +66,8 @@ describe('Android overlay inject sheet', () => {
     const approve = await screen.findByRole('button', { name: 'Confirm' });
 
     await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
-    expect(screen.getByText('Gno.land Mainnet')).toBeTruthy();
+    // The selected network signs, so no network row.
+    expect(screen.queryByText('Gno.land Mainnet')).toBeNull();
     await fireEvent.press(approve);
 
     await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));

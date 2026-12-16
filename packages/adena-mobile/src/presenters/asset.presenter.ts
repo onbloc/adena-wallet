@@ -3,7 +3,7 @@ import { SMALL_BALANCE_USD } from '../domain/preferences';
 import { isUnknownToken, ManagedToken, Token, TokenPrice, tokenPriceKey, TokenSource } from '../domain/token';
 import { PriceService, TokenPriceMap } from '../services/price.service';
 import { formatTokenAmount } from '../utils/amount';
-import { changeTrend, formatChangeRate, formatUSD, Trend } from '../utils/price';
+import { changeTrend, formatTokenChange, formatUSD, Trend } from '../utils/price';
 
 export interface AssetView {
   token: Token;
@@ -32,7 +32,7 @@ export const toAssetView = (
     amount,
     quantityLabel: amount === undefined ? undefined : `${formatTokenAmount(amount, token.decimals)} ${token.symbol}`,
     valueLabel: usdValue === null ? undefined : formatUSD(usdValue),
-    changeLabel: price?.change24h === null || price?.change24h === undefined ? undefined : formatChangeRate(price.change24h),
+    changeLabel: price?.change24h === null || price?.change24h === undefined ? undefined : formatTokenChange(price.change24h),
     trend: changeTrend(price?.change24h),
     usdValue,
     loading,

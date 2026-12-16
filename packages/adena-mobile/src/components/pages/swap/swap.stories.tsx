@@ -9,28 +9,16 @@ const GNOT: SwapTokenView = { id: 'ugnot', symbol: 'GNOT', name: 'Gno.land', loc
 const GNS: SwapTokenView = { id: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', name: 'Gnoswap', pathLabel: 'gno.land/r/gnoswap/gns', balanceLabel: '49,985.05', fiatLabel: '≈ $2,099.37', verified: true };
 const BUBBLE: SwapTokenView = { id: 'gno.land/r/demo/bubble.BUBBLE', symbol: 'BUBBLE', name: 'Bubble', pathLabel: 'gno.land/r/demo/bubble', verified: false };
 
-const feeOptions = [
-  { tier: 'SLOW' as const, label: 'Slow', feeLabel: '0.009595 GNOT' },
-  { tier: 'AVERAGE' as const, label: 'Average', feeLabel: '0.010554 GNOT' },
-  { tier: 'FAST' as const, label: 'Fast', feeLabel: '0.011514 GNOT' },
-];
-
 const settingsSheet: SwapPageProps['settingsSheet'] = {
   visible: false,
   autoSlippage: true,
   autoSlippageLabel: '0.5%',
-  slippageValueLabel: '0.50%',
-  deadlineValueLabel: '10 minutes',
+  slippageValueLabel: 'Auto · 0.5%',
   slippageText: '',
-  deadlineText: '10',
-  slippageValid: true,
-  deadlineValid: true,
-  canSave: false,
   onSelectAuto: fn(),
   onSelectCustom: fn(),
   onChangeSlippage: fn(),
-  onChangeDeadline: fn(),
-  onSave: fn(),
+  onCommitSlippage: fn(),
   onClose: fn(),
 };
 
@@ -39,7 +27,8 @@ const tokenSheet: SwapPageProps['tokenSheet'] = {
   title: 'Select token',
   query: '',
   onChangeQuery: fn(),
-  quickTokens: [],
+  networkLabel: 'Gno.land',
+  quickTokens: [GNOT, GNS],
   tokens: [GNOT, GNS, BUBBLE],
   loading: false,
   onSelect: fn(),
@@ -77,7 +66,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const quoted = {
-  providerLabel: 'GnoSwap',
+  providerLabel: 'Gno.land',
   sell: { token: GNOT, amount: '50', fiatLabel: '≈ $21.00', balanceLabel: '11,301.850689', focused: true },
   buy: { token: GNS, amount: '207.568', fiatLabel: '≈ $20.98', balanceLabel: '49,985.05' },
   networkFeeLabel: '<$0.01',
@@ -106,26 +95,25 @@ export const Insufficient: Story = {
   },
 };
 
-// 10-07
-export const Review: Story = {
-  args: {
-    ...quoted,
-    review: {
-      pay: { caption: 'You pay', token: GNOT, amountLabel: '50 GNOT', fiatLabel: '≈ $21.00' },
-      receive: { caption: 'You receive (estimated)', token: GNS, amountLabel: '207.568 GNS', fiatLabel: '≈ $20.98' },
-      networkFeeLabel: '<$0.01',
-      rows: [
-        { label: 'Min. received', value: '206.53016 GNS', emphasis: true },
-        { label: 'Rate', value: '1 GNOT = 4.15136 GNS (≈$0.42)' },
-        { label: 'Price impact', value: '0.02%' },
-        { label: 'Max. slippage', value: '0.5%' },
-        { label: 'Deadline', value: '10 min' },
-        { label: 'Network', value: 'Gno.land' },
-      ],
-      fee: { options: feeOptions, selected: 'AVERAGE', onSelect: fn(), customAdjustment: '', onChangeCustomAdjustment: fn(), tooLow: false },
-    },
-  },
+const review: NonNullable<SwapPageProps['review']> = {
+  title: 'You’re swapping',
+  providerLabel: 'GnoSwap',
+  confirmLabel: 'Swap',
+  submittingLabel: 'Submitting swap…',
+  pay: { caption: 'You pay', amountLabel: '50 GNOT', fiatLabel: '≈ $21.00' },
+  receive: { caption: 'You receive (estimated)', amountLabel: '207.568 GNS', fiatLabel: '≈ $20.98' },
+  rows: [
+    { label: 'Rate', value: '1 GNOT = 4.15136 GNS ($0.42)', stacked: true },
+    { label: 'Max slippage', value: '0.5%' },
+    { label: 'Min. received', value: '206.53016 GNS' },
+    { label: 'Fee (0.25%)', value: '$0.05' },
+    { label: 'Network fee', value: '<$0.01', pinned: true },
+  ],
 };
+
+export const Review: Story = { args: { ...quoted, review } };
+
+export const ReviewSubmitting: Story = { args: { ...quoted, review, confirming: true } };
 
 // 10-09
 export const SlippageSettings: Story = {

@@ -1,5 +1,5 @@
 import { ActivityItemView, ActivitySectionView, AmountTone } from '../components/view-models';
-import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType } from '../domain/activity';
+import { Activity, ActivityAmount, ActivityDirection, ActivityStatus, ActivityType, isExchangeActivity } from '../domain/activity';
 import { Network } from '../domain/network';
 import { Page } from '../domain/nft';
 import { Token, TokenType } from '../domain/token';
@@ -98,7 +98,7 @@ export const dateSectionTitle = (iso: string | undefined, now: Date = new Date()
   return date.getFullYear() === now.getFullYear() ? month : `${month} ${date.getFullYear()}`;
 };
 
-const monthDayYearTime = (iso: string | undefined, month: (date: Date) => string): string | undefined => {
+const monthDayYearTime = (iso: string | undefined, month: (date: Date) => string, separator = ' '): string | undefined => {
   const date = parseDate(iso);
 
   if (!date) {
@@ -107,11 +107,11 @@ const monthDayYearTime = (iso: string | undefined, month: (date: Date) => string
 
   const hours = date.getHours() % 12 || 12;
 
-  return `${month(date)} ${date.getDate()}, ${date.getFullYear()} ${hours}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
+  return `${month(date)} ${date.getDate()}, ${date.getFullYear()}${separator}${hours}:${pad(date.getMinutes())} ${date.getHours() < 12 ? 'AM' : 'PM'}`;
 };
 
-// "November 8, 2024 1:42 PM", as on the transaction detail.
-export const formatLongDateTime = (iso?: string): string | undefined => monthDayYearTime(iso, date => MONTHS[date.getMonth()]);
+// "November 8, 2024 1:42 PM", as on the transaction detail; a swap's detail separates the time with " · ".
+export const formatLongDateTime = (iso?: string, separator?: string): string | undefined => monthDayYearTime(iso, date => MONTHS[date.getMonth()], separator);
 
 // "Sep 18, 2026 2:29 PM", the detail's "Submitted on" row.
 export const formatShortDateTime = (iso?: string): string | undefined => monthDayYearTime(iso, date => MONTHS[date.getMonth()].slice(0, 3));
@@ -134,9 +134,9 @@ export const activityTimeLabel = (iso: string | undefined, now: Date = new Date(
   return `${MONTHS[date.getMonth()].slice(0, 3)} ${date.getDate()}`;
 };
 
-// "1.5 GNOT → 7.39 GNS".
-export const swapSummary = (swap: NonNullable<Activity['swap']>, tokens: Token[]): string =>
-  `${formatActivityAmount(swap.sent, tokens)} → ${formatActivityAmount(swap.received, tokens)}`;
+// "1.5 GNOT → ~7.39 GNS" for a swap; a 1:1 wrap is exact: "1.5 GNOT → 1.5 WUGNOT".
+export const swapSummary = (swap: NonNullable<Activity['swap']>, tokens: Token[], approximate = true): string =>
+  `${formatActivityAmount(swap.sent, tokens)} → ${approximate ? '~' : ''}${formatActivityAmount(swap.received, tokens)}`;
 
 export const toActivityView = (activity: Activity, tokens: Token[], now: Date = new Date()): ActivityView => {
   const counterparty = activity.direction === ActivityDirection.IN ? activity.from : activity.to;
@@ -146,9 +146,8 @@ export const toActivityView = (activity: Activity, tokens: Token[], now: Date = 
     ? `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${amount}`
     : undefined;
   const isTransfer = activity.type === ActivityType.TRANSFER || activity.type === ActivityType.TRANSFER_GRC721;
-  const isSwap = activity.type === ActivityType.SWAP;
 
-  if (isSwap) {
+  if (isExchangeActivity(activity.type)) {
     return {
       key: activity.hash,
       title: activity.title,
@@ -156,7 +155,7 @@ export const toActivityView = (activity: Activity, tokens: Token[], now: Date = 
       tone: activity.status === ActivityStatus.FAIL ? AmountTone.MUTED : AmountTone.DEFAULT,
       statusLabel: activity.status === ActivityStatus.SUCCESS ? 'Confirmed' : 'Failed',
       dateLabel: formatDateTime(activity.timestamp),
-      summary: activity.swap ? swapSummary(activity.swap, tokens) : undefined,
+      summary: activity.swap ? swapSummary(activity.swap, tokens, activity.type === ActivityType.SWAP) : undefined,
       timeLabel: activityTimeLabel(activity.timestamp, now),
       activity,
     };
@@ -220,6 +219,26 @@ export const previousTransfersLabel = (pages: Page<Activity>[] | undefined, toAd
   return `${count}${complete ? '' : '+'} previous transfer${count === 1 && complete ? '' : 's'}`;
 };
 
+// Latest distinct recipients of successful outgoing transfers in the loaded history, newest first.
+export const recentRecipients = (pages: Page<Activity>[] | undefined, limit: number, exclude: string[] = []): string[] => {
+  const recipients: string[] = [];
+
+  for (const item of pages?.flatMap(page => page.items) ?? []) {
+    if (recipients.length >= limit) {
+      break;
+    }
+
+    const to = item.to;
+
+    if (item.type === ActivityType.TRANSFER && item.direction === ActivityDirection.OUT && item.status === ActivityStatus.SUCCESS
+      && to && !recipients.includes(to) && !exclude.includes(to)) {
+      recipients.push(to);
+    }
+  }
+
+  return recipients;
+};
+
 export const activityNetworkLabel = (network: Network): string => `${network.chainName} ${network.networkName}`;
 
 const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
@@ -229,6 +248,8 @@ const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
   CONTRACT_CALL: 'link',
   MULTI_CONTRACT_CALL: 'link',
   SWAP: 'tokenSwap',
+  WRAP: 'tokenSwap',
+  UNWRAP: 'tokenSwap',
 };
 
 // Transfers show their direction; everything else its type.

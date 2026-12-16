@@ -15,6 +15,8 @@ jest.mock('../../../src/config/realm-policy', () => ({
   REALM_POLICY: { verified: { namespaces: ['gnoswap'], paths: [] }, blocked: { namespaces: ['evil'], paths: [] }, networkIds: ['gnoland-1'] },
 }));
 
+jest.mock('../../../src/config/origin-policy', () => ({ ORIGIN_POLICY: { verified: ['gnoswap.io'], blocked: ['evil.example'] } }));
+
 const network = BUILT_IN_NETWORKS[0];
 const context = { network, account: { id: 'acc', name: 'Account 1' }, address: 'g1abc', requiresNetworkSwitch: false };
 const prepared = { draft: { fee: { gasFee: '1500000ugnot', gasWanted: '1' } }, summaries: [{ title: 'Call', rows: [] }] };
@@ -26,6 +28,7 @@ const createDapp = () => ({
   prepareTransaction: jest.fn().mockResolvedValue(prepared),
   approveConnect: jest.fn(() => 'cb://connect'),
   approveTransaction: jest.fn().mockResolvedValue('cb://tx'),
+  approveSignArbitrary: jest.fn().mockResolvedValue('cb://signed'),
   reject: jest.fn(() => 'cb://reject'),
   fail: jest.fn(() => 'cb://fail'),
 });
@@ -329,6 +332,74 @@ describe('useDappRequestFlow', () => {
     expect(result.current.risk).toBeUndefined();
     await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
     expect(result.current.canApprove).toBe(true);
+  });
+
+  it('classifies a connect by its site', async () => {
+    const at = (origin: string, callbackUrl?: string): DappRequest =>
+      ({ method: DappMethod.CONNECT, requestId: 'req', callbackOrigin: origin, callbackUrl } as unknown as DappRequest);
+    const verified = await setup(createDapp(), at('https://app.gnoswap.io', 'https://app.gnoswap.io/cb'));
+    const claimed = await setup(createDapp(), at('https://app.gnoswap.io', 'adena://relay/abc'));
+    const blocked = await setup(createDapp(), at('https://evil.example', 'https://evil.example/cb'));
+
+    expect(verified.result.current).toMatchObject({ risk: { level: 'verified', subject: 'app' }, originVerified: true });
+    expect(claimed.result.current).toMatchObject({ risk: { level: 'unverified', subject: 'app' }, originVerified: false });
+    expect(blocked.result.current).toMatchObject({ risk: { level: 'malicious', subject: 'app' }, canApprove: false });
+  });
+
+  it('never marks a transaction site verified, even from a listed callback', async () => {
+    const at = (method: DappMethod): DappRequest =>
+      ({ ...request(method), callbackOrigin: 'https://app.gnoswap.io', callbackUrl: 'https://app.gnoswap.io/cb' } as DappRequest);
+
+    for (const method of [DappMethod.SIGN_TRANSACTION, DappMethod.SIGN_AND_BROADCAST]) {
+      const dapp = createDapp();
+
+      dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+      const { result } = await setup(dapp, at(method));
+
+      expect(result.current.originVerified).toBe(false);
+      // The realm policy still decides the transaction's own risk.
+      await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
+      expect(result.current.originVerified).toBe(false);
+    }
+  });
+
+  it('flags any request from a blocked site before it is prepared', async () => {
+    const dapp = createDapp();
+    const { result } = await setup(dapp, { ...request(DappMethod.SIGN_AND_BROADCAST), callbackOrigin: 'https://app.evil.example' } as DappRequest);
+
+    expect(result.current.risk).toEqual({ level: 'malicious', subject: 'app' });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.risk).toEqual({ level: 'malicious', subject: 'app' });
+  });
+
+  it('reviews and signs a message without preparing a transaction', async () => {
+    const dapp = createDapp();
+    const authorize = jest.fn().mockResolvedValue(undefined);
+    const sign = {
+      method: DappMethod.SIGN_ARBITRARY,
+      requestId: 'req',
+      callbackOrigin: 'https://app.example.com',
+      dapp: { name: 'Example' },
+      signer: 'g1abc',
+      data: 'Sign in',
+      purpose: 'auth/SignIn',
+    } as unknown as DappRequest;
+    const { result } = await setup(dapp, sign, { allowCrossNetwork: false, authorize });
+
+    expect(result.current).toMatchObject({
+      title: 'Request from Example',
+      approveLabel: 'Sign',
+      isTransaction: false,
+      canApprove: true,
+      signMessage: { message: 'Sign in', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
+      risk: { level: 'unverified', subject: 'app' },
+    });
+    await act(async () => {
+      await expect(result.current.approve()).resolves.toBe('cb://signed');
+    });
+    expect(authorize).toHaveBeenCalled();
+    expect(dapp.prepareTransaction).not.toHaveBeenCalled();
+    expect(dapp.approveSignArbitrary).toHaveBeenCalledWith(sign, context);
   });
 
   it('marks plain sends as an unverified app', async () => {

@@ -11,9 +11,6 @@ const props = (overrides: Partial<ChangePasswordPageProps> = {}): ChangePassword
   onChangeCurrentPassword: jest.fn(),
   onChangeNewPassword: jest.fn(),
   onChangeConfirmPassword: jest.fn(),
-  biometricLabel: 'Face ID',
-  biometricEnabled: false,
-  onToggleBiometric: jest.fn(),
   submitting: false,
   onSubmit: jest.fn(),
   onBack: jest.fn(),
@@ -29,20 +26,18 @@ describe('ChangePasswordPage', () => {
     await fireEvent.changeText(screen.getByTestId('current-password-input'), 'a');
     await fireEvent.changeText(screen.getByTestId('new-password-input'), 'b');
     await fireEvent.changeText(screen.getByTestId('new-password-confirm'), 'c');
-    await fireEvent.press(screen.getByRole('switch', { name: 'Unlock with Face ID' }));
     await fireEvent.press(screen.getByTestId('change-password-submit'));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(page.onChangeCurrentPassword).toHaveBeenCalledWith('a');
     expect(page.onChangeNewPassword).toHaveBeenCalledWith('b');
     expect(page.onChangeConfirmPassword).toHaveBeenCalledWith('c');
-    expect(page.onToggleBiometric).toHaveBeenCalledWith(true);
     expect(page.onSubmit).toHaveBeenCalledTimes(1);
     expect(page.onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('shows errors and hides biometrics when unavailable', async () => {
-    const page = props({ currentError: 'Incorrect password.', newError: 'Password is too simple.', confirmError: 'Passwords do not match', biometricLabel: undefined });
+  it('shows errors and no biometric unlock switch', async () => {
+    const page = props({ currentError: 'Incorrect password.', newError: 'Password is too simple.', confirmError: 'Passwords do not match' });
 
     await renderPage(<ChangePasswordPage {...page} />);
 

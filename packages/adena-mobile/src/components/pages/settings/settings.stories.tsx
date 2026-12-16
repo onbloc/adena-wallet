@@ -16,8 +16,7 @@ const meta = {
       { id: '2', name: 'Savings', address: SAMPLE_ADDRESS },
     ],
     onOpenWallet: fn(),
-    networkName: 'Mainnet',
-    connectedAppCount: 2,
+    biometrics: { label: 'Face ID', appAccess: true, transactions: false, onChangeAppAccess: fn(), onChangeTransactions: fn() },
     themeOptions: [
       { value: 'system', title: 'Auto', description: 'Adapts to your device’s settings.' },
       { value: 'light', title: 'Light', description: 'Always use light theme.' },
@@ -38,13 +37,9 @@ const meta = {
     hapticsEnabled: true,
     onToggleHaptics: fn(),
     appVersion: '1.0.0',
-    onOpenNetworks: fn(),
-    onOpenConnectedApps: fn(),
-    onOpenAddressBook: fn(),
+    onOpenPermissions: fn(),
     onOpenRecoveryPhrase: fn(),
-    onOpenChangePassword: fn(),
-    onLock: fn(),
-    onOpenReset: fn(),
+    onOpenAdvanced: fn(),
     onBack: fn(),
   },
 } satisfies Meta<typeof SettingsPage>;
@@ -64,4 +59,4 @@ export const WithNotifications: Story = {
 };
 
 // Watch-only accounts pass no handler for actions they cannot take.
-export const LimitedActions: Story = { args: { onOpenRecoveryPhrase: undefined, onOpenChangePassword: undefined, onOpenReset: undefined } };
+export const LimitedActions: Story = { args: { onOpenRecoveryPhrase: undefined, biometrics: undefined } };

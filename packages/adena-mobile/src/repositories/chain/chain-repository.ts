@@ -16,8 +16,8 @@ export interface SigningKey {
   publicKey: Uint8Array;
 }
 
-// Key access for fee simulation. `withKey` is absent while the wallet is locked;
-// chains that only simulate signed txs then fall back to a conservative estimate.
+// Key access for fee simulation. `withKey` is absent while the wallet is locked; chains that only
+// simulate signed txs then fall back to a conservative estimate, as they do on endpoints not shipped with the app.
 export interface SimulationSigner {
   publicKey: Uint8Array;
   withKey?: <T>(task: (key: SigningKey) => Promise<T>) => Promise<T>;

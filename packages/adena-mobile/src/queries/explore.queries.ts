@@ -2,35 +2,11 @@ import { InfiniteData, useInfiniteQuery, UseInfiniteQueryResult, useQuery, UseQu
 
 import { useContainer } from '../di/container-provider';
 import { Activity, ActivityFilterKind } from '../domain/activity';
-import { ExploreNftHighlights, ExploreNftItem, ExploreTokenHighlights } from '../domain/explore';
+import { ExploreNftItem } from '../domain/explore';
 import { Network } from '../domain/network';
 import { NftCollection, NftItem, Page } from '../domain/nft';
 import { Token } from '../domain/token';
 import { NO_ID_KEY, queryKeys } from './query-keys';
-
-const EXPLORE_STALE_MS = 60_000;
-
-export const useExploreTokensQuery = (network: Network, enabled = true): UseQueryResult<ExploreTokenHighlights, Error> => {
-  const { exploreService } = useContainer();
-
-  return useQuery({
-    queryKey: queryKeys.exploreTokens(network.id),
-    queryFn: () => exploreService.getTokenHighlights(network),
-    enabled: enabled && exploreService.isSupported(network),
-    staleTime: EXPLORE_STALE_MS,
-  });
-};
-
-export const useExploreNftsQuery = (network: Network, enabled = true): UseQueryResult<ExploreNftHighlights, Error> => {
-  const { exploreService } = useContainer();
-
-  return useQuery({
-    queryKey: queryKeys.exploreNfts(network.id),
-    queryFn: () => exploreService.getNftHighlights(network),
-    enabled: enabled && exploreService.isSupported(network),
-    staleTime: EXPLORE_STALE_MS,
-  });
-};
 
 // Metadata of a token the wallet does not list.
 export const useExploreTokenQuery = (network: Network, tokenId: string, enabled: boolean): UseQueryResult<Token | null, Error> => {

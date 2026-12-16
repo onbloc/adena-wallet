@@ -1,5 +1,5 @@
 import { InfiniteData, QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -22,6 +22,8 @@ import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { StorageKey } from '../../../../src/migration/storage-keys';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry';
+import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
@@ -31,6 +33,9 @@ import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-st
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { ACCOUNT, createTestQueryClient, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { createMockNavigation } from '../../../helpers/render-screen';
+import { createSettlementFeed } from '../../../helpers/stack-navigation';
+import { journaling } from '../../../helpers/pending-journal';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -50,6 +55,9 @@ const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void } =>
 
 // Survives a simulated restart, which only resets the in-memory store.
 let keyValueStore = new MemoryKeyValueStore();
+// The wallet's live selection; a test changes it the way a dApp request switches networks.
+let currentNetwork = NETWORK;
+let currentAccount = ACCOUNT;
 
 const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   account: ACCOUNT,
@@ -65,26 +73,39 @@ const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   refetch: jest.fn(),
 } as unknown as ReturnType<typeof useWalletAssets>);
 
+// The route under the send screen: the recipient step, or e.g. a profile the send started from.
+let routeBelow = 'SendRecipient';
+
 const setup = async (prices?: Record<string, unknown>, params: Record<string, unknown> = {}, client?: QueryClient) => {
   jest.mocked(useWalletAssets).mockReturnValue(walletAssets(NETWORK, prices));
+  const createTransferDraft = jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
+    { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo }));
+  const settlements = createSettlementFeed();
   const transactionService = {
-    createTransferDraft: jest.fn(async ({ amount, memo }: { amount: string; memo: string }): Promise<TransactionDraft> => (
-      { networkId: NETWORK.id, chainId: NETWORK.chainId, messages: [{ amount }], fee: { gasWanted: '0', gasFee: '' }, memo })),
+    createTransferDraft,
     estimateFee: jest.fn(async () => ESTIMATE),
     estimateTransferFee: jest.fn(async (..._args: unknown[]) => ESTIMATE),
     maxTransferAmount: jest.fn(),
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    // The token the chain reports; the listed one unless a test overrides it.
+    prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
+    onPendingSettled: settlements.onPendingSettled,
   };
+  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
   const { Wrapper } = createWrapper({
-    transactionService,
-    pendingBroadcastRepository: new StoragePendingBroadcastRepository(keyValueStore),
-    accountService: { getAccounts: () => [], getAddress: () => 'g1self' },
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
+    pendingBroadcastRepository,
+    accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
+    networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
+    walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
-  const navigation = { goBack: jest.fn(), popTo: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => () => undefined) };
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
+  const navigation = createMockNavigation();
+
+  navigation.getState.mockImplementation(() => ({ routes: [{ key: 'Main', name: 'Main' }, { key: 'below', name: routeBelow }, route] }));
   const Screen = SendAmountScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   const tree = (): React.ReactElement => (
@@ -94,12 +115,15 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, rerender: () => rerender(tree()) };
+  return { transactionService, navigation, route, settlements, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen', () => {
   beforeEach(() => {
+    routeBelow = 'SendRecipient';
     keyValueStore = new MemoryKeyValueStore();
+    currentNetwork = NETWORK;
+    currentAccount = ACCOUNT;
     usePendingBroadcastStore.setState({ entries: {} });
   });
 
@@ -126,6 +150,8 @@ describe('SendAmountScreen', () => {
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(transactionService.signAndBroadcast.mock.calls[0][0].messages).toEqual([{ amount: '12000000' }]);
+    // Claimed on signing, so a reconcile settling it mid-broadcast still reaches this screen.
+    expect(transactionService.signAndBroadcast.mock.calls[0][3]).toMatchObject({ onSigned: expect.any(Function) });
     expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toEqual({ token: GNOT, amount: '12000000' });
   });
 
@@ -143,13 +169,13 @@ describe('SendAmountScreen', () => {
     expect(screen.queryByText(/^Send [0-9]/)).toBeNull();
   });
 
-  it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
+  it('keeps formatting the fee with the reviewed network after the current network is reloaded', async () => {
     const { rerender } = await setup();
 
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
     await screen.findByTestId('review-confirm');
-    jest.mocked(useWalletAssets).mockReturnValue(walletAssets({ ...NETWORK, id: 'other', feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } }));
+    jest.mocked(useWalletAssets).mockReturnValue(walletAssets({ ...NETWORK, feeToken: { id: 'ufoo', symbol: 'FOO', denom: 'ufoo', decimals: 6 } }));
     await rerender();
 
     expect(screen.getByText(/^0\.\d+ GNOT$/)).toBeTruthy();
@@ -172,6 +198,18 @@ describe('SendAmountScreen', () => {
     expect(screen.getByText('<$0.01')).toBeTruthy();
   });
 
+  it('discloses an unestimated storage deposit in the review', async () => {
+    const { transactionService } = await setup();
+
+    transactionService.estimateFee.mockResolvedValueOnce({ ...ESTIMATE, storageDepositUnknown: true });
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByText('Storage deposit not estimated')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBeNull();
+  });
+
   it('broadcasts once when confirm is pressed twice before a re-render', async () => {
     const { transactionService, navigation } = await setup();
 
@@ -187,7 +225,7 @@ describe('SendAmountScreen', () => {
 
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
     expect(navigation.popTo).toHaveBeenCalledTimes(1);
-    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Activity' });
+    expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', tone: 'success', placement: 'top' });
   });
 
@@ -287,6 +325,26 @@ describe('SendAmountScreen', () => {
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
       expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves only after a dApp request covering the screen closes when the tx commits', async () => {
+      const { transactionService, navigation, settlements } = await setup();
+
+      await confirmOnce(transactionService, new TransactionPendingError('ABC'));
+      const { routes } = navigation.getState();
+
+      // A dApp request is pushed over the screen.
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ routes: [...routes, { key: 'over', name: 'DappRequest' }] });
+      // A dApp approval reconciles first and settles this screen's tx while its sheet is on top.
+      await act(async () => settlements.publish({ accountId: ACCOUNT.id, chainId: NETWORK.chainId, settled: [{ id: 'ABC', status: 'committed', hash: 'ABC' }] }));
+
+      expect(navigation.popTo).not.toHaveBeenCalled();
+      navigation.isFocused.mockReturnValue(true);
+      navigation.getState.mockReturnValue({ routes });
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     });
 
     it('allows a retry once the tx is found failed', async () => {
@@ -512,6 +570,56 @@ describe('SendAmountScreen', () => {
       return { ...second, ...real };
     };
 
+    // The real Gno adapter over a node that takes the broadcast and never answers.
+    const silentNode = async () => {
+      const first = await setup();
+      const real = realService();
+      const gno = new GnoChainRepository(async () => ({ sendTransaction: () => new Promise<never>(() => undefined) }) as never);
+
+      real.chain.broadcastTransaction.mockImplementation(() => gno.broadcastTransaction({ encoded: 'AAAA' }, NETWORK));
+      delegateTo(first.transactionService, real.service);
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      expect(real.chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+
+      return { ...first, ...real };
+    };
+
+    it('leaves the sending review once the broadcast wait ends, and blocks a re-send', async () => {
+      const { chain, transactionService } = await silentNode();
+
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS - 1));
+      expect(screen.getByTestId('review-confirm')).toBeTruthy();
+      expect(screen.queryByText(PENDING_NOTICE)).toBeNull();
+
+      await act(() => jest.advanceTimersByTimeAsync(1));
+
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toMatchObject({ hashes: ['H:1000000@3'] });
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the send blocked when the screen was left while the broadcast was still waiting', async () => {
+      const { chain } = await silentNode();
+
+      await restart();
+      await act(() => jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS));
+
+      const { transactionService } = await setup();
+
+      expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+    });
+
     it('allows only a pinned resend after a restart while the sequence is unchanged', async () => {
       const { chain, transactionService } = await killedBeforeBroadcast();
 
@@ -524,7 +632,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
@@ -542,7 +650,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
     });
 
@@ -671,12 +779,91 @@ describe('SendAmountScreen', () => {
     expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
   });
 
+  it('shows and sends the recipient the reviewed draft was built for, even if the params change under it', async () => {
+    const { transactionService, route, rerender } = await setup();
+    const other = 'g1other0000000000000000000000000000000000';
+
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await screen.findByRole('button', { name: 'Send 1 GNOT' });
+    expect(transactionService.prepareTransfer).toHaveBeenCalledWith(expect.objectContaining({ toAddress: RECIPIENT, amount: '1000000', token: GNOT }));
+
+    route.params.toAddress = other;
+    await rerender();
+
+    expect(screen.getByLabelText(`To, ${RECIPIENT}`)).toBeTruthy();
+    expect(screen.queryByLabelText(`To, ${other}`)).toBeNull();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+
+    const { draft: built } = await transactionService.prepareTransfer.mock.results[0].value;
+
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(transactionService.signAndBroadcast.mock.calls[0][0]).toMatchObject({ messages: built.messages, memo: built.memo });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5' });
+  });
+
+  it('names the token in the review and the toast as the chain reports it', async () => {
+    const FOO: Token = { id: 'gno.land/r/demo/foo.FOO', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'Foo', symbol: 'FAKE', decimals: 6, pkgPath: 'gno.land/r/demo/foo', isNative: false };
+    const assets = walletAssets();
+    const { transactionService } = await setup(undefined, { tokenId: FOO.id });
+
+    jest.mocked(useWalletAssets).mockReturnValue({ ...assets, assets: [...assets.assets, { ...assets.assets[0], token: FOO, quantityLabel: '100 FAKE' }] });
+    transactionService.prepareTransfer.mockImplementationOnce(async input => ({ draft: await transactionService.createTransferDraft(input), token: { ...input.token, symbol: 'FOO', name: 'Chain Foo' } }));
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByRole('button', { name: 'Send 1 FOO' })).toBeTruthy();
+    // The "You send" header names the verified token too, never the listed symbol.
+    expect(within(screen.getByTestId('send-review-page')).getByText('FOO')).toBeTruthy();
+    expect(within(screen.getByTestId('send-review-page')).queryByText('FAKE')).toBeNull();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toMatchObject({ token: { id: FOO.id, symbol: 'FOO' }, amount: '1000000' });
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 FOO to g1jg8m...fvsqf5' });
+  });
+
+  it('keeps the review closed when the token cannot be verified against the chain', async () => {
+    const FOO: Token = { id: 'gno.land/r/demo/foo.FOO', networkId: NETWORK.id, family: NETWORK.family, type: TokenType.GRC20, name: 'Foo', symbol: 'FOO', decimals: 6, pkgPath: 'gno.land/r/demo/foo', isNative: false };
+    const assets = walletAssets();
+
+    const { transactionService } = await setup(undefined, { tokenId: FOO.id });
+
+    jest.mocked(useWalletAssets).mockReturnValue({ ...assets, assets: [...assets.assets, { ...assets.assets[0], token: FOO, quantityLabel: '100 FOO' }] });
+    transactionService.prepareTransfer.mockRejectedValueOnce(new AppError(AppErrorCode.INVALID_TOKEN, 'FOO details don’t match the chain. Sending is blocked for this token.'));
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+
+    expect(await screen.findByText('FOO details don’t match the chain. Sending is blocked for this token.')).toBeTruthy();
+    expect(transactionService.prepareTransfer).toHaveBeenCalledWith(expect.objectContaining({ token: FOO, amount: '1000000' }));
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
   it('reports a requested token that is not listed instead of sending the native coin', async () => {
     const { transactionService } = await setup(undefined, { tokenId: 'gno.land/r/demo/hidden' });
 
     expect(screen.getByText(/This token isn’t in your token list/)).toBeTruthy();
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
-    expect(transactionService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.prepareTransfer).not.toHaveBeenCalled();
+  });
+
+  it('goes back to the recipient step to change the recipient', async () => {
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).not.toHaveBeenCalled();
+  });
+
+  it('opens the recipient step in place of the send when it started from a profile', async () => {
+    routeBelow = 'AccountProfile';
+    const { navigation } = await setup();
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Recipient, / }));
+
+    expect(navigation.replace).toHaveBeenCalledWith('SendRecipient', undefined);
+    expect(navigation.goBack).not.toHaveBeenCalled();
   });
 });

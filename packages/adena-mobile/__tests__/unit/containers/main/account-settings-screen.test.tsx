@@ -14,9 +14,10 @@ describe('AccountSettingsScreen', () => {
       accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' },
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
       connectedAppService: { getConnectedApps: () => [] },
+      cloudBackupService: { isAvailable: async () => false },
       walletService: {},
     });
-    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn() };
+    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
     const Screen = AccountSettingsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
     await render(
@@ -28,12 +29,12 @@ describe('AccountSettingsScreen', () => {
 
     expect(navigation.navigate).toHaveBeenCalledWith('EditProfile', { accountId: ACCOUNT.id });
 
-    // Same destination as Settings > Manage > Connected apps.
+    // Connected apps, scoped to this account.
     await fireEvent.press(screen.getByRole('button', { name: 'Connections, 0' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('ConnectedApps');
+    expect(navigation.navigate).toHaveBeenLastCalledWith('ConnectedApps', { accountId: ACCOUNT.id });
   });
 
-  it('removes the account with biometrics as soon as the confirmation sheet opens', async () => {
+  it('removes a wallet sharing its phrase with biometrics right from the first sheet', async () => {
     const OTHER = { ...ACCOUNT, id: 'acc-2', name: 'B' };
     const walletService = {
       removeAccount: jest.fn(async () => undefined),
@@ -45,10 +46,12 @@ describe('AccountSettingsScreen', () => {
       accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, OTHER], getAddress: () => 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5' },
       networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
       connectedAppService: { getConnectedApps: () => [] },
+      cloudBackupService: { isAvailable: async () => false },
+      balanceService: { getNativeBalance: async () => ({ amount: '0', decimals: 6, symbol: 'GNOT' }) },
       walletService,
       aiSessionService: { hasUnexpiredSession: () => false },
     });
-    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn() };
+    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
     const Screen = AccountSettingsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
     await render(
@@ -58,11 +61,13 @@ describe('AccountSettingsScreen', () => {
     );
     await act(async () => undefined);
     await act(async () => {
-      await fireEvent.press(screen.getByRole('button', { name: /Remove account/ }));
+      await fireEvent.press(screen.getByRole('button', { name: 'Remove wallet' }));
     });
+    // Both accounts come from one phrase, so nothing secret leaves the device and no backup step follows.
+    await fireEvent.press(await screen.findByTestId('remove-wallet-continue'));
 
     await waitFor(() => expect(walletService.removeAccount).toHaveBeenCalledWith(ACCOUNT.id, 'escrowed'));
-    expect(walletService.readBiometricPassword).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remove account' }));
+    expect(walletService.readBiometricPassword).toHaveBeenCalledWith(expect.objectContaining({ title: 'Remove wallet' }));
     expect(navigation.popToTop).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,11 +4,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { DappMessageView, DappRiskSubject, DappRiskView } from '../components/pages';
+import { ORIGIN_POLICY } from '../config/origin-policy';
 import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
 import { AppErrorCode, isAppError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
-import { classifyTransaction, DappMethod, DappRequest, DappRisk } from '../domain/dapp';
+import { classifyOrigin, classifyTransaction, DappMethod, DappRequest, DappRisk, isDappTransactionRequest } from '../domain/dapp';
 import { Token, tokenPriceKey, TokenType } from '../domain/token';
 import { MessageKind, MessageSummary } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
@@ -21,7 +22,20 @@ const TITLES: Record<DappRequest['method'], { title: string; approve: string }> 
   [DappMethod.CONNECT]: { title: 'Connect request', approve: 'Connect' },
   [DappMethod.SIGN_TRANSACTION]: { title: 'Signature request', approve: 'Sign' },
   [DappMethod.SIGN_AND_BROADCAST]: { title: 'Transaction request', approve: 'Confirm' },
+  [DappMethod.SIGN_ARBITRARY]: { title: 'Signature request', approve: 'Sign' },
 };
+
+// A message signature names the app that asks, as its sheet title.
+const titleOf = (request: DappRequest): string =>
+  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${request.dapp.name}` : TITLES[request.method].title);
+
+// What a sign-arbitrary request asks to sign, for the review sheet.
+export interface DappSignMessageView {
+  message: string;
+  purpose: string;
+  // The site the proof is bound to.
+  origin: string;
+}
 
 export interface DappRequestFlowOptions {
   // The overlay sheet signs on the requested network without changing the wallet's selection.
@@ -40,6 +54,10 @@ export interface DappRequestFlow {
   networkLabel: string | undefined;
   needsSwitch: boolean;
   isTransaction: boolean;
+  // Set for a sign-arbitrary request.
+  signMessage: DappSignMessageView | undefined;
+  // The requester's site is on the verified list and bound to this request's answer; never for transactions.
+  originVerified: boolean;
   title: string;
   approveLabel: string;
   messages: DappMessageView[];
@@ -93,7 +111,8 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   };
   const { context, error: resolveError, cause: resolveCause } = resolve();
   const needsSwitch = Boolean(context?.requiresNetworkSwitch) && !options.allowCrossNetwork;
-  const isTransaction = request !== null && request.method !== DappMethod.CONNECT;
+  const isTransaction = request !== null && isDappTransactionRequest(request);
+  const originRisk = request ? classifyOrigin(request, ORIGIN_POLICY) : undefined;
 
   const preparedKey = [...queryKeys.all, 'dapp-request', request?.callbackOrigin, request?.method, request?.requestId, digest, context?.network.id, context?.account.id];
   const preparedKeyHash = JSON.stringify(preparedKey);
@@ -132,7 +151,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   const prepared = useQuery({
     queryKey: preparedKey,
     queryFn: async () => {
-      if (!request || request.method === DappMethod.CONNECT || !context) {
+      if (!request || !isDappTransactionRequest(request) || !context) {
         throw new Error('Nothing to prepare');
       }
 
@@ -164,6 +183,10 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
 
       if (request.method === DappMethod.CONNECT) {
         return authorized(() => attempted(() => dappService.approveConnect(request, context)));
+      }
+
+      if (request.method === DappMethod.SIGN_ARBITRARY) {
+        return authorized(() => attempted(() => dappService.approveSignArbitrary(request, context)));
       }
 
       const draft = prepared.data?.draft;
@@ -218,8 +241,9 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       return undefined;
     }
 
-    if (request.method === DappMethod.CONNECT) {
-      return { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP };
+    // The site itself decides a connect or message signature; a blocked site decides everything.
+    if (request.method === DappMethod.CONNECT || request.method === DappMethod.SIGN_ARBITRARY || originRisk === DappRisk.MALICIOUS) {
+      return { level: originRisk ?? DappRisk.UNVERIFIED, subject: DappRiskSubject.APP };
     }
 
     if (!prepared.data || !network) {
@@ -251,7 +275,11 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     networkLabel: network ? `${network.chainName} ${network.networkName}` : request?.chainId,
     needsSwitch,
     isTransaction,
-    title: request ? TITLES[request.method].title : '',
+    signMessage: request?.method === DappMethod.SIGN_ARBITRARY
+      ? { message: request.data, purpose: request.purpose, origin: request.callbackOrigin }
+      : undefined,
+    originVerified: originRisk === DappRisk.VERIFIED,
+    title: request ? titleOf(request) : '',
     approveLabel: request ? TITLES[request.method].approve : '',
     messages,
     risk,

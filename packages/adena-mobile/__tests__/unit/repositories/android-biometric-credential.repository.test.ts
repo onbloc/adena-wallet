@@ -11,6 +11,7 @@ const vaultError = (code: string): Error => Object.assign(new Error(code), { cod
 const createVault = (): jest.Mocked<Spec> => ({
   seal: jest.fn<Promise<string>, Parameters<Spec['seal']>>(async (_alias, plaintext) => `sealed(${plaintext})`),
   unseal: jest.fn<Promise<string>, Parameters<Spec['unseal']>>(async (_alias, sealed) => sealed.replace(/^sealed\((.*)\)$/, '$1')),
+  isKeyValid: jest.fn<Promise<boolean>, Parameters<Spec['isKeyValid']>>(async () => true),
   deleteKey: jest.fn<Promise<void>, Parameters<Spec['deleteKey']>>(async () => undefined),
 });
 
@@ -116,6 +117,34 @@ describe('AndroidBiometricCredentialRepository', () => {
     await expect(repository.hasCredential()).resolves.toBe(true);
   });
 
+  it('checks the stored slot key without a prompt', async () => {
+    await expect(repository.hasUsableCredential()).resolves.toBe(false);
+    expect(vault.isKeyValid).not.toHaveBeenCalled();
+
+    await repository.saveCredential('pw');
+    await repository.saveCredential('pw2');
+    await expect(repository.hasUsableCredential()).resolves.toBe(true);
+    expect(vault.isKeyValid).toHaveBeenLastCalledWith('adena.biometric-password.b');
+    expect(vault.unseal).not.toHaveBeenCalled();
+
+    // Invalidated by an enrollment change, or missing: the ciphertext alone is not usable.
+    vault.isKeyValid.mockResolvedValueOnce(false);
+    await expect(repository.hasUsableCredential()).resolves.toBe(false);
+    // Reporting is all it does; the caller decides to clear.
+    await expect(repository.hasCredential()).resolves.toBe(true);
+  });
+
+  it('reports a legacy entry as unusable and maps a failed check without clearing', async () => {
+    await secureStore.setItem(SecureKey.BIOMETRIC_PASSWORD, 'plain-password');
+    await expect(repository.hasUsableCredential()).resolves.toBe(false);
+    expect(vault.isKeyValid).not.toHaveBeenCalled();
+
+    await repository.saveCredential('pw');
+    vault.isKeyValid.mockRejectedValueOnce(vaultError(BIOMETRIC_VAULT_ERROR.FAILED));
+    expect(isAppError(await catchError(() => repository.hasUsableCredential()), 'STORAGE_ERROR')).toBe(true);
+    await expect(repository.hasCredential()).resolves.toBe(true);
+  });
+
   it('does not store anything when sealing is canceled', async () => {
     vault.seal.mockRejectedValueOnce(vaultError(BIOMETRIC_VAULT_ERROR.CANCELED));
 
@@ -138,6 +167,9 @@ describe('AndroidBiometricCredentialRepository', () => {
     expect(isAppError(await catchError(() => missing.saveCredential('pw')), 'BIOMETRICS_UNAVAILABLE')).toBe(true);
     expect(isAppError(await catchError(() => missing.readCredential({ title: 'Unlock' })), 'BIOMETRICS_UNAVAILABLE')).toBe(true);
     await expect(missing.hasCredential()).resolves.toBe(false);
+    await expect(missing.hasUsableCredential()).resolves.toBe(false);
+    await secureStore.setItem(SecureKey.BIOMETRIC_PASSWORD, 'bv2:0:sealed(pw)');
+    expect(isAppError(await catchError(() => missing.hasUsableCredential()), 'BIOMETRICS_UNAVAILABLE')).toBe(true);
     await missing.clear();
   });
 

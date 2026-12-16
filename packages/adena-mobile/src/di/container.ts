@@ -15,7 +15,7 @@ import { BiometricCredentialRepository, SecureBiometricCredentialRepository } fr
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
 import { createCosmosModule } from '../repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../repositories/chain/gno/gno-module';
-import { createCachedGnoProviderFactory } from '../repositories/chain/gno/gno-provider';
+import { createCachedGnoProviderFactory, createNoRedirectGnoProviderFactory, NoRedirectPost } from '../repositories/chain/gno/gno-provider';
 import { StorageCloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { CloudBackupProvider, CloudBackupStore } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
@@ -70,7 +70,7 @@ import { RestoreMarker } from '../services/restore-marker';
 import { KeyringSubscriptionSigner } from '../services/subscription-signer';
 import { SwapService } from '../services/swap.service';
 import { TokenService } from '../services/token.service';
-import { TransactionService } from '../services/transaction.service';
+import { PendingSettlementFeed, TransactionService } from '../services/transaction.service';
 import { VaultService } from '../services/vault.service';
 import { WalletService } from '../services/wallet.service';
 import { KeyValueStore } from '../storage/key-value-store';
@@ -82,8 +82,12 @@ export interface Infrastructure {
   keyValueStore: KeyValueStore;
   // Platform override for the biometric password escrow (Android uses its own Keystore vault).
   biometricRepository?: BiometricCredentialRepository;
+  // Same, for the token behind the transaction biometric check.
+  transactionBiometricRepository?: BiometricCredentialRepository;
   vaultCipher?: VaultCipher;
   http?: HttpClient;
+  // Native POST that refuses redirects; without it no signed fee probe is ever sent.
+  noRedirectPost?: NoRedirectPost;
   chainModules?: ChainModule[];
   priceRepository?: PriceRepository;
   // Mock by default until a market data source is chosen.
@@ -101,6 +105,8 @@ export interface Infrastructure {
   random?: () => number;
   // Wallet mutation queue; defaults to the one shared by every container in this JS runtime.
   walletMutations?: SerialQueue;
+  // Pending-broadcast settlements; defaults to the feed shared by every container in this JS runtime.
+  pendingSettlements?: PendingSettlementFeed;
   // FCM in the native container; push is unavailable when omitted.
   pushMessaging?: PushMessaging;
   // Push registration server; defaults to REMOTE_RESOURCES.notificationApiBase (no-op while empty).
@@ -116,6 +122,8 @@ export interface Infrastructure {
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
 // this queue lets a restore and another root's rollback check never interleave; keyring sessions stay separate.
 const runtimeWalletMutations = new SerialQueue();
+// Likewise a tx settled by the inject sheet's dApp approval still reaches the main app's send screens.
+const runtimePendingSettlements = new PendingSettlementFeed();
 
 export interface Services {
   walletService: WalletService;
@@ -160,13 +168,19 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const http = infra.http ?? new FetchHttpClient();
   // Networks of families without a registered module are filtered out by NetworkService.
   const defaultModules = [
-    createGnoModule({ providerFactory: createCachedGnoProviderFactory(), http }),
+    createGnoModule({
+      providerFactory: createCachedGnoProviderFactory(),
+      signedProbeProviderFactory: infra.noRedirectPost && createNoRedirectGnoProviderFactory(infra.noRedirectPost),
+      http,
+    }),
     ...(FEATURES.atomone ? [createCosmosModule({ http })] : []),
   ];
   const chainRegistry = new ChainRegistry(infra.chainModules ?? defaultModules);
   const priceRepository = infra.priceRepository ?? new ApiPriceRepository(new OnblocApiClient(http));
   const vaultRepository = new SecureVaultRepository(secureStore);
   const biometricRepository = infra.biometricRepository ?? new SecureBiometricCredentialRepository(secureStore);
+  const transactionBiometricRepository = infra.transactionBiometricRepository
+    ?? new SecureBiometricCredentialRepository(secureStore, SecureKey.TRANSACTION_BIOMETRIC);
   const backupReminder = overrides.backupReminder ?? new BackupReminder(keyValueStore);
   const accountRepository = new StorageAccountRepository(keyValueStore);
   const networkRepository = new StorageNetworkRepository(keyValueStore);
@@ -183,7 +197,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const networkService = overrides.networkService ?? new NetworkService(networkRepository, chainRegistry);
   const balanceService = overrides.balanceService ?? new BalanceService(chainRegistry, accountService);
   const transactionService = overrides.transactionService
-    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository);
+    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository, infra.pendingSettlements ?? runtimePendingSettlements);
   const connectedAppService = overrides.connectedAppService ?? new ConnectedAppService(connectedAppRepository);
   const priceService = overrides.priceService ?? new PriceService(priceRepository);
   const tokenService = overrides.tokenService ?? new TokenService(chainRegistry, accountService, tokenListRepository);
@@ -205,7 +219,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const swapService = overrides.swapService ?? new SwapService(chainRegistry, accountService, transactionService, DEX_API_CONFIG, infra.now);
   const aiSwapService = overrides.aiSwapService ?? new AiSwapService(swapService, activityService, transactionService, keyValueStore, infra.now);
   const walletService = overrides.walletService
-    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiSwapService], biometricRepository, preferenceRepository, aiSessionService, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder);
+    ?? new WalletService(vaultService, keyringSession, accountService, [tokenService, nftService, connectedAppService, accountPhotoService, pendingBroadcastRepository, aiAssistantService, aiSwapService], biometricRepository, preferenceRepository, aiSessionService, resetMarker, new RestoreMarker(keyValueStore), cloudBackupStateRepository, backupReminder, transactionBiometricRepository);
   const cloudBackupService = overrides.cloudBackupService ?? new CloudBackupService(
     infra.cloudBackupStore ?? new NativeCloudBackupStore(null, CloudBackupProvider.ICLOUD),
     infra.backupCodec ?? new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS)),
@@ -246,7 +260,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     nftService,
     addressBookService,
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
-    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker, () => aiSessionService.beforeWalletReset()),
+    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, accountService, secureStore, keyValueStore, migrationService, resetMarker, () => aiSessionService.beforeWalletReset()),
     activityService,
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,

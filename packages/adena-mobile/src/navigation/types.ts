@@ -42,7 +42,8 @@ export type LockedStackParamList = {
 
 // Root tabs are siblings; switching tabs never pushes onto the stack.
 export type MainTabParamList = {
-  Wallet: undefined;
+  // `tab` opens that home tab, e.g. Activity after a send.
+  Wallet: { tab?: 'tokens' | 'nfts' | 'activity' } | undefined;
   Activity: undefined;
 };
 
@@ -73,7 +74,9 @@ export type MainStackParamList = {
   EditProfile: { accountId: string };
   SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;
   SendAmount: { toAddress: string; tokenId?: string };
-  Receive: undefined;
+  // 'qr' opens straight on the QR code, e.g. from the scanner's "Show my QR code".
+  // `returnKey` is the scanner's, so scanning again from here still returns the address to that route.
+  Receive: { view?: 'qr'; returnKey?: string } | undefined;
   // With a return key the scanned address is written back as `scannedAddress` on that route;
   // without one the scanner continues to the send flow.
   QrScanner: { returnKey?: string } | undefined;
@@ -82,11 +85,14 @@ export type MainStackParamList = {
   RecoveryPhrase: { keyringId: string; backup?: boolean };
   // How to back up the keyring Home asks about.
   BackupMethod: { keyringId: string };
+  // Change password, lock, networks, address book and reset.
+  AdvancedSettings: undefined;
   ChangePassword: undefined;
   // `start` goes straight to choosing the backup password (from the backup flow).
   CloudBackup: { start?: boolean } | undefined;
   NotificationSettings: undefined;
-  ConnectedApps: undefined;
+  // Scoped to one account's connections when set.
+  ConnectedApps: { accountId?: string } | undefined;
   Networks: undefined;
   AddNetwork: undefined;
   DappRequest: undefined;

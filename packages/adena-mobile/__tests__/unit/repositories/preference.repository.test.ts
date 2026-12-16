@@ -16,6 +16,7 @@ describe('StoragePreferenceRepository', () => {
     expect(repository.get()).toEqual(DEFAULT_PREFERENCES);
     expect(DEFAULT_PREFERENCES).toEqual({
       biometricUnlockEnabled: false,
+      biometricTransactionsEnabled: false,
       hapticsEnabled: true,
       currency: 'USD',
       language: 'en',

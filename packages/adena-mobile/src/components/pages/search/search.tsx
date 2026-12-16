@@ -3,8 +3,9 @@ import { View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, Skeleton, Text } from '../../atoms';
-import { EmptyState, InlineAlert, ListRow, NftImage, Screen, SearchField, Tabs, TokenImage, TopBar } from '../../molecules';
+import { Avatar, IconButton, Text } from '../../atoms';
+import { AssetRow, AssetRowSkeleton, EmptyState, InlineAlert, ListRow, NftImage, Screen, SearchField, SectionLabel, TokenImage } from '../../molecules';
+import { Trend } from '../../view-models';
 import { styles } from './search.styles';
 
 export interface SearchTokenView {
@@ -37,47 +38,54 @@ export interface SearchCollectionView {
   value?: string;
 }
 
-export interface ExploreSection<T> {
-  items: T[];
-  loading: boolean;
-  error?: string;
+// A row of the network's most traded tokens, shown before a query.
+export interface TopTokenRowView {
+  key: string;
+  name: string;
+  symbol: string;
+  localIcon?: LocalTokenIcon;
+  imageUrl?: string;
+  // e.g. "$1.02B Vol"; the symbol when the volume is unknown.
+  caption: string;
+  price?: string;
+  change?: string;
+  trend: Trend;
 }
 
-export type ExploreTab = 'tokens' | 'nfts';
-
-export interface SearchExploreView {
+export interface TopTokensView {
+  // False when the network has no DEX data to rank tokens by.
   supported: boolean;
-  tab: ExploreTab;
-  newlyAdded: ExploreSection<SearchTokenView>;
-  mostActive: ExploreSection<SearchTokenView>;
-  justMinted: ExploreSection<SearchCollectionView>;
-  rising: ExploreSection<SearchCollectionView>;
+  items: TopTokenRowView[];
+  loading: boolean;
+  error?: string;
 }
 
 export interface SearchPageProps {
   query: string;
   onChangeQuery: (value: string) => void;
-  // False while the input is empty, so the page shows the explore lists instead of results.
+  // False while the input is empty, so the page shows the top tokens instead of results.
   searching: boolean;
   tokens: SearchTokenView[];
   wallets: SearchWalletView[];
   collections: SearchCollectionView[];
-  explore: SearchExploreView;
-  onExploreTabChange: (tab: ExploreTab) => void;
+  topTokens: TopTokensView;
   onOpenToken: (key: string) => void;
   onOpenWallet: (key: string) => void;
   onOpenCollection: (key: string) => void;
-  onOpenExploreToken: (key: string) => void;
-  onOpenExploreCollection: (key: string) => void;
+  onOpenTopToken: (key: string) => void;
+  // Closes the page; the field's close button does this while the query is empty.
   onBack: () => void;
 }
 
 const ACCOUNT_AVATAR_LABEL = 'Acc';
 const SKELETON_ROWS = 3;
 
-const Section = ({ title, children }: { title: string; children: ReactNode }): ReactElement => (
+const Section = ({ title, trailing, children }: { title: string; trailing?: string; children: ReactNode }): ReactElement => (
   <View style={styles.section}>
-    <Text variant='section' accessibilityRole='header'>{title}</Text>
+    <View style={styles.sectionHeader}>
+      <SectionLabel label={title} />
+      {trailing && <Text variant='meta'>{trailing}</Text>}
+    </View>
     {children}
   </View>
 );
@@ -91,6 +99,7 @@ const TokenRow = ({ token, onOpen }: { token: SearchTokenView; onOpen: (key: str
       label={token.name}
       description={token.caption}
       value={token.value}
+      showChevron={false}
       onPress={handlePress}
     />
   );
@@ -109,59 +118,41 @@ const CollectionRow = ({ collection, onOpen }: { collection: SearchCollectionVie
       label={collection.name}
       description={collection.caption}
       value={collection.value}
+      showChevron={false}
       onPress={handlePress}
     />
   );
 };
 
-const ExploreList = <T,>({ title, section, empty, renderItem }: {
-  title: string;
-  section: ExploreSection<T>;
-  empty: string;
-  renderItem: (item: T) => ReactElement;
-}): ReactElement => (
-  <Section title={title}>
-    {section.loading
-      ? (
-          <View accessibilityLabel={`Loading ${title}`} accessibilityState={{ busy: true }} style={styles.section}>
-            {Array.from({ length: SKELETON_ROWS }, (_, index) => <Skeleton key={index} height={48} />)}
-          </View>
-        )
-      : section.error
-        ? <InlineAlert tone='error' title={`Unable to load ${title.toLowerCase()}`} description={section.error} />
-        : section.items.length === 0
-          ? <Text variant='meta' color='secondary'>{empty}</Text>
-          : section.items.map(renderItem)}
-  </Section>
-);
-
-const Explore = (props: SearchPageProps): ReactElement => {
-  const { explore } = props;
-
-  if (!explore.supported) {
-    return <EmptyState title='Search tokens and accounts' description='Find tokens and NFT collections by name or symbol, or look up any account by its address.' />;
+const TopTokens = ({ topTokens, onOpen }: { topTokens: TopTokensView; onOpen: (key: string) => void }): ReactElement => {
+  if (!topTokens.supported) {
+    return <EmptyState title='Search tokens and wallets' description='Find tokens and NFT collections by name or symbol, or look up any wallet by its address.' />;
   }
 
-  const renderToken = (token: SearchTokenView): ReactElement => <TokenRow key={token.key} token={token} onOpen={props.onOpenExploreToken} />;
-  const renderCollection = (collection: SearchCollectionView): ReactElement =>
-    <CollectionRow key={collection.key} collection={collection} onOpen={props.onOpenExploreCollection} />;
-
   return (
-    <>
-      <Tabs items={[{ key: 'tokens', label: 'Tokens' }, { key: 'nfts', label: 'NFTs' }]} selected={explore.tab} onSelect={props.onExploreTabChange} />
-      {explore.tab === 'tokens' && (
-        <>
-          <ExploreList title='Most active · 24h' section={explore.mostActive} empty='No token activity in the last 24h' renderItem={renderToken} />
-          <ExploreList title='Newly added' section={explore.newlyAdded} empty='No tokens added yet' renderItem={renderToken} />
-        </>
-      )}
-      {explore.tab === 'nfts' && (
-        <>
-          <ExploreList title='Rising · 24h' section={explore.rising} empty='No collection activity in the last 24h' renderItem={renderCollection} />
-          <ExploreList title='Just minted' section={explore.justMinted} empty='No recent mints' renderItem={renderCollection} />
-        </>
-      )}
-    </>
+    <Section title='Top tokens' trailing='Volume'>
+      {topTokens.loading
+        ? (
+            <View accessibilityLabel='Loading top tokens' accessibilityState={{ busy: true }} style={styles.section}>
+              {Array.from({ length: SKELETON_ROWS }, (_, index) => <AssetRowSkeleton key={index} />)}
+            </View>
+          )
+        : topTokens.error
+          ? <InlineAlert tone='error' title='Unable to load top tokens' description={topTokens.error} />
+          : topTokens.items.length === 0
+            ? <Text variant='meta' color='secondary'>No token trading data yet</Text>
+            : topTokens.items.map(token => (
+                <AssetRow
+                  key={token.key}
+                  name={token.name}
+                  quantity={token.caption}
+                  value={token.price}
+                  change={token.change ? { label: token.change, trend: token.trend } : undefined}
+                  icon={<TokenImage symbol={token.symbol} localIcon={token.localIcon} imageUrl={token.imageUrl} />}
+                  onPress={() => onOpen(token.key)}
+                />
+              ))}
+    </Section>
   );
 };
 
@@ -169,23 +160,35 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
   const empty = props.tokens.length === 0 && props.wallets.length === 0 && props.collections.length === 0;
 
   return (
-    <Screen header={<TopBar title='Search' onBack={props.onBack} />}>
+    <Screen>
       <SearchField
         value={props.query}
         onChangeText={props.onChangeQuery}
-        placeholder='Tokens, collections or address'
+        placeholder='Search tokens, NFTs, and wallets'
         autoFocus
         autoCapitalize='none'
         autoCorrect={false}
         returnKeyType='search'
+        // The field's own clear button takes over once there is text.
+        trailing={props.query.length === 0 && <IconButton icon='close' accessibilityLabel='Close search' onPress={props.onBack} testID='search-close' />}
         testID='search-input'
       />
-      {!props.searching && <Explore {...props} />}
+      {!props.searching && <TopTokens topTokens={props.topTokens} onOpen={props.onOpenTopToken} />}
       {props.searching && empty && (
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
+      {props.searching && props.tokens.length > 0 && (
+        <Section title='Tokens'>
+          {props.tokens.map(token => <TokenRow key={token.key} token={token} onOpen={props.onOpenToken} />)}
+        </Section>
+      )}
+      {props.searching && props.collections.length > 0 && (
+        <Section title='NFT Collections'>
+          {props.collections.map(collection => <CollectionRow key={collection.key} collection={collection} onOpen={props.onOpenCollection} />)}
+        </Section>
+      )}
       {props.searching && props.wallets.length > 0 && (
-        <Section title='Accounts'>
+        <Section title='Wallets'>
           {props.wallets.map((wallet) => {
             const handlePress = (): void => props.onOpenWallet(wallet.key);
 
@@ -195,21 +198,12 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
                 leading={<Avatar name={ACCOUNT_AVATAR_LABEL} label={ACCOUNT_AVATAR_LABEL} />}
                 label={formatAddress(wallet.address)}
                 description={wallet.caption}
+                showChevron={false}
                 onPress={handlePress}
                 testID='search-account-result'
               />
             );
           })}
-        </Section>
-      )}
-      {props.searching && props.tokens.length > 0 && (
-        <Section title='Tokens'>
-          {props.tokens.map(token => <TokenRow key={token.key} token={token} onOpen={props.onOpenToken} />)}
-        </Section>
-      )}
-      {props.searching && props.collections.length > 0 && (
-        <Section title='NFT collections'>
-          {props.collections.map(collection => <CollectionRow key={collection.key} collection={collection} onOpen={props.onOpenCollection} />)}
         </Section>
       )}
     </Screen>

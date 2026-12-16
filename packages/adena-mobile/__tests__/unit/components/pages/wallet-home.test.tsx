@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
 
 import { WalletHomePage, WalletHomePageProps } from '../../../../src/components/pages';
-import { Trend } from '../../../../src/components/view-models';
+import { AmountTone, Trend } from '../../../../src/components/view-models';
 import { darkColors } from '../../../../src/theme';
 import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage, wrapPage } from './render-page';
@@ -54,6 +54,18 @@ const props = (overrides: Partial<WalletHomePageProps> = {}): WalletHomePageProp
   onManageNfts: jest.fn(),
   onSend: jest.fn(),
   onReceive: jest.fn(),
+  activity: {
+    sections: [{
+      title: 'Today',
+      items: [{ key: 'tx-1', title: 'Sent', summary: '5 GNOT to g1jg8m...fvsqf5', amountLabel: '-5 GNOT', timeLabel: '1m', tone: AmountTone.DEFAULT, failed: false, icon: 'send' }],
+    }],
+    loading: false,
+    supported: true,
+    hasMore: true,
+    loadingMore: false,
+    onLoadMore: jest.fn(),
+    onOpen: jest.fn(),
+  },
   ...overrides,
 });
 
@@ -66,6 +78,8 @@ describe('WalletHomePage', () => {
     expect(screen.queryByText('Mainnet')).toBeNull();
     expect(screen.getByText('+1.2%')).toBeTruthy();
     expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    // The address itself copies; no copy glyph beside it.
+    expect(screen.getByRole('button', { name: 'Copy address' }).children).toHaveLength(1);
     expect(screen.queryByText('Unable to load balances')).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'Switch account' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Scan' }));
@@ -91,6 +105,84 @@ describe('WalletHomePage', () => {
     expect(page.onTabChange).toHaveBeenCalledWith('nfts');
     expect(page.onRefresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('button', { name: 'Manage NFTs' })).toBeNull();
+  });
+
+  it('offers Tokens, NFTs and Activity tabs and lists activity with paging on the Activity tab', async () => {
+    const page = props({ tab: 'activity' });
+
+    await renderPage(<WalletHomePage {...page} />);
+
+    expect(screen.getAllByRole('tab').map(tab => tab.props.accessibilityState.selected)).toEqual([false, false, true]);
+    expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Manage tokens' })).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: /^Sent/ }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));
+    await fireEvent.press(screen.getByRole('tab', { name: 'Tokens' }));
+
+    expect(page.activity.onOpen).toHaveBeenCalledWith('tx-1');
+    expect(page.activity.onLoadMore).toHaveBeenCalledTimes(1);
+    expect(page.onTabChange).toHaveBeenCalledWith('tokens');
+  });
+
+  it('draws the day series on the balance card when there are two or more points', async () => {
+    const { rerender } = await renderPage(<WalletHomePage {...props({ headlineSeries: [1, 2, 1.5], headlineSeriesTrend: Trend.POSITIVE })} />);
+
+    expect(screen.getByLabelText('Portfolio value today')).toBeTruthy();
+
+    await rerender(wrapPage(<WalletHomePage {...props({ headlineSeries: [1] })} />));
+    expect(screen.queryByLabelText('Portfolio value today')).toBeNull();
+  });
+
+  it('shows setup cards and Explore tokens instead of the tabs for a first wallet', async () => {
+    const onBackUpPhrase = jest.fn();
+    const onOpenExploreToken = jest.fn();
+    const onGetStarted = jest.fn();
+    const exploreTokens = [{ key: 'gns', name: 'Gnoswap', symbol: 'GNS', imageUrl: 'https://resource.test/gns.png', price: '$0.3851', change: '▼ 5.21%', trend: Trend.NEGATIVE }];
+    const page = props({ firstWallet: true, onBackUpPhrase, onGetStarted, exploreTokens, onOpenExploreToken, headline: '$0.00', headlineCaption: '0.00%', headlineSeries: [1, 2] });
+    const { rerender } = await renderPage(<WalletHomePage {...page} />);
+
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText('1,234.5 GNOT')).toBeNull();
+    expect(screen.queryByLabelText('Portfolio value today')).toBeNull();
+    expect(screen.getByText('Welcome to ADENA')).toBeTruthy();
+    expect(screen.getByText('Finish setting up your wallet to begin swapping in seconds.')).toBeTruthy();
+    // The first card hints at the swipe; the backup card keeps its status.
+    expect(screen.getByText('Swipe')).toBeTruthy();
+    expect(screen.getByText('Required')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('home-backup-reminder'));
+    await fireEvent.press(screen.getByTestId('home-guide-receive'));
+    await fireEvent.press(screen.getByTestId('home-guide-get-started'));
+    expect(onBackUpPhrase).toHaveBeenCalledTimes(1);
+    expect(page.onReceive).toHaveBeenCalledTimes(1);
+    expect(onGetStarted).toHaveBeenCalledTimes(1);
+
+    expect(screen.getByText('Explore tokens')).toBeTruthy();
+    expect(screen.root!.queryAll(node => node.type === 'Image' && (node.props.source as { uri?: string })?.uri === 'https://resource.test/gns.png')).toHaveLength(1);
+    expect(screen.getByText('▼ 5.21%')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Gnoswap'));
+    expect(onOpenExploreToken).toHaveBeenCalledWith('gns');
+    expect(screen.getByTestId('home-send')).toBeTruthy();
+
+    // Without data the Explore section is left out; a view-only wallet never gets the first-wallet layout.
+    await rerender(wrapPage(<WalletHomePage {...page} exploreTokens={[]} />));
+    expect(screen.queryByText('Explore tokens')).toBeNull();
+    await rerender(wrapPage(<WalletHomePage {...page} viewOnly />));
+    expect(screen.queryByTestId('home-setup-cards')).toBeNull();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
+  });
+
+  it('shows a neutral skeleton without tabs, cards or a filled card while the layout is pending', async () => {
+    const { rerender } = await renderPage(<WalletHomePage {...props({ layoutPending: true, firstWallet: true, onBackUpPhrase: jest.fn(), headlineLoading: true, headline: undefined })} />);
+
+    expect(screen.getByLabelText('Loading tokens')).toBeTruthy();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByText('Welcome to ADENA')).toBeNull();
+    expect(screen.queryByTestId('home-backup-reminder')).toBeNull();
+    expect(screen.getByTestId('balance-card')).not.toHaveStyle({ backgroundColor: darkColors.action.primary });
+
+    // View-only wallets never get the first-wallet layout, so they keep the regular loading state.
+    await rerender(wrapPage(<WalletHomePage {...props({ layoutPending: true, viewOnly: true })} />));
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
   });
 
   it('keeps only Send and Receive in the action grid, with Scan in the header', async () => {

@@ -19,6 +19,12 @@ export interface ApproveParams {
   amount: string;
 }
 
+export interface BuiltTransfer<TMessage> {
+  messages: TMessage[];
+  // The token the messages move, with the labels the chain reports; the review shows this one.
+  token: Token;
+}
+
 export interface RegistryPage {
   tokens: Token[];
   total: number;
@@ -35,7 +41,8 @@ export interface AssetRepository<TMessage = unknown> {
   discoverHeldTokens(address: string, network: Network): Promise<Token[]>;
   // Raw balances keyed by token id; tokens missing from the result are unknown.
   getBalances(address: string, tokens: Token[], network: Network): Promise<Record<string, string>>;
-  buildTransferMessages(params: TransferParams): Promise<TMessage[]>;
+  // Rejects a token whose listed metadata does not match the chain.
+  buildTransfer(params: TransferParams): Promise<BuiltTransfer<TMessage>>;
   // Lets a spender use up to `amount` of a token; replaces any earlier allowance for the same spender.
   buildApproveMessages(params: ApproveParams): Promise<TMessage[]>;
 }

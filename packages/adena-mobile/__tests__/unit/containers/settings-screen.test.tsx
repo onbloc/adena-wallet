@@ -1,12 +1,14 @@
-import { act, fireEvent, screen } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
+import { AdvancedSettingsScreen } from '../../../src/containers/main/advanced-settings-screen';
 import { SettingsScreen } from '../../../src/containers/main/settings-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { Spec } from '../../../src/native/NativeAdenaCloudBackup';
 import { CloudBackupProvider } from '../../../src/repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../../../src/repositories/cloud-backup/native-cloud-backup-store';
+import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
-import { renderScreen, resetStores, setupWallet } from '../../helpers/render-screen';
+import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 import { createTestContainer, TEST_PASSWORD } from '../../helpers/test-container';
 
 const PRIVATE_KEY = '01'.repeat(32);
@@ -16,12 +18,129 @@ describe('SettingsScreen', () => {
   // Lets the cloud backup queries settle inside act before the next test.
   afterEach(() => act(() => new Promise<void>(resolve => setTimeout(resolve, 0))));
 
-  it('has no biometric switch; biometrics are set on the change password page', async () => {
-    const { env } = await setupWallet();
+  describe('Face ID', () => {
+    const openSheet = async (): Promise<void> => {
+      await fireEvent.press(await screen.findByRole('button', { name: 'Face ID' }));
+    };
 
-    await renderScreen(SettingsScreen, { env });
-    expect(await screen.findByRole('button', { name: 'Change password' })).toBeTruthy();
-    expect(screen.queryByRole('switch', { name: 'Face ID' })).toBeNull();
+    it('turns Transactions on only after biometrics pass', async () => {
+      const { env } = await setupWallet();
+
+      env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Transactions' })).toBeEnabled());
+      expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false);
+      expect(screen.getByRole('switch', { name: 'Transactions' })).not.toBeChecked();
+      expect(toastMessage()).toBeUndefined();
+
+      env.secureStore.biometricOutcome = BiometricOutcome.SUCCESS;
+      await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Transactions' })).toBeChecked());
+      expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
+      expect(toastMessage()).toBe('Face ID turned on for transactions');
+    });
+
+    it('turns Transactions off behind the password', async () => {
+      const { env } = await setupWallet();
+
+      await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+
+      const input = await screen.findByTestId('password-sheet-input');
+
+      await fireEvent.changeText(input, 'wrong password');
+      await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+      expect(await screen.findByText('Incorrect password.')).toBeTruthy();
+      expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
+
+      await fireEvent.changeText(input, TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+      await waitFor(() => expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false));
+      expect(toastMessage()).toBe('Face ID turned off for transactions');
+    });
+
+    it('takes only the typed password to turn Transactions off, while App access still offers biometrics', async () => {
+      const { env } = await setupWallet();
+
+      await env.container.walletService.enableBiometricUnlock(TEST_PASSWORD);
+      await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+      const readBiometricPassword = jest.spyOn(env.container.walletService, 'readBiometricPassword');
+
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      await fireEvent.press(screen.getByRole('switch', { name: 'Transactions' }));
+
+      const input = await screen.findByTestId('password-sheet-input');
+
+      await act(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+      expect(readBiometricPassword).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Use Face ID' })).toBeNull();
+      expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(true);
+
+      await fireEvent.changeText(input, TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Turn off' }));
+      await waitFor(() => expect(env.container.walletService.isTransactionBiometricsEnabled()).toBe(false));
+      expect(readBiometricPassword).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByTestId('password-sheet-input')).toBeNull());
+
+      // App access is turned off by the biometric prompt alone, as before.
+      await openSheet();
+      await fireEvent.press(await screen.findByRole('switch', { name: 'App access' }));
+      await waitFor(() => expect(readBiometricPassword).toHaveBeenCalledTimes(1));
+      await waitFor(async () => expect(await env.container.walletService.isBiometricUnlockEnabled()).toBe(false));
+      expect(toastMessage()).toBe('Face ID turned off for app access');
+    });
+
+    it('turns App access on with the password, then biometrics', async () => {
+      const { env } = await setupWallet();
+
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      expect(screen.getByText('Require Face ID to open app.')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('switch', { name: 'App access' }));
+
+      await fireEvent.changeText(await screen.findByTestId('password-sheet-input'), TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() => expect(toastMessage()).toBe('Face ID turned on for app access'));
+      expect(await env.container.walletService.isBiometricUnlockEnabled()).toBe(true);
+    });
+
+    it('leaves App access off when the biometric check fails', async () => {
+      const { env } = await setupWallet();
+
+      env.secureStore.biometricOutcome = BiometricOutcome.CANCEL;
+      await renderScreen(SettingsScreen, { env });
+      await openSheet();
+      await fireEvent.press(screen.getByRole('switch', { name: 'App access' }));
+      await fireEvent.changeText(await screen.findByTestId('password-sheet-input'), TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
+
+      // The password sheet stays with the error; nothing was turned on.
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+      expect(screen.getByTestId('password-sheet-input')).toBeTruthy();
+      expect(await env.container.walletService.isBiometricUnlockEnabled()).toBe(false);
+      expect(toastMessage()).toBeUndefined();
+    });
+
+    it('hides the row without biometrics unless a setting is still on', async () => {
+      const { env } = await setupWallet();
+
+      env.secureStore.biometryKind = null;
+      await renderScreen(SettingsScreen, { env });
+      await screen.findByRole('button', { name: 'Advanced' });
+      expect(screen.queryByTestId('settings-biometrics')).toBeNull();
+
+      env.container.preferenceService.get();
+      env.secureStore.biometryKind = 'face';
+      await env.container.walletService.enableTransactionBiometrics({ title: 'Turn on' });
+      env.secureStore.biometryKind = null;
+      await renderScreen(SettingsScreen, { env });
+      expect(await screen.findByRole('button', { name: 'Biometrics' })).toBeTruthy();
+    });
   });
 
   it('persists the haptics preference', async () => {
@@ -36,26 +155,32 @@ describe('SettingsScreen', () => {
   });
 
   it('navigates from every row', async () => {
-    const { env, account, network } = await setupWallet();
-
-    env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    const { env, account } = await setupWallet();
     const { navigation } = await renderScreen(SettingsScreen, { env });
 
-    await fireEvent.press(screen.getByRole('button', { name: `Networks, ${network.networkName}` }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Connected apps, 1' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Address book' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Permissions' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Recovery phrase' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Reset wallet' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Advanced' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
 
     expect(navigation.navigate.mock.calls).toEqual([
-      ['Networks'],
       ['ConnectedApps'],
-      ['AddressBook'],
       ['RecoveryPhrase', { keyringId: account.keyringId }],
-      ['ResetWallet'],
+      ['AdvancedSettings'],
     ]);
     expect(navigation.goBack).toHaveBeenCalled();
+  });
+
+  it('opens the moved rows from Advanced', async () => {
+    const { env, network } = await setupWallet();
+    const { navigation } = await renderScreen(AdvancedSettingsScreen, { env });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Change password' }));
+    await fireEvent.press(screen.getByRole('button', { name: `Networks, ${network.networkName}` }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Address book' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Reset wallet' }));
+
+    expect(navigation.navigate.mock.calls).toEqual([['ChangePassword'], ['Networks'], ['AddressBook'], ['ResetWallet']]);
   });
 
   it('falls back to the first HD keyring for the recovery phrase', async () => {
@@ -79,9 +204,9 @@ describe('SettingsScreen', () => {
     expect(screen.queryByRole('button', { name: 'Recovery phrase' })).toBeNull();
   });
 
-  it('locks the wallet', async () => {
+  it('locks the wallet from Advanced', async () => {
     const { env } = await setupWallet();
-    const { client } = await renderScreen(SettingsScreen, { env });
+    const { client } = await renderScreen(AdvancedSettingsScreen, { env });
     const clear = jest.spyOn(client, 'clear');
 
     await fireEvent.press(screen.getByRole('button', { name: 'Lock wallet' }));
@@ -142,7 +267,7 @@ describe('SettingsScreen', () => {
     const { env } = await setupWallet(createTestContainer({ cloudBackup: { available: false } }));
 
     await renderScreen(SettingsScreen, { env });
-    await screen.findByRole('button', { name: 'Change password' });
+    await screen.findByRole('button', { name: 'Advanced' });
     expect(screen.queryByText('iCloud backup')).toBeNull();
   });
 });

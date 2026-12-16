@@ -11,7 +11,7 @@ export interface QrScannerPageProps {
   status: QrScannerStatus;
   // Camera preview rendered by the container; pages stay free of native modules.
   camera?: ReactNode;
-  // Short label inside the viewfinder naming what can be scanned.
+  // Names what can be scanned; read out for the viewfinder, not drawn in it.
   hint: string;
   error?: string;
   onOpenSettings: () => void;
@@ -60,7 +60,7 @@ export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onF
       {status === 'no-device' && <EmptyState title='No camera available' description='This device has no camera that can scan QR codes.' />}
       {(status === 'scanning' || status === 'requesting') && (
         <View style={themed.card}>
-          <View style={styles.viewport} testID='qr-scanner'>
+          <View style={styles.viewport} accessible accessibilityLabel={hint} testID='qr-scanner'>
             {status === 'scanning' && <View style={StyleSheet.absoluteFill}>{camera}</View>}
             <View style={styles.frame}>
               {CORNERS.map(corner => <View key={corner.key} style={[styles.corner, corner.style]} />)}
@@ -68,7 +68,6 @@ export const QrScannerPage = ({ status, camera, hint, error, onOpenSettings, onF
                 ? <View style={styles.spinner}><Spinner tone='inverse' /></View>
                 : <View style={styles.scanLine} />}
             </View>
-            <Text variant='meta' align='center' style={styles.hint}>{hint}</Text>
           </View>
         </View>
       )}

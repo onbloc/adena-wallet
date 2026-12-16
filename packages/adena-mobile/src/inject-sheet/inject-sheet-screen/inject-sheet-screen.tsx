@@ -4,15 +4,16 @@ import { Linking, TextInputInstance } from 'react-native';
 
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
-import { AppError, AppErrorCode, isAppError } from '../../core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
 import { useContainer } from '../../di/container-provider';
-import { DappMethod, DappRequest } from '../../domain/dapp';
+import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
 import { useDappRequestFlow } from '../../hooks/use-dapp-request-flow';
+import { TRANSACTION_AUTH_PROMPT } from '../../hooks/use-transaction-auth';
 import NativeAdenaInjectSheet from '../../native/NativeAdenaInjectSheet';
 import { queryKeys } from '../../queries/query-keys';
 import { useBiometricStatusQuery, useWalletStatusQuery } from '../../queries/wallet.queries';
-import { WalletStatus } from '../../services/wallet.service';
+import { TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE, WalletStatus } from '../../services/wallet.service';
 import { getBiometryLabel } from '../../utils/biometry';
 
 // Per-sheet state: several sheets can be mounted at once and share the JS runtime.
@@ -66,10 +67,11 @@ export interface InjectSheetScreenProps {
   session?: SheetSession;
 }
 
+// A lost Transactions credential blocks the password path too, so it stays an error instead.
 const isBiometricFallback = (error: unknown): boolean =>
   isAppError(error, AppErrorCode.BIOMETRICS_CANCELED)
   || isAppError(error, AppErrorCode.BIOMETRICS_UNAVAILABLE)
-  || isAppError(error, AppErrorCode.BIOMETRICS_INVALIDATED)
+  || (isAppError(error, AppErrorCode.BIOMETRICS_INVALIDATED) && error.message !== TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE)
   || isAppError(error, AppErrorCode.INVALID_PASSWORD);
 
 export const InjectSheetScreen = ({ requestUrl, callerPackage, session: providedSession }: InjectSheetScreenProps): ReactElement => {
@@ -127,8 +129,20 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   const flow = useDappRequestFlow(status === WalletStatus.EMPTY || parsed.duplicate || done ? null : parsed.request, {
     allowCrossNetwork: true,
     authorize: async () => {
+      const signs = parsed.request?.method !== DappMethod.CONNECT;
+
       if (biometricMode) {
+        // A biometric unlock stands in for the transaction prompt, so it fails closed like one when that credential is gone.
+        if (signs) {
+          await walletService.assertTransactionBiometricsAvailable();
+        }
+
         await walletService.unlockWithBiometrics({ title: 'Confirm with biometrics', cancel: 'Cancel' });
+
+        if (signs) {
+          await walletService.assertTransactionBiometricsAvailable();
+        }
+
         return;
       }
 
@@ -137,6 +151,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
 
       await walletService.unlock(password);
+
+      // With "Transactions" on, a password alone does not sign; a biometric unlock above already counts.
+      if (signs) {
+        await walletService.confirmTransactionBiometrics(TRANSACTION_AUTH_PROMPT);
+      }
     },
     release: () => walletService.lock(),
   });
@@ -188,8 +207,14 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     flow.resetApproval();
     session.inFlight = true;
     setSheetBusy(session.token, true);
+    let pendingUrl: string | null = null;
     // Wrapped so a request without a callback (null URL) still counts as approved.
     const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), (error: unknown) => {
+      // An unknown broadcast outcome is final, so the dApp gets the hash now rather than when the sheet is closed.
+      if (error instanceof TransactionPendingError && parsed.request) {
+        pendingUrl = dappService.fail(parsed.request, error);
+      }
+
       // Like every wallet password prompt: a cancel, lockout, changed enrollment or stale escrowed
       // password falls back to the focused password field, with biometrics still offered.
       if (biometricMode && isBiometricFallback(error)) {
@@ -207,10 +232,12 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
     session.inFlight = false;
 
-    if (approved) {
+    const answered = approved ? approved.callbackUrl : pendingUrl;
+
+    if (approved || answered) {
       setPassword('');
       setDone(true);
-      answer(approved.callbackUrl);
+      answer(answered);
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.
@@ -247,15 +274,18 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     <InjectSheetPage
       title={flow.title}
       origin={request?.callbackOrigin}
+      originVerified={flow.originVerified}
       callerPackage={request?.callerPackage}
-      network={flow.networkLabel}
+      // The overlay signs on the requested network without switching, so it names any other network.
+      network={flow.signMessage || context?.requiresNetworkSwitch ? flow.networkLabel : undefined}
       accountName={context?.account.name}
       risk={flow.risk}
       riskAcknowledged={flow.riskAcknowledged}
       onAcknowledgeRisk={flow.acknowledgeRisk}
       permissions={request?.method === DappMethod.CONNECT ? CONNECT_PERMISSIONS : undefined}
+      signMessage={flow.signMessage}
       messages={flow.messages}
-      memo={request && request.method !== DappMethod.CONNECT ? request.memo : undefined}
+      memo={request && isDappTransactionRequest(request) ? request.memo : undefined}
       fee={flow.feeLabel}
       feeWarning={flow.feeWarning}
       expandedCode={flow.expandedCode}

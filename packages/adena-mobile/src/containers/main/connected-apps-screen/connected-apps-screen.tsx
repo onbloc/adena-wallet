@@ -7,19 +7,22 @@ import { ConnectedApp } from '../../../domain/dapp';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 
-export const ConnectedAppsScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'ConnectedApps'>): ReactElement => {
+export const ConnectedAppsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'ConnectedApps'>): ReactElement => {
+  const accountId = route.params?.accountId;
   const { connectedAppService } = useContainer();
   const { accounts, networks } = useWalletSnapshot();
-  const [apps, setApps] = useState(() => connectedAppService.getConnectedApps());
+  // An account's list shows and disconnects only that account's connections.
+  const load = (): ConnectedApp[] => connectedAppService.getConnectedApps().filter(app => accountId === undefined || app.accountId === accountId);
+  const [apps, setApps] = useState(load);
 
   const handleDisconnect = (origin: string): void => {
-    connectedAppService.disconnect(origin);
-    setApps(connectedAppService.getConnectedApps());
+    connectedAppService.disconnect(origin, accountId);
+    setApps(load());
   };
 
   const handleDisconnectAll = (): void => {
-    new Set(apps.map(app => app.origin)).forEach(origin => connectedAppService.disconnect(origin));
-    setApps(connectedAppService.getConnectedApps());
+    new Set(apps.map(app => app.origin)).forEach(origin => connectedAppService.disconnect(origin, accountId));
+    setApps(load());
   };
 
   const describe = (app: ConnectedApp): string => [

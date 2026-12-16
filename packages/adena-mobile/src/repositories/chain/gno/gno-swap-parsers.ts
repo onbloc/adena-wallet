@@ -7,6 +7,7 @@ import { BigNumber } from '../../../utils/big-number';
 import { LiquidityPosition } from '../swap-repository';
 import { decodeGoString } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
+import { cleanTokenName, cleanTokenSymbol } from './gno-token-label';
 
 // Validation of untrusted GnoSwap API and router responses. Anything malformed is dropped or rejected.
 
@@ -18,25 +19,9 @@ export class SwapDataError extends Error {
 }
 
 const MAX_DECIMALS = 18;
-const SYMBOL = /^[A-Za-z0-9._-]{1,16}$/;
-// Control and bidi/format characters that could disguise a token name.
-const isUnsafeChar = (code: number): boolean =>
-  code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069);
-
-const stripUnsafe = (text: string): string => [...text].filter(char => !isUnsafeChar(char.codePointAt(0) ?? 0)).join('');
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-
-const cleanText = (value: unknown, maxLength: number): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-
-  const text = stripUnsafe(value).trim();
-
-  return text.length > 0 && text.length <= maxLength ? text : null;
-};
 
 const httpsUrl = (value: unknown): string | undefined =>
   typeof value === 'string' && /^https:\/\/[^\s/]+\/\S*$/.test(value) ? value : undefined;
@@ -113,11 +98,11 @@ export const parseSwapTokens = (raw: unknown, prices: Map<string, SwapPriceInfo>
     }
 
     const key = isTokenPath(path) ? parseRegistryKey(path) : null;
-    const symbol = cleanText(record.symbol, 16);
-    const name = cleanText(record.name, 64);
+    const symbol = cleanTokenSymbol(record.symbol);
+    const name = cleanTokenName(record.name);
     const decimals = record.decimals;
 
-    if (!key || record.type !== 'GRC20' || !symbol || !SYMBOL.test(symbol) || !name
+    if (!key || record.type !== 'GRC20' || !symbol || !name
       || typeof decimals !== 'number' || !Number.isInteger(decimals) || decimals < 0 || decimals > MAX_DECIMALS) {
       continue;
     }

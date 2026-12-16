@@ -1,7 +1,7 @@
 import React, { ReactElement, RefObject, useRef } from 'react';
-import { TextInputInstance, View } from 'react-native';
+import { TextInputInstance } from 'react-native';
 
-import { Button, IconName, Switch, Text } from '../../atoms';
+import { Button, IconName, Text } from '../../atoms';
 import { InlineAlert, Screen, TextField, TopBar } from '../../molecules';
 import { PasswordStrengthView } from '../create-password';
 import { styles } from './change-password.styles';
@@ -17,12 +17,6 @@ export interface ChangePasswordPageProps {
   currentError?: string;
   newError?: string;
   confirmError?: string;
-  // Hidden when the device has no enrolled biometrics.
-  biometricLabel?: string;
-  biometricEnabled: boolean;
-  onToggleBiometric: (value: boolean) => void;
-  // The switch changed with no new password: submitting saves only the biometric setting.
-  biometricOnly?: boolean;
   submitting: boolean;
   onSubmit: () => void;
   onBack: () => void;
@@ -46,10 +40,6 @@ export const ChangePasswordPage = ({
   currentError,
   newError,
   confirmError,
-  biometricLabel,
-  biometricEnabled,
-  onToggleBiometric,
-  biometricOnly = false,
   submitting,
   onSubmit,
   onBack,
@@ -61,7 +51,7 @@ export const ChangePasswordPage = ({
   const fallbackNewRef = useRef<TextInputInstance>(null);
   const confirmRef = useRef<TextInputInstance>(null);
   const nextRef = newPasswordRef ?? fallbackNewRef;
-  const canSubmit = Boolean((currentPassword || currentVerifiedWith) && ((newPassword && confirmPassword) || biometricOnly));
+  const canSubmit = Boolean((currentPassword || currentVerifiedWith) && newPassword && confirmPassword);
 
   const focusNew = (): void => nextRef.current?.focus();
 
@@ -76,8 +66,8 @@ export const ChangePasswordPage = ({
       header={<TopBar title='Change password' onBack={onBack} />}
       footer={(
         <Button
-          label={biometricOnly ? 'Save' : 'Change password'}
-          loadingLabel={biometricOnly ? 'Saving…' : 'Changing password…'}
+          label='Change password'
+          loadingLabel='Changing password…'
           disabled={!canSubmit}
           loading={submitting}
           onPress={onSubmit}
@@ -145,15 +135,6 @@ export const ChangePasswordPage = ({
         error={confirmError}
         testID='new-password-confirm'
       />
-      {biometricLabel && (
-        <View style={styles.row}>
-          <Text variant='row' style={styles.label}>{`Unlock with ${biometricLabel}`}</Text>
-          <Switch value={biometricEnabled} onValueChange={onToggleBiometric} disabled={submitting} accessibilityLabel={`Unlock with ${biometricLabel}`} />
-        </View>
-      )}
-      {biometricLabel && (
-        <Text variant='meta' color='secondary'>Leave the new password blank to keep your current password.</Text>
-      )}
     </Screen>
   );
 };

@@ -1,5 +1,6 @@
 import { createContainer } from '../../src/di/container';
 import { SseTransport } from '../../src/infrastructure/ai/sse';
+import { BiometricCredentialRepository } from '../../src/repositories/biometric-credential.repository';
 import { createCosmosModule } from '../../src/repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../../src/repositories/chain/gno/gno-module';
 import { CloudBackupStore } from '../../src/repositories/cloud-backup/cloud-backup-store';
@@ -7,6 +8,7 @@ import { MemoryCloudBackupStore, MemoryCloudBackupStoreOptions } from '../../src
 import { BackupCodec } from '../../src/security/backup-codec';
 import { MemorySecureStore } from '../../src/security/memory-secure-store';
 import { ScryptXChaChaVaultCipher } from '../../src/security/vault-cipher';
+import { PendingSettlementFeed } from '../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../src/storage/memory-key-value-store';
 import { SerialQueue } from '../../src/utils/serial-queue';
 import { createFakeGnoProvider } from './fake-gno-provider';
@@ -24,7 +26,7 @@ export const createTestBackupCodec = (): BackupCodec =>
 // Every platform dependency is swapped for an in-memory fake.
 // `cloudBackupStoreOverride` swaps the in-memory cloud for another store (e.g. the native adapter over a mock).
 // `relaunch` reuses the storage of an earlier container, like the app starting again on the same device.
-// `sameRuntime` keeps the runtime-wide wallet queue, like another root (inject sheet) in the running app;
+// `sameRuntime` keeps the runtime-wide wallet queue and settlement feed, like another root (inject sheet) in the running app;
 // otherwise each container gets its own, as a separate process would.
 export const createTestContainer = (options: {
   now?: () => number;
@@ -33,6 +35,8 @@ export const createTestContainer = (options: {
   cloudBackupStoreOverride?: CloudBackupStore;
   relaunch?: { secureStore: MemorySecureStore; keyValueStore: MemoryKeyValueStore };
   sameRuntime?: boolean;
+  // Replaces the default (keychain-style) Transactions credential, e.g. with the Android vault one.
+  transactionBiometrics?: (secureStore: MemorySecureStore) => BiometricCredentialRepository;
 } = {}) => {
   const secureStore = options.relaunch?.secureStore ?? new MemorySecureStore();
   const keyValueStore = options.relaunch?.keyValueStore ?? new MemoryKeyValueStore();
@@ -47,9 +51,11 @@ export const createTestContainer = (options: {
     now: options.now,
     aiTransport: options.aiTransport,
     walletMutations: options.sameRuntime ? undefined : new SerialQueue(),
+    pendingSettlements: options.sameRuntime ? undefined : new PendingSettlementFeed(),
     cloudBackupStore: options.cloudBackupStoreOverride ?? cloudBackupStore,
+    transactionBiometricRepository: options.transactionBiometrics?.(secureStore),
     backupCodec: createTestBackupCodec(),
-    chainModules: [createGnoModule({ providerFactory: gno.factory, http }), createCosmosModule({ http })],
+    chainModules: [createGnoModule({ providerFactory: gno.factory, signedProbeProviderFactory: gno.factory, http }), createCosmosModule({ http })],
   });
 
   return { container, secureStore, keyValueStore, gno, http, cloudBackupStore };

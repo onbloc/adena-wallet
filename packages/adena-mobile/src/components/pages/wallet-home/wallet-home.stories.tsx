@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
 import { SAMPLE_ADDRESS, SAMPLE_ASSETS, SAMPLE_AVATAR_PHOTO, SAMPLE_COLLECTIONS, SAMPLE_HIDDEN_ASSETS } from '../../../stories/fixtures';
+import { AmountTone, Trend } from '../../view-models';
 import { WalletHomePage } from './wallet-home';
 
 const meta = {
@@ -41,6 +42,23 @@ const meta = {
     onManageNfts: fn(),
     onShareCollection: fn(),
     onHideCollection: fn(),
+    activity: {
+      sections: [
+        {
+          title: 'Today',
+          items: [
+            { key: 'tx-1', title: 'Sent', summary: '5 GNOT to g1jg8m...fvsqf5', amountLabel: '-5 GNOT', timeLabel: '1m', tone: AmountTone.DEFAULT, failed: false, icon: 'send' },
+            { key: 'tx-2', title: 'Received', summary: '23.54 GNS from g17290...fzat7d', amountLabel: '+23.54 GNS', timeLabel: '2h', tone: AmountTone.POSITIVE, failed: false, icon: 'receive' },
+          ],
+        },
+      ],
+      loading: false,
+      supported: true,
+      hasMore: true,
+      loadingMore: false,
+      onLoadMore: fn(),
+      onOpen: fn(),
+    },
   },
 } satisfies Meta<typeof WalletHomePage>;
 
@@ -49,6 +67,31 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Tokens: Story = {};
+
+export const WithSparkline: Story = { args: { headlineSeries: [2010, 2004, 2021, 2018, 2035, 2042, 2038, 2056, 2055.24], headlineSeriesTrend: Trend.POSITIVE } };
+
+export const Activity: Story = { args: { tab: 'activity' } };
+
+export const FirstWallet: Story = {
+  args: {
+    accountName: 'Wallet 1',
+    headline: '$0.00',
+    headlineCaption: '0.00%',
+    headlineCaptionColor: undefined,
+    assets: [],
+    hiddenCount: 0,
+    firstWallet: true,
+    onBackUpPhrase: fn(),
+    onGetStarted: fn(),
+    onOpenExploreToken: fn(),
+    exploreTokens: [
+      { key: 'ugnot', name: 'Gno.land', symbol: 'GNOT', price: '$1.24', change: '▲ 0.48%', trend: Trend.POSITIVE },
+      { key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', price: '$0.3851', change: '▼ 5.21%', trend: Trend.NEGATIVE },
+    ],
+  },
+};
+
+export const FirstWalletLoadingTokens: Story = { args: { ...FirstWallet.args, exploreTokens: [], exploreTokensLoading: true } };
 
 export const Nfts: Story = { args: { tab: 'nfts' } };
 

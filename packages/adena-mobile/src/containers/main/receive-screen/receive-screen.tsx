@@ -1,46 +1,55 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import React, { ReactElement } from 'react';
-import { Share } from 'react-native';
+import React, { ReactElement, useRef, useState } from 'react';
 
 import { JS_SHEET, SheetPresentation } from '../../../components/molecules';
-import { ReceivePage } from '../../../components/pages';
+import { ReceivePage, ReceiveView } from '../../../components/pages';
 import { LocalTokenIcon } from '../../../domain/token';
 import { useCopyToClipboard } from '../../../hooks/use-copy-to-clipboard';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
-import { useToastStore } from '../../../stores/toast.store';
 
 // Bundled icons are named after the native coin's symbol.
 const LOCAL_ICONS: LocalTokenIcon[] = ['gnot', 'atone', 'photon'];
 
-export const ReceiveScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Receive'>): ReactElement => {
+export const ReceiveScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Receive'>): ReactElement => {
   const { account, address, network } = useWalletSnapshot();
   const copy = useCopyToClipboard();
-  const showToast = useToastStore(state => state.show);
+  const [view, setView] = useState<ReceiveView>(route.params?.view === 'qr' ? 'qr' : 'options');
+  // Copy closes the sheet; a second tap during the exit must not pop the screen below.
+  const closingRef = useRef(false);
 
   // Chain plus network, as on Home: "Mainnet" alone is ambiguous across chains.
   const networkLabel = `${network.chainName} ${network.networkName}`;
 
-  const handleCopy = (): void => copy(address);
+  const handleCopy = (): void => {
+    if (closingRef.current) {
+      return;
+    }
 
-  const handleShare = (): void => {
-    Share.share({ message: address }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
+    closingRef.current = true;
+    copy(address);
+    navigation.goBack();
   };
+
+  const handleShowQr = (): void => setView('qr');
 
   // The sheet is replaced rather than stacked under the next screen.
   const handleOpenNetworks = (): void => navigation.replace('Networks');
 
-  const handleScan = (): void => navigation.replace('QrScanner');
+  const returnKey = route.params?.returnKey;
+
+  const handleScan = (): void => (returnKey ? navigation.replace('QrScanner', { returnKey }) : navigation.replace('QrScanner'));
 
   const page = (
     <ReceivePage
+      view={view}
       accountName={account?.name ?? ''}
       address={address}
       networkName={networkLabel}
       tokenSymbol={network.nativeToken.symbol}
       tokenLocalIcon={LOCAL_ICONS.find(icon => icon === network.nativeToken.symbol.toLowerCase())}
       onCopy={handleCopy}
-      onShare={handleShare}
+      onShowQr={handleShowQr}
       onClose={navigation.goBack}
       onOpenNetworks={handleOpenNetworks}
       onScan={handleScan}

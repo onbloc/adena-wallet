@@ -1,7 +1,9 @@
 import { fireEvent, screen } from '@testing-library/react-native';
 import React from 'react';
+import { StyleSheet } from 'react-native';
 
 import { ActivityDetailPage, ActivityDetailPageProps } from '../../../../src/components/pages';
+import { lightColors } from '../../../../src/theme/colors';
 import { anchorPopovers } from '../../../helpers/popover';
 import { renderPage } from './render-page';
 
@@ -121,5 +123,17 @@ describe('ActivityDetailPage', () => {
     expect(screen.getByText('4.55 GNS')).toBeTruthy();
     expect(screen.queryByText('$9.99')).toBeNull();
     expect(screen.getByText('A1B2C3...DDEEFF')).toBeTruthy();
+  });
+
+  it('separates bold-label rows with dividers and shows a provider caption', async () => {
+    await renderPage(<ActivityDetailPage {...props({ labelEmphasis: true, caption: 'GnoSwap' })} />);
+
+    expect(screen.getByText('GnoSwap')).toBeTruthy();
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    // One divider between each of the three rows.
+    expect(screen.root!.queryAll(node => node.type === 'View' && node.props.style?.height === StyleSheet.hairlineWidth)).toHaveLength(2);
+    // The label takes the row style and the value the muted one.
+    expect(screen.getByText('To')).toHaveStyle({ color: lightColors.text.primary });
+    expect(screen.getByText('0.0001 GNOT')).toHaveStyle({ color: lightColors.text.secondary });
   });
 });

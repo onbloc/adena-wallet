@@ -5,7 +5,7 @@ import { ChainFamily, Network } from '../../../domain/network';
 import { isWrapKind, MAX_INT64, SwapApproveRoute, SwapKind, SwapQuoteSource, SwapToken, SwapType } from '../../../domain/swap';
 import { Token, TokenType } from '../../../domain/token';
 import { GnoswapApiClient } from '../../../infrastructure/http/gnoswap-api.client';
-import { DexApiConfig, DexSwapConfig, getGrc20RegistryConfig } from '../../../resources';
+import { DexApiConfig, DexSwapConfig, getGrc20CallLayout, getGrc20RegistryConfig } from '../../../resources';
 import { DrySwapRequest, LiquidityPosition, SwapMessagesRequest, SwapRepository, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
 import { GnoMessage } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
@@ -234,6 +234,7 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
         native: request.input.type === TokenType.NATIVE,
         swapPath: request.inputPath,
         approveRoute: request.input.type === TokenType.GRC20 ? request.approveRoute ?? undefined : undefined,
+        callLayout: getGrc20CallLayout(request.network.chainId, request.inputPath),
       },
       output: { native: request.output.type === TokenType.NATIVE, swapPath: request.outputPath },
       exactType: request.exactType,

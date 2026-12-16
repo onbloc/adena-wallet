@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-native-web-vite';
 import { fn } from 'storybook/test';
 
 import { SAMPLE_ADDRESS, SAMPLE_RECIPIENT } from '../../../stories/fixtures';
+import { Trend } from '../../view-models';
 import { SearchPage } from './search';
 
 const meta = {
@@ -21,17 +22,15 @@ const meta = {
       { key: 'account:2', address: SAMPLE_RECIPIENT, caption: 'Account' },
     ],
     collections: [{ key: 'gno.land/r/demo/nft', name: 'Gnome Punks', caption: 'Gno.land Mainnet · NFT collection', imageUri: null, imageLoading: false }],
-    explore: {
+    topTokens: {
       supported: true,
-      tab: 'tokens',
-      newlyAdded: { items: [{ key: 'gno.land/r/demo/foo.FOO', name: 'Foo', symbol: 'FOO', caption: 'FOO · Not added', value: '3d ago' }], loading: false },
-      mostActive: { items: [{ key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', caption: 'GNS · +15.5%', value: '119 transfers' }], loading: false },
-      justMinted: { items: [], loading: true },
-      rising: { items: [{ key: 'gnft', name: 'GNOSWAP NFT', caption: '+1 mint · 2 transfers', imageLoading: false }], loading: false },
+      loading: false,
+      items: [
+        { key: 'ugnot', name: 'Gno.land', symbol: 'GNOT', localIcon: 'gnot', caption: '$1.02M Vol', price: '$1.24', change: '▲ 0.83%', trend: Trend.POSITIVE },
+        { key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', caption: '$481.68K Vol', price: '$0.3851', change: '▼ 1.93%', trend: Trend.NEGATIVE },
+      ],
     },
-    onExploreTabChange: fn(),
-    onOpenExploreToken: fn(),
-    onOpenExploreCollection: fn(),
+    onOpenTopToken: fn(),
     onOpenToken: fn(),
     onOpenWallet: fn(),
     onOpenCollection: fn(),
@@ -45,6 +44,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Results: Story = {};
 
-export const Explore: Story = { args: { query: '', searching: false, tokens: [], wallets: [], collections: [] } };
+export const TopTokens: Story = { args: { query: '', searching: false, tokens: [], wallets: [], collections: [] } };
+
+export const TopTokensLoading: Story = { args: { query: '', searching: false, topTokens: { supported: true, loading: true, items: [] } } };
+
+export const Unsupported: Story = { args: { query: '', searching: false, topTokens: { supported: false, loading: false, items: [] } } };
 
 export const NoResults: Story = { args: { query: 'zzz', tokens: [], wallets: [], collections: [] } };

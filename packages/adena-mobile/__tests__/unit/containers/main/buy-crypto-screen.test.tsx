@@ -73,7 +73,7 @@ describe('BuyCryptoScreen', () => {
     const { navigation } = await setup({ [`${NETWORK.id}:ugnot`]: 'GNOT', [`${NETWORK.id}:gns`]: 'GNS' });
 
     await fireEvent.press(screen.getByTestId('buy-token'));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnoswap, Balance: 0 GNS' }));
+    await fireEvent.press(screen.getByRole('button', { name: /^Gnoswap, GNS · 0/ }));
     await type('5');
     // No GNS price, so no estimate.
     expect(screen.queryByText(/^~/)).toBeNull();

@@ -14,6 +14,7 @@ import {
   formatShortDateTime,
   groupActivities,
   previousTransfersLabel,
+  recentRecipients,
   toActivitySectionViews,
   toActivityView,
 } from '../../../src/presenters/activity.presenter';
@@ -110,6 +111,7 @@ describe('formatLongDateTime', () => {
     expect(formatLongDateTime(local(2024, 11, 8, 13, 42))).toBe('November 8, 2024 1:42 PM');
     expect(formatLongDateTime(local(2024, 1, 2, 0, 5))).toBe('January 2, 2024 12:05 AM');
     expect(formatLongDateTime(local(2024, 1, 2, 12, 0))).toBe('January 2, 2024 12:00 PM');
+    expect(formatLongDateTime(local(2024, 7, 30, 13, 45), ' · ')).toBe('July 30, 2024 · 1:45 PM');
   });
 
   it.each([undefined, 'garbage'])('returns undefined for %p', (value) => {
@@ -272,15 +274,54 @@ describe('swaps', () => {
   it('summarizes both sides with the swap glyph and no trailing amount', () => {
     const view = toActivityView(swap(), TOKENS);
 
-    expect(view).toMatchObject({ title: 'Swapped', summary: '1.5 GNOT → 1.2345 FOO', tone: AmountTone.DEFAULT });
+    expect(view).toMatchObject({ title: 'Swapped', summary: '1.5 GNOT → ~1.2345 FOO', tone: AmountTone.DEFAULT });
     expect(view.amountLabel).toBeUndefined();
     expect(activityIcon(swap())).toBe('tokenSwap');
-    expect(toActivitySectionViews(groupActivities([swap()], TOKENS))[0].items[0]).toMatchObject({ icon: 'tokenSwap', summary: '1.5 GNOT → 1.2345 FOO' });
+    expect(toActivitySectionViews(groupActivities([swap()], TOKENS))[0].items[0]).toMatchObject({ icon: 'tokenSwap', summary: '1.5 GNOT → ~1.2345 FOO' });
   });
 
   it('falls back to the type name without amounts and mutes a failed swap', () => {
     expect(toActivityView(swap({ swap: undefined }), TOKENS)).toMatchObject({ summary: undefined, description: 'Swap' });
     expect(toActivityView(swap({ status: ActivityStatus.FAIL }), TOKENS)).toMatchObject({ tone: AmountTone.MUTED, statusLabel: 'Failed' });
+  });
+});
+
+describe('wraps', () => {
+  const wrap = (overrides: Partial<Activity> = {}): Activity => activity({
+    type: ActivityType.WRAP,
+    typeName: 'Wrap',
+    title: 'Wrapped',
+    direction: ActivityDirection.NONE,
+    swap: { sent: { value: '1500000', denom: 'ugnot' }, received: { value: '15000', denom: 'gno.land/r/demo/foo' } },
+    ...overrides,
+  });
+
+  it('summarizes a wrap or unwrap as an exact "A → B" without a trailing amount', () => {
+    expect(toActivityView(wrap(), TOKENS)).toMatchObject({ title: 'Wrapped', summary: '1.5 GNOT → 1.5 FOO' });
+    expect(toActivityView(wrap(), TOKENS).amountLabel).toBeUndefined();
+    expect(toActivityView(wrap({ type: ActivityType.UNWRAP, title: 'Unwrapped', swap: undefined, typeName: 'Unwrap' }), TOKENS))
+      .toMatchObject({ title: 'Unwrapped', summary: undefined, description: 'Unwrap' });
+    expect(activityIcon(wrap({ type: ActivityType.UNWRAP }))).toBe('tokenSwap');
+  });
+});
+
+describe('recentRecipients', () => {
+  const page = (items: Activity[]) => ({ items, cursor: null, hasNext: false });
+
+  it('lists distinct recipients of successful sends, newest first, up to the limit', () => {
+    const items = [
+      activity({ hash: 'a', to: 'g1a' }),
+      activity({ hash: 'b', to: 'g1b', status: ActivityStatus.FAIL }),
+      activity({ hash: 'c', to: 'g1c', direction: ActivityDirection.IN }),
+      activity({ hash: 'd', to: 'g1a' }),
+      activity({ hash: 'e', to: 'g1e', type: ActivityType.CONTRACT_CALL }),
+      activity({ hash: 'f', to: undefined }),
+      activity({ hash: 'g', to: 'g1self' }),
+    ];
+
+    expect(recentRecipients([page(items), page([activity({ hash: 'h', to: 'g1h' }), activity({ hash: 'i', to: 'g1i' })])], 2, ['g1self'])).toEqual(['g1a', 'g1h']);
+    expect(recentRecipients([page(items)], 3)).toEqual(['g1a', 'g1self']);
+    expect(recentRecipients(undefined, 3)).toEqual([]);
   });
 });
 

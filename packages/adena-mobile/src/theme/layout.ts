@@ -25,6 +25,7 @@ export const sizes = {
   controlCompact: 44,
   chip: 32,
   assetRow: 60,
+  assetRowCompact: 52,
   expandedRow: 72,
   topBar: 44,
   // Height of the floating navigation pill and its primary action.

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
+import { fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Share } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ReceiveScreen } from '../../../../src/containers/main/receive-screen';
@@ -10,7 +10,7 @@ import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper'
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 
-const setup = async () => {
+const setup = async (params?: Record<string, unknown>) => {
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => ADDRESS },
     networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
@@ -20,27 +20,50 @@ const setup = async () => {
 
   await render(
     <SafeAreaProvider initialMetrics={metrics}>
-      <Wrapper><Screen navigation={navigation} route={{ key: 'Receive', name: 'Receive' }} /></Wrapper>
+      <Wrapper><Screen navigation={navigation} route={{ key: 'Receive', name: 'Receive', params }} /></Wrapper>
     </SafeAreaProvider>,
   );
+
+  return { navigation };
 };
 
 describe('ReceiveScreen', () => {
+  beforeEach(() => useToastStore.setState({ toast: null }));
   afterEach(() => jest.restoreAllMocks());
 
-  it('names the chain with the network in the warning', async () => {
-    await setup();
+  it('copies the address, confirms at the top and closes the sheet once', async () => {
+    const { navigation } = await setup();
 
-    expect(screen.getByText(`Only send ${NETWORK.chainName} ${NETWORK.networkName} assets to this address.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Copy address' }));
+
+    expect(Clipboard.setString).toHaveBeenCalledWith(ADDRESS);
+    expect(useToastStore.getState().toast).toMatchObject({ message: 'Address copied', tone: 'success', placement: 'top' });
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
-  it('reports a share sheet that fails to open', async () => {
-    jest.spyOn(Share, 'share').mockRejectedValue(new Error('no share'));
-    useToastStore.setState({ toast: null });
+  it('switches to the QR code, which names the chain with the network in the warning', async () => {
+    const { navigation } = await setup();
 
-    await setup();
-    await fireEvent.press(screen.getByRole('button', { name: 'Share' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Show QR' }));
 
-    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Couldn’t open the share sheet', tone: 'error' }));
+    expect(screen.getByText(`Only send ${NETWORK.chainName} ${NETWORK.networkName} assets to this address.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan a QR code' }));
+    expect(navigation.replace).toHaveBeenCalledWith('QrScanner');
+    expect(navigation.goBack).not.toHaveBeenCalled();
+  });
+
+  it('scans for the route that asked when opened from a recipient scan', async () => {
+    const { navigation } = await setup({ view: 'qr', returnKey: 'SendRecipient-1' });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan a QR code' }));
+    expect(navigation.replace).toHaveBeenCalledWith('QrScanner', { returnKey: 'SendRecipient-1' });
+  });
+
+  it('opens straight on the QR code when asked', async () => {
+    await setup({ view: 'qr' });
+
+    expect(screen.getByLabelText(`QR code of ${ADDRESS}`)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Copy address' })).toBeNull();
   });
 });

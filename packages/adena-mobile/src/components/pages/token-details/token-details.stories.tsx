@@ -15,7 +15,7 @@ const meta = {
     about: 'Gnoswap is the first concentrated liquidity AMM on Gno.land, built for capital-efficient trading.',
     market: {
       priceLabel: '$0.0162',
-      changeLabel: '+0.41%',
+      changeLabel: '▲ 0.41%',
       changeColor: 'success',
       chart: CHART,
       loading: false,

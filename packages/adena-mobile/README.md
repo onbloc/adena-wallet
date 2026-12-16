@@ -118,7 +118,7 @@ Settings → *iCloud backup* (iOS) / *Google Drive backup* (Android) saves an en
   * Android: `android/app/src/main/java/com/adena/cloudbackup/`, the Drive `appDataFolder` (hidden from the user's Drive) via Drive REST v3. The OAuth access token comes from the Google Identity Services Authorization API and never leaves native code.
 * **Sync**: nothing is uploaded without the backup password. After accounts or keyrings change, the backup screen shows *Back up again* and the settings row shows *Out of date*. Each write bumps a revision in the file; a device whose last known revision differs (another device wrote, or the cloud copy was rolled back or damaged) shows *Updated on another device* / *Older backup found* and replaces the file only after an explicit *Replace*.
 * **Restore**: backup password (throttled like the wallet password, with its own counter that a factory reset keeps) → new wallet password → `WalletService.restoreWallet`, which restores account order, avatar colors and the selected account, and removes the new vault again if any account fails to rebuild. On iOS the welcome screen offers the restore whenever iCloud is available (a fresh install may not have synced the file list yet); the restore page lists files through `NSMetadataQuery`, starts downloading placeholders and offers *Check again*.
-* **Reset / delete**: a factory reset leaves the cloud copy alone. The backup screen lists every Adena backup in the account (including other wallets') with a delete action that asks for the wallet password; before setup, the restore page can delete a backup after two confirmations.
+* **Reset / delete**: a factory reset leaves the cloud copy alone. Only the backup screen deletes, and only the backup this wallet made or restored, after a confirmation and the wallet password; onboarding and the restore page cannot delete, so a reset device cannot remove the only recovery copy.
 
 One-time setup outside the repository:
 
@@ -200,7 +200,7 @@ ADENA_UPLOAD_KEY_PASSWORD=...
 
 `.github/workflows/mobile-beta.yml` builds release binaries and uploads them with fastlane (`fastlane/Fastfile`): iOS to TestFlight (`fastlane ios beta`), Android to the Play *internal testing* track (`fastlane android internal`). It runs on an `adena-wallet/mobile-vX.Y.Z[-label]` tag push (both stores) or by hand from the Actions tab with that tag selected as the ref (pick `both`, `ios` or `android`; `gh workflow run mobile-beta.yml --ref adena-wallet/mobile-v1.0.0-beta.1 -f platform=ios`). iOS builds on the `xcode-27` runner.
 
-Every upload job runs `scripts/check-beta-release.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), the ref is a mobile release tag, and the tagged commit is on `MOBILE_RELEASE_BRANCH` (default `main`).
+Every upload job runs `scripts/check-beta-release.sh` before it touches store credentials, so a re-run (including *Re-run failed jobs*) is checked again. It fails unless the person who started or re-ran the attempt is in `STORE_SUBMITTERS` / `STORE_SUBMITTER_TEAM` (the same allow-list as `submit-store.yml`), and the ref is a mobile release tag. Any commit can be tagged, and the workflow runs from the tagged commit; the tag ruleset below limits who may create the tags, not which commit they point to. The `mobile-release` approval is therefore the check before the job gets signing credentials: the approver must check the exact tagged commit before approving. Self-approval is allowed, so a release maintainer can tag and approve their own upload.
 
 Both stores get the same build number, `MOBILE_BUILD_NUMBER_OFFSET` (default 100) + run number × 10 + run attempt, so a re-run (including *Re-run failed jobs*) never reuses a number; a run stops at attempt 9. Uploads to each store run one at a time across refs, and the lane fails before building and again before uploading if the store already has the same or a higher build (TestFlight: the highest upload that is processing or processed, failed ones excluded; Play: the internal track), so an older run or retry of this workflow never lands after a newer one. Start a new run in that case, or raise the offset if a store already holds a higher number. A store job waiting for its turn is cancelled when another one queues behind it (GitHub keeps one pending job per group); re-run it if it was the newer one. The app version (`MARKETING_VERSION` / `versionName`) stays as committed.
 
@@ -217,7 +217,7 @@ Secrets on the `mobile-release` environment:
 
 The Firebase config comes from the repository secrets `GOOGLE_SERVICES_JSON_B64` and `GOOGLE_SERVICE_INFO_PLIST_B64` (see *Push notifications (FCM)*). The run fails if either is missing, and the iOS lane fails if the IPA does not contain `GoogleService-Info.plist`.
 
-Repository variables (optional): `MOBILE_RELEASE_BRANCH` (`main` by default; set the mobile integration branch until mobile is merged into `main`), `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
+Repository variables (optional): `MOBILE_BUILD_NUMBER_OFFSET`, `PLAY_RELEASE_STATUS` (`completed` by default; set `draft` while the Play app has never been published, then roll the draft out from the Play Console).
 
 One-time setup:
 
@@ -239,6 +239,8 @@ node scripts/dapp-request.mjs tx --chain dev.gnoswap --caller <g1 sender> --send
 node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot --no-callback
 node scripts/dapp-request.mjs decode '<callback url from the browser>'
 ```
+
+`node scripts/dapp-request.mjs sign --caller <g1 signer> --data '<message>' --purpose auth/SignIn` builds a `sign-arbitrary` request: params `{ signer, data, purpose }`, answered with `{ signed, signature: { pubKey: { typeUrl, value }, signature } }` like the extension's `SignArbitrary` (gno sign-data, bound to the chain id and the callback's https origin; `purpose` is required). It needs a prior connect, an https callback on the declared origin and `expiresAt` (relay sessions cannot ask for it: their origin is only declared), and the signer must be the selected account (`ACCOUNT_MISMATCH` otherwise).
 
 Add `--sign-only` for `sign-transaction` (signed, not broadcast). Transaction requests (`sign-transaction`, `sign-and-broadcast`) must set `expiresAt` (ms since epoch) no more than 24 hours after the wallet receives them, or they are answered `INVALID_REQUEST`; the script sets one hour (`--expires-in <seconds>`). `expiresAt` stays optional for `connect`. `tx` builds one multi-message transaction (up to 16 messages); repeat `--send` / `--call` in the order the messages should run.
 

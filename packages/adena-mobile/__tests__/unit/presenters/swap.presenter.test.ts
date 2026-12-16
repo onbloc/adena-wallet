@@ -1,13 +1,19 @@
 import { SwapQuote, SwapToken } from '../../../src/domain/swap';
 import {
   buildRouteViews,
+  carriedAmountOnFocus,
+  exactTypeOfSide,
   formatNetworkFee,
   formatPriceImpact,
+  formatRouterFee,
+  formatSlippageSetting,
   formatSwapAmount,
   formatSwapRate,
+  isQuoteForRequest,
   SwapAction,
   SwapActionInput,
   swapActionState,
+  swapCompletionMessage,
   SwapQuoteStatus,
 } from '../../../src/presenters/swap.presenter';
 
@@ -49,6 +55,12 @@ describe('swapActionState', () => {
     expect(swapActionState({ ...ready, quoteStatus: SwapQuoteStatus.LOADING })).toMatchObject({ disabled: true, loading: true });
     expect(swapActionState({ ...ready, insufficient: true }).disabled).toBe(true);
   });
+
+  it('holds review while a native Max estimate is about to replace the amount', () => {
+    expect(swapActionState({ ...ready, estimatingMax: true })).toEqual({ label: 'Fetching quote…', action: SwapAction.NONE, disabled: true, loading: true });
+    // Requirements the estimate cannot change still come first.
+    expect(swapActionState({ ...ready, estimatingMax: true, canSend: false }).label).toBe('Waiting for previous swap…');
+  });
 });
 
 describe('swap formatting', () => {
@@ -62,7 +74,8 @@ describe('swap formatting', () => {
   } as SwapQuote;
 
   it('formats the rate line, price impact and amounts', () => {
-    expect(formatSwapRate(quote, GNOT, GNS_TOKEN)).toBe('1 GNOT = 4.15136 GNS (≈$0.0524)');
+    expect(formatSwapRate(quote, GNOT, GNS_TOKEN)).toBe('1 GNOT = 4.15136 GNS ($0.0524)');
+    expect(formatSwapRate(quote, GNS_TOKEN, GNOT)).toBe('1 GNS = 4.15136 GNOT');
     expect(formatPriceImpact(-0.302)).toBe('0.30%');
     expect(formatPriceImpact(-0.001)).toBe('<0.01%');
     expect(formatPriceImpact(null)).toBe('—');
@@ -98,5 +111,62 @@ describe('formatNetworkFee', () => {
 
   it('falls back to the fee coin without a price', () => {
     expect(formatNetworkFee('10554', ugnot)).toBe('0.010554 GNOT');
+  });
+});
+
+describe('swap side and quote matching', () => {
+  const exactOut = {
+    kind: 'route', exactType: 'EXACT_OUT', requestedAmount: '4000000', amountIn: '962929', amountOut: '3999999', inputTokenId: 'ugnot', outputTokenId: GNS, routerFeeBps: 15,
+  } as SwapQuote;
+  const request = { exactType: 'EXACT_OUT' as const, amount: '4000000', inputTokenId: 'ugnot', outputTokenId: GNS };
+
+  it('maps the pay card to EXACT_IN and the receive card to EXACT_OUT', () => {
+    expect(exactTypeOfSide('sell')).toBe('EXACT_IN');
+    expect(exactTypeOfSide('buy')).toBe('EXACT_OUT');
+  });
+
+  it('accepts only the quote for the latest side, amount and pair', () => {
+    expect(isQuoteForRequest(exactOut, request)).toBe(true);
+    expect(isQuoteForRequest(undefined, request)).toBe(false);
+    // A late answer for the other side, an earlier amount, or a pair since switched or flipped.
+    expect(isQuoteForRequest(exactOut, { ...request, exactType: 'EXACT_IN' })).toBe(false);
+    expect(isQuoteForRequest(exactOut, { ...request, amount: '400000' })).toBe(false);
+    expect(isQuoteForRequest(exactOut, { ...request, outputTokenId: 'gno.land/r/demo/bar.BAR' })).toBe(false);
+    expect(isQuoteForRequest(exactOut, { ...request, inputTokenId: GNS, outputTokenId: 'ugnot' })).toBe(false);
+    expect(isQuoteForRequest(exactOut, { ...request, inputTokenId: undefined })).toBe(false);
+  });
+
+  it('starts a newly focused card from the estimate it showed', () => {
+    expect(carriedAmountOnFocus(exactOut, 'sell')).toBe('962929');
+    expect(carriedAmountOnFocus(exactOut, 'buy')).toBe('3999999');
+    expect(carriedAmountOnFocus(undefined, 'buy')).toBeUndefined();
+  });
+});
+
+describe('swap review and settings labels', () => {
+  const priced = { ...GNS_TOKEN, priceUsd: 0.5 };
+
+  it('names the router fee in USD when the output has a price, else in the output token', () => {
+    // EXACT_IN: the fee on the net output. 4,151,365 / 0.9985 - 4,151,365 = 6,236 raw GNS.
+    const exactIn = { exactType: 'EXACT_IN' as const, requestedAmount: '1000000', amountOut: '4151365', routerFeeBps: 15 };
+
+    expect(formatRouterFee(exactIn, GNS_TOKEN)).toBe('0.006236 GNS');
+    expect(formatRouterFee(exactIn, priced)).toBe('<$0.01');
+    // EXACT_OUT: the fee on the requested output, not the rounded dry run.
+    expect(formatRouterFee({ ...exactIn, exactType: 'EXACT_OUT', requestedAmount: '400000000', amountOut: '399999999' }, priced)).toBe('$0.30');
+    expect(formatRouterFee({ ...exactIn, routerFeeBps: 0 }, priced)).toBeUndefined();
+  });
+
+  it('shows Auto with its value, or the custom percent', () => {
+    expect(formatSlippageSetting(null)).toBe('Auto · 0.5%');
+    expect(formatSlippageSetting(1)).toBe('1%');
+    expect(formatSlippageSetting(5.5)).toBe('5.5%');
+  });
+
+  it('marks the estimated side of a completed swap with ~', () => {
+    expect(swapCompletionMessage({ kind: 'route', exactType: 'EXACT_IN', paid: '50 GNOT', received: '207.568 GNS' })).toBe('Swapped 50 GNOT for ~207.568 GNS.');
+    expect(swapCompletionMessage({ kind: 'route', exactType: 'EXACT_OUT', paid: '0.962929 GNOT', received: '4 GNS' })).toBe('Swapped ~0.962929 GNOT for 4 GNS.');
+    expect(swapCompletionMessage({ kind: 'wrap', exactType: 'EXACT_IN', paid: '1 GNOT', received: '1 wugnot' })).toBe('Wrapped 1 GNOT for 1 wugnot.');
+    expect(swapCompletionMessage({ kind: 'unwrap', exactType: 'EXACT_OUT', paid: '1 wugnot', received: '1 GNOT' })).toBe('Unwrapped 1 wugnot for 1 GNOT.');
   });
 });

@@ -6,6 +6,7 @@ import { BiometricCredentialRepository } from './biometric-credential.repository
 
 // Two key slots: a new key is sealed under the unused one, so a cancelled prompt keeps the old credential.
 export const KEY_ALIASES = ['adena.biometric-password', 'adena.biometric-password.b'] as const;
+export const TRANSACTION_KEY_ALIASES = ['adena.transaction-biometric', 'adena.transaction-biometric.b'] as const;
 // bv1: sealed with KEY_ALIASES[0]; bv2:<slot>: names the slot. Anything else is a legacy keychain entry.
 const SEALED_PREFIX_V1 = 'bv1:';
 const SEALED_PREFIX_V2 = 'bv2:';
@@ -43,10 +44,14 @@ const toAppError = (error: unknown): AppError => {
 // Android: react-native-keychain keys accept the device PIN and a 5s window, so a newly
 // enrolled fingerprint could read the password. The vault key needs strong biometrics on every use.
 export class AndroidBiometricCredentialRepository implements BiometricCredentialRepository {
+  readonly promptsOnSave = true;
+
   constructor(
     private readonly secureStore: SecureStore,
     private readonly vault: BiometricVault | null | undefined,
     private readonly savePrompt: SecurePrompt = DEFAULT_SAVE_PROMPT,
+    private readonly key: SecureKey = SecureKey.BIOMETRIC_PASSWORD,
+    private readonly aliases: readonly [string, string] = KEY_ALIASES,
   ) {}
 
   async getBiometryKind(): Promise<BiometryKind | null> {
@@ -54,27 +59,40 @@ export class AndroidBiometricCredentialRepository implements BiometricCredential
   }
 
   hasCredential(): Promise<boolean> {
-    return this.secureStore.hasItem(SecureKey.BIOMETRIC_PASSWORD);
+    return this.secureStore.hasItem(this.key);
+  }
+
+  async hasUsableCredential(): Promise<boolean> {
+    const stored = await this.secureStore.getItem(this.key);
+    const value = stored ? parseSealed(stored) : null;
+
+    if (!value) {
+      return false;
+    }
+
+    return this.requireVault().isKeyValid(this.aliases[value.slot]).catch((error) => {
+      throw toAppError(error);
+    });
   }
 
   async saveCredential(password: string, prompt: SecurePrompt = this.savePrompt): Promise<void> {
     const vault = this.requireVault();
     const { title, subtitle, cancel } = prompt;
-    const stored = await this.secureStore.getItem(SecureKey.BIOMETRIC_PASSWORD);
+    const stored = await this.secureStore.getItem(this.key);
     const current = stored ? parseSealed(stored) : null;
     const slot = current?.slot === 0 ? 1 : 0;
-    const sealed = await vault.seal(KEY_ALIASES[slot], password, title, subtitle ?? '', cancel ?? 'Cancel').catch((error) => {
+    const sealed = await vault.seal(this.aliases[slot], password, title, subtitle ?? '', cancel ?? 'Cancel').catch((error) => {
       throw toAppError(error);
     });
 
-    await this.secureStore.setItem(SecureKey.BIOMETRIC_PASSWORD, `${SEALED_PREFIX_V2}${slot}:${sealed}`);
+    await this.secureStore.setItem(this.key, `${SEALED_PREFIX_V2}${slot}:${sealed}`);
     // Only now is the previous key unused.
-    await vault.deleteKey(KEY_ALIASES[slot === 0 ? 1 : 0]).catch(() => undefined);
+    await vault.deleteKey(this.aliases[slot === 0 ? 1 : 0]).catch(() => undefined);
   }
 
   async readCredential(prompt: SecurePrompt): Promise<string | null> {
     const vault = this.requireVault();
-    const stored = await this.secureStore.getItem(SecureKey.BIOMETRIC_PASSWORD);
+    const stored = await this.secureStore.getItem(this.key);
 
     if (!stored) {
       return null;
@@ -88,7 +106,7 @@ export class AndroidBiometricCredentialRepository implements BiometricCredential
     }
 
     try {
-      return await vault.unseal(KEY_ALIASES[value.slot], value.sealed, prompt.title, prompt.subtitle ?? '', prompt.cancel ?? 'Cancel');
+      return await vault.unseal(this.aliases[value.slot], value.sealed, prompt.title, prompt.subtitle ?? '', prompt.cancel ?? 'Cancel');
     }
     catch (error) {
       // The key is gone for good after an enrollment change; the stale ciphertext goes with it.
@@ -101,8 +119,8 @@ export class AndroidBiometricCredentialRepository implements BiometricCredential
   }
 
   async clear(): Promise<void> {
-    await this.secureStore.removeItem(SecureKey.BIOMETRIC_PASSWORD);
-    await Promise.all(KEY_ALIASES.map(alias => this.vault?.deleteKey(alias).catch(() => undefined)));
+    await this.secureStore.removeItem(this.key);
+    await Promise.all(this.aliases.map(alias => this.vault?.deleteKey(alias).catch(() => undefined)));
   }
 
   private requireVault(): BiometricVault {

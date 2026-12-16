@@ -862,7 +862,7 @@ describe('ChatScreen transaction review', () => {
     const scope = pendingScope(account.id, network.chainId);
     const sign = jest.spyOn(env.container.transactionService, 'signAndBroadcast');
 
-    usePendingBroadcastStore.getState().set(scope, { accountId: account.id, network, phase: 'checking', round: 1, replaceable: true, ownerId: 0 });
+    usePendingBroadcastStore.getState().set(scope, { accountId: account.id, network, phase: 'checking', round: 1, replaceable: true });
     await review();
 
     expect(await screen.findByText(REPLACEABLE_NOTICE)).toBeTruthy();

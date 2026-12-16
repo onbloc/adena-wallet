@@ -7,6 +7,8 @@ export interface Spec extends TurboModule {
   // Replaces the key under `alias` and returns base64(iv || ciphertext) of `plaintext`.
   seal(alias: string, plaintext: string, title: string, subtitle: string, cancel: string): Promise<string>;
   unseal(alias: string, sealed: string, title: string, subtitle: string, cancel: string): Promise<string>;
+  // Without a prompt: false when the key is missing or invalidated by an enrollment change.
+  isKeyValid(alias: string): Promise<boolean>;
   deleteKey(alias: string): Promise<void>;
 }
 

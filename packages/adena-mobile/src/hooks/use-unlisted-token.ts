@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
 import { Network } from '../domain/network';
+import { SwapToken } from '../domain/swap';
 import { Token } from '../domain/token';
 import { useExploreTokenQuery } from '../queries/explore.queries';
 import { queryKeys } from '../queries/query-keys';
+import { useSwapTokensQuery } from '../queries/top-tokens.queries';
 import { useToastStore } from '../stores/toast.store';
 
 export interface UnlistedToken {
@@ -16,9 +19,13 @@ export interface UnlistedToken {
   adding: boolean;
 }
 
-// A token the wallet does not list (e.g. opened from Search): registry metadata first, then the API's.
+// Display metadata only; the DEX's own fields stay out of the token.
+const toToken = ({ swapPath: _swapPath, verified: _verified, priceUsd: _priceUsd, volume24hUsd: _volume, ...token }: SwapToken): Token => token;
+
+// A token the wallet does not list (e.g. opened from Search): registry metadata first, then the network's DEX list
+// (the source of Search and Home recommendations), then the API's.
 export const useUnlistedToken = (account: Account | null, network: Network, tokenId: string, enabled: boolean): UnlistedToken => {
-  const { chainRegistry, tokenService } = useContainer();
+  const { chainRegistry, swapService, tokenService } = useContainer();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
   const registry = useQuery({
@@ -27,7 +34,16 @@ export const useUnlistedToken = (account: Account | null, network: Network, toke
     enabled,
     staleTime: Infinity,
   });
-  const api = useExploreTokenQuery(network, tokenId, enabled && registry.isFetched && !registry.data);
+  const unregistered = enabled && registry.isFetched && !registry.data;
+  const dexEnabled = unregistered && swapService.isSupported(network);
+  const dex = useSwapTokensQuery(network, unregistered);
+  const dexToken = useMemo(() => {
+    const match = dex.data?.find(item => item.id === tokenId && item.networkId === network.id);
+
+    return match ? toToken(match) : undefined;
+  }, [dex.data, network.id, tokenId]);
+  const dexLoading = dexEnabled && dex.isPending && dex.fetchStatus !== 'idle';
+  const api = useExploreTokenQuery(network, tokenId, unregistered && !dexLoading && !dexToken);
   const add = useMutation({
     mutationFn: () => {
       if (!account) {
@@ -47,8 +63,8 @@ export const useUnlistedToken = (account: Account | null, network: Network, toke
   });
 
   return {
-    token: registry.data ?? api.data ?? undefined,
-    loading: enabled && (registry.isPending || (!registry.data && api.isPending && api.fetchStatus !== 'idle')),
+    token: registry.data ?? dexToken ?? api.data ?? undefined,
+    loading: enabled && (registry.isPending || (!registry.data && !dexToken && (dexLoading || (api.isPending && api.fetchStatus !== 'idle')))),
     onAdd: registry.data && account ? (): void => add.mutate() : undefined,
     adding: add.isPending,
   };

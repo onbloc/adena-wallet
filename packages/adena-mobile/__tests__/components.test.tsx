@@ -60,6 +60,7 @@ describe('WalletHomePage', () => {
     onManageNfts: jest.fn(),
     onSend: jest.fn(),
     onReceive: jest.fn(),
+    activity: { sections: [], loading: false, supported: true, hasMore: false, loadingMore: false, onLoadMore: jest.fn(), onOpen: jest.fn() },
     ...overrides,
   });
 

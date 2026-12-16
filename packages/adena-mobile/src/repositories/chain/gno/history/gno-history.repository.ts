@@ -1,9 +1,9 @@
-import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap } from '../../../../domain/activity';
+import { Activity, ActivityFilter, ActivityFilterKind, ActivitySwap, ActivityType } from '../../../../domain/activity';
 import { ChainFamily, Network } from '../../../../domain/network';
 import { Page } from '../../../../domain/nft';
 import { HistoryScope, OnblocApiClient } from '../../../../infrastructure/http/onbloc-api.client';
 import { HistoryRepository } from '../../history-repository';
-import { mapApiHistoryItem, swapFromActions } from './gno-api-history.mapper';
+import { mapApiHistoryItem, swapFromActions, wrapFromActions } from './gno-api-history.mapper';
 
 const toScope = (filter: ActivityFilter): HistoryScope => {
   switch (filter.kind) {
@@ -40,7 +40,13 @@ export class GnoHistoryRepository implements HistoryRepository {
     };
   }
 
-  async getSwap(hash: string, network: Network): Promise<ActivitySwap | null> {
-    return network.apiUrl ? swapFromActions(await this.api.getTransactionActions(network.apiUrl, hash)) : null;
+  async getSwap(hash: string, network: Network, type: ActivityType = ActivityType.SWAP): Promise<ActivitySwap | null> {
+    if (!network.apiUrl) {
+      return null;
+    }
+
+    const actions = await this.api.getTransactionActions(network.apiUrl, hash);
+
+    return type === ActivityType.WRAP || type === ActivityType.UNWRAP ? wrapFromActions(actions, type === ActivityType.UNWRAP) : swapFromActions(actions);
   }
 }

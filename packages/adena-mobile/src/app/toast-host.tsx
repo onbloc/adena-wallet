@@ -1,6 +1,7 @@
 import React, { ReactElement, useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { FullWindowOverlay } from 'react-native-screens';
 
 import { getFloatingNavigationOffset, Toast } from '../components/molecules';
 import { HapticKind } from '../domain/haptics';
@@ -40,11 +41,18 @@ export const ToastHost = (): ReactElement | null => {
   }
 
   if (toast.placement === 'top') {
-    return (
+    const banner = (
       <View pointerEvents='box-none' style={[styles.host, { top: insets.top + spacing.space8 }]} testID='toast-banner'>
-        <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' />
+        {/* An error can sit over the screen's back button, so it can be dismissed early. */}
+        <Toast key={toast.id} message={toast.message} tone={toast.tone} variant='banner' onDismiss={toast.tone === 'error' ? dismiss : undefined} />
       </View>
     );
+
+    // iOS presents sheets and modals natively above the app view; the overlay window keeps the banner over them
+    // without making it modal to VoiceOver, which only announces it.
+    return Platform.OS === 'ios'
+      ? <FullWindowOverlay unstable_accessibilityContainerViewIsModal={false}>{banner}</FullWindowOverlay>
+      : banner;
   }
 
   return (

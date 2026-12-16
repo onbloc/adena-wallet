@@ -48,6 +48,7 @@ export * from './search-field';
 export * from './section-label';
 export * from './select-field';
 export * from './sheet-menu-row';
+export * from './sparkline';
 export * from './tabs';
 export * from './text-field';
 export * from './toast';

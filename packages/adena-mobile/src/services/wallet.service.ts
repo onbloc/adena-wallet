@@ -3,7 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { APP_CONFIG } from '../config/app';
-import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError } from '../core/errors';
+import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError, PasswordChangeUnconfirmedError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../core/errors';
 import { deriveKeyPair, isHdIndex, keyPairFromPrivateKey, wipeKeyPair } from '../crypto/key-pair';
 import { isValidPrivateKeyHex, KeyringRecord, KeyringType } from '../crypto/keyring';
 import { generateMnemonic, isValidMnemonic, mnemonicToSeed, normalizeMnemonic } from '../crypto/mnemonic';
@@ -13,7 +13,7 @@ import { BiometricCredentialRepository } from '../repositories/biometric-credent
 import { PreferenceRepository } from '../repositories/preference.repository';
 import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-policy';
 import { BiometryKind, SecurePrompt } from '../security/secure-store';
-import { createId } from '../utils/id';
+import { createId, randomBytes } from '../utils/id';
 import { AccountService } from './account.service';
 import type { AiSessionService } from './ai-session.service';
 import { BackupReminder } from './backup-reminder';
@@ -35,6 +35,14 @@ export const WalletStatus = {
 
 export type WalletStatus = (typeof WalletStatus)[keyof typeof WalletStatus];
 
+export interface PasswordChangeResult {
+  // Biometric unlock was on and its credential was removed for the change.
+  biometricUnlockRemoved: boolean;
+}
+
+export const PASSWORD_CHANGE_UNCONFIRMED_MESSAGE
+  = 'Could not confirm the password change. If your current password stops working, unlock with the new one.';
+
 export const ENABLE_BIOMETRICS_PROMPT: SecurePrompt = {
   title: 'Enable biometric unlock',
   subtitle: 'Confirm to unlock Adena with biometrics',
@@ -49,6 +57,11 @@ interface CreatedWithPassword {
 }
 
 const digestPassword = (password: string): string => bytesToHex(sha256(utf8ToBytes(password)));
+
+const TRANSACTION_TOKEN_BYTES = 32;
+
+export const TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE
+  = 'Biometrics changed on this device. Turn Transactions off and on again in Settings to keep transacting.';
 
 export interface CreateWalletInput {
   mnemonic: string;
@@ -82,6 +95,10 @@ export interface RestoreScopedData {
 // Wallet lifecycle: create/import, lock/unlock, biometrics and keyring management.
 // Keyring and account changes run on AccountService's mutation queue, so duplicate checks,
 // index allocation and keyring removal see each other.
+export interface AddKeyringOptions {
+  select?: boolean;
+}
+
 export class WalletService {
   private createdWith: CreatedWithPassword | null = null;
 
@@ -97,6 +114,8 @@ export class WalletService {
     private readonly restoreMarker?: RestoreMarker,
     private readonly restoreScopedData?: RestoreScopedData,
     private readonly backupReminder?: BackupReminder,
+    // Biometric-bound token read before transactions when "Transactions" is on.
+    private readonly transactionBiometricRepository?: BiometricCredentialRepository,
   ) {
     accountService.onWatchAccountReplaced(accountId => accountScopedData.forEach(store => store.removeAccount(accountId)));
   }
@@ -242,7 +261,7 @@ export class WalletService {
           throw error;
         }
 
-        // A failed second slot write still leaves a readable vault, so it is undone like a later failure.
+        // A write whose outcome could not be read back may still have left a readable vault, so it is undone too.
         await this.undoRestore().catch(() => undefined);
         throw error;
       }
@@ -324,6 +343,7 @@ export class WalletService {
     return this.accountService.runExclusive(async () => {
       this.assertNoPendingReset();
       await this.openSession(await this.vaultService.open(password), epoch);
+      await this.syncVault();
     });
   }
 
@@ -342,7 +362,17 @@ export class WalletService {
       const password = await this.readEscrowedPassword(prompt);
 
       await this.openSession(await this.vaultService.openWithEscrowedPassword(password), epoch);
+      await this.syncVault();
     });
+  }
+
+  // Runs under the cross-root wallet lock, like every password change, keyring write and reset.
+  // A lock during it closed the newly opened session already, so the unlock reports the lock.
+  private async syncVault(): Promise<void> {
+    const opened = this.keyringSession.epoch;
+
+    await this.vaultService.sync();
+    this.assertCurrent(opened);
   }
 
   // A lock or reset that happened while the vault was being read wins over this unlock.
@@ -390,20 +420,47 @@ export class WalletService {
     return this.preferenceRepository.get().biometricUnlockEnabled && (await this.biometricRepository.hasCredential());
   }
 
-  async enableBiometricUnlock(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT): Promise<void> {
+  // `verify` also reads the credential back where saving does not prompt, so turning it on always passes biometrics.
+  async enableBiometricUnlock(password: string, prompt: SecurePrompt = ENABLE_BIOMETRICS_PROMPT, { verify = false } = {}): Promise<void> {
+    const epoch = this.keyringSession.epoch;
     const justCreated = this.consumeCreatedWith(password);
 
     if (!(await this.biometricRepository.getBiometryKind())) {
       throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
     }
 
+    // A lock before the check must not let it cache a key for the next session; one during it is dropped by the vault.
+    this.assertNotLockedSince(epoch);
+
     // Skips a second scrypt run right after creation; any lock, reset or vault write since then forces it.
     if (!justCreated) {
       await this.vaultService.verifyPassword(password);
     }
 
+    // A lock during the check wins: no biometric prompt over the unlock screen.
+    this.assertNotLockedSince(epoch);
+
     await this.biometricRepository.saveCredential(password, prompt);
+
+    if (verify && !this.biometricRepository.promptsOnSave) {
+      try {
+        if ((await this.biometricRepository.readCredential(prompt)) !== password) {
+          throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is unavailable');
+        }
+      }
+      catch (error) {
+        await this.biometricRepository.clear().catch(() => undefined);
+        throw error;
+      }
+    }
+
     this.preferenceRepository.update({ biometricUnlockEnabled: true });
+  }
+
+  private assertNotLockedSince(epoch: number): void {
+    if (this.keyringSession.epoch !== epoch) {
+      throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet was locked');
+    }
   }
 
   // One-shot: true only for the creation password while that session and vault are unchanged.
@@ -422,10 +479,108 @@ export class WalletService {
     this.preferenceRepository.update({ biometricUnlockEnabled: false });
   }
 
+  // Follows the preference alone: a credential lost to a biometric change still blocks transactions.
+  isTransactionBiometricsEnabled(): boolean {
+    return this.preferenceRepository.get().biometricTransactionsEnabled;
+  }
+
+  // Saves a random token behind biometrics and reads it back, so turning this on always passes a prompt.
+  async enableTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+    const repository = this.requireTransactionBiometrics();
+
+    if (!(await repository.getBiometryKind())) {
+      throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
+    }
+
+    const token = bytesToHex(randomBytes(TRANSACTION_TOKEN_BYTES));
+
+    try {
+      await repository.saveCredential(token, prompt);
+
+      if (!repository.promptsOnSave && (await repository.readCredential(prompt)) !== token) {
+        throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is unavailable');
+      }
+    }
+    catch (error) {
+      await repository.clear().catch(() => undefined);
+      throw error;
+    }
+
+    this.preferenceRepository.update({ biometricTransactionsEnabled: true });
+  }
+
+  async disableTransactionBiometrics(): Promise<void> {
+    this.preferenceRepository.update({ biometricTransactionsEnabled: false });
+    await this.transactionBiometricRepository?.clear().catch(() => undefined);
+  }
+
+  // Resolves when transactions are not gated or biometrics pass; a cancel, failure or lost credential rejects.
+  async confirmTransactionBiometrics(prompt: SecurePrompt): Promise<void> {
+    if (!this.isTransactionBiometricsEnabled()) {
+      return;
+    }
+
+    const token = await this.requireTransactionBiometrics().readCredential(prompt);
+
+    if (!token) {
+      throw new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
+    }
+  }
+
+  // Without a prompt, for a sign whose biometric unlock already counts: rejects as confirmTransactionBiometrics would
+  // for a lost or invalidated credential, and drops the stale one.
+  async assertTransactionBiometricsAvailable(): Promise<void> {
+    if (!this.isTransactionBiometricsEnabled()) {
+      return;
+    }
+
+    const repository = this.requireTransactionBiometrics();
+
+    if (!(await repository.hasUsableCredential())) {
+      await repository.clear().catch(() => undefined);
+      throw new AppError(AppErrorCode.BIOMETRICS_INVALIDATED, TRANSACTION_BIOMETRICS_INVALIDATED_MESSAGE);
+    }
+  }
+
+  private requireTransactionBiometrics(): BiometricCredentialRepository {
+    if (!this.transactionBiometricRepository) {
+      throw new AppError(AppErrorCode.BIOMETRICS_UNAVAILABLE, 'Biometric authentication is not available');
+    }
+
+    return this.transactionBiometricRepository;
+  }
+
   // The biometric credential (plaintext password) is removed before re-encrypting, so an interruption can
-  // never leave the old password stored; callers re-enable biometrics with the new password afterwards.
-  changePassword(currentPassword: string, nextPassword: string): Promise<void> {
-    return this.runCurrent(() => this.vaultService.changePassword(currentPassword, nextPassword, () => this.biometricRepository.clear()));
+  // never leave the old password stored. When an enabled credential was removed (`biometricUnlockRemoved`), callers
+  // re-enable biometrics with the new password afterwards, or with the current one on PasswordNotChangedError.
+  // PasswordChangeUnconfirmedError: either password may open the vault.
+  changePassword(currentPassword: string, nextPassword: string): Promise<PasswordChangeResult> {
+    return this.runCurrent(async () => {
+      let cleared = false;
+      let biometricUnlockRemoved = false;
+
+      try {
+        await this.vaultService.changePassword(currentPassword, nextPassword, async () => {
+          biometricUnlockRemoved = await this.isBiometricUnlockEnabled();
+          await this.biometricRepository.clear();
+          cleared = true;
+        });
+      }
+      catch (error) {
+        if (error instanceof VaultWriteUnconfirmedError) {
+          // Neither password can be re-escrowed safely, so the setting follows the removed credential.
+          if (cleared) {
+            this.preferenceRepository.update({ biometricUnlockEnabled: false });
+          }
+
+          throw new PasswordChangeUnconfirmedError(PASSWORD_CHANGE_UNCONFIRMED_MESSAGE, biometricUnlockRemoved, { cause: error });
+        }
+
+        throw cleared ? new PasswordNotChangedError(error, biometricUnlockRemoved) : error;
+      }
+
+      return { biometricUnlockRemoved };
+    });
   }
 
   // Counts against the shared attempt limit like every other typed password.
@@ -447,7 +602,7 @@ export class WalletService {
 
     const password = await this.readEscrowedPassword(prompt);
 
-    await this.vaultService.openWithEscrowedPassword(password);
+    await this.vaultService.verifyEscrowedPassword(password);
     return password;
   }
 
@@ -459,6 +614,7 @@ export class WalletService {
       password = await this.biometricRepository.readCredential(prompt);
     }
     catch (error) {
+      // Only App access: a Transactions key re-enabled since may be valid, and its checks clear it themselves.
       if (isAppError(error, AppErrorCode.BIOMETRICS_INVALIDATED)) {
         await this.disableBiometricUnlock().catch(() => undefined);
       }
@@ -482,12 +638,13 @@ export class WalletService {
 
   // Adding a key reveals nothing, so the unlocked session writes the vault with its cached key and
   // no password is asked. Secret-revealing or destructive actions still take the password.
-  addMnemonicKeyring(mnemonic: string, accountName?: string): Promise<KeyAccount> {
-    return this.runCurrent(() => this.addMnemonic(mnemonic, accountName));
+  // `select: false` leaves the current account as it is, e.g. while a dApp request bound to it is open.
+  addMnemonicKeyring(mnemonic: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
+    return this.runCurrent(() => this.addMnemonic(mnemonic, accountName, options));
   }
 
-  importPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
-    return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName));
+  importPrivateKey(privateKeyHex: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
+    return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName, options));
   }
 
   // Queued work issued before a lock or reset is dropped before it touches storage.
@@ -501,7 +658,7 @@ export class WalletService {
   }
 
   // Early check for a clear message; the vault re-checks against every stored keyring.
-  private async addMnemonic(mnemonic: string, accountName?: string): Promise<KeyAccount> {
+  private async addMnemonic(mnemonic: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
     if (!isValidMnemonic(mnemonic)) {
       throw new AppError(AppErrorCode.INVALID_MNEMONIC, 'Invalid recovery phrase');
     }
@@ -521,10 +678,11 @@ export class WalletService {
     return this.addKeyring(
       { id: createId(), type: KeyringType.HD_WALLET, mnemonic: normalizeMnemonic(mnemonic), createdAt: Date.now() },
       accountName,
+      options,
     );
   }
 
-  private async addPrivateKey(privateKeyHex: string, accountName?: string): Promise<KeyAccount> {
+  private async addPrivateKey(privateKeyHex: string, accountName?: string, options: AddKeyringOptions = {}): Promise<KeyAccount> {
     const normalized = privateKeyHex.trim().replace(/^0x/, '').toLowerCase();
 
     if (!isValidPrivateKeyHex(normalized)) {
@@ -543,6 +701,7 @@ export class WalletService {
     return this.addKeyring(
       { id: createId(), type: KeyringType.PRIVATE_KEY, privateKey: normalized, createdAt: Date.now() },
       accountName,
+      options,
     );
   }
 
@@ -616,7 +775,7 @@ export class WalletService {
     }
   }
 
-  private async addKeyring(record: KeyringRecord, accountName?: string): Promise<KeyAccount> {
+  private async addKeyring(record: KeyringRecord, accountName?: string, { select = true }: AddKeyringOptions = {}): Promise<KeyAccount> {
     if (!this.keyringSession.isUnlocked()) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
     }
@@ -626,7 +785,10 @@ export class WalletService {
     this.keyringSession.add(content.keyrings.find(keyring => keyring.id === record.id) ?? record);
     const account = await this.accountService.appendAccount(record.id, record.type, accountName);
 
-    this.accountService.selectAccount(account.id);
+    if (select) {
+      this.accountService.selectAccount(account.id);
+    }
+
     return account;
   }
 }
