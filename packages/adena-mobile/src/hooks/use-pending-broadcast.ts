@@ -55,9 +55,10 @@ const owners = new Map<number, Owner>();
 
 interface Claim {
   ownerId: number;
-  hash: string;
-  // The send's own result is still awaited; an outcome settled meanwhile waits for it.
-  inFlight: boolean;
+  // Every hash this screen sent for the record, e.g. the original and a replacement.
+  hashes: Set<string>;
+  // Hashes whose broadcast result has not reached the screen yet; an outcome settled meanwhile waits for them.
+  inFlight: Set<string>;
   outcome?: SettledPending;
 }
 
@@ -93,7 +94,7 @@ const deliver = ({ accountId, chainId, settled }: PendingSettlement, { repositor
       showToast(...SETTLED_TOASTS[item.status]);
     }
 
-    if (owner && claim?.inFlight) {
+    if (owner && claim && claim.inFlight.size > 0) {
       claim.outcome = item;
     }
     else {
@@ -147,7 +148,7 @@ export const usePendingBroadcast = (
   const onSettledRef = useRef(onSettled);
   const accountRef = useRef(account);
   // This screen's tx settled while its broadcast was still out; handed over after the screen took the result.
-  const lateOutcomeRef = useRef<SettledPending | null>(null);
+  const lateOutcomesRef = useRef<SettledPending[]>([]);
   const [lateRound, setLateRound] = useState(0);
 
   useEffect(() => {
@@ -173,13 +174,13 @@ export const usePendingBroadcast = (
   }, [ownerId]);
 
   useEffect(() => {
-    const late = lateOutcomeRef.current;
+    const late = lateOutcomesRef.current;
     const owner = owners.get(ownerId);
 
-    lateOutcomeRef.current = null;
+    lateOutcomesRef.current = [];
 
-    if (late && owner) {
-      notifyOwner(owner, late);
+    if (owner) {
+      late.forEach(item => notifyOwner(owner, item));
     }
   }, [lateRound, ownerId]);
 
@@ -284,20 +285,41 @@ export const usePendingBroadcast = (
   const claim = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {
     const record = repository.find(sender.id, sentNetwork.chainId, hash);
 
-    if (record) {
-      claims.set(record.id, { ownerId, hash, inFlight: true });
+    if (!record) {
+      return;
     }
+
+    // A replacement joins the record's claim, so the original's outcome still reaches this screen if it is rejected.
+    const current = claims.get(record.id);
+    const owned = current?.ownerId === ownerId ? current : { ownerId, hashes: new Set<string>(), inFlight: new Set<string>() };
+
+    owned.hashes.add(hash);
+    owned.inFlight.add(hash);
+    claims.set(record.id, owned);
   }, [ownerId, repository]);
+
+  // Hands over an outcome that waited for the broadcast results once none is left.
+  const settleLanded = useCallback((id: string, owned: Claim): void => {
+    if (owned.inFlight.size > 0 || !owned.outcome) {
+      return;
+    }
+
+    claims.delete(id);
+    lateOutcomesRef.current.push(owned.outcome);
+    setLateRound(round => round + 1);
+  }, []);
 
   const watch = useCallback((hash: string, sender: Account, sentNetwork: Network): void => {
     const key = pendingScope(sender.id, sentNetwork.chainId);
-    const claimed = [...claims.entries()].find(([, item]) => item.ownerId === ownerId && item.hash === hash);
+    const claimed = [...claims.entries()].find(([, item]) => item.ownerId === ownerId && item.hashes.has(hash));
+    const record = repository.find(sender.id, sentNetwork.chainId, hash);
 
-    // Settled while the broadcast was out: its record is gone and must not be written again.
-    if (claimed?.[1].outcome) {
-      claims.delete(claimed[0]);
-      lateOutcomeRef.current = claimed[1].outcome;
-      setLateRound(round => round + 1);
+    claimed?.[1].inFlight.delete(hash);
+
+    // Claimed but gone from the journal: a reconcile settled it, whether or not it has published the outcome yet.
+    // It must not be written again; the outcome reaches this screen when it is (or was) published.
+    if (claimed && !record) {
+      settleLanded(...claimed);
 
       if (!usePendingBroadcastStore.getState().entries[key] && repository.list(sender.id, sentNetwork.chainId).length > 0) {
         setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
@@ -307,26 +329,40 @@ export const usePendingBroadcast = (
     }
 
     // TransactionService normally saved it before broadcasting; only write when it is missing.
-    const record = repository.find(sender.id, sentNetwork.chainId, hash)
-      ?? repository.add({ hashes: [hash], accountId: sender.id, chainId: sentNetwork.chainId, createdAt: Date.now() });
+    const tracked = record ?? repository.add({ hashes: [hash], accountId: sender.id, chainId: sentNetwork.chainId, createdAt: Date.now() });
+    const current = claims.get(tracked.id);
+    const owned = current?.ownerId === ownerId ? current : { ownerId, hashes: new Set<string>(), inFlight: new Set<string>() };
 
-    if (claimed && claimed[0] !== record.id) {
+    if (claimed && claimed[0] !== tracked.id) {
       claims.delete(claimed[0]);
     }
 
-    claims.set(record.id, { ownerId, hash, inFlight: false });
+    owned.hashes.add(hash);
+    claims.set(tracked.id, owned);
     setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
-  }, [ownerId, repository, setEntry, showToast]);
+  }, [ownerId, repository, setEntry, settleLanded, showToast]);
+
+  // A send rejected outright (or stopped before signing) is no longer awaited; an earlier tx it would have
+  // replaced keeps its owner and gets any outcome that waited for it.
+  const release = useCallback((): void => {
+    claims.forEach((owned, id) => {
+      if (owned.ownerId === ownerId && owned.inFlight.size > 0) {
+        owned.inFlight.clear();
+        settleLanded(id, owned);
+      }
+    });
+  }, [ownerId, settleLanded]);
 
   const track = useCallback((error: unknown, sender: Account, sentNetwork: Network): boolean => {
     if (!(error instanceof TransactionPendingError)) {
+      release();
       return false;
     }
 
     watch(error.hash, sender, sentNetwork);
     return true;
-  }, [watch]);
+  }, [release, watch]);
 
   const trackSubmitted = useCallback((result: BroadcastResult, sender: Account, sentNetwork: Network): void => {
     watch(result.hash, sender, sentNetwork);
