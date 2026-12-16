@@ -12,7 +12,6 @@ import { formatAddress, formatHash } from '../utils/address';
 import { formatTokenAmount } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { explorerName, transactionExplorerUrl } from '../utils/explorer';
-import { stripMarkdownTables } from '../utils/markdown';
 import { activityIcon, formatActivityAmount, formatLongDateTime, formatShortDateTime } from './activity.presenter';
 
 export const TOOL_LABELS: Readonly<Record<string, string>> = {
@@ -352,11 +351,11 @@ export const toCardSets = (cards: Record<string, AiCardEvent>): ChatCardSets => 
 };
 
 // Each looked-up target is a card of its own, right after the reply that asked for it; its id is its card key. A reply
-// that has a ranking card loses the markdown table of the same rows but keeps its other words.
+// that has a ranking card is not shown: its words only restate the rows.
 export const withCardMessages = (messages: ChatMessageView[], order: Record<string, string[]>): ChatMessageView[] =>
   messages.flatMap((message) => {
     const keys = order[message.id] ?? [];
-    const reply = keys.some(key => key.startsWith(`${message.id}:ranking:`)) ? { ...message, text: stripMarkdownTables(message.text) } : message;
+    const reply = keys.some(key => key.startsWith(`${message.id}:ranking:`)) ? { ...message, text: '' } : message;
 
     return [reply, ...keys.map((id): ChatMessageView => ({ id, role: 'assistant', text: '' }))];
   });

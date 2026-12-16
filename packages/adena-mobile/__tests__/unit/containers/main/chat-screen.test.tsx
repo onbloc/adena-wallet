@@ -367,7 +367,7 @@ describe('ChatScreen', () => {
     expect(screen.getByText('You hold 10 GNOT.')).toBeTruthy();
   });
 
-  it('draws a chain trend ranking as rows, keeping the reply\'s note and dropping its table', async () => {
+  it('draws a chain trend ranking as rows instead of the reply\'s text', async () => {
     const { env, done, run, ask } = await setup();
 
     run.mockImplementationOnce(async function* () {
@@ -381,7 +381,7 @@ describe('ChatScreen', () => {
     expect(await screen.findByTestId('chat-ranking')).toBeTruthy();
     expect(screen.getByText('GNOSWAP NFT')).toBeTruthy();
     expect(screen.getByText('49 events')).toBeTruthy();
-    expect(screen.getByText('Unlisted collections are not ranked.')).toBeTruthy();
+    expect(screen.queryByText(/Unlisted collections are not ranked/)).toBeNull();
     expect(screen.queryByText(/\| Collection/)).toBeNull();
   });
 
