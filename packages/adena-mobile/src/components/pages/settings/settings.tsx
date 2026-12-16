@@ -108,10 +108,10 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
     ? wallets.map((wallet) => {
         const handlePress = (): void => props.onOpenWallet?.(wallet.id);
 
-        return <SettingsRow key={wallet.id} icon='wallet' label={wallet.name} description={formatAddress(wallet.address)} onPress={handlePress} />;
+        return <SettingsRow key={wallet.id} label={wallet.name} description={formatAddress(wallet.address)} onPress={handlePress} />;
       })
     : props.account && props.onOpenAccount
-      ? [<SettingsRow key='account' icon='wallet' label={props.account.name} description={formatAddress(props.account.address)} onPress={props.onOpenAccount} />]
+      ? [<SettingsRow key='account' label={props.account.name} description={formatAddress(props.account.address)} onPress={props.onOpenAccount} />]
       : [];
   const biometrics = props.biometrics;
   const hasPrivacyRows = [biometrics, props.onOpenRecoveryPhrase, props.onOpenCloudBackup && props.cloudBackupLabel, props.onOpenPermissions].some(Boolean);
@@ -144,10 +144,10 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
         {walletRows.length > 0 && <SettingsGroup title='Wallet settings'>{walletRows}</SettingsGroup>}
         {hasPrivacyRows && (
           <SettingsGroup title='Privacy and security'>
-            {biometrics && <SettingsRow icon='lock' label={biometrics.label} onPress={open(SettingsSheet.FACE_ID)} testID='settings-biometrics' />}
-            {props.onOpenRecoveryPhrase && <SettingsRow icon='copy' label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
+            {biometrics && <SettingsRow label={biometrics.label} onPress={open(SettingsSheet.FACE_ID)} testID='settings-biometrics' />}
+            {props.onOpenRecoveryPhrase && <SettingsRow label='Recovery phrase' onPress={props.onOpenRecoveryPhrase} />}
             {props.cloudBackupLabel && props.onOpenCloudBackup && (
-              <SettingsRow icon='cloud' label={props.cloudBackupLabel} value={props.cloudBackupValue} valueColor='warning' onPress={props.onOpenCloudBackup} />
+              <SettingsRow label={props.cloudBackupLabel} value={props.cloudBackupValue} valueColor='warning' onPress={props.onOpenCloudBackup} />
             )}
             {props.onOpenPermissions && <SettingsRow label='Permissions' onPress={props.onOpenPermissions} testID='settings-permissions' />}
           </SettingsGroup>
@@ -156,19 +156,19 @@ export const SettingsPage = (props: SettingsPageProps): ReactElement => {
           <SettingsRow label='Local currency' value={codeOf(props.currencyOptions, props.currency)} onPress={open(SettingsSheet.CURRENCY)} />
           <SettingsRow label='Language' value={titleOf(props.languageOptions, props.language)} onPress={open(SettingsSheet.LANGUAGE)} />
           <SettingsRow label='Theme' value={titleOf(props.themeOptions, props.theme)} onPress={open(SettingsSheet.THEME)} />
-          {props.onOpenNotifications && <SettingsRow icon='bell' label='Notifications' onPress={props.onOpenNotifications} testID='settings-notifications' />}
+          {props.onOpenNotifications && <SettingsRow label='Notifications' onPress={props.onOpenNotifications} testID='settings-notifications' />}
           <SettingsRow label='Balances and activity' onPress={open(SettingsSheet.BALANCES)} />
           <SettingsSwitchRow label='Haptic touch' value={props.hapticsEnabled} onChange={props.onToggleHaptics} />
           {props.onOpenAdvanced && <SettingsRow label='Advanced' onPress={props.onOpenAdvanced} testID='settings-advanced' />}
         </SettingsGroup>
         {(props.onOpenHelp || hasAboutRows) && (
           <SettingsGroup title='Support'>
-            {props.onOpenHelp && <SettingsRow icon='help' label='Get help' onPress={props.onOpenHelp} testID='settings-help' />}
-            {hasAboutRows && <SettingsRow icon='info' label='About' onPress={open(SettingsSheet.ABOUT)} testID='settings-about' />}
+            {props.onOpenHelp && <SettingsRow label='Get help' onPress={props.onOpenHelp} testID='settings-help' />}
+            {hasAboutRows && <SettingsRow label='About' onPress={open(SettingsSheet.ABOUT)} testID='settings-about' />}
           </SettingsGroup>
         )}
+        <Text variant='meta' color='secondary' testID='settings-version'>{`Version ${props.appVersion}`}</Text>
       </View>
-      <Text variant='meta' color='secondary' align='center'>{`Version ${props.appVersion}`}</Text>
       <OptionSheet
         visible={sheet === SettingsSheet.THEME}
         title='Theme'
