@@ -3,6 +3,7 @@ import { fromBase64, toBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { KeySigner, TM2Error, TransactionEndpoint, Tx } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, PINNED_SEQUENCE_MISMATCH_MESSAGE, TransactionPendingError } from '../../../core/errors';
+import { isTransactionSigner } from '../../../crypto/signer';
 import { TokenBalance } from '../../../domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
@@ -392,8 +393,12 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     network: Network,
     pin?: SignerSequence,
   ): Promise<{ tx: Tx; accountNumber: string; sequence: string }> {
-    const publicKey = Secp256k1.compressPubkey((await Secp256k1.makeKeypair(key.privateKey)).pubkey);
-    const signer = new KeySigner(key.privateKey, publicKey, network.addressPrefix);
+    // A software key keeps tm2's KeySigner pipeline; a hardware signer gets the same sign bytes.
+    const hardware = isTransactionSigner(key) ? key : null;
+    const publicKey = hardware ? hardware.publicKey : Secp256k1.compressPubkey((await Secp256k1.makeKeypair(key.privateKey)).pubkey);
+    const signer = hardware
+      ? { getAddress: async (): Promise<string> => this.deriveAddress(publicKey, network), signData: (bytes: Uint8Array): Promise<Uint8Array> => hardware.signBytes(bytes) }
+      : new KeySigner(key.privateKey, publicKey, network.addressPrefix);
     const { account_number: accountNumber, sequence } = (await provider.getAccount(await signer.getAddress())).BaseAccount;
 
     if (pin && (pin.sequence !== sequence || (pin.accountNumber !== undefined && pin.accountNumber !== accountNumber))) {
