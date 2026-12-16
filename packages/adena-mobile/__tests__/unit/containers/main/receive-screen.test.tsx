@@ -53,6 +53,15 @@ describe('ReceiveScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
   });
 
+  it('reopens the scanner with the return target it was opened with', async () => {
+    const { navigation } = await setup({ view: 'qr', returnKey: 'SendNft-1' });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Scan a QR code' }));
+
+    expect(navigation.replace).toHaveBeenCalledTimes(1);
+    expect(navigation.replace).toHaveBeenCalledWith('QrScanner', { returnKey: 'SendNft-1' });
+  });
+
   it('opens straight on the QR code when asked', async () => {
     await setup({ view: 'qr' });
 

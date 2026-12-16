@@ -214,7 +214,8 @@ export const QrScannerScreen = ({ navigation, route }: NativeStackScreenProps<Ma
     }
   };
 
-  const handleShowMyQr = (): void => navigation.replace('Receive', { view: 'qr' });
+  // The receive sheet replaces the scanner, so it carries the return target for the way back.
+  const handleShowMyQr = (): void => navigation.replace('Receive', returnKey ? { view: 'qr', returnKey } : { view: 'qr' });
 
   const handleCameraError = (): void => setError('The camera stopped unexpectedly.');
 

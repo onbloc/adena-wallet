@@ -36,7 +36,9 @@ export const ReceiveScreen = ({ navigation, route }: NativeStackScreenProps<Main
   // The sheet is replaced rather than stacked under the next screen.
   const handleOpenNetworks = (): void => navigation.replace('Networks');
 
-  const handleScan = (): void => navigation.replace('QrScanner');
+  // A sheet opened from a recipient scan sends the next scan back to that recipient field.
+  const returnKey = route.params?.returnKey;
+  const handleScan = (): void => (returnKey ? navigation.replace('QrScanner', { returnKey }) : navigation.replace('QrScanner'));
 
   const page = (
     <ReceivePage

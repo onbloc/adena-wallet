@@ -147,8 +147,17 @@ describe('QrScannerScreen', () => {
     await fireEvent.press(screen.getByTestId('qr-scanner-menu'));
     await fireEvent.press(screen.getByTestId('qr-scanner-close'));
 
-    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr' });
+    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr', returnKey: 'SendRecipient-1' });
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the receive sheet without a return target for a standalone scan', async () => {
+    const { navigation } = await setup({});
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Show my QR code' }));
+
+    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr' });
+    expect(navigation.replace.mock.calls[0][1]).not.toHaveProperty('returnKey');
   });
 
   it('hands an Adena request link to the deep link queue and closes', async () => {
