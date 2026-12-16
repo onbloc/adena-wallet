@@ -1,5 +1,5 @@
 import { InfiniteData, QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -715,6 +715,9 @@ describe('SendAmountScreen', () => {
     await fireEvent.press(screen.getByTestId('send-review'));
 
     expect(await screen.findByRole('button', { name: 'Send 1 FOO' })).toBeTruthy();
+    // The "You send" header names the verified token too, never the listed symbol.
+    expect(within(screen.getByTestId('send-review-page')).getByText('FOO')).toBeTruthy();
+    expect(within(screen.getByTestId('send-review-page')).queryByText('FAKE')).toBeNull();
     await fireEvent.press(screen.getByTestId('review-confirm'));
     expect(transactionService.assertSufficientFunds.mock.calls[0][3]).toMatchObject({ token: { id: FOO.id, symbol: 'FOO' }, amount: '1000000' });
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 FOO to g1jg8m...fvsqf5' });

@@ -193,7 +193,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     return {
       amountLabel: `${formatTokenAmount(sentAmount, sent.decimals)} ${sent.symbol}`,
-      amountValue: formatTokenAmount(sentAmount, sent.decimals),
+      amountParts: { value: formatTokenAmount(sentAmount, sent.decimals), symbol: sent.symbol },
       amountFiatLabel: fiatOf(sentAmount, sent),
       recipientName: recipientNameOf(recipient, sentNetwork),
       recipientAddress: recipient,

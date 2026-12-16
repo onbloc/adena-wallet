@@ -66,7 +66,7 @@ export const Review: Story = {
   args: {
     review: {
       amountLabel: '1 GNOT',
-      amountValue: '1',
+      amountParts: { value: '1', symbol: 'GNOT' },
       fromName: 'Account 1',
       amountFiatLabel: '$0.42',
       recipientName: '123123123',
@@ -81,7 +81,7 @@ export const ReviewWithMemo: Story = {
   args: {
     review: {
       amountLabel: '25 GNOT',
-      amountValue: '25',
+      amountParts: { value: '25', symbol: 'GNOT' },
       fromName: 'Account 1',
       recipientAddress: SAMPLE_RECIPIENT,
       memo: '104832',
