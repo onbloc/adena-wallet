@@ -25,7 +25,7 @@ describe('transactionExplorerUrl', () => {
       .toBe('https://scan.test/transactions/details?chainId=test%2013&txhash=ab%2Fc%3D');
   });
 
-  it('falls back to gnoscan and the rpc url for custom gno networks', () => {
+  it('falls back to gnoscan and the rpc url for built-in gno networks without an api', () => {
     expect(transactionExplorerUrl(network(), 'h'))
       .toBe('https://gnoscan.io/transactions/details?type=custom&rpcUrl=https%3A%2F%2Frpc.example.com%3A443%3Fx%3D1&txhash=h');
   });
@@ -71,8 +71,9 @@ describe('explorerName', () => {
   });
 });
 
-describe('custom networks with a private rpc url', () => {
-  const custom = (rpcUrl: string): Network => network({ id: `custom:test 13:${rpcUrl}`, rpcUrl, isCustom: true });
+describe('custom networks', () => {
+  const custom = (rpcUrl: string, overrides: Partial<Network> = {}): Network =>
+    network({ id: `custom:test 13:${rpcUrl}`, rpcUrl, isCustom: true, ...overrides });
   const builders = (target: Network): (string | null)[] => [
     transactionExplorerUrl(target, 'h'),
     accountExplorerUrl(target, 'g1abc'),
@@ -81,36 +82,22 @@ describe('custom networks with a private rpc url', () => {
   ];
 
   it.each([
-    ['userinfo', 'https://user:p4ss@rpc.example.com', 'p4ss'],
-    ['a bare username', 'https://apikey0123@rpc.example.com', 'apikey0123'],
-    ['a query token', 'https://rpc.example.com/rpc?apikey=s3cret', 's3cret'],
-    ['a fragment', 'https://rpc.example.com#token=s3cret', 's3cret'],
-    ['a hex key in the path', 'https://rpc.example.com/v1/0123456789abcdef0123456789abcdef', '0123456789abcdef'],
-    ['a uuid in the path', 'https://rpc.example.com/3f2c9a8e-4b1d-4e6f-9a2b-7c8d9e0f1a2b', '3f2c9a8e'],
-    ['a long letters-only key in the path', 'https://rpc.example.com/AbCdEfGhIjKlMnOpQrStUvWxYz', 'AbCdEfGhIjKlMnOp'],
-    ['a short mixed key in the path', 'https://rpc.example.com/gno/k3yAbC9xYz12QwEr', 'k3yAbC9xYz12QwEr'],
-    ['a percent-encoded path', 'https://rpc.example.com/key%3Ds3cret', 's3cret'],
-    ['a matrix parameter', 'https://rpc.example.com/rpc;token=s3cret', 's3cret'],
-    ['a path with an equals sign', 'https://rpc.example.com/token=s3cret', 's3cret'],
-  ])('omits the explorer link for an rpc url with %s', (_label, rpcUrl, secret) => {
-    const links = builders(custom(rpcUrl));
-
-    expect(links).toEqual([null, null, null, null]);
-    links.forEach(link => expect(link ?? '').not.toContain(encodeURIComponent(secret)));
-  });
-
-  it.each([
     ['a bare host', 'https://rpc.example.com'],
     ['a host and port', 'https://rpc.example.com:443'],
-    ['a short path', 'https://rpc.example.com/gno/rpc'],
-    ['a versioned path', 'https://gno.example.com/v1/testnet5-rpc'],
+    ['a short path key', 'https://rpc.example.com/v1/key_8f3a9c'],
+    ['a letters-only path key', 'https://rpc.example.com/rpc/abcdefghijklmnop'],
+    ['userinfo', 'https://user:p4ss@rpc.example.com'],
+    ['a query token', 'https://rpc.example.com/rpc?apikey=s3cret'],
+    ['a fragment', 'https://rpc.example.com#token=s3cret'],
     ['a local node', 'http://localhost:26657'],
-    ['an IPv6 node', 'http://[::1]:26657'],
-  ])('keeps the rpc url for a shareable custom rpc with %s', (_label, rpcUrl) => {
-    expect(transactionExplorerUrl(custom(rpcUrl), 'h'))
-      .toBe(`https://gnoscan.io/transactions/details?type=custom&rpcUrl=${encodeURIComponent(rpcUrl)}&txhash=h`);
-    expect(accountExplorerUrl(custom(rpcUrl), 'g1abc'))
-      .toBe(`https://gnoscan.io/account/g1abc?type=custom&rpcUrl=${encodeURIComponent(rpcUrl)}`);
+  ])('never puts the rpc url with %s into an external link', (_label, rpcUrl) => {
+    expect(builders(custom(rpcUrl))).toEqual([null, null, null, null]);
+  });
+
+  it('omits the link even when the custom network carries an explorer url', () => {
+    const rpcUrl = 'https://rpc.example.com/rpc/abcdefghijklmnop';
+
+    expect(builders(custom(rpcUrl, { linkUrl: 'https://scan.example.com' }))).toEqual([null, null, null, null]);
   });
 
   it('keeps built-in network links unchanged whatever their rpc url looks like', () => {

@@ -58,9 +58,9 @@ describe('ActivityDetailScreen', () => {
     await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Couldn’t open Gnoscan' }));
   });
 
-  it('hides the explorer for a custom network whose rpc url carries a key', async () => {
+  it('hides the explorer for a custom network', async () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockClear().mockResolvedValue(undefined);
-    const rpcUrl = 'https://rpc.example.com/rpc?apikey=s3cret';
+    const rpcUrl = 'https://rpc.example.com/v1/key_8f3a9c';
 
     await setup({ network: { ...NETWORK, id: `custom:test:${rpcUrl}`, rpcUrl, isCustom: true } });
 

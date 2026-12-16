@@ -53,8 +53,8 @@ describe('MarketDataService', () => {
   ])('adds no wallet links for %s', async (_, token, network) => {
     expect((await setup().service.getTokenInfo(token, network)).links).toEqual([]);
   });
-  it('adds no Gnoscan link for a custom network whose rpc url carries a key', async () => {
-    const rpcUrl = 'https://user:s3cret@rpc.example.com';
+  it('adds no Gnoscan link for a custom network', async () => {
+    const rpcUrl = 'https://rpc.example.com/rpc/s3cretabcdefghij';
     const custom: Network = { ...GNO_NETWORK, id: `custom:${GNO_NETWORK.chainId}:${rpcUrl}`, rpcUrl, apiUrl: undefined, linkUrl: undefined, isCustom: true };
     const { links } = await setup().service.getTokenInfo(makeToken({ websiteUrl: 'https://foo.example' }), custom);
 
