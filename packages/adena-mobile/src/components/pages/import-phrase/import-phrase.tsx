@@ -45,7 +45,7 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
         icon='copy'
         description='Your recovery phrase will only be stored locally on your device.'
       />
-      <View style={[styles.box, { borderColor, borderWidth: focused || error ? 1.5 : 1 }]}>
+      <View style={[styles.box, hidden ? styles.maskedBox : styles.editorBox, { borderColor, borderWidth: focused || error ? 1.5 : 1 }]} testID='import-secret-box'>
         {hidden
           ? (
               <View style={styles.masked} testID='import-secret-masked'>
