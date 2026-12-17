@@ -2,7 +2,7 @@ import { createNavigationContainerRef, NavigationContainer, StackActions } from 
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React, { ReactElement, useEffect, useState } from 'react';
-import { Keyboard } from 'react-native';
+import { Keyboard, Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Text } from '../../../../src/components/atoms';
@@ -53,8 +53,29 @@ describe('BottomSheet without a sheet navigator', () => {
     const close = screen.getByRole('button', { name: 'Dismiss sheet' });
 
     expect(close).toBe(screen.getByTestId('sheet-handle'));
-    await fireEvent(close, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+    // iOS VoiceOver double-tap: accessibilityActivate dispatches onAccessibilityTap, not a custom action.
+    expect(close.props.accessibilityActions).toBeUndefined();
+    await fireEvent(close, 'accessibilityTap');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('dismisses through the TalkBack activate action on Android', async () => {
+    const os = Platform.OS;
+    const onClose = jest.fn();
+
+    Platform.OS = 'android';
+
+    try {
+      await render(renderSheet({ onClose }));
+      const close = screen.getByRole('button', { name: 'Dismiss sheet' });
+
+      expect(close.props.accessibilityActions).toEqual([{ name: 'activate' }]);
+      await fireEvent(close, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    }
+    finally {
+      Platform.OS = os;
+    }
   });
 
   it('uses the section title for confirm and review sheets', async () => {
@@ -205,7 +226,7 @@ describe('BottomSheet presented through the sheet route', () => {
 
   it('closes through the owner from the accessible grabber', async () => {
     await show({ visible: true });
-    await fireEvent(screen.getByRole('button', { name: 'Dismiss sheet' }), 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+    await fireEvent(screen.getByRole('button', { name: 'Dismiss sheet' }), 'accessibilityTap');
     expect(onCloseA).toHaveBeenCalledTimes(1);
   });
 
