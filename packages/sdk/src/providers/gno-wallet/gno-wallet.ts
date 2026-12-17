@@ -44,6 +44,7 @@ import {
 } from '../../core/types/methods';
 import { GetSocialUserProfileResponse } from '../../core/types/methods/get-social-user-profile.types';
 import {
+  getArbitraryChainIdError,
   getArbitraryDataError,
   getArbitraryOriginError,
   getArbitraryPurposeError,
@@ -296,6 +297,11 @@ export class GnoWalletProvider implements TM2WalletProvider {
           makeResponseMessage(WalletResponseFailureType.NOT_INITIALIZED_NETWORK),
           'no chain id to bind the proof to: connect to a network first',
         );
+      }
+      // A proof for a chain id verifiers refuse would never verify.
+      const chainIdError = getArbitraryChainIdError(chainId);
+      if (chainIdError) {
+        return withMessage(makeResponseMessage(WalletResponseFailureType.INVALID_FORMAT), chainIdError);
       }
 
       const signed = makeArbitrarySignDoc({ chainId, signer, data, origin, purpose });
