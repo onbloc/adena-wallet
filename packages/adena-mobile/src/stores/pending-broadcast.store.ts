@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { Network } from '../domain/network';
+import type { ReplacementTarget } from '../services/transaction.service';
 
 export interface PendingBroadcast {
   accountId: string;
@@ -9,8 +10,9 @@ export interface PendingBroadcast {
   phase: 'checking' | 'unconfirmed';
   // Identifies one `checking` round; a new one starts on each send or recheck.
   round: number;
-  // Last reconcile found it not on chain with its sequence still current, so a pinned replacement is safe.
-  replaceable: boolean;
+  // Set while the last reconcile found these records off chain with their sequence still current, so a
+  // replacement pinned to them is safe. A review takes this target, not whatever the journal holds later.
+  replacement?: ReplacementTarget;
 }
 
 interface PendingBroadcastState {

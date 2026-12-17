@@ -67,6 +67,7 @@ const setup = async (params: Record<string, unknown> = {}) => {
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
+    verifyReplacement: (target?: unknown) => target,
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
   };
   const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);

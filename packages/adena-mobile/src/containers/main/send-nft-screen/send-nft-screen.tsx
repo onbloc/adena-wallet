@@ -68,17 +68,16 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
-    mutationFn: async (replacesPending: boolean): Promise<PreparedNftTransfer> => {
+    // `replacement` is taken when Review is pressed, so preparing it cannot pick up records that changed meanwhile.
+    mutationFn: async (replacement?: ReplacementTarget): Promise<PreparedNftTransfer> => {
       if (!account || !toAddress || !valid) {
         throw new Error('Enter a valid recipient');
       }
 
       const draft = nftService.createTransferDraft(account, network, item, toAddress);
-
       const estimate = await transactionService.estimateFee(draft, account, network);
-      const replacement = replacesPending ? transactionService.replacementTarget(account, network) : undefined;
 
-      return { account, network, toAddress, draft, estimate, replacement };
+      return { account, network, toAddress, draft, estimate, replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -177,7 +176,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       return;
     }
 
-    prepare.mutate(pendingBroadcast.replacesPending, {
+    prepare.mutate(pendingBroadcast.replacement, {
       onSuccess: (result) => {
         feeSelection.reset();
         setPrepared(result);

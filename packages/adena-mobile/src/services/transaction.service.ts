@@ -104,10 +104,10 @@ export type SettledPending
     | { id: string; status: 'not_included' };
 
 // Combined state of an account and chain after checking every record. none: nothing left. replaceable:
-// every record left is off chain and pinned to the current sequence, so only a replacement with that
-// sequence may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
+// every record left is off chain and pinned to the current sequence, so only a replacement of exactly
+// `target` may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
 export type PendingReconciliation
-  = ({ status: 'none' } | { status: 'replaceable'; sequence: string } | { status: 'pending' })
+  = ({ status: 'none' } | { status: 'replaceable'; target: ReplacementTarget } | { status: 'pending' })
     & { settled: SettledPending[] };
 
 type RecordOutcome = SettledPending | { status: 'replaceable'; sequence: string } | { status: 'pending' };
@@ -425,7 +425,7 @@ export class TransactionService {
     const pin = replacePending?.pin;
 
     if (replacePending) {
-      this.assertReplacing(replacePending, account, network, this.pendingBroadcasts.list(account.id, network.chainId));
+      this.verifyReplacement(replacePending, account, network);
     }
     else {
       this.assertNoPendingBroadcast(account, network);
@@ -575,7 +575,8 @@ export class TransactionService {
     const sequence = pinned[0]?.status === 'replaceable' ? pinned[0].sequence : undefined;
     const replaceable = sequence !== undefined && pinned.every(outcome => outcome?.status === 'replaceable' && outcome.sequence === sequence);
 
-    return replaceable ? { status: 'replaceable', sequence, settled } : { status: 'pending', settled };
+    // The target is read with the verdict, so a review offered by it replaces only these records.
+    return replaceable ? { status: 'replaceable', target: this.replacementTarget(account, network), settled } : { status: 'pending', settled };
   }
 
   // Undefined on an RPC error, which keeps every unfound record pending.
@@ -648,7 +649,7 @@ export class TransactionService {
       : { status: 'pending' };
   }
 
-  // Taken when a replacement is reviewed; signAndBroadcast then replaces only these records, unchanged.
+  // The records a replacement may replace; signAndBroadcast then replaces only these, unchanged.
   // Needs every record pinned to one sequence; signing checks it against the chain.
   replacementTarget(account: Account, network: Network): ReplacementTarget {
     const records = this.pendingBroadcasts.list(account.id, network.chainId);
@@ -665,6 +666,16 @@ export class TransactionService {
     const accountNumber = records.find(record => record.accountNumber !== undefined)?.accountNumber;
 
     return { accountId: account.id, chainId: network.chainId, records, pin: { sequence: first.sequence, accountNumber } };
+  }
+
+  // Returns the target while the account and chain still hold exactly its records (e.g. once a review is
+  // prepared), and throws otherwise.
+  verifyReplacement(target: ReplacementTarget | undefined, account: Account, network: Network): ReplacementTarget | undefined {
+    if (target) {
+      this.assertReplacing(target, account, network, this.pendingBroadcasts.list(account.id, network.chainId));
+    }
+
+    return target;
   }
 
   private assertReplacing(target: ReplacementTarget, account: Account, network: Network, current: PendingBroadcastRecord[]): void {
@@ -692,3 +703,7 @@ const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boole
 
 const sameRecords = (current: PendingBroadcastRecord[], snapshot: PendingBroadcastRecord[]): boolean =>
   current.length === snapshot.length && snapshot.every(record => current.some(item => item.id === record.id && sameRecord(item, record)));
+
+export const sameReplacementTarget = (a: ReplacementTarget | undefined, b: ReplacementTarget | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.chainId === b.chainId
+    && a.pin.sequence === b.pin.sequence && a.pin.accountNumber === b.pin.accountNumber && sameRecords(a.records, b.records));

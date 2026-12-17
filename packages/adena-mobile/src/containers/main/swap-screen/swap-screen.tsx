@@ -424,14 +424,16 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, handlePendingSettled);
 
-  // Edits detach the in-flight estimate through reset(), like the send flow.
+  // Edits detach the in-flight estimate through reset(), like the send flow. `replacement` is taken when Review
+  // is pressed, so preparing it cannot pick up records that changed meanwhile.
   const prepare = useMutation({
-    mutationFn: async (replacesPending: boolean): Promise<PreparedSwap & { replacement?: ReplacementTarget }> => {
+    mutationFn: async (replacement?: ReplacementTarget): Promise<PreparedSwap & { replacement?: ReplacementTarget }> => {
       if (!account || !input || !output || !quote) {
         throw new Error('Select tokens and an amount');
       }
 
-      return { ...await swapService.prepare({ account, network, input, output, quote, settings }), replacement: replacesPending ? transactionService.replacementTarget(account, network) : undefined };
+      // Checked once the swap is prepared.
+      return { ...await swapService.prepare({ account, network, input, output, quote, settings }), replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -655,7 +657,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     const requestedKey = reviewKey;
 
-    prepare.mutate(pendingBroadcast.replacesPending, {
+    prepare.mutate(pendingBroadcast.replacement, {
       onSuccess: (result) => {
         if (requestedKey !== reviewKeyRef.current) {
           prepare.reset();

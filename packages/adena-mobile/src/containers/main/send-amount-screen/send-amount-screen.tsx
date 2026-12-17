@@ -122,7 +122,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
-    mutationFn: async (replacesPending: boolean): Promise<PreparedTransfer> => {
+    // `replacement` is taken when Review is pressed, so preparing it cannot pick up records that changed meanwhile.
+    mutationFn: async (replacement?: ReplacementTarget): Promise<PreparedTransfer> => {
       if (!account || !token) {
         throw new Error('Select an account and token');
       }
@@ -138,10 +139,9 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const feeTier = await pickFeeTier(estimate, fee => transactionService
         .assertSufficientFunds({ ...draft, fee: { gasWanted: fee.gasWanted, gasFee: fee.gasFee } }, account, network, { token: verified, amount: baseAmount }, storageDepositOf(estimate))
         .then(() => true, error => !isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)));
-      const replacement = replacesPending ? transactionService.replacementTarget(account, network) : undefined;
 
       // The review names the token as the chain does; the amount was entered with the same decimals.
-      return { ...input, token: verified, draft, estimate, feeTier, replacement };
+      return { ...input, token: verified, draft, estimate, feeTier, replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -299,7 +299,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       return;
     }
 
-    prepare.mutate(pendingBroadcast.replacesPending, {
+    prepare.mutate(pendingBroadcast.replacement, {
       onSuccess: (result) => {
         if (draftPin.isAbandoned()) {
           return;
