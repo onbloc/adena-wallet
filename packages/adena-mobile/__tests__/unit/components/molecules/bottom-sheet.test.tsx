@@ -32,16 +32,28 @@ describe('BottomSheet without a sheet navigator', () => {
 
   afterEach(() => jest.useRealTimers());
 
-  it('renders the title as a header, the description and content, without a close button', async () => {
+  it('renders the title as a header, the description and content, without a visible close button', async () => {
     const onClose = jest.fn();
 
     await render(renderSheet({ description: 'Details', onClose }));
     expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 26, lineHeight: 34 });
     expect(screen.getByText('Details')).toHaveStyle({ fontSize: 16 });
     expect(screen.getByText('Body')).toBeTruthy();
-    expect(screen.queryByLabelText('Close')).toBeNull();
+    // The only button is the grabber kept for screen readers.
+    expect(screen.getAllByRole('button')).toEqual([screen.getByTestId('sheet-handle')]);
 
     await fireEvent(screen.getByText('Body'), 'accessibilityEscape');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes the grabber to screen readers as a Dismiss sheet button', async () => {
+    const onClose = jest.fn();
+
+    await render(renderSheet({ onClose }));
+    const close = screen.getByRole('button', { name: 'Dismiss sheet' });
+
+    expect(close).toBe(screen.getByTestId('sheet-handle'));
+    await fireEvent(close, 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -67,14 +79,15 @@ describe('BottomSheet without a sheet navigator', () => {
     await render(renderSheet({ lead: <Text>Lead</Text> }));
     expect(screen.getByText('Lead')).toBeTruthy();
     expect(screen.getByRole('header', { name: 'Sheet title' })).toHaveStyle({ fontSize: 26 });
-    expect(screen.queryByLabelText('Close')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Dismiss sheet' })).toBeTruthy();
   });
 
   it('ignores the accessibility escape when not dismissible', async () => {
     const onClose = jest.fn();
 
     await render(renderSheet({ dismissible: false, onClose }));
-    expect(screen.queryByLabelText('Close')).toBeNull();
+    expect(screen.queryByLabelText('Dismiss sheet')).toBeNull();
+    expect(screen.getByTestId('sheet-handle').props.accessible).toBe(false);
 
     await fireEvent(screen.getByText('Body'), 'accessibilityEscape');
     expect(onClose).not.toHaveBeenCalled();
@@ -190,9 +203,14 @@ describe('BottomSheet presented through the sheet route', () => {
     expect(sheetScreen().props.gestureEnabled).toBe(false);
   });
 
-  it('has no close button and closes through the owner from a scrim tap or a native dismissal', async () => {
+  it('closes through the owner from the accessible grabber', async () => {
     await show({ visible: true });
-    expect(screen.queryByLabelText('Close')).toBeNull();
+    await fireEvent(screen.getByRole('button', { name: 'Dismiss sheet' }), 'accessibilityAction', { nativeEvent: { actionName: 'activate' } });
+    expect(onCloseA).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no visible close button and closes through the owner from a scrim tap or a native dismissal', async () => {
+    await show({ visible: true });
 
     // iOS: the scrim slides the sheet away, then pops the route.
     await fireEvent.press(screen.getByTestId('sheet-scrim'));
@@ -211,7 +229,7 @@ describe('BottomSheet presented through the sheet route', () => {
 
   it('blocks back while not dismissible and brings the sheet back after an Android drag', async () => {
     await show({ visible: true, dismissible: false });
-    expect(screen.queryByLabelText('Close')).toBeNull();
+    expect(screen.queryByLabelText('Dismiss sheet')).toBeNull();
 
     await act(async () => ref.goBack());
     expect(routeNames()).toEqual(['Owner', SHEET_ROUTE]);
