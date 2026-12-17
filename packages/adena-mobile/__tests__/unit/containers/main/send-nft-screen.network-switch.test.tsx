@@ -1,14 +1,18 @@
+import { NavigationContext } from '@react-navigation/native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendNftScreen } from '../../../../src/containers/main/send-nft-screen';
+import { requireSigningAccount } from '../../../../src/containers/main/view-only-gate';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
+import { Account, AccountKind } from '../../../../src/domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { Network } from '../../../../src/domain/network';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
 import { SEND_NETWORK_CHANGED_NOTICE, SEND_WALLET_CHANGED_NOTICE } from '../../../../src/hooks/use-send-draft-pin';
+import { SendOrigin } from '../../../../src/navigation/types';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { PendingReconciliation, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
@@ -28,6 +32,11 @@ const COLLECTION: NftCollection = { id: 'c', packagePath: 'gno.land/r/demo/nft',
 const ITEM: NftItem = { collectionId: 'c', packagePath: 'gno.land/r/demo/nft', nftId: '42', name: 'Gnopher', symbol: 'GNO' };
 const OTHER_NETWORK: Network = { ...NETWORK, id: 'other', chainId: 'other', networkName: 'Other' };
 const OTHER_ACCOUNT = { ...ACCOUNT, id: 'acc-2' };
+const WATCH_ACCOUNT: Account = { id: 'watch-1', kind: AccountKind.WATCH, name: 'W', address: 'g1watch', createdAt: 0 };
+// The selection the NFT was listed for, carried on the route from the collection.
+const ORIGIN: SendOrigin = { networkId: NETWORK.id, accountId: ACCOUNT.id };
+// The screen as the navigator mounts it: behind the view-only gate, which swaps the form out for a watch account.
+const GatedSendNftScreen = requireSigningAccount(SendNftScreen);
 
 const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } => {
   let resolve!: (value: T) => void;
@@ -42,9 +51,9 @@ const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; rej
 
 // The wallet's live selection; a test changes it the way a dApp request or the Networks screen does.
 let currentNetwork = NETWORK;
-let currentAccount = ACCOUNT;
+let currentAccount: Account = ACCOUNT;
 
-const setup = async () => {
+const setup = async ({ origin = ORIGIN, gated = false }: { origin?: SendOrigin; gated?: boolean } = {}) => {
   const nftService = {
     createTransferDraft: jest.fn((_account: unknown, network: Network, _item: unknown, toAddress: string): TransactionDraft => (
       { networkId: network.id, chainId: network.chainId, messages: [{ toAddress }], fee: { gasWanted: '0', gasFee: '' }, memo: '' })),
@@ -70,12 +79,14 @@ const setup = async () => {
     walletService: { confirmTransactionBiometrics },
   });
   const navigation = createMockNavigation();
-  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM } };
-  const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
+  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, origin } };
+  const Screen = (gated ? GatedSendNftScreen : SendNftScreen) as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   await render(
     <SafeAreaProvider initialMetrics={metrics}>
-      <Wrapper><Screen navigation={navigation} route={route} /></Wrapper>
+      <Wrapper>
+        <NavigationContext value={navigation as never}><Screen navigation={navigation} route={route} /></NavigationContext>
+      </Wrapper>
     </SafeAreaProvider>,
   );
 
@@ -93,7 +104,7 @@ const openReview = async (): Promise<void> => {
 };
 
 // The Networks screen (or a dApp request) selects another network and bumps the session revision.
-const switchTo = async (network = OTHER_NETWORK, account = ACCOUNT): Promise<void> => {
+const switchTo = async (network = OTHER_NETWORK, account: Account = ACCOUNT): Promise<void> => {
   currentNetwork = network;
   currentAccount = account;
   await act(async () => useSessionStore.getState().bumpRevision());
@@ -173,6 +184,75 @@ describe('SendNftScreen when the selected network or account changes', () => {
     await uncover(navigation);
     expect(navigation.popTo.mock.calls).toEqual([WALLET]);
     expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  // The route carries the selection the NFT was listed for; a send opened under another one builds nothing.
+  it('rejects a route whose NFT was listed on another network before building or estimating a draft', async () => {
+    currentNetwork = OTHER_NETWORK;
+    const { nftService, transactionService, navigation } = await setup();
+
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    await enterRecipient();
+    expect(reviewButton().props.accessibilityState?.disabled).toBe(true);
+    await fireEvent.press(reviewButton());
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+  });
+
+  it('rejects a route whose NFT was listed for another account', async () => {
+    currentAccount = OTHER_ACCOUNT;
+    const { nftService, transactionService, navigation } = await setup();
+
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_WALLET_CHANGED_NOTICE);
+    await enterRecipient();
+    await fireEvent.press(reviewButton());
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+  });
+
+  // A switch to a view-only wallet swaps the form for the gate's notice; the next wallet remounts a fresh form.
+  it('does not hand the NFT to the wallet selected after the view-only notice remounts the form', async () => {
+    const { nftService, transactionService, navigation } = await setup({ gated: true });
+
+    coverWith(navigation, 'DappRequest');
+    await switchTo(NETWORK, WATCH_ACCOUNT);
+    expect(screen.getByText('This is a view-only wallet')).toBeTruthy();
+    await switchTo(NETWORK, OTHER_ACCOUNT);
+    await enterRecipient();
+    await fireEvent.press(reviewButton());
+
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_WALLET_CHANGED_NOTICE);
+  });
+
+  it('does not hand the NFT to another network after the view-only notice remounts the form', async () => {
+    const { nftService, transactionService, navigation } = await setup({ gated: true });
+
+    coverWith(navigation, 'DappRequest');
+    await switchTo(NETWORK, WATCH_ACCOUNT);
+    await switchTo(OTHER_NETWORK, ACCOUNT);
+    await enterRecipient();
+    await fireEvent.press(reviewButton());
+
+    expect(nftService.createTransferDraft).not.toHaveBeenCalled();
+    expect(transactionService.estimateFee).not.toHaveBeenCalled();
+    await uncover(navigation);
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('builds the draft for the listed selection when the gated form mounts under it', async () => {
+    const { nftService, navigation } = await setup({ gated: true });
+
+    await openReview();
+    expect(nftService.createTransferDraft.mock.calls[0][0]).toBe(ACCOUNT);
+    expect(nftService.createTransferDraft.mock.calls[0][1]).toBe(NETWORK);
+    expect(navigation.popTo).not.toHaveBeenCalled();
   });
 
   it('names the wallet when the account changed instead', async () => {

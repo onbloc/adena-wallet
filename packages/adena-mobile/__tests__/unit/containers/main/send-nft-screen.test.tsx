@@ -72,7 +72,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     walletService: { confirmTransactionBiometrics: async () => undefined },
   });
   const navigation = createStackNavigation('SendNft');
-  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };
+  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, origin: { networkId: NETWORK.id, accountId: ACCOUNT.id }, ...extraParams } };
   const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   await render(

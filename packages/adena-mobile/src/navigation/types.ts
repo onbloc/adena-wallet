@@ -50,10 +50,16 @@ export type MainTabParamList = {
   Activity: undefined;
 };
 
+// The network and account an NFT was listed for; its realm path repeats on other Gno networks.
+export interface SendOrigin {
+  networkId: string;
+  accountId: string | null;
+}
+
 export type MainStackParamList = {
   Main: NavigatorScreenParams<MainTabParamList> | undefined;
   ManageNfts: undefined;
-  SendNft: { collection: NftCollection; item: NftItem; scannedAddress?: string };
+  SendNft: { collection: NftCollection; item: NftItem; origin: SendOrigin; scannedAddress?: string };
   AddressBook: undefined;
   AddressBookEdit: { entry?: AddressBookEntry } | undefined;
   ResetWallet: undefined;
@@ -68,7 +74,7 @@ export type MainStackParamList = {
   // (Search highlights). Neither means the current account's items.
   NftCollection: { collection: NftCollection; ownerAddress?: string; allItems?: boolean };
   // `viewOnly` (implied by `ownerAddress`) hides Send for NFTs the wallet does not own.
-  NftDetail: { collection: NftCollection; item: NftItem; ownerAddress?: string; viewOnly?: boolean };
+  NftDetail: { collection: NftCollection; item: NftItem; origin: SendOrigin; ownerAddress?: string; viewOnly?: boolean };
   // "Switch wallet" and "Add wallet" sheets; view-only wallets are added on AddWatchAccount.
   Accounts: undefined;
   AddWallet: undefined;

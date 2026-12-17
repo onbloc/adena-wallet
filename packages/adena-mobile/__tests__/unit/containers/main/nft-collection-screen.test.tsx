@@ -84,7 +84,9 @@ describe('NftCollectionScreen', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Beta #1' })).toBeTruthy());
     await fireEvent.press(screen.getByRole('button', { name: 'Beta #1' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('NftDetail', { collection, item: second });
+    const origin = { networkId: NETWORK.id, accountId: ACCOUNT.id };
+
+    expect(navigation.navigate).toHaveBeenLastCalledWith('NftDetail', { collection, item: second, origin });
 
     // The detail screen hands the same item to the send flow, which builds the transfer from it.
     await view.rerender(
@@ -93,7 +95,7 @@ describe('NftCollectionScreen', () => {
       </SafeAreaProvider>,
     );
     await fireEvent.press(screen.getByRole('button', { name: 'Send' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('SendNft', { collection, item: second });
+    expect(navigation.navigate).toHaveBeenLastCalledWith('SendNft', { collection, item: second, origin });
   });
 });
 
@@ -127,6 +129,7 @@ describe('NftCollectionScreen from Search', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('NftDetail', {
       collection: COLLECTION,
       item: item('9'),
+      origin: { networkId: NETWORK.id, accountId: ACCOUNT.id },
       ownerAddress: 'g1qyfled5ulf6wmu2u4smstn8rlzazanmqt0n8kh',
       viewOnly: true,
     });

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
 import { Network } from '../domain/network';
-import { MainStackParamList, MainTabParamList } from '../navigation/types';
+import { MainStackParamList, MainTabParamList, SendOrigin } from '../navigation/types';
 import { useToastStore } from '../stores/toast.store';
 import { useWhenOnTop } from './use-when-on-top';
 
@@ -27,16 +27,18 @@ export interface UseSendDraftPinReturn {
 }
 
 // A send draft (asset, recipient, amount) belongs to the network and account it was started on; a dApp request
-// that switches the wallet's network must not carry it over, so the draft is abandoned for good.
+// that switches the wallet's network must not carry it over, so the draft is abandoned for good. `origin` pins a
+// draft whose asset was picked on an earlier screen; a mount under another selection starts abandoned.
 export const useSendDraftPin = <R extends keyof MainStackParamList>(
   navigation: NativeStackNavigationProp<MainStackParamList, R>,
   routeKey: string,
   network: Network,
   account: Account | null,
+  origin?: SendOrigin,
 ): UseSendDraftPinReturn => {
   const { accountService, networkService } = useContainer();
   const showToast = useToastStore(state => state.show);
-  const [pinned] = useState(() => ({ networkId: network.id, accountId: account?.id ?? null }));
+  const [pinned] = useState<SendOrigin>(() => origin ?? { networkId: network.id, accountId: account?.id ?? null });
   // The first change seen, which the cancel notice names; latched so switching back does not revive the draft.
   const [changed, setChanged] = useState<'network' | 'wallet' | null>(null);
   const changedRef = useRef(changed);

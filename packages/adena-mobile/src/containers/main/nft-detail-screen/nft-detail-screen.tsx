@@ -10,13 +10,13 @@ import { useNftMetadataQuery, useNftTokenUriQuery } from '../../../queries/nft.q
 import { formatAddress } from '../../../utils/address';
 
 export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftDetail'>): ReactElement => {
-  const { collection, item, ownerAddress } = route.params;
+  const { collection, item, origin, ownerAddress } = route.params;
   // Opened from Search highlights rather than from someone's holdings.
   const fromCollection = Boolean(route.params.viewOnly);
   const viewOnly = fromCollection || Boolean(ownerAddress);
   const { account, network } = useWalletSnapshot();
-  // The item was listed for this network and account; its realm path exists on other Gno networks too.
-  const sendPin = useSendDraftPin(navigation, route.key, network, account);
+  // Pinned to the selection the item was listed for, not the one current when this screen mounted.
+  const sendPin = useSendDraftPin(navigation, route.key, network, account, origin);
   const uri = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const metadata = useNftMetadataQuery(network, item.packagePath, item.nftId, collection.supportsMetadata);
   const meta = metadata.data;
@@ -30,7 +30,7 @@ export const NftDetailScreen = ({ navigation, route }: NativeStackScreenProps<Ma
       return;
     }
 
-    navigation.navigate('SendNft', { collection, item });
+    navigation.navigate('SendNft', { collection, item, origin });
   };
 
   return (

@@ -36,14 +36,14 @@ interface PreparedNftTransfer {
 
 export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendNft'>): ReactElement => {
   const whenOnTop = useWhenOnTop(navigation, route.key);
-  const { collection, item, scannedAddress } = route.params;
+  const { collection, item, origin, scannedAddress } = route.params;
   const { nftService, transactionService, accountService, addressBookService, chainRegistry } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
-  // The NFT and recipient were picked on this network and account; realm paths repeat across Gno networks,
-  // so another selection ends the send instead of carrying the NFT over.
-  const draftPin = useSendDraftPin(navigation, route.key, network, account);
+  // Pinned to the selection the NFT was listed for, so a remount (e.g. after the view-only gate) under another
+  // selection cancels instead of carrying the NFT over; realm paths repeat across Gno networks.
+  const draftPin = useSendDraftPin(navigation, route.key, network, account, origin);
   const leaveFlow = draftPin.leave;
   const image = useNftTokenUriQuery(network, item.packagePath, item.nftId, collection.supportsTokenUri);
   const [recipient, setRecipient] = useState('');
