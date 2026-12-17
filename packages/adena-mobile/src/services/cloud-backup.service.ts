@@ -575,6 +575,9 @@ export class CloudBackupService {
   private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string; addressLabel?: string }> {
     return this.accountService.runExclusive(async () => {
       const vault = await this.vaultService.open(walletPassword);
+
+      // The list can trail the committed HD layout after a failed list write; the rows must match what a rebuild gives.
+      await this.walletService.followRecordedHdIndexes(vault.keyrings);
       // Ledger keyrings hold no secret and older app versions cannot read them, so they stay out of the file.
       const accounts = this.accountService.getKeyAccounts().filter(account => !isLedgerAccount(account));
       const keyrings = vault.keyrings.filter(isBackedUpKeyring).map(record => toBackupKeyring(record, accounts));

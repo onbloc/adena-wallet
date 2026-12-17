@@ -121,27 +121,29 @@ describe('WalletService', () => {
       expect(await codeOf(() => container.walletService.unlock(TEST_PASSWORD))).toBe('WALLET_NOT_FOUND');
     });
 
-    it('rebuilds one account per keyring when general storage was lost', async () => {
+    it('rebuilds the accounts of every keyring when general storage was lost', async () => {
       const { wallet, accounts, account, keyValueStore } = await setup();
       const imported = await wallet.importPrivateKey(PRIVATE_KEY);
+      const second = await accounts.createAccount(account.keyringId, 'HD_WALLET');
 
-      await accounts.createAccount(account.keyringId, 'HD_WALLET');
       wallet.lock();
       keyValueStore.clearAll();
       await wallet.unlock(TEST_PASSWORD);
       expect(accounts.getKeyAccounts().map(item => [item.keyringId, item.hdIndex, item.publicKey])).toEqual([
         [account.keyringId, 0, account.publicKey],
+        [account.keyringId, 1, second.publicKey],
         [imported.keyringId, 0, imported.publicKey],
       ]);
     });
 
     it('still unlocks when a keyring holds the same key as another after general storage was lost', async () => {
       const { wallet, accounts, account, keyValueStore } = await setup();
-      const second = await accounts.createAccount(account.keyringId, 'HD_WALLET');
+      // An older version changed only the account list, so the vault records no HD indexes and the phrase rebuilds index 0.
+      const second = await accounts.runExclusive(() => accounts.appendAccount(account.keyringId, 'HD_WALLET'));
       const first = deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
 
       // The first HD account is removed, then its key is imported on its own.
-      await wallet.removeAccount(account.id, TEST_PASSWORD);
+      accounts.removeAccount(account.id);
       const imported = await wallet.importPrivateKey(Buffer.from(first.privateKey).toString('hex'), TEST_PASSWORD);
 
       wallet.lock();
@@ -160,7 +162,8 @@ describe('WalletService', () => {
 
       wallet.lock();
       keyValueStore.clearAll();
-      jest.spyOn(accounts, 'appendAccount').mockRejectedValueOnce(new Error('Storage write failed'));
+      // The phrase records index 0, so it is rebuilt from its recorded indexes.
+      jest.spyOn(accounts, 'appendHdAccounts').mockRejectedValueOnce(new Error('Storage write failed'));
       await expect(wallet.unlock(TEST_PASSWORD)).rejects.toThrow('Storage write failed');
       expect(container.keyringSession.isUnlocked()).toBe(false);
       expect(await wallet.getStatus()).toBe('locked');
