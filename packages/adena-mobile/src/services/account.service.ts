@@ -115,6 +115,21 @@ export class AccountService {
 
   private readonly replacedWatchListeners = new Set<(accountId: string) => void>();
 
+  // Bumped on every change of the current account, so a switch away and back between two reads is still seen.
+  private selectionEpoch = 0;
+
+  getSelectionEpoch(): number {
+    return this.selectionEpoch;
+  }
+
+  private setCurrentAccountId(accountId: string, previousId: string | null): void {
+    this.accountRepository.setCurrentAccountId(accountId);
+
+    if (accountId !== previousId) {
+      this.selectionEpoch += 1;
+    }
+  }
+
   // Called with the id of a view-only account dropped because its key was added, so account-scoped data can go too.
   onWatchAccountReplaced(listener: (accountId: string) => void): () => void {
     this.replacedWatchListeners.add(listener);
@@ -126,11 +141,12 @@ export class AccountService {
     const addedBytes = new Set(added.map(account => publicKeyAddressBytes(account.publicKey)));
     const replaced = accounts.filter(account => isWatchAccount(account) && addedBytes.has(addressBytes(account.address) ?? ''));
     const currentId = this.accountRepository.getCurrentAccountId();
+    const previousId = this.getCurrentAccount()?.id ?? null;
 
     this.accountRepository.saveAccounts(accounts.filter(account => !replaced.includes(account)));
 
     if (!currentId || replaced.some(account => account.id === currentId)) {
-      this.accountRepository.setCurrentAccountId(added[0].id);
+      this.setCurrentAccountId(added[0].id, previousId);
     }
 
     replaced.forEach(account => this.replacedWatchListeners.forEach(listener => listener(account.id)));
@@ -165,7 +181,7 @@ export class AccountService {
   selectAccount(accountId: string): Account {
     const account = this.getAccount(accountId);
 
-    this.accountRepository.setCurrentAccountId(account.id);
+    this.setCurrentAccountId(account.id, this.getCurrentAccount()?.id ?? null);
     return account;
   }
 
@@ -407,10 +423,12 @@ export class AccountService {
         ...this.resolveAvatarColor(accounts),
       };
 
+      const previousId = this.getCurrentAccount()?.id ?? null;
+
       this.accountRepository.saveAccounts([...accounts, account]);
 
       if (select) {
-        this.accountRepository.setCurrentAccountId(account.id);
+        this.setCurrentAccountId(account.id, previousId);
       }
 
       return account;
@@ -493,7 +511,7 @@ export class AccountService {
     this.accountRepository.saveAccounts(remaining);
 
     if (this.accountRepository.getCurrentAccountId() === accountId) {
-      this.accountRepository.setCurrentAccountId(remaining[0].id);
+      this.setCurrentAccountId(remaining[0].id, accountId);
     }
 
     return plan;

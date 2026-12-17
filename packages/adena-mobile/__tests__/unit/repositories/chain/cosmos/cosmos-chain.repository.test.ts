@@ -250,6 +250,18 @@ describe('CosmosChainRepository', () => {
       expect(await Secp256k1.verifySignature(Secp256k1Signature.fromFixedLength(raw.signatures[0]), sha256(signBytes), keyPair.publicKey)).toBe(true);
     });
 
+    it('runs beforeSign after the account lookup, and signs nothing when it throws', async () => {
+      const { repository, http } = withChain();
+      const stopped = new AppError('NETWORK_MISMATCH', 'switched');
+      const beforeSign = jest.fn(() => {
+        throw stopped;
+      });
+
+      http.on(urls().account, { account: { '@type': '/cosmos.auth.v1beta1.BaseAccount', address, account_number: '12', sequence: '4' } });
+      await expect(errorOf(repository.signTransaction(draftOf([send()]), keyPair, network, undefined, beforeSign))).resolves.toBe(stopped);
+      expect(beforeSign).toHaveBeenCalledTimes(1);
+    });
+
     it('reports the signer state and signs a pinned sequence only while it is the on-chain one', async () => {
       const { repository, http } = withChain();
 

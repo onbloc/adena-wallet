@@ -281,24 +281,42 @@ describe('Ledger wallets', () => {
       const beforeSign = (): void => {
         checks += 1;
 
+        // Before the preflight and before the device prompt it still holds; it changes while the device signs.
+        if (checks > 2) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, 'The selection changed');
+        }
+      };
+
+      expect(await codeOf(() => service.signAndBroadcast(draft, account, network, { beforeSign }))).toBe(AppErrorCode.INVALID_REQUEST);
+      expect(checks).toBe(3);
+      expect(ledger.state.signed).toHaveLength(1);
+      expect(gno.state.broadcasts).toHaveLength(0);
+      expect(container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(0);
+    });
+
+    it('checks software keys before the preflight and right before the signature, not after it', async () => {
+      const { service, account, network } = await hdEnv();
+      const beforeSign = jest.fn();
+
+      await service.signAndBroadcast(await pricedTransfer({ service }, account, network), account, network, { beforeSign });
+      expect(beforeSign).toHaveBeenCalledTimes(2);
+    });
+
+    it('shows no Ledger prompt when the send stopped being current during the signer lookups', async () => {
+      const { service, account, network, gno, ledger } = await ledgerEnv();
+      const draft = await pricedTransfer({ service }, account, network);
+      let checks = 0;
+      const beforeSign = (): void => {
+        checks += 1;
+
         if (checks > 1) {
           throw new AppError(AppErrorCode.INVALID_REQUEST, 'The selection changed');
         }
       };
 
       expect(await codeOf(() => service.signAndBroadcast(draft, account, network, { beforeSign }))).toBe(AppErrorCode.INVALID_REQUEST);
-      expect(checks).toBe(2);
-      expect(ledger.state.signed).toHaveLength(1);
+      expect(ledger.state.signed).toHaveLength(0);
       expect(gno.state.broadcasts).toHaveLength(0);
-      expect(container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(0);
-    });
-
-    it('keeps a single pre-sign check for software keys', async () => {
-      const { service, account, network } = await hdEnv();
-      const beforeSign = jest.fn();
-
-      await service.signAndBroadcast(await pricedTransfer({ service }, account, network), account, network, { beforeSign });
-      expect(beforeSign).toHaveBeenCalledTimes(1);
     });
 
     it('never signs a fee probe on the Ledger', async () => {

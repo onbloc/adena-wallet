@@ -53,6 +53,8 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
       navigation.navigate('NftDetail', {
         collection,
         item: { collectionId: item.collectionId, packagePath: item.packagePath, nftId: item.nftId, name: item.name, symbol: item.symbol },
+        // The selection these items were listed for; a later send is pinned to it.
+        origin: { networkId: network.id, accountId: account?.id ?? null },
         ownerAddress: item.ownerAddress ?? ownerAddress,
         viewOnly: allItems || undefined,
       });
