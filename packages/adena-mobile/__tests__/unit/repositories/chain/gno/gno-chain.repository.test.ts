@@ -676,6 +676,31 @@ describe('GnoChainRepository', () => {
         .resolves.toMatchObject({ code: 'PREVIOUS_TRANSACTION_PENDING' });
     });
 
+    // A selection change during the chain-id or account lookup must still stop the signature.
+    it('runs beforeSign after the account lookup, and signs nothing when it throws', async () => {
+      const { repository, mutable } = setup();
+      const lookup = mutable.getAccount;
+      const order: string[] = [];
+
+      mutable.getAccount = async (...args: never[]) => {
+        const result = await lookup(...args);
+
+        order.push('getAccount');
+        return result;
+      };
+
+      await repository.signTransaction(draftOf([send()]), keyPair, network, undefined, () => {
+        order.push('beforeSign');
+      });
+      expect(order).toEqual(['getAccount', 'beforeSign']);
+
+      const stopped = new AppError('NETWORK_MISMATCH', 'switched');
+
+      await expect(errorOf(repository.signTransaction(draftOf([send()]), keyPair, network, undefined, () => {
+        throw stopped;
+      }))).resolves.toBe(stopped);
+    });
+
     it('refuses to sign for a different chain', async () => {
       const { repository } = setup({ chainId: 'other-chain' });
 
