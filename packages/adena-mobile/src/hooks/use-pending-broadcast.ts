@@ -8,7 +8,7 @@ import { Network } from '../domain/network';
 import { BroadcastResult } from '../domain/transaction';
 import { queryKeys } from '../queries/query-keys';
 import { PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
-import { PendingReconciliation, PendingSettlement, SettledPending } from '../services/transaction.service';
+import { PendingReconciliation, PendingSettlement, ReplacementTarget, sameReplacementTarget, SettledPending } from '../services/transaction.service';
 import { PendingBroadcast, pendingScope, usePendingBroadcastStore } from '../stores/pending-broadcast.store';
 import { useToastStore } from '../stores/toast.store';
 import { StatusTone } from '../theme/colors';
@@ -31,8 +31,8 @@ const SETTLED_TOASTS: Record<SettledPending['status'], [string, StatusTone]> = {
 export interface PendingBroadcastGuard {
   // False while a previous send of unknown outcome blocks this account and chain, unless it may be replaced.
   canSend: boolean;
-  // A send now must go through signAndBroadcast's `replacePending` path.
-  replacesPending: boolean;
+  // Set when a send now replaces these records: Review takes it before preparing and sends it as `replacePending`.
+  replacement?: ReplacementTarget;
   notice?: string;
   // Takes over an unknown broadcast outcome; returns false for any other error.
   track: (error: unknown, account: Account, network: Network) => boolean;
@@ -215,11 +215,11 @@ export const usePendingBroadcast = (
       setEntry(key, { ...current, phase: 'checking', round: nextRound++ });
     }
     else if (!current && recorded) {
-      setEntry(key, { accountId, network, phase: 'checking', round: nextRound++, replaceable: false });
+      setEntry(key, { accountId, network, phase: 'checking', round: nextRound++ });
     }
   }, [accountId, network, repository, setEntry]);
 
-  // Keyed by round, so updating `replaceable` mid-round does not restart polling.
+  // Keyed by round, so updating `replacement` mid-round does not restart polling.
   const checkingRound = pending?.phase === 'checking' && scope ? pending.round : null;
 
   useEffect(() => {
@@ -263,12 +263,12 @@ export const usePendingBroadcast = (
         return;
       }
 
-      const replaceable = result.status === 'replaceable';
+      const replacement = result.status === 'replaceable' ? result.target : undefined;
       const exhausted = attempts >= PENDING_POLL_ATTEMPTS;
       const latest = usePendingBroadcastStore.getState().entries[key];
 
-      if (latest && (exhausted || latest.replaceable !== replaceable)) {
-        settle({ ...latest, replaceable, phase: exhausted ? 'unconfirmed' : 'checking' });
+      if (latest && (exhausted || !sameReplacementTarget(latest.replacement, replacement))) {
+        settle({ ...latest, replacement, phase: exhausted ? 'unconfirmed' : 'checking' });
       }
 
       if (!exhausted) {
@@ -327,7 +327,7 @@ export const usePendingBroadcast = (
       }
 
       if (!usePendingBroadcastStore.getState().entries[key] && repository.list(sender.id, sentNetwork.chainId).length > 0) {
-        setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
+        setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++ });
       }
 
       return;
@@ -347,7 +347,7 @@ export const usePendingBroadcast = (
       claims.set(record.id, owned);
     }
 
-    setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++, replaceable: false });
+    setEntry(key, { accountId: sender.id, network: sentNetwork, phase: 'checking', round: nextRound++ });
     showToast('Transaction sent. Waiting for confirmation.', 'info');
   }, [ownerId, repository, setEntry, settleLanded, showToast]);
 
@@ -377,12 +377,12 @@ export const usePendingBroadcast = (
   }, [watch]);
 
   const blocked = Boolean(pending || stored);
-  const replaceable = blocked && Boolean(pending?.replaceable);
+  const replacement = blocked ? pending?.replacement : undefined;
 
   return {
-    canSend: !blocked || replaceable,
-    replacesPending: replaceable,
-    notice: !blocked ? undefined : replaceable ? REPLACEABLE_NOTICE : pending?.phase === 'unconfirmed' ? UNCONFIRMED_NOTICE : PENDING_NOTICE,
+    canSend: !blocked || Boolean(replacement),
+    replacement,
+    notice: !blocked ? undefined : replacement ? REPLACEABLE_NOTICE : pending?.phase === 'unconfirmed' ? UNCONFIRMED_NOTICE : PENDING_NOTICE,
     track,
     trackSubmitted,
     claim,

@@ -1,12 +1,12 @@
 import { TransactionPendingError } from '../../src/core/errors';
 import { Account } from '../../src/domain/account';
 import { Network } from '../../src/domain/network';
-import { BroadcastResult, TransactionDraft } from '../../src/domain/transaction';
+import { BroadcastResult, SignerSequence, TransactionDraft } from '../../src/domain/transaction';
 import { PendingBroadcastRepository } from '../../src/repositories/pending-broadcast.repository';
 import { SignAndBroadcastOptions } from '../../src/services/transaction.service';
 
 // What signAndBroadcast journals before sending; a replacement joins the single record it replaces.
-export const journalPending = (repository: PendingBroadcastRepository, accountId: string, chainId: string, hash: string, replacePending = false): void => {
+export const journalPending = (repository: PendingBroadcastRepository, accountId: string, chainId: string, hash: string, replacePending = false, pin?: SignerSequence): void => {
   if (repository.find(accountId, chainId, hash)) {
     return;
   }
@@ -18,7 +18,7 @@ export const journalPending = (repository: PendingBroadcastRepository, accountId
     return;
   }
 
-  repository.add({ hashes: [hash], accountId, chainId, createdAt: Date.now() });
+  repository.add({ hashes: [hash], accountId, chainId, createdAt: Date.now(), ...pin });
 };
 
 type SignAndBroadcast = (draft: TransactionDraft, account: Account, network: Network, options?: SignAndBroadcastOptions) => Promise<BroadcastResult>;
@@ -31,7 +31,7 @@ export const journaling = (mock: SignAndBroadcast, repository: PendingBroadcastR
     const journaledByMock = new Set(repository.list(account.id, network.chainId).flatMap(record => record.hashes));
     const journal = (hash: string): void => {
       if (!journaledByMock.has(hash)) {
-        journalPending(repository, account.id, network.chainId, hash, options.replacePending);
+        journalPending(repository, account.id, network.chainId, hash, options.replacePending !== undefined);
       }
     };
 
@@ -54,8 +54,9 @@ export const journaling = (mock: SignAndBroadcast, repository: PendingBroadcastR
   };
 
 // SwapService.submit stand-in for a swap only accepted into the mempool, journaled like signAndBroadcast does.
-export const submittedPending = (repository: PendingBroadcastRepository, result: BroadcastResult) =>
+// `pin` is the signed sequence a later replacement review pins to.
+export const submittedPending = (repository: PendingBroadcastRepository, result: BroadcastResult, pin?: SignerSequence) =>
   async (prepared: { account: Account; network: Network }, _fee: unknown, options: SignAndBroadcastOptions = {}): Promise<BroadcastResult> => {
-    journalPending(repository, prepared.account.id, prepared.network.chainId, result.hash, options.replacePending);
+    journalPending(repository, prepared.account.id, prepared.network.chainId, result.hash, options.replacePending !== undefined, pin);
     return result;
   };

@@ -61,13 +61,14 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
 
   // A send claimed on signing like the send screens do, whose broadcast fails only when `fail` is called.
   const sendHeld = async (claim: (hash: string, ...rest: [typeof account, typeof network]) => void, { replacePending = false } = {}) => {
+    const target = replacePending ? env.container.transactionService.replacementTarget(account, network) : undefined;
     const draft = await env.container.transactionService.createTransferDraft({ account, network, token: getNativeTokenFor(network), toAddress: address, amount: '1' });
     const priced = { ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } };
     let reject: ((error: Error) => void) | undefined;
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockImplementationOnce(() => new Promise((_resolve, fail) => {
       reject = fail;
     }));
-    const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { replacePending, onSigned: hash => claim(hash, account, network) }));
+    const sent = catchError(() => env.container.transactionService.signAndBroadcast(priced, account, network, { replacePending: target, onSigned: hash => claim(hash, account, network) }));
 
     for (let tick = 0; tick < 100 && !reject; tick++) {
       await new Promise(resolve => setImmediate(resolve));
@@ -486,7 +487,7 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
       reject = fail;
     }));
     const replacement = catchError(() => env.container.transactionService.signAndBroadcast({ ...draft, fee: { gasWanted: '100000', gasFee: '100ugnot' } }, env.account, env.network, {
-      replacePending: true,
+      replacePending: env.container.transactionService.replacementTarget(env.account, env.network),
       onSigned: hash => owner.result.current.claim(hash, env.account, env.network),
     }));
 

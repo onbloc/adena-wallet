@@ -65,6 +65,14 @@ const EMPTY_FEE: TransactionFee = { gasWanted: '0', gasFee: '' };
 export const PREVIOUS_TRANSACTION_PENDING_MESSAGE = 'A previous transaction is not confirmed yet. Check Activity before sending again.';
 export const PREVIOUS_TRANSACTION_RESOLVED_MESSAGE = 'The previous transaction was already settled. Review the send again.';
 
+// The unconfirmed records a replacement review was shown, and the sequence it signs with.
+export interface ReplacementTarget {
+  accountId: string;
+  chainId: string;
+  records: PendingBroadcastRecord[];
+  pin: SignerSequence;
+}
+
 // Signs with a Ledger account; absent where Ledger cannot be reached (e.g. the Android overlay).
 export interface HardwareSignerSource {
   // `publicKey` is the one stored with the keyring; the device must hold the same key.
@@ -75,8 +83,8 @@ export const LEDGER_OVERLAY_MESSAGE = 'Open Adena to sign with your Ledger accou
 export const LEDGER_GNO_ONLY_MESSAGE = 'Ledger accounts can sign on Gno networks only.';
 
 export interface SignAndBroadcastOptions {
-  // Replace the unconfirmed tx of this account and chain: signed with its sequence, so only one can commit.
-  replacePending?: boolean;
+  // Replace exactly these reviewed records: signed with their sequence, so only one tx can commit.
+  replacePending?: ReplacementTarget;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
   // Called before the preflight and again after the signer's RPC lookups, right before the signature; throwing stops
@@ -97,10 +105,10 @@ export type SettledPending
     | { id: string; status: 'not_included' };
 
 // Combined state of an account and chain after checking every record. none: nothing left. replaceable:
-// every record left is off chain and pinned to the current sequence, so only a replacement with that
-// sequence may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
+// every record left is off chain and pinned to the current sequence, so only a replacement of exactly
+// `target` may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
 export type PendingReconciliation
-  = ({ status: 'none' } | { status: 'replaceable'; sequence: string } | { status: 'pending' })
+  = ({ status: 'none' } | { status: 'replaceable'; target: ReplacementTarget } | { status: 'pending' })
     & { settled: SettledPending[] };
 
 type RecordOutcome = SettledPending | { status: 'replaceable'; sequence: string } | { status: 'pending' };
@@ -412,13 +420,16 @@ export class TransactionService {
     draft: TransactionDraft,
     account: Account,
     network: Network,
-    { replacePending = false, onSigned, beforeSign }: SignAndBroadcastOptions = {},
+    { replacePending, onSigned, beforeSign }: SignAndBroadcastOptions = {},
   ): Promise<BroadcastResult> {
     beforeSign?.();
 
-    const { records: replaced, pin } = replacePending ? this.replacementTarget(account, network) : {};
+    const pin = replacePending?.pin;
 
-    if (!replacePending) {
+    if (replacePending) {
+      this.verifyReplacement(replacePending, account, network);
+    }
+    else {
       this.assertNoPendingBroadcast(account, network);
     }
 
@@ -435,11 +446,9 @@ export class TransactionService {
     // Re-signing the same draft with the same sequence yields the same tx, which is already tracked.
     const alreadyTracked = records.some(record => record.hashes.includes(hash));
 
-    if (replaced && pin) {
+    if (replacePending) {
       // A record added or resolved while signing changes what the pin covers.
-      if (!sameRecords(records, replaced)) {
-        throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, records.length < replaced.length ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
-      }
+      this.assertReplacing(replacePending, account, network, records);
 
       if (!alreadyTracked) {
         // One record keeps its replacements together; with several, the replacement is its own record.
@@ -447,7 +456,7 @@ export class TransactionService {
           this.pendingBroadcasts.update({ ...records[0], hashes: [...records[0].hashes, hash] });
         }
         else {
-          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...pin });
+          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...replacePending.pin });
         }
       }
     }
@@ -564,11 +573,19 @@ export class TransactionService {
 
     // Several unsent records stop the chain from advancing, so they would never settle on their own. A
     // replacement is safe when all are pinned to the current sequence: whichever tx takes it, the rest can't.
-    const pinned = remaining.map(record => outcomes.get(record.id));
-    const sequence = pinned[0]?.status === 'replaceable' ? pinned[0].sequence : undefined;
-    const replaceable = sequence !== undefined && pinned.every(outcome => outcome?.status === 'replaceable' && outcome.sequence === sequence);
+    const first = outcomes.get(remaining[0].id);
+    const sequence = first?.status === 'replaceable' ? first.sequence : undefined;
+    // Each verdict covers only the hashes it looked up: a record whose hashes changed meanwhile was never judged.
+    const replaceable = sequence !== undefined && remaining.every((record) => {
+      const outcome = outcomes.get(record.id);
+      const checked = records.find(item => item.id === record.id);
 
-    return replaceable ? { status: 'replaceable', sequence, settled } : { status: 'pending', settled };
+      return outcome?.status === 'replaceable' && outcome.sequence === sequence && record.sequence === sequence
+        && checked !== undefined && sameHashes(checked, record);
+    });
+
+    // The target is the records the verdict covers, so a review offered by it replaces only these.
+    return replaceable ? { status: 'replaceable', target: this.replacementTarget(account, network), settled } : { status: 'pending', settled };
   }
 
   // Undefined on an RPC error, which keeps every unfound record pending.
@@ -641,8 +658,9 @@ export class TransactionService {
       : { status: 'pending' };
   }
 
-  // A pinned replacement needs every record pinned to one sequence, already checked against the chain.
-  private replacementTarget(account: Account, network: Network): { records: PendingBroadcastRecord[]; pin: SignerSequence } {
+  // The records a replacement may replace; signAndBroadcast then replaces only these, unchanged.
+  // Needs every record pinned to one sequence; signing checks it against the chain.
+  replacementTarget(account: Account, network: Network): ReplacementTarget {
     const records = this.pendingBroadcasts.list(account.id, network.chainId);
     const [first] = records;
 
@@ -656,7 +674,30 @@ export class TransactionService {
 
     const accountNumber = records.find(record => record.accountNumber !== undefined)?.accountNumber;
 
-    return { records, pin: { sequence: first.sequence, accountNumber } };
+    return { accountId: account.id, chainId: network.chainId, records, pin: { sequence: first.sequence, accountNumber } };
+  }
+
+  // Returns the target while the account and chain still hold exactly its records (e.g. once a review is
+  // prepared), and throws otherwise.
+  verifyReplacement(target: ReplacementTarget | undefined, account: Account, network: Network): ReplacementTarget | undefined {
+    if (target) {
+      this.assertReplacing(target, account, network, this.pendingBroadcasts.list(account.id, network.chainId));
+    }
+
+    return target;
+  }
+
+  private assertReplacing(target: ReplacementTarget, account: Account, network: Network, current: PendingBroadcastRecord[]): void {
+    if (target.accountId !== account.id || target.chainId !== network.chainId) {
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE);
+    }
+
+    if (!sameRecords(current, target.records)) {
+      // Only settled records gone: a new review may find nothing left to replace. Anything new stays blocked.
+      const onlyRemoved = current.every(record => target.records.some(item => item.id === record.id && sameRecord(item, record)));
+
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, onlyRemoved ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
+    }
   }
 
   private assertNoPendingBroadcast(account: Account, network: Network): void {
@@ -666,8 +707,14 @@ export class TransactionService {
   }
 }
 
-const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
-  a.sequence === b.sequence && a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+const sameHashes = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
+  a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+
+const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean => a.sequence === b.sequence && sameHashes(a, b);
 
 const sameRecords = (current: PendingBroadcastRecord[], snapshot: PendingBroadcastRecord[]): boolean =>
   current.length === snapshot.length && snapshot.every(record => current.some(item => item.id === record.id && sameRecord(item, record)));
+
+export const sameReplacementTarget = (a: ReplacementTarget | undefined, b: ReplacementTarget | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.chainId === b.chainId
+    && a.pin.sequence === b.pin.sequence && a.pin.accountNumber === b.pin.accountNumber && sameRecords(a.records, b.records));

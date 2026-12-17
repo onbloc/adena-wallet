@@ -27,7 +27,7 @@ import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/c
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
 import { AccountService } from '../../../../src/services/account.service';
 import { KeyringSession } from '../../../../src/services/keyring-session';
-import { PendingReconciliation, TransactionService } from '../../../../src/services/transaction.service';
+import { PendingReconciliation, PREVIOUS_TRANSACTION_PENDING_MESSAGE, ReplacementTarget, TransactionService } from '../../../../src/services/transaction.service';
 import { writeJson } from '../../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
@@ -92,6 +92,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     // The token the chain reports; the listed one unless a test overrides it.
     prepareTransfer: jest.fn(async (input: { token: Token; amount: string; memo: string }): Promise<{ draft: TransactionDraft; token: Token }> => ({ draft: await createTransferDraft(input), token: input.token })),
     onPendingSettled: settlements.onPendingSettled,
+    verifyReplacement: jest.fn((target?: ReplacementTarget, ..._rest: unknown[]) => target),
   };
   const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
   const { Wrapper } = createWrapper({
@@ -551,6 +552,7 @@ describe('SendAmountScreen', () => {
     const delegateTo = (mock: Awaited<ReturnType<typeof setup>>['transactionService'], service: TransactionService): void => {
       mock.signAndBroadcast.mockImplementation((draft, _account, _network, options) => service.signAndBroadcast(draft, ACCOUNT, NETWORK, options as never));
       mock.reconcilePending.mockImplementation(() => service.reconcilePending(ACCOUNT, NETWORK));
+      mock.verifyReplacement.mockImplementation(target => service.verifyReplacement(target, ACCOUNT, NETWORK));
     };
 
     const killedBeforeBroadcast = async () => {
@@ -632,10 +634,60 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
 
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: true, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({
+        replacePending: { accountId: ACCOUNT.id, chainId: NETWORK.chainId, records: [expect.objectContaining({ hashes: ['H:1000000@3'] })], pin: { sequence: '3', accountNumber: '7' } },
+        beforeSign: expect.any(Function),
+        onSigned: expect.any(Function),
+      });
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' }, expect.any(Function));
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
+    });
+
+    it('refuses a reviewed replacement once the reviewed tx settled and a new send took the next sequence', async () => {
+      const { state, chain } = await killedBeforeBroadcast();
+      const repository = new StoragePendingBroadcastRepository(keyValueStore);
+
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '2' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await screen.findByTestId('review-confirm');
+
+      // While the review is open the original commits and another screen sends a tx that is still unknown.
+      repository.remove(ACCOUNT.id, NETWORK.chainId, 'H:1000000@3');
+      state.sequence = '4';
+      repository.add({ hashes: ['NEW'], accountId: ACCOUNT.id, chainId: NETWORK.chainId, createdAt: Date.now(), sequence: '4', accountNumber: '7' });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+
+      expect(await screen.findByText(PREVIOUS_TRANSACTION_PENDING_MESSAGE)).toBeTruthy();
+      expect(chain.signTransaction).toHaveBeenCalledTimes(1);
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(repository.list(ACCOUNT.id, NETWORK.chainId).map(record => record.hashes)).toEqual([['NEW']]);
+    });
+
+    it('never reviews or signs a replacement whose pending tx was replaced while the review was being prepared', async () => {
+      const { state, chain, transactionService } = await killedBeforeBroadcast();
+      const repository = new StoragePendingBroadcastRepository(keyValueStore);
+      const slow = deferred<FeeEstimate>();
+
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+      expect(screen.getByText(REPLACEABLE_NOTICE)).toBeTruthy();
+      transactionService.estimateFee.mockImplementationOnce(() => slow.promise);
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '2' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+
+      // While fees are estimated the original commits and another screen sends a tx that is still unknown.
+      repository.remove(ACCOUNT.id, NETWORK.chainId, 'H:1000000@3');
+      state.sequence = '4';
+      repository.add({ hashes: ['NEW'], accountId: ACCOUNT.id, chainId: NETWORK.chainId, createdAt: Date.now(), sequence: '4', accountNumber: '7' });
+      await act(async () => slow.resolve(ESTIMATE));
+
+      expect(await screen.findByText(PREVIOUS_TRANSACTION_PENDING_MESSAGE)).toBeTruthy();
+      expect(screen.queryByTestId('review-confirm')).toBeNull();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(chain.signTransaction).toHaveBeenCalledTimes(1);
+      expect(chain.broadcastTransaction).toHaveBeenCalledTimes(1);
+      expect(repository.list(ACCOUNT.id, NETWORK.chainId).map(record => record.hashes)).toEqual([['NEW']]);
     });
 
     it('clears the block and allows a normal send once the sequence advanced without the tx', async () => {
@@ -650,7 +702,8 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
       await fireEvent.press(screen.getByTestId('send-review'));
       await fireEvent.press(await screen.findByTestId('review-confirm'));
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: false, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: undefined, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
+      expect(transactionService.verifyReplacement).toHaveBeenLastCalledWith(undefined, ACCOUNT, NETWORK);
       expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined, expect.any(Function));
     });
 

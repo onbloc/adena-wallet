@@ -12,7 +12,7 @@ import { StoragePendingBroadcastRepository } from '../../../src/repositories/pen
 import { getNativeTokenFor } from '../../../src/resources';
 import { AccountService } from '../../../src/services/account.service';
 import { KeyringSession } from '../../../src/services/keyring-session';
-import { TransactionService } from '../../../src/services/transaction.service';
+import { PREVIOUS_TRANSACTION_PENDING_MESSAGE, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE, TransactionService } from '../../../src/services/transaction.service';
 import { writeJson } from '../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { catchError, makeToken, networkById } from '../../helpers/service-fakes';
@@ -38,6 +38,8 @@ const codeOf = async (run: () => unknown) => {
 
 // Every record resolved by one hash, nothing left.
 const settledAs = (status: 'committed' | 'failed', hash: string, id = hash) => ({ status: 'none', settled: [{ id, status, hash }] });
+// A replaceable verdict's target, pinned to the sequence its records were checked against.
+const pinnedTo = (sequence: string) => expect.objectContaining({ pin: expect.objectContaining({ sequence }) });
 
 const estimate = (overrides: Partial<FeeEstimate> = {}): FeeEstimate => ({
   gasUsed: '100000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, ...overrides,
@@ -516,7 +518,12 @@ describe('TransactionService', () => {
         expect(recordOf(env)?.hashes).toEqual([hash]);
         expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
         // Not found and the sequence unused: only a replacement pinned to it may go out, never a second spend.
-        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+        // The verdict carries the records it covers, so a review it offers replaces only these.
+        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({
+          status: 'replaceable',
+          target: { accountId: env.account.id, chainId: env.network.chainId, records: [recordOf(env)], pin: { sequence: '3', accountNumber: '7' } },
+          settled: [],
+        });
       });
 
       it('still drops the record on a rejection that arrives before the deadline', async () => {
@@ -546,7 +553,7 @@ describe('TransactionService', () => {
         await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'replaceable' });
         stallBroadcasts(env);
         jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
-        const replacing = settledOf(env.service.signAndBroadcast({ ...draft, memo: 'edited' }, env.account, env.network, { replacePending: true }));
+        const replacing = settledOf(env.service.signAndBroadcast({ ...draft, memo: 'edited' }, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }));
 
         await untilSent(env, 1);
         const replacement = hashOf(env, env.gno.state.broadcasts[0]);
@@ -568,7 +575,7 @@ describe('TransactionService', () => {
         const chain = env.container.chainRegistry.forNetwork(env.network);
         const sign = jest.spyOn(chain, 'signTransaction');
 
-        await expect(restarted.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+        await expect(restarted.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', target: pinnedTo('3'), settled: [] });
         expect(await codeOf(() => restarted.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
 
         let recordDuringBroadcast: unknown;
@@ -581,7 +588,7 @@ describe('TransactionService', () => {
 
         const edited = { ...draft, memo: 'edited' };
 
-        await expect(restarted.signAndBroadcast(edited, env.account, env.network, { replacePending: true })).resolves.toMatchObject({ committed: true });
+        await expect(restarted.signAndBroadcast(edited, env.account, env.network, { replacePending: restarted.replacementTarget(env.account, env.network) })).resolves.toMatchObject({ committed: true });
         expect(sign).toHaveBeenLastCalledWith(edited, expect.anything(), env.network, { sequence: '3', accountNumber: '7' }, undefined);
         expect(await sign.mock.results.at(-1)!.value).toMatchObject({ sequence: '3' });
         // Both hashes are tracked before the replacement goes out.
@@ -668,10 +675,10 @@ describe('TransactionService', () => {
           throw new InvalidSequenceError('account sequence mismatch');
         };
 
-        expect(await codeOf(() => env.service.signAndBroadcast({ ...draft, memo: 'edited' }, env.account, env.network, { replacePending: true }))).toBe('TRANSACTION_FAILED');
+        expect(await codeOf(() => env.service.signAndBroadcast({ ...draft, memo: 'edited' }, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('TRANSACTION_FAILED');
         expect(recordOf(env)?.hashes).toEqual([original]);
         // The same draft re-signed is the same tx: its rejection keeps the original hash tracked.
-        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
         expect(recordOf(env)?.hashes).toEqual([original]);
         await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual(settledAs('committed', original));
 
@@ -681,7 +688,7 @@ describe('TransactionService', () => {
 
         env.gno.state.transactions[second] = 'committed';
         env.gno.state.sequence = '5';
-        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
         expect(env.gno.state.broadcasts).toEqual([]);
       });
 
@@ -695,7 +702,7 @@ describe('TransactionService', () => {
           throw new InsufficientFeeError('tx already exists in cache');
         };
 
-        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('TRANSACTION_FAILED');
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('TRANSACTION_FAILED');
         expect(recordOf(env)?.hashes).toEqual([original]);
       });
 
@@ -703,16 +710,16 @@ describe('TransactionService', () => {
         const env = await setup();
         const draft = await signedDraft(env);
 
-        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
 
         writeJson(env.keyValueStore, StorageKey.PENDING_BROADCASTS, {
           legacy: { hash: 'LEGACY', accountId: env.account.id, networkId: env.network.id, createdAt: 0 },
         });
-        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+        expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
         expect(env.gno.state.broadcasts).toEqual([]);
 
         // Its tx used a sequence <= the current one, so the current one becomes the bound to pin and compare.
-        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+        await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', target: pinnedTo('3'), settled: [] });
         expect(recordOf(env)).toMatchObject({ hashes: ['LEGACY'], sequence: '3' });
         env.gno.state.sequence = '4';
         await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'none', settled: [{ id: expect.any(String), status: 'not_included' }] });
@@ -750,7 +757,7 @@ describe('TransactionService', () => {
           // Resolving the first leaves the second, and it still blocks a send.
           expect(storedDocument(env)).toContain('CUSTOM');
           expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
-          expect(first).toEqual({ status: 'replaceable', sequence: '4', settled: [{ id: `${env.account.id}:${env.network.id}`, status: 'committed', hash: 'DEFAULT' }] });
+          expect(first).toEqual({ status: 'replaceable', target: pinnedTo('4'), settled: [{ id: `${env.account.id}:${env.network.id}`, status: 'committed', hash: 'DEFAULT' }] });
           expect(recordsOf(env)).toMatchObject([{ hashes: ['CUSTOM'], sequence: '4' }]);
 
           env.gno.state.transactions.CUSTOM = 'failed';
@@ -792,7 +799,7 @@ describe('TransactionService', () => {
           env.gno.state.transactions.LOW = 'committed';
           env.gno.state.sequence = '4';
           await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({
-            status: 'replaceable', sequence: '4', settled: [{ id: 'LOW', status: 'committed', hash: 'LOW' }],
+            status: 'replaceable', target: pinnedTo('4'), settled: [{ id: 'LOW', status: 'committed', hash: 'LOW' }],
           });
           expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
 
@@ -810,10 +817,10 @@ describe('TransactionService', () => {
           env.gno.state.sequence = '3';
           repository.add({ hashes: ['A'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 1, sequence: '3', accountNumber: '7' });
           repository.add({ hashes: ['B'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 2, sequence: '3', accountNumber: '7' });
-          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', target: pinnedTo('3'), settled: [] });
 
           // All three txs share sequence 3, so at most one of them can ever commit.
-          await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true })).resolves.toMatchObject({ committed: true });
+          await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) })).resolves.toMatchObject({ committed: true });
           expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' }, undefined);
           expect(env.gno.state.broadcasts).toHaveLength(1);
           expect(recordsOf(env)).toEqual([]);
@@ -830,11 +837,11 @@ describe('TransactionService', () => {
             [`${env.account.id}:${custom}`]: { hash: 'CUSTOM', accountId: env.account.id, networkId: custom, createdAt: 2 },
           });
 
-          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', sequence: '3', settled: [] });
+          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'replaceable', target: pinnedTo('3'), settled: [] });
           expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network))).toBe('PREVIOUS_TRANSACTION_PENDING');
           expect(env.gno.state.broadcasts).toEqual([]);
 
-          await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true })).resolves.toMatchObject({ committed: true });
+          await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) })).resolves.toMatchObject({ committed: true });
           expect(env.gno.state.broadcasts).toHaveLength(1);
           expect(recordsOf(env)).toEqual([]);
         });
@@ -847,7 +854,7 @@ describe('TransactionService', () => {
           env.gno.state.sequence = '3';
           twoSequences(env);
           await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'pending', settled: [] });
-          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
           expect(sign).not.toHaveBeenCalled();
         });
 
@@ -863,9 +870,108 @@ describe('TransactionService', () => {
             return sign(...args);
           });
 
-          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: true }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) }))).toBe('PREVIOUS_TRANSACTION_PENDING');
           expect(env.gno.state.broadcasts).toEqual([]);
           expect(recordsOf(env).map(record => record.hashes)).toEqual([['A'], ['B']]);
+        });
+      });
+
+      describe('a replacement pinned to what its review showed', () => {
+        const recordsOf = (env: Env) => repositoryOf(env).list(env.account.id, env.network.chainId);
+        const messageOf = async (run: () => unknown) => ((await catchError(run)) as Error | undefined)?.message;
+
+        // Reviewed while the original was off chain with its sequence still current.
+        const reviewReplacement = async (env: Env) => {
+          const draft = await signedDraft(env);
+          const original = await killBeforeBroadcast(env, draft);
+
+          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'replaceable', target: { pin: { sequence: '3' } } });
+
+          return { draft: { ...draft, memo: 'replacement' }, original, reviewed: env.service.replacementTarget(env.account, env.network) };
+        };
+
+        it('refuses it when the reviewed tx settled and a new send took the next sequence before confirming', async () => {
+          const env = await setup();
+          const { draft, original, reviewed } = await reviewReplacement(env);
+
+          env.gno.state.transactions[original] = 'committed';
+          env.gno.state.sequence = '4';
+          await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'none' });
+          // Another screen or a dApp sends a new tx that is still unknown.
+          const added = await killBeforeBroadcast(env, await signedDraft(env));
+          const sign = jest.spyOn(env.service, 'sign');
+
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+          expect(sign).not.toHaveBeenCalled();
+          expect(env.gno.state.broadcasts).toEqual([]);
+          expect(recordsOf(env)).toMatchObject([{ hashes: [added], sequence: '4' }]);
+        });
+
+        it('refuses it when another replacement of the reviewed tx was added before confirming', async () => {
+          const env = await setup();
+          const { draft, original, reviewed } = await reviewReplacement(env);
+          const sign = jest.spyOn(env.service, 'sign');
+
+          repositoryOf(env).update({ ...recordsOf(env)[0], hashes: [original, 'OTHER'] });
+
+          expect(await messageOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed }))).toBe(PREVIOUS_TRANSACTION_PENDING_MESSAGE);
+          expect(sign).not.toHaveBeenCalled();
+          expect(env.gno.state.broadcasts).toEqual([]);
+          expect(recordsOf(env).map(record => record.hashes)).toEqual([[original, 'OTHER']]);
+        });
+
+        it('refuses it when a record pinned to the same sequence was added before confirming', async () => {
+          const env = await setup();
+          const { draft, original, reviewed } = await reviewReplacement(env);
+
+          repositoryOf(env).add({ hashes: ['OTHER'], accountId: env.account.id, chainId: env.network.chainId, createdAt: Date.now() + 1, sequence: '3', accountNumber: '7' });
+
+          expect(await messageOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed }))).toBe(PREVIOUS_TRANSACTION_PENDING_MESSAGE);
+          expect(env.gno.state.broadcasts).toEqual([]);
+          expect(recordsOf(env).map(record => record.hashes)).toEqual([[original], ['OTHER']]);
+        });
+
+        it('asks for a new review when one of the reviewed records settled before confirming', async () => {
+          const env = await setup();
+          const { draft, original, reviewed } = await reviewReplacement(env);
+
+          repositoryOf(env).remove(env.account.id, env.network.chainId, original);
+
+          expect(await messageOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed }))).toBe(PREVIOUS_TRANSACTION_RESOLVED_MESSAGE);
+          expect(env.gno.state.broadcasts).toEqual([]);
+        });
+
+        it('refuses a review taken for another account or chain', async () => {
+          const env = await setup();
+          const { draft, reviewed } = await reviewReplacement(env);
+          const sign = jest.spyOn(env.service, 'sign');
+
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: { ...reviewed, accountId: 'other' } }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: { ...reviewed, chainId: 'other-1' } }))).toBe('PREVIOUS_TRANSACTION_PENDING');
+          expect(sign).not.toHaveBeenCalled();
+          expect(env.gno.state.broadcasts).toEqual([]);
+        });
+
+        it('signs with the reviewed sequence when nothing changed and can be confirmed again after a rejection', async () => {
+          const env = await setup();
+          const { draft, original, reviewed } = await reviewReplacement(env);
+          const sign = jest.spyOn(env.service, 'sign');
+
+          env.gno.provider.sendTransaction = async () => {
+            throw new InsufficientFeeError('fee too low');
+          };
+
+          expect(await codeOf(() => env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed }))).toBe('TRANSACTION_FAILED');
+          expect(recordsOf(env).map(record => record.hashes)).toEqual([[original]]);
+
+          env.gno.provider.sendTransaction = async (encoded: string) => {
+            env.gno.state.broadcasts.push(encoded);
+            return { hash: 'HASH', height: '42', deliver_tx: { ResponseBase: { Data: null } }, check_tx: {} } as never;
+          };
+
+          await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed })).resolves.toMatchObject({ committed: true });
+          expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' }, undefined);
+          expect(recordsOf(env)).toEqual([]);
         });
       });
     });
@@ -953,5 +1059,32 @@ describe('TransactionService.signAndBroadcast onSigned', () => {
     expect(sign).not.toHaveBeenCalled();
     expect(env.gno.state.broadcasts).toEqual([]);
     expect(recordOf(env)).toBeUndefined();
+  });
+});
+
+describe('TransactionService.reconcilePending replaceable verdict', () => {
+  it('stays pending when a checked record gets another hash before the verdict', async () => {
+    const env = await setup();
+    const repository = new StoragePendingBroadcastRepository(env.keyValueStore);
+    const lookup = env.gno.provider.getTransaction;
+    let lookupsOfB = 0;
+
+    env.gno.state.sequence = '3';
+    const a = repository.add({ hashes: ['A'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 1, sequence: '3', accountNumber: '7' });
+
+    repository.add({ hashes: ['B'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 2, sequence: '3', accountNumber: '7' });
+    // A replacement of A is journaled after A was judged, while B is still being checked.
+    env.gno.provider.getTransaction = async (hash: string) => {
+      if (hash === 'B' && ++lookupsOfB === 2) {
+        repository.update({ ...a, hashes: ['A', 'A2'] });
+      }
+
+      return lookup(hash);
+    };
+
+    await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'pending', settled: [] });
+    expect(repository.list(env.account.id, env.network.chainId).map(record => record.hashes)).toEqual([['A', 'A2'], ['B']]);
+    // Checked again as a whole, the new version gets its own verdict.
+    await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'replaceable' });
   });
 });

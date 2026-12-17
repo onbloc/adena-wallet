@@ -20,6 +20,7 @@ import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useNftTokenUriQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
+import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { compareAmount, formatTokenAmount } from '../../../utils/amount';
 
@@ -30,8 +31,8 @@ interface PreparedNftTransfer {
   toAddress: string;
   draft: TransactionDraft;
   estimate: FeeEstimate;
-  // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
-  replacesPending?: boolean;
+  // The unconfirmed records this review replaces; the send is refused if they changed since.
+  replacement?: ReplacementTarget;
 }
 
 export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendNft'>): ReactElement => {
@@ -77,7 +78,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
   // Results are applied through per-call callbacks, which reset() detaches, so an edit discards an in-flight estimate.
   const prepare = useMutation({
-    mutationFn: async (): Promise<PreparedNftTransfer> => {
+    // `replacement` is taken when Review is pressed, so preparing it cannot pick up records that changed meanwhile.
+    mutationFn: async (replacement?: ReplacementTarget): Promise<PreparedNftTransfer> => {
       if (!account || !toAddress || !valid) {
         throw new Error('Enter a valid recipient');
       }
@@ -87,8 +89,9 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       }
 
       const draft = nftService.createTransferDraft(account, network, item, toAddress);
+      const estimate = await transactionService.estimateFee(draft, account, network);
 
-      return { account, network, toAddress, draft, estimate: await transactionService.estimateFee(draft, account, network) };
+      return { account, network, toAddress, draft, estimate, replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -182,7 +185,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       signingRef.current = true;
       latestRecipientRef.current = toAddress;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
-        replacePending: prepared.replacesPending,
+        replacePending: prepared.replacement,
         beforeSign: assertSendable,
         // Registered once journaled, before the broadcast: the poll can settle it before the response arrives.
         onSigned: (hash) => {
@@ -227,14 +230,14 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       return;
     }
 
-    prepare.mutate(undefined, {
+    prepare.mutate(pendingBroadcast.replacement, {
       onSuccess: (result) => {
         if (draftPin.isAbandoned()) {
           return;
         }
 
         feeSelection.reset();
-        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+        setPrepared(result);
       },
     });
   };

@@ -82,6 +82,7 @@ const setup = async ({ origin = ORIGIN, gated = false }: { origin?: SendOrigin; 
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
     onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
+    verifyReplacement: (target?: unknown) => target,
   };
   const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
   const pendingBroadcastRepository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore());

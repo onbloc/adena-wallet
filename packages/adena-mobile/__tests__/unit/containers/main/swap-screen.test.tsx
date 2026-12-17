@@ -12,7 +12,7 @@ import { queryKeys } from '../../../../src/queries/query-keys';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../../src/repositories/chain/gno/gno-provider';
 import { BiometricOutcome } from '../../../../src/security/memory-secure-store';
 import { SWAP_QUOTE_TTL_MS, SwapMaxResult } from '../../../../src/services/swap.service';
-import { PREVIOUS_TRANSACTION_RESOLVED_MESSAGE, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
+import { PREVIOUS_TRANSACTION_PENDING_MESSAGE, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { GnoswapFakeOptions, GNS, installGnoswapFakes, qeval, WUGNOT } from '../../../helpers/gnoswap-fakes';
@@ -812,17 +812,18 @@ describe('SwapScreen', () => {
     let phase: 'replaceable' | 'committed' = 'replaceable';
     let rejectReplacement!: (error: unknown) => void;
 
-    jest.spyOn(env.container.swapService, 'submit')
-      .mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }))
+    const submit = jest.spyOn(env.container.swapService, 'submit')
+      .mockImplementationOnce(submittedPending(env.container.pendingBroadcastRepository, { hash: 'SUBMITTED', height: '0', committed: false }, { sequence: '3', accountNumber: '7' }))
       .mockReturnValueOnce(new Promise((_, reject) => {
         rejectReplacement = reject;
       }));
+
     jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => {
       const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
 
       return phase === 'committed' && record
         ? { status: 'none', settled: [{ id: record.id, status: 'committed', hash: 'SUBMITTED' }] }
-        : { status: 'replaceable', sequence: '3', settled: [] };
+        : { status: 'replaceable', target: env.container.transactionService.replacementTarget(account, network), settled: [] };
     });
     await pickGns();
     await typeAmount('1');
@@ -833,12 +834,57 @@ describe('SwapScreen', () => {
     await fireEvent.press(screen.getByTestId('swap-pending-close'));
 
     await press('Review');
-    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    const confirm = await screen.findByTestId('review-confirm', undefined, LOOKUP);
+    const [record] = env.container.pendingBroadcastRepository.list(account.id, network.chainId);
+
+    // Another replacement lands after the review opened; the confirm still carries what the review was shown.
+    env.container.pendingBroadcastRepository.update({ ...record, hashes: [...record.hashes, 'OTHER'] });
+    await fireEvent.press(confirm);
+    expect(submit.mock.calls[1][2]?.replacePending).toEqual({
+      accountId: account.id, chainId: network.chainId, records: [expect.objectContaining({ hashes: ['SUBMITTED'] })], pin: { sequence: '3', accountNumber: '7' },
+    });
     phase = 'committed';
     await waitFor(() => expect(toastMessage()).toBe('Swapped 1 GNOT for ~4.15136 GNS.'), { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
     expect(screen.getByTestId('review-confirm')).toBeTruthy();
     await act(async () => rejectReplacement(new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE)));
     expect(await screen.findByText(PREVIOUS_TRANSACTION_RESOLVED_MESSAGE, undefined, LOOKUP)).toBeTruthy();
+  }, 20_000);
+
+  it('never reviews or submits a replacement whose pending swap was replaced while the review was being prepared', async () => {
+    const { env, account, network } = await setup();
+    const repository = env.container.pendingBroadcastRepository;
+    const prepareSwap = env.container.swapService.prepare.bind(env.container.swapService);
+    let release!: () => void;
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+
+    const submit = jest.spyOn(env.container.swapService, 'submit')
+      .mockImplementationOnce(submittedPending(repository, { hash: 'SUBMITTED', height: '0', committed: false }, { sequence: '3', accountNumber: '7' }));
+
+    jest.spyOn(env.container.transactionService, 'reconcilePending').mockImplementation(async () => (
+      { status: 'replaceable', target: env.container.transactionService.replacementTarget(account, network), settled: [] }));
+    await pickGns();
+    await typeAmount('1');
+    await screen.findByText('4.15136', undefined, LOOKUP);
+    await press('Review');
+    await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+    await screen.findByText(REPLACEABLE_NOTICE, undefined, { timeout: PENDING_POLL_INTERVAL_MS + 2000 });
+    await fireEvent.press(screen.getByTestId('swap-pending-close'));
+
+    jest.spyOn(env.container.swapService, 'prepare').mockImplementationOnce(async (input) => {
+      await held;
+      return prepareSwap(input);
+    });
+    await press('Review');
+    // While the review is prepared the swap commits and another screen sends a tx that is still unknown.
+    repository.remove(account.id, network.chainId, 'SUBMITTED');
+    repository.add({ hashes: ['NEW'], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), sequence: '3', accountNumber: '7' });
+    await act(async () => release());
+
+    expect(await screen.findByText(PREVIOUS_TRANSACTION_PENDING_MESSAGE, undefined, LOOKUP)).toBeTruthy();
+    expect(screen.queryByTestId('review-confirm')).toBeNull();
+    expect(submit).toHaveBeenCalledTimes(1);
   }, 20_000);
 
   it('stores a swap with an unknown outcome for its account and network, so it stays blocked after a restart', async () => {
@@ -1352,7 +1398,7 @@ describe.each([
         }
 
         if (!chain.landed) {
-          return record.hashes.includes('REPLACEMENT') ? { status: 'pending', settled: [] } : { status: 'replaceable', sequence: '3', settled: [] };
+          return record.hashes.includes('REPLACEMENT') ? { status: 'pending', settled: [] } : { status: 'replaceable', target: testEnv.container.transactionService.replacementTarget(sender, current), settled: [] };
         }
 
         repository.remove(sender.id, current.chainId, chain.landed);
@@ -1374,7 +1420,9 @@ describe.each([
     await press('Review');
     await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
     expect(await screen.findByText('Swap pending', undefined, LOOKUP)).toBeTruthy();
-    expect(jest.mocked(rendered.env.container.swapService.submit).mock.calls[0][2]).toMatchObject({ replacePending: true });
+    expect(jest.mocked(rendered.env.container.swapService.submit).mock.calls[0][2]).toMatchObject({
+      replacePending: { records: [expect.objectContaining({ hashes: ['ORIGINAL'] })], pin: { sequence: '3', accountNumber: '7' } },
+    });
 
     return { ...rendered, chain };
   };
@@ -1430,7 +1478,7 @@ describe.each([
       let response!: { resolve: (result: BroadcastResult) => void; reject: (error: unknown) => void };
 
       jest.spyOn(env.container.swapService, 'submit')
-        .mockImplementationOnce(submittedPending(repository, { hash: 'SUBMITTED', height: '0', committed: false }))
+        .mockImplementationOnce(submittedPending(repository, { hash: 'SUBMITTED', height: '0', committed: false }, { sequence: '3', accountNumber: '7' }))
         // Like TransactionService, the replacement's hash joins this screen's record and is reported once journaled.
         .mockImplementationOnce((_prepared, _fee, options?: SignAndBroadcastOptions) => {
           const [record] = repository.list(account.id, network.chainId);
@@ -1449,7 +1497,7 @@ describe.each([
         }
 
         if (!landed) {
-          return { status: 'replaceable', sequence: '3', settled: [] };
+          return { status: 'replaceable', target: env.container.transactionService.replacementTarget(account, network), settled: [] };
         }
 
         repository.remove(account.id, network.chainId, 'REPLACEMENT');
