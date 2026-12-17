@@ -196,7 +196,8 @@ export class WalletService {
       mnemonic: normalizeMnemonic(mnemonic),
       createdAt: Date.now(),
       // Kept in the vault so a lost account list (e.g. an iOS reinstall) rebuilds these indexes, not just 0.
-      ...(hdIndexes?.length && { hdIndexes: indexes }),
+      hdIndexes: indexes,
+      hdIndexesTracked: true,
     };
     const epoch = this.keyringSession.epoch;
 
@@ -449,6 +450,7 @@ export class WalletService {
 
     try {
       await this.restoreMissingAccounts(content.keyrings);
+      await this.followRecordedHdIndexes(content.keyrings);
     }
     catch (error) {
       // A failed unlock must not leave decrypted keyrings or the vault key in memory behind a locked UI.
@@ -462,28 +464,55 @@ export class WalletService {
     this.assertCurrentOrForget(opened);
   }
 
-  // Adds listed HD indexes the vault lacks: a vault written before they were kept, or a change cut off between the
-  // vault and the list. Never removes one, since a list cut short (e.g. a stopped write) must not shrink the vault.
+  // A tracked record is the committed HD layout, so an add or removal stopped after its vault write is finished here:
+  // the list gains the recorded indexes it lacks and drops the ones the record no longer has. Same result as a rebuild
+  // from the vault after the list was lost.
+  private async followRecordedHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
+    for (const keyring of keyrings) {
+      const recorded = recordedHdIndexes(keyring);
+
+      if (keyring.type !== KeyringType.HD_WALLET || !keyring.hdIndexesTracked || recorded.length === 0) {
+        continue;
+      }
+
+      const listed = this.accountService.getKeyAccounts().filter(account => account.keyringId === keyring.id);
+      const unlisted = recorded.filter(hdIndex => !listed.some(account => account.hdIndex === hdIndex));
+
+      if (unlisted.length > 0) {
+        await this.accountService.appendHdAccounts(keyring.id, unlisted.map(hdIndex => ({ hdIndex, name: `Account ${hdIndex + 1}` })));
+      }
+
+      for (const account of listed.filter(item => !recorded.includes(item.hdIndex))) {
+        // A key already listed under another keyring is not added again; the keyring keeps at least one account.
+        if (this.accountService.planRemoval(account.id).keyringEmpty) {
+          continue;
+        }
+
+        this.accountService.removeAccount(account.id);
+        this.accountScopedData.forEach(store => store.removeAccount(account.id));
+      }
+    }
+  }
+
+  // Records the list into phrase keyrings written before their indexes were tracked (once; tracked from then on).
   private async recordHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
     const accounts = this.accountService.getKeyAccounts();
-    const missing = new Map<string, { add: number[] }>();
+    const untracked = new Map<string, { listed: number[] }>();
 
     for (const keyring of keyrings) {
-      if (keyring.type !== KeyringType.HD_WALLET) {
+      if (keyring.type !== KeyringType.HD_WALLET || keyring.hdIndexesTracked) {
         continue;
       }
 
       const listed = accounts.filter(account => account.keyringId === keyring.id).map(account => account.hdIndex);
-      // Without a record the vault stands for index 0 alone.
-      const recorded = keyring.hdIndexes ? recordedHdIndexes(keyring) : [0];
 
-      if (listed.some(hdIndex => !recorded.includes(hdIndex))) {
-        missing.set(keyring.id, { add: listed });
+      if (listed.length > 0) {
+        untracked.set(keyring.id, { listed });
       }
     }
 
-    if (missing.size > 0) {
-      await this.vaultService.updateHdIndexes(missing);
+    if (untracked.size > 0) {
+      await this.vaultService.updateHdIndexes(untracked);
     }
   }
 
@@ -826,8 +855,9 @@ export class WalletService {
       throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This recovery phrase is already added');
     }
 
+    // The first account sits at index 0.
     return this.addKeyring(
-      { id: createId(), type: KeyringType.HD_WALLET, mnemonic: normalizeMnemonic(mnemonic), createdAt: Date.now() },
+      { id: createId(), type: KeyringType.HD_WALLET, mnemonic: normalizeMnemonic(mnemonic), hdIndexes: [0], hdIndexesTracked: true, createdAt: Date.now() },
       accountName,
       options,
     );
@@ -872,12 +902,12 @@ export class WalletService {
       else {
         await this.vaultService.verifyPassword(password);
 
-        // The vault drops the index too, so a lost account list does not bring the account back. A Ledger keyring
-        // keeps listing every account read from the device, so removing one leaves its record alone.
+        // The vault commits the removal first; a stop before the list write is finished on the next unlock. A Ledger
+        // keyring keeps listing every account read from the device, so removing one leaves its record alone.
         if (removed.keyringType === KeyringType.HD_WALLET) {
-          const remaining = this.accountService.getKeyAccounts().filter(account => account.keyringId === removed.keyringId && account.id !== removed.id);
+          const listed = this.accountService.getKeyAccounts().filter(account => account.keyringId === removed.keyringId).map(account => account.hdIndex);
 
-          await this.vaultService.updateHdIndexes(new Map([[removed.keyringId, { add: remaining.map(account => account.hdIndex), remove: removed.hdIndex }]]));
+          await this.vaultService.updateHdIndexes(new Map([[removed.keyringId, { listed, remove: removed.hdIndex }]]));
         }
       }
 
@@ -955,10 +985,10 @@ const withRestoredHdIndexes = (keyring: KeyringRecord, accounts: RestoreWalletIn
     return keyring;
   }
 
-  const { hdIndexes: _ignored, ...rest } = keyring;
+  const { hdIndexes: _ignored, hdIndexesTracked: _untracked, ...rest } = keyring;
   const hdIndexes = accounts.filter(account => account.keyringId === keyring.id).map(account => account.hdIndex);
 
-  return hdIndexes.length > 0 ? { ...rest, hdIndexes } : rest;
+  return hdIndexes.length > 0 ? { ...rest, hdIndexes, hdIndexesTracked: true } : rest;
 };
 
 const isValidKeyringContent = (keyring: KeyringRecord): boolean => {

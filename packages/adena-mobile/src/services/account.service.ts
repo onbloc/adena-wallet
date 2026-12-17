@@ -33,7 +33,7 @@ export interface AppendAccountOptions {
 
 // Where the HD indexes of each phrase keyring are kept besides the account list (the vault).
 export interface HdIndexStore {
-  updateHdIndexes(updates: ReadonlyMap<string, { add?: number[]; remove?: number }>): Promise<unknown>;
+  updateHdIndexes(updates: ReadonlyMap<string, { listed: number[]; add?: number; remove?: number }>): Promise<unknown>;
 }
 
 const lowestUnusedIndex = (accounts: KeyAccount[]): number => {
@@ -188,7 +188,7 @@ export class AccountService {
   }
 
   // Derives the account at the lowest free index of an HD keyring (requires an unlocked session), so indexes
-  // skipped on a sparse import stay reachable. The vault records the new index first; if that fails, nothing is added.
+  // skipped on a sparse import stay reachable. The vault commits the new index first; if that fails, nothing is added.
   createAccount(keyringId: string, keyringType: KeyringType, name?: string): Promise<KeyAccount> {
     return this.mutations.run(() => this.addKeyAccount(keyringId, keyringType, name, {}, true));
   }
@@ -242,11 +242,11 @@ export class AccountService {
     }
 
     if (recordHdIndex && keyringType === KeyringType.HD_WALLET && this.hdIndexStore) {
-      const hdIndexes = [...accounts.filter(isKeyAccount).filter(account => account.keyringId === keyringId).map(account => account.hdIndex), hdIndex];
+      const listed = accounts.filter(isKeyAccount).filter(account => account.keyringId === keyringId).map(account => account.hdIndex);
 
-      await this.hdIndexStore.updateHdIndexes(new Map([[keyringId, { add: hdIndexes }]]));
+      await this.hdIndexStore.updateHdIndexes(new Map([[keyringId, { listed, add: hdIndex }]]));
 
-      // A lock during the write wins; the index stays recorded, so a lost list may bring it back.
+      // A lock during the write wins here; the index is committed, so the next unlock lists it.
       if (this.keyringSession.epoch !== epoch) {
         throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
       }

@@ -162,7 +162,8 @@ describe('WalletService', () => {
 
       wallet.lock();
       keyValueStore.clearAll();
-      jest.spyOn(accounts, 'appendAccount').mockRejectedValueOnce(new Error('Storage write failed'));
+      // The phrase records index 0, so it is rebuilt from its recorded indexes.
+      jest.spyOn(accounts, 'appendHdAccounts').mockRejectedValueOnce(new Error('Storage write failed'));
       await expect(wallet.unlock(TEST_PASSWORD)).rejects.toThrow('Storage write failed');
       expect(container.keyringSession.isUnlocked()).toBe(false);
       expect(await wallet.getStatus()).toBe('locked');

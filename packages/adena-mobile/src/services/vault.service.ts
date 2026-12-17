@@ -11,7 +11,9 @@ import { SerialQueue } from '../utils/serial-queue';
 import { PasswordAttemptLimiter } from './password-attempt-limiter';
 
 export interface HdIndexUpdate {
-  add?: number[];
+  // The keyring's listed indexes, in list order: the starting layout of a record that does not track its indexes yet.
+  listed: number[];
+  add?: number;
   remove?: number;
 }
 
@@ -175,8 +177,8 @@ export class VaultService {
     });
   }
 
-  // Adds HD indexes to each listed phrase keyring's record and drops `remove`, with the session key. `add` is in list
-  // order and leads; recorded indexes the list lacks follow. Only an explicit removal takes an index out.
+  // Commits an HD layout change to each listed phrase keyring's record, with the session key. A tracked record changes
+  // from what it holds; an older one starts from `listed`. Either way the record is tracked afterwards.
   updateHdIndexes(updates: ReadonlyMap<string, HdIndexUpdate>): Promise<VaultContent> {
     return this.updateWithSessionKey((content) => {
       const phrases = new Set(content.keyrings.filter(keyring => keyring.type === KeyringType.HD_WALLET).map(keyring => keyring.id));
@@ -194,10 +196,11 @@ export class VaultService {
             return keyring;
           }
 
-          const hdIndexes = [...new Set([...(update.add ?? []).filter(isHdIndex), ...recordedHdIndexes(keyring)])]
-            .filter(hdIndex => hdIndex !== update.remove);
+          const base = keyring.hdIndexesTracked ? recordedHdIndexes(keyring) : update.listed;
+          const hdIndexes = [...new Set([...base, ...(update.add === undefined ? [] : [update.add])])]
+            .filter(hdIndex => isHdIndex(hdIndex) && hdIndex !== update.remove);
 
-          return { ...keyring, hdIndexes };
+          return { ...keyring, hdIndexes, hdIndexesTracked: true };
         }),
       };
     });
