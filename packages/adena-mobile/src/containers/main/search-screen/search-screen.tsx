@@ -58,8 +58,10 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     retry: false,
     staleTime: 30_000,
   });
-  const resolvingUser = network.family === ChainFamily.GNO && looksLikeUsername(term) && (usernameTerm !== term || usernameQuery.isFetching);
-  const resolvedUser = usernameTerm === term && looksLikeUsername(term) && usernameQuery.data?.username ? usernameQuery.data : undefined;
+  // Compared with the live input, so an edit drops the previous user at once instead of after the debounce.
+  const current = query.trim();
+  const resolvingUser = network.family === ChainFamily.GNO && looksLikeUsername(current) && (usernameTerm !== current || usernameQuery.isFetching);
+  const resolvedUser = usernameTerm === current && looksLikeUsername(current) && usernameQuery.data?.username ? usernameQuery.data : undefined;
   const needle = term.toLowerCase();
   const tokenList = useTokenListQuery(account, network);
   const registry = useTokenRegistryQuery(network);

@@ -185,9 +185,11 @@ describe('SearchScreen', () => {
       await settleUsername();
       expect(await screen.findByTestId('search-username-result')).toBeTruthy();
 
+      // Gone as soon as the input changes, before either debounce passes.
       await type('gnomes');
-      await settle();
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
 
+      await settle();
       expect(screen.queryByTestId('search-username-result')).toBeNull();
     });
 
