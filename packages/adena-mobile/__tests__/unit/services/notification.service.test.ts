@@ -120,6 +120,38 @@ describe('NotificationService', () => {
       expect(registrations.at(-1)?.registration.subscriptions).toHaveLength(1);
     });
 
+    it('reports the removal as pending until a failed unregister succeeds on a later sync', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn();
+
+      await service.setEnabled(true);
+      service.subscribe(listener);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+      expect(service.getSettings().enabled).toBe(false);
+      expect(service.isRemovalPending()).toBe(true);
+
+      listener.mockClear();
+      await service.sync();
+      expect(api.unregister).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+      expect(listener).toHaveBeenCalled();
+      expect(api.register).toHaveBeenCalledTimes(1);
+    });
+
+    it('is not pending once turned back on, or when nothing was registered', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      expect(service.isRemovalPending()).toBe(false);
+      await service.setEnabled(true);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+
+      await service.setEnabled(true);
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
     it('needs push permission', async () => {
       const { service, api } = await setup(NotificationPermission.DENIED, () => [TOPIC_A]);
 

@@ -96,6 +96,11 @@ export class NotificationService {
     return this.repository.getSettings();
   }
 
+  // Turned off here but not yet confirmed by the server: the old registration, relay topics included, may still deliver.
+  isRemovalPending(): boolean {
+    return !this.repository.getSettings().enabled && this.repository.mayBeRegistered();
+  }
+
   getPermission(): Promise<NotificationPermission> {
     return this.messaging.getPermission();
   }
@@ -203,6 +208,10 @@ export class NotificationService {
 
   private update(patch: Parameters<NotificationSettingRepository['updateSettings']>[0]): void {
     this.repository.updateSettings(patch);
+    this.notify();
+  }
+
+  private notify(): void {
     this.listeners.forEach(listener => listener());
   }
 
@@ -236,6 +245,7 @@ export class NotificationService {
       await this.api.unregister(this.identity());
       this.repository.setSyncedFingerprint(null);
       this.repository.setMayBeRegistered(false);
+      this.notify();
       return;
     }
 
@@ -263,6 +273,7 @@ export class NotificationService {
     await this.messaging.deleteToken();
     this.repository.setSyncedFingerprint(null);
     this.repository.setMayBeRegistered(false);
+    this.notify();
   }
 
   private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
