@@ -30,7 +30,7 @@ export interface CloudBackupStore {
   read(name: string): Promise<string>;
   // Creates the file in one step and verifies the stored copy; never replaces an existing file.
   write(name: string, contents: string): Promise<void>;
-  // Succeeds when the file is already gone.
+  // Succeeds only once the provider no longer lists the file (also when it was already gone); fails while it is still syncing.
   remove(name: string): Promise<void>;
   // Whether a written file reached the cloud; rejects with the upload error (e.g. CLOUD_BACKUP_QUOTA).
   uploadStatus(name: string): Promise<UploadState>;
