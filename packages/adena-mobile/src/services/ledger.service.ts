@@ -207,6 +207,8 @@ export class LedgerService implements HardwareSignerSource {
   connect(device: LedgerDevice, token?: LedgerCancelToken): Promise<LedgerDevice> {
     return this.run(this.timing.connectMs, token, async (isCurrent) => {
       await this.assertBluetoothReady();
+      // Settled while checking: the open link may be a newer request's by now.
+      this.assertCurrent(isCurrent);
 
       if (this.connection?.device.id === device.id) {
         return this.connection.device;
@@ -307,6 +309,8 @@ export class LedgerService implements HardwareSignerSource {
     }
 
     await this.assertBluetoothReady();
+    // Settled while checking: the open link may be a newer request's by now.
+    this.assertCurrent(isCurrent);
     await this.dropConnection();
     return this.open(deviceId, isCurrent);
   }
@@ -399,6 +403,7 @@ export class LedgerService implements HardwareSignerSource {
       }
 
       // Another Ledger is linked: try the account's own first; the last device stays next in line.
+      this.assertCurrent(isCurrent);
       await this.dropConnection();
     }
 

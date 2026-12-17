@@ -427,6 +427,44 @@ describe('LedgerService', () => {
       expect(service.connectedDevice?.id).toBe(FAKE_DEVICE.id);
     });
 
+    describe('a request cancelled while Bluetooth is checked leaves the next request\'s link open', () => {
+      const OTHER_DEVICE = { id: 'nano-x-9f8e', name: 'Nano X 9F8E' };
+
+      it.each<[string, (service: LedgerService, token: LedgerCancelToken) => Promise<unknown>]>([
+        ['a page read', (service, token) => service.loadAccounts(0, 1, token, FAKE_DEVICE)],
+        ['a device pick', (service, token) => service.connect(FAKE_DEVICE, token)],
+        ['a signature', (service, token) => {
+          token.onCancel(() => service.cancel());
+          return service.sign({ hdIndex: 0, publicKey: 'x', deviceId: FAKE_DEVICE.id }, SIGN_BYTES);
+        }],
+      ])('%s', async (_label, start) => {
+        const { service, bluetooth } = await setup();
+        const requestPermissions = bluetooth.factory.requestPermissions;
+        let release: () => void = () => undefined;
+
+        bluetooth.control.devices = [FAKE_DEVICE, OTHER_DEVICE];
+        await service.connect(OTHER_DEVICE);
+        // The stale request's Bluetooth check answers only after the next request linked its device.
+        bluetooth.factory.requestPermissions = () => new Promise((resolve) => {
+          bluetooth.factory.requestPermissions = requestPermissions;
+          release = () => resolve(BluetoothPermission.GRANTED);
+        });
+
+        const token = new LedgerCancelToken();
+        const stale = start(service, token);
+
+        await new Promise(resolve => setTimeout(resolve, 10));
+        token.cancel();
+        expect(await kindOf(stale)).toBe(LedgerErrorKind.CANCELLED);
+        await service.connect(OTHER_DEVICE);
+        release();
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        expect(service.connectedDevice?.id).toBe(OTHER_DEVICE.id);
+        expect(bluetooth.control.connections.filter(connection => !connection.closed()).map(connection => connection.device.id)).toEqual([OTHER_DEVICE.id]);
+      });
+    });
+
     it('needs a connection to read accounts', async () => {
       const { service } = await setup();
 
