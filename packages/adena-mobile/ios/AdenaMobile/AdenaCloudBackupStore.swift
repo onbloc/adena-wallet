@@ -258,14 +258,19 @@ public final class AdenaCloudBackupStore: NSObject {
     var deleted = false
     for target in [url, Self.placeholderURL(of: url)] where fileManager.fileExists(atPath: target.path) {
       var removeError: Error?
-      try coordinate { coordinator, coordinationError in
-        coordinator.coordinate(writingItemAt: target, options: .forDeleting, error: coordinationError) { deleteURL in
-          do {
-            try self.fileManager.removeItem(at: deleteURL)
-          } catch {
-            removeError = error
+      do {
+        try coordinate { coordinator, coordinationError in
+          coordinator.coordinate(writingItemAt: target, options: .forDeleting, error: coordinationError) { deleteURL in
+            do {
+              try self.fileManager.removeItem(at: deleteURL)
+            } catch {
+              removeError = error
+            }
           }
         }
+      } catch {
+        // Coordination itself can fail with no-such-file before the accessor runs.
+        removeError = error
       }
       if let removeError {
         // Gone meanwhile (e.g. the placeholder turned into the downloaded file): the next pass checks again.
