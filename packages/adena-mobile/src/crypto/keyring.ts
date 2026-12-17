@@ -16,8 +16,10 @@ export type KeyringType = (typeof KeyringType)[keyof typeof KeyringType];
 // Secret keyring material. Only ever persisted inside the encrypted vault.
 export type KeyringRecord
   // `seed` caches the BIP39 seed (hex) so unlocking skips PBKDF2; older records may lack it.
-  // `hdIndexes` lists the accounts picked when the phrase was imported, for rebuilding a lost account list.
-  = | { id: string; type: typeof KeyringType.HD_WALLET; mnemonic: string; seed?: string; hdIndexes?: number[]; createdAt: number }
+  // `hdIndexes` lists the indexes the phrase has accounts at. With `hdIndexesTracked` it is the committed layout: every
+  // add and removal writes it first and unlock makes the account list follow it. Older records may lack it (index 0)
+  // or hold only the indexes picked on import; unlock records the list into those once.
+  = | { id: string; type: typeof KeyringType.HD_WALLET; mnemonic: string; seed?: string; hdIndexes?: number[]; hdIndexesTracked?: boolean; createdAt: number }
     | { id: string; type: typeof KeyringType.PRIVATE_KEY; privateKey: string; createdAt: number }
     | LedgerKeyringRecord;
 
@@ -185,6 +187,10 @@ export const isValidLedgerAccounts = (accounts: unknown): accounts is LedgerKeyr
 
   return indexes.size === accounts.length && keys.size === accounts.length;
 };
+
+// The valid, distinct HD indexes a phrase keyring recorded, in order; an invalid entry is skipped, not the whole list.
+export const recordedHdIndexes = (record: KeyringRecord): number[] =>
+  record.type === KeyringType.HD_WALLET ? [...new Set((record.hdIndexes ?? []).filter(isHdIndex))] : [];
 
 export const hasCachedSeed = (record: KeyringRecord): boolean => record.type !== KeyringType.HD_WALLET || Boolean(record.seed);
 

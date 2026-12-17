@@ -640,12 +640,14 @@ describe('CloudBackupService', () => {
   });
 
   // A phrase's first key also imported on its own; after general storage was lost only one account holds it.
+  // An older version changed only the account list, so the vault records no HD indexes: the phrase rebuilds index 0
+  // and the imported key gets no account.
   const sharedKeyWallet = async () => {
     const source = await setup();
     const { container, account } = source;
 
-    await container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET, 'Second');
-    await container.walletService.removeAccount(account.id, TEST_PASSWORD);
+    await container.accountService.runExclusive(() => container.accountService.appendAccount(account.keyringId, KeyringType.HD_WALLET, 'Second'));
+    container.accountService.removeAccount(account.id);
     const first = deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
     const imported = await container.walletService.importPrivateKey(Buffer.from(first.privateKey).toString('hex'));
 

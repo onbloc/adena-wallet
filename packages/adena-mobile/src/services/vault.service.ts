@@ -1,5 +1,6 @@
 import { AppError, AppErrorCode, VaultWriteUnconfirmedError } from '../core/errors';
-import { hasCachedSeed, KeyringRecord, KeyringType, withCachedSeed } from '../crypto/keyring';
+import { isHdIndex } from '../crypto/key-pair';
+import { hasCachedSeed, KeyringRecord, KeyringType, recordedHdIndexes, withCachedSeed } from '../crypto/keyring';
 import { normalizeMnemonic } from '../crypto/mnemonic';
 import { migrateData } from '../migration/migration-runner';
 import { VAULT_CONTENT_VERSION, VAULT_MIGRATIONS, VaultContent } from '../migration/vault-migrations';
@@ -8,6 +9,13 @@ import { findPasswordIssue, PASSWORD_ISSUE_MESSAGE } from '../security/password-
 import { VaultCipher, VaultKey, wipeVaultKey } from '../security/vault-cipher';
 import { SerialQueue } from '../utils/serial-queue';
 import { PasswordAttemptLimiter } from './password-attempt-limiter';
+
+export interface HdIndexUpdate {
+  // The keyring's listed indexes, in list order: the starting layout of a record that does not track its indexes yet.
+  listed: number[];
+  add?: number;
+  remove?: number;
+}
 
 // Owns the encrypted vault: encryption, content migrations and password changes.
 // Every read-modify-write runs on one queue, so overlapping updates cannot drop each other's keyrings.
@@ -160,25 +168,54 @@ export class VaultService {
 
   // Adds a keyring with the session key instead of a password. Not a password guess, so not throttled.
   addKeyringWithSessionKey(keyring: KeyringRecord): Promise<VaultContent> {
-    return this.queue.run(async () => {
-      const generation = this.sessionGeneration;
-      const record = await this.vaultRepository.read();
-      const key = record && this.keyFor(record);
-
-      if (!key || !record) {
-        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Unlock the wallet again');
-      }
-
-      this.assertSession(key, generation);
-
-      const migrated = migrateData<VaultContent>(JSON.parse(this.cipher.decryptWithKey(record.payload, key)), record.contentVersion, VAULT_MIGRATIONS);
-      const content = migrated.data;
-
+    return this.updateWithSessionKey((content) => {
       if (content.keyrings.some(existing => isSameSecret(existing, keyring))) {
         throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This wallet is already added');
       }
 
-      const seeded = await withCachedSeeds({ ...content, keyrings: [...content.keyrings, keyring] });
+      return { ...content, keyrings: [...content.keyrings, keyring] };
+    });
+  }
+
+  // Commits an HD layout change to each listed phrase keyring's record, with the session key. A tracked record changes
+  // from what it holds; an older one starts from `listed`. Either way the record is tracked afterwards.
+  updateHdIndexes(updates: ReadonlyMap<string, HdIndexUpdate>): Promise<VaultContent> {
+    return this.updateWithSessionKey((content) => {
+      const phrases = new Set(content.keyrings.filter(keyring => keyring.type === KeyringType.HD_WALLET).map(keyring => keyring.id));
+
+      if ([...updates.keys()].some(keyringId => !phrases.has(keyringId))) {
+        throw new AppError(AppErrorCode.WALLET_NOT_FOUND, 'This wallet is no longer on this device');
+      }
+
+      return {
+        ...content,
+        keyrings: content.keyrings.map((keyring) => {
+          const update = updates.get(keyring.id);
+
+          if (keyring.type !== KeyringType.HD_WALLET || !update) {
+            return keyring;
+          }
+
+          const base = keyring.hdIndexesTracked ? recordedHdIndexes(keyring) : update.listed;
+          const hdIndexes = [...new Set([...base, ...(update.add === undefined ? [] : [update.add])])]
+            .filter(hdIndex => isHdIndex(hdIndex) && hdIndex !== update.remove);
+
+          return { ...keyring, hdIndexes, hdIndexesTracked: true };
+        }),
+      };
+    });
+  }
+
+  // The vault as stored now, read with the session key.
+  readWithSessionKey(): Promise<VaultContent> {
+    return this.queue.run(async () => (await this.decryptWithSessionKey()).content);
+  }
+
+  // Read-modify-write of the stored content with the session key; `update` sees the vault as stored now.
+  private updateWithSessionKey(update: (content: VaultContent) => VaultContent): Promise<VaultContent> {
+    return this.queue.run(async () => {
+      const { content, key, generation } = await this.decryptWithSessionKey();
+      const seeded = await withCachedSeeds(update(content));
 
       // A lock during the seed derivation wiped the key; encrypting with it would make the vault unreadable.
       this.assertSession(key, generation);
@@ -189,6 +226,23 @@ export class VaultService {
       await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
       return seeded;
     });
+  }
+
+  // Runs on the queue.
+  private async decryptWithSessionKey(): Promise<{ content: VaultContent; key: VaultKey; generation: number }> {
+    const generation = this.sessionGeneration;
+    const record = await this.vaultRepository.read();
+    const key = record && this.keyFor(record);
+
+    if (!key || !record) {
+      throw new AppError(AppErrorCode.WALLET_LOCKED, 'Unlock the wallet again');
+    }
+
+    this.assertSession(key, generation);
+
+    const migrated = migrateData<VaultContent>(JSON.parse(this.cipher.decryptWithKey(record.payload, key)), record.contentVersion, VAULT_MIGRATIONS);
+
+    return { content: migrated.data, key, generation };
   }
 
   // Bumped at once when a reset is requested, so work checking them stops before the wipe runs; the wipe may
