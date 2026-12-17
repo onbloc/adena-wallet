@@ -58,6 +58,9 @@ const CLOSE_SETTLE_MS = 3_000;
 // Closed links whose disconnect event has not arrived, by device: until it does, the SDK hands back the closing link.
 const teardowns = new Map<string, Promise<void>>();
 
+// Connects still waiting on such a teardown, by device; cancelConnect stops them before they open anything.
+const waitingConnects = new Map<string, Set<() => void>>();
+
 const settlesWithin = (promise: Promise<void>, ms: number): Promise<boolean> => new Promise((resolve) => {
   const timer = setTimeout(() => resolve(false), ms);
 
@@ -154,10 +157,39 @@ export const bleLedgerTransportFactory: LedgerTransportFactory = {
 
     // An unconfirmed teardown would hand back the closing link: ask again, and fail recoverably if it is still pending.
     if (teardown) {
-      await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
+      let cancelled = false;
+      let stopWaiting: () => void = () => undefined;
+      const cancel = (): void => {
+        cancelled = true;
+        stopWaiting();
+      };
+      const waiting = waitingConnects.get(deviceId) ?? new Set<() => void>();
 
-      if (!(await settlesWithin(teardown, CLOSE_SETTLE_MS))) {
-        throw new LedgerError(LedgerErrorKind.BUSY, 'Your Ledger is still disconnecting. Try again in a moment.');
+      waitingConnects.set(deviceId, waiting.add(cancel));
+
+      try {
+        const stopped = new Promise<void>((resolve) => {
+          stopWaiting = resolve;
+        });
+
+        await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
+        const settled = await settlesWithin(Promise.race([teardown, stopped]), CLOSE_SETTLE_MS);
+
+        // Checked last, right before opening: a cancel during the wait must not start a connection.
+        if (cancelled) {
+          throw new LedgerError(LedgerErrorKind.CANCELLED);
+        }
+
+        if (!settled) {
+          throw new LedgerError(LedgerErrorKind.BUSY, 'Your Ledger is still disconnecting. Try again in a moment.');
+        }
+      }
+      finally {
+        waiting.delete(cancel);
+
+        if (waiting.size === 0 && waitingConnects.get(deviceId) === waiting) {
+          waitingConnects.delete(deviceId);
+        }
       }
     }
 
@@ -168,6 +200,7 @@ export const bleLedgerTransportFactory: LedgerTransportFactory = {
   },
 
   async cancelConnect(deviceId) {
+    waitingConnects.get(deviceId)?.forEach(cancel => cancel());
     await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
   },
 };

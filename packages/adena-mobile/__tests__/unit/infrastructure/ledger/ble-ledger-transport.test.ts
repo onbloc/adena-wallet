@@ -96,6 +96,29 @@ describe('bleLedgerTransportFactory', () => {
     expect(opened[1]).not.toBe(opened[0]);
   });
 
+  it('a cancel while the retry waits for the teardown opens nothing, even once the event arrives', async () => {
+    const first = await bleLedgerTransportFactory.connect('device-d', 1_000);
+
+    eventAfterMs = null;
+    const closing = first.close();
+
+    await settle(3_000);
+    await closing;
+
+    const retry = bleLedgerTransportFactory.connect('device-d', 1_000).catch((error: unknown) => error);
+
+    await settle(500);
+    await bleLedgerTransportFactory.cancelConnect('device-d');
+    const error = await retry;
+
+    expect(error).toBeInstanceOf(LedgerError);
+    expect((error as LedgerError).kind).toBe(LedgerErrorKind.CANCELLED);
+
+    opened[0].disconnected();
+    await settle(3_000);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
   it('reopens when the late disconnect event arrives while the retry waits', async () => {
     const first = await bleLedgerTransportFactory.connect('device-c', 1_000);
 
