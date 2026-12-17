@@ -3,6 +3,7 @@ import React, { ReactElement, useMemo } from 'react';
 
 import { AssetsPage } from '../../../components/pages';
 import { usePreference } from '../../../hooks/use-preference';
+import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
@@ -18,6 +19,8 @@ export const AssetsScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
   const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
   const hiddenBalances = useTokenBalancesQuery(account, network, hiddenTokens);
   const listedAssets = filterPortfolioAssets(wallet.assets, wallet.tokens, { hideSmallBalances, hideUnknownTokens });
+  // Refetches the hidden balances too, which only this screen loads.
+  const pull = usePullToRefresh(() => Promise.all([wallet.refetch(), hiddenBalances.refetch()]));
 
   const handleOpenToken = (tokenId: string): void => navigation.navigate('TokenDetails', { tokenId });
 
@@ -26,6 +29,8 @@ export const AssetsScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       assets={listedAssets.map(toAssetItem)}
       assetsLoading={wallet.status === 'loading'}
       hiddenAssets={buildAssetViews(hiddenTokens, hiddenBalances.data, undefined, hiddenBalances.isPending || hiddenBalances.isPlaceholderData).map(toAssetItem)}
+      refreshing={pull.refreshing}
+      onRefresh={pull.onRefresh}
       onOpenToken={handleOpenToken}
       onBack={navigation.goBack}
     />

@@ -1,7 +1,7 @@
 import React, { ReactElement, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, RefreshControl, View } from 'react-native';
 
-import { useThemeColors } from '../../../theme';
+import { useRefreshControlColors, useThemeColors } from '../../../theme';
 import { Button, Icon, Text } from '../../atoms';
 import { BottomSheet, Screen, TopBar } from '../../molecules';
 import { AssetItemView } from '../../view-models';
@@ -14,6 +14,8 @@ export interface AssetsPageProps {
   assetsLoading?: boolean;
   // Tokens the user hid in Manage tokens; listed with their quantity only.
   hiddenAssets: AssetItemView[];
+  refreshing: boolean;
+  onRefresh: () => void;
   onOpenToken: (tokenId: string) => void;
   onBack: () => void;
 }
@@ -21,14 +23,18 @@ export interface AssetsPageProps {
 const PLACEHOLDER_ROWS = 3;
 
 // Every token of the account: the Home list, then the hidden tokens under a collapsible header.
-export const AssetsPage = ({ assets, assetsLoading, hiddenAssets, onOpenToken, onBack }: AssetsPageProps): ReactElement => {
+export const AssetsPage = ({ assets, assetsLoading, hiddenAssets, refreshing, onRefresh, onOpenToken, onBack }: AssetsPageProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
+  const refreshColors = useRefreshControlColors();
   const [hiddenExpanded, setHiddenExpanded] = useState(true);
   const [helpVisible, setHelpVisible] = useState(false);
 
   return (
-    <Screen header={<TopBar title='Assets' onBack={onBack} />}>
+    <Screen
+      header={<TopBar title='Assets' onBack={onBack} />}
+      refreshControl={<RefreshControl {...refreshColors} refreshing={refreshing} onRefresh={onRefresh} />}
+    >
       {assetsLoading ? <AssetListSkeleton count={PLACEHOLDER_ROWS} /> : <AssetList assets={assets} onOpen={onOpenToken} testID='assets-token-list' />}
       {hiddenAssets.length > 0 && (
         <View style={styles.hiddenSection}>

@@ -11,6 +11,8 @@ const meta = {
   args: {
     assets: SAMPLE_ASSETS,
     hiddenAssets: SAMPLE_HIDDEN_ASSETS,
+    refreshing: false,
+    onRefresh: fn(),
     onOpenToken: fn(),
     onBack: fn(),
   },

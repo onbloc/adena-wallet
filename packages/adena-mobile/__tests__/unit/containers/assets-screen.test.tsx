@@ -33,4 +33,28 @@ describe('AssetsScreen', () => {
     await fireEvent.press(screen.getByText('Bar Token'));
     expect(navigation.navigate).toHaveBeenLastCalledWith('TokenDetails', { tokenId: hidden.id });
   });
+
+  it('refetches the hidden balances on pull to refresh', async () => {
+    const { env } = await setupWallet();
+    const network = env.container.networkService.getCurrentNetwork();
+    const native: ManagedToken = { ...getNativeTokenFor(network), visible: true, source: TokenSource.DEFAULT };
+    const base = { networkId: network.id, family: network.family, decimals: 6, isNative: false, source: TokenSource.DISCOVERED } as const;
+    const hidden = { ...native, ...base, id: 'gno.land/r/demo/bar.BAR', type: 'grc20', name: 'Bar Token', symbol: 'BAR', denom: undefined, visible: false } as ManagedToken;
+    let hiddenAmount = '2500000';
+
+    jest.spyOn(env.container.tokenService, 'getTokenList').mockResolvedValue([native, hidden]);
+    jest.spyOn(env.container.tokenService, 'getBalances').mockImplementation(async (_account, _network, tokens) =>
+      Object.fromEntries(tokens.map(token => [token.id, token.id === hidden.id ? hiddenAmount : '1000000'])));
+    jest.spyOn(env.container.priceService, 'getPrices').mockResolvedValue({});
+    await renderScreen(AssetsScreen, { env });
+    expect(await screen.findByText('2.5 BAR')).toBeTruthy();
+
+    hiddenAmount = '4000000';
+    const [scroll] = screen.root!.queryAll(node => typeof node.props.refreshControl?.props?.onRefresh === 'function');
+
+    await act(async () => {
+      scroll.props.refreshControl.props.onRefresh();
+    });
+    expect(await screen.findByText('4 BAR')).toBeTruthy();
+  });
 });

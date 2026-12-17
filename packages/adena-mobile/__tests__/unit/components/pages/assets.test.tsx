@@ -12,7 +12,7 @@ describe('AssetsPage', () => {
   it('lists the visible tokens, then the hidden ones with their quantity only', async () => {
     const onOpenToken = jest.fn();
 
-    await renderPage(<AssetsPage assets={assets} hiddenAssets={hiddenAssets} onOpenToken={onOpenToken} onBack={jest.fn()} />);
+    await renderPage(<AssetsPage assets={assets} hiddenAssets={hiddenAssets} refreshing={false} onRefresh={jest.fn()} onOpenToken={onOpenToken} onBack={jest.fn()} />);
 
     expect(screen.getByText('Gno.land')).toBeTruthy();
     expect(screen.getByText('Hidden tokens (1)')).toBeTruthy();
@@ -26,13 +26,13 @@ describe('AssetsPage', () => {
   });
 
   it('collapses the hidden section and leaves it out without hidden tokens', async () => {
-    const { rerender } = await renderPage(<AssetsPage assets={assets} hiddenAssets={hiddenAssets} onOpenToken={jest.fn()} onBack={jest.fn()} />);
+    const { rerender } = await renderPage(<AssetsPage assets={assets} hiddenAssets={hiddenAssets} refreshing={false} onRefresh={jest.fn()} onOpenToken={jest.fn()} onBack={jest.fn()} />);
 
     await fireEvent.press(screen.getByTestId('assets-hidden-tokens'));
     expect(screen.getByTestId('assets-hidden-tokens').props.accessibilityState).toEqual({ expanded: false });
     expect(screen.queryByText('Bar Token')).toBeNull();
 
-    await rerender(wrapPage(<AssetsPage assets={assets} hiddenAssets={[]} onOpenToken={jest.fn()} onBack={jest.fn()} />));
+    await rerender(wrapPage(<AssetsPage assets={assets} hiddenAssets={[]} refreshing={false} onRefresh={jest.fn()} onOpenToken={jest.fn()} onBack={jest.fn()} />));
     expect(screen.queryByText(/Hidden tokens \(/)).toBeNull();
   });
 });
