@@ -4,7 +4,7 @@
     "relayUrl": "wss://dev-relay.adena.app"
   },
   "prd": {
-    "notificationApiBase": "",
-    "relayUrl": ""
+    "notificationApiBase": "https://push.adena.app",
+    "relayUrl": "wss://relay.adena.app"
   }
 }
