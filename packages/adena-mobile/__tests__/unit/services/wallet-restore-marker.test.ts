@@ -1,3 +1,4 @@
+import { VaultWriteUnconfirmedError } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { StorageKey } from '../../../src/migration/storage-keys';
 import { SecureKey } from '../../../src/security/secure-keys';
@@ -70,45 +71,51 @@ describe('WalletService.restoreWallet restore marker', () => {
     expect(await container.walletService.getStatus()).toBe('empty');
   });
 
-  // The vault repository writes two slots; the first one alone is already a readable vault.
-  const failSecondVaultSlot = (secureStore: ReturnType<typeof createTestContainer>['secureStore']) => {
+  // The vault repository writes two slots; the first one alone is already a readable, stored vault.
+  it('keeps the restore when only the second vault slot cannot be written', async () => {
+    const { container, secureStore, keyValueStore } = createTestContainer();
     const setItem = secureStore.setItem.bind(secureStore);
     let vaultWrites = 0;
 
-    return jest.spyOn(secureStore, 'setItem').mockImplementation((key, value, options) => {
-      if (key === SecureKey.VAULT || key === SecureKey.VAULT_STAGING) {
-        vaultWrites += 1;
-
-        if (vaultWrites === 2) {
-          return Promise.reject(new Error('keychain write failed'));
-        }
+    jest.spyOn(secureStore, 'setItem').mockImplementation((key, value, options) => {
+      if ((key === SecureKey.VAULT || key === SecureKey.VAULT_STAGING) && ++vaultWrites === 2) {
+        return Promise.reject(new Error('keychain write failed'));
       }
 
       return setItem(key, value, options);
     });
-  };
-
-  it('removes the half-written vault when its second slot cannot be written', async () => {
-    const { container, secureStore, keyValueStore } = createTestContainer();
-
-    failSecondVaultSlot(secureStore);
-    expect(await catchError(() => container.walletService.restoreWallet({ keyrings: [...keyrings], accounts: [], password: TEST_PASSWORD })))
-      .toEqual(new Error('keychain write failed'));
+    await container.walletService.restoreWallet({ keyrings: [...keyrings], accounts: [], password: TEST_PASSWORD });
     jest.restoreAllMocks();
 
-    expect(await secureStore.hasItem(SecureKey.VAULT)).toBe(false);
-    expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(false);
     expect(keyValueStore.getString(StorageKey.RESTORE_PENDING)).toBeUndefined();
-    expect(await container.walletService.getStatus()).toBe('empty');
+    expect(await container.walletService.getStatus()).toBe('unlocked');
+
+    const relaunched = createTestContainer({ relaunch: { secureStore, keyValueStore } });
+
+    expect(await relaunched.container.walletService.getStatus()).toBe('locked');
+    await relaunched.container.walletService.unlock(TEST_PASSWORD);
   });
 
-  it('keeps the marker when that cleanup fails too, so the next launch rolls the restore back', async () => {
+  it('keeps the marker when a vault write of unknown outcome cannot be undone, so the next launch rolls the restore back', async () => {
     const { container, secureStore, keyValueStore } = createTestContainer();
+    const setItem = secureStore.setItem.bind(secureStore);
+    let stored = false;
 
-    failSecondVaultSlot(secureStore);
+    // The first slot lands but its write reports an error, and it cannot be read back to tell.
+    jest.spyOn(secureStore, 'setItem').mockImplementation(async (key, value, options) => {
+      await setItem(key, value, options);
+
+      if (key === SecureKey.VAULT_STAGING) {
+        stored = true;
+        throw new Error('keychain write failed');
+      }
+    });
+    const getItem = secureStore.getItem.bind(secureStore);
+
+    jest.spyOn(secureStore, 'getItem').mockImplementation(key => (stored ? Promise.reject(new Error('keychain locked')) : getItem(key)));
     jest.spyOn(secureStore, 'removeItem').mockRejectedValue(new Error('keychain delete failed'));
     expect(await catchError(() => container.walletService.restoreWallet({ keyrings: [...keyrings], accounts: [], password: TEST_PASSWORD })))
-      .toEqual(new Error('keychain write failed'));
+      .toBeInstanceOf(VaultWriteUnconfirmedError);
     jest.restoreAllMocks();
 
     expect(await secureStore.hasItem(SecureKey.VAULT_STAGING)).toBe(true);

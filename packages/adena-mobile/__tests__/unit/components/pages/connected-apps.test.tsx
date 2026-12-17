@@ -12,15 +12,14 @@ describe('ConnectedAppsPage', () => {
     const onDisconnect = jest.fn();
     const onBack = jest.fn();
     const apps = [
-      { origin: 'https://gnoswap.io', name: 'Gnoswap', detail: 'Connected 2 days ago' },
-      { origin: 'https://gnoscan.io', name: 'Gnoscan', detail: 'Connected today' },
+      { origin: 'https://gnoswap.io', name: 'Gnoswap' },
+      { origin: 'https://gnoscan.io', name: 'Gnoscan' },
     ];
 
     await renderPage(<ConnectedAppsPage apps={apps} onDisconnect={onDisconnect} onBack={onBack} />);
 
     expect(screen.getByText('Manage connections')).toBeTruthy();
     expect(screen.getByText('https://gnoscan.io')).toBeTruthy();
-    expect(screen.getByText('Connected today')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Disconnect Gnoscan' })).toBeNull();
     await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
     await fireEvent.press(screen.getByTestId('connected-apps-edit'));

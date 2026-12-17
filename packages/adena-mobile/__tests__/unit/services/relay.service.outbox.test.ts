@@ -2,8 +2,10 @@ import { buildCallbackUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest, DappResponseStatus } from '../../../src/domain/dapp';
 import { RelayError } from '../../../src/infrastructure/relay/relay-client';
 import { openRelayMessage, sealRelayMessage } from '../../../src/relay/relay-crypto';
+import { StorageRelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { AccountService } from '../../../src/services/account.service';
 import { RATE_LIMIT_RETRY_MS, RelayService } from '../../../src/services/relay.service';
+import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createRelayHarness, FakeRelayClient, NOW, RelayHarness } from '../../helpers/relay-harness';
 
 let client: RelayHarness['client'];
@@ -68,6 +70,39 @@ describe('RelayService: answers that cannot be sent yet', () => {
     expect(queued).toEqual([]);
     expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ type: 'response', id: 'r1', response: { data: { signedTx: 'SIGNED' } } });
     expect(restartedClient.acked).toContain('m-req');
+  });
+
+  it('drops sessions and unsent answers made on another relay after the build switches relays', async () => {
+    const store = new MemoryKeyValueStore();
+    const dev = createRelayHarness(new StorageRelaySessionRepository(store, 'wss://dev-relay'));
+    const { sessionKey, sessionTopic } = await dev.connect();
+    const clientId = dev.service.clientId();
+
+    dev.client.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+    dev.client.failPublish = true;
+    await expect(dev.service.handleCallback(answer(dev.received[0]))).rejects.toThrow('offline');
+    expect(dev.repository.getOutbox()).toHaveLength(1);
+    dev.service.stop();
+
+    // Same storage after an update to a build on another relay: nothing is resent there, the dApp pairs again.
+    const prdRepository = new StorageRelaySessionRepository(store, 'wss://prd-relay');
+    const prdClient = new FakeRelayClient();
+    const prd = new RelayService(prdRepository, prdClient, dev.connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
+
+    prd.start();
+    prdClient.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
+
+    for (let index = 0; index < 20; index += 1) {
+      await Promise.resolve();
+    }
+
+    prd.stop();
+
+    expect(prd.getTopics()).toEqual([]);
+    expect(prdClient.topics).toEqual([]);
+    expect(prdClient.published).toEqual([]);
+    expect(prdRepository.getOutbox()).toEqual([]);
+    expect(prd.clientId()).toBe(clientId);
   });
 
   it('retries stored answers on start and drops those whose session ended', async () => {

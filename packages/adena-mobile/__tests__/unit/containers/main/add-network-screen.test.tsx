@@ -15,7 +15,7 @@ describe('AddNetworkScreen', () => {
       addCustomNetwork: jest.fn(),
       selectNetwork: jest.fn(),
     };
-    const navigation = { goBack: jest.fn(), pop: jest.fn() };
+    const navigation = { goBack: jest.fn(), pop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
     const { Wrapper } = createWrapper({ networkService });
     const props = { navigation, route: { key: 'AddNetwork', name: 'AddNetwork' } } as unknown as AddNetworkProps;
 

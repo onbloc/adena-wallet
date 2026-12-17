@@ -12,7 +12,8 @@ const TIERS: FeeTier[] = Object.values(FeeTier);
 export interface UseFeeSelectionReturn {
   fee: ComputedFee | null;
   selectorProps: FeeSelectorProps;
-  reset: () => void;
+  // Back to the default tier, or to `next` when given.
+  reset: (next?: FeeTier) => void;
 }
 
 export const useFeeSelection = (estimate: FeeEstimate | null, network: Network): UseFeeSelectionReturn => {
@@ -45,5 +46,5 @@ export const useFeeSelection = (estimate: FeeEstimate | null, network: Network):
     tooLow: Boolean(fee?.tooLow),
   };
 
-  return { fee, selectorProps, reset: (): void => setTier(DEFAULT_FEE_SELECTION.tier) };
+  return { fee, selectorProps, reset: (next: FeeTier = DEFAULT_FEE_SELECTION.tier): void => setTier(next) };
 };

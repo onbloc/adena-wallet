@@ -19,18 +19,17 @@ const useStyles = makeStyles(colors => ({
     justifyContent: 'space-between',
     gap: spacing.space16,
     minHeight: 52,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.border.input,
   },
+  divider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border.input },
   stacked: { gap: spacing.space4, paddingVertical: spacing.space8 },
   value: { flexShrink: 1 },
 }));
 
-const Row = ({ label, value }: { label: string; value: string }): ReactElement => {
+const Row = ({ label, value, divider = true }: { label: string; value: string; divider?: boolean }): ReactElement => {
   const styles = useStyles();
 
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, divider && styles.divider]}>
       <Text variant='row'>{label}</Text>
       <Text variant='meta' color='secondary' align='right' numberOfLines={1} tabular selectable style={styles.value}>{value}</Text>
     </View>
@@ -53,7 +52,8 @@ export const DappRequestRows = ({ memo, network, fee, accountName }: DappRequest
         : null}
       {network ? <Row label='Network' value={network} /> : null}
       {fee ? <Row label='Network fee' value={fee} /> : null}
-      {accountName ? <Row label='Wallet' value={accountName} /> : null}
+      {/* The wallet row closes the list without a hairline. */}
+      {accountName ? <Row label='Wallet' value={accountName} divider={false} /> : null}
     </View>
   );
 };

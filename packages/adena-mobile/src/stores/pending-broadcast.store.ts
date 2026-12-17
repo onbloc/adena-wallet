@@ -11,10 +11,6 @@ export interface PendingBroadcast {
   round: number;
   // Last reconcile found it not on chain with its sequence still current, so a pinned replacement is safe.
   replaceable: boolean;
-  // Hook instance that sent it (0 when restored from storage); only that screen runs its post-commit navigation.
-  ownerId: number;
-  // Record that owner sent; only its commit runs the navigation, others are reported by a toast.
-  ownedRecordId?: string;
 }
 
 interface PendingBroadcastState {

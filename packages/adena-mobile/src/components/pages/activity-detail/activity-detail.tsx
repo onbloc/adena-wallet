@@ -5,7 +5,7 @@ import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
 import { Badge, Divider, Icon, IconName, Text, TextColor } from '../../atoms';
 import { KeyValueRow, KeyValueRowProps, PopoverMenu, PopoverMenuItem, Screen, TokenImage, TopBar } from '../../molecules';
-import { styles } from './activity-detail.styles';
+import { styles, SWAP_ICON_SIZE, TOKEN_ICON_SIZE } from './activity-detail.styles';
 
 // Truncated values carry `onCopy` so the full string stays reachable.
 export type ActivityDetailRow = Omit<KeyValueRowProps, 'emphasis' | 'labelEmphasis'>;
@@ -130,10 +130,10 @@ export const ActivityDetailPage = ({
       <Text variant='largeTitle' tabular color={headline ? amountColor : 'primary'} adjustsFontSizeToFit numberOfLines={headline ? 1 : 2} accessibilityRole='header'>
         {headline ?? 'Transaction details'}
       </Text>
-      <View style={styles.typeRow}>
+      <View style={[styles.typeRow, swap && styles.swapTypeRow]}>
         {token && !failed
-          ? <TokenImage symbol={token.symbol} localIcon={token.localIcon} imageUrl={token.imageUrl} size={32} />
-          : <Icon name={failed ? 'error' : icon} size={24} color={failed ? colors.status.error : colors.icon.primary} />}
+          ? <TokenImage symbol={token.symbol} localIcon={token.localIcon} imageUrl={token.imageUrl} size={TOKEN_ICON_SIZE} />
+          : <Icon name={failed ? 'error' : icon} size={swap ? SWAP_ICON_SIZE : 24} color={failed ? colors.status.error : colors.icon.primary} />}
         <View style={styles.typeTexts}>
           <Text variant='row' numberOfLines={1}>{title}</Text>
           {caption && <Text variant='meta' color='secondary' numberOfLines={1}>{caption}</Text>}

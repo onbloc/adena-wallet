@@ -9,6 +9,7 @@ import { resetNativeGeneralStorage } from '../../../src/di/create-native-contain
 import { useAutoLock } from '../../../src/hooks/use-auto-lock';
 import { useDeepLinkHandler } from '../../../src/hooks/use-deep-link-handler';
 import { useNativeContainerQuery } from '../../../src/queries/boot.queries';
+import { LedgerService } from '../../../src/services/ledger.service';
 import { SessionStatus, useSessionStore } from '../../../src/stores/session.store';
 import { createTestNotificationService, createTestRelayService } from '../../helpers/query-wrapper';
 
@@ -60,6 +61,7 @@ describe('App', () => {
     preferenceService: { get: () => ({ theme: 'light' }), subscribe: () => () => undefined },
     notificationService: createTestNotificationService(),
     relayService: createTestRelayService(),
+    ledgerService: new LedgerService(null),
   };
 
   beforeEach(() => {

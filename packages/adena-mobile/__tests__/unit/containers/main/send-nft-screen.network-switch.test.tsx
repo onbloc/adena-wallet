@@ -16,6 +16,7 @@ import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadca
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
+import { journaling } from '../../../helpers/pending-journal';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
 
@@ -54,12 +55,14 @@ const setup = async () => {
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (_draft: TransactionDraft, ..._rest: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async (..._args: unknown[]): Promise<PendingReconciliation> => ({ status: 'pending', settled: [] })),
+    onPendingSettled: jest.fn((_listener: unknown) => () => undefined),
   };
   const confirmTransactionBiometrics = jest.fn(async (..._args: unknown[]): Promise<void> => undefined);
+  const pendingBroadcastRepository = new StoragePendingBroadcastRepository(new MemoryKeyValueStore());
   const { Wrapper } = createWrapper({
     nftService,
-    transactionService,
-    pendingBroadcastRepository: new StoragePendingBroadcastRepository(new MemoryKeyValueStore()),
+    transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
+    pendingBroadcastRepository,
     accountService: { getCurrentAccount: () => currentAccount, getAccounts: () => [ACCOUNT, OTHER_ACCOUNT], getAddress: () => 'g1self' },
     networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK] },
     addressBookService: { getEntriesFor: () => [] },

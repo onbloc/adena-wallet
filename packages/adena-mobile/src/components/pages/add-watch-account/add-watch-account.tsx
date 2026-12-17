@@ -1,5 +1,5 @@
 import React, { ReactElement, useState } from 'react';
-import { TextInput, View } from 'react-native';
+import { Pressable, TextInput, View } from 'react-native';
 
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import { useThemeColors } from '../../../theme';
@@ -66,11 +66,16 @@ export const AddWatchAccountPage = ({ value, onChangeValue, onPaste, error, vali
             testID='watch-input'
           />
         </View>
-        {!success && <Button label='Paste' tone='tertiary' size='compact' fullWidth={false} onPress={onPaste} testID='watch-paste' />}
+        {/* Plain text link 12pt under the field. */}
+        {!success && (
+          <Pressable accessibilityRole='button' accessibilityLabel='Paste' onPress={onPaste} hitSlop={12} style={styles.paste} testID='watch-paste'>
+            <Text variant='meta'>Paste</Text>
+          </Pressable>
+        )}
       </View>
       {error && <Text variant='meta' color='error' testID='watch-error'>{error}</Text>}
       <View style={styles.info}>
-        <Text variant='meta' color='secondary'>
+        <Text variant='meta' color='secondary' style={styles.infoText}>
           Adding a view-only wallet allows you to try the app or track a wallet. You will not be able to swap or send funds.
         </Text>
       </View>

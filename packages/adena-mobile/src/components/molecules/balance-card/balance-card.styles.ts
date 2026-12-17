@@ -12,5 +12,5 @@ export const useStyles = makeStyles(colors => ({
   label: { letterSpacing: 0.2 },
   valueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   value: { flexShrink: 1 },
-  caption: { opacity: 0.7 },
+  caption: { opacity: 0.75 },
 }));

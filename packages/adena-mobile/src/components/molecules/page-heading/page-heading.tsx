@@ -29,7 +29,7 @@ export const PageHeading = ({ eyebrow, title, description, icon }: PageHeadingPr
           </View>
         )}
       </View>
-      {description && <Text variant='meta' color='secondary' style={styles.description}>{description}</Text>}
+      {description && <Text variant='meta' color='secondary'>{description}</Text>}
     </View>
   );
 };

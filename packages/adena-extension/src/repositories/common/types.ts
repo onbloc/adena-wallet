@@ -4,11 +4,25 @@ import {
   GRC721CollectionModel,
   GRC721MetadataModel,
   GRC721Model,
+  NativeTokenModel,
   NetworkMetainfo,
   TokenModel,
 } from '@types';
 
 import { AppInfoResponse } from './response';
+
+/** One gno-token-resource document; `complete` is false when it failed to load (not 404) or had invalid rows. */
+export interface TokenResourceDocument<T extends TokenModel> {
+  tokens: T[];
+  complete: boolean;
+  /** The server returned a list, even one with invalid rows; false on a failed request. */
+  received: boolean;
+}
+
+export interface TokenResourceDocuments {
+  native: TokenResourceDocument<NativeTokenModel>;
+  grc20: TokenResourceDocument<GRC20TokenModel>;
+}
 
 export interface ITokenRepository extends IGRC721TokenRepository {
   supported: boolean;
@@ -16,7 +30,7 @@ export interface ITokenRepository extends IGRC721TokenRepository {
   queryUrl: string | null;
 
   setNetworkMetainfo: (networkMetainfo: NetworkMetainfo) => void;
-  fetchTokenMetainfos: () => Promise<TokenModel[]>;
+  fetchTokenMetainfos: () => Promise<TokenResourceDocuments>;
   fetchGrc20Routes: () => Promise<Grc20RouteMap>;
   fetchAppInfos: () => Promise<AppInfoResponse[]>;
   fetchAllGRC20Tokens: () => Promise<GRC20TokenModel[]>;

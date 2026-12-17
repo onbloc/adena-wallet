@@ -31,6 +31,7 @@ const createDapp = () => ({
   approveSignArbitrary: jest.fn().mockResolvedValue('cb://signed'),
   reject: jest.fn(() => 'cb://reject'),
   fail: jest.fn(() => 'cb://fail'),
+  isProcessed: jest.fn(() => false),
 });
 
 const setup = async (
@@ -116,6 +117,25 @@ describe('useDappRequestFlow', () => {
     await waitFor(() => expect(cross.result.current.canApprove).toBe(true));
   });
 
+  it('warns about an unprotected answer link without blocking approval, and passes the reviewed context to signing', async () => {
+    const dapp = createDapp();
+    const warned = { ...context, unprotectedCallback: 'exampleapp://cb' };
+
+    dapp.resolveContext.mockReturnValue(warned);
+    const { result } = await setup(dapp, request(DappMethod.SIGN_TRANSACTION));
+
+    expect(result.current.callbackWarning).toMatch(/another installed app could also open/);
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await result.current.approve();
+    });
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, prepared.draft);
+
+    const plain = await setup(createDapp(), request(DappMethod.SIGN_TRANSACTION, 'plain'));
+
+    expect(plain.result.current.callbackWarning).toBeUndefined();
+  });
+
   it('prepares, authorizes, signs and releases a transaction', async () => {
     const dapp = createDapp();
     const authorize = jest.fn().mockResolvedValue(undefined);
@@ -148,6 +168,25 @@ describe('useDappRequestFlow', () => {
     expect(result.current.error).toBe('broadcast failed');
     await act(async () => result.current.resetApproval());
     await waitFor(() => expect(result.current.error).toBeUndefined());
+  });
+
+  it('locks approval after a failure whose outcome was recorded, but not after one that sent nothing', async () => {
+    const dapp = createDapp();
+
+    dapp.approveTransaction.mockRejectedValue(new Error('rejected by the chain'));
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false });
+
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await expect(result.current.approve()).rejects.toThrow('rejected by the chain');
+    });
+    expect(result.current.canApprove).toBe(true);
+
+    dapp.isProcessed.mockReturnValue(true);
+    await act(async () => {
+      await expect(result.current.approve()).rejects.toThrow('rejected by the chain');
+    });
+    expect(result.current.canApprove).toBe(false);
   });
 
   it('aborts when authorization throws, without signing', async () => {
@@ -386,8 +425,9 @@ describe('useDappRequestFlow', () => {
     } as unknown as DappRequest;
     const { result } = await setup(dapp, sign, { allowCrossNetwork: false, authorize });
 
+    // The verified host, not the name the app declares.
     expect(result.current).toMatchObject({
-      title: 'Request from Example',
+      title: 'Request from app.example.com',
       approveLabel: 'Sign',
       isTransaction: false,
       canApprove: true,

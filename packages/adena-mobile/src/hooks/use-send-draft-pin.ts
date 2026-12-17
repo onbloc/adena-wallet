@@ -4,22 +4,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useContainer } from '../di/container-provider';
 import { Account } from '../domain/account';
 import { Network } from '../domain/network';
-import { MainStackParamList } from '../navigation/types';
+import { MainStackParamList, MainTabParamList } from '../navigation/types';
 import { useToastStore } from '../stores/toast.store';
-import { LeaveOptions, useLeaveWhenOnTop } from './use-leave-when-on-top';
+import { useWhenOnTop } from './use-when-on-top';
 
 export const SEND_NETWORK_CHANGED_NOTICE = 'Network changed. Send canceled.';
 export const SEND_WALLET_CHANGED_NOTICE = 'Wallet changed. Send canceled.';
+
+type WalletTab = NonNullable<MainTabParamList['Wallet']>['tab'];
 
 export interface UseSendDraftPinReturn {
   // True from the render where the selection left the pinned one; stays true even if it comes back.
   abandoned: boolean;
   // Live check for async callbacks: also true before the switch has re-rendered this screen.
   isAbandoned: () => boolean;
+  // Records that a tx of this draft went out or may have, so a later leave never announces a cancel.
+  markSent: () => void;
   // Closes the send flow back to the wallet home, now if on top, else once back on top (a dApp request above is
   // never popped). 'canceled' (nothing was signed) announces the cancel; 'sent' (a tx went out or may have) never
   // turns into a cancel later, and shows `error` when it failed.
-  leave: (exit: 'canceled' | 'sent', options?: { tab?: LeaveOptions['tab']; error?: string }) => void;
+  leave: (exit: 'canceled' | 'sent', options?: { tab?: WalletTab; error?: string }) => void;
 }
 
 // A send draft (asset, recipient, amount) belongs to the network and account it was started on; a dApp request
@@ -51,29 +55,38 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
     || networkService.getCurrentNetwork().id !== pinned.networkId
     || (accountService.getCurrentAccount()?.id ?? null) !== pinned.accountId, [accountService, networkService, pinned]);
 
-  const leaveWhenOnTop = useLeaveWhenOnTop(navigation, routeKey);
+  const whenOnTop = useWhenOnTop(navigation, routeKey);
   const sentRef = useRef(false);
+  const leftAsSentRef = useRef(false);
 
-  const leave = useCallback((exit: 'canceled' | 'sent', { tab, error }: { tab?: LeaveOptions['tab']; error?: string } = {}): void => {
-    if (exit === 'canceled' && sentRef.current) {
+  const markSent = useCallback((): void => {
+    sentRef.current = true;
+  }, []);
+
+  const leave = useCallback((exit: 'canceled' | 'sent', { tab, error }: { tab?: WalletTab; error?: string } = {}): void => {
+    if (exit === 'canceled' && leftAsSentRef.current) {
       return;
     }
 
     sentRef.current ||= exit === 'sent';
+    leftAsSentRef.current = sentRef.current;
 
     const announce = (): void => {
       if (error) {
         showToast(error, 'error', { placement: 'top' });
       }
-      else if (exit === 'canceled') {
+      else if (!sentRef.current) {
         const networkChanged = (changedRef.current ?? (networkService.getCurrentNetwork().id !== pinned.networkId ? 'network' : 'wallet')) === 'network';
 
         showToast(networkChanged ? SEND_NETWORK_CHANGED_NOTICE : SEND_WALLET_CHANGED_NOTICE, 'info', { placement: 'top' });
       }
     };
 
-    leaveWhenOnTop({ tab, onLeave: announce });
-  }, [leaveWhenOnTop, networkService, pinned, showToast]);
+    whenOnTop(() => {
+      announce();
+      navigation.popTo('Main', tab ? { screen: 'Wallet', params: { tab } } : { screen: 'Wallet' });
+    });
+  }, [navigation, networkService, pinned, showToast, whenOnTop]);
 
-  return { abandoned: changed !== null || moved, isAbandoned, leave };
+  return { abandoned: changed !== null || moved, isAbandoned, markSent, leave };
 };

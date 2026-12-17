@@ -27,7 +27,7 @@ export const RecipientRow = ({ label, description, icon = 'wallet', onPress, tes
       onPress={onPress}
       style={stylePressable}
     >
-      <Icon name={icon} size={22} color={colors.icon.primary} />
+      <Icon name={icon} size={24} color={colors.icon.primary} />
       <View style={styles.texts}>
         <Text variant='row' numberOfLines={1}>{label}</Text>
         {description && <Text variant='meta' color='secondary' tabular numberOfLines={1}>{description}</Text>}

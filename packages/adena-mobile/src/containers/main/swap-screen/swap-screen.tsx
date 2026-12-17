@@ -29,12 +29,12 @@ import {
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
-import { useLeaveWhenOnTop } from '../../../hooks/use-leave-when-on-top';
-import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { PREVIOUS_CONFIRMED_MESSAGE, usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import {
   carriedAmountOnFocus,
@@ -86,6 +86,10 @@ export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[
 
 // Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
 const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[] => {
+  if (estimate.storageDepositUnknown) {
+    return [{ label: 'Storage deposit', value: 'Not estimated', pinned: true }];
+  }
+
   const deposit = estimate.storageDeposit ?? '0';
 
   return compareAmount(deposit, '0') > 0
@@ -194,7 +198,8 @@ const routeReview = (
     { label: 'Rate', value: formatSwapRate(signed, paid, received) ?? '—', stacked: true },
     { label: 'Max slippage', value: formatPercent(prepared.slippageBps / 100) },
     exactOut ? { label: 'Max. sent', value: maxLabel } : { label: 'Min. received', value: minLabel },
-    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee } : undefined,
+    // Shown with the review collapsed, next to the network fee.
+    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee, pinned: true } : undefined,
     // Listed only when high, next to the warning that names it.
     isHighPriceImpact(signed.priceImpactPercent) ? { label: 'Price impact', value: formatPriceImpact(signed.priceImpactPercent) } : undefined,
     ...storageDepositRows(prepared),
@@ -384,26 +389,27 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // A landed swap closes the modal and lands on the wallet home, where the toast names it; under another
   // screen, it is announced now and leaves once the swap is back on top.
-  const leaveSwap = useLeaveWhenOnTop(navigation, route.key);
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const finishSwap = useCallback((message: string): void => {
     announceConfirmed(message);
-    leaveSwap();
-  }, [announceConfirmed, leaveSwap]);
+    whenOnTop(() => navigation.popTo('Main', { screen: 'Wallet' }));
+  }, [announceConfirmed, navigation, whenOnTop]);
 
   // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
   // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.
+  // A hash this screen did not send is the tx its replacement replaced: no swap landed, so nothing finishes.
   const handlePolledCommit = useCallback((hash: string): void => {
-    const message = pendingCompletionsRef.current.get(hash) ?? 'Swap confirmed';
+    const message = pendingCompletionsRef.current.get(hash);
 
     pendingCompletionsRef.current.clear();
     setPendingVerb(null);
 
-    if (pendingVerb !== null && !sendingRef.current) {
+    if (message !== undefined && pendingVerb !== null && !sendingRef.current) {
       finishSwap(message);
       return;
     }
 
-    announceConfirmed(message);
+    announceConfirmed(message ?? PREVIOUS_CONFIRMED_MESSAGE);
 
     if (!sendingRef.current) {
       setPrepared(current => (current?.replacesPending ? null : current));
@@ -464,7 +470,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return swapService.submit(
         prepared,
         { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared) },
+        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared), onSigned: hash => pendingBroadcast.claim(hash, prepared.account, prepared.network) },
       );
     },
   });

@@ -240,7 +240,8 @@ describe('CloudBackupService', () => {
     cloudBackupStore.files.clear();
     await remove(second);
     expect(backup.getLocalStatus()).toEqual({ kind: 'none' });
-    await remove(second);
+    // Once its record is gone the backup is no longer this wallet's to delete.
+    expect(await codeOf(() => remove(second))).toBe(AppErrorCode.INVALID_REQUEST);
 
     await create(backup);
     const [third] = [...cloudBackupStore.files.keys()];
@@ -250,32 +251,17 @@ describe('CloudBackupService', () => {
     expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
   });
 
-  it('requires the wallet password to delete any backup while a wallet exists', async () => {
+  it('requires the wallet password to delete this wallet\'s backup', async () => {
     const { backup, cloudBackupStore } = await setup();
-    const other = backupFileName('5'.repeat(32));
 
     await create(backup);
-    cloudBackupStore.files.set(other, { contents: '{}', modifiedAt: 1 });
+    const [own] = [...cloudBackupStore.files.keys()];
 
-    expect(await codeOf(() => backup.deleteBackup(other))).toBe(AppErrorCode.INVALID_REQUEST);
-    expect(await codeOf(() => backup.deleteBackup(other, { walletPassword: 'wrong password!' }))).toBe(AppErrorCode.INVALID_PASSWORD);
+    expect(await codeOf(() => backup.deleteBackup(own))).toBe(AppErrorCode.INVALID_REQUEST);
+    expect(await codeOf(() => backup.deleteBackup(own, { walletPassword: 'wrong password!' }))).toBe(AppErrorCode.INVALID_PASSWORD);
     expect(await codeOf(() => backup.deleteBackup('../etc/passwd', { walletPassword: TEST_PASSWORD }))).toBe(AppErrorCode.INVALID_REQUEST);
-    expect(cloudBackupStore.files.has(other)).toBe(true);
-
-    // A backup of another wallet goes; this wallet's own record stays.
-    await backup.deleteBackup(other, { walletPassword: TEST_PASSWORD });
-    expect(cloudBackupStore.files.has(other)).toBe(false);
+    expect(cloudBackupStore.files.has(own)).toBe(true);
     expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
-    expect((await backup.findBackups()).map(item => item.current)).toEqual([true]);
-  });
-
-  it('deletes a backup without a password before any wallet exists', async () => {
-    const env = createTestContainer();
-    const fileName = backupFileName('6'.repeat(32));
-
-    env.cloudBackupStore.files.set(fileName, { contents: '{}', modifiedAt: 1 });
-    await env.container.cloudBackupService.deleteBackup(fileName);
-    expect(env.cloudBackupStore.files.size).toBe(0);
   });
 
   it('lists restorable backups newest first', async () => {
