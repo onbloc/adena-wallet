@@ -224,10 +224,11 @@ export class LedgerService implements HardwareSignerSource {
     });
   }
 
-  // Public keys at m/44'/118'/0'/0/{from..from+count-1}; reading them needs no approval on the device.
-  loadAccounts(from: number, count: number, token?: LedgerCancelToken): Promise<LedgerAccountCandidate[]> {
-    return this.run(this.timing.readMs, token, async (isCurrent) => {
-      const connection = this.requireConnection();
+  // Public keys at m/44'/118'/0'/0/{from..from+count-1}; reading them needs no approval on the device. With `device`,
+  // the keys come from that Ledger: another request may have linked a different one since, so it is relinked first.
+  loadAccounts(from: number, count: number, token?: LedgerCancelToken, device?: LedgerDevice): Promise<LedgerAccountCandidate[]> {
+    return this.run(this.timing.readMs + (device ? this.timing.connectMs : 0), token, async (isCurrent) => {
+      const connection = device ? await this.linkTo(device.id, isCurrent) : this.requireConnection();
       const candidates: LedgerAccountCandidate[] = [];
 
       for (let hdIndex = from; hdIndex < from + count && isCurrent(); hdIndex++) {
@@ -297,6 +298,17 @@ export class LedgerService implements HardwareSignerSource {
     }
 
     return this.transports;
+  }
+
+  // The open link if it is `deviceId`'s, else a new one to it.
+  private async linkTo(deviceId: string, isCurrent: () => boolean): Promise<LedgerConnection> {
+    if (this.connection?.device.id === deviceId) {
+      return this.connection;
+    }
+
+    await this.assertBluetoothReady();
+    await this.dropConnection();
+    return this.open(deviceId, isCurrent);
   }
 
   private requireConnection(): LedgerConnection {

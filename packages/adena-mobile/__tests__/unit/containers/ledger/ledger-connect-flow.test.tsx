@@ -87,6 +87,20 @@ describe('LedgerConnectFlow', () => {
     expect(container.ledgerService.connectedDevice?.id).toBe(FAKE_DEVICE.id);
   });
 
+  it('reads the next page from the picked Ledger after another request linked a different one', async () => {
+    const OTHER_DEVICE = { id: 'nano-x-9f8e', name: 'Nano X 9F8E' };
+    const { bluetooth, container } = await setup();
+
+    bluetooth.control.devices = [FAKE_DEVICE, OTHER_DEVICE];
+    await fireEvent.press(await screen.findByTestId(`connect-ledger-device-${FAKE_DEVICE.id}`));
+    expect(await screen.findByTestId('select-account-0')).toBeTruthy();
+    await container.ledgerService.connect(OTHER_DEVICE);
+
+    await fireEvent.press(screen.getByTestId('select-accounts-more'));
+    expect(await screen.findByTestId('select-account-5')).toBeTruthy();
+    expect(container.ledgerService.connectedDevice?.id).toBe(FAKE_DEVICE.id);
+  });
+
   it('cancels the device request when the screen goes away', async () => {
     const { ledger, view, container } = await setup();
 

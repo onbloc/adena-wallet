@@ -193,14 +193,10 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     setLoadingMore(nextIndexRef.current > 0);
 
     try {
-      const device = deviceRef.current;
-
-      // The link may have dropped while picking: reconnect to the same device, keeping the list and selection.
-      if (!first && device && ledgerService.connectedDevice?.id !== device.id) {
-        await ledgerService.connect(device, tokenRef.current);
-      }
-
-      const page = await loadLedgerAccountPage((from, count) => ledgerService.loadAccounts(from, count, tokenRef.current), nextIndexRef.current, isExisting);
+      const device = deviceRef.current ?? undefined;
+      // Each read relinks the picked device if the link dropped or another request linked a different Ledger, so
+      // every page and the saved device id stay on the same Ledger.
+      const page = await loadLedgerAccountPage((from, count) => ledgerService.loadAccounts(from, count, tokenRef.current, device), nextIndexRef.current, isExisting);
 
       if (!isCurrent(generation)) {
         return;

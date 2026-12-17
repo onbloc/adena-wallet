@@ -409,6 +409,24 @@ describe('LedgerService', () => {
       expect(signRequests(ledger.state.apdus)).toBe(0);
     });
 
+    it('reads a page from the picked Ledger after another request linked a different one', async () => {
+      const { service, ledger, bluetooth } = await setup();
+      const OTHER_DEVICE = { id: 'nano-x-9f8e', name: 'Nano X 9F8E' };
+      const other = createFakeLedger({ mnemonic: 'legal winner thank year wave sausage worth useful legal winner thank yellow' });
+      const connect = bluetooth.factory.connect;
+
+      bluetooth.control.devices = [FAKE_DEVICE, OTHER_DEVICE];
+      bluetooth.factory.connect = async (deviceId, timeoutMs) => (deviceId === OTHER_DEVICE.id ? other.connect(OTHER_DEVICE) : connect(deviceId, timeoutMs));
+      await service.connect(FAKE_DEVICE);
+      // E.g. a dApp signature with an account from the other Ledger.
+      await service.connect(OTHER_DEVICE);
+
+      const [account] = await service.loadAccounts(0, 1, undefined, FAKE_DEVICE);
+
+      expect(account.publicKey).toBe(toBase64((await ledger.keyPairAt(0)).publicKey));
+      expect(service.connectedDevice?.id).toBe(FAKE_DEVICE.id);
+    });
+
     it('needs a connection to read accounts', async () => {
       const { service } = await setup();
 
