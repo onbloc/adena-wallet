@@ -60,6 +60,35 @@ describe('NotificationSettingsScreen', () => {
     expect(env.container.notificationService.getSettings().enabled).toBe(false);
   });
 
+  it('shows the removal as pending until the server confirms it', async () => {
+    const env = createEnv(true);
+    const unregister = jest.fn<Promise<void>, []>().mockRejectedValueOnce(new Error('offline'));
+
+    env.container.notificationService = new NotificationService(
+      new StorageNotificationSettingRepository(new MemoryKeyValueStore()),
+      {
+        ...UNAVAILABLE_PUSH_MESSAGING,
+        getPermission: async () => NotificationPermission.GRANTED,
+        requestPermission: async () => NotificationPermission.GRANTED,
+        getToken: async () => 'token',
+      },
+      { register: async () => undefined, unregister },
+      env.container.accountService,
+      env.container.networkService,
+    );
+    const { notificationService } = env.container;
+
+    await notificationService.setEnabled(true);
+    await renderScreen(NotificationSettingsScreen, { env });
+    await fireEvent.press(screen.getByRole('switch', { name: 'Allow notifications' }));
+
+    expect(await screen.findByText('Notifications are still being turned off')).toBeTruthy();
+    expect(isOn('Allow notifications')).toBe(false);
+
+    await notificationService.sync();
+    await waitFor(() => expect(screen.queryByText('Notifications are still being turned off')).toBeNull());
+  });
+
   it('explains when this build has no push provider', async () => {
     await renderScreen(NotificationSettingsScreen);
 

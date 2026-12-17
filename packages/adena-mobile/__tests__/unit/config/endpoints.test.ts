@@ -50,6 +50,10 @@ describe('server environments', () => {
     expect(SERVERS.dev).toEqual({ notificationApiBase: 'https://dev-push.adena.app', relayUrl: 'wss://dev-relay.adena.app' });
   });
 
+  it('points prd at the prd push and relay servers', () => {
+    expect(SERVERS.prd).toEqual({ notificationApiBase: 'https://push.adena.app', relayUrl: 'wss://relay.adena.app' });
+  });
+
   it('uses https push and wss relay URLs without trailing slashes, or leaves them empty', () => {
     for (const { notificationApiBase, relayUrl } of Object.values(SERVERS)) {
       expect(notificationApiBase).toMatch(/^$|^https:\/\/.+[^/]$/);

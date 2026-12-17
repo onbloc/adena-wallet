@@ -88,12 +88,17 @@ export class NotificationService {
     private readonly networkService: NetworkService,
     private readonly locale: () => string = () => 'en',
     private readonly signer: SubscriptionSigner = NO_SUBSCRIPTION_SIGNER,
-    // Connected web apps need pushes even while activity notifications are off.
+    // Session topics of connected web apps, registered only while notifications are on.
     private readonly relayTopics: () => string[] = () => [],
   ) {}
 
   getSettings(): NotificationSettings {
     return this.repository.getSettings();
+  }
+
+  // Turned off here but not yet confirmed by the server: the old registration, relay topics included, may still deliver.
+  isRemovalPending(): boolean {
+    return !this.repository.getSettings().enabled && this.repository.mayBeRegistered();
   }
 
   getPermission(): Promise<NotificationPermission> {
@@ -203,6 +208,10 @@ export class NotificationService {
 
   private update(patch: Parameters<NotificationSettingRepository['updateSettings']>[0]): void {
     this.repository.updateSettings(patch);
+    this.notify();
+  }
+
+  private notify(): void {
     this.listeners.forEach(listener => listener());
   }
 
@@ -224,7 +233,7 @@ export class NotificationService {
 
     const settings = this.repository.getSettings();
     const permission = await this.messaging.getPermission();
-    const active = (settings.enabled || this.relayTopics().length > 0) && permission === NotificationPermission.GRANTED;
+    const active = settings.enabled && permission === NotificationPermission.GRANTED;
     const synced = this.repository.getSyncedFingerprint();
 
     if (!active) {
@@ -233,9 +242,12 @@ export class NotificationService {
         return;
       }
 
-      await this.api.unregister(this.identity());
+      // Cleared first: a DELETE the server applied but whose answer was lost must not let a later
+      // opt-in skip its PUT as unchanged. mayBeRegistered stays until the DELETE is confirmed.
       this.repository.setSyncedFingerprint(null);
+      await this.api.unregister(this.identity());
       this.repository.setMayBeRegistered(false);
+      this.notify();
       return;
     }
 
@@ -263,6 +275,7 @@ export class NotificationService {
     await this.messaging.deleteToken();
     this.repository.setSyncedFingerprint(null);
     this.repository.setMayBeRegistered(false);
+    this.notify();
   }
 
   private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
@@ -272,11 +285,14 @@ export class NotificationService {
     // The server is part of the key, so a build that talks to another push server registers again (and old keys never match).
     const fingerprint = JSON.stringify({ installationId: identity.installationId, server, registration });
 
-    if (fingerprint === synced) {
+    // Turned off while the registration was being built: the sync queued by the switch handles it, with nothing sent.
+    if (fingerprint === synced || !this.repository.getSettings().enabled) {
       return;
     }
 
     this.repository.setMayBeRegistered(true, server);
+    // Settings screens show a pending removal from this flag, so they hear when it turns on as well.
+    this.notify();
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }

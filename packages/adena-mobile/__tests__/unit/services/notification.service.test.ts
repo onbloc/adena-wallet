@@ -89,23 +89,27 @@ describe('NotificationService', () => {
     const TOPIC_A = 'a'.repeat(64);
     const TOPIC_B = 'b'.repeat(64);
 
-    it('registers connected web app topics with no activity while notifications are off', async () => {
+    it('registers no connected web app topics while notifications are off', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.sync();
+      expect(api.register).not.toHaveBeenCalled();
+    });
+
+    it('drops the topics when notifications are turned off', async () => {
       let topics = [TOPIC_B, TOPIC_A, TOPIC_B];
       const { service, registrations, api } = await setup(NotificationPermission.GRANTED, () => topics);
 
-      await service.sync();
-      expect(registrations.at(-1)?.registration).toEqual({
-        token: 'token-1',
-        platform: 'android',
-        subscriptions: [],
-        topics: [],
-        relayTopics: [TOPIC_A, TOPIC_B],
-        locale: 'en',
-      });
+      await service.setEnabled(true);
+      expect(registrations.at(-1)?.registration.relayTopics).toEqual([TOPIC_A, TOPIC_B]);
 
-      topics = [];
-      await service.sync();
+      await service.setEnabled(false);
       expect(api.unregister).toHaveBeenCalledTimes(1);
+
+      // A session added while off does not register the device again.
+      topics = [TOPIC_A, TOPIC_B, 'c'.repeat(64)];
+      await service.sync();
+      expect(api.register).toHaveBeenCalledTimes(1);
     });
 
     it('adds the topics to an enabled registration', async () => {
@@ -114,6 +118,94 @@ describe('NotificationService', () => {
       await service.setEnabled(true);
       expect(registrations.at(-1)?.registration).toMatchObject({ topics: ['received', 'sent', 'swap'], relayTopics: [TOPIC_A] });
       expect(registrations.at(-1)?.registration.subscriptions).toHaveLength(1);
+    });
+
+    it('reports the removal as pending until a failed unregister succeeds on a later sync', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn();
+
+      await service.setEnabled(true);
+      service.subscribe(listener);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+      expect(service.getSettings().enabled).toBe(false);
+      expect(service.isRemovalPending()).toBe(true);
+
+      listener.mockClear();
+      await service.sync();
+      expect(api.unregister).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+      expect(listener).toHaveBeenCalled();
+      expect(api.register).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends nothing when turned off while the first registration is being built', async () => {
+      const { service, push, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      let releaseToken: (token: string) => void = () => undefined;
+
+      push.messaging.getToken = () => new Promise(resolve => (releaseToken = resolve));
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      const disabling = service.setEnabled(false);
+
+      releaseToken('token-1');
+      await enabling;
+      await disabling;
+
+      expect(api.register).not.toHaveBeenCalled();
+      expect(api.unregister).not.toHaveBeenCalled();
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
+    it('keeps the removal pending when turned off during the PUT and the DELETE fails', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn(() => service.isRemovalPending());
+      let finishPut: () => void = () => undefined;
+
+      (api.register as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => (finishPut = resolve)));
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      service.subscribe(listener);
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      expect(api.register).toHaveBeenCalledTimes(1);
+      const disabling = service.setEnabled(false);
+
+      finishPut();
+      await enabling;
+      await expect(disabling).rejects.toThrow('offline');
+
+      expect(service.isRemovalPending()).toBe(true);
+      // The settings screen read the pending state on its last notification.
+      expect(listener.mock.results.at(-1)?.value).toBe(true);
+    });
+
+    it('registers again when turned back on after a DELETE whose answer was lost', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.setEnabled(true);
+      // The server removed the device, but the client only saw a timeout.
+      api.unregister.mockRejectedValueOnce(new Error('timeout'));
+      await expect(service.setEnabled(false)).rejects.toThrow('timeout');
+      expect(service.isRemovalPending()).toBe(true);
+
+      await service.setEnabled(true);
+      expect(api.register).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
+    it('is not pending once turned back on, or when nothing was registered', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      expect(service.isRemovalPending()).toBe(false);
+      await service.setEnabled(true);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+
+      await service.setEnabled(true);
+      expect(service.isRemovalPending()).toBe(false);
     });
 
     it('needs push permission', async () => {
