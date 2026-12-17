@@ -81,3 +81,15 @@ export const computeFee = (estimate: FeeEstimate, selection: FeeSelection): Comp
     tooLow: gasWanted.isLessThan(estimate.gasUsed),
   };
 };
+
+// The tier the static review fee uses: Average, or Slow when only Slow is affordable and the policy keeps the gas
+// margin on Slow (Cosmos scales the price). Gno's Slow has no gas margin, so Gno always stays on Average.
+export const pickFeeTier = async (estimate: FeeEstimate, canAfford: (fee: ComputedFee) => Promise<boolean>): Promise<FeeTier> => {
+  const fallback = DEFAULT_FEE_SELECTION.tier;
+
+  if (estimate.policy.rateTarget !== FeeRateTarget.PRICE || await canAfford(computeFee(estimate, DEFAULT_FEE_SELECTION))) {
+    return fallback;
+  }
+
+  return await canAfford(computeFee(estimate, { tier: FeeTier.SLOW, adjustment: 1 })) ? FeeTier.SLOW : fallback;
+};

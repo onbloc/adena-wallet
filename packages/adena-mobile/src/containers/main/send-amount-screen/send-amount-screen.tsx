@@ -5,11 +5,11 @@ import React, { ReactElement, useCallback, useEffect, useMemo, useRef, useState 
 import { applyKeypadKey, KeypadKey } from '../../../components/molecules';
 import { SendAmountPage, TransferReview } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
-import { TransactionPendingError } from '../../../core/errors';
+import { AppErrorCode, isAppError, TransactionPendingError } from '../../../core/errors';
 import { useContainer } from '../../../di/container-provider';
 import { Account } from '../../../domain/account';
 import { Activity, ActivityFilterKind } from '../../../domain/activity';
-import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, storageDepositOf } from '../../../domain/fee';
+import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, FeeTier, pickFeeTier, storageDepositOf } from '../../../domain/fee';
 import { Network } from '../../../domain/network';
 import { Page } from '../../../domain/nft';
 import { Token, tokenPriceKey } from '../../../domain/token';
@@ -39,6 +39,8 @@ interface PreparedTransfer {
   memo: string;
   draft: TransactionDraft;
   estimate: FeeEstimate;
+  // Tier the static review fee uses.
+  feeTier: FeeTier;
   // Reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
   replacesPending?: boolean;
 }
@@ -131,9 +133,13 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       const input = { account, network, token, toAddress, amount: baseAmount, memo };
       const { draft, token: verified } = await transactionService.prepareTransfer(input);
       const estimate = await transactionService.estimateFee(draft, account, network);
+      // Only a shortfall rules a tier out; any other failure keeps the default, and Confirm checks the funds again.
+      const feeTier = await pickFeeTier(estimate, fee => transactionService
+        .assertSufficientFunds({ ...draft, fee: { gasWanted: fee.gasWanted, gasFee: fee.gasFee } }, account, network, { token: verified, amount: baseAmount }, storageDepositOf(estimate))
+        .then(() => true, error => !isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)));
 
       // The review names the token as the chain does; the amount was entered with the same decimals.
-      return { ...input, token: verified, draft, estimate };
+      return { ...input, token: verified, draft, estimate, feeTier };
     },
   });
 
@@ -297,7 +303,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
           return;
         }
 
-        feeSelection.reset();
+        feeSelection.reset(result.feeTier);
         setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
       },
     });
