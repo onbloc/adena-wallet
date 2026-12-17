@@ -38,8 +38,9 @@ export interface ChainRepository<TMessage = unknown> {
   // Simulates the draft and reports gas usage plus the chain's gas price.
   estimateFee(draft: TransactionDraft<TMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate>;
   // With `pin`, signs with exactly that sequence and refuses (PREVIOUS_TRANSACTION_PENDING) unless it is the on-chain one.
-  // A software key pair signs locally; a TransactionSigner (Ledger) gets the sign bytes.
-  signTransaction(draft: TransactionDraft<TMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction>;
+  // A software key pair signs locally; a TransactionSigner (Ledger) gets the sign bytes. `beforeSign` runs after the
+  // RPC lookups, right before the signature; throwing stops with nothing signed.
+  signTransaction(draft: TransactionDraft<TMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction>;
   // The hash the node will report for this tx, in the form getTransactionStatus accepts.
   transactionHash(signed: SignedTransaction): string;
   // Throws TransactionPendingError (with the tx hash) when the outcome is unknown; other errors are definitive rejections.
