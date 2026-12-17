@@ -242,8 +242,10 @@ export class NotificationService {
         return;
       }
 
-      await this.api.unregister(this.identity());
+      // Cleared first: a DELETE the server applied but whose answer was lost must not let a later
+      // opt-in skip its PUT as unchanged. mayBeRegistered stays until the DELETE is confirmed.
       this.repository.setSyncedFingerprint(null);
+      await this.api.unregister(this.identity());
       this.repository.setMayBeRegistered(false);
       this.notify();
       return;

@@ -182,6 +182,20 @@ describe('NotificationService', () => {
       expect(listener.mock.results.at(-1)?.value).toBe(true);
     });
 
+    it('registers again when turned back on after a DELETE whose answer was lost', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.setEnabled(true);
+      // The server removed the device, but the client only saw a timeout.
+      api.unregister.mockRejectedValueOnce(new Error('timeout'));
+      await expect(service.setEnabled(false)).rejects.toThrow('timeout');
+      expect(service.isRemovalPending()).toBe(true);
+
+      await service.setEnabled(true);
+      expect(api.register).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
     it('is not pending once turned back on, or when nothing was registered', async () => {
       const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
 
