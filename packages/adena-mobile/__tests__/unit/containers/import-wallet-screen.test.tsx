@@ -23,15 +23,16 @@ describe('ImportWalletScreen', () => {
     expect(screen.queryByText('Check the words and their order.')).toBeNull();
   });
 
-  it('counts the words and keeps Continue off while empty', async () => {
+  it('keeps Continue off while empty and shows no word counter', async () => {
     const { navigation } = await renderScreen(ImportWalletScreen);
 
-    expect(screen.queryByText('0 words')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(navigation.navigate).not.toHaveBeenCalled();
 
     await fireEvent.changeText(screen.getByLabelText('Recovery phrase'), 'one  two three');
-    expect(screen.getByText('3 words')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
+    expect(screen.queryByText('3 words')).toBeNull();
   });
 
   it('normalizes a valid phrase and moves on to the account list', async () => {
@@ -54,7 +55,7 @@ describe('ImportWalletScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Paste' }));
 
     await waitFor(() => expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy());
-    expect(screen.getByText(`${TEST_MNEMONIC.split(' ').length} words`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
   });
 
   it('ignores an empty clipboard', async () => {

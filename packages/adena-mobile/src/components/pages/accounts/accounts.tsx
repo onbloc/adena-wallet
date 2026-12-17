@@ -29,7 +29,7 @@ export interface AccountsPageProps {
 
 // The rows scroll once they would push the sheet past this share of the window.
 const MAX_LIST_RATIO = 0.4;
-const ROW_HEIGHT = 76;
+const ROW_HEIGHT = 69;
 
 // "Switch wallet" sheet: the current wallet centered, the others as rows, then Add wallet.
 export const AccountsPage = ({ current, accounts, onSelect, onAddWallet, onOpenWalletSettings }: AccountsPageProps): ReactElement => {
@@ -40,12 +40,12 @@ export const AccountsPage = ({ current, accounts, onSelect, onAddWallet, onOpenW
     <SheetFrame title='Switch wallet'>
       {current && (
         <View style={styles.current} testID='accounts-current'>
-          <WalletAvatar name={current.name} size={40} color={current.avatarColor} imageUri={current.avatarPhoto} viewOnly={current.viewOnly} />
+          <WalletAvatar name={current.name} size={32} color={current.avatarColor} imageUri={current.avatarPhoto} viewOnly={current.viewOnly} />
           <Text variant='title' numberOfLines={1} align='center'>{current.name}</Text>
           <Text variant='meta' color='secondary' align='center'>{formatAddress(current.address)}</Text>
         </View>
       )}
-      <ScrollView style={{ maxHeight: height * MAX_LIST_RATIO }} bounces={false} keyboardShouldPersistTaps='handled'>
+      <ScrollView style={{ maxHeight: height * MAX_LIST_RATIO }} contentContainerStyle={styles.list} bounces={false} keyboardShouldPersistTaps='handled'>
         {accounts.map((account) => {
           const handlePress = (): void => onSelect(account.id);
 
@@ -53,7 +53,7 @@ export const AccountsPage = ({ current, accounts, onSelect, onAddWallet, onOpenW
             <SheetMenuRow
               key={account.id}
               testID={`account-${account.id}`}
-              leading={<WalletAvatar name={account.name} size={28} color={account.avatarColor} imageUri={account.avatarPhoto} viewOnly={account.viewOnly} />}
+              leading={<WalletAvatar name={account.name} size={24} color={account.avatarColor} imageUri={account.avatarPhoto} viewOnly={account.viewOnly} />}
               label={account.name}
               description={formatAddress(account.address)}
               value={account.balance}

@@ -23,7 +23,7 @@ const props = (overrides: Partial<SearchPageProps> = {}): SearchPageProps => ({
   searching: true,
   tokens: [{ key: 'token:1', name: 'Gno.land', symbol: 'GNOT', localIcon: 'gnot', caption: 'GNOT' }],
   wallets: [{ key: 'account:1', address, caption: 'Account' }],
-  collections: [{ key: 'col', name: 'Gnome Punks', caption: 'Gno.land · NFT collection', imageUri: null, imageLoading: false }],
+  collections: [{ key: 'col', name: 'Gnome Punks', imageUri: null, imageLoading: false }],
   topTokens: topTokens(),
   onOpenToken: jest.fn(),
   onOpenWallet: jest.fn(),
@@ -47,13 +47,24 @@ describe('SearchPage', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'g1jg8m...fvsqf5, Account' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks, Gno.land · NFT collection' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks' }));
 
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(1, 'gno');
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(2, '');
     expect(page.onOpenToken).toHaveBeenCalledWith('token:1');
     expect(page.onOpenWallet).toHaveBeenCalledWith('account:1');
     expect(page.onOpenCollection).toHaveBeenCalledWith('col');
+  });
+
+  it('shows a resolved username as a wallet row with its shortened address', async () => {
+    const page = props({ tokens: [], collections: [], wallets: [{ key: 'user:gnome', address, caption: 'Account', username: 'gnome' }] });
+
+    await renderPage(<SearchPage {...page} />);
+
+    expect(screen.getByText('gnome')).toBeTruthy();
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('search-username-result'));
+    expect(page.onOpenWallet).toHaveBeenCalledWith('user:gnome');
   });
 
   it('lists the top tokens by volume before searching and closes from the empty field', async () => {

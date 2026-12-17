@@ -15,13 +15,14 @@ const meta = {
     searching: true,
     tokens: [
       { key: 'ugnot', name: 'Gno.land', symbol: 'GNOT', localIcon: 'gnot', caption: 'GNOT' },
-      { key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', caption: 'GNS' },
+      { key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', caption: 'GNS · gno.land/r/gnoswap/gns' },
     ],
     wallets: [
       { key: 'account:1', address: SAMPLE_ADDRESS, caption: 'Your account · Gnome Wallet' },
       { key: 'account:2', address: SAMPLE_RECIPIENT, caption: 'Account' },
+      { key: 'user:gnome', address: SAMPLE_RECIPIENT, caption: 'Account', username: 'gnome' },
     ],
-    collections: [{ key: 'gno.land/r/demo/nft', name: 'Gnome Punks', caption: 'Gno.land Mainnet · NFT collection', imageUri: null, imageLoading: false }],
+    collections: [{ key: 'gno.land/r/demo/nft', name: 'Gnome Punks', imageUri: null, imageLoading: false }],
     topTokens: {
       supported: true,
       loading: false,

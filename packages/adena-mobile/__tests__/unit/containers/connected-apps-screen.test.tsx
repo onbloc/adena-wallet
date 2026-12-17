@@ -9,7 +9,7 @@ beforeEach(anchorPopovers);
 describe('ConnectedAppsScreen', () => {
   beforeEach(resetStores);
 
-  it('lists apps with their network and account and disconnects them', async () => {
+  it('lists apps by name and origin and disconnects them', async () => {
     const { env, account, network } = await setupWallet();
 
     env.container.connectedAppService.touch('https://swap.example', { name: 'Swap' }, account.id, network.id);
@@ -17,8 +17,10 @@ describe('ConnectedAppsScreen', () => {
     const { navigation } = await renderScreen(ConnectedAppsScreen, { env });
 
     expect(screen.getByText('Manage connections')).toBeTruthy();
-    expect(screen.getByText(`${network.networkName} · ${account.name}`)).toBeTruthy();
-    expect(screen.getByText('gone-network · Removed account')).toBeTruthy();
+    expect(screen.getByText('Swap')).toBeTruthy();
+    expect(screen.getByText('https://old.example')).toBeTruthy();
+    // The network and account line is gone.
+    expect(screen.queryByText(`${network.networkName} · ${account.name}`)).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
     await fireEvent.press(screen.getByTestId('connected-apps-edit'));
