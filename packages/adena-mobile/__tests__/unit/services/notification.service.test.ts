@@ -89,23 +89,27 @@ describe('NotificationService', () => {
     const TOPIC_A = 'a'.repeat(64);
     const TOPIC_B = 'b'.repeat(64);
 
-    it('registers connected web app topics with no activity while notifications are off', async () => {
+    it('registers no connected web app topics while notifications are off', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.sync();
+      expect(api.register).not.toHaveBeenCalled();
+    });
+
+    it('drops the topics when notifications are turned off', async () => {
       let topics = [TOPIC_B, TOPIC_A, TOPIC_B];
       const { service, registrations, api } = await setup(NotificationPermission.GRANTED, () => topics);
 
-      await service.sync();
-      expect(registrations.at(-1)?.registration).toEqual({
-        token: 'token-1',
-        platform: 'android',
-        subscriptions: [],
-        topics: [],
-        relayTopics: [TOPIC_A, TOPIC_B],
-        locale: 'en',
-      });
+      await service.setEnabled(true);
+      expect(registrations.at(-1)?.registration.relayTopics).toEqual([TOPIC_A, TOPIC_B]);
 
-      topics = [];
-      await service.sync();
+      await service.setEnabled(false);
       expect(api.unregister).toHaveBeenCalledTimes(1);
+
+      // A session added while off does not register the device again.
+      topics = [TOPIC_A, TOPIC_B, 'c'.repeat(64)];
+      await service.sync();
+      expect(api.register).toHaveBeenCalledTimes(1);
     });
 
     it('adds the topics to an enabled registration', async () => {

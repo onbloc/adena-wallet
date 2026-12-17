@@ -88,7 +88,7 @@ export class NotificationService {
     private readonly networkService: NetworkService,
     private readonly locale: () => string = () => 'en',
     private readonly signer: SubscriptionSigner = NO_SUBSCRIPTION_SIGNER,
-    // Connected web apps need pushes even while activity notifications are off.
+    // Session topics of connected web apps, registered only while notifications are on.
     private readonly relayTopics: () => string[] = () => [],
   ) {}
 
@@ -224,7 +224,7 @@ export class NotificationService {
 
     const settings = this.repository.getSettings();
     const permission = await this.messaging.getPermission();
-    const active = (settings.enabled || this.relayTopics().length > 0) && permission === NotificationPermission.GRANTED;
+    const active = settings.enabled && permission === NotificationPermission.GRANTED;
     const synced = this.repository.getSyncedFingerprint();
 
     if (!active) {
