@@ -466,8 +466,8 @@ export class WalletService {
 
   // A tracked record is the committed HD layout, so an add or removal stopped after its vault write is finished here:
   // the list gains the recorded indexes it lacks and drops the ones the record no longer has. Same result as a rebuild
-  // from the vault after the list was lost.
-  private async followRecordedHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
+  // from the vault after the list was lost. `keyrings` is the vault as stored now; the caller runs inside runExclusive.
+  async followRecordedHdIndexes(keyrings: KeyringRecord[]): Promise<void> {
     for (const keyring of keyrings) {
       const recorded = recordedHdIndexes(keyring);
 

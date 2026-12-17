@@ -574,6 +574,23 @@ describe('HD account layout survives a lost account list', () => {
       expect(kept.container.accountService.getCurrentAccount()?.id).toBe(accountAt(kept, 0).id);
     });
 
+    it.each(changes)('backs up the committed layout after an interrupted %s, before the next unlock', async (_label, expected, change) => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(change(env, first.keyringId)).rejects.toThrow('stopped');
+      resume();
+      const restored = await backUpAndRestore(env);
+      const rebuilt = await reinstall(env, TEST_PASSWORD);
+      const pairs = (target: Env) => layoutOf(target).map(([, hdIndex, publicKey]) => [hdIndex, publicKey]);
+
+      expect(indexesOf(restored)).toEqual(expected);
+      expect(pairs(restored)).toEqual(pairs(rebuilt));
+      // The backup also caught this session's list up.
+      expect(indexesOf(env)).toEqual(expected);
+    });
+
     it('keeps a committed sibling when the only listed account is removed before the next unlock', async () => {
       const env = createTestContainer();
       const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
