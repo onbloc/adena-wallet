@@ -14,9 +14,8 @@ export const useStyles = makeStyles(colors => ({
   cardGroup: { gap: spacing.space8 },
   card: {
     borderRadius: radius.surface,
-    paddingHorizontal: spacing.space16,
-    paddingVertical: 14,
-    gap: spacing.space4,
+    padding: spacing.space16,
+    gap: spacing.space8,
     backgroundColor: colors.background.subtle,
   },
   caption: { letterSpacing: 0.2 },
@@ -25,8 +24,8 @@ export const useStyles = makeStyles(colors => ({
   cardBalance: { flexShrink: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
   cardMeta: { flexShrink: 1 },
   amountField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 40 },
-  caret: { width: 2, height: 30, borderRadius: 1, backgroundColor: colors.text.primary },
-  amount: { flexShrink: 1, fontSize: 32, lineHeight: 40, letterSpacing: -0.6 },
+  caret: { width: 2, height: 28, borderRadius: 1, backgroundColor: colors.text.primary },
+  amount: { flexShrink: 1, fontFamily: fontFamily.semiBold, fontSize: 28, lineHeight: 36, letterSpacing: 0 },
   // The estimated side while its quote loads.
   amountLoading: { color: colors.text.disabled },
   tokenPill: {
@@ -70,14 +69,13 @@ export const useStyles = makeStyles(colors => ({
   // Alerts and keypad, docked above the footer button.
   dock: { gap: spacing.space12 },
   reviewBody: { gap: spacing.space12, paddingBottom: spacing.space4 },
-  reviewCard: { gap: spacing.space4, borderRadius: radius.surface, paddingHorizontal: spacing.space16, paddingVertical: spacing.space20, backgroundColor: colors.background.subtle },
-  reviewAmount: { fontFamily: fontFamily.bold, fontSize: 24, lineHeight: 30, letterSpacing: -0.4 },
-  showMore: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', minHeight: sizes.touchTarget, paddingHorizontal: spacing.space12 },
+  reviewCard: { gap: spacing.space8, borderRadius: radius.surface, padding: spacing.space16, backgroundColor: colors.background.subtle },
+  showMore: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', minHeight: sizes.control, paddingHorizontal: spacing.space12 },
   reviewRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
-    minHeight: sizes.touchTarget + spacing.space4,
+    minHeight: sizes.control,
     borderBottomWidth: 1,
     borderBottomColor: colors.border.subtle,
   },
@@ -85,7 +83,7 @@ export const useStyles = makeStyles(colors => ({
   reviewRowValue: { flex: 1 },
   // Label above the value, without a rule under it.
   reviewRowStacked: { gap: spacing.space4, paddingVertical: spacing.space8 },
-  reviewActions: { flexDirection: 'row', gap: spacing.space8, marginTop: spacing.space4 },
+  reviewActions: { flexDirection: 'row', gap: spacing.space12, marginTop: spacing.space4 },
   reviewConfirm: { flex: 1 },
   pendingIcon: {
     width: 64,
@@ -101,19 +99,17 @@ export const useStyles = makeStyles(colors => ({
   sheetListContent: { gap: spacing.space16, paddingBottom: spacing.space8 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.space8, minHeight: 28 },
-  // "Suggested" reads as a row title over a hairline, as drawn.
-  sectionHeaderStrong: { paddingBottom: spacing.space12, borderBottomWidth: 1, borderBottomColor: colors.border.subtle },
   sectionHeaderTrailing: { flexShrink: 1 },
-  quickTokens: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
+  quickTokens: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space12 },
   // Text-only pills, about a quarter of the row each as drawn.
   quickToken: {
     minWidth: 76,
-    height: sizes.control - 4,
+    height: sizes.control,
     borderRadius: radius.circle,
     paddingHorizontal: spacing.space16,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.background.subtle,
+    backgroundColor: colors.action.secondary,
   },
   quickTokenPressed: { backgroundColor: colors.background.pressed },
   quickTokenLabel: { fontFamily: fontFamily.semiBold },
@@ -128,7 +124,7 @@ export const useStyles = makeStyles(colors => ({
     borderBottomColor: colors.border.subtle,
   },
   tokenRowPressed: { backgroundColor: colors.background.pressed },
-  tokenRowText: { flex: 1, gap: 2 },
+  tokenRowText: { flex: 1, gap: spacing.space4 },
   tokenRowTitle: { flexDirection: 'row', alignItems: 'center', gap: spacing.space8 },
   tokenRowName: { flexShrink: 1 },
   tokenRowBalance: { flexShrink: 0, maxWidth: '40%', alignItems: 'flex-end' },

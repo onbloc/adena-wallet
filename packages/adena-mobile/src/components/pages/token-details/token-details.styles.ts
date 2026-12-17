@@ -2,20 +2,20 @@ import { makeStyles, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   root: { flex: 1, backgroundColor: colors.background.canvas },
-  content: { paddingHorizontal: sizes.screenInset, paddingTop: spacing.space12, paddingBottom: spacing.space32, gap: spacing.space16 },
-  head: { gap: spacing.space12 },
+  content: { paddingHorizontal: sizes.screenInset, paddingTop: spacing.space16, paddingBottom: spacing.space32, gap: spacing.space16 },
+  // Name and price 16pt apart.
+  head: { gap: spacing.space16 },
   identity: { flexDirection: 'row', alignItems: 'center', gap: spacing.space12 },
   name: { flexShrink: 1 },
   balance: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
-    paddingTop: spacing.space8,
-    paddingBottom: spacing.space16,
+    paddingVertical: spacing.space12,
     borderBottomWidth: 1,
     borderBottomColor: colors.border.subtle,
   },
-  balanceTexts: { flex: 1, gap: 2 },
+  balanceTexts: { flex: 1, gap: spacing.space4 },
   change: { minHeight: 18 },
   dimmed: { opacity: 0.5 },
   section: { gap: spacing.space8 },

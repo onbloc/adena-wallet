@@ -425,8 +425,9 @@ describe('useDappRequestFlow', () => {
     } as unknown as DappRequest;
     const { result } = await setup(dapp, sign, { allowCrossNetwork: false, authorize });
 
+    // The verified host, not the name the app declares.
     expect(result.current).toMatchObject({
-      title: 'Request from Example',
+      title: 'Request from app.example.com',
       approveLabel: 'Sign',
       isTransaction: false,
       canApprove: true,

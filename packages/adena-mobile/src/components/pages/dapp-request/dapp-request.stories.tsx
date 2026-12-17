@@ -74,7 +74,7 @@ export const ConnectMalicious: Story = {
 
 export const SignMessage: Story = {
   args: {
-    title: 'Request from GnoSwap',
+    title: 'Request from app.gnoswap.io',
     approveLabel: 'Sign',
     origin: 'https://app.gnoswap.io',
     originVerified: true,

@@ -50,7 +50,7 @@ describe('RecoveryPhrasePage', () => {
     expect(screen.getByText('Incorrect password')).toBeTruthy();
     await fireEvent.changeText(screen.getByLabelText('Password'), 'next');
     await fireEvent.press(screen.getByRole('button', { name: 'Reveal phrase' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByLabelText('Password'), 'accessibilityEscape');
 
     expect(page.passwordSheet.onChangePassword).toHaveBeenCalledWith('next');
     expect(page.passwordSheet.onConfirm).toHaveBeenCalledTimes(1);

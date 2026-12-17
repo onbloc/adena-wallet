@@ -139,7 +139,7 @@ describe('DappRequestScreen', () => {
     activate({ method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } });
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText('Request from Example')).toBeTruthy();
+    expect(screen.getByText('Request from dapp.example.com')).toBeTruthy();
     expect(screen.getByText('Sign in to Example')).toBeTruthy();
     expect(screen.getByText('auth/SignIn')).toBeTruthy();
 

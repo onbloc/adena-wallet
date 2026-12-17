@@ -23,10 +23,10 @@ export const AddWalletPage = ({ onCreate, creating = false, onAddViewOnly, onImp
 
   return (
     <SheetFrame title='Add wallet'>
-      <View>
-        <SheetMenuRow icon='wallet' label='Create a new wallet' minHeight={sizes.expandedRow} loading={creating} onPress={onCreate} testID='add-wallet-create' />
-        <SheetMenuRow icon='eye' label='Add a view-only wallet' minHeight={sizes.expandedRow} disabled={creating} onPress={onAddViewOnly} testID='add-wallet-view-only' />
-        <SheetMenuRow icon='receive' label='Import a new wallet' minHeight={sizes.expandedRow} disabled={creating} onPress={onImport} testID='add-wallet-import' />
+      <View style={styles.rows}>
+        <SheetMenuRow icon='wallet' label='Create a new wallet' minHeight={sizes.sheetRow} loading={creating} onPress={onCreate} testID='add-wallet-create' />
+        <SheetMenuRow icon='eye' label='Add a view-only wallet' minHeight={sizes.sheetRow} disabled={creating} onPress={onAddViewOnly} testID='add-wallet-view-only' />
+        <SheetMenuRow icon='receive' label='Import a new wallet' minHeight={sizes.sheetRow} disabled={creating} onPress={onImport} testID='add-wallet-import' />
         {onHardware && <OptionCard variant='row' icon='wallet' title='Hardware' disabled={creating} onPress={onHardware} testID='add-wallet-hardware' />}
       </View>
       <Button label='Close' onPress={onClose} style={styles.close} testID='add-wallet-close' />

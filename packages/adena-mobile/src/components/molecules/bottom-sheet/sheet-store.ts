@@ -2,9 +2,11 @@ import { ReactNode } from 'react';
 import { Keyboard } from 'react-native';
 
 import type { IconName } from '../../atoms';
+import type { SheetTitleVariant } from './sheet-frame';
 
 export interface SheetContent {
   title: string;
+  titleVariant?: SheetTitleVariant;
   description?: string;
   icon?: IconName;
   lead?: ReactNode;

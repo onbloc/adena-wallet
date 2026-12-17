@@ -437,6 +437,11 @@ export class AccountService {
     return target;
   }
 
+  // A username's address on r/sys/users, whether or not the wallet already holds it (Search).
+  resolveUsername(input: string, network: Network): Promise<ResolvedWatchTarget> {
+    return this.lookUpUsername(input.trim(), network);
+  }
+
   private parseWatchAddress(input: string): string {
     const address = normalizeAddress(input, WATCH_ADDRESS_PREFIX);
 

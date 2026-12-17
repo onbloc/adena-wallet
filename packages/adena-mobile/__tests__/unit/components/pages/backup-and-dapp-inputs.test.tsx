@@ -138,10 +138,10 @@ describe('inject sheet password', () => {
       return ([] as { paddingBottom?: number }[]).concat(sheetView.props.style).reduce((value, style) => style?.paddingBottom ?? value, 0);
     };
 
-    expect(sheetPadding()).toBe(24);
+    expect(sheetPadding()).toBe(32);
     await act(async () => handlers.keyboardDidShow({ endCoordinates: { height: 300, screenX: 0, screenY: 0, width: 390 } } as KeyboardEvent));
     expect(sheetPadding()).toBe(316);
     await act(async () => handlers.keyboardDidHide({ endCoordinates: { height: 0, screenX: 0, screenY: 0, width: 390 } } as KeyboardEvent));
-    expect(sheetPadding()).toBe(24);
+    expect(sheetPadding()).toBe(32);
   });
 });
