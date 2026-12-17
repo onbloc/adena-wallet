@@ -5,6 +5,6 @@ export const APP_CONFIG = {
   // New wallets get 24 words; imports accept 12 or 24.
   mnemonicStrength: 256,
   dappRequestMaxBytes: 64 * 1024,
-  // How long an answered dApp request is remembered; a transaction request cannot outlive it.
+  // How long an answered dApp request is remembered at least; a transaction request cannot outlive it.
   dappRequestTtlMs: 24 * 60 * 60 * 1000,
 } as const;

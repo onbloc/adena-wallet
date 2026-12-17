@@ -2,8 +2,11 @@ import { GnoJSONRPCProvider } from '@gnolang/gno-js-client';
 
 import {
   createCachedGnoProviderFactory,
+  createNoRedirectGnoProviderFactory,
   DEFAULT_GNO_RPC_TIMEOUT_MS,
   GnoRpcTimeoutError,
+  NoRedirectPost,
+  NoRedirectRpcClient,
   withReadTimeout,
 } from '../../../../../src/repositories/chain/gno/gno-provider';
 
@@ -78,7 +81,7 @@ describe('RPC timeouts', () => {
     await expect(reads[0]).rejects.toMatchObject({ operation: 'evaluateExpression', timeoutMs: 1_000 });
   });
 
-  it('never times out a broadcast or a tx wait, and passes other members through', async () => {
+  it('leaves broadcasts and tx waits unbounded at this layer, and passes other members through', async () => {
     const raw = stalled();
     const provider = withReadTimeout(raw, 1_000);
     const settled = jest.fn();
@@ -123,5 +126,51 @@ describe('RPC timeouts', () => {
     read.catch(() => undefined);
     jest.advanceTimersByTime(DEFAULT_GNO_RPC_TIMEOUT_MS);
     await expect(read).rejects.toBeInstanceOf(GnoRpcTimeoutError);
+  });
+});
+
+// The native side refuses redirects and hands back the 3xx; this layer must fail on it without another request.
+describe('no-redirect transport', () => {
+  const URL = 'https://rpc.example';
+  const REQUEST = { jsonrpc: '2.0' as const, id: 1, method: 'status', params: {} };
+  const postOf = (...responses: Array<{ status: number; body: string }>) => {
+    const post = jest.fn<ReturnType<NoRedirectPost>, Parameters<NoRedirectPost>>();
+
+    responses.forEach(response => post.mockResolvedValueOnce(response));
+    return post;
+  };
+
+  it('posts the JSON-RPC request to exactly its URL and returns the result', async () => {
+    const post = postOf({ status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { ok: true } }) });
+
+    await expect(new NoRedirectRpcClient(URL, post, 5_000).execute(REQUEST)).resolves.toMatchObject({ result: { ok: true } });
+    expect(post).toHaveBeenCalledWith(URL, JSON.stringify(REQUEST), 5_000);
+  });
+
+  it.each([301, 302, 303, 307, 308])('fails on a %i redirect after a single request', async (status) => {
+    const post = postOf({ status, body: '' });
+
+    await expect(new NoRedirectRpcClient(URL, post, 5_000).execute(REQUEST)).rejects.toThrow(`Bad status on response: ${status}`);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('fails on server and JSON-RPC errors', async () => {
+    const post = postOf({ status: 500, body: '' }, { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -1, message: 'boom' } }) });
+    const client = new NoRedirectRpcClient(URL, post, 5_000);
+
+    await expect(client.execute(REQUEST)).rejects.toThrow('Bad status on response: 500');
+    await expect(client.execute(REQUEST)).rejects.toThrow('boom');
+  });
+
+  it('sends a provider\'s simulation through it once, without a connect probe, and fails on a redirect', async () => {
+    const post = postOf({ status: 307, body: '' });
+    const provider = await createNoRedirectGnoProviderFactory(post)(URL);
+
+    expect(post).not.toHaveBeenCalled();
+    await expect(provider.abciQuery({ path: '.app/simulate', data: new Uint8Array([1]), height: 0, prove: false })).rejects.toThrow('Bad status on response: 307');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0][0]).toBe(URL);
+    expect(JSON.parse(post.mock.calls[0][1])).toMatchObject({ method: 'abci_query', params: { path: '.app/simulate' } });
+    expect(post.mock.calls[0][2]).toBe(DEFAULT_GNO_RPC_TIMEOUT_MS);
   });
 });

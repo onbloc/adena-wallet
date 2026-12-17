@@ -1,7 +1,7 @@
 import { Secp256k1, sha256 } from '@cosmjs/crypto';
 import { toBase64 } from '@cosmjs/encoding';
 
-import { KeyAccount } from '../domain/account';
+import { isLedgerAccount, KeyAccount } from '../domain/account';
 import { KeyringSession } from './keyring-session';
 
 export interface SubscriptionProof {
@@ -12,15 +12,16 @@ export interface SubscriptionProof {
 }
 
 export interface SubscriptionSigner {
-  // Null while the wallet is locked.
+  // Null while the wallet is locked, and for Ledger accounts.
   sign(account: KeyAccount, message: string): Promise<SubscriptionProof | null>;
 }
 
 export class KeyringSubscriptionSigner implements SubscriptionSigner {
   constructor(private readonly session: KeyringSession) {}
 
+  // A Ledger account cannot prove ownership without a prompt on the device, so it subscribes without a proof.
   async sign(account: KeyAccount, message: string): Promise<SubscriptionProof | null> {
-    if (!this.session.isUnlocked()) {
+    if (!this.session.isUnlocked() || isLedgerAccount(account)) {
       return null;
     }
 

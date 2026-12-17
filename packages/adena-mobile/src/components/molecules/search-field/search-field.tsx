@@ -11,12 +11,14 @@ export interface SearchFieldProps extends Omit<TextInputProps, 'style' | 'value'
   onChangeText: (value: string) => void;
   placeholder: string;
   disabled?: boolean;
+  // 'pill' is the rounded 48px field at the top of Explore.
+  shape?: 'default' | 'pill';
   // Extra control inside the field after the clear button, e.g. a scan button.
   trailing?: ReactNode;
   ref?: Ref<TextInputInstance>;
 }
 
-export const SearchField = ({ value, onChangeText, placeholder, disabled = false, trailing, ref, ...rest }: SearchFieldProps): ReactElement => {
+export const SearchField = ({ value, onChangeText, placeholder, disabled = false, shape = 'default', trailing, ref, ...rest }: SearchFieldProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { scheme } = useAppTheme();
@@ -30,8 +32,8 @@ export const SearchField = ({ value, onChangeText, placeholder, disabled = false
   const handlePress = (): void => onChangeText('');
 
   return (
-    <View style={[styles.field, focused && styles.focused]}>
-      <Icon name='search' size={20} color={muted} />
+    <View style={[styles.field, shape === 'pill' && styles.pill, focused && styles.focused]}>
+      <Icon name='search' size={24} color={muted} />
       <TextInput
         returnKeyType='search'
         submitBehavior='blurAndSubmit'

@@ -39,7 +39,7 @@ export const ReviewSheet = ({ visible, title, rows, fee, totals, error, confirmL
   const bodyMaxHeight = Math.max(MIN_BODY_HEIGHT, Math.round(Math.min(height * BODY_MAX_HEIGHT_RATIO, height - top - keyboardHeight - SHEET_CHROME_HEIGHT)));
 
   return (
-    <BottomSheet visible={visible} title={title} onClose={onClose} dismissible={!confirming}>
+    <BottomSheet visible={visible} title={title} titleVariant='section' onClose={onClose} dismissible={!confirming}>
       <ScrollView
         style={[styles.body, { maxHeight: bodyMaxHeight }]}
         contentContainerStyle={styles.bodyContent}

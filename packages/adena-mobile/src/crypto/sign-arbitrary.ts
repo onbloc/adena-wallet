@@ -166,3 +166,19 @@ export const makeArbitraryMessageDoc = ({ chainId, signer, data, origin, purpose
 
 // Same pipeline as transaction sign bytes.
 export const getArbitraryMessageSignBytes = (doc: TxSignPayload): Uint8Array => stringToUTF8(encodeCharacterSet(sortedJsonStringify(doc)));
+
+// The Ledger Cosmos app buffers at most 16 KiB of sign bytes and refuses a JSON escape decoding below 0x20,
+// which a line feed in `data` becomes. Port of adena-module's validateLedgerArbitraryMessage.
+export const LEDGER_MAX_ARBITRARY_SIGN_BYTES = 16384;
+
+export const validateLedgerArbitraryMessage = (content: ArbitraryMessageContent): string | null => {
+  if (content.data.includes('\n')) {
+    return 'Ledger cannot sign a message with line breaks';
+  }
+
+  if (getArbitraryMessageSignBytes(makeArbitraryMessageDoc(content)).length > LEDGER_MAX_ARBITRARY_SIGN_BYTES) {
+    return 'Message is too large for Ledger to sign';
+  }
+
+  return null;
+};

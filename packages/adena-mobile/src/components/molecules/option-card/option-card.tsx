@@ -34,7 +34,7 @@ export const OptionCard = ({ icon, title, description, onPress, disabled = false
       testID={testID}
     >
       {row
-        ? <View style={styles.rowIcon}><Icon name={icon} size={22} color={colors.icon.primary} /></View>
+        ? <View style={styles.rowIcon}><Icon name={icon} size={24} color={colors.icon.primary} /></View>
         : (
             <View style={styles.iconBox}>
               <Icon name={icon} size={24} color={colors.icon.primary} />
@@ -42,9 +42,9 @@ export const OptionCard = ({ icon, title, description, onPress, disabled = false
           )}
       <View style={styles.texts}>
         <Text variant={row ? 'row' : 'section'}>{title}</Text>
-        {description && <Text variant='meta' color='secondary' style={styles.description}>{description}</Text>}
+        {description && <Text variant='meta' color='secondary' style={!row && styles.description}>{description}</Text>}
       </View>
-      {trailingLabel && <Text variant='meta' color='secondary' style={styles.trailingLabel}>{trailingLabel}</Text>}
+      {trailingLabel && <Text variant='meta' color='secondary' style={!row && styles.trailingLabel}>{trailingLabel}</Text>}
       {onPress && <Icon name='chevronRight' size={20} color={colors.icon.primary} />}
     </Pressable>
   );

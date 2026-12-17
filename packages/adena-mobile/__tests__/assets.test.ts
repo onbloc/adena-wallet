@@ -1,3 +1,6 @@
+import { StorageKey } from '../src/migration/storage-keys';
+import { BUILT_IN_NETWORKS } from '../src/resources';
+import { readJson, writeJson } from '../src/storage/key-value-store';
 import { API_URL, createTestContainer, RESOURCE_BASE, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
 
 const PERUN = 'gno.land/r/demo/defi/grc20factory.PERUN';
@@ -85,12 +88,75 @@ describe('TokenService', () => {
     await expect(container.tokenService.getBalances(account, network, tokens)).resolves.toEqual({ ugnot: '2500000', [PERUN]: '7000000' });
   });
 
-  it('builds GRC20 transfers from the curated route', async () => {
-    const { container, account, network } = await setup();
+  it('builds GRC20 transfers from the trusted layout, wugnot with the native decimals its registry lacks', async () => {
+    const { container, account, network, gno } = await setup();
     const wugnot = { id: WUGNOT, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'wGNOT', symbol: 'wugnot', decimals: 6, pkgPath: 'gno.land/r/gnoland/wugnot', isNative: false };
-    const draft = await container.transactionService.createTransferDraft({ account, network, token: wugnot, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
+
+    gno.state.evaluate = () => '("wrapped GNOT" string)\n("wugnot" string)\n(0 int)';
+    const { draft, token } = await container.transactionService.prepareTransfer({ account, network, token: wugnot, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
 
     expect(draft.messages[0]).toMatchObject({ type: '/vm.m_call', value: { pkg_path: 'gno.land/r/gnoland/wugnot', func: 'Transfer', args: ['g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', '10'] } });
+    // The registry labels replace the listed ones.
+    expect(token).toEqual({ ...wugnot, name: 'wrapped GNOT' });
+  });
+
+  it('prepares a GRC20 send under the registry symbol and name', async () => {
+    const { container, account, network } = await setup();
+    const perun = { id: PERUN, networkId: network.id, family: 'gno' as const, type: 'grc20' as const, name: 'Listed', symbol: 'LISTED', decimals: 6, pkgPath: 'gno.land/r/demo/defi/grc20factory', isNative: false };
+    const { token } = await container.transactionService.prepareTransfer({ account, network, token: perun, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' });
+
+    expect(token).toEqual({ ...perun, name: 'Perun', symbol: 'PERUN' });
+    await expect(container.transactionService.prepareTransfer({ account, network, token: { ...perun, decimals: 8 }, toAddress: 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5', amount: '10' }))
+      .rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+  });
+});
+
+describe('wugnot on a network without a curated list', () => {
+  const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
+  // dev.gnoswap: no curated GRC20 list and no account API, so wugnot only comes from the registry, which reports 0 decimals.
+  const network = BUILT_IN_NETWORKS.find(item => item.id === 'gnoswap')!;
+
+  const setupDev = async () => {
+    const env = createTestContainer();
+    const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+    env.gno.state.evaluate = (_pkg, expression): string => (expression.includes('IterateByOffset')
+      ? `(1 int)\n("${WUGNOT}," string)`
+      : expression.includes('BalanceOf') ? '(true bool)\n(2500000 int64)' : '("wrapped GNOT" string)\n("wugnot" string)\n(0 int)');
+    return { ...env, account };
+  };
+
+  it('lists, adds and sends wugnot found by registry search with the native decimals', async () => {
+    const { container, account } = await setupDev();
+    const page = await container.tokenService.searchRegistry(network, 0, 10);
+
+    expect(page.tokens).toEqual([expect.objectContaining({ id: WUGNOT, symbol: 'wugnot', decimals: 6 })]);
+
+    const added = await container.tokenService.addCustomToken(account, network, WUGNOT);
+
+    expect(added.decimals).toBe(6);
+    expect((await container.tokenService.getTokenList(account, network)).find(token => token.id === WUGNOT)).toMatchObject({ decimals: 6 });
+
+    for (const target of [network, { ...network, id: 'custom-dev', isCustom: true }]) {
+      const { draft, token } = await container.transactionService.prepareTransfer({ account, network: target, token: added, toAddress: RECIPIENT, amount: '10' });
+
+      expect(token).toMatchObject({ id: WUGNOT, decimals: 6 });
+      expect(draft.messages[0]).toMatchObject({ type: '/vm.m_run' });
+    }
+  });
+
+  it('gives a wugnot saved with the registry decimals the native ones back', async () => {
+    const { container, account, keyValueStore } = await setupDev();
+    const saved = { id: WUGNOT, networkId: network.id, family: 'gno', type: 'grc20', name: 'wrapped GNOT', symbol: 'wugnot', decimals: 0, pkgPath: 'gno.land/r/gnoland/wugnot', isNative: false, source: 'custom', visible: true };
+
+    writeJson(keyValueStore, StorageKey.TOKEN_LISTS, { [`${account.id}:${network.id}`]: [saved] });
+
+    expect(container.tokenService.getStoredToken(account, network, WUGNOT)).toMatchObject({ decimals: 6 });
+    expect(container.tokenService.getCachedTokenList(account, network).find(token => token.id === WUGNOT)).toMatchObject({ decimals: 6 });
+    expect((await container.tokenService.getTokenList(account, network)).find(token => token.id === WUGNOT)).toMatchObject({ decimals: 6 });
+    // The repaired entry is saved, so every later read agrees.
+    expect(readJson<Record<string, { id: string; decimals: number }[]>>(keyValueStore, StorageKey.TOKEN_LISTS)?.[`${account.id}:${network.id}`]?.find(token => token.id === WUGNOT))
+      .toMatchObject({ decimals: 6 });
   });
 });
 

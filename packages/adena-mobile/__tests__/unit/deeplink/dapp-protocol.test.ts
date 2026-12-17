@@ -4,6 +4,7 @@ import { join } from 'path';
 import { APP_CONFIG } from '../../../src/config/app';
 import { AppErrorCode, isAppError } from '../../../src/core/errors';
 import { decodeBase64Url, encodeBase64Url } from '../../../src/deeplink/base64url';
+import { PACKAGE_NAME_PATTERN } from '../../../src/deeplink/callback-delivery';
 import {
   BLOCKED_CALLBACK_SCHEMES,
   buildCallbackUrl,
@@ -309,6 +310,15 @@ describe('callback scheme blocklist', () => {
 
     expect(native.length).toBeGreaterThan(10);
     expect([...native].sort()).toEqual([...BLOCKED_CALLBACK_SCHEMES].sort());
+  });
+
+  // The launcher JS scopes connections to must be the one native pins answers to.
+  it('accepts the same Android launcher packages as the inject sheet', () => {
+    const kotlin = readFileSync(join(__dirname, '../../../android/app/src/main/java/com/adena/injectsheet/InjectSheetActivity.kt'), 'utf8');
+    const pattern = /PACKAGE_NAME = Regex\("""(.+?)""", RegexOption\.IGNORE_CASE\)/.exec(kotlin)?.[1];
+
+    expect(pattern).toBe(PACKAGE_NAME_PATTERN.source);
+    expect(PACKAGE_NAME_PATTERN.flags).toBe('i');
   });
 });
 

@@ -5,6 +5,7 @@ import com.adena.biometric.AdenaBiometricVaultPackage
 import com.adena.clipboard.AdenaSecureClipboardPackage
 import com.adena.cloudbackup.AdenaCloudBackupPackage
 import com.adena.injectsheet.AdenaInjectSheetPackage
+import com.adena.network.AdenaStrictHttpPackage
 import com.facebook.react.PackageList
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
@@ -22,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
           add(AdenaBiometricVaultPackage())
           add(AdenaCloudBackupPackage())
           add(AdenaSecureClipboardPackage())
+          add(AdenaStrictHttpPackage())
         },
     )
   }

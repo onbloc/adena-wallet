@@ -1,10 +1,5 @@
-import {
-  getDappVisibleAddress,
-  getWalletFundingAddress,
-  selectBalanceAddress,
-} from '@common/utils/account-address';
+import { getWalletFundingAddress, selectBalanceAddress } from '@common/utils/account-address';
 import { isRevokedSessionAccount } from '@common/utils/account-session';
-import { EventMessage } from '@inject/message/event-message';
 import { WalletState } from '@states';
 import { useQuery } from '@tanstack/react-query';
 import { Account } from 'adena-module';
@@ -13,7 +8,6 @@ import { useCallback } from 'react';
 
 import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
-import { useEvent } from './use-event';
 import { useNetwork } from './use-network';
 import { useSessions } from './use-sessions';
 
@@ -30,7 +24,6 @@ export const useCurrentAccount = (): {
   const { wallet } = useWalletContext();
   const { currentNetwork } = useNetwork();
   const chain = useChain();
-  const { dispatchEvent } = useEvent();
   const { sessions } = useSessions();
 
   const getCurrentAddress = useCallback(
@@ -43,38 +36,15 @@ export const useCurrentAccount = (): {
     [currentAccount],
   );
 
+  // The background tells connected dApps about the change (see account-change-notifier).
   const changeCurrentAccount = async (changedAccount: Account): Promise<boolean> => {
     if (!wallet) {
       return false;
     }
-    // Capture the previous account before mutating Recoil state so the emit
-    // guard compares stable values, not whatever React decides to flush after
-    // setCurrentAccount.
-    const prevAccount = currentAccount;
     await accountService.changeCurrentAccount(changedAccount);
     setCurrentAccount(changedAccount);
-    dispatchChangedEvent(prevAccount, changedAccount);
     return true;
   };
-
-  const dispatchChangedEvent = useCallback(
-    async (prevAccount: Account | null, nextAccount: Account) => {
-      const nextAddress = await getDappVisibleAddress(nextAccount, chain.bech32Prefix);
-      // Skip emit when the dApp-visible address has not changed (e.g. toggling
-      // between a master account and one of its own SessionAccounts). dApps
-      // treat `changedAccount` as a hard signal to refetch state, so emitting
-      // a no-op forces wasted work.
-      if (prevAccount) {
-        const prevAddress = await getDappVisibleAddress(prevAccount, chain.bech32Prefix);
-        if (prevAddress === nextAddress) {
-          return;
-        }
-      }
-      const message = EventMessage.event('changedAccount', nextAddress);
-      dispatchEvent(message);
-    },
-    [chain.bech32Prefix, dispatchEvent],
-  );
 
   const { data: currentAddress } = useQuery<string | null>({
     queryKey: ['currentAddress', currentAccount, currentNetwork],
