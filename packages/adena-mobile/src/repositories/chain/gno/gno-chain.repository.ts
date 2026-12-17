@@ -404,6 +404,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     key: SigningKey,
     network: Network,
     pin?: SignerSequence,
+    beforeSign?: () => void,
   ): Promise<{ tx: Tx; accountNumber: string; sequence: string }> {
     // A software key keeps tm2's KeySigner pipeline; a hardware signer gets the same sign bytes.
     const { publicKey, signer } = isTransactionSigner(key)
@@ -418,10 +419,11 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     const tx = buildUnsignedGnoTx(draft.messages, draft.fee, draft.memo);
     const signBytes = buildGnoSignBytes(tx, draft.chainId, accountNumber, sequence);
 
+    beforeSign?.();
     return { tx: { ...tx, signatures: [buildGnoTxSignature(publicKey, await signer.signData(signBytes))] }, accountNumber, sequence };
   }
 
-  async signTransaction(draft: TransactionDraft<GnoMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  async signTransaction(draft: TransactionDraft<GnoMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
     const provider = await this.provider(network).catch((error) => {
       throw toNetworkError(error);
     });
@@ -432,7 +434,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     }
 
     try {
-      const { tx, accountNumber, sequence } = await this.signGnoTx(provider, draft, key, network, pin);
+      const { tx, accountNumber, sequence } = await this.signGnoTx(provider, draft, key, network, pin, beforeSign);
 
       return { encoded: toBase64(Tx.encode(tx).finish()), accountNumber, sequence };
     }

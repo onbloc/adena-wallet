@@ -589,7 +589,7 @@ describe('TransactionService', () => {
         const edited = { ...draft, memo: 'edited' };
 
         await expect(restarted.signAndBroadcast(edited, env.account, env.network, { replacePending: restarted.replacementTarget(env.account, env.network) })).resolves.toMatchObject({ committed: true });
-        expect(sign).toHaveBeenLastCalledWith(edited, expect.anything(), env.network, { sequence: '3', accountNumber: '7' });
+        expect(sign).toHaveBeenLastCalledWith(edited, expect.anything(), env.network, { sequence: '3', accountNumber: '7' }, undefined);
         expect(await sign.mock.results.at(-1)!.value).toMatchObject({ sequence: '3' });
         // Both hashes are tracked before the replacement goes out.
         expect(recordDuringBroadcast).toMatchObject({ hashes: [original, hashOf(env, env.gno.state.broadcasts[0])], sequence: '3' });
@@ -821,7 +821,7 @@ describe('TransactionService', () => {
 
           // All three txs share sequence 3, so at most one of them can ever commit.
           await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: env.service.replacementTarget(env.account, env.network) })).resolves.toMatchObject({ committed: true });
-          expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' });
+          expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' }, undefined);
           expect(env.gno.state.broadcasts).toHaveLength(1);
           expect(recordsOf(env)).toEqual([]);
         });
@@ -970,7 +970,7 @@ describe('TransactionService', () => {
           };
 
           await expect(env.service.signAndBroadcast(draft, env.account, env.network, { replacePending: reviewed })).resolves.toMatchObject({ committed: true });
-          expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' });
+          expect(sign).toHaveBeenLastCalledWith(draft, env.account, env.network, { sequence: '3', accountNumber: '7' }, undefined);
           expect(recordsOf(env)).toEqual([]);
         });
       });

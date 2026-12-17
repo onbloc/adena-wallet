@@ -93,7 +93,7 @@ const setup = async (extraParams: Record<string, unknown> = {}, ownAddress = 'g1
     walletService: { confirmTransactionBiometrics: async () => undefined },
   });
   const navigation = createStackNavigation('SendNft');
-  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, ...extraParams } };
+  const route = { key: 'SendNft', name: 'SendNft', params: { collection: COLLECTION, item: ITEM, origin: { networkId: NETWORK.id, accountId: ACCOUNT.id }, ...extraParams } };
   const Screen = SendNftScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
   await render(
@@ -208,17 +208,21 @@ describe('SendNftScreen', () => {
     expect(transactionService.assertSufficientFunds.mock.calls[0][4]).toBeNull();
   });
 
-  it('keeps formatting the fee with the reviewed network after the current network changes', async () => {
-    await setup();
+  it('keeps formatting the fee with the reviewed network while its send is in flight across a network change', async () => {
+    const { transactionService } = await setup();
+    const broadcast = deferred<BroadcastResult>();
 
     await fireEvent.changeText(screen.getByPlaceholderText('Recipient address'), FIRST);
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
-    await screen.findByTestId('review-confirm');
+    transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
     currentNetwork = OTHER_NETWORK;
     await act(async () => useSessionStore.getState().bumpRevision());
 
+    expect(screen.getByTestId('review-confirm')).toBeTruthy();
     expect(screen.getByText(/ GNOT$/)).toBeTruthy();
     expect(screen.queryByText(/ FOO$/)).toBeNull();
+    await act(async () => broadcast.resolve({ hash: 'h', height: '1', committed: true }));
   });
 
   describe('when the broadcast outcome is unknown', () => {
@@ -610,8 +614,8 @@ describe('SendNftScreen', () => {
 
       // The records the replaceability check found are sent, as the review was prepared with them.
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
-      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: journaledTarget(repository), onSigned: expect.any(Function) });
-      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: undefined, onSigned: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[1][3]).toEqual({ replacePending: journaledTarget(repository), beforeSign: expect.any(Function), onSigned: expect.any(Function) });
+      expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: undefined, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
     });
 
     it('never reviews or signs a replacement whose pending tx was replaced while the review was being prepared', async () => {

@@ -639,7 +639,7 @@ describe('SendAmountScreen', () => {
         beforeSign: expect.any(Function),
         onSigned: expect.any(Function),
       });
-      expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' });
+      expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, { sequence: '3', accountNumber: '7' }, expect.any(Function));
       expect(chain.broadcastTransaction).toHaveBeenCalledTimes(2);
       expect(new StoragePendingBroadcastRepository(keyValueStore).list(ACCOUNT.id, NETWORK.chainId)[0]).toBeUndefined();
     });
@@ -704,7 +704,7 @@ describe('SendAmountScreen', () => {
       await fireEvent.press(await screen.findByTestId('review-confirm'));
       expect(transactionService.signAndBroadcast.mock.calls[0][3]).toEqual({ replacePending: undefined, beforeSign: expect.any(Function), onSigned: expect.any(Function) });
       expect(transactionService.verifyReplacement).toHaveBeenLastCalledWith(undefined, ACCOUNT, NETWORK);
-      expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined);
+      expect(chain.signTransaction).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), NETWORK, undefined, expect.any(Function));
     });
 
     it('stays blocked while the reconcile lookups fail', async () => {

@@ -963,7 +963,7 @@ describe('SwapScreen', () => {
 
     await waitFor(() => expect(toastMessage()).toMatch(/^Swapped /), LOOKUP);
     expect(env.gno.state.broadcasts).toHaveLength(1);
-    expect(sign).toHaveBeenLastCalledWith(expect.anything(), account, network, { sequence: '3', accountNumber: '7' });
+    expect(sign).toHaveBeenLastCalledWith(expect.anything(), account, network, { sequence: '3', accountNumber: '7' }, expect.any(Function));
     expect(env.container.pendingBroadcastRepository.list(account.id, network.chainId)).toEqual([]);
   }, 15_000);
 

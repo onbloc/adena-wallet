@@ -87,8 +87,9 @@ export interface SignAndBroadcastOptions {
   replacePending?: ReplacementTarget;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
-  // Called after any preflight, right before signing starts; throwing stops the send with nothing signed.
-  // A Ledger signature can take as long as the user needs, so it runs again before that tx is journaled.
+  // Called before the preflight and again after the signer's RPC lookups, right before the signature; throwing stops
+  // the send with nothing signed. A Ledger signature can take as long as the user needs, so it runs again before that
+  // tx is journaled.
   beforeSign?: () => void;
 }
 
@@ -317,8 +318,9 @@ export class TransactionService {
     }
   }
 
-  // `pin` signs with exactly that sequence and fails unless it is still the on-chain one.
-  async sign(draft: TransactionDraft, account: Account, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  // `pin` signs with exactly that sequence and fails unless it is still the on-chain one; `beforeSign` runs right before
+  // the signature.
+  async sign(draft: TransactionDraft, account: Account, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
     if (draft.networkId !== network.id || draft.chainId !== network.chainId) {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Transaction network does not match');
     }
@@ -326,7 +328,7 @@ export class TransactionService {
     const keyAccount = requireKeyAccount(account);
     const chain = this.chainRegistry.forNetwork(network);
 
-    return this.withSigningKey(keyAccount, network, key => chain.signTransaction(draft, key, network, pin));
+    return this.withSigningKey(keyAccount, network, key => chain.signTransaction(draft, key, network, pin, beforeSign));
   }
 
   // Software keys sign inside withKeyPair exactly as before; a Ledger account gets a device signer. A lock while the
@@ -431,7 +433,7 @@ export class TransactionService {
       this.assertNoPendingBroadcast(account, network);
     }
 
-    const signed = await this.sign(draft, account, network, pin);
+    const signed = await this.sign(draft, account, network, pin, beforeSign);
 
     // The user may have switched account or network, or the request expired, while the device waited.
     if (isLedgerAccount(account)) {
