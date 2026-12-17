@@ -57,6 +57,26 @@ describe('CloudBackupService delete of a backup the cloud has not synced yet', (
     expect(backup.getLocalStatus()).toEqual({ kind: 'none' });
   });
 
+  it('keeps the backup recorded when another version first appears after the delete', async () => {
+    const { backup, native, files, fileName } = await setup();
+    const backupId = fileName.slice('adena-backup-'.length, 'adena-backup-'.length + 32);
+    const late = backupVersionFileName(backupId, 99, 'd'.repeat(16));
+    const remove = native.remove.getMockImplementation()!;
+
+    // Absent from the first listing; becomes visible once the known version is removed.
+    native.remove.mockImplementationOnce(async (name: string) => {
+      await remove(name);
+      files.set(late, '{}');
+    });
+    expect(await codeOf(() => backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD }))).toBe(AppErrorCode.NETWORK_ERROR);
+    expect([...files.keys()]).toEqual([late]);
+    expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
+
+    await backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD });
+    expect(files.size).toBe(0);
+    expect(backup.getLocalStatus()).toEqual({ kind: 'none' });
+  });
+
   it('fails on Google Drive too when a deleted file is still listed', async () => {
     const { backup, files, syncing, fileName } = await setup(CloudBackupProvider.GOOGLE_DRIVE);
 

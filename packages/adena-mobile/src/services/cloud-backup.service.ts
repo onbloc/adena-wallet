@@ -301,6 +301,11 @@ export class CloudBackupService {
         }
       }
 
+      // A version that became visible only after the first listing would survive while the record is cleared.
+      if (versionFilesOf(await this.store.list(), backupId).length > 0) {
+        throw new AppError(AppErrorCode.NETWORK_ERROR, 'Another version of the backup is still syncing and is not deleted yet. Try again in a moment.');
+      }
+
       if (this.stateRepository.get()?.backupId === backupId) {
         this.stateRepository.clear();
       }
