@@ -871,12 +871,14 @@ export class WalletService {
       }
       else {
         await this.vaultService.verifyPassword(password);
-        // The vault drops the index too, so a lost account list does not bring the account back.
-        const remaining = this.accountService.getKeyAccounts()
-          .filter(account => account.keyringId === removed.keyringId && account.id !== removed.id)
-          .map(account => account.hdIndex);
 
-        await this.vaultService.updateHdIndexes(new Map([[removed.keyringId, { add: remaining, remove: removed.hdIndex }]]));
+        // The vault drops the index too, so a lost account list does not bring the account back. A Ledger keyring
+        // keeps listing every account read from the device, so removing one leaves its record alone.
+        if (removed.keyringType === KeyringType.HD_WALLET) {
+          const remaining = this.accountService.getKeyAccounts().filter(account => account.keyringId === removed.keyringId && account.id !== removed.id);
+
+          await this.vaultService.updateHdIndexes(new Map([[removed.keyringId, { add: remaining.map(account => account.hdIndex), remove: removed.hdIndex }]]));
+        }
       }
 
       this.accountService.removeAccount(accountId);

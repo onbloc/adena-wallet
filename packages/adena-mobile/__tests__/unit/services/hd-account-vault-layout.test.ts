@@ -1,9 +1,12 @@
+import { toBase64 } from '@cosmjs/encoding';
+
 import { AppErrorCode, isAppError } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { isKeyAccount } from '../../../src/domain/account';
 import { SecureKey } from '../../../src/security/secure-keys';
 import { VaultService } from '../../../src/services/vault.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { createFakeLedger, createFakeLedgerTransport, FAKE_DEVICE } from '../../helpers/fake-ledger';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -470,6 +473,84 @@ describe('HD account layout survives a lost account list', () => {
 
       expect(indexesOf(after)).toEqual([0, 0]);
       expect(after.container.accountService.getAccounts().every(isKeyAccount)).toBe(true);
+    });
+  });
+
+  describe('Ledger keyrings next to phrase keyrings', () => {
+    // A phrase wallet (OTHER_MNEMONIC) at [3, 0] and a Ledger keyring (TEST_MNEMONIC on the device) at [0, 1, 4].
+    const setup = async () => {
+      const ledger = createFakeLedger();
+      const env = createTestContainer({ ledgerTransport: createFakeLedgerTransport(ledger).factory });
+      const hd = await env.container.walletService.createWallet({ mnemonic: OTHER_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [3] });
+
+      await env.container.accountService.createAccount(hd.keyringId, KeyringType.HD_WALLET);
+      const ledgerAccounts = await Promise.all([0, 1, 4].map(async hdIndex => ({ hdIndex, publicKey: toBase64((await ledger.keyPairAt(hdIndex)).publicKey) })));
+      const added = await env.container.walletService.addLedgerAccounts({ accounts: ledgerAccounts, deviceId: FAKE_DEVICE.id }, { select: false });
+
+      return { env, hd, ledgerAccounts, added };
+    };
+
+    const typedLayoutOf = (env: Env): [string, number, string][] =>
+      env.container.accountService.getKeyAccounts().map(account => [account.keyringType, account.hdIndex, account.publicKey]);
+
+    const recordsOf = async (env: Env) => (await vaultOf(env).open(TEST_PASSWORD)).keyrings;
+
+    it('rebuilds both, keeping Ledger indexes out of the phrase record', async () => {
+      const { env, hd, ledgerAccounts } = await setup();
+      const before = typedLayoutOf(env);
+      const after = await reinstall(env, TEST_PASSWORD);
+
+      expect(typedLayoutOf(after)).toEqual(before);
+      expect(await recordsOf(after)).toEqual([
+        expect.objectContaining({ id: hd.keyringId, type: KeyringType.HD_WALLET, hdIndexes: [3, 0] }),
+        expect.objectContaining({ type: KeyringType.LEDGER, accounts: ledgerAccounts }),
+      ]);
+    });
+
+    it('removes one of several Ledger accounts without touching the HD indexes or the Ledger record', async () => {
+      const { env, ledgerAccounts, added } = await setup();
+      const updates = jest.spyOn(vaultOf(env), 'updateHdIndexes');
+      const recordsBefore = await recordsOf(env);
+
+      await env.container.walletService.removeAccount(added[1].id, TEST_PASSWORD);
+      const updateCount = updates.mock.calls.length;
+
+      updates.mockRestore();
+      expect(updateCount).toBe(0);
+      expect(env.container.accountService.getKeyAccounts().map(account => account.id)).not.toContain(added[1].id);
+      expect(await recordsOf(env)).toEqual(recordsBefore);
+      expect((await recordsOf(env))[1]).toMatchObject({ type: KeyringType.LEDGER, accounts: ledgerAccounts });
+    });
+
+    it('removes a phrase account without dropping any Ledger account', async () => {
+      const { env, hd, ledgerAccounts } = await setup();
+
+      await env.container.walletService.removeAccount(accountAt(env, 3, hd.keyringId).id, TEST_PASSWORD);
+      const after = await reinstall(env, TEST_PASSWORD);
+
+      expect(typedLayoutOf(after).map(([type, hdIndex]) => [type, hdIndex])).toEqual([['HD_WALLET', 0], ['LEDGER', 0], ['LEDGER', 1], ['LEDGER', 4]]);
+      expect((await recordsOf(after))[1]).toMatchObject({ type: KeyringType.LEDGER, accounts: ledgerAccounts });
+    });
+
+    it('records only phrase indexes on unlock and leaves the Ledger record as it was', async () => {
+      const { env, hd } = await setup();
+      const ledgerBefore = (await recordsOf(env))[1];
+      const vault = vaultOf(env);
+
+      // A vault written before the indexes were kept: the phrase record holds only the import pick.
+      await vault.updateHdIndexes(new Map([[hd.keyringId, { remove: 0 }]]));
+      env.container.walletService.lock();
+      const updates = jest.spyOn(vault, 'updateHdIndexes');
+
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      const updated = updates.mock.calls.map(([map]) => [...map.keys()]);
+
+      updates.mockRestore();
+      expect(updated).toEqual([[hd.keyringId]]);
+      expect(await recordsOf(env)).toEqual([
+        expect.objectContaining({ id: hd.keyringId, hdIndexes: [3, 0] }),
+        ledgerBefore,
+      ]);
     });
   });
 });
