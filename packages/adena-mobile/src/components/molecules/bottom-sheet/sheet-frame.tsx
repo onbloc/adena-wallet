@@ -19,14 +19,17 @@ export interface SheetFrameProps {
   icon?: IconName;
   // Shown above the title in place of the icon, e.g. the value the sheet asks about.
   lead?: ReactNode;
-  // Kept for callers; sheets have no close button and close by drag, scrim, back or their own action.
+  // Kept for callers; sheets have no visible close button and close by drag, scrim, back or their own action.
   hideClose?: boolean;
+  // Exposes the grabber to screen readers as a Dismiss sheet button; omitted while the sheet cannot be dismissed.
   onClose?: () => void;
 }
 
+const CLOSE_ACTIONS = [{ name: 'activate' as const }];
+
 // Sheet chrome: grabber, title, description and a 24px inset. The sheet runs under the home indicator or
 // navigation bar, so the bottom inset is kept clear, except above the iOS keyboard.
-export const SheetFrame = ({ title, titleVariant = 'title', description, icon, lead, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
+export const SheetFrame = ({ title, titleVariant = 'title', description, icon, lead, onClose, children }: PropsWithChildren<SheetFrameProps>): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -47,7 +50,16 @@ export const SheetFrame = ({ title, titleVariant = 'title', description, icon, l
       ]}
     >
       <View {...dragHandlers} style={styles.dragArea} testID='sheet-drag-area'>
-        <View style={styles.handle} />
+        {/* No visible close button, so screen readers get the grabber as a dismiss action. */}
+        <View
+          style={styles.handle}
+          accessible={onClose !== undefined}
+          accessibilityRole={onClose ? 'button' : undefined}
+          accessibilityLabel={onClose ? 'Dismiss sheet' : undefined}
+          accessibilityActions={onClose ? CLOSE_ACTIONS : undefined}
+          onAccessibilityAction={onClose ? (): void => onClose() : undefined}
+          testID='sheet-handle'
+        />
         <View style={styles.heading}>
           {lead}
           {icon && !lead && (
