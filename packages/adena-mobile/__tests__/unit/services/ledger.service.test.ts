@@ -216,6 +216,89 @@ describe('LedgerService', () => {
       });
     });
 
+    describe('with another Ledger linked', () => {
+      const OTHER_DEVICE = { id: 'nano-x-9f8e', name: 'Nano X 9F8E' };
+
+      it('signs with the account\'s own Ledger instead of the linked one', async () => {
+        const { service, bluetooth, request } = await setup();
+        const other = createFakeLedger({ mnemonic: 'legal winner thank year wave sausage worth useful legal winner thank yellow' });
+        const connect = bluetooth.factory.connect;
+
+        bluetooth.control.devices = [FAKE_DEVICE, OTHER_DEVICE];
+        // The other device holds another seed.
+        bluetooth.factory.connect = async (deviceId, timeoutMs) => (deviceId === OTHER_DEVICE.id ? other.connect(OTHER_DEVICE) : connect(deviceId, timeoutMs));
+        await service.connect(OTHER_DEVICE);
+
+        await expect(service.sign(request, SIGN_BYTES)).resolves.toHaveLength(64);
+        expect(service.connectedDevice?.id).toBe(FAKE_DEVICE.id);
+      });
+
+      it('falls back to the linked Ledger when the account\'s own is not around', async () => {
+        const { service, bluetooth, request } = await setup();
+
+        bluetooth.control.devices = [OTHER_DEVICE];
+        await service.connect(OTHER_DEVICE);
+
+        await expect(service.sign(request, SIGN_BYTES)).resolves.toHaveLength(64);
+        expect(service.connectedDevice?.id).toBe(OTHER_DEVICE.id);
+        expect(bluetooth.control.connects).toBe(3);
+      });
+    });
+
+    it('a cancel stops the nearby search, so a Ledger found later is not connected', async () => {
+      const { service, bluetooth, request } = await setup();
+
+      bluetooth.control.devices = [];
+      const signing = service.sign({ ...request, deviceId: undefined }, SIGN_BYTES);
+
+      for (let attempt = 0; attempt < 200 && bluetooth.activeScans() === 0; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+
+      service.cancel();
+      expect(await kindOf(signing)).toBe(LedgerErrorKind.CANCELLED);
+      expect(bluetooth.activeScans()).toBe(0);
+      bluetooth.announce(FAKE_DEVICE);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      expect(bluetooth.control.connects).toBe(0);
+    });
+
+    it('a cancelled request whose answer fails late leaves the retry\'s link alone', async () => {
+      const { service, ledger, bluetooth, request } = await setup();
+
+      await service.connect(FAKE_DEVICE);
+      const [stale] = bluetooth.control.connections;
+      const send = stale.send.bind(stale);
+      let failLate: (error: Error) => void = () => undefined;
+
+      // The signing APDU on the first link only fails after the retry is underway.
+      stale.send = async (cla, ins, p1, p2, data) => (cla === 0x55 && ins === SIGN_INS && p1 === 2
+        ? new Promise<Buffer>((_resolve, reject) => {
+            failLate = reject;
+          })
+        : send(cla, ins, p1, p2, data));
+
+      const first = service.sign(request, SIGN_BYTES);
+
+      for (let attempt = 0; attempt < 200 && signRequests(ledger.state.apdus) === 0; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+
+      service.cancel();
+      expect(await kindOf(first)).toBe(LedgerErrorKind.CANCELLED);
+
+      ledger.state.holdSign = true;
+      const retry = service.sign(request, SIGN_BYTES);
+
+      await ledger.whenSignHeld();
+      failLate(Object.assign(new Error('Ledger Device was disconnected'), { name: 'DisconnectedDevice' }));
+      await new Promise(resolve => setTimeout(resolve, 10));
+      ledger.releaseSign();
+
+      await expect(retry).resolves.toHaveLength(64);
+      expect(bluetooth.control.connections[1].closed()).toBe(false);
+    });
+
     it('searches nearby when the account\'s device id is unknown', async () => {
       const { service, bluetooth, request } = await setup();
 

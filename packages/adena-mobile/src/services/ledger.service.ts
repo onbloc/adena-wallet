@@ -120,6 +120,8 @@ export class LedgerService implements HardwareSignerSource {
   private lastDeviceId: string | null = null;
   // Devices with a connect still in flight; a settled request may leave one behind.
   private readonly connecting = new Set<{ deviceId: string }>();
+  // Ends the nearby search a request is waiting on.
+  private stopScan: (() => void) | null = null;
   private abortCurrent: AbortHandler | null = null;
   // Bumped by cancel(), so requests queued before it never start.
   private cancels = 0;
@@ -335,6 +337,7 @@ export class LedgerService implements HardwareSignerSource {
   }
 
   private async open(deviceId: string, isCurrent: () => boolean): Promise<LedgerConnection> {
+    this.assertCurrent(isCurrent);
     const attempt = { deviceId };
     let connection: LedgerConnection;
 
@@ -372,10 +375,16 @@ export class LedgerService implements HardwareSignerSource {
     return connection;
   }
 
-  // The open link, else the account's device or the last one used, else the first Ledger found nearby.
+  // The open link if it is the account's device, else the account's device or the last one used, else the first
+  // Ledger found nearby.
   private async ensureConnection(deviceId: string | undefined, isCurrent: () => boolean): Promise<LedgerConnection> {
     if (this.connection) {
-      return this.connection;
+      if (!deviceId || this.connection.device.id === deviceId) {
+        return this.connection;
+      }
+
+      // Another Ledger is linked: try the account's own first; the last device stays next in line.
+      await this.dropConnection();
     }
 
     const known = [...new Set([deviceId, this.lastDeviceId].filter((id): id is string => Boolean(id)))];
@@ -397,26 +406,44 @@ export class LedgerService implements HardwareSignerSource {
     }
 
     this.assertCurrent(isCurrent);
-    return this.open((await this.findDevice()).id, isCurrent);
+    const device = await this.findDevice();
+
+    return this.open(device.id, isCurrent);
   }
 
+  // A cancel, timeout or dropped link ends the search (see `run`), so a Ledger found later is never connected.
   private findDevice(): Promise<LedgerDevice> {
     return new Promise<LedgerDevice>((resolve, reject) => {
-      let stop: () => void = () => undefined;
-      const timer = setTimeout(() => {
-        stop();
-        reject(new LedgerError(LedgerErrorKind.NO_DEVICE));
-      }, this.timing.scanMs);
+      let done = false;
+      let stop: (() => void) | undefined;
+      const end = (settle: () => void): void => {
+        if (done) {
+          return;
+        }
 
-      stop = this.scan((device) => {
+        done = true;
         clearTimeout(timer);
-        stop();
-        resolve(device);
-      }, (error) => {
-        clearTimeout(timer);
-        stop();
-        reject(error);
-      });
+        stop?.();
+
+        if (this.stopScan === cancel) {
+          this.stopScan = null;
+        }
+
+        settle();
+      };
+      const cancel = (): void => end(() => reject(new LedgerError(LedgerErrorKind.CANCELLED)));
+
+      this.stopScan = cancel;
+      const timer = setTimeout(() => end(() => reject(new LedgerError(LedgerErrorKind.NO_DEVICE))), this.timing.scanMs);
+      const stopScan = this.scan(device => end(() => resolve(device)), error => end(() => reject(error)));
+
+      // The scan may report before handing back its stop function.
+      if (done) {
+        stopScan();
+      }
+      else {
+        stop = stopScan;
+      }
     });
   }
 
@@ -511,6 +538,7 @@ export class LedgerService implements HardwareSignerSource {
       };
       const abort: AbortHandler = (error) => {
         finish(() => reject(error));
+        this.stopScan?.();
         this.cancelConnects();
         void this.dropConnection();
       };
@@ -527,6 +555,11 @@ export class LedgerService implements HardwareSignerSource {
       task(() => !settled).then(
         value => finish(() => resolve(value)),
         (error: unknown) => {
+          // Settled already (cancel, timeout): its link was dropped then, and the open one may be a newer request's.
+          if (settled) {
+            return;
+          }
+
           const classified = classifyLedgerError(error);
 
           // A failed link is not reused, nor one to a Ledger with another seed; the next request reconnects,

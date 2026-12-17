@@ -233,6 +233,7 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     cancelledConnects: [] as string[],
   };
   let heldConnects: { deviceId: string; release: () => void; cancel: () => void }[] = [];
+  const scanListeners = new Set<(device: LedgerDevice) => void>();
 
   const factory: LedgerTransportFactory = {
     getBluetoothState: async () => control.state,
@@ -245,9 +246,13 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     requestPermissions: async () => control.permission,
     scan: (onDevice) => {
       control.scans += 1;
+      scanListeners.add(onDevice);
       const timer = setTimeout(() => control.devices.forEach(onDevice), 0);
 
-      return (): void => clearTimeout(timer);
+      return (): void => {
+        clearTimeout(timer);
+        scanListeners.delete(onDevice);
+      };
     },
     connect: async (deviceId) => {
       control.connects += 1;
@@ -293,6 +298,13 @@ export const createFakeLedgerTransport = (ledger: FakeLedger, devices: LedgerDev
     setState: (state: BluetoothState): void => {
       control.state = state;
       stateListeners.forEach(listener => listener(state));
+    },
+    // Scans still running.
+    activeScans: (): number => scanListeners.size,
+    // A Ledger comes in range and is reported to every running scan.
+    announce: (device: LedgerDevice): void => {
+      control.devices = [...control.devices, device];
+      scanListeners.forEach(listener => listener(device));
     },
     // The open link drops, as when the Ledger goes out of range.
     dropLink: (): void => control.connections[control.connections.length - 1]?.drop(),
