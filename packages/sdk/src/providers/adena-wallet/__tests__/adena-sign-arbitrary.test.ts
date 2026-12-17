@@ -112,6 +112,18 @@ describe('AdenaWalletProvider.signArbitrary', () => {
         memo: '',
       },
     ],
+    ...[null, 'aGVsbG8=', [SIGNER, 'aGVsbG8='], { signer: SIGNER }].map((value): [string, string, unknown] => [
+      `a document whose msg value is ${JSON.stringify(value)}`,
+      'Adena returned a proof that verifiers refuse:',
+      {
+        chain_id: 'gnoland-1',
+        account_number: '0',
+        sequence: '0',
+        fee: { amount: [], gas: '0' },
+        msgs: [{ type: 'sign/MsgSignData', value }],
+        memo: '',
+      },
+    ]),
     [
       'a document for a chain id verifiers refuse',
       'Adena returned a proof that verifiers refuse: chain id "my chain" must be 1-50 ASCII letters, digits or . _ / -. Please update Adena.',

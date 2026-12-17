@@ -35,8 +35,12 @@ import { AdenaWallet } from './types';
 
 // The {signer, data} document an extension that predates the sign-data format signs.
 function isLegacyArbitrarySignDoc(signed: unknown): boolean {
-  const value = (signed as { msgs?: { value?: Record<string, unknown> }[] } | undefined)?.msgs?.[0]?.value;
-  return value !== undefined && value.origin === undefined && value.purpose === undefined;
+  const value = (signed as { msgs?: { value?: unknown }[] } | null | undefined)?.msgs?.[0]?.value;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const { signer, data, origin, purpose } = value as Record<string, unknown>;
+  return typeof signer === 'string' && typeof data === 'string' && origin === undefined && purpose === undefined;
 }
 
 export class AdenaWalletProvider implements WalletProvider {
