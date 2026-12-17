@@ -72,6 +72,21 @@ describe('LedgerConnectFlow', () => {
     expect(screen.getByTestId('connect-ledger-action')).toBeTruthy();
   });
 
+  it('reconnects to the same device for the next page after the link dropped, keeping the list', async () => {
+    const { bluetooth, container } = await setup();
+
+    await fireEvent.press(await screen.findByTestId(`connect-ledger-device-${FAKE_DEVICE.id}`));
+    await fireEvent.press(await screen.findByTestId('select-account-1'));
+    bluetooth.dropLink();
+    expect(container.ledgerService.connectedDevice).toBeNull();
+
+    await fireEvent.press(screen.getByTestId('select-accounts-more'));
+    expect(await screen.findByTestId('select-account-5')).toBeTruthy();
+    expect(screen.getByTestId('select-account-0')).toBeTruthy();
+    expect(bluetooth.control.connects).toBe(2);
+    expect(container.ledgerService.connectedDevice?.id).toBe(FAKE_DEVICE.id);
+  });
+
   it('cancels the device request when the screen goes away', async () => {
     const { ledger, view, container } = await setup();
 

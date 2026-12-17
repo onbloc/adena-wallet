@@ -52,8 +52,11 @@ const requestAndroidPermissions = async (): Promise<BluetoothPermission> => {
   return results.some(result => result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) ? BluetoothPermission.BLOCKED : BluetoothPermission.DENIED;
 };
 
+// Upper bound on waiting for the native disconnect event after a close.
+const CLOSE_SETTLE_MS = 3_000;
+
 class BleLedgerConnection implements LedgerConnection {
-  private closed = false;
+  private closing: Promise<void> | null = null;
 
   constructor(private readonly transport: BleTransport, readonly device: LedgerDevice) {}
 
@@ -72,13 +75,31 @@ class BleLedgerConnection implements LedgerConnection {
   }
 
   // transport.close() only queues the disconnect; cancelling needs the link down now.
-  async close(): Promise<void> {
-    if (this.closed) {
-      return;
-    }
+  close(): Promise<void> {
+    this.closing ??= this.teardown();
+    return this.closing;
+  }
 
-    this.closed = true;
+  // The SDK hands out this cached transport until its disconnect event clears it, so a reopen must wait for that event.
+  private async teardown(): Promise<void> {
+    const disconnected = new Promise<void>((resolve) => {
+      if (!this.transport.isConnected) {
+        resolve();
+        return;
+      }
+
+      const done = (): void => {
+        clearTimeout(timer);
+        this.transport.off('disconnect', done);
+        resolve();
+      };
+      const timer = setTimeout(done, CLOSE_SETTLE_MS);
+
+      this.transport.on('disconnect', done);
+    });
+
     await BleTransport.disconnectDevice(this.device.id).catch(() => undefined);
+    await disconnected;
   }
 }
 

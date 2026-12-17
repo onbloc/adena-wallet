@@ -228,6 +228,22 @@ describe('Ledger wallets', () => {
       expect(container.pendingBroadcastRepository.list(account.id, network.chainId)).toHaveLength(0);
     });
 
+    it('asks the device nothing when the wallet locks before the signature is requested', async () => {
+      const { container, service, account, network, gno, ledger } = await ledgerEnv();
+      const draft = await pricedTransfer({ service }, account, network);
+      const getAccount = gno.provider.getAccount.bind(gno.provider);
+
+      // The lock lands while the Gno path reads the account, before any Ledger request exists.
+      gno.provider.getAccount = async (...args: Parameters<typeof getAccount>) => {
+        container.walletService.lock();
+        return getAccount(...args);
+      };
+
+      expect(await codeOf(() => service.signAndBroadcast(draft, account, network))).toBe(AppErrorCode.WALLET_LOCKED);
+      expect(ledger.state.apdus).toHaveLength(0);
+      expect(gno.state.broadcasts).toHaveLength(0);
+    });
+
     // The device answers first and the lock lands before the signature is used, so no Ledger request is left for
     // the lock to cancel: only the session check after signing stops the send.
     it.each([

@@ -193,6 +193,13 @@ export const LedgerConnectFlow = ({ isExisting, onSubmit, onBack }: LedgerConnec
     setLoadingMore(nextIndexRef.current > 0);
 
     try {
+      const device = deviceRef.current;
+
+      // The link may have dropped while picking: reconnect to the same device, keeping the list and selection.
+      if (!first && device && ledgerService.connectedDevice?.id !== device.id) {
+        await ledgerService.connect(device, tokenRef.current);
+      }
+
       const page = await loadLedgerAccountPage((from, count) => ledgerService.loadAccounts(from, count, tokenRef.current), nextIndexRef.current, isExisting);
 
       if (!isCurrent(generation)) {

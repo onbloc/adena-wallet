@@ -120,6 +120,8 @@ export class LedgerService implements HardwareSignerSource {
   private lastDeviceId: string | null = null;
   // Devices with a connect still in flight; a settled request may leave one behind.
   private readonly connecting = new Set<{ deviceId: string }>();
+  // Links still closing, by device: reopening one before its teardown would get the closing link back.
+  private readonly closing = new Map<string, Promise<void>>();
   // Ends the nearby search a request is waiting on.
   private stopScan: (() => void) | null = null;
   private abortCurrent: AbortHandler | null = null;
@@ -337,6 +339,7 @@ export class LedgerService implements HardwareSignerSource {
   }
 
   private async open(deviceId: string, isCurrent: () => boolean): Promise<LedgerConnection> {
+    await this.closing.get(deviceId);
     this.assertCurrent(isCurrent);
     const attempt = { deviceId };
     let connection: LedgerConnection;
@@ -356,7 +359,7 @@ export class LedgerService implements HardwareSignerSource {
       const inUse = this.connection?.device.id === deviceId || [...this.connecting].some(pending => pending.deviceId === deviceId);
 
       if (!inUse) {
-        await connection.close().catch(() => undefined);
+        await this.closeLink(connection);
       }
 
       throw new LedgerError(LedgerErrorKind.CANCELLED);
@@ -490,7 +493,22 @@ export class LedgerService implements HardwareSignerSource {
     const connection = this.connection;
 
     this.connection = null;
-    await connection?.close().catch(() => undefined);
+
+    if (connection) {
+      await this.closeLink(connection);
+    }
+  }
+
+  private closeLink(connection: LedgerConnection): Promise<void> {
+    const deviceId = connection.device.id;
+    const closed: Promise<void> = connection.close().catch(() => undefined).finally(() => {
+      if (this.closing.get(deviceId) === closed) {
+        this.closing.delete(deviceId);
+      }
+    });
+
+    this.closing.set(deviceId, closed);
+    return closed;
   }
 
   private cancelConnects(): void {

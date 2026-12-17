@@ -299,6 +299,33 @@ describe('LedgerService', () => {
       expect(bluetooth.control.connections[1].closed()).toBe(false);
     });
 
+    it('a retry waits for the cancelled request\'s link to finish closing before reopening the device', async () => {
+      const { service, ledger, bluetooth, request } = await setup({ holdSign: true });
+      const first = service.sign(request, SIGN_BYTES);
+
+      await ledger.whenSignHeld();
+      const [stale] = bluetooth.control.connections;
+      const close = stale.close.bind(stale);
+      let finishClose: () => void = () => undefined;
+
+      // The native disconnect arrives only later.
+      stale.close = () => new Promise<void>((resolve) => {
+        finishClose = () => void close().then(resolve);
+      });
+      service.cancel();
+      expect(await kindOf(first)).toBe(LedgerErrorKind.CANCELLED);
+
+      ledger.state.holdSign = false;
+      const retry = service.sign(request, SIGN_BYTES);
+
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(bluetooth.control.connects).toBe(1);
+      finishClose();
+
+      await expect(retry).resolves.toHaveLength(64);
+      expect(bluetooth.control.connects).toBe(2);
+    });
+
     it('searches nearby when the account\'s device id is unknown', async () => {
       const { service, bluetooth, request } = await setup();
 

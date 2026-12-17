@@ -337,13 +337,23 @@ export class TransactionService {
     }
 
     const epoch = this.keyringSession.epoch;
+    const assertSession = (): void => {
+      if (this.keyringSession.epoch !== epoch || !this.keyringSession.isUnlocked()) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Adena locked while your Ledger was signing. Nothing was sent.');
+      }
+    };
     const publicKey = await this.keyringSession.getPublicKey(account.keyringId, account.hdIndex);
-    const result = await task(this.hardwareSigners.createSigner(account, publicKey, this.keyringSession.getLedgerDeviceId(account.keyringId)));
+    const signer = this.hardwareSigners.createSigner(account, publicKey, this.keyringSession.getLedgerDeviceId(account.keyringId));
+    // The task may await RPC calls before signing; a lock in between must not bring up a device prompt.
+    const result = await task({
+      ...signer,
+      signBytes: (signBytes) => {
+        assertSession();
+        return signer.signBytes(signBytes);
+      },
+    });
 
-    if (this.keyringSession.epoch !== epoch || !this.keyringSession.isUnlocked()) {
-      throw new AppError(AppErrorCode.WALLET_LOCKED, 'Adena locked while your Ledger was signing. Nothing was sent.');
-    }
-
+    assertSession();
     return result;
   }
 
