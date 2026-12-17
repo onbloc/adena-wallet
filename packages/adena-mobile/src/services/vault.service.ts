@@ -335,6 +335,11 @@ const isSameSecret = (a: KeyringRecord, b: KeyringRecord): boolean => {
     return normalizeMnemonic(a.mnemonic) === normalizeMnemonic(b.mnemonic);
   }
 
+  // Ledger keyrings of one device overlap when they list the same account key.
+  if (a.type === KeyringType.LEDGER && b.type === KeyringType.LEDGER) {
+    return a.accounts.some(account => b.accounts.some(other => other.publicKey === account.publicKey));
+  }
+
   return a.type === KeyringType.PRIVATE_KEY && b.type === KeyringType.PRIVATE_KEY && a.privateKey.toLowerCase() === b.privateKey.toLowerCase();
 };
 

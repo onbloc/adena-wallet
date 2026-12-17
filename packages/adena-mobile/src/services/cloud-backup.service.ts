@@ -4,7 +4,7 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { KeyringRecord, KeyringType } from '../crypto/keyring';
-import { Account, isAvatarColor, isKeyAccount, KeyAccount } from '../domain/account';
+import { Account, isAvatarColor, isKeyAccount, isLedgerAccount, KeyAccount } from '../domain/account';
 import { CloudBackupState, CloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { backupFileName, backupVersionFileName, CloudBackupFile, CloudBackupProvider, CloudBackupStore, parseBackupFileName, UploadState } from '../repositories/cloud-backup/cloud-backup-store';
 import { addressLabelOf, BACKUP_VERSION, BackupAccount, BackupCodec, BackupContent, BackupHeader, BackupKeyring, headerOf, PLACEHOLDER_ACCOUNT_VERSION } from '../security/backup-codec';
@@ -570,8 +570,14 @@ export class CloudBackupService {
   private snapshot(walletPassword: string, backupId: string, revision: number): Promise<{ content: BackupContent; fingerprint: string; addressLabel?: string }> {
     return this.accountService.runExclusive(async () => {
       const vault = await this.vaultService.open(walletPassword);
-      const accounts = this.accountService.getKeyAccounts();
-      const keyrings = vault.keyrings.map(record => toBackupKeyring(record, accounts));
+      // Ledger keyrings hold no secret and older app versions cannot read them, so they stay out of the file.
+      const accounts = this.accountService.getKeyAccounts().filter(account => !isLedgerAccount(account));
+      const keyrings = vault.keyrings.filter(isBackedUpKeyring).map(record => toBackupKeyring(record, accounts));
+
+      if (keyrings.length === 0) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, LEDGER_ONLY_BACKUP_MESSAGE);
+      }
+
       const current = this.accountService.getCurrentAccount();
       const selected = isKeyAccount(current) && keyrings.some(keyring => keyring.id === current.keyringId && keyring.accounts.some(account => account.hdIndex === current.hdIndex))
         ? { keyringId: current.keyringId, hdIndex: current.hdIndex }
@@ -654,8 +660,9 @@ const newestFile = (files: CloudBackupFile[]): CloudBackupFile => [...files].sor
 
 // Changes when a keyring or account index is added or removed; renames do not count.
 // View-only accounts are not backed up, so they do not count either.
+// Ledger accounts are not backed up either.
 export const fingerprintOf = (accounts: Account[]): string => {
-  const layout = accounts.filter(isKeyAccount).map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
+  const layout = accounts.filter(isKeyAccount).filter(account => !isLedgerAccount(account)).map(account => `${account.keyringId}:${account.hdIndex}`).sort().join('\n');
 
   return bytesToHex(sha256(new TextEncoder().encode(layout)));
 };
@@ -677,8 +684,15 @@ const assignPositions = (keyrings: BackupKeyring[], accounts: KeyAccount[]): voi
     });
 };
 
+export const LEDGER_ONLY_BACKUP_MESSAGE = 'Ledger accounts are not backed up. Your Ledger and its recovery phrase are the backup.';
+
+type BackedUpKeyringRecord = Exclude<KeyringRecord, { type: typeof KeyringType.LEDGER }>;
+
+const isBackedUpKeyring = (record: KeyringRecord): record is BackedUpKeyringRecord =>
+  record.type === KeyringType.HD_WALLET || record.type === KeyringType.PRIVATE_KEY;
+
 // The cached seed is left out: it is derivable from the mnemonic and would only enlarge the secret.
-const toBackupKeyring = (record: KeyringRecord, accounts: KeyAccount[]): BackupKeyring => {
+const toBackupKeyring = (record: BackedUpKeyringRecord, accounts: KeyAccount[]): BackupKeyring => {
   const owned: BackupAccount[] = accounts
     .filter(account => account.keyringId === record.id)
     .sort((a, b) => a.hdIndex - b.hdIndex)

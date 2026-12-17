@@ -49,6 +49,8 @@ export const AppErrorCode = {
   VIEW_ONLY_ACCOUNT: 'VIEW_ONLY_ACCOUNT',
   // The account a dApp named is not the selected one.
   ACCOUNT_MISMATCH: 'ACCOUNT_MISMATCH',
+  // A Ledger or Bluetooth failure; LedgerError carries the kind.
+  LEDGER_ERROR: 'LEDGER_ERROR',
 } as const;
 
 export const BIOMETRICS_INVALIDATED_MESSAGE

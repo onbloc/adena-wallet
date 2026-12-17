@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 
 import { nativeHapticEngine } from '../infrastructure/haptics/native-haptic-engine';
+import { bleLedgerTransportFactory } from '../infrastructure/ledger/ble-ledger-transport';
 import { createFirebaseAppCheckTokenSource } from '../infrastructure/push/firebase-app-check';
 import { createFirebasePushMessaging } from '../infrastructure/push/firebase-push-messaging';
 import NativeAdenaBiometricVault from '../native/NativeAdenaBiometricVault';
@@ -20,8 +21,13 @@ import { AppContainer, createContainer } from './container';
 const SECURE_NAMESPACE = 'adena.wallet';
 const STORAGE_ID = 'adena.general';
 
+export interface NativeContainerOptions {
+  // Off in the Android overlay, which asks the user to open Adena to sign with a Ledger.
+  ledger?: boolean;
+}
+
 // Production wiring: keychain-backed secrets, keychain-keyed encrypted MMKV and native scrypt.
-export const createNativeContainer = async (): Promise<AppContainer> => {
+export const createNativeContainer = async ({ ledger = true }: NativeContainerOptions = {}): Promise<AppContainer> => {
   const secureStore = new KeychainSecureStore(SECURE_NAMESPACE);
   const kdf = createNativeScryptKdf();
 
@@ -54,6 +60,7 @@ export const createNativeContainer = async (): Promise<AppContainer> => {
     backupCodec: new BackupCodec(new ScryptXChaChaVaultCipher(BACKUP_KDF_SETTINGS, kdf)),
     pushMessaging: createFirebasePushMessaging(),
     appCheckToken: createFirebaseAppCheckTokenSource(),
+    ledgerTransport: ledger ? bleLedgerTransportFactory : null,
   });
 
   await container.migrationService.migrateAll();

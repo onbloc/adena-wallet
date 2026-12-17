@@ -6,6 +6,7 @@ import { ErrorBoundary } from '../../../app/error-boundary';
 import { SheetPresentation } from '../../../components/molecules';
 import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
 import { TransactionPendingError } from '../../../core/errors';
+import { isLedgerError, LedgerErrorKind } from '../../../crypto/ledger/ledger-errors';
 import { deliversPinnedOnly } from '../../../deeplink/answer-target';
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
@@ -111,6 +112,12 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
     setInFlight(false);
 
     if (!approved) {
+      // A rejection on the Ledger is the user's answer: the dApp gets it now and the review closes, callback or not.
+      if ('error' in outcome && isLedgerError(outcome.error, LedgerErrorKind.USER_REJECTED)) {
+        finish(dappService.fail(request, outcome.error));
+        return;
+      }
+
       // An unknown broadcast outcome is final, so the dApp gets the hash now rather than when the sheet is closed.
       const callbackUrl = 'error' in outcome && outcome.error instanceof TransactionPendingError ? dappService.fail(request, outcome.error) : null;
 

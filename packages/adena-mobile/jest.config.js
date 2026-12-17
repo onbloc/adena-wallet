@@ -8,6 +8,7 @@ const ESM_PACKAGES = [
   '@cosmjs',
   '@gnolang',
   '@bufbuild',
+  '@ledgerhq',
   'lucide-react-native',
   'react-native-.*',
   'uuid',

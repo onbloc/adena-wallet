@@ -3,6 +3,7 @@ import { fromBase64, toBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { KeySigner, TM2Error, TransactionEndpoint, Tx } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, PINNED_SEQUENCE_MISMATCH_MESSAGE, TransactionPendingError } from '../../../core/errors';
+import { isTransactionSigner, TransactionSigner } from '../../../crypto/signer';
 import { TokenBalance } from '../../../domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
@@ -120,6 +121,18 @@ const coinTransfer = (coins: string): MessageTransfer | undefined => {
 // GRC20-style Transfer(to, amount) without attached coins; the token itself is resolved by the caller.
 const tokenTransfer = ({ func, args, send, pkg_path }: VmCallValue): MessageTransfer | undefined =>
   (func === 'Transfer' && !send && args?.length === 2 && UINT.test(args[1]) ? { amount: args[1], tokenPath: pkg_path } : undefined);
+
+// tm2-js-client Wallet's key handling: the public key is re-derived from the private key.
+const softwareSigner = async (privateKey: Uint8Array, addressPrefix: string): Promise<{ publicKey: Uint8Array; signer: KeySigner }> => {
+  const publicKey = Secp256k1.compressPubkey((await Secp256k1.makeKeypair(privateKey)).pubkey);
+
+  return { publicKey, signer: new KeySigner(privateKey, publicKey, addressPrefix) };
+};
+
+const hardwareSigner = (key: TransactionSigner, address: string): { publicKey: Uint8Array; signer: Pick<KeySigner, 'getAddress' | 'signData'> } => ({
+  publicKey: key.publicKey,
+  signer: { getAddress: async () => address, signData: bytes => key.signBytes(bytes) },
+});
 
 const toNetworkError = (error: unknown): AppError =>
   error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message, { cause: error });
@@ -392,8 +405,10 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     network: Network,
     pin?: SignerSequence,
   ): Promise<{ tx: Tx; accountNumber: string; sequence: string }> {
-    const publicKey = Secp256k1.compressPubkey((await Secp256k1.makeKeypair(key.privateKey)).pubkey);
-    const signer = new KeySigner(key.privateKey, publicKey, network.addressPrefix);
+    // A software key keeps tm2's KeySigner pipeline; a hardware signer gets the same sign bytes.
+    const { publicKey, signer } = isTransactionSigner(key)
+      ? hardwareSigner(key, this.deriveAddress(key.publicKey, network))
+      : await softwareSigner(key.privateKey, network.addressPrefix);
     const { account_number: accountNumber, sequence } = (await provider.getAccount(await signer.getAddress())).BaseAccount;
 
     if (pin && (pin.sequence !== sequence || (pin.accountNumber !== undefined && pin.accountNumber !== accountNumber))) {

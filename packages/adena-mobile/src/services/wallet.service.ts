@@ -5,7 +5,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, BIOMETRICS_INVALIDATED_MESSAGE, isAppError, PasswordChangeUnconfirmedError, PasswordNotChangedError, VaultWriteUnconfirmedError } from '../core/errors';
 import { deriveKeyPair, isHdIndex, keyPairFromPrivateKey, wipeKeyPair } from '../crypto/key-pair';
-import { isValidPrivateKeyHex, KeyringRecord, KeyringType } from '../crypto/keyring';
+import { isValidLedgerAccounts, isValidPrivateKeyHex, KeyringRecord, KeyringType, LedgerKeyringAccount, LedgerKeyringRecord } from '../crypto/keyring';
 import { generateMnemonic, isValidMnemonic, mnemonicToSeed, normalizeMnemonic } from '../crypto/mnemonic';
 import { AvatarColor, isWatchAccount, KeyAccount } from '../domain/account';
 import { VaultContent } from '../migration/vault-migrations';
@@ -71,6 +71,36 @@ export interface CreateWalletInput {
   // The user has not saved this phrase yet; Home asks for a backup until they do.
   requireBackup?: boolean;
 }
+
+// Accounts read from a Ledger, saved without any secret.
+export interface LedgerAccountsInput {
+  accounts: LedgerKeyringAccount[];
+  deviceName?: string;
+  deviceId?: string;
+}
+
+export interface CreateLedgerWalletInput extends LedgerAccountsInput {
+  password: string;
+}
+
+export const ledgerAccountName = (hdIndex: number): string => `Ledger ${hdIndex + 1}`;
+
+const DEVICE_NAME_MAX_LENGTH = 64;
+
+const ledgerRecordOf = ({ accounts, deviceName, deviceId }: LedgerAccountsInput): LedgerKeyringRecord => ({
+  id: createId(),
+  type: KeyringType.LEDGER,
+  createdAt: Date.now(),
+  accounts: accounts.map(({ hdIndex, publicKey }) => ({ hdIndex, publicKey })),
+  ...(deviceName && { deviceName: deviceName.slice(0, DEVICE_NAME_MAX_LENGTH) }),
+  ...(deviceId && { deviceId }),
+});
+
+const assertLedgerAccounts = (accounts: LedgerKeyringAccount[]): void => {
+  if (!isValidLedgerAccounts(accounts)) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, 'Select the Ledger accounts to add');
+  }
+};
 
 export interface RestoreWalletInput {
   keyrings: KeyringRecord[];
@@ -214,6 +244,39 @@ export class WalletService {
     });
   }
 
+  // A wallet holding only Ledger accounts: the vault keeps their public keys and no secret.
+  async createLedgerWallet({ password, ...input }: CreateLedgerWalletInput): Promise<KeyAccount> {
+    assertLedgerAccounts(input.accounts);
+    this.validatePassword(password);
+    const record = ledgerRecordOf(input);
+    const epoch = this.keyringSession.epoch;
+
+    return this.accountService.runExclusive(async () => {
+      this.assertCurrent(epoch);
+      const content = await this.vaultService.create([record], password);
+
+      // All or nothing, like createWallet.
+      try {
+        this.assertCurrentOrForget(epoch);
+        this.accountService.clear();
+        this.keyringSession.open(content.keyrings);
+        this.createdWith = { digest: digestPassword(password), epoch: this.keyringSession.epoch, vaultRevision: this.vaultService.revision };
+        const [first] = await this.accountService.appendLedgerAccounts(record.id, record.accounts.map(({ hdIndex }) => ({ hdIndex, name: ledgerAccountName(hdIndex) })));
+
+        if (!first) {
+          throw new AppError(AppErrorCode.INVALID_REQUEST, 'Select the Ledger accounts to add');
+        }
+
+        this.accountService.selectAccount(first.id);
+        return first;
+      }
+      catch (error) {
+        await this.undoCreate().catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
   // A write that failed part way or a rollback that failed can still leave a readable vault; the reminder
   // goes only once the vault is known to be gone.
   private async clearReminderIfVaultGone(keyringId: string): Promise<void> {
@@ -329,7 +392,7 @@ export class WalletService {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'The backup contains an invalid account index');
     }
 
-    if (keyrings.some(keyring => (keyring.type === KeyringType.HD_WALLET ? !isValidMnemonic(keyring.mnemonic) : !isValidPrivateKeyHex(keyring.privateKey)))) {
+    if (keyrings.some(keyring => !isValidKeyringContent(keyring))) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'The backup contains an invalid key');
     }
   }
@@ -645,6 +708,61 @@ export class WalletService {
     return this.runCurrent(() => this.addPrivateKey(privateKeyHex, accountName, options));
   }
 
+  // Accounts a Ledger keyring already lists (e.g. removed earlier) come back under it; the rest get a new keyring.
+  // Keys already in the wallet are skipped. Resolves with the accounts added, in the order given.
+  addLedgerAccounts(input: LedgerAccountsInput, { select = true }: AddKeyringOptions = {}): Promise<KeyAccount[]> {
+    return this.runCurrent(async () => {
+      assertLedgerAccounts(input.accounts);
+
+      if (!this.keyringSession.isUnlocked()) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
+      }
+
+      const fresh = input.accounts.filter(account => !this.accountService.isDuplicatePublicKey(account.publicKey));
+
+      if (fresh.length === 0) {
+        throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'These Ledger accounts are already added');
+      }
+
+      const added: KeyAccount[] = [];
+      const listed = new Map<string, LedgerKeyringAccount[]>();
+      const unlisted: LedgerKeyringAccount[] = [];
+
+      for (const account of fresh) {
+        const keyringId = this.keyringSession.findLedgerKeyringId(account.publicKey);
+
+        if (keyringId) {
+          listed.set(keyringId, [...(listed.get(keyringId) ?? []), account]);
+        }
+        else {
+          unlisted.push(account);
+        }
+      }
+
+      for (const [keyringId, accounts] of listed) {
+        added.push(...await this.accountService.appendLedgerAccounts(keyringId, accounts.map(({ hdIndex }) => ({ hdIndex, name: ledgerAccountName(hdIndex) }))));
+      }
+
+      if (unlisted.length > 0) {
+        const record = ledgerRecordOf({ ...input, accounts: unlisted });
+        const content = await this.vaultService.addKeyringWithSessionKey(record);
+
+        this.keyringSession.add(content.keyrings.find(keyring => keyring.id === record.id) ?? record);
+        added.push(...await this.accountService.appendLedgerAccounts(record.id, unlisted.map(({ hdIndex }) => ({ hdIndex, name: ledgerAccountName(hdIndex) }))));
+      }
+
+      const order = new Map(input.accounts.map((account, index) => [account.publicKey, index]));
+
+      added.sort((a, b) => (order.get(a.publicKey) ?? 0) - (order.get(b.publicKey) ?? 0));
+
+      if (select && added[0]) {
+        this.accountService.selectAccount(added[0].id);
+      }
+
+      return added;
+    });
+  }
+
   // Queued work issued before a lock or reset is dropped before it touches storage.
   private runCurrent<T>(task: () => Promise<T>): Promise<T> {
     const epoch = this.keyringSession.epoch;
@@ -745,6 +863,12 @@ export class WalletService {
 
     for (const keyring of keyrings) {
       if (!accounts.some(account => account.keyringId === keyring.id)) {
+        // A Ledger keyring lists every account read from the device; it never had an index 0 of its own.
+        if (keyring.type === KeyringType.LEDGER) {
+          await this.accountService.appendLedgerAccounts(keyring.id, keyring.accounts.map(({ hdIndex }) => ({ hdIndex, name: ledgerAccountName(hdIndex) })));
+          continue;
+        }
+
         // An imported phrase records the indexes the user picked, rebuilt in one write so a retry never finds half of them.
         if (keyring.type === KeyringType.HD_WALLET && keyring.hdIndexes?.length && keyring.hdIndexes.every(isHdIndex)) {
           await this.accountService.appendHdAccounts(keyring.id, keyring.hdIndexes.map(hdIndex => ({ hdIndex, name: `Account ${hdIndex + 1}` })));
@@ -778,3 +902,16 @@ export class WalletService {
     return account;
   }
 }
+
+const isValidKeyringContent = (keyring: KeyringRecord): boolean => {
+  switch (keyring.type) {
+    case KeyringType.HD_WALLET:
+      return isValidMnemonic(keyring.mnemonic);
+    case KeyringType.PRIVATE_KEY:
+      return isValidPrivateKeyHex(keyring.privateKey);
+    case KeyringType.LEDGER:
+      return isValidLedgerAccounts(keyring.accounts);
+    default:
+      return false;
+  }
+};

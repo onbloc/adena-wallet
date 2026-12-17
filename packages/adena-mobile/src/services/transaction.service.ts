@@ -3,6 +3,8 @@ import { fromBase64, toBase64, toBech32 } from '@cosmjs/encoding';
 import { KeySigner } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, TransactionPendingError } from '../core/errors';
+import { KeyringType } from '../crypto/keyring';
+import { LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
   ArbitraryMessageContent,
   getArbitraryMessageSignBytes,
@@ -11,8 +13,10 @@ import {
   SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
   SignArbitraryResult,
   validateArbitraryMessageContent,
+  validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
-import { Account, requireKeyAccount } from '../domain/account';
+import { isTransactionSigner, SigningKey, TransactionSigner } from '../crypto/signer';
+import { Account, isLedgerAccount, KeyAccount, requireKeyAccount } from '../domain/account';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, FeeSelection } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { Token } from '../domain/token';
@@ -27,7 +31,7 @@ import {
   TransactionStatus,
 } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
-import { SigningKey, SimulationSigner } from '../repositories/chain/chain-repository';
+import { SimulationSigner } from '../repositories/chain/chain-repository';
 import { PendingBroadcastRecord, PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { getDefaultTokensFor } from '../resources';
 import { addAmount, compareAmount, parseCoin } from '../utils/amount';
@@ -61,12 +65,22 @@ const EMPTY_FEE: TransactionFee = { gasWanted: '0', gasFee: '' };
 export const PREVIOUS_TRANSACTION_PENDING_MESSAGE = 'A previous transaction is not confirmed yet. Check Activity before sending again.';
 export const PREVIOUS_TRANSACTION_RESOLVED_MESSAGE = 'The previous transaction was already settled. Review the send again.';
 
+// Signs with a Ledger account; absent where Ledger cannot be reached (e.g. the Android overlay).
+export interface HardwareSignerSource {
+  // `publicKey` is the one stored with the keyring; the device must hold the same key.
+  createSigner(account: KeyAccount, publicKey: Uint8Array, deviceId?: string): TransactionSigner;
+}
+
+export const LEDGER_OVERLAY_MESSAGE = 'Open Adena to sign with your Ledger account.';
+export const LEDGER_GNO_ONLY_MESSAGE = 'Ledger accounts can sign on Gno networks only.';
+
 export interface SignAndBroadcastOptions {
   // Replace the unconfirmed tx of this account and chain: signed with its sequence, so only one can commit.
   replacePending?: boolean;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
   // Called after any preflight, right before signing starts; throwing stops the send with nothing signed.
+  // A Ledger signature can take as long as the user needs, so it runs again before that tx is journaled.
   beforeSign?: () => void;
 }
 
@@ -133,6 +147,7 @@ export class TransactionService {
     private readonly keyringSession: KeyringSession,
     private readonly pendingBroadcasts: PendingBroadcastRepository,
     private readonly settlements: PendingSettlementFeed = new PendingSettlementFeed(),
+    private readonly hardwareSigners: HardwareSignerSource | null = null,
   ) {}
 
   // Every record settled by reconcilePending, whoever called it; nothing is replayed to a late listener.
@@ -184,9 +199,17 @@ export class TransactionService {
 
   estimateFee(draft: TransactionDraft, account: Account, network: Network, { signing = true }: EstimateFeeOptions = {}): Promise<FeeEstimate> {
     const keyAccount = requireKeyAccount(account);
+    const ledger = keyAccount.keyringType === KeyringType.LEDGER;
+
+    // A Ledger account only signs Gno amino sign bytes; failing here shows it before the user reviews anything.
+    if (ledger && network.family !== ChainFamily.GNO) {
+      return Promise.reject(new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE));
+    }
+
     const signer: SimulationSigner = {
       publicKey: fromBase64(keyAccount.publicKey),
-      withKey: signing && this.keyringSession.isUnlocked()
+      // A probe is never signed on a Ledger: it would ask the user to approve a tx that is not sent.
+      withKey: signing && !ledger && this.keyringSession.isUnlocked()
         ? <T>(task: (key: SigningKey) => Promise<T>): Promise<T> => this.keyringSession.withKeyPair(keyAccount.keyringId, keyAccount.hdIndex, task)
         : undefined,
     };
@@ -292,11 +315,46 @@ export class TransactionService {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Transaction network does not match');
     }
 
-    const { keyringId, hdIndex } = requireKeyAccount(account);
+    const keyAccount = requireKeyAccount(account);
     const chain = this.chainRegistry.forNetwork(network);
 
-    return this.keyringSession.withKeyPair(keyringId, hdIndex, keyPair =>
-      chain.signTransaction(draft, keyPair, network, pin));
+    return this.withSigningKey(keyAccount, network, key => chain.signTransaction(draft, key, network, pin));
+  }
+
+  // Software keys sign inside withKeyPair exactly as before; a Ledger account gets a device signer. A lock while the
+  // device waits for approval fails the request, so a signature is never used by a session that was closed.
+  private async withSigningKey<T>(account: KeyAccount, network: Network, task: (key: SigningKey) => Promise<T>): Promise<T> {
+    if (account.keyringType !== KeyringType.LEDGER) {
+      return this.keyringSession.withKeyPair(account.keyringId, account.hdIndex, task);
+    }
+
+    if (network.family !== ChainFamily.GNO) {
+      throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE);
+    }
+
+    if (!this.hardwareSigners) {
+      throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_OVERLAY_MESSAGE);
+    }
+
+    const epoch = this.keyringSession.epoch;
+    const assertSession = (): void => {
+      if (this.keyringSession.epoch !== epoch || !this.keyringSession.isUnlocked()) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Adena locked while your Ledger was signing. Nothing was sent.');
+      }
+    };
+    const publicKey = await this.keyringSession.getPublicKey(account.keyringId, account.hdIndex);
+    const signer = this.hardwareSigners.createSigner(account, publicKey, this.keyringSession.getLedgerDeviceId(account.keyringId));
+    // The task may await RPC calls before signing; a lock in between must not bring up a device prompt.
+    const result = await task({
+      ...signer,
+      signBytes: (signBytes) => {
+        assertSession();
+        return signer.signBytes(signBytes);
+      },
+    });
+
+    assertSession();
+    return result;
   }
 
   // Gno sign-data proof bound to the network's chain id; the key must derive `signer`.
@@ -312,19 +370,27 @@ export class TransactionService {
       throw new AppError(AppErrorCode.INVALID_REQUEST, invalid);
     }
 
-    const { keyringId, hdIndex } = requireKeyAccount(account);
+    const keyAccount = requireKeyAccount(account);
+    const ledgerInvalid = isLedgerAccount(keyAccount) ? validateLedgerArbitraryMessage(doc) : null;
 
-    return this.keyringSession.withKeyPair(keyringId, hdIndex, async (keyPair) => {
-      if (toBech32(network.addressPrefix, ripemd160(sha256(keyPair.publicKey))) !== content.signer) {
+    if (ledgerInvalid) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, ledgerInvalid);
+    }
+
+    return this.withSigningKey(keyAccount, network, async (key) => {
+      if (toBech32(network.addressPrefix, ripemd160(sha256(key.publicKey))) !== content.signer) {
         throw new AppError(AppErrorCode.ACCOUNT_MISMATCH, SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR);
       }
 
       const signed = makeArbitraryMessageDoc(doc);
-      const signature = await new KeySigner(keyPair.privateKey, keyPair.publicKey, network.addressPrefix).signData(getArbitraryMessageSignBytes(signed));
+      const signBytes = getArbitraryMessageSignBytes(signed);
+      const signature = isTransactionSigner(key)
+        ? await key.signBytes(signBytes)
+        : await new KeySigner(key.privateKey, key.publicKey, network.addressPrefix).signData(signBytes);
 
       return {
         signed,
-        signature: { pubKey: { typeUrl: SECP256K1_PUBKEY_TYPE_URL, value: toBase64(keyPair.publicKey) }, signature: toBase64(signature) },
+        signature: { pubKey: { typeUrl: SECP256K1_PUBKEY_TYPE_URL, value: toBase64(key.publicKey) }, signature: toBase64(signature) },
       };
     });
   }
@@ -355,6 +421,12 @@ export class TransactionService {
     }
 
     const signed = await this.sign(draft, account, network, pin);
+
+    // The user may have switched account or network, or the request expired, while the device waited.
+    if (isLedgerAccount(account)) {
+      beforeSign?.();
+    }
+
     const hash = this.chainRegistry.forNetwork(network).transactionHash(signed);
     // Checked again right before saving: another send or a reconcile may have run while this one was signing.
     const records = this.pendingBroadcasts.list(account.id, network.chainId);

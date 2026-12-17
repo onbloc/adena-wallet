@@ -65,9 +65,11 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
   const keyAccounts = accounts.filter(isKeyAccount);
   const secret: RemovedSecret = !isKeyAccount(account)
     ? 'none'
-    : account.keyringType !== KeyringType.HD_WALLET
-      ? 'key'
-      : keyAccounts.some(other => other.id !== account.id && other.keyringId === account.keyringId) ? 'none' : 'phrase';
+    : account.keyringType === KeyringType.LEDGER
+      ? 'device'
+      : account.keyringType !== KeyringType.HD_WALLET
+        ? 'key'
+        : keyAccounts.some(other => other.id !== account.id && other.keyringId === account.keyringId) ? 'none' : 'phrase';
   const connectedAppCount = new Set(connectedAppService.getConnectedApps().filter(app => app.accountId === account.id).map(app => app.origin)).size;
 
   const handleEditProfile = (): void => navigation.navigate('EditProfile', { accountId: account.id });
@@ -150,7 +152,8 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
   };
 
   const handleContinue = (): void => {
-    if (secret === 'none') {
+    // Nothing secret leaves the device, so no backup reminder is needed.
+    if (secret === 'none' || secret === 'device') {
       void authorizeRemoval();
       return;
     }

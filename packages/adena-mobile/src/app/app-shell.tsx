@@ -4,6 +4,7 @@ import React, { ReactElement, ReactNode, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppFailurePage } from '../components/pages';
+import { LedgerSignHost } from '../containers/ledger/ledger-sign-host';
 import { toErrorMessage } from '../core/error-message';
 import { useContainer } from '../di/container-provider';
 import { useAppTheme } from '../hooks/use-app-theme';
@@ -99,6 +100,7 @@ export const AppShell = (): ReactElement => {
             <RootNavigator />
           </ThemedNavigationContainer>
           <ToastHost />
+          <LedgerSignHost />
         </View>
       </HapticsContext>
     </AppThemeProvider>

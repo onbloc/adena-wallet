@@ -5,8 +5,9 @@ import { Button, Checkbox, Text } from '../../atoms';
 import { BottomSheet } from '../../molecules';
 import { useStyles } from './account-settings.styles';
 
-// What leaves the device with the wallet: its recovery phrase, its private key, or nothing (other wallets keep the phrase).
-export type RemovedSecret = 'phrase' | 'key' | 'none';
+// What leaves the device with the wallet: its recovery phrase, its private key, or nothing (other wallets keep the phrase;
+// 'device': a Ledger account, whose key stays on the Ledger).
+export type RemovedSecret = 'phrase' | 'key' | 'none' | 'device';
 
 export interface RemoveWalletView {
   name: string;
@@ -31,11 +32,13 @@ export interface RemoveWalletSheetsProps {
   onDismissed?: () => void;
 }
 
-const SECRET_NAMES: Record<Exclude<RemovedSecret, 'none'>, string> = { phrase: 'recovery phrase', key: 'private key' };
+const SECRET_NAMES: Record<Exclude<RemovedSecret, 'none' | 'device'>, string> = { phrase: 'recovery phrase', key: 'private key' };
 
-const confirmDescription = ({ secret }: RemoveWalletView): string => (secret === 'none'
-  ? 'This will remove your wallet from this device. Your recovery phrase stays for the other wallets made from it.'
-  : `This will remove your wallet from this device along with your ${SECRET_NAMES[secret]}.`);
+const confirmDescription = ({ secret }: RemoveWalletView): string => (secret === 'device'
+  ? 'This will remove your wallet from this device. Its key stays on your Ledger, so you can add it again any time.'
+  : secret === 'none'
+    ? 'This will remove your wallet from this device. Your recovery phrase stays for the other wallets made from it.'
+    : `This will remove your wallet from this device along with your ${SECRET_NAMES[secret]}.`);
 
 const acknowledgeDescription = ({ secret, cloudProviderName }: RemoveWalletView): string => {
   const name = SECRET_NAMES[secret === 'key' ? 'key' : 'phrase'];

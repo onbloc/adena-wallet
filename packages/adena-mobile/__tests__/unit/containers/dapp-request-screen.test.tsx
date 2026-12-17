@@ -5,6 +5,7 @@ import { Linking, Platform } from 'react-native';
 import { DappRequestPage, DappRequestPageProps } from '../../../src/components/pages';
 import { DappRequestScreen } from '../../../src/containers/main/dapp-request-screen';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/core/errors';
+import { LedgerError, LedgerErrorKind } from '../../../src/crypto/ledger/ledger-errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest } from '../../../src/domain/dapp';
@@ -710,5 +711,72 @@ describe('DappRequestScreen', () => {
       expect(navigation.goBack).not.toHaveBeenCalled();
       expect(useDappRequestStore.getState().active).not.toBeNull();
     });
+  });
+});
+
+describe('DappRequestScreen after a rejection on the Ledger', () => {
+  const openURL = jest.mocked(Linking.openURL);
+
+  beforeEach(() => {
+    resetStores();
+    openURL.mockReset().mockResolvedValue(undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['transaction', false],
+    ['message signature', true],
+  ])('answers a %s request as rejected and closes the review', async (_label, signMessage) => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.transactionService, signMessage ? 'signArbitrary' : 'signAndBroadcast').mockRejectedValue(new LedgerError(LedgerErrorKind.USER_REJECTED));
+    const request = activate(signMessage
+      ? { method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } }
+      : callRequest(address));
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText(signMessage ? 'Sign in to Example' : 'Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: signMessage ? 'Sign' : 'Confirm' }));
+
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+    expect(useDappRequestStore.getState().active).toBeNull();
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(env.container.dappService.isProcessed(request)).toBe(true);
+  });
+
+  it('closes the review of a request without a callback', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValue(new LedgerError(LedgerErrorKind.USER_REJECTED));
+    activate(callRequest(address), { callbackUrl: undefined });
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().active).toBeNull());
+    expect(navigation.goBack).toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
+  });
+
+  it('keeps a dropped link on screen to retry', async () => {
+    const { env, address } = await setupWallet();
+
+    connect(env);
+    jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValue(new LedgerError(LedgerErrorKind.DISCONNECTED));
+    activate(callRequest(address));
+    const { navigation } = await renderScreen(DappRequestScreen, { env, client: client() });
+
+    await screen.findByText('Network fee', {}, { timeout: 10_000 });
+    await fireEvent.press(screen.getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(useDappRequestStore.getState().inFlight).toBe(false));
+    expect(useDappRequestStore.getState().active).not.toBeNull();
+    expect(navigation.goBack).not.toHaveBeenCalled();
+    expect(openURL).not.toHaveBeenCalled();
   });
 });

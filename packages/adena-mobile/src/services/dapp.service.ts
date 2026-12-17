@@ -2,16 +2,18 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
+import { isLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
   getSignArbitraryParamsError,
   SIGN_ARBITRARY_NO_ORIGIN_ERROR,
   SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
   SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
   validateArbitraryOrigin,
+  validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
 import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
-import { isWatchAccount, KeyAccount } from '../domain/account';
+import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
@@ -28,7 +30,7 @@ import { BigNumber } from '../utils/big-number';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
 import { NetworkService } from './network.service';
-import { TransactionService } from './transaction.service';
+import { LEDGER_GNO_ONLY_MESSAGE, LEDGER_OVERLAY_MESSAGE, TransactionService } from './transaction.service';
 
 const GAS_WANTED_PATTERN = /^[1-9]\d{0,17}$/;
 
@@ -225,6 +227,24 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
   }
 };
 
+const assertLedgerSignable = (request: DappRequest, network: Network, available: boolean): void => {
+  if (!available) {
+    throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_OVERLAY_MESSAGE);
+  }
+
+  if (network.family !== ChainFamily.GNO) {
+    throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE);
+  }
+
+  const invalid = request.method === DappMethod.SIGN_ARBITRARY
+    ? validateLedgerArbitraryMessage({ chainId: network.chainId, signer: request.signer, data: request.data, origin: request.callbackOrigin, purpose: request.purpose })
+    : null;
+
+  if (invalid) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, invalid);
+  }
+};
+
 // Handles external dApp requests received through deep links.
 export class DappService {
   // Transaction approvals running in this process; an in-progress mark outside it was interrupted.
@@ -243,6 +263,8 @@ export class DappService {
     private readonly rejectedRequests: ProcessedDappRequestRepository = new MemoryProcessedDappRequestRepository(),
     // True when only the requester can open the answer (platform check: verified links, Android launcher).
     private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
+    // False where no Ledger can be reached (the Android overlay); such requests ask the user to open Adena.
+    private readonly canSignWithLedger: () => boolean = () => false,
   ) {}
 
   // The review's answer target per request, so re-renders do not repeat the (sync, native) check or flip the warning.
@@ -371,6 +393,11 @@ export class DappService {
       assertSignable(request, network, address);
     }
 
+    // Checked at review, so the user never approves something the Ledger cannot sign.
+    if (isLedgerAccount(account) && request.method !== DappMethod.CONNECT) {
+      assertLedgerSignable(request, network, this.canSignWithLedger());
+    }
+
     const unprotectedCallback = this.reviewedUnprotectedCallbackOf(request);
 
     return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
@@ -440,10 +467,16 @@ export class DappService {
         purpose: request.purpose,
       });
 
+      // A Ledger approval can take long; the request must still be valid when it is answered.
+      if (isLedgerAccount(account)) {
+        this.assertStillValid(request);
+      }
+
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
     }
     catch (error) {
       this.processedRequests.remove(processedKey(request));
+      this.recordDeviceRejection(request, error);
       throw error;
     }
   }
@@ -468,6 +501,10 @@ export class DappService {
       if (request.method === DappMethod.SIGN_TRANSACTION) {
         const signed = await this.transactionService.sign(draft, account, network);
 
+        if (isLedgerAccount(account)) {
+          this.assertStillValid(request);
+        }
+
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
 
@@ -478,6 +515,8 @@ export class DappService {
       this.assertStillValid(request);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
+        // Runs again after a Ledger signature, before anything is journaled or sent.
+        ...(isLedgerAccount(account) && { beforeSign: (): void => this.assertStillValid(request) }),
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
         onSigned: (hash) => {
           this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });
@@ -498,6 +537,7 @@ export class DappService {
       }
       else {
         this.processedRequests.remove(key);
+        this.recordDeviceRejection(request, error);
       }
 
       throw error;
@@ -526,6 +566,21 @@ export class DappService {
   // Crashes (error boundaries) must not leak internal error text to the dApp.
   failUnexpected(request: DappRequest): string | null {
     return this.answer(request, UNEXPECTED);
+  }
+
+  // A rejection on the Ledger is the user's final answer, like Reject in Adena: the dApp hears it and a redelivered
+  // request gets the same answer.
+  private recordDeviceRejection(request: DappRequest, error: unknown): void {
+    if (!isLedgerError(error, LedgerErrorKind.USER_REJECTED)) {
+      return;
+    }
+
+    try {
+      this.rejectedRequests.set(processedKey(request), recordOf(request, toProcessed(failure(AppErrorCode.USER_REJECTED, error.message))));
+    }
+    catch {
+      // A full store only lets the request be asked again.
+    }
   }
 
   // Marks the request in the shared store before signing, so another sheet or screen cannot approve it too.
