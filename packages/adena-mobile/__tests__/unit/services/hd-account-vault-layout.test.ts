@@ -1,6 +1,6 @@
 import { toBase64 } from '@cosmjs/encoding';
 
-import { AppErrorCode, isAppError } from '../../../src/core/errors';
+import { AppErrorCode, isAppError, PasswordChangeUnconfirmedError, VaultWriteUnconfirmedError } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
 import { isKeyAccount } from '../../../src/domain/account';
 import { SecureKey } from '../../../src/security/secure-keys';
@@ -473,6 +473,124 @@ describe('HD account layout survives a lost account list', () => {
 
       expect(indexesOf(after)).toEqual([0, 0]);
       expect(after.container.accountService.getAccounts().every(isKeyAccount)).toBe(true);
+    });
+  });
+
+  describe('vault writes after a password change or with an unknown outcome', () => {
+    const CHANGED_PASSWORD = 'another sturdy passphrase 42';
+
+    // Fails the nth vault item write with an error.
+    const failNthVaultWrite = (env: Env, nth: number) => {
+      let writes = 0;
+
+      return onVaultWrite(env, () => {
+        if (++writes === nth) {
+          throw new Error('keychain write failed');
+        }
+      });
+    };
+
+    // The next vault item write reports an error after landing (or not), and vault reads fail until healed.
+    const unconfirmedVaultWrite = (env: Env, landed: boolean): { heal: () => void } => {
+      const setItem = env.secureStore.setItem.bind(env.secureStore);
+      const getItem = env.secureStore.getItem.bind(env.secureStore);
+      let broken = false;
+
+      jest.spyOn(env.secureStore, 'setItem').mockImplementation(async (key, ...rest) => {
+        if (VAULT_KEYS.includes(key) && !broken) {
+          if (landed) {
+            await setItem(key, ...rest);
+          }
+
+          broken = true;
+          throw new Error('keychain write failed');
+        }
+
+        return setItem(key, ...rest);
+      });
+      jest.spyOn(env.secureStore, 'getItem').mockImplementation(key => (broken && VAULT_KEYS.includes(key) ? Promise.reject(new Error('keychain locked')) : getItem(key)));
+
+      return { heal: () => jest.restoreAllMocks() };
+    };
+
+    // Which password opens the stored vault on a fresh launch with the same Keychain.
+    const opensAfterRestart = async (env: Env): Promise<string[]> => {
+      const opens: string[] = [];
+
+      for (const password of [TEST_PASSWORD, CHANGED_PASSWORD]) {
+        const relaunched = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: new MemoryKeyValueStore() } });
+
+        if ((await catchError(() => relaunched.container.walletService.unlock(password))) === undefined) {
+          opens.push(password);
+        }
+      }
+
+      return opens;
+    };
+
+    it.each([
+      ['stored', undefined],
+      ['stored but its second copy failed', 2],
+    ] as const)('writes HD indexes under the new password once the change is %s', async (_label, failing) => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const spy = failing ? failNthVaultWrite(env, failing) : undefined;
+
+      await env.container.walletService.changePassword(TEST_PASSWORD, CHANGED_PASSWORD);
+      spy?.mockRestore();
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      await env.container.walletService.removeAccount(accountAt(env, 1).id, CHANGED_PASSWORD);
+
+      expect(await opensAfterRestart(env)).toEqual([CHANGED_PASSWORD]);
+      expect(indexesOf(await reinstall(env, CHANGED_PASSWORD))).toEqual([0, 2]);
+    });
+
+    it.each([
+      [true, CHANGED_PASSWORD],
+      [false, TEST_PASSWORD],
+    ])('writes HD indexes with the key of the stored vault after an unconfirmed change (landed: %s)', async (landed, opens) => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const { heal } = unconfirmedVaultWrite(env, landed);
+      const error = await catchError(() => env.container.walletService.changePassword(TEST_PASSWORD, CHANGED_PASSWORD));
+
+      heal();
+      expect(error).toBeInstanceOf(PasswordChangeUnconfirmedError);
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+
+      expect(await opensAfterRestart(env)).toEqual([opens]);
+      expect(indexesOf(await reinstall(env, opens))).toEqual([0, 1]);
+    });
+
+    it.each([true, false])('adds no account when its vault write is unconfirmed, and the next add still works (landed: %s)', async (landed) => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const { heal } = unconfirmedVaultWrite(env, landed);
+      const error = await catchError(() => env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET));
+
+      heal();
+      expect(error).toBeInstanceOf(VaultWriteUnconfirmedError);
+      expect(indexesOf(env)).toEqual([0]);
+
+      await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+      expect(indexesOf(env)).toEqual([0, 1]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
+    });
+
+    it.each([true, false])('keeps an account whose removal write is unconfirmed, and records it again on unlock (landed: %s)', async (landed) => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const { heal } = unconfirmedVaultWrite(env, landed);
+      const error = await catchError(() => env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD));
+
+      heal();
+      expect(error).toBeInstanceOf(VaultWriteUnconfirmedError);
+      expect(indexesOf(env)).toEqual([0, 1]);
+
+      env.container.walletService.lock();
+      await env.container.walletService.unlock(TEST_PASSWORD);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0, 1]);
     });
   });
 
