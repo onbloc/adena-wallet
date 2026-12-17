@@ -6,4 +6,6 @@ export const FEATURES = {
   buy: false,
   // Push delivery is not built yet; hides the onboarding step and the Settings row.
   pushNotifications: false,
+  // Ledger over Bluetooth: the Hardware rows on Add wallet and onboarding, and Ledger signing.
+  ledger: true,
 } as const;

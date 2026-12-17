@@ -1,7 +1,7 @@
 import { isRawAmount, SwapKind, SwapType } from '../../../domain/swap';
-import { DexSwapConfig, Grc20RegistryConfig, isTokenPath } from '../../../resources';
+import { DexSwapConfig, Grc20CallLayout, Grc20RegistryConfig, isTokenPath } from '../../../resources';
 import { derivePackageAddress, isValidAddress } from '../../../utils/address';
-import { resolveRouteArgs } from './gno-grc20-transfer';
+import { directCallArgs } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
 import { gnoLiteral } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
@@ -14,6 +14,8 @@ export interface SwapMessageToken {
   swapPath: string;
   // Curated approve route of the token realm, if any.
   approveRoute?: Grc20RouteFunc;
+  // Trusted argument layout of the token realm, if any; a direct approve needs both.
+  callLayout?: Grc20CallLayout;
 }
 
 export interface SwapMessagesInput {
@@ -75,10 +77,10 @@ const approveMessage = (input: SwapMessagesInput, amountIn: string): GnoMessage 
   }
 
   const pkgPath = parseRegistryKey(token.swapPath)?.pkgPath;
-  const routeArgs = token.approveRoute ? resolveRouteArgs(token.approveRoute, { spender, amount: amountIn }) : null;
+  const directArgs = directCallArgs(token.callLayout, token.approveRoute, 'Approve', token.swapPath, spender, amountIn);
 
-  if (token.approveRoute && routeArgs && pkgPath) {
-    return call(caller, pkgPath, token.approveRoute.name, routeArgs);
+  if (directArgs && pkgPath) {
+    return call(caller, pkgPath, 'Approve', directArgs);
   }
 
   return registryApprove(caller, registry, token.swapPath, spender, amountIn);

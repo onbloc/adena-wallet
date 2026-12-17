@@ -1,8 +1,9 @@
-import { ITokenRepository } from '@repositories/common/types';
+import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
+import { ITokenRepository, TokenResourceDocuments } from '@repositories/common/types';
 import { GRC20TokenModel, NativeTokenModel, TokenModel } from '@types';
 import type { Mock } from 'vitest';
 
-import { TokenService } from './token';
+import { TOKEN_METAINFOS_RETRY_MS, TokenService } from './token';
 
 const ACCOUNT_ID = 'account-1';
 
@@ -32,6 +33,13 @@ const resourceWugnot: GRC20TokenModel = {
   image: 'https://resource.example/wugnot.svg',
 };
 
+function documentsOf(tokens: TokenModel[], complete = true): TokenResourceDocuments {
+  return {
+    native: { tokens: tokens.filter(isNativeTokenModel), complete, received: complete },
+    grc20: { tokens: tokens.filter(isGRC20TokenModel), complete, received: complete },
+  };
+}
+
 function makeRepository(
   storedTokens: TokenModel[],
   resourceTokens: TokenModel[] | Error,
@@ -48,7 +56,7 @@ function makeRepository(
       .mockImplementation(() =>
         resourceTokens instanceof Error
           ? Promise.reject(resourceTokens)
-          : Promise.resolve(resourceTokens),
+          : Promise.resolve(documentsOf(resourceTokens)),
       ),
     updateTokenMetainfos,
     // The three ways a GRC20 token reaches the wallet straight from its
@@ -251,5 +259,185 @@ describe('TokenService resource metadata priority', () => {
         image: 'https://resource.example/wugnot.svg',
       }),
     ]);
+  });
+});
+
+describe('TokenService resource document cache', () => {
+  const gnot: NativeTokenModel = {
+    main: true,
+    display: true,
+    tokenId: 'ugnot',
+    networkId: 'gnoland-1',
+    type: 'gno-native',
+    name: 'Gno.land',
+    symbol: 'GNOT',
+    denom: 'ugnot',
+    decimals: 6,
+    image: 'https://resource.example/ugnot.svg',
+  };
+  const defaultGnot: NativeTokenModel = { ...gnot, name: 'default', image: '' };
+
+  const COMPLETE = documentsOf([gnot, resourceWugnot]);
+  // The GRC20 document failed; native loaded.
+  const GRC20_FAILED: TokenResourceDocuments = {
+    native: { tokens: [gnot], complete: true, received: true },
+    grc20: { tokens: [], complete: false, received: false },
+  };
+  // The native document failed (default GNOT); GRC20 loaded.
+  const NATIVE_FAILED: TokenResourceDocuments = {
+    native: { tokens: [defaultGnot], complete: false, received: false },
+    grc20: { tokens: [resourceWugnot], complete: true, received: true },
+  };
+
+  function makeResourceRepository(...reads: TokenResourceDocuments[]): {
+    repository: ITokenRepository;
+    fetchTokenMetainfos: Mock;
+  } {
+    const fetchTokenMetainfos = vi.fn();
+    reads.forEach(read => fetchTokenMetainfos.mockResolvedValueOnce(read));
+    const repository = { fetchTokenMetainfos } as unknown as ITokenRepository;
+    return { repository, fetchTokenMetainfos };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps a complete read for the service`s lifetime', async () => {
+    const { repository, fetchTokenMetainfos } = makeResourceRepository(COMPLETE);
+    const service = new TokenService(repository);
+
+    await service.fetchTokenMetainfos();
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS * 10);
+
+    expect(await service.fetchTokenMetainfosResult({ waitForRetry: true })).toEqual({
+      tokenMetainfos: [gnot, resourceWugnot],
+      complete: true,
+    });
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves a partial read without a request until the retry delay passes', async () => {
+    vi.useFakeTimers();
+    const { repository, fetchTokenMetainfos } = makeResourceRepository(GRC20_FAILED, COMPLETE);
+    const service = new TokenService(repository);
+
+    expect(await service.fetchTokenMetainfosResult()).toEqual({
+      tokenMetainfos: [gnot],
+      complete: false,
+    });
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS - 1);
+
+    expect((await service.fetchTokenMetainfosResult({ waitForRetry: true })).complete).toBe(false);
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a due retry at once with the partial list and refreshes behind it', async () => {
+    vi.useFakeTimers();
+    let resolveRetry: (read: TokenResourceDocuments) => void = () => undefined;
+    const fetchTokenMetainfos = vi
+      .fn()
+      .mockResolvedValueOnce(GRC20_FAILED)
+      .mockImplementationOnce(
+        () => new Promise<TokenResourceDocuments>(resolve => (resolveRetry = resolve)),
+      );
+    const service = new TokenService({ fetchTokenMetainfos } as unknown as ITokenRepository);
+
+    await service.fetchTokenMetainfos();
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS);
+
+    // The retry is still pending, yet the caller is not held up by it.
+    expect(await service.fetchTokenMetainfos()).toEqual([gnot]);
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(2);
+
+    resolveRetry(COMPLETE);
+    await vi.waitFor(async () => {
+      expect((await service.fetchTokenMetainfosResult()).complete).toBe(true);
+    });
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps each document that loaded when a retry fails the other one', async () => {
+    vi.useFakeTimers();
+    const { repository } = makeResourceRepository(GRC20_FAILED, NATIVE_FAILED);
+    const service = new TokenService(repository);
+
+    await service.fetchTokenMetainfos();
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS);
+
+    // Native from the first read, GRC20 from the retry: nothing is left to retry.
+    expect(await service.fetchTokenMetainfosResult({ waitForRetry: true })).toEqual({
+      tokenMetainfos: [gnot, resourceWugnot],
+      complete: true,
+    });
+  });
+
+  it('does not let a failed retry replace a document that loaded earlier', async () => {
+    vi.useFakeTimers();
+    const { repository } = makeResourceRepository(GRC20_FAILED, {
+      native: { tokens: [defaultGnot], complete: false, received: false },
+      grc20: { tokens: [], complete: false, received: false },
+    });
+    const service = new TokenService(repository);
+
+    await service.fetchTokenMetainfos();
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS);
+
+    expect(await service.fetchTokenMetainfosResult({ waitForRetry: true })).toEqual({
+      tokenMetainfos: [gnot],
+      complete: false,
+    });
+  });
+
+  // A document with an invalid row is still the server's current copy.
+  it('takes a received document even when it has fewer valid rows', async () => {
+    vi.useFakeTimers();
+    const updatedWugnot = { ...resourceWugnot, image: 'https://resource.example/new.svg' };
+    const { repository } = makeResourceRepository(
+      {
+        native: { tokens: [gnot], complete: true, received: true },
+        grc20: { tokens: [resourceWugnot, resourceWugnot], complete: false, received: true },
+      },
+      {
+        native: { tokens: [gnot], complete: true, received: true },
+        grc20: { tokens: [updatedWugnot], complete: false, received: true },
+      },
+    );
+    const service = new TokenService(repository);
+
+    await service.fetchTokenMetainfos();
+    vi.advanceTimersByTime(TOKEN_METAINFOS_RETRY_MS);
+
+    // The earlier copy is served while the retry runs, then the received one replaces it.
+    expect(await service.fetchTokenMetainfos()).toEqual([gnot, resourceWugnot, resourceWugnot]);
+    await vi.waitFor(async () => {
+      expect(await service.fetchTokenMetainfos()).toEqual([gnot, updatedWugnot]);
+    });
+  });
+
+  it('shares one request between concurrent callers', async () => {
+    const { repository, fetchTokenMetainfos } = makeResourceRepository(COMPLETE);
+    const service = new TokenService(repository);
+
+    const [first, second] = await Promise.all([
+      service.fetchTokenMetainfos(),
+      service.fetchTokenMetainfos(),
+    ]);
+
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(1);
+    expect(first).toEqual(second);
+  });
+
+  it('does not cache an empty read, as before', async () => {
+    const { repository, fetchTokenMetainfos } = makeResourceRepository(
+      documentsOf([]),
+      documentsOf([gnot]),
+    );
+    const service = new TokenService(repository);
+
+    expect(await service.fetchTokenMetainfos()).toEqual([]);
+    expect(await service.fetchTokenMetainfos()).toEqual([gnot]);
+    expect(fetchTokenMetainfos).toHaveBeenCalledTimes(2);
   });
 });

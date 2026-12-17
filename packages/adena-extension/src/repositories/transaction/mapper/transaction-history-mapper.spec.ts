@@ -184,10 +184,31 @@ describe('TransactionHistoryMapper GRC20 token-ID denom normalization', () => {
     );
   });
 
+  it('strips a cford32 sequence that carries letters', () => {
+    const realm = 'gno.land/r/g1n4pl5uc4yt5r96m9w6fmdznx3x0jyg8l6arhmt/gnomi/padv3';
+    expect(normalizeTokenDenom(`${realm}.JUAN.000000c`)).toBe(`${realm}.JUAN`);
+    expect(normalizeTokenDenom(`${realm}.PONZI.000000a`)).toBe(`${realm}.PONZI`);
+    // seqid's 13-character form, used from 2^34 on.
+    expect(normalizeTokenDenom('gno.land/r/demo/foo.FOO.g000000000000')).toBe(
+      'gno.land/r/demo/foo.FOO',
+    );
+  });
+
   it('leaves token keys, package paths and native denoms untouched', () => {
     expect(normalizeTokenDenom('gno.land/r/gnoswap/gns.GNS')).toBe('gno.land/r/gnoswap/gns.GNS');
     expect(normalizeTokenDenom('gno.land/r/gnoswap/gns')).toBe('gno.land/r/gnoswap/gns');
     expect(normalizeTokenDenom('ugnot')).toBe('ugnot');
+    // A token key whose symbol happens to look like a sequence keeps its symbol.
+    expect(normalizeTokenDenom('gno.land/r/akkadia/beta/abt.abt')).toBe(
+      'gno.land/r/akkadia/beta/abt.abt',
+    );
+    expect(normalizeTokenDenom('gno.land/r/demo/foo.0000000')).toBe('gno.land/r/demo/foo.0000000');
+  });
+
+  it('keeps a dotted symbol whole, with or without a sequence', () => {
+    expect(normalizeTokenDenom('gno.land/r/x/usdc.USDC.e.0000000')).toBe('gno.land/r/x/usdc.USDC.e');
+    expect(normalizeTokenDenom('gno.land/r/x/usdc.USDC.e')).toBe('gno.land/r/x/usdc.USDC.e');
+    expect(normalizeTokenDenom('gno.land/r/x/lp.GNS.v2')).toBe('gno.land/r/x/lp.GNS.v2');
   });
 
   // The per-token GRC20 history endpoint reports amounts in the API token ID;

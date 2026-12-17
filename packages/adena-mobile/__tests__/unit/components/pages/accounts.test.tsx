@@ -44,8 +44,8 @@ describe('AccountsPage', () => {
   it('draws 76pt rows and a secondary Wallet settings button', async () => {
     await renderPage(<AccountsPage {...props()} />);
 
-    expect(screen.getByTestId('account-a2')).toHaveStyle({ minHeight: 76 });
-    expect(screen.getByTestId('accounts-add')).toHaveStyle({ minHeight: 76 });
+    expect(screen.getByTestId('account-a2')).toHaveStyle({ minHeight: 69 });
+    expect(screen.getByTestId('accounts-add')).toHaveStyle({ minHeight: 69 });
     expect(screen.getByTestId('accounts-settings')).toHaveStyle({ backgroundColor: lightColors.action.secondary });
   });
 

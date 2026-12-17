@@ -47,7 +47,7 @@ describe('SwapTokenSheet', () => {
   it('reads "SYMBOL · balance" under each held token and keeps the Unverified badge with the package', async () => {
     await renderSheet();
 
-    expect(within(screen.getByTestId('swap-token-ugnot')).getByText('GNOT · 11.5')).toBeTruthy();
+    expect(within(screen.getByTestId('swap-token-ugnot')).getByText('11.5 GNOT')).toBeTruthy();
     expect(within(screen.getByTestId(`swap-token-${GNS.id}`)).getByText('GNS')).toBeTruthy();
     expect(within(screen.getByTestId(`swap-token-${BUBBLE.id}`)).getByText('Unverified')).toBeTruthy();
     expect(within(screen.getByTestId(`swap-token-${BUBBLE.id}`)).getByText('BUBBLE · gno.land/r/demo/bubble')).toBeTruthy();
@@ -62,8 +62,8 @@ describe('SwapTokenSheet', () => {
   });
 
   it('builds the row caption from symbol, balance and, for unverified tokens, the package', () => {
-    expect(tokenRowCaption(GNOT)).toBe('GNOT · 11.5');
+    expect(tokenRowCaption(GNOT)).toBe('11.5 GNOT');
     expect(tokenRowCaption(GNS)).toBe('GNS');
-    expect(tokenRowCaption({ ...BUBBLE, balanceLabel: '3' })).toBe('BUBBLE · 3 · gno.land/r/demo/bubble');
+    expect(tokenRowCaption({ ...BUBBLE, balanceLabel: '3' })).toBe('3 BUBBLE · gno.land/r/demo/bubble');
   });
 });

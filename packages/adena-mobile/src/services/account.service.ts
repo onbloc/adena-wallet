@@ -211,8 +211,13 @@ export class AccountService {
     const epoch = this.keyringSession.epoch;
     const keyringAccounts = this.getKeyAccounts().filter(account => account.keyringId === keyringId);
 
-    if (keyringType !== KeyringType.HD_WALLET && (keyringAccounts.length > 0 || (requestedIndex ?? 0) !== 0)) {
+    if (keyringType === KeyringType.PRIVATE_KEY && (keyringAccounts.length > 0 || (requestedIndex ?? 0) !== 0)) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'Single-key keyrings hold exactly one account');
+    }
+
+    // A Ledger keyring holds only the accounts read from the device.
+    if (keyringType === KeyringType.LEDGER && requestedIndex === undefined) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Pick the Ledger account to add');
     }
 
     if (requestedIndex !== undefined && (!isHdIndex(requestedIndex) || keyringAccounts.some(account => account.hdIndex === requestedIndex))) {
@@ -220,7 +225,9 @@ export class AccountService {
     }
 
     const hdIndex = requestedIndex ?? lowestUnusedIndex(keyringAccounts);
-    const publicKey = toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey));
+    const publicKey = keyringType === KeyringType.LEDGER
+      ? toBase64(await this.keyringSession.getPublicKey(keyringId, hdIndex))
+      : toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey));
 
     // A lock or reset while deriving must not write the account into the next session's storage.
     if (this.keyringSession.epoch !== epoch) {
@@ -276,6 +283,31 @@ export class AccountService {
       derived.push({ hdIndex, name, publicKey: toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey)) });
     }
 
+    return this.saveDerivedAccounts(keyringId, KeyringType.HD_WALLET, derived, epoch);
+  }
+
+  // appendHdAccounts for a Ledger keyring: the keys come from the keyring record, not from a derivation.
+  async appendLedgerAccounts(keyringId: string, entries: { hdIndex: number; name: string }[]): Promise<KeyAccount[]> {
+    const epoch = this.keyringSession.epoch;
+    const read: { hdIndex: number; name: string; publicKey: string }[] = [];
+
+    for (const { hdIndex, name } of entries) {
+      if (!isHdIndex(hdIndex)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'This account index is not available');
+      }
+
+      read.push({ hdIndex, name, publicKey: toBase64(await this.keyringSession.getPublicKey(keyringId, hdIndex)) });
+    }
+
+    return this.saveDerivedAccounts(keyringId, KeyringType.LEDGER, read, epoch);
+  }
+
+  private saveDerivedAccounts(
+    keyringId: string,
+    keyringType: KeyringType,
+    derived: { hdIndex: number; name: string; publicKey: string }[],
+    epoch: number,
+  ): KeyAccount[] {
     if (this.keyringSession.epoch !== epoch) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
     }
@@ -291,7 +323,7 @@ export class AccountService {
       const account: KeyAccount = {
         id: createId(),
         keyringId,
-        keyringType: KeyringType.HD_WALLET,
+        keyringType,
         name: entry.name,
         hdIndex: entry.hdIndex,
         publicKey: entry.publicKey,
@@ -375,7 +407,8 @@ export class AccountService {
   }
 
   // Adds a view-only account for an address (any case, canonicalized to the `g` prefix) and selects it.
-  addWatchAccount(address: string, network: Network, name?: string): Promise<WatchAccount> {
+  // `select: false` leaves the current account as it is, e.g. while a dApp request bound to it is open.
+  addWatchAccount(address: string, network: Network, name?: string, { select = true } = {}): Promise<WatchAccount> {
     return this.mutations.run(async () => {
       const canonical = normalizeAddress(address, WATCH_ADDRESS_PREFIX);
 
@@ -399,7 +432,11 @@ export class AccountService {
       };
 
       this.accountRepository.saveAccounts([...accounts, account]);
-      this.accountRepository.setCurrentAccountId(account.id);
+
+      if (select) {
+        this.accountRepository.setCurrentAccountId(account.id);
+      }
+
       return account;
     });
   }
@@ -422,6 +459,11 @@ export class AccountService {
     }
 
     return target;
+  }
+
+  // A username's address on r/sys/users, whether or not the wallet already holds it (Search).
+  resolveUsername(input: string, network: Network): Promise<ResolvedWatchTarget> {
+    return this.lookUpUsername(input.trim(), network);
   }
 
   private parseWatchAddress(input: string): string {

@@ -74,4 +74,37 @@ describe('getPortfolioBalanceState', () => {
 
     expect(state).toEqual({ unavailable: true, incomplete: true });
   });
+
+  // Accounts set up before the default metainfo store GNOT as "GNOT"; the
+  // quote is keyed by denom while the loading set is keyed by the row itself.
+  describe('GNOT stored under its symbol', () => {
+    const legacyGnot = {
+      tokenId: 'GNOT',
+      networkId: 'gnoland-1',
+      type: 'gno-native',
+      denom: 'ugnot',
+    } as unknown as TokenBalanceType;
+
+    it('is incomplete while its balance is still loading', () => {
+      const state = getPortfolioBalanceState(
+        [legacyGnot],
+        PRICES,
+        new Set(),
+        new Set(['GNOT:gnoland-1']),
+      );
+
+      expect(state).toEqual({ unavailable: false, incomplete: true });
+    });
+
+    it('is unavailable when its balance could not be refreshed', () => {
+      const state = getPortfolioBalanceState(
+        [legacyGnot],
+        PRICES,
+        new Set(['gnoland-1']),
+        new Set(),
+      );
+
+      expect(state).toEqual({ unavailable: true, incomplete: false });
+    });
+  });
 });

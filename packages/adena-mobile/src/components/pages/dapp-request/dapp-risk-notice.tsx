@@ -22,6 +22,8 @@ export interface DappRiskView {
 
 export interface DappRiskNoticeProps {
   risk: DappRiskView;
+  // Requesting origin; an http(s) origin is called a site, anything else an app.
+  origin?: string;
   acknowledged?: boolean;
   onAcknowledge?: (acknowledged: boolean) => void;
 }
@@ -31,8 +33,10 @@ const TITLES: Record<Exclude<DappRisk, 'verified'>, Record<DappRiskSubject, stri
   malicious: { app: 'Malicious app detected', contract: 'Malicious request detected' },
 };
 
+const WEB_ORIGIN = /^https?:\/\//i;
+
 // Nothing for verified requests; a caution card when unverified; a blocking card with a risk checkbox when malicious.
-export const DappRiskNotice = ({ risk, acknowledged = false, onAcknowledge }: DappRiskNoticeProps): ReactElement | null => {
+export const DappRiskNotice = ({ risk, origin, acknowledged = false, onAcknowledge }: DappRiskNoticeProps): ReactElement | null => {
   const styles = useStyles();
   const colors = useThemeColors();
 
@@ -40,7 +44,8 @@ export const DappRiskNotice = ({ risk, acknowledged = false, onAcknowledge }: Da
     return null;
   }
 
-  const title = TITLES[risk.level][risk.subject];
+  const fromSite = risk.subject === DappRiskSubject.APP && origin !== undefined && WEB_ORIGIN.test(origin);
+  const title = risk.level === DappRisk.MALICIOUS && fromSite ? 'Malicious site detected' : TITLES[risk.level][risk.subject];
 
   if (risk.level === DappRisk.UNVERIFIED) {
     return (
@@ -48,7 +53,7 @@ export const DappRiskNotice = ({ risk, acknowledged = false, onAcknowledge }: Da
         <Icon name='info' size={NOTICE_ICON_SIZE} color={colors.icon.primary} />
         <View style={styles.texts}>
           <Text variant='row' color='warning'>{title}</Text>
-          <Text variant='body' color='secondary' style={styles.description}>Make sure you trust this site before proceeding.</Text>
+          <Text variant='meta' color='secondary'>Make sure you trust this site before proceeding.</Text>
         </View>
       </View>
     );

@@ -24,6 +24,7 @@ export const BACKUP_COMPLETE_MS = 2_500;
 export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'CreatePassword'>): ReactElement => {
   const { walletService, cloudBackupService, backupReminder } = useContainer();
   const mnemonic = useOnboardingStore(state => state.mnemonic);
+  const ledger = useOnboardingStore(state => state.ledger);
   const restoreBackup = useOnboardingStore(state => state.restoreBackup);
   const restoreKeyringIds = useOnboardingStore(state => state.restoreKeyringIds);
   const hdIndexes = useOnboardingStore(state => state.hdIndexes);
@@ -33,7 +34,9 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
   const biometric = useBiometricStatusQuery();
   // Fixed at mount: the flow this screen was opened for. The store is cleared on success while the button
   // still shows its progress label, and a later change there (e.g. a stale restore) must not swap the flow.
-  const [source] = useState(() => (restoreBackup ? { restoreBackup, keyringIds: restoreKeyringIds, mnemonic: null } : { restoreBackup: null, keyringIds: null, mnemonic }));
+  const [source] = useState(() => (restoreBackup
+    ? { restoreBackup, keyringIds: restoreKeyringIds, mnemonic: null, ledger: null }
+    : { restoreBackup: null, keyringIds: null, mnemonic, ledger: mnemonic ? null : ledger }));
   const restoring = source.restoreBackup !== null;
   const clearOnboarding = useOnboardingStore(state => state.clear);
   const finishOnboarding = useFinishOnboarding();
@@ -196,7 +199,8 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
     }
 
     // The phrase or backup the user chose is gone or was replaced: start over instead of using another one.
-    if ((!source.mnemonic && !source.restoreBackup) || mnemonic !== source.mnemonic || restoreBackup !== source.restoreBackup) {
+    if ((!source.mnemonic && !source.restoreBackup && !source.ledger) || mnemonic !== source.mnemonic || restoreBackup !== source.restoreBackup
+      || (source.ledger !== null && ledger !== source.ledger)) {
       clearOnboarding();
       navigation.popToTop();
       return;
@@ -218,6 +222,10 @@ export const CreatePasswordScreen = ({ navigation }: NativeStackScreenProps<Onbo
         if (!phraseSaved) {
           keyringToBackUp = account.keyringId;
         }
+      }
+      // Ledger accounts only: no phrase to back up, the device holds the keys.
+      else if (source.ledger) {
+        await walletService.createLedgerWallet({ ...source.ledger, password });
       }
 
       const biometricWarning = await enableBiometricsIfChosen();

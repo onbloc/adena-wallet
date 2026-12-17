@@ -48,7 +48,7 @@ export const ListRow = ({
       </View>
       {value !== undefined && <Text variant='meta' color={disabled ? 'disabled' : valueColor} numberOfLines={1} style={styles.value}>{value}</Text>}
       {trailing}
-      {chevron && <Icon name='chevronRight' size={20} color={disabled ? colors.text.disabled : colors.icon.primary} />}
+      {chevron && <Icon name='chevronRight' size={24} color={disabled ? colors.text.disabled : colors.icon.primary} />}
     </>
   );
 

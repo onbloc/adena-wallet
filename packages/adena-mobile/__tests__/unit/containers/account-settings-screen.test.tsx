@@ -141,7 +141,7 @@ describe('AccountSettingsScreen', () => {
     await fireEvent.press(screen.getByRole('checkbox', { name: 'I backed up my private key' }));
     await fireEvent.press(screen.getByTestId('remove-wallet-confirm'));
     await screen.findByTestId('password-sheet-input', undefined, { timeout: 3000 });
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByTestId('password-sheet-input'), 'accessibilityEscape');
     await waitFor(() => expect(screen.queryByTestId('password-sheet-input')).toBeNull());
 
     // A new attempt after cancelling at the password step.

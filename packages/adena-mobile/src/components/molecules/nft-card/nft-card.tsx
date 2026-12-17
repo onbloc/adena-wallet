@@ -36,7 +36,7 @@ export const NftCard = ({ title, subtitle, imageUri, imageLoading, imageRetryKey
       accessibilityLabel={compact && subtitle ? `${subtitle} ${title}` : title}
       onPress={onPress}
       onLongPress={handleLongPress}
-      style={styles.card}
+      style={[styles.card, compact && styles.compact]}
     >
       <NftImage uri={imageUri} loading={imageLoading} retryKey={imageRetryKey} placeholderLabel={imageOnly ? title : undefined} />
       {!imageOnly && (compact

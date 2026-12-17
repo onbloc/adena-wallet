@@ -22,7 +22,14 @@ export const useMakeTransactionsWithTime = (
 ): UseMakeTransactionsWithTimeReturn => {
   const { currentNetwork } = useNetwork();
   const { transactionHistoryService } = useAdenaContext();
-  const { allTokenMetainfos, tokenLogoMap, getTokenAmount } = useTokenMetainfo();
+  const {
+    allTokenMetainfos,
+    tokenLogoMap,
+    tokenResolutionRevision,
+    getTokenAmount,
+    getTransactionTokenImage,
+    resolveTransactionAmount,
+  } = useTokenMetainfo();
   const { isFetched: isFetchedTokens } = useGRC20Tokens();
   const { data: grc721Collections = [], isFetched: isFetchedGRC721Collections }
     = useGetAllGRC721Collections();
@@ -33,7 +40,7 @@ export const useMakeTransactionsWithTime = (
     queryKey: [
       'useMakeTransactionsWithTime',
       currentNetwork.chainId,
-      Object.values(tokenLogoMap).length,
+      tokenResolutionRevision,
       transactions?.length,
       key || '',
     ],
@@ -76,16 +83,18 @@ export const useMakeTransactionsWithTime = (
               date: time || '',
             };
           }
+          const { resolved, ...amount } = resolveTransactionAmount(transaction.amount);
           return {
             ...transaction,
-            amount: getTokenAmount(transaction.amount),
+            amount,
+            amountUnresolved: !resolved,
             networkFee: getTokenAmount(
               transaction.networkFee || {
                 value: '0',
                 denom: 'GNOT',
               },
             ),
-            logo: tokenLogoMap?.[transaction.amount.denom] || '',
+            logo: getTransactionTokenImage(transaction.amount.denom) || '',
             date: time || '',
           };
         }),

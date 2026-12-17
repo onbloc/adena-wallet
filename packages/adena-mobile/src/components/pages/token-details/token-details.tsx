@@ -50,7 +50,7 @@ export interface TokenDetailsPageProps<R extends string> {
 
 const PRICE_LINE_HEIGHT = 44;
 const CHANGE_LINE_HEIGHT = 18;
-const IDENTITY_ICON_SIZE = 32;
+const IDENTITY_ICON_SIZE = 36;
 
 // Name, price, balance, change, chart and ranges, then the full About text.
 export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<R>): ReactElement => {
@@ -63,7 +63,7 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
     ...(props.onShare ? [{ key: 'share', label: 'Share', onPress: props.onShare, testID: 'token-menu-share' }] : []),
     ...(props.onToggleHidden
       ? [props.hidden
-          ? { key: 'unhide', label: 'Unhide token', icon: 'eye' as const, onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
+          ? { key: 'unhide', label: 'Unhide token', onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
           : { key: 'hide', label: 'Hide token', icon: 'eye' as const, destructive: true, onPress: props.onToggleHidden, testID: 'token-menu-hide' }]
       : []),
   ];

@@ -46,7 +46,7 @@ export const AccountSettingsPage = (props: AccountSettingsPageProps): ReactEleme
       </View>
       {props.onEditProfile && <Button label='Edit profile' tone='secondary' onPress={props.onEditProfile} />}
       {props.onOpenConnectedApps && (
-        <SettingsRow icon='globe' label='Connections' value={String(props.connectedAppCount)} onPress={props.onOpenConnectedApps} />
+        <SettingsRow icon='globe' label='Connections' value={String(props.connectedAppCount)} standalone onPress={props.onOpenConnectedApps} />
       )}
       {props.removal && <RemoveWalletSheets {...props.removal} />}
     </Screen>

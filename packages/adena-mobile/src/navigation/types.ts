@@ -9,7 +9,8 @@ import type { RestorableBackup } from '../services/cloud-backup.service';
 
 // Create: Welcome > BackupMethod > (BackupPhrase > VerifyPhrase | BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword.
 // Import: Welcome > ImportMethod? > ImportWallet > SelectAccounts > (BackupMethod > BackupPassword)? > PushNotifications? > ProtectWallet > CreatePassword,
-// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword
+// or ImportMethod > RestoreBackup > RestoreBackupPassword > RestoreWallets > PushNotifications? > ProtectWallet > CreatePassword,
+// or ImportMethod > ConnectLedger > PushNotifications? > ProtectWallet > CreatePassword
 // (RestoreBackup continues to SelectAccounts when the user types a phrase because no backup was found).
 export type OnboardingStackParamList = {
   Welcome: undefined;
@@ -21,6 +22,8 @@ export type OnboardingStackParamList = {
   ImportMethod: undefined;
   ImportWallet: undefined;
   SelectAccounts: undefined;
+  // Bluetooth connect and account picker; the picked accounts wait in the onboarding store.
+  ConnectLedger: undefined;
   PushNotifications: undefined;
   ProtectWallet: undefined;
   CreatePassword: undefined;
@@ -57,6 +60,8 @@ export type MainStackParamList = {
   ActivityDetail: { activity: Activity };
   TokenDetails: { tokenId: string };
   ManageTokens: undefined;
+  // Every token of the account, hidden ones included.
+  Assets: undefined;
   // `query` prefills the registry search (e.g. from a Search result that is not in the wallet yet).
   AddToken: { query?: string } | undefined;
   // `ownerAddress` lists another address's items (a Search profile); `allItems` lists every item of the collection
@@ -70,12 +75,15 @@ export type MainStackParamList = {
   AddWatchAccount: undefined;
   // Without a mode the page lets the user pick a recovery phrase or a private key.
   ImportAccount: { mode?: SecretImportMode } | undefined;
+  // Adds accounts from a Ledger over Bluetooth.
+  ConnectLedger: undefined;
   AccountSettings: { accountId: string };
   EditProfile: { accountId: string };
   SendRecipient: { tokenId?: string; scannedAddress?: string } | undefined;
   SendAmount: { toAddress: string; tokenId?: string };
   // 'qr' opens straight on the QR code, e.g. from the scanner's "Show my QR code".
-  Receive: { view?: 'qr' } | undefined;
+  // `returnKey` is the scanner's, so scanning again from here still returns the address to that route.
+  Receive: { view?: 'qr'; returnKey?: string } | undefined;
   // With a return key the scanned address is written back as `scannedAddress` on that route;
   // without one the scanner continues to the send flow.
   QrScanner: { returnKey?: string } | undefined;

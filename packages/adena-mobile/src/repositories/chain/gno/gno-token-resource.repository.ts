@@ -2,7 +2,7 @@ import { REMOTE_RESOURCES } from '../../../config/endpoints';
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token, TokenType } from '../../../domain/token';
 import { HttpClient } from '../../../infrastructure/http/http-client';
-import { getNativeTokenFor } from '../../../resources';
+import { getNativeTokenFor, withWrappedNativeDecimals } from '../../../resources';
 import { parseRegistryKey, toRegistryKey } from './gno-token-key';
 
 interface TokenResourceItem {
@@ -143,7 +143,7 @@ export class GnoTokenResourceRepository {
         continue;
       }
 
-      tokens.push({
+      tokens.push(withWrappedNativeDecimals({
         id,
         networkId: network.id,
         family: ChainFamily.GNO,
@@ -156,7 +156,7 @@ export class GnoTokenResourceRepository {
         description: item.description,
         websiteUrl: item.website_url,
         isNative: false,
-      });
+      }, network));
       const parsed = parseRoutes(item.routes);
 
       if (parsed) {

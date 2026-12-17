@@ -22,5 +22,5 @@ export const useStyles = makeStyles(colors => ({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border.subtle,
   },
-  tipText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  tipText: { flex: 1 },
 }));

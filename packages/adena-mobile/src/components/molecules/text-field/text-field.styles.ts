@@ -14,6 +14,6 @@ export const useStyles = makeStyles(colors => ({
   multiline: { alignItems: 'flex-start', paddingVertical: spacing.space12 },
   disabled: { backgroundColor: colors.action.disabled, borderColor: colors.action.disabled },
   // No lineHeight on single-line input: on iOS it pushes the text below the field's center.
-  input: { fontFamily: typography.body.fontFamily, fontSize: typography.body.fontSize, flex: 1, paddingVertical: 0 },
-  multilineInput: { minHeight: 96, lineHeight: typography.body.lineHeight, textAlignVertical: 'top' },
+  input: { fontFamily: typography.input.fontFamily, fontSize: typography.input.fontSize, flex: 1, paddingVertical: 0 },
+  multilineInput: { minHeight: 96, lineHeight: typography.input.lineHeight, textAlignVertical: 'top' },
 }));
