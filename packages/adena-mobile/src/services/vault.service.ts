@@ -206,21 +206,16 @@ export class VaultService {
     });
   }
 
+  // The vault as stored now, read with the session key.
+  readWithSessionKey(): Promise<VaultContent> {
+    return this.queue.run(async () => (await this.decryptWithSessionKey()).content);
+  }
+
   // Read-modify-write of the stored content with the session key; `update` sees the vault as stored now.
   private updateWithSessionKey(update: (content: VaultContent) => VaultContent): Promise<VaultContent> {
     return this.queue.run(async () => {
-      const generation = this.sessionGeneration;
-      const record = await this.vaultRepository.read();
-      const key = record && this.keyFor(record);
-
-      if (!key || !record) {
-        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Unlock the wallet again');
-      }
-
-      this.assertSession(key, generation);
-
-      const migrated = migrateData<VaultContent>(JSON.parse(this.cipher.decryptWithKey(record.payload, key)), record.contentVersion, VAULT_MIGRATIONS);
-      const seeded = await withCachedSeeds(update(migrated.data));
+      const { content, key, generation } = await this.decryptWithSessionKey();
+      const seeded = await withCachedSeeds(update(content));
 
       // A lock during the seed derivation wiped the key; encrypting with it would make the vault unreadable.
       this.assertSession(key, generation);
@@ -231,6 +226,23 @@ export class VaultService {
       await this.vaultRepository.write({ contentVersion: VAULT_CONTENT_VERSION, payload });
       return seeded;
     });
+  }
+
+  // Runs on the queue.
+  private async decryptWithSessionKey(): Promise<{ content: VaultContent; key: VaultKey; generation: number }> {
+    const generation = this.sessionGeneration;
+    const record = await this.vaultRepository.read();
+    const key = record && this.keyFor(record);
+
+    if (!key || !record) {
+      throw new AppError(AppErrorCode.WALLET_LOCKED, 'Unlock the wallet again');
+    }
+
+    this.assertSession(key, generation);
+
+    const migrated = migrateData<VaultContent>(JSON.parse(this.cipher.decryptWithKey(record.payload, key)), record.contentVersion, VAULT_MIGRATIONS);
+
+    return { content: migrated.data, key, generation };
   }
 
   // Bumped at once when a reset is requested, so work checking them stops before the wipe runs; the wipe may

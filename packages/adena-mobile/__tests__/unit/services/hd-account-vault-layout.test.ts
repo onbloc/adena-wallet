@@ -574,6 +574,76 @@ describe('HD account layout survives a lost account list', () => {
       expect(kept.container.accountService.getCurrentAccount()?.id).toBe(accountAt(kept, 0).id);
     });
 
+    it('keeps a committed sibling when the only listed account is removed before the next unlock', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+      await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET)).rejects.toThrow('stopped');
+      resume();
+      // Read from a fresh account list, so this session's list stays as it was left.
+      const committed = (await reinstall(env, TEST_PASSWORD)).container.accountService.getKeyAccounts().find(account => account.hdIndex === 1)!;
+
+      // Same session, no unlock in between: index 1 is committed in the vault but not listed.
+      expect(indexesOf(env)).toEqual([0, 0]);
+      await env.container.walletService.removeAccount(first.id, TEST_PASSWORD);
+
+      const phrase = (target: Env) => target.container.accountService.getKeyAccounts().filter(account => account.keyringId === first.keyringId).map(account => [account.hdIndex, account.publicKey]);
+
+      expect(phrase(env)).toEqual([[1, committed.publicKey]]);
+      expect(phrase(await relaunch(env, TEST_PASSWORD))).toEqual([[1, committed.publicKey]]);
+      expect(phrase(await reinstall(env, TEST_PASSWORD))).toEqual([[1, committed.publicKey]]);
+    });
+
+    it('finishes a committed removal before removing a sibling in the same session', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1, 2] });
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.walletService.removeAccount(accountAt(env, 1).id, TEST_PASSWORD)).rejects.toThrow('stopped');
+      resume();
+      await env.container.walletService.removeAccount(accountAt(env, 2).id, TEST_PASSWORD);
+
+      expect(indexesOf(env)).toEqual([0]);
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0]);
+    });
+
+    it('removes the phrase when its last committed account goes, with the stale sibling dropped first', async () => {
+      const env = createTestContainer();
+      const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+
+      await env.container.walletService.importPrivateKey(PRIVATE_KEY);
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.walletService.removeAccount(accountAt(env, 1, first.keyringId).id, TEST_PASSWORD)).rejects.toThrow('stopped');
+      resume();
+      await env.container.walletService.removeAccount(accountAt(env, 0, first.keyringId).id, TEST_PASSWORD);
+
+      const keyringIds = (target: Env) => target.container.accountService.getKeyAccounts().map(account => account.keyringId);
+
+      expect(keyringIds(env)).not.toContain(first.keyringId);
+      expect(keyringIds(await reinstall(env, TEST_PASSWORD))).not.toContain(first.keyringId);
+    });
+
+    it('treats removing an account whose removal was committed as done, and still checks the password', async () => {
+      const env = createTestContainer();
+
+      await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 1] });
+      const removed = accountAt(env, 1);
+      const resume = stopAfterVaultWrite(env);
+
+      await expect(env.container.walletService.removeAccount(removed.id, TEST_PASSWORD)).rejects.toThrow('stopped');
+      resume();
+      const error = await catchError(() => env.container.walletService.removeAccount(removed.id, 'wrong password!'));
+
+      expect(isAppError(error, AppErrorCode.INVALID_PASSWORD)).toBe(true);
+      await expect(env.container.walletService.removeAccount(accountAt(env, 0).id, TEST_PASSWORD)).rejects.toThrow('The last account cannot be removed');
+      expect(indexesOf(env)).toEqual([0]);
+    });
+
     it('rejects the unlock when the wallet locks while an interrupted add is listed', async () => {
       const env = createTestContainer();
       const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });

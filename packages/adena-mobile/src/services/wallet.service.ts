@@ -889,6 +889,22 @@ export class WalletService {
   // The vault is updated first: if that fails, the account stays instead of coming back on the next unlock.
   removeAccount(accountId: string, password: string): Promise<void> {
     return this.runCurrent(async () => {
+      const target = this.accountService.getAccount(accountId);
+
+      // A list write that failed after its vault write leaves the list behind the committed HD layout; catch it up
+      // first, so removing the phrase's last listed account cannot delete indexes the vault still holds.
+      if (!isWatchAccount(target) && target.keyringType === KeyringType.HD_WALLET) {
+        const { keyrings } = await this.vaultService.readWithSessionKey();
+
+        await this.followRecordedHdIndexes(keyrings.filter(keyring => keyring.id === target.keyringId));
+
+        // Its removal was committed already.
+        if (!this.accountService.getAccounts().some(account => account.id === accountId)) {
+          await this.vaultService.verifyPassword(password);
+          return;
+        }
+      }
+
       const { removed, keyringEmpty } = this.accountService.planRemoval(accountId);
 
       if (isWatchAccount(removed)) {
