@@ -55,6 +55,18 @@ const requestAndroidPermissions = async (): Promise<BluetoothPermission> => {
 // Upper bound on waiting for the native disconnect event after a close.
 const CLOSE_SETTLE_MS = 3_000;
 
+// Closed links whose disconnect event has not arrived, by device: until it does, the SDK hands back the closing link.
+const teardowns = new Map<string, Promise<void>>();
+
+const settlesWithin = (promise: Promise<void>, ms: number): Promise<boolean> => new Promise((resolve) => {
+  const timer = setTimeout(() => resolve(false), ms);
+
+  void promise.then(() => {
+    clearTimeout(timer);
+    resolve(true);
+  });
+});
+
 class BleLedgerConnection implements LedgerConnection {
   private closing: Promise<void> | null = null;
 
@@ -80,26 +92,30 @@ class BleLedgerConnection implements LedgerConnection {
     return this.closing;
   }
 
-  // The SDK hands out this cached transport until its disconnect event clears it, so a reopen must wait for that event.
+  // The SDK hands out this cached transport until its disconnect event clears it. Closing waits a bounded time for the
+  // event; a later one still clears the device from `teardowns`, which a reopen checks.
   private async teardown(): Promise<void> {
-    const disconnected = new Promise<void>((resolve) => {
-      if (!this.transport.isConnected) {
-        resolve();
-        return;
-      }
+    const deviceId = this.device.id;
 
-      const done = (): void => {
-        clearTimeout(timer);
-        this.transport.off('disconnect', done);
-        resolve();
-      };
-      const timer = setTimeout(done, CLOSE_SETTLE_MS);
+    if (this.transport.isConnected) {
+      const disconnected: Promise<void> = new Promise<void>((resolve) => {
+        const done = (): void => {
+          this.transport.off('disconnect', done);
+          resolve();
+        };
 
-      this.transport.on('disconnect', done);
-    });
+        this.transport.on('disconnect', done);
+      }).then(() => {
+        if (teardowns.get(deviceId) === disconnected) {
+          teardowns.delete(deviceId);
+        }
+      });
 
-    await BleTransport.disconnectDevice(this.device.id).catch(() => undefined);
-    await disconnected;
+      teardowns.set(deviceId, disconnected);
+    }
+
+    await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
+    await settlesWithin(teardowns.get(deviceId) ?? Promise.resolve(), CLOSE_SETTLE_MS);
   }
 }
 
@@ -134,6 +150,17 @@ export const bleLedgerTransportFactory: LedgerTransportFactory = {
   },
 
   async connect(deviceId, timeoutMs) {
+    const teardown = teardowns.get(deviceId);
+
+    // An unconfirmed teardown would hand back the closing link: ask again, and fail recoverably if it is still pending.
+    if (teardown) {
+      await BleTransport.disconnectDevice(deviceId).catch(() => undefined);
+
+      if (!(await settlesWithin(teardown, CLOSE_SETTLE_MS))) {
+        throw new LedgerError(LedgerErrorKind.BUSY, 'Your Ledger is still disconnecting. Try again in a moment.');
+      }
+    }
+
     const transport = await BleTransport.open(deviceId, timeoutMs);
     const name = transport.device?.localName || transport.device?.name || 'Ledger';
 
