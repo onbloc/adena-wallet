@@ -1,4 +1,4 @@
-import { fontFamily, makeStyles, radius, spacing } from '../../../theme';
+import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.space8 },
@@ -14,5 +14,4 @@ export const useStyles = makeStyles(colors => ({
     backgroundColor: colors.background.subtle,
   },
   pressed: { backgroundColor: colors.background.pressed },
-  label: { fontFamily: fontFamily.medium, fontSize: 14 },
 }));

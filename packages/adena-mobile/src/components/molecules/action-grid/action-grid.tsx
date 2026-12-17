@@ -48,8 +48,8 @@ export const ActionGrid = ({ items }: ActionGridProps): ReactElement => {
             testID={item.testID}
             style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
           >
-            <Icon name={item.icon} size={18} color={tint} />
-            <Text variant='meta' style={[styles.label, disabled && { color: colors.text.disabled }]}>{item.label}</Text>
+            <Icon name={item.icon} size={24} color={tint} />
+            <Text variant='meta' style={disabled && { color: colors.text.disabled }}>{item.label}</Text>
           </Pressable>
         );
       })}

@@ -55,7 +55,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
-    {props.risk && <DappRiskNotice risk={props.risk} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
+    {props.risk && <DappRiskNotice risk={props.risk} origin={props.origin} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
     {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}
     {props.signMessage && <DappSignMessage {...props.signMessage} />}
     {props.loading && <Skeleton height={props.loadingHeight ?? 120} />}
@@ -141,20 +141,23 @@ export const DappRequestPage = ({ title, approveLabel, approving, canApprove, on
     <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + spacing.space12, spacing.space24) }]}>
       <View style={styles.handle} />
       <DappRequestTitle title={title} />
+      {/* The host row sits right under the title. */}
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} bounces={false} keyboardShouldPersistTaps='handled'>
         <DappRequestBody {...body} />
       </ScrollView>
-      <DappCallbackWarning warning={body.callbackWarning} />
-      <DappRequestActions
-        risk={body.risk}
-        approveLabel={approveLabel}
-        approving={approving}
-        canApprove={canApprove}
-        onApprove={onApprove}
-        onReject={onReject}
-        approveTestID='dapp-approve'
-        rejectTestID='dapp-reject'
-      />
+      <View style={styles.footer}>
+        <DappCallbackWarning warning={body.callbackWarning} />
+        <DappRequestActions
+          risk={body.risk}
+          approveLabel={approveLabel}
+          approving={approving}
+          canApprove={canApprove}
+          onApprove={onApprove}
+          onReject={onReject}
+          approveTestID='dapp-approve'
+          rejectTestID='dapp-reject'
+        />
+      </View>
       {networkSwitch && (
         <Dialog
           visible={networkSwitch.visible}

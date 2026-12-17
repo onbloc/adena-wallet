@@ -3,7 +3,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { DappMessageView, DappRiskSubject, DappRiskView } from '../components/pages';
+import { DappMessageView, DappRiskSubject, DappRiskView, hostOf } from '../components/pages';
 import { ORIGIN_POLICY } from '../config/origin-policy';
 import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
@@ -25,9 +25,9 @@ const TITLES: Record<DappRequest['method'], { title: string; approve: string }> 
   [DappMethod.SIGN_ARBITRARY]: { title: 'Signature request', approve: 'Sign' },
 };
 
-// A message signature names the app that asks, as its sheet title.
+// A message signature names the host the answer is bound to, never the name the app declares.
 const titleOf = (request: DappRequest): string =>
-  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${request.dapp.name}` : TITLES[request.method].title);
+  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${hostOf(request.callbackOrigin)}` : TITLES[request.method].title);
 
 // What a sign-arbitrary request asks to sign, for the review sheet.
 export interface DappSignMessageView {

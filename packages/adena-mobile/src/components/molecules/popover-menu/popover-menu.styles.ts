@@ -1,4 +1,4 @@
-import { elevation, fontFamily, makeStyles, radius, spacing } from '../../../theme';
+import { fontFamily, makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   backdrop: { flex: 1 },
@@ -9,21 +9,21 @@ export const useStyles = makeStyles(colors => ({
   lifted: { position: 'absolute' },
   menu: {
     position: 'absolute',
-    minWidth: 200,
-    paddingHorizontal: spacing.space4,
+    minWidth: 196,
+    paddingHorizontal: spacing.space12,
+    paddingVertical: spacing.space4,
     borderRadius: radius.surface,
     borderWidth: 1,
     borderColor: colors.border.subtle,
     backgroundColor: colors.background.surface,
-    ...elevation.overlay,
   },
   cardMenu: { minWidth: 240 },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.space12,
-    minHeight: 47,
-    paddingHorizontal: spacing.space12,
+    minHeight: 46,
+    paddingVertical: spacing.space12,
   },
   divider: { height: 1, backgroundColor: colors.border.subtle },
   pressed: { backgroundColor: colors.background.pressed },

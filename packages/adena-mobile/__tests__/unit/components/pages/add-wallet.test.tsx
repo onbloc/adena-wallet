@@ -13,7 +13,7 @@ const props = (overrides: Partial<AddWalletPageProps> = {}): AddWalletPageProps 
 });
 
 describe('AddWalletPage', () => {
-  it('offers create, view-only and import as three 72pt rows without descriptions', async () => {
+  it('offers create, view-only and import as three 64pt rows without descriptions', async () => {
     const page = props();
 
     await renderPage(<AddWalletPage {...page} />);
@@ -24,7 +24,7 @@ describe('AddWalletPage', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
 
     for (const label of ['Create a new wallet', 'Add a view-only wallet', 'Import a new wallet']) {
-      expect(screen.getByRole('button', { name: label })).toHaveStyle({ minHeight: 72 });
+      expect(screen.getByRole('button', { name: label })).toHaveStyle({ minHeight: 64 });
     }
 
     expect(screen.queryByText('Recovery phrase')).toBeNull();

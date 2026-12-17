@@ -166,7 +166,8 @@ describe('DappRequestPage', () => {
       />,
     );
 
-    expect(screen.getByText('Malicious app detected')).toBeTruthy();
+    // A web origin is called a site.
+    expect(screen.getByText('Malicious site detected')).toBeTruthy();
     expect(screen.getByTestId('dapp-permissions')).toHaveStyle({ borderColor: '#B42318' });
     expect(screen.queryByText('Network')).toBeNull();
     await fireEvent.press(screen.getByTestId('dapp-permissions-toggle'));
@@ -174,10 +175,27 @@ describe('DappRequestPage', () => {
     expect(screen.getByTestId('dapp-reject')).toHaveTextContent('Reject');
   });
 
+  it('calls a malicious requester without a web origin an app', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Connect request',
+        origin: 'exampleapp:',
+        risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.APP },
+        permissions: CONNECT_PERMISSIONS,
+        messages: [],
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByText('Malicious app detected')).toBeTruthy();
+    expect(screen.queryByText('Malicious site detected')).toBeNull();
+  });
+
   it('shows the message, purpose and site of a message signature', async () => {
     await renderPage(
       <DappRequestPage {...props({
-        title: 'Request from Example',
+        title: 'Request from app.example.com',
         risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
         signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
         messages: [],
@@ -189,8 +207,9 @@ describe('DappRequestPage', () => {
       />,
     );
 
-    expect(screen.getByText('Request from Example')).toBeTruthy();
+    expect(screen.getByText('Request from app.example.com')).toBeTruthy();
     expect(screen.getByTestId('dapp-sign-message-text')).toHaveTextContent('Sign in to Example');
+    expect(screen.getByTestId('dapp-sign-message-warning')).toHaveTextContent('Be careful: this message may transfer assets');
     expect(screen.getByText('auth/SignIn')).toBeTruthy();
     expect(screen.getByText('app.example.com')).toBeTruthy();
     expect(screen.getByText('Network')).toBeTruthy();

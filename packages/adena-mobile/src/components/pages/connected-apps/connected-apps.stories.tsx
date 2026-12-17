@@ -9,8 +9,8 @@ const meta = {
   parameters: { layout: 'fullscreen' },
   args: {
     apps: [
-      { origin: 'https://gnoswap.io', name: 'Gnoswap', detail: 'Gno.land Mainnet · Account 1' },
-      { origin: 'https://gnoscan.io', name: 'Gnoscan', detail: 'Testnet · Savings' },
+      { origin: 'https://gnoswap.io', name: 'Gnoswap' },
+      { origin: 'https://gnoscan.io', name: 'Gnoscan' },
     ],
     onDisconnect: fn(),
     onDisconnectAll: fn(),
