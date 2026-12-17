@@ -1061,3 +1061,30 @@ describe('TransactionService.signAndBroadcast onSigned', () => {
     expect(recordOf(env)).toBeUndefined();
   });
 });
+
+describe('TransactionService.reconcilePending replaceable verdict', () => {
+  it('stays pending when a checked record gets another hash before the verdict', async () => {
+    const env = await setup();
+    const repository = new StoragePendingBroadcastRepository(env.keyValueStore);
+    const lookup = env.gno.provider.getTransaction;
+    let lookupsOfB = 0;
+
+    env.gno.state.sequence = '3';
+    const a = repository.add({ hashes: ['A'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 1, sequence: '3', accountNumber: '7' });
+
+    repository.add({ hashes: ['B'], accountId: env.account.id, chainId: env.network.chainId, createdAt: 2, sequence: '3', accountNumber: '7' });
+    // A replacement of A is journaled after A was judged, while B is still being checked.
+    env.gno.provider.getTransaction = async (hash: string) => {
+      if (hash === 'B' && ++lookupsOfB === 2) {
+        repository.update({ ...a, hashes: ['A', 'A2'] });
+      }
+
+      return lookup(hash);
+    };
+
+    await expect(env.service.reconcilePending(env.account, env.network)).resolves.toEqual({ status: 'pending', settled: [] });
+    expect(repository.list(env.account.id, env.network.chainId).map(record => record.hashes)).toEqual([['A', 'A2'], ['B']]);
+    // Checked again as a whole, the new version gets its own verdict.
+    await expect(env.service.reconcilePending(env.account, env.network)).resolves.toMatchObject({ status: 'replaceable' });
+  });
+});

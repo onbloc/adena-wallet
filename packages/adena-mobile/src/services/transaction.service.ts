@@ -573,11 +573,18 @@ export class TransactionService {
 
     // Several unsent records stop the chain from advancing, so they would never settle on their own. A
     // replacement is safe when all are pinned to the current sequence: whichever tx takes it, the rest can't.
-    const pinned = remaining.map(record => outcomes.get(record.id));
-    const sequence = pinned[0]?.status === 'replaceable' ? pinned[0].sequence : undefined;
-    const replaceable = sequence !== undefined && pinned.every(outcome => outcome?.status === 'replaceable' && outcome.sequence === sequence);
+    const first = outcomes.get(remaining[0].id);
+    const sequence = first?.status === 'replaceable' ? first.sequence : undefined;
+    // Each verdict covers only the hashes it looked up: a record whose hashes changed meanwhile was never judged.
+    const replaceable = sequence !== undefined && remaining.every((record) => {
+      const outcome = outcomes.get(record.id);
+      const checked = records.find(item => item.id === record.id);
 
-    // The target is read with the verdict, so a review offered by it replaces only these records.
+      return outcome?.status === 'replaceable' && outcome.sequence === sequence && record.sequence === sequence
+        && checked !== undefined && sameHashes(checked, record);
+    });
+
+    // The target is the records the verdict covers, so a review offered by it replaces only these.
     return replaceable ? { status: 'replaceable', target: this.replacementTarget(account, network), settled } : { status: 'pending', settled };
   }
 
@@ -700,8 +707,10 @@ export class TransactionService {
   }
 }
 
-const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
-  a.sequence === b.sequence && a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+const sameHashes = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
+  a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+
+const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean => a.sequence === b.sequence && sameHashes(a, b);
 
 const sameRecords = (current: PendingBroadcastRecord[], snapshot: PendingBroadcastRecord[]): boolean =>
   current.length === snapshot.length && snapshot.every(record => current.some(item => item.id === record.id && sameRecord(item, record)));
