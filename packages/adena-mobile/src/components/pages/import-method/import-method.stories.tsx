@@ -7,7 +7,7 @@ const meta = {
   title: 'Pages/Onboarding/ImportMethod',
   component: ImportMethodPage,
   parameters: { layout: 'fullscreen' },
-  args: { onRecoveryPhrase: fn(), cloudProviderName: 'iCloud', onCloudBackup: fn(), onBack: fn() },
+  args: { onRecoveryPhrase: fn(), cloudProviderName: 'iCloud', onCloudBackup: fn(), onHardware: fn(), onBack: fn() },
 } satisfies Meta<typeof ImportMethodPage>;
 
 export default meta;

@@ -17,7 +17,7 @@ describe('AccountSettingsScreen', () => {
       cloudBackupService: { isAvailable: async () => false },
       walletService: {},
     });
-    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn() };
+    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
     const Screen = AccountSettingsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
     await render(
@@ -50,7 +50,7 @@ describe('AccountSettingsScreen', () => {
       balanceService: { getNativeBalance: async () => ({ amount: '0', decimals: 6, symbol: 'GNOT' }) },
       walletService,
     });
-    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn() };
+    const navigation = { goBack: jest.fn(), navigate: jest.fn(), popToTop: jest.fn(), isFocused: () => true, addListener: () => () => undefined };
     const Screen = AccountSettingsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
     await render(

@@ -8,7 +8,7 @@ import UnknownTokenIcon from './icons/tokens/unknown-token.svg';
 import AdenaLogo from './images/adena-logo.png';
 import AdenaLogoLight from './images/adena-logo-light.png';
 import EmptyImage from './images/empty-image.svg';
-import WelcomeArc from './images/welcome-arc.png';
+import WelcomeHologram from './images/welcome-hologram.svg';
 
 // Single registry for bundled artwork; components never import asset files directly.
 export const tokenIcons: Record<LocalTokenIcon, typeof GnotIcon> = {
@@ -23,7 +23,7 @@ export const assets = {
   // Same artwork and size as the native launch screen logo: white on dark, dark on light.
   adenaLogo: AdenaLogo,
   adenaLogoLight: AdenaLogoLight,
-  // Soft rainbow arc behind the welcome logo; transparent, so it sits on either theme.
-  welcomeArc: WelcomeArc,
+  // Pastel hologram halo behind the welcome logo; transparent, so it sits on either theme.
+  welcomeHologram: WelcomeHologram,
   chains: { gno: GnoChainIcon, cosmos: AtomoneChainIcon },
 } as const;

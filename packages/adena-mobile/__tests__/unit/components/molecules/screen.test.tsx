@@ -1,12 +1,16 @@
 import { render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { Platform } from 'react-native';
+import { Platform, StyleProp, StyleSheet, ViewStyle } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { Text } from '../../../../src/components/atoms';
 import { Screen } from '../../../../src/components/molecules';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
+
+type Node = { parent: Node | null; props: { style?: unknown } };
+
+const ancestorsOf = <T extends Node>(node: T): T[] => (node.parent ? [node.parent as T, ...ancestorsOf(node.parent as T)] : []);
 
 describe('Screen', () => {
   it('renders header, scrollable content and footer', async () => {
@@ -47,5 +51,11 @@ describe('Screen', () => {
 
     expect(backdrop.props.pointerEvents).toBe('none');
     expect(backdrop).toHaveStyle({ position: 'absolute', top: 0 });
+
+    // Every view between the content and the root stays transparent, so the backdrop shows through.
+    const ancestors = ancestorsOf(screen.getByText('Body'));
+    const overBackdrop = ancestors.slice(0, ancestors.indexOf(backdrop.parent!));
+
+    expect(overBackdrop.filter(node => StyleSheet.flatten(node.props.style as StyleProp<ViewStyle>)?.backgroundColor)).toEqual([]);
   });
 });

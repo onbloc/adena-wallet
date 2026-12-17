@@ -34,6 +34,8 @@ export interface DappRequestBodyProps {
   messages: DappMessageView[];
   fee?: string;
   feeWarning?: string;
+  // The answer goes back through a link another installed app could open; shown beside the actions, not in the body.
+  callbackWarning?: string;
   memo?: string;
   expandedCode?: string[];
   onToggleCode?: (id: string) => void;
@@ -53,7 +55,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
-    {props.risk && <DappRiskNotice risk={props.risk} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
+    {props.risk && <DappRiskNotice risk={props.risk} origin={props.origin} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
     {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}
     {props.signMessage && <DappSignMessage {...props.signMessage} />}
     {props.loading && <Skeleton height={props.loadingHeight ?? 120} />}
@@ -68,6 +70,16 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
   </>
 );
+
+// Pinned outside the scrolling body, beside the signing controls, so it cannot be scrolled past.
+export const DappCallbackWarning = ({ warning }: { warning?: string }): ReactElement | null =>
+  (warning
+    ? (
+        <View testID='dapp-callback-warning'>
+          <InlineAlert tone='warning' title='Unprotected return link' description={warning} />
+        </View>
+      )
+    : null);
 
 export interface DappRequestActionsProps {
   risk?: DappRiskView;
@@ -129,19 +141,23 @@ export const DappRequestPage = ({ title, approveLabel, approving, canApprove, on
     <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom + spacing.space12, spacing.space24) }]}>
       <View style={styles.handle} />
       <DappRequestTitle title={title} />
+      {/* The host row sits right under the title. */}
       <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} bounces={false} keyboardShouldPersistTaps='handled'>
         <DappRequestBody {...body} />
       </ScrollView>
-      <DappRequestActions
-        risk={body.risk}
-        approveLabel={approveLabel}
-        approving={approving}
-        canApprove={canApprove}
-        onApprove={onApprove}
-        onReject={onReject}
-        approveTestID='dapp-approve'
-        rejectTestID='dapp-reject'
-      />
+      <View style={styles.footer}>
+        <DappCallbackWarning warning={body.callbackWarning} />
+        <DappRequestActions
+          risk={body.risk}
+          approveLabel={approveLabel}
+          approving={approving}
+          canApprove={canApprove}
+          onApprove={onApprove}
+          onReject={onReject}
+          approveTestID='dapp-approve'
+          rejectTestID='dapp-reject'
+        />
+      </View>
       {networkSwitch && (
         <Dialog
           visible={networkSwitch.visible}

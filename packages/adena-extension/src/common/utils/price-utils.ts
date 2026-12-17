@@ -1,4 +1,5 @@
-import { TokenPrice, TokenValue } from '@types';
+import { isNativeTokenModel } from '@common/validation/validation-token';
+import { TokenModel, TokenPrice, TokenPriceRequest, TokenValue } from '@types';
 import BigNumber from 'bignumber.js';
 
 /** Smallest USD amount / percentage writable under the 2-decimal policy. */
@@ -11,6 +12,24 @@ export type ChangeTone = 'positive' | 'negative' | 'neutral';
 // mainnet vs testnet) and must not share a quote.
 export function getTokenPriceKey(tokenId: string, networkId: string): string {
   return `${tokenId}:${networkId}`;
+}
+
+// Gno native tokens are quoted by denom: accounts set up before the default
+// metainfo existed store GNOT under its symbol ("GNOT") instead of "ugnot".
+export function getPriceTokenId(token: TokenModel): string {
+  return isNativeTokenModel(token) && token.denom ? token.denom : token.tokenId;
+}
+
+export function getTokenPriceKeyOf(token: TokenModel): string {
+  return getTokenPriceKey(getPriceTokenId(token), token.networkId);
+}
+
+export function toTokenPriceRequest(token: TokenModel): TokenPriceRequest {
+  return {
+    tokenId: getPriceTokenId(token),
+    networkId: token.networkId,
+    decimals: token.decimals,
+  };
 }
 
 /**

@@ -1,18 +1,19 @@
+import { getPriceTokenId } from '@common/utils/price-utils';
 import { FeeTokenQuote, useFeeTokenPrice } from '@hooks/wallet/use-fee-token-price';
 import { TokenModel } from '@types';
 import { useMemo } from 'react';
 
-/**
- * USD quote for the token being sent, keyed like the wallet main's rows so the
- * two share one query. No token, no quote.
- */
+/** USD quote for the token being sent, identified like the wallet main's rows. No token, no quote. */
 export const useTransferTokenPrice = (token: TokenModel | null | undefined): FeeTokenQuote => {
+  const priceTokenId = token ? getPriceTokenId(token) : null;
+  const networkId = token?.networkId;
+  const decimals = token?.decimals;
   const request = useMemo(
     () =>
-      token
-        ? { tokenId: token.tokenId, networkId: token.networkId, decimals: token.decimals }
+      priceTokenId !== null && networkId !== undefined
+        ? { tokenId: priceTokenId, networkId, decimals }
         : null,
-    [token?.tokenId, token?.networkId, token?.decimals],
+    [priceTokenId, networkId, decimals],
   );
 
   // With an explicit request the denom is never consulted; an empty one keeps a

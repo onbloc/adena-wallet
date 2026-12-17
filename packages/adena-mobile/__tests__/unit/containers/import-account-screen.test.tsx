@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { ImportAccountScreen } from '../../../src/containers/main/import-account-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
@@ -40,6 +40,26 @@ describe('ImportAccountScreen', () => {
     env.container.walletService.lock();
     await env.container.walletService.unlock(TEST_PASSWORD);
     expect(env.container.accountService.getKeyAccounts().filter(item => item.keyringType === KeyringType.HD_WALLET)).toHaveLength(2);
+  });
+
+  it('keeps the current account while a dApp request is open, then selects the import and returns home', async () => {
+    const { env, account } = await setupWallet();
+    const { navigation } = await renderScreen(ImportAccountScreen, { env, params: { mode: SecretImportMode.MNEMONIC } });
+
+    navigation.isFocused.mockReturnValue(false);
+    navigation.getState.mockReturnValue({ routes: [{ key: 'test-route', name: 'ImportAccount' }, { key: 'dapp', name: 'DappRequest' }] });
+    await fill('Recovery phrase', OTHER_MNEMONIC, 'Second');
+    await fireEvent.press(screen.getByRole('button', { name: 'Import' }));
+
+    await waitFor(() => expect(toastMessage()).toBe('Second imported'));
+    expect(env.container.accountService.getCurrentAccount()?.id).toBe(account.id);
+    expect(navigation.popToTop).not.toHaveBeenCalled();
+
+    navigation.isFocused.mockReturnValue(true);
+    await act(async () => navigation.emit('focus'));
+
+    expect(env.container.accountService.getCurrentAccount()?.name).toBe('Second');
+    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
   });
 
   it('rejects an invalid or duplicate phrase', async () => {

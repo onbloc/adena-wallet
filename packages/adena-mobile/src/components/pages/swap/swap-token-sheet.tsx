@@ -65,9 +65,9 @@ const QuickToken = ({ token, onSelect }: { token: SwapTokenView; onSelect: (id: 
   );
 };
 
-// "GNS · 12.5" for a held token, the symbol alone otherwise; an unverified token also names its package.
+// "12.5 GNS" for a held token, the symbol alone otherwise; an unverified token also names its package.
 export const tokenRowCaption = (token: SwapTokenView): string =>
-  [token.symbol, token.balanceLabel, token.verified ? undefined : token.pathLabel].filter(Boolean).join(' · ');
+  [token.balanceLabel ? `${token.balanceLabel} ${token.symbol}` : token.symbol, token.verified ? undefined : token.pathLabel].filter(Boolean).join(' · ');
 
 const TokenRow = ({ token, onSelect }: { token: SwapTokenView; onSelect: (id: string) => void }): ReactElement => {
   const styles = useStyles();
@@ -103,7 +103,7 @@ const SectionHeader = ({ label, trailing, strong }: { label: string; trailing?: 
   const styles = useStyles();
 
   return (
-    <View style={[styles.sectionHeader, strong && styles.sectionHeaderStrong]}>
+    <View style={styles.sectionHeader}>
       {strong ? <Text variant='row' accessibilityRole='header'>{label}</Text> : <SectionLabel label={label} />}
       {trailing && <Text variant='meta' color='secondary' numberOfLines={1} style={styles.sectionHeaderTrailing}>{trailing}</Text>}
     </View>

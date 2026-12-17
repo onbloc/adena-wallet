@@ -83,7 +83,24 @@ export class EventMessage {
     return this.data;
   };
 
-  public static event = (messageKey: EventKeyType, data?: any): EventMessageData => {
-    return new EventMessage(messageKey, 'event', data).message;
+  /** `target` binds the event to the page it was meant for; see `isEventForPage`. */
+  public static event = (
+    messageKey: EventKeyType,
+    data?: any,
+    target?: EventPage,
+  ): EventMessageData => {
+    return { ...new EventMessage(messageKey, 'event', data).message, ...target };
   };
 }
+
+type EventPage = { protocol: string; hostname: string };
+
+/**
+ * Whether the page the content script runs in is the one the event was meant
+ * for. The tab may have navigated between the sender's site check and delivery.
+ */
+export const isEventForPage = (message: EventMessageData, page: EventPage): boolean =>
+  !!message.protocol
+  && !!message.hostname
+  && message.protocol === page.protocol
+  && message.hostname === page.hostname;

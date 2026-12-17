@@ -51,10 +51,10 @@ export const enabledTopics = (topics: NotificationTopics): NotificationTopic[] =
 // Chains the push server follows; must match `chains` in the server config.
 export const PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1'];
 
-// Development builds also cover the test networks.
+// Builds on the dev push server also cover the test networks.
 export const DEV_PUSH_SUPPORTED_CHAIN_IDS: readonly string[] = ['gnoland-1', 'onyx-1'];
 
-export const isPushSupportedChain = (chainId: string, dev: boolean = __DEV__): boolean =>
+export const isPushSupportedChain = (chainId: string, dev: boolean): boolean =>
   (dev ? DEV_PUSH_SUPPORTED_CHAIN_IDS : PUSH_SUPPORTED_CHAIN_IDS).includes(chainId);
 
 // The server rejects larger registrations; accounts past the cap get no pushes.

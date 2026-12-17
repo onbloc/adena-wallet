@@ -30,7 +30,7 @@ import {
   WalletService,
 } from '@services/wallet';
 import { NetworkMetainfo } from '@types';
-import { Account, ChainRegistry, createChainRegistry } from 'adena-module';
+import { Account, AdenaWallet, ChainRegistry, createChainRegistry } from 'adena-module';
 import axios from 'axios';
 
 import { decryptPassword, getInMemoryKey } from '../commands/encrypt';
@@ -161,16 +161,38 @@ export class InjectCore {
     return this.chainRepository.getCurrentNetworkId().catch(() => '');
   }
 
-  public async getCurrentAccount(inMemoryKey: CryptoKey | null): Promise<Account | undefined> {
+  /** All wallet accounts; null while the wallet is locked. */
+  public async getAccounts(inMemoryKey: CryptoKey | null): Promise<Account[] | null> {
     const password = await this.getPasswordBy(inMemoryKey);
     if (!password) {
+      return null;
+    }
+    const wallet = await this.walletService.deserializeWallet(password);
+    return wallet.accounts;
+  }
+
+  /** Accounts of a serialized wallet snapshot; null while the wallet is locked. */
+  public async getAccountsFromSnapshot(
+    inMemoryKey: CryptoKey | null,
+    serializedWallet: string,
+  ): Promise<Account[] | null> {
+    const password = await this.getPasswordBy(inMemoryKey);
+    const salt = await this.walletRepository.getKdfSalt();
+    if (!password || !salt) {
+      return null;
+    }
+    const wallet = await AdenaWallet.deserialize(serializedWallet, password, salt);
+    return wallet.accounts;
+  }
+
+  public async getCurrentAccount(inMemoryKey: CryptoKey | null): Promise<Account | undefined> {
+    const accounts = await this.getAccounts(inMemoryKey);
+    if (!accounts) {
       return undefined;
     }
 
-    const wallet = await this.walletService.deserializeWallet(password);
-
     const accountId = await this.accountService.getCurrentAccountId();
-    const currentAccount = wallet.accounts.find(account => account.id === accountId);
+    const currentAccount = accounts.find(account => account.id === accountId);
     return currentAccount;
   }
 

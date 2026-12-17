@@ -69,4 +69,23 @@ describe('AccountProfileScreen', () => {
     expect(share).toHaveBeenCalledWith({ message: ADDRESS });
     await act(async () => undefined);
   });
+  it.each([
+    ['a keyed', 'https://my.node/0123456789abcdef0123456789abcdef'],
+    ['a plain', 'https://my.node/rpc/abcdefghijklmnop'],
+  ])('hides the explorer for a custom network with %s rpc url', async (_label, rpcUrl) => {
+    const { env } = await setupWallet();
+    const custom = await env.container.networkService.addCustomNetwork({ networkName: 'Custom node', rpcUrl, chainId: 'gnoland-1' });
+
+    env.container.networkService.selectNetwork(custom.id);
+    jest.spyOn(env.container.tokenService, 'getHoldingsOf').mockResolvedValue({ tokens: [], balances: {} });
+    const openURL = jest.spyOn(Linking, 'openURL').mockClear().mockResolvedValue(undefined);
+
+    await renderScreen(AccountProfileScreen, { env, params: { address: ADDRESS } });
+    await fireEvent.press(screen.getByRole('button', { name: 'More options' }));
+
+    expect(await screen.findByText('Share')).toBeTruthy();
+    expect(screen.queryByText('View on Gnoscan')).toBeNull();
+    expect(openURL).not.toHaveBeenCalled();
+    await act(async () => undefined);
+  });
 });

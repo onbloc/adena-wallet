@@ -14,6 +14,7 @@ import { MemoryRelaySessionRepository } from '../../src/repositories/relay-sessi
 import { AccountService } from '../../src/services/account.service';
 import { BackupReminder } from '../../src/services/backup-reminder';
 import { ConnectedAppService } from '../../src/services/connected-app.service';
+import { LedgerService } from '../../src/services/ledger.service';
 import { NetworkService } from '../../src/services/network.service';
 import { NotificationService, UNAVAILABLE_PUSH_MESSAGING } from '../../src/services/notification.service';
 import { PreferenceService } from '../../src/services/preference.service';
@@ -68,6 +69,8 @@ export const createWrapper = (services: Partial<Record<keyof AppContainer, unkno
     backupReminder: new BackupReminder(new MemoryKeyValueStore()),
     notificationService: createTestNotificationService(),
     relayService: createTestRelayService(),
+    // No Bluetooth: the app shell's Ledger sheet stays hidden.
+    ledgerService: new LedgerService(null),
     ...services,
   } as unknown as AppContainer;
   const Wrapper = ({ children }: PropsWithChildren): ReactElement => (

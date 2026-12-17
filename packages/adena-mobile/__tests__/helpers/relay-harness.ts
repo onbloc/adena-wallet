@@ -3,7 +3,7 @@ import { DappRequest, DappResponseStatus } from '../../src/domain/dapp';
 import { RelayClient, RelayInboundMessage, RelayPublishOptions } from '../../src/infrastructure/relay/relay-client';
 import { createRelayKeyPair, deriveSessionKey, openRelayMessage, relayTopicOf, sealRelayMessage } from '../../src/relay/relay-crypto';
 import { StorageConnectedAppRepository } from '../../src/repositories/connected-app.repository';
-import { MemoryRelaySessionRepository } from '../../src/repositories/relay-session.repository';
+import { MemoryRelaySessionRepository, RelaySessionRepository } from '../../src/repositories/relay-session.repository';
 import { AccountService } from '../../src/services/account.service';
 import { ConnectedAppService } from '../../src/services/connected-app.service';
 import { RelayService } from '../../src/services/relay.service';
@@ -106,10 +106,9 @@ export const createDapp = () => {
   };
 };
 
-export const createRelayHarness = () => {
+export const createRelayHarness = (repository: RelaySessionRepository = new MemoryRelaySessionRepository()) => {
   const client = new FakeRelayClient();
   const connectedApps = new ConnectedAppService(new StorageConnectedAppRepository(new MemoryKeyValueStore()));
-  const repository = new MemoryRelaySessionRepository();
   const service = new RelayService(repository, client, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
   const received: DappRequest[] = [];
 

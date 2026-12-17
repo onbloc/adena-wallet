@@ -1,4 +1,4 @@
-import React, { ReactElement, RefObject, useRef, useState } from 'react';
+import React, { ReactElement, RefObject, useRef } from 'react';
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -12,9 +12,7 @@ import {
   ActivityList,
   ActivityListProps,
   AssetRow,
-  AssetRowSkeleton,
   BalanceCard,
-  BottomSheet,
   EmptyState,
   InlineAlert,
   NftCard,
@@ -27,7 +25,8 @@ import {
   WalletAvatar,
 } from '../../molecules';
 import { AssetItemView, NftCardView, Trend } from '../../view-models';
-import { useStyles, VIEW_ONLY_ICON_SIZE } from './wallet-home.styles';
+import { AssetList, AssetListSkeleton } from './asset-list';
+import { HEADER_AVATAR_SIZE, useStyles, VIEW_ONLY_ICON_SIZE } from './wallet-home.styles';
 
 export type HomeTab = 'tokens' | 'nfts' | 'activity';
 
@@ -63,11 +62,9 @@ export interface WalletHomePageProps {
   assetsLoading?: boolean;
   assetPlaceholderCount?: number;
   assets: AssetItemView[];
-  // Tokens the user hid in Manage tokens, listed under a collapsible "Hidden tokens (N)" row.
+  // Tokens the user hid in Manage tokens; the "Hidden tokens (N)" line opens the Assets screen that lists them.
   hiddenCount?: number;
-  hiddenAssets?: AssetItemView[];
-  hiddenExpanded?: boolean;
-  onToggleHidden?: () => void;
+  onOpenHidden?: () => void;
   // Wallet holds no balance: getting-started rows replace the token list.
   emptyGuide?: boolean;
   // "Get started with ADENA" guide row; hidden when omitted.
@@ -176,53 +173,8 @@ const ViewOnlyFooter = (): ReactElement => {
   );
 };
 
-const AssetListSkeleton = ({ count }: { count: number }): ReactElement => {
-  const styles = useStyles();
-
-  return (
-    <View accessibilityLabel='Loading tokens' accessibilityState={{ busy: true }} style={styles.assetList}>
-      {Array.from({ length: count }, (_, index) => <AssetRowSkeleton key={index} />)}
-    </View>
-  );
-};
-
-interface AssetListProps {
-  assets: AssetItemView[];
-  onOpen: (key: string) => void;
-  // Hidden token rows show the quantity only.
-  quantityOnly?: boolean;
-  testID?: string;
-}
-
-const AssetList = ({ assets, onOpen, quantityOnly = false, testID }: AssetListProps): ReactElement => {
-  const styles = useStyles();
-
-  return (
-    <View style={styles.assetList} testID={testID}>
-      {assets.map((asset) => {
-        const handlePress = (): void => onOpen(asset.key);
-
-        return (
-          <AssetRow
-            key={asset.key}
-            name={asset.name}
-            quantity={asset.quantity}
-            value={quantityOnly ? undefined : asset.value}
-            change={!quantityOnly && asset.change ? { label: asset.change, trend: asset.trend } : undefined}
-            loading={asset.loading}
-            valueLoading={!quantityOnly && asset.valueLoading}
-            compact={quantityOnly}
-            icon={<TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} />}
-            onPress={handlePress}
-          />
-        );
-      })}
-    </View>
-  );
-};
-
 interface GuideRowProps {
-  icon: IconName;
+  icon?: IconName;
   title: string;
   description: string;
   // Short status before the chevron, e.g. "Required" or "Swipe".
@@ -230,18 +182,21 @@ interface GuideRowProps {
   accessibilityLabel?: string;
   // Without a handler the row is informational: no chevron, not pressable.
   onPress?: () => void;
+  // Outlined card on the first-wallet carousel instead of a divided row.
+  card?: boolean;
   testID?: string;
 }
 
-const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPress, testID }: GuideRowProps): ReactElement => {
+const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPress, card = false, testID }: GuideRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
+  const containerStyle = card ? styles.setupCard : styles.reminder;
   const content = (
     <>
-      <Icon name={icon} size={24} color={colors.icon.primary} />
+      {icon && <Icon name={icon} size={24} color={colors.icon.primary} />}
       <View style={styles.reminderTexts}>
         <Text variant='row'>{title}</Text>
-        <Text variant='meta' color='secondary' style={styles.reminderDescription}>{description}</Text>
+        <Text variant='meta' color='secondary' style={!card && styles.reminderDescription}>{description}</Text>
       </View>
       {status && <Text variant='meta' color='secondary'>{status}</Text>}
       {onPress && <Icon name='chevronRight' size={20} color={colors.icon.primary} />}
@@ -249,7 +204,7 @@ const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPres
   );
 
   if (!onPress) {
-    return <View accessible accessibilityLabel={accessibilityLabel ?? `${title}. ${description}`} testID={testID} style={styles.reminder}>{content}</View>;
+    return <View accessible accessibilityLabel={accessibilityLabel ?? `${title}. ${description}`} testID={testID} style={containerStyle}>{content}</View>;
   }
 
   return (
@@ -258,7 +213,7 @@ const GuideRow = ({ icon, title, description, status, accessibilityLabel, onPres
       accessibilityLabel={accessibilityLabel ?? title}
       onPress={onPress}
       testID={testID}
-      style={({ pressed }) => [styles.reminder, pressed && styles.pressed]}
+      style={({ pressed }) => [containerStyle, pressed && styles.pressed]}
     >
       {content}
     </Pressable>
@@ -290,7 +245,7 @@ const SetupCarousel = ({ cards }: { cards: SetupCard[] }): ReactElement => {
     <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} nestedScrollEnabled keyboardShouldPersistTaps='handled' testID='home-setup-cards'>
       {cards.map(({ key, ...card }, index) => (
         <View key={key} style={{ width }}>
-          <GuideRow {...card} status={index === 0 && cards.length > 1 ? 'Swipe' : card.status} />
+          <GuideRow {...card} card status={index === 0 && cards.length > 1 ? 'Swipe' : card.status} />
         </View>
       ))}
     </ScrollView>
@@ -327,17 +282,15 @@ const ExploreTokenList = ({ tokens, loading, onOpen }: { tokens: ExploreTokenVie
 export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
   const refreshColors = useRefreshControlColors();
   const styles = useStyles();
-  const colors = useThemeColors();
   const bottomClearance = useFloatingNavigationClearance();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const hiddenCount = props.hiddenCount ?? 0;
-  const [hiddenHelpVisible, setHiddenHelpVisible] = useState(false);
   const showGuide = Boolean(props.emptyGuide) && !props.viewOnly && !props.assetsLoading;
   const layoutPending = Boolean(props.layoutPending) && !props.viewOnly;
   const firstWallet = Boolean(props.firstWallet) && !props.viewOnly && !props.assetsLoading && !layoutPending;
   const regular = !firstWallet && !layoutPending;
   const setupCards: SetupCard[] = [
-    { key: 'welcome', icon: 'info', title: 'Welcome to ADENA', description: 'Finish setting up your wallet to begin swapping in seconds.', testID: 'home-setup-welcome' },
+    { key: 'welcome', title: 'Welcome to ADENA', description: 'Finish setting up your wallet to begin swapping in seconds.', testID: 'home-setup-welcome' },
     ...(props.onBackUpPhrase
       ? [{
           key: 'backup',
@@ -377,7 +330,7 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         <View style={styles.identity}>
           {/* Extra touch target; screen readers use the name button below. */}
           <Pressable onPress={props.onOpenAccounts} accessible={false} importantForAccessibility='no-hide-descendants'>
-            <WalletAvatar name={props.accountName} size={40} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} viewOnly={props.viewOnly} />
+            <WalletAvatar name={props.accountName} size={HEADER_AVATAR_SIZE} color={props.accountAvatarColor} imageUri={props.accountAvatarPhoto} viewOnly={props.viewOnly} />
           </Pressable>
           <View style={styles.identityTexts}>
             <Pressable accessibilityRole='button' accessibilityLabel='Switch account' onPress={props.onOpenAccounts} style={styles.identityName}>
@@ -413,11 +366,10 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         <BalanceCard
           value={props.headline}
           caption={props.headlineCaption}
-          captionColor={props.headlineCaptionColor}
+          captionColor={firstWallet ? 'disabled' : props.headlineCaptionColor}
           loading={props.headlineLoading}
           series={firstWallet ? undefined : props.headlineSeries}
           seriesTrend={props.headlineSeriesTrend}
-          plain={firstWallet || layoutPending}
         />
         {props.error && <InlineAlert tone='error' title='Unable to load balances' description={props.error} />}
         {!props.viewOnly && (
@@ -467,32 +419,15 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
                     </View>
                   )
                 : <AssetList assets={props.assets} onOpen={props.onOpenToken} />}
-            {hiddenCount > 0 && props.onToggleHidden && (
+            {hiddenCount > 0 && props.onOpenHidden && (
               <Pressable
                 accessibilityRole='button'
-                accessibilityState={{ expanded: Boolean(props.hiddenExpanded) }}
-                onPress={props.onToggleHidden}
+                onPress={props.onOpenHidden}
                 testID='home-hidden-tokens'
-                style={({ pressed }) => [styles.hiddenToggle, props.hiddenExpanded && styles.hiddenToggleExpanded, pressed && styles.pressed]}
+                style={({ pressed }) => [styles.hiddenEntry, pressed && styles.pressed]}
               >
-                <Text variant={props.hiddenExpanded ? 'section' : 'meta'} color='secondary'>{`Hidden tokens (${hiddenCount})`}</Text>
-                {/* View-only wallets show a plain centered line, as in the design. */}
-                {!props.viewOnly && <Icon name={props.hiddenExpanded ? 'chevronUp' : 'chevronDown'} size={16} color={colors.icon.secondary} />}
+                <Text variant='meta' color='secondary' align='center'>{`Hidden tokens (${hiddenCount})`}</Text>
               </Pressable>
-            )}
-            {hiddenCount > 0 && props.hiddenExpanded && (
-              <>
-                <AssetList assets={props.hiddenAssets ?? []} onOpen={props.onOpenToken} quantityOnly testID='home-hidden-token-list' />
-                <Pressable
-                  accessibilityRole='button'
-                  onPress={() => setHiddenHelpVisible(true)}
-                  testID='home-hidden-tokens-help'
-                  style={({ pressed }) => [styles.hiddenHelp, pressed && styles.pressed]}
-                >
-                  <Icon name='info' size={14} color={colors.icon.primary} />
-                  <Text variant='meta'>Learn more about hidden tokens</Text>
-                </Pressable>
-              </>
             )}
             {!props.viewOnly && <Button label='Manage tokens' tone='tertiary' size='compact' onPress={props.onManageTokens} />}
           </>
@@ -522,15 +457,6 @@ export const WalletHomePage = (props: WalletHomePageProps): ReactElement => {
         )}
         {props.viewOnly && <ViewOnlyFooter />}
       </ScrollView>
-      <BottomSheet
-        visible={hiddenHelpVisible}
-        icon='eyeOff'
-        title='Hidden tokens'
-        description='These are tokens you hid from Manage tokens or a token’s menu. They stay in your wallet but are left out of your total balance. Show them again from the same place.'
-        onClose={() => setHiddenHelpVisible(false)}
-      >
-        <Button label='Got it' onPress={() => setHiddenHelpVisible(false)} />
-      </BottomSheet>
     </SafeAreaView>
   );
 };

@@ -3,7 +3,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
-import { DappMessageView, DappRiskSubject, DappRiskView } from '../components/pages';
+import { DappMessageView, DappRiskSubject, DappRiskView, hostOf } from '../components/pages';
 import { ORIGIN_POLICY } from '../config/origin-policy';
 import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
@@ -25,9 +25,9 @@ const TITLES: Record<DappRequest['method'], { title: string; approve: string }> 
   [DappMethod.SIGN_ARBITRARY]: { title: 'Signature request', approve: 'Sign' },
 };
 
-// A message signature names the app that asks, as its sheet title.
+// A message signature names the host the answer is bound to, never the name the app declares.
 const titleOf = (request: DappRequest): string =>
-  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${request.dapp.name}` : TITLES[request.method].title);
+  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${hostOf(request.callbackOrigin)}` : TITLES[request.method].title);
 
 // What a sign-arbitrary request asks to sign, for the review sheet.
 export interface DappSignMessageView {
@@ -71,6 +71,8 @@ export interface DappRequestFlow {
   draftFee: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
   feeWarning: string | undefined;
+  // Set when the signed response is returned through a link another app could open; approval stays possible.
+  callbackWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
   expandedCode: string[];
   toggleCode: (id: string) => void;
@@ -91,6 +93,8 @@ const requestDigest = (request: DappRequest | null): string =>
   request ? bytesToHex(sha256(utf8ToBytes(JSON.stringify({ ...request, receivedAt: undefined })))) : '';
 
 const PRICE_STALE_MS = 30_000;
+
+export const CALLBACK_WARNING = 'The signed response is returned through a link that another installed app could also open. Approve only if you trust the apps on this device.';
 
 export const useDappRequestFlow = (request: DappRequest | null, options: DappRequestFlowOptions): DappRequestFlow => {
   const { dappService, tokenService, priceService } = useContainer();
@@ -132,8 +136,9 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       throw error;
     }
   };
-  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash.
-  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST);
+  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash or the recorded outcome.
+  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST)
+    || (attemptError !== undefined && request !== null && dappService.isProcessed(request));
 
   // Tokens moved by value transfers, from the wallet's known list; an unknown token stays a plain call.
   const transferTokensOf = (summaries: MessageSummary[], { account, network }: DappRequestContext): (Token | undefined)[] => {
@@ -290,6 +295,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     feeWarning: estimated
       ? `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.`
       : undefined,
+    callbackWarning: context?.unprotectedCallback ? CALLBACK_WARNING : undefined,
     expandedCode: current.expanded,
     toggleCode: (id: string): void => setReview(() => ({
       key: reviewKey,
