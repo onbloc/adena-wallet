@@ -4,7 +4,9 @@ import { AppState } from 'react-native';
 import { CloudBackupScreen } from '../../../src/containers/main/cloud-backup-screen';
 import { AppError, AppErrorCode } from '../../../src/core/errors';
 import { KeyringType } from '../../../src/crypto/keyring';
-import { backupFileName, backupVersionFileName, parseBackupFileName } from '../../../src/repositories/cloud-backup/cloud-backup-store';
+import { backupFileName, backupVersionFileName, CloudBackupProvider, parseBackupFileName } from '../../../src/repositories/cloud-backup/cloud-backup-store';
+import { NativeCloudBackupStore } from '../../../src/repositories/cloud-backup/native-cloud-backup-store';
+import { createFakeNativeCloudBackup } from '../../helpers/fake-native-cloud-backup';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
 import { createTestContainer, TEST_PASSWORD } from '../../helpers/test-container';
 
@@ -353,6 +355,26 @@ describe('CloudBackupScreen', () => {
 
     expect(await screen.findByText('Can\'t reach iCloud')).toBeTruthy();
     expect(env.cloudBackupStore.files.size).toBe(1);
+  });
+
+  it('reports a delete iCloud has not synced yet instead of showing it as deleted', async () => {
+    const fake = createFakeNativeCloudBackup();
+    const { env } = await setupWallet(createTestContainer({ cloudBackupStoreOverride: new NativeCloudBackupStore(fake.native, CloudBackupProvider.ICLOUD) }));
+
+    await env.container.cloudBackupService.createBackup({ walletPassword: TEST_PASSWORD, backupPassword: BACKUP_PASSWORD, confirmPassword: BACKUP_PASSWORD });
+    const [fileName] = [...fake.files.keys()];
+
+    fake.syncing.add(fileName);
+    await renderScreen(CloudBackupScreen, { env });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete backup' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Delete' }));
+    await fireEvent.changeText(await screen.findByTestId('password-sheet-input'), TEST_PASSWORD);
+    await fireEvent.press(screen.getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Can\'t reach iCloud')).toBeTruthy();
+    expect(toastMessage()).not.toBe('Backup deleted from iCloud');
+    expect(screen.getByText(BACKED_UP)).toBeTruthy();
+    expect(fake.files.has(fileName)).toBe(true);
   });
 
   it('shows only this wallet\'s backup status, not other backups in the account', async () => {
