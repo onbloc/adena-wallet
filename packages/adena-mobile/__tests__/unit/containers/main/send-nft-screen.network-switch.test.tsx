@@ -3,7 +3,7 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendNftScreen } from '../../../../src/containers/main/send-nft-screen';
-import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { Network } from '../../../../src/domain/network';
 import { NftCollection, NftItem } from '../../../../src/domain/nft';
@@ -358,6 +358,110 @@ describe('SendNftScreen when the selected network or account changes', () => {
     await uncover(navigation);
     expect(navigation.popTo.mock.calls).toEqual([WALLET]);
     expect(useToastStore.getState().toast).toMatchObject({ message: 'out of gas', tone: 'error' });
+  });
+
+  describe('when a sent NFT is still pending and the network switches later', () => {
+    const PENDING_NOTICE = 'Transaction sent. Waiting for confirmation.';
+
+    it.each([
+      ['accepted into the mempool', (broadcast: ReturnType<typeof deferred<BroadcastResult>>) => broadcast.resolve({ hash: 'h', height: '0', committed: false })],
+      ['with an unknown outcome', (broadcast: ReturnType<typeof deferred<BroadcastResult>>) => broadcast.reject(new TransactionPendingError('h'))],
+    ])('leaves without a cancel notice when %s', async (_label, settle) => {
+      const { transactionService, navigation } = await setup();
+      const broadcast = deferred<BroadcastResult>();
+
+      await openReview();
+      transactionService.signAndBroadcast.mockImplementationOnce(() => broadcast.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await act(async () => settle(broadcast));
+      expect(navigation.popTo).not.toHaveBeenCalled();
+
+      coverWith(navigation, 'DappRequest');
+      await switchTo();
+      await uncover(navigation);
+
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(useToastStore.getState().toast?.message).toBe(PENDING_NOTICE);
+    });
+
+    it('leaves without a cancel notice when the send screen is on top during the switch', async () => {
+      const { transactionService, navigation } = await setup();
+
+      await openReview();
+      transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'h', height: '0', committed: false });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchTo();
+
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(useToastStore.getState().toast?.message).toBe(PENDING_NOTICE);
+    });
+  });
+
+  describe('when the network switches away and back while the confirm is pending', () => {
+    const switchAwayAndBack = async (): Promise<void> => {
+      await switchTo();
+      await switchTo(NETWORK, ACCOUNT);
+    };
+
+    it('signs nothing when the funds check resolves after the round trip', async () => {
+      const { transactionService, navigation } = await setup();
+      const funds = deferred<undefined>();
+      let signed = false;
+
+      await openReview();
+      coverWith(navigation, 'DappRequest');
+      transactionService.assertSufficientFunds.mockImplementationOnce(() => funds.promise);
+      transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+        (options as SignAndBroadcastOptions).beforeSign?.();
+        signed = true;
+        return { hash: 'h', height: '1', committed: true };
+      });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchAwayAndBack();
+      await act(async () => funds.resolve(undefined));
+      await uncover(navigation);
+
+      expect(signed).toBe(false);
+      expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+
+    it('signs nothing when the biometric prompt passes after the round trip', async () => {
+      const { transactionService, confirmTransactionBiometrics, navigation } = await setup();
+      const prompt = deferred<void>();
+
+      await openReview();
+      coverWith(navigation, 'DappRequest');
+      confirmTransactionBiometrics.mockImplementationOnce(() => prompt.promise);
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await switchAwayAndBack();
+      await act(async () => prompt.resolve(undefined));
+      await uncover(navigation);
+
+      expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+      expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+
+    it('stops before signing when the round trip lands inside the broadcast', async () => {
+      const { transactionService, navigation } = await setup();
+      let signed = false;
+
+      await openReview();
+      coverWith(navigation, 'DappRequest');
+      transactionService.signAndBroadcast.mockImplementationOnce(async (_draft, _account, _network, options) => {
+        await switchAwayAndBack();
+        (options as SignAndBroadcastOptions).beforeSign?.();
+        signed = true;
+        return { hash: 'h', height: '1', committed: true };
+      });
+      await fireEvent.press(screen.getByTestId('review-confirm'));
+      await uncover(navigation);
+
+      expect(signed).toBe(false);
+      expect(navigation.popToTop).not.toHaveBeenCalled();
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
   });
 
   describe('when an in-flight send commits under a dApp request', () => {

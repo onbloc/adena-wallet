@@ -162,7 +162,16 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
         throw new Error('Nothing to send');
       }
 
-      selection.assertCurrent(prepared);
+      // The latched pin also catches a switch that came back to the reviewed network.
+      const assertSendable = (): void => {
+        selection.assertCurrent(prepared);
+
+        if (draftPin.isAbandoned()) {
+          throw new SelectionChangedError();
+        }
+      };
+
+      assertSendable();
 
       const draft = { ...prepared.draft, fee: { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee } };
 
@@ -174,7 +183,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
       latestRecipientRef.current = toAddress;
       return transactionService.signAndBroadcast(draft, prepared.account, prepared.network, {
         replacePending: prepared.replacesPending,
-        beforeSign: () => selection.assertCurrent(prepared),
+        beforeSign: assertSendable,
         // Registered once journaled, before the broadcast: the poll can settle it before the response arrives.
         onSigned: (hash) => {
           submittedRef.current.set(hash, toAddress);
@@ -242,6 +251,8 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
     signingRef.current = false;
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
+        draftPin.markSent();
+
         if (result.committed) {
           handleCommitted(result.hash);
           return;
@@ -263,6 +274,7 @@ export const SendNftScreen = ({ navigation, route }: NativeStackScreenProps<Main
 
         if (tracked) {
           submittedRef.current.set((error as TransactionPendingError).hash, sentTo);
+          draftPin.markSent();
         }
 
         if (tracked || error instanceof SelectionChangedError || !selection.isCurrent(prepared)) {
