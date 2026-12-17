@@ -66,6 +66,31 @@ describe('CloudBackupService delete of a backup the cloud has not synced yet', (
     expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
   });
 
+  it('keeps the backup recorded when the native remove reports not found while the file is still listed', async () => {
+    const { backup, native, files, fileName } = await setup();
+
+    native.remove.mockRejectedValueOnce({ code: 'E_NOT_FOUND' });
+    expect(await codeOf(() => backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD }))).toBe(AppErrorCode.NETWORK_ERROR);
+    expect(files.has(fileName)).toBe(true);
+    expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
+
+    await backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD });
+    expect(files.size).toBe(0);
+    expect(backup.getLocalStatus()).toEqual({ kind: 'none' });
+  });
+
+  it('keeps the backup recorded when the listing after the delete reports not found', async () => {
+    const { backup, native, files, syncing, fileName } = await setup(CloudBackupProvider.GOOGLE_DRIVE);
+    const list = native.list.getMockImplementation()!;
+
+    // The delete did not take, and the check listing fails with a Drive 404 (E_NOT_FOUND).
+    syncing.add(fileName);
+    native.list.mockImplementationOnce(list).mockRejectedValueOnce({ code: 'E_NOT_FOUND' });
+    expect(await codeOf(() => backup.deleteBackup(fileName, { walletPassword: TEST_PASSWORD }))).toBe(AppErrorCode.NETWORK_ERROR);
+    expect(files.has(fileName)).toBe(true);
+    expect(backup.getLocalStatus()).toMatchObject({ kind: 'backedUp' });
+  });
+
   it('keeps the backup recorded when the listing after the delete fails', async () => {
     const { backup, native, files, fileName } = await setup();
     const list = native.list.getMockImplementation()!;

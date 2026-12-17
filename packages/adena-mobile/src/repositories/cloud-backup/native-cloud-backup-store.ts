@@ -1,4 +1,4 @@
-import { AppError, AppErrorCode } from '../../core/errors';
+import { AppError, AppErrorCode, isAppError } from '../../core/errors';
 import { CLOUD_BACKUP_ERROR, Spec } from '../../native/NativeAdenaCloudBackup';
 import { BACKUP_FILE_PATTERN, CloudBackupFile, CloudBackupProvider, CloudBackupStore, UploadState } from './cloud-backup-store';
 
@@ -84,11 +84,33 @@ export class NativeCloudBackupStore implements CloudBackupStore {
   }
 
   // Done only once the provider stops listing the file: an iCloud item not synced to this device yet can survive the call.
+  // A not-found reply may come from a failed lookup, so it is confirmed by the listing like a resolved delete.
   async remove(name: string): Promise<void> {
-    await this.call(native => native.remove(checkedName(name)));
+    try {
+      await this.call(native => native.remove(checkedName(name)));
+    }
+    catch (error) {
+      if (!isAppError(error, AppErrorCode.BACKUP_NOT_FOUND)) {
+        throw error;
+      }
+    }
 
-    if ((await this.list()).some(file => file.name === name)) {
+    if ((await this.listToConfirmRemoval()).some(file => file.name === name)) {
       throw new AppError(AppErrorCode.NETWORK_ERROR, `The backup is still syncing with ${PROVIDER_NAME[this.provider]} and is not deleted yet. Try again in a moment.`);
+    }
+  }
+
+  // A failed listing is not an empty one: its not-found error must not read as an already deleted file.
+  private async listToConfirmRemoval(): Promise<CloudBackupFile[]> {
+    try {
+      return await this.list();
+    }
+    catch (error) {
+      if (isAppError(error, AppErrorCode.BACKUP_NOT_FOUND)) {
+        throw new AppError(AppErrorCode.NETWORK_ERROR, `${PROVIDER_NAME[this.provider]} could not confirm that the backup was deleted. Try again.`, { cause: error });
+      }
+
+      throw error;
     }
   }
 

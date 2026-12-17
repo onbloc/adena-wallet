@@ -183,6 +183,33 @@ describe('NativeCloudBackupStore', () => {
       expect(native.remove).toHaveBeenCalledTimes(2);
     });
 
+    it('still checks the listing when the native remove reports the file as not found', async () => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
+
+      // E.g. an iOS coordination no-such-file error or a Drive lookup 404 while the file is still listed.
+      native.list.mockResolvedValue([{ name: NAME, modifiedAt: 5 }]);
+      native.remove.mockRejectedValue({ code: CLOUD_BACKUP_ERROR.NOT_FOUND });
+      expect(await codeOf(() => store.remove(NAME))).toBe(AppErrorCode.NETWORK_ERROR);
+
+      native.list.mockResolvedValue([]);
+      await store.remove(NAME);
+      expect(native.list).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['resolves', () => Promise.resolve()],
+      ['reports not found', () => Promise.reject({ code: CLOUD_BACKUP_ERROR.NOT_FOUND })],
+    ])('fails when the native remove %s but the check listing reports not found', async (_, remove) => {
+      const native = createNative();
+      const store = new NativeCloudBackupStore(native, CloudBackupProvider.GOOGLE_DRIVE);
+
+      // A Drive list HTTP 404 maps to E_NOT_FOUND; a failed list is not an empty one.
+      native.remove.mockImplementation(remove);
+      native.list.mockRejectedValue({ code: CLOUD_BACKUP_ERROR.NOT_FOUND });
+      expect(await codeOf(() => store.remove(NAME))).toBe(AppErrorCode.NETWORK_ERROR);
+    });
+
     it('passes a native failure through without listing', async () => {
       const native = createNative();
       const store = new NativeCloudBackupStore(native, CloudBackupProvider.ICLOUD);
