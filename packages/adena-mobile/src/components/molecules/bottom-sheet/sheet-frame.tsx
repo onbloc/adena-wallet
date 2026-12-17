@@ -1,5 +1,5 @@
 import React, { PropsWithChildren, ReactElement, ReactNode, use } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useKeyboardHeight } from '../../../hooks/use-keyboard-height';
@@ -56,8 +56,10 @@ export const SheetFrame = ({ title, titleVariant = 'title', description, icon, l
           accessible={onClose !== undefined}
           accessibilityRole={onClose ? 'button' : undefined}
           accessibilityLabel={onClose ? 'Dismiss sheet' : undefined}
-          accessibilityActions={onClose ? CLOSE_ACTIONS : undefined}
+          // iOS VoiceOver activates through onAccessibilityTap; there the actions would only add a custom "activate" entry.
+          accessibilityActions={onClose && Platform.OS === 'android' ? CLOSE_ACTIONS : undefined}
           onAccessibilityAction={onClose ? (): void => onClose() : undefined}
+          onAccessibilityTap={onClose ? (): void => onClose() : undefined}
           testID='sheet-handle'
         />
         <View style={styles.heading}>
