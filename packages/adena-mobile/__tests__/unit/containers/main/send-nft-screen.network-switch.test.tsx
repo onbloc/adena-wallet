@@ -1,11 +1,13 @@
 import { NavigationContext } from '@react-navigation/native';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendNftScreen } from '../../../../src/containers/main/send-nft-screen';
 import { requireSigningAccount } from '../../../../src/containers/main/view-only-gate';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../../src/core/errors';
+import { deriveKeyPair, KeyPair } from '../../../../src/crypto/key-pair';
+import { mnemonicToSeed } from '../../../../src/crypto/mnemonic';
 import { Account, AccountKind } from '../../../../src/domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../../src/domain/fee';
 import { Network } from '../../../../src/domain/network';
@@ -13,16 +15,22 @@ import { NftCollection, NftItem } from '../../../../src/domain/nft';
 import { BroadcastResult, TransactionDraft } from '../../../../src/domain/transaction';
 import { SEND_NETWORK_CHANGED_NOTICE, SEND_WALLET_CHANGED_NOTICE } from '../../../../src/hooks/use-send-draft-pin';
 import { SendOrigin } from '../../../../src/navigation/types';
+import { ChainRegistry } from '../../../../src/repositories/chain/chain-registry';
+import { GnoChainRepository } from '../../../../src/repositories/chain/gno/gno-chain.repository';
 import { StoragePendingBroadcastRepository } from '../../../../src/repositories/pending-broadcast.repository';
-import { PendingReconciliation, SignAndBroadcastOptions } from '../../../../src/services/transaction.service';
+import { AccountService } from '../../../../src/services/account.service';
+import { KeyringSession } from '../../../../src/services/keyring-session';
+import { PendingReconciliation, SignAndBroadcastOptions, TransactionService } from '../../../../src/services/transaction.service';
 import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadcast.store';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
+import { createFakeGnoProvider } from '../../../helpers/fake-gno-provider';
 import { journaling } from '../../../helpers/pending-journal';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
+import { TEST_MNEMONIC } from '../../../helpers/test-container';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const RECIPIENT = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -52,6 +60,15 @@ const deferred = <T,>(): { promise: Promise<T>; resolve: (value: T) => void; rej
 // The wallet's live selection; a test changes it the way a dApp request or the Networks screen does.
 let currentNetwork = NETWORK;
 let currentAccount: Account = ACCOUNT;
+// Bumped by every change of the selection, as the services do.
+const epochs = { network: 0, account: 0 };
+
+const select = (network: Network, account: Account): void => {
+  epochs.network += network.id === currentNetwork.id ? 0 : 1;
+  epochs.account += account.id === currentAccount.id ? 0 : 1;
+  currentNetwork = network;
+  currentAccount = account;
+};
 
 const setup = async ({ origin = ORIGIN, gated = false }: { origin?: SendOrigin; gated?: boolean } = {}) => {
   const nftService = {
@@ -72,8 +89,8 @@ const setup = async ({ origin = ORIGIN, gated = false }: { origin?: SendOrigin; 
     nftService,
     transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
     pendingBroadcastRepository,
-    accountService: { getCurrentAccount: () => currentAccount, getAccounts: () => [ACCOUNT, OTHER_ACCOUNT], getAddress: () => 'g1self' },
-    networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK] },
+    accountService: { getCurrentAccount: () => currentAccount, getAccounts: () => [ACCOUNT, OTHER_ACCOUNT], getAddress: () => 'g1self', getSelectionEpoch: () => epochs.account },
+    networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK], getSelectionEpoch: () => epochs.network },
     addressBookService: { getEntriesFor: () => [] },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
     walletService: { confirmTransactionBiometrics },
@@ -105,9 +122,35 @@ const openReview = async (): Promise<void> => {
 
 // The Networks screen (or a dApp request) selects another network and bumps the session revision.
 const switchTo = async (network = OTHER_NETWORK, account: Account = ACCOUNT): Promise<void> => {
-  currentNetwork = network;
-  currentAccount = account;
+  select(network, account);
   await act(async () => useSessionStore.getState().bumpRevision());
+};
+
+// A real TransactionService over the Gno adapter, whose account (sequence) lookup waits until released.
+const signingService = async () => {
+  const keyPair: KeyPair = await deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0);
+  const fake = createFakeGnoProvider({ chainId: NETWORK.chainId });
+  const provider = fake.provider as unknown as Record<string, (...args: never[]) => Promise<unknown>>;
+  const lookup = provider.getAccount;
+  const release = deferred<void>();
+  const looking = jest.fn();
+
+  provider.getAccount = async (...args: never[]) => {
+    looking();
+    await release.promise;
+    return lookup(...args);
+  };
+
+  const gno = new GnoChainRepository(fake.factory);
+  const broadcast = jest.spyOn(gno, 'broadcastTransaction');
+  const service = new TransactionService(
+    { forNetwork: () => gno } as unknown as ChainRegistry,
+    {} as AccountService,
+    { withKeyPair: (_id: string, _index: number, task: (key: KeyPair) => unknown) => task(keyPair) } as unknown as KeyringSession,
+    new StoragePendingBroadcastRepository(new MemoryKeyValueStore()),
+  );
+
+  return { service, release, looking, broadcast };
 };
 
 type Navigation = ReturnType<typeof createMockNavigation>;
@@ -130,6 +173,8 @@ describe('SendNftScreen when the selected network or account changes', () => {
   beforeEach(() => {
     currentNetwork = NETWORK;
     currentAccount = ACCOUNT;
+    epochs.network = 0;
+    epochs.account = 0;
     usePendingBroadcastStore.setState({ entries: {} });
     useToastStore.setState({ toast: null });
   });
@@ -322,6 +367,87 @@ describe('SendNftScreen when the selected network or account changes', () => {
     expect(screen.queryByTestId('review-confirm')).toBeNull();
     expect(navigation.popTo.mock.calls).toEqual([WALLET]);
     expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  // Both switches land before React renders, so the screen only ever renders the pinned network.
+  it('cancels when the network switches away and back within one render', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await openReview();
+    await act(async () => {
+      select(OTHER_NETWORK, ACCOUNT);
+      useSessionStore.getState().bumpRevision();
+      select(NETWORK, ACCOUNT);
+      useSessionStore.getState().bumpRevision();
+    });
+
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    // The review left open until the pop lands cannot sign either.
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.assertSufficientFunds).not.toHaveBeenCalled();
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
+  it('cancels when the account switches away and back within one render', async () => {
+    const { transactionService, navigation } = await setup();
+
+    await openReview();
+    await act(async () => {
+      select(NETWORK, OTHER_ACCOUNT);
+      useSessionStore.getState().bumpRevision();
+      select(NETWORK, ACCOUNT);
+      useSessionStore.getState().bumpRevision();
+    });
+
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_WALLET_CHANGED_NOTICE);
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    expect(transactionService.signAndBroadcast).not.toHaveBeenCalled();
+  });
+
+  // The Gno signer still awaits the chain id and the account sequence after the service's first check.
+  it('signs nothing when the network changes while the signer looks up the account sequence', async () => {
+    const { nftService, transactionService, navigation } = await setup();
+    const real = await signingService();
+
+    nftService.createTransferDraft.mockImplementation((_account, network, _item, toAddress) => ({
+      networkId: network.id,
+      chainId: network.chainId,
+      messages: [{ type: '/bank.MsgSend', value: { from_address: RECIPIENT, to_address: toAddress, amount: '1ugnot' } }] as never,
+      fee: { gasWanted: '0', gasFee: '' },
+      memo: '',
+    }));
+    transactionService.signAndBroadcast.mockImplementationOnce((draft, account, network, options) => real.service.signAndBroadcast(draft, account as Account, network as Network, options as SignAndBroadcastOptions));
+    await openReview();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(real.looking).toHaveBeenCalled());
+    await switchTo();
+    await act(async () => real.release.resolve());
+
+    expect(real.broadcast).not.toHaveBeenCalled();
+    expect(navigation.popTo.mock.calls).toEqual([WALLET]);
+    expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+  });
+
+  it('signs and sends through the same path when nothing changes during the lookup', async () => {
+    const { nftService, transactionService } = await setup();
+    const real = await signingService();
+
+    nftService.createTransferDraft.mockImplementation((_account, network, _item, toAddress) => ({
+      networkId: network.id,
+      chainId: network.chainId,
+      messages: [{ type: '/bank.MsgSend', value: { from_address: RECIPIENT, to_address: toAddress, amount: '1ugnot' } }] as never,
+      fee: { gasWanted: '0', gasFee: '' },
+      memo: '',
+    }));
+    transactionService.signAndBroadcast.mockImplementationOnce((draft, account, network, options) => real.service.signAndBroadcast(draft, account as Account, network as Network, options as SignAndBroadcastOptions));
+    await openReview();
+    await fireEvent.press(screen.getByTestId('review-confirm'));
+    await waitFor(() => expect(real.looking).toHaveBeenCalled());
+    await act(async () => real.release.resolve());
+
+    await waitFor(() => expect(real.broadcast).toHaveBeenCalledTimes(1));
   });
 
   it('signs nothing when the network changes while the funds check runs', async () => {

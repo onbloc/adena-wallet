@@ -38,12 +38,21 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
 ): UseSendDraftPinReturn => {
   const { accountService, networkService } = useContainer();
   const showToast = useToastStore(state => state.show);
-  const [pinned] = useState<SendOrigin>(() => origin ?? { networkId: network.id, accountId: account?.id ?? null });
+  // The selection epochs at mount also catch a switch away and back that this screen never rendered.
+  const [pinned] = useState(() => ({
+    ...(origin ?? { networkId: network.id, accountId: account?.id ?? null }),
+    networkEpoch: networkService.getSelectionEpoch(),
+    accountEpoch: accountService.getSelectionEpoch(),
+  }));
   // The first change seen, which the cancel notice names; latched so switching back does not revive the draft.
   const [changed, setChanged] = useState<'network' | 'wallet' | null>(null);
   const changedRef = useRef(changed);
-  const networkMoved = network.id !== pinned.networkId;
-  const moved = networkMoved || (account?.id ?? null) !== pinned.accountId;
+  const networkLeft = useCallback((networkId: string): boolean => networkId !== pinned.networkId
+    || networkService.getSelectionEpoch() !== pinned.networkEpoch, [networkService, pinned]);
+  const accountLeft = useCallback((accountId: string | null): boolean => accountId !== pinned.accountId
+    || accountService.getSelectionEpoch() !== pinned.accountEpoch, [accountService, pinned]);
+  const networkMoved = networkLeft(network.id);
+  const moved = networkMoved || accountLeft(account?.id ?? null);
 
   if (moved && changed === null) {
     setChanged(networkMoved ? 'network' : 'wallet');
@@ -54,8 +63,8 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
   }, [changed]);
 
   const isAbandoned = useCallback((): boolean => changedRef.current !== null
-    || networkService.getCurrentNetwork().id !== pinned.networkId
-    || (accountService.getCurrentAccount()?.id ?? null) !== pinned.accountId, [accountService, networkService, pinned]);
+    || networkLeft(networkService.getCurrentNetwork().id)
+    || accountLeft(accountService.getCurrentAccount()?.id ?? null), [accountLeft, accountService, networkLeft, networkService]);
 
   const whenOnTop = useWhenOnTop(navigation, routeKey);
   const sentRef = useRef(false);
@@ -78,7 +87,7 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
         showToast(error, 'error', { placement: 'top' });
       }
       else if (!sentRef.current) {
-        const networkChanged = (changedRef.current ?? (networkService.getCurrentNetwork().id !== pinned.networkId ? 'network' : 'wallet')) === 'network';
+        const networkChanged = (changedRef.current ?? (networkLeft(networkService.getCurrentNetwork().id) ? 'network' : 'wallet')) === 'network';
 
         showToast(networkChanged ? SEND_NETWORK_CHANGED_NOTICE : SEND_WALLET_CHANGED_NOTICE, 'info', { placement: 'top' });
       }
@@ -88,7 +97,7 @@ export const useSendDraftPin = <R extends keyof MainStackParamList>(
       announce();
       navigation.popTo('Main', tab ? { screen: 'Wallet', params: { tab } } : { screen: 'Wallet' });
     });
-  }, [navigation, networkService, pinned, showToast, whenOnTop]);
+  }, [navigation, networkLeft, networkService, showToast, whenOnTop]);
 
   return { abandoned: changed !== null || moved, isAbandoned, markSent, leave };
 };

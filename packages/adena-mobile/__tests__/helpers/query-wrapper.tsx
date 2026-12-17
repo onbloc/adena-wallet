@@ -61,6 +61,11 @@ export const createTestQueryClient = (): QueryClient =>
 
 // Wraps hooks with a fresh query client and a partial fake container; photos and haptics default to none,
 // preferences to an in-memory store.
+// A plain fake account or network service without a selection epoch keeps a fixed one.
+const withSelectionEpoch = (service: unknown): unknown => (service && typeof service === 'object' && !('getSelectionEpoch' in service)
+  ? { getSelectionEpoch: () => 0, ...service }
+  : service);
+
 export const createWrapper = (services: Partial<Record<keyof AppContainer, unknown>>, client = createTestQueryClient()) => {
   const container = {
     accountPhotoService: { get: () => undefined },
@@ -72,6 +77,8 @@ export const createWrapper = (services: Partial<Record<keyof AppContainer, unkno
     // No Bluetooth: the app shell's Ledger sheet stays hidden.
     ledgerService: new LedgerService(null),
     ...services,
+    ...('accountService' in services && { accountService: withSelectionEpoch(services.accountService) }),
+    ...('networkService' in services && { networkService: withSelectionEpoch(services.networkService) }),
   } as unknown as AppContainer;
   const Wrapper = ({ children }: PropsWithChildren): ReactElement => (
     <QueryClientProvider client={client}>

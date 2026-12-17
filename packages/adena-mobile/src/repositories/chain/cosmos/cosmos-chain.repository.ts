@@ -153,7 +153,7 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
     return { gasUsed, gasPrice: new BigNumber(gasPrice).toFixed(), denom: feeDenom, policy: COSMOS_FEE_POLICY };
   }
 
-  async signTransaction(draft: TransactionDraft<CosmosMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  async signTransaction(draft: TransactionDraft<CosmosMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
     // Txs here are signed in SIGN_MODE_DIRECT, which the Ledger Cosmos app does not sign over this path.
     if (isTransactionSigner(key)) {
       throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, HARDWARE_SIGNER_UNSUPPORTED_MESSAGE);
@@ -178,6 +178,8 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
     const bodyBytes = encodeTxBody(draft.messages, draft.memo);
     const authInfoBytes = encodeAuthInfo(key.publicKey, sequence, toCosmosFee(draft.fee));
     const signBytes = encodeSignDoc(bodyBytes, authInfoBytes, draft.chainId, accountNumber);
+
+    beforeSign?.();
     const signature = await Secp256k1.createSignature(sha256(signBytes), key.privateKey);
     const txBytes = encodeTxRaw(bodyBytes, authInfoBytes, new Uint8Array([...signature.r(32), ...signature.s(32)]));
 
