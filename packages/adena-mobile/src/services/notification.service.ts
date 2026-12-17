@@ -283,11 +283,14 @@ export class NotificationService {
     // The server is part of the key, so a build that talks to another push server registers again (and old keys never match).
     const fingerprint = JSON.stringify({ installationId: identity.installationId, server, registration });
 
-    if (fingerprint === synced) {
+    // Turned off while the registration was being built: the sync queued by the switch handles it, with nothing sent.
+    if (fingerprint === synced || !this.repository.getSettings().enabled) {
       return;
     }
 
     this.repository.setMayBeRegistered(true, server);
+    // Settings screens show a pending removal from this flag, so they hear when it turns on as well.
+    this.notify();
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }

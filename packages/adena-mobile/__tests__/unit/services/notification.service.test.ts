@@ -140,6 +140,48 @@ describe('NotificationService', () => {
       expect(api.register).toHaveBeenCalledTimes(1);
     });
 
+    it('sends nothing when turned off while the first registration is being built', async () => {
+      const { service, push, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      let releaseToken: (token: string) => void = () => undefined;
+
+      push.messaging.getToken = () => new Promise(resolve => (releaseToken = resolve));
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      const disabling = service.setEnabled(false);
+
+      releaseToken('token-1');
+      await enabling;
+      await disabling;
+
+      expect(api.register).not.toHaveBeenCalled();
+      expect(api.unregister).not.toHaveBeenCalled();
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
+    it('keeps the removal pending when turned off during the PUT and the DELETE fails', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn(() => service.isRemovalPending());
+      let finishPut: () => void = () => undefined;
+
+      (api.register as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => (finishPut = resolve)));
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      service.subscribe(listener);
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      expect(api.register).toHaveBeenCalledTimes(1);
+      const disabling = service.setEnabled(false);
+
+      finishPut();
+      await enabling;
+      await expect(disabling).rejects.toThrow('offline');
+
+      expect(service.isRemovalPending()).toBe(true);
+      // The settings screen read the pending state on its last notification.
+      expect(listener.mock.results.at(-1)?.value).toBe(true);
+    });
+
     it('is not pending once turned back on, or when nothing was registered', async () => {
       const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
 
