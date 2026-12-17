@@ -640,8 +640,11 @@ describe('HD account layout survives a lost account list', () => {
       const error = await catchError(() => env.container.walletService.removeAccount(removed.id, 'wrong password!'));
 
       expect(isAppError(error, AppErrorCode.INVALID_PASSWORD)).toBe(true);
+      // The committed layout holds only index 0, so it is the last account and stays, with the list kept or lost.
       await expect(env.container.walletService.removeAccount(accountAt(env, 0).id, TEST_PASSWORD)).rejects.toThrow('The last account cannot be removed');
       expect(indexesOf(env)).toEqual([0]);
+      expect(layoutOf(await relaunch(env, TEST_PASSWORD))).toEqual(layoutOf(await reinstall(env, TEST_PASSWORD)));
+      expect(indexesOf(await reinstall(env, TEST_PASSWORD))).toEqual([0]);
     });
 
     it('rejects the unlock when the wallet locks while an interrupted add is listed', async () => {
