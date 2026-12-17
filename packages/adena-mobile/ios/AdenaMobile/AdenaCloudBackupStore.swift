@@ -226,26 +226,28 @@ public final class AdenaCloudBackupStore: NSObject {
     queue.async {
       do {
         let url = try self.fileURL(name)
-        let deadline = Date().addingTimeInterval(Self.removeTimeout)
+        // Monotonic, and every wait is capped to what is left, so the whole delete stays within removeTimeout.
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.removeTimeout
+        let remaining = { deadline - ProcessInfo.processInfo.systemUptime }
+        let stillSyncing = Self.failure("E_NETWORK", "The backup is still syncing with iCloud and is not deleted yet")
         var deletedLocally = false
         while true {
           deletedLocally = try self.deleteLocalCopies(of: url) || deletedLocally
-          guard let metadata = self.queryMetadata(timeout: Self.metadataTimeout) else {
+          guard remaining() > 0 else { throw stillSyncing }
+          guard let metadata = self.queryMetadata(timeout: min(Self.metadataTimeout, remaining())) else {
             throw Self.failure("E_NETWORK", "iCloud did not confirm that the backup was deleted")
           }
+          guard remaining() > 0 else { throw stillSyncing }
           let entry = metadata[name]
           if entry == nil && !self.exists(url) {
             completion(nil)
             return
           }
-          guard Date() < deadline else {
-            throw Self.failure("E_NETWORK", "The backup is still syncing with iCloud and is not deleted yet")
-          }
           // Once deleted here, only the index lags; a download request then could bring the file back.
           if let entry, !deletedLocally, !self.exists(url) {
             try? self.fileManager.startDownloadingUbiquitousItem(at: entry.url)
           }
-          Thread.sleep(forTimeInterval: Self.removePollInterval)
+          Thread.sleep(forTimeInterval: max(0, min(Self.removePollInterval, remaining())))
         }
       } catch {
         completion(Self.wrap(error))
