@@ -1,4 +1,4 @@
-import React, { Children, isValidElement, PropsWithChildren, ReactElement, ReactNode } from 'react';
+import React, { Children, createContext, isValidElement, PropsWithChildren, ReactElement, ReactNode, use } from 'react';
 import { Pressable, PressableStateCallbackType, StyleProp, View, ViewStyle } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
@@ -19,21 +19,24 @@ export interface SettingsRowProps {
   testID?: string;
 }
 
-const ROW_HIT_SLOP = { top: 3, bottom: 3 };
+// Set by the group for every row but the last; the row draws the hairline inside its own touch target.
+const RowDividerContext = createContext(false);
 
 // Flat row inside a settings group: optional glyph, bold label, value and chevron.
 export const SettingsRow = ({ label, description, value, valueColor = 'secondary', icon, leading, destructive, standalone, onPress, testID }: SettingsRowProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
-  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.row, standalone && styles.standaloneRow, pressed && styles.pressed];
+  const divider = use(RowDividerContext);
+  const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [
+    standalone ? styles.standaloneRow : [styles.row, divider && styles.divider],
+    pressed && styles.pressed,
+  ];
 
   return (
     <Pressable
       accessibilityRole='button'
       accessibilityLabel={[label, description, value].filter(Boolean).join(', ')}
       onPress={onPress}
-      // Keeps the 38pt row at a 44pt touch target; rows sit 8pt apart so the slops never overlap.
-      hitSlop={standalone ? undefined : ROW_HIT_SLOP}
       style={stylePressable}
       testID={testID}
     >
@@ -52,9 +55,10 @@ export const SettingsRow = ({ label, description, value, valueColor = 'secondary
 // Label first, switch trailing.
 export const SettingsSwitchRow = ({ label, value, onChange }: { label: string; value: boolean; onChange: (value: boolean) => void }): ReactElement => {
   const styles = useStyles();
+  const divider = use(RowDividerContext);
 
   return (
-    <View style={styles.switchRow}>
+    <View style={[styles.switchRow, divider && styles.divider]}>
       <Text variant='body' style={styles.texts}>{label}</Text>
       <View style={styles.switchTarget}>
         <Switch value={value} onValueChange={onChange} accessibilityLabel={label} />
@@ -73,7 +77,7 @@ export const SettingsGroup = ({ title, children }: PropsWithChildren<{ title?: s
       {/* Skipped (false/null) rows drop out here, so the last row never gets a trailing hairline. */}
       {/* eslint-disable-next-line @eslint-react/no-children-to-array */}
       {Children.toArray(children).filter(isValidElement).map((child, index, rows) => (
-        <View key={child.key} style={index < rows.length - 1 && styles.divider}>{child}</View>
+        <RowDividerContext key={child.key} value={index < rows.length - 1}>{child}</RowDividerContext>
       ))}
     </View>
   );
