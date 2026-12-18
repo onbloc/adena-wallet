@@ -8,12 +8,14 @@ import { Account } from '../../src/domain/account';
 import { ChainFamily, Network } from '../../src/domain/network';
 import { NOOP_NOTIFICATION_API } from '../../src/infrastructure/http/notification-api.client';
 import { StorageConnectedAppRepository } from '../../src/repositories/connected-app.repository';
+import { StorageFavoriteRepository } from '../../src/repositories/favorite.repository';
 import { StorageNotificationSettingRepository } from '../../src/repositories/notification-setting.repository';
 import { StoragePreferenceRepository } from '../../src/repositories/preference.repository';
 import { MemoryRelaySessionRepository } from '../../src/repositories/relay-session.repository';
 import { AccountService } from '../../src/services/account.service';
 import { BackupReminder } from '../../src/services/backup-reminder';
 import { ConnectedAppService } from '../../src/services/connected-app.service';
+import { FavoriteService } from '../../src/services/favorite.service';
 import { LedgerService } from '../../src/services/ledger.service';
 import { NetworkService } from '../../src/services/network.service';
 import { NotificationService, UNAVAILABLE_PUSH_MESSAGING } from '../../src/services/notification.service';
@@ -71,6 +73,7 @@ export const createWrapper = (services: Partial<Record<keyof AppContainer, unkno
     accountPhotoService: { get: () => undefined },
     hapticsService: { play: () => undefined },
     preferenceService: new PreferenceService(new StoragePreferenceRepository(new MemoryKeyValueStore())),
+    favoriteService: new FavoriteService(new StorageFavoriteRepository(new MemoryKeyValueStore())),
     backupReminder: new BackupReminder(new MemoryKeyValueStore()),
     notificationService: createTestNotificationService(),
     relayService: createTestRelayService(),

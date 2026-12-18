@@ -2,7 +2,7 @@ import React, { ReactElement } from 'react';
 import { RefreshControl, View } from 'react-native';
 
 import { useRefreshControlColors } from '../../../theme';
-import { Avatar, Button, Text } from '../../atoms';
+import { Avatar, Button, IconButton, Text } from '../../atoms';
 import { EmptyState, InlineAlert, NftCard, NftImage, Screen, TokenImage, TopBar } from '../../molecules';
 import { NftCardView } from '../../view-models';
 import { styles } from './nft-collection.styles';
@@ -25,6 +25,9 @@ export interface NftCollectionPageProps {
   onLoadMore: () => void;
   // Receives the card key (see nftItemKey), not the bare token id.
   onOpen: (key: string) => void;
+  // Star next to the collection name.
+  favorite?: boolean;
+  onToggleFavorite?: () => void;
   onBack: () => void;
   refreshing?: boolean;
   onRefresh?: () => void;
@@ -52,7 +55,17 @@ export const NftCollectionPage = (props: NftCollectionPageProps): ReactElement =
               : <Avatar name={props.name} size={styles.thumbnail.width} />}
         </View>
         <View style={styles.names}>
-          <Text variant='title' numberOfLines={1} accessibilityRole='header'>{props.name}</Text>
+          <View style={styles.nameRow}>
+            <Text variant='title' numberOfLines={1} accessibilityRole='header' style={styles.name}>{props.name}</Text>
+            {props.onToggleFavorite && (
+              <IconButton
+                icon={props.favorite ? 'starFilled' : 'star'}
+                accessibilityLabel={props.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                onPress={props.onToggleFavorite}
+                testID='collection-favorite'
+              />
+            )}
+          </View>
           {props.subtitle && <Text variant='meta' color='secondary' numberOfLines={1}>{props.subtitle}</Text>}
         </View>
       </View>

@@ -11,6 +11,7 @@ export const StorageKey = {
   TOKEN_LISTS: 'token-lists',
   ADDRESS_BOOK: 'address-book',
   NFT_PREFERENCES: 'nft-preferences',
+  FAVORITES: 'favorites',
   PENDING_BROADCASTS: 'pending-broadcasts',
   RESET_PENDING: 'reset.pending',
   RESTORE_PENDING: 'restore.pending',

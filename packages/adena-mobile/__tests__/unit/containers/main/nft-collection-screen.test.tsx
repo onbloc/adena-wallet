@@ -158,4 +158,29 @@ describe('NftCollectionScreen logo', () => {
 
     await waitFor(() => expect(container.queryAll(node => node.type === 'Image' && (node.props.source as { uri?: string })?.uri === 'https://resource.test/gnft.png')).toHaveLength(1));
   });
+
+  it('stars and unstars the collection from the star next to its name', async () => {
+    const { Wrapper } = createWrapper({
+      accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT], getAddress: () => 'g1owner' },
+      networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
+      nftService: {
+        isSupported: () => true,
+        getCollectionLogos: async () => ({}),
+        getItems: async () => ({ items: [], cursor: null, hasNext: false }),
+        getTokenUri: async () => null,
+      },
+    });
+    const Screen = NftCollectionScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
+
+    await render(
+      <SafeAreaProvider initialMetrics={metrics}>
+        <Wrapper><Screen navigation={{ goBack: jest.fn(), navigate: jest.fn() }} route={{ key: 'c', name: 'NftCollection', params: { collection: COLLECTION } }} /></Wrapper>
+      </SafeAreaProvider>,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Add to favorites' }));
+    expect(screen.getByRole('button', { name: 'Remove from favorites' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove from favorites' }));
+    expect(screen.getByRole('button', { name: 'Add to favorites' })).toBeTruthy();
+  });
 });

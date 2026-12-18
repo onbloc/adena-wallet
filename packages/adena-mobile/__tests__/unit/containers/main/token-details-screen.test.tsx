@@ -10,6 +10,9 @@ import { UnlistedToken, useUnlistedToken } from '../../../../src/hooks/use-unlis
 import { useWalletAssets } from '../../../../src/hooks/use-wallet-assets';
 import { useMarketDataQuery, useTokenInfoQuery } from '../../../../src/queries/market.queries';
 import { useTokenBalancesQuery, useTokenPricesQuery } from '../../../../src/queries/token.queries';
+import { StorageFavoriteRepository } from '../../../../src/repositories/favorite.repository';
+import { FavoriteService } from '../../../../src/services/favorite.service';
+import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { anchorPopovers } from '../../../helpers/popover';
 import { ACCOUNT, createTestQueryClient, NETWORK } from '../../../helpers/query-wrapper';
@@ -42,6 +45,7 @@ const setup = async ({
   jest.mocked(useTokenInfoQuery).mockReturnValue(info as unknown as ReturnType<typeof useTokenInfoQuery>);
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const tokenService = { setVisibility: jest.fn() };
+  const favoriteService = new FavoriteService(new StorageFavoriteRepository(new MemoryKeyValueStore()));
   const client = createTestQueryClient();
   const Screen = TokenDetailsScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
   const { ContainerProvider } = jest.requireActual('../../../../src/di/container-provider');
@@ -49,7 +53,7 @@ const setup = async ({
   const tree = (): React.ReactElement => (
     <SafeAreaProvider initialMetrics={metrics}>
       <QueryClientProvider client={client}>
-        <ContainerProvider container={{ marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => onrampSupported }, tokenService }}>
+        <ContainerProvider container={{ favoriteService, marketDataService: { isSupported: () => true }, onrampService: { isSupported: () => onrampSupported }, tokenService }}>
           <Screen navigation={navigation} route={{ key: 'TokenDetails', name: 'TokenDetails', params: { tokenId } }} />
         </ContainerProvider>
       </QueryClientProvider>
@@ -57,7 +61,7 @@ const setup = async ({
   );
   const view = await render(tree());
 
-  return { navigation, tokenService, client, rerender: () => view.rerender(tree()) };
+  return { navigation, tokenService, favoriteService, client, rerender: () => view.rerender(tree()) };
 };
 
 describe('TokenDetailsScreen', () => {
@@ -202,5 +206,16 @@ describe('TokenDetailsScreen', () => {
     anchorPopovers();
     await fireEvent.press(coinTrigger);
     expect(screen.queryByRole('menuitem', { name: 'Hide token' })).toBeNull();
+  });
+
+  it('stars and unstars the token from the star next to its name', async () => {
+    const { favoriteService } = await setup();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Add to favorites' }));
+    expect(favoriteService.isTokenFavorite(NETWORK.id, 'ugnot')).toBe(true);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Remove from favorites' }));
+    expect(favoriteService.isTokenFavorite(NETWORK.id, 'ugnot')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Add to favorites' })).toBeTruthy();
   });
 });
