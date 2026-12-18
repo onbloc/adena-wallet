@@ -329,7 +329,9 @@ const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapR
             testID='swap-review'
           >
             <ReviewCard side={current.pay} testID='swap-review-pay' />
-            <Icon name='arrowDown' size={16} color={colors.icon.secondary} />
+            <View style={styles.reviewArrow}>
+              <Icon name='arrowDown' size={18} color={colors.icon.secondary} />
+            </View>
             <ReviewCard side={current.receive} testID='swap-review-receive' />
             <Pressable accessibilityRole='button' accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={styles.showMore} testID='swap-review-more'>
               <Text variant='row'>{expanded ? 'Show less' : 'Show more'}</Text>
@@ -343,7 +345,7 @@ const SwapReviewSheet = ({ review, confirming, error, onConfirm, onBack }: SwapR
           <View style={styles.reviewActions}>
             {confirming
               // Back is hidden while the transaction is sent; only the progress shows.
-              ? <Button label={current.confirmLabel} tone='secondary' loading loadingLabel={current.submittingLabel} testID='review-confirm' />
+              ? <Button label={current.confirmLabel} tone='secondary' loading loadingLabel={current.submittingLabel} style={styles.reviewConfirm} testID='review-confirm' />
               : (
                   <>
                     <Button label='Back' tone='secondary' fullWidth={false} onPress={onBack} testID='review-back' />

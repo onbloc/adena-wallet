@@ -69,6 +69,8 @@ export const useStyles = makeStyles(colors => ({
   // Alerts and keypad, docked above the footer button.
   dock: { gap: spacing.space12 },
   reviewBody: { gap: spacing.space12, paddingBottom: spacing.space4 },
+  // A 24pt row centered between the two cards; with the 12pt body gap pulled in by 4pt it sits 8pt from each.
+  reviewArrow: { height: 24, alignItems: 'center', justifyContent: 'center', marginVertical: -spacing.space4 },
   reviewCard: { gap: spacing.space8, borderRadius: radius.surface, padding: spacing.space16, backgroundColor: colors.background.subtle },
   showMore: { alignSelf: 'center', alignItems: 'center', justifyContent: 'center', minHeight: sizes.control, paddingHorizontal: spacing.space12 },
   reviewRow: {
