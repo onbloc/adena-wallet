@@ -178,6 +178,14 @@ export class CloudBackupService {
     const remoteChange = compareVersions(state, versions);
     const uploadError = state.uploading ? await this.checkUpload(state) : undefined;
 
+    // A write confirmed after it returned (later check or launch) prunes on the queue without holding up the check;
+    // a failed or interrupted removal is retried next time.
+    if (hasPreviousFiles(this.stateRepository.get(), state.fileName)) {
+      const fileName = state.fileName;
+
+      this.queue.run(() => this.pruneSuperseded(fileName)).catch(() => undefined);
+    }
+
     return withUploadError({ ...this.getLocalStatus(), ...(remoteChange && { remoteChange }) }, uploadError);
   }
 
@@ -232,13 +240,24 @@ export class CloudBackupService {
       const newestStored = Math.max(0, ...versions.map(knownRevision).filter(revision => revision !== null));
       const revision = previous || versions.length > 0 ? Math.max(previous?.revision ?? 0, newestStored) + 1 : 1;
       const fileName = backupVersionFileName(backupId, revision, bytesToHex(randomBytes(8)));
+      // Only files seen before the write, so a version another device writes meanwhile survives. A single one is
+      // the fallback, so there is nothing to prune.
+      const previousFiles = versions.length > 1 ? versions.map(version => version.name) : [];
 
       this.assertSameVault(vaultRevision, resetGeneration);
       const { content, fingerprint, addressLabel } = await this.snapshot(walletPassword, backupId, revision);
       // Opening the vault may cache its seed, which is a write; compare against the vault as read here.
       const snapshotRevision = this.vaultService.revision;
       const encoded = await this.codec.encode(content, backupPassword, addressLabel);
-      const next: CloudBackupState = { backupId, fileName, backedUpAt: content.createdAt, revision, fingerprint, ...countKeyrings(content.keyrings) };
+      const next: CloudBackupState = {
+        backupId,
+        fileName,
+        backedUpAt: content.createdAt,
+        revision,
+        fingerprint,
+        ...countKeyrings(content.keyrings),
+        ...(previousFiles.length > 0 && { previousFiles }),
+      };
 
       this.assertSameVault(snapshotRevision, resetGeneration);
       this.stateRepository.savePendingWrite(next);
@@ -250,9 +269,7 @@ export class CloudBackupService {
       const uploadError = await this.checkUpload(next);
 
       // Older versions stay until this one is uploaded.
-      if (!this.stateRepository.get()?.uploading) {
-        await this.pruneVersions(next, versions, newestStored);
-      }
+      await this.pruneSuperseded(fileName);
 
       return withUploadError(this.getLocalStatus(), uploadError);
     });
@@ -497,29 +514,124 @@ export class CloudBackupService {
     return versions;
   }
 
-  // Once the new version reads back, drops versions older than the newest one it replaced, which stays as a fallback.
-  // Only files seen before the write are touched, so a version another device wrote meanwhile survives.
-  private async pruneVersions(written: CloudBackupState, seen: RemoteVersion[], keepFrom: number): Promise<void> {
+  // Once the recorded write is uploaded and reads back, drops the versions older than the newest earlier one that is
+  // readable and uploaded (kept as the fallback). Runs on the queue; a failed removal is retried on the next pass.
+  private async pruneSuperseded(fileName: string): Promise<void> {
+    const written = this.stateRepository.get();
+
+    if (!written || !hasPreviousFiles(written, fileName)) {
+      return;
+    }
+
     try {
-      const header = await this.readRemoteHeader(written.fileName);
+      const header = await this.readRemoteHeader(fileName);
 
       if (header === null || !matches(written, header)) {
         return;
       }
 
-      for (const version of seen) {
-        const revision = knownRevision(version);
-        // A damaged single-file copy has no known revision; replacing it needed an explicit overwrite.
-        const superseded = revision === null ? version.header === RemoteChange.UNREADABLE : revision < keepFrom;
+      const { superseded, settled } = await this.supersededBy(written);
 
-        if (superseded) {
-          await this.store.remove(version.name);
+      for (const name of superseded) {
+        // A restore or reset meanwhile replaced the record; its own backup decides what to keep.
+        if (!hasPreviousFiles(this.stateRepository.get(), fileName)) {
+          return;
         }
+
+        try {
+          await this.store.remove(name);
+        }
+        catch (error) {
+          if (!isAppError(error, AppErrorCode.BACKUP_NOT_FOUND)) {
+            throw error;
+          }
+        }
+      }
+
+      // A newer candidate still uploading (or not checkable now) may become the fallback, so the pass is repeated.
+      if (settled) {
+        this.forgetPreviousFiles(fileName);
       }
     }
     catch {
-      // The new version is stored; leftovers are pruned by the next write.
+      // The new version is stored; leftovers are pruned by the next status check or write.
     }
+  }
+
+  // The earlier versions that are older than the fallback: the newest earlier one that reads back and is confirmed
+  // uploaded, so another device always has a usable previous copy. None qualifying leaves everything in place.
+  // `settled` is false while a readable version newer than that fallback is not confirmed uploaded yet.
+  // Single files (fixed name) are never returned: an older install can rewrite one between the check and the delete.
+  // A file that is gone, or now holds another backup or a newer revision, is left alone.
+  private async supersededBy(written: CloudBackupState): Promise<{ superseded: string[]; settled: boolean }> {
+    const files: { name: string; header: BackupHeader | RemoteChange }[] = [];
+
+    for (const name of written.previousFiles ?? []) {
+      const header = await this.readRemoteHeader(name);
+
+      if (header !== null) {
+        files.push({ name, header });
+      }
+    }
+
+    const readable = files.flatMap(({ name, header }) => {
+      const nameRevision = parseBackupFileName(name)?.revision ?? null;
+      const own = typeof header !== 'string' && header.backupId === written.backupId && (nameRevision === null || header.revision === nameRevision);
+
+      return own ? [{ name, revision: header.revision }] : [];
+    });
+
+    let settled = true;
+
+    for (const fallback of readable.sort((a, b) => b.revision - a.revision)) {
+      const upload = await this.uploadOf(fallback.name);
+
+      if (upload === 'pending') {
+        settled = false;
+      }
+
+      if (upload === 'uploaded') {
+        const superseded = files
+          .filter(({ name, header }) => {
+            const nameRevision = parseBackupFileName(name)?.revision ?? null;
+
+            if (nameRevision === null || nameRevision >= fallback.revision) {
+              return false;
+            }
+
+            return typeof header === 'string'
+              ? header === RemoteChange.UNREADABLE
+              : header.backupId === written.backupId && header.revision < fallback.revision;
+          })
+          .map(({ name }) => name);
+
+        return { superseded, settled };
+      }
+    }
+
+    return { superseded: [], settled };
+  }
+
+  // Not uploaded yet, or not checkable now, counts as pending; a file that is gone is not a candidate any more.
+  private async uploadOf(fileName: string): Promise<'uploaded' | 'pending' | 'gone'> {
+    try {
+      return (await this.store.uploadStatus(fileName)) === UploadState.UPLOADED ? 'uploaded' : 'pending';
+    }
+    catch (error) {
+      return isAppError(error, AppErrorCode.BACKUP_NOT_FOUND) ? 'gone' : 'pending';
+    }
+  }
+
+  private forgetPreviousFiles(fileName: string): void {
+    const current = this.stateRepository.get();
+
+    if (current?.fileName !== fileName) {
+      return;
+    }
+
+    const { previousFiles: _previousFiles, ...rest } = current;
+
+    this.stateRepository.save(rest);
   }
 
   // The plaintext header of a cloud file, null when it is gone, or the change when no header can be read.
@@ -655,6 +767,10 @@ const compareVersions = (state: CloudBackupState, versions: RemoteVersion[]): Re
 
 const knownRevision = (version: RemoteVersion): number | null =>
   typeof version.header === 'string' ? version.nameRevision : version.header.revision;
+
+// The record is still the given write, confirmed uploaded, with earlier versions left to prune.
+const hasPreviousFiles = (state: CloudBackupState | null, fileName: string): boolean =>
+  state?.fileName === fileName && !state.uploading && (state.previousFiles?.length ?? 0) > 0;
 
 const versionFilesOf = (files: CloudBackupFile[], backupId: string): CloudBackupFile[] =>
   files.filter(file => parseBackupFileName(file.name)?.backupId === backupId);
