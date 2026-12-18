@@ -1,0 +1,146 @@
+appId: ${APP_ID}
+name: Create a new wallet
+tags: [onboarding, smoke]
+---
+- runFlow: ../subflows/fresh-launch.yaml
+- tapOn:
+    id: welcome-create
+- extendedWaitUntil:
+    visible:
+      id: backup-method-manual
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn:
+    id: backup-method-manual
+    retryTapIfNoChange: true
+- assertVisible: Some important things to know
+- tapOn:
+    id: backup-notice-continue
+- assertVisible: Write down your recovery phrase
+- assertVisible:
+    id: backup-continue
+    enabled: false
+# Reveal can sit below the fold on small screens.
+- scrollUntilVisible:
+    element:
+      id: backup-reveal
+    visibilityPercentage: 100
+    centerElement: true
+- tapOn:
+    id: backup-reveal
+# Keep the 24 words by position for the verification step. The grid numbers down each column (1-12 left,
+# 13-24 right), so after Reveal it rewinds to the top and reads row by row: word N, then word N+12 beside it.
+- scrollUntilVisible:
+    element:
+      id: mnemonic-word-1
+    direction: UP
+    visibilityPercentage: 100
+- evalScript: ${output.n = 1}
+- evalScript: ${output.words = []}
+- repeat:
+    times: 12
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: mnemonic-word-${String(output.n)}
+          visibilityPercentage: 100
+      - copyTextFrom:
+          id: mnemonic-word-${String(output.n)}
+      - evalScript: ${output.words[output.n - 1] = maestro.copiedText}
+      - scrollUntilVisible:
+          element:
+            id: mnemonic-word-${String(output.n + 12)}
+          visibilityPercentage: 100
+      - copyTextFrom:
+          id: mnemonic-word-${String(output.n + 12)}
+      - evalScript: ${output.words[output.n + 11] = maestro.copiedText}
+      - evalScript: ${output.n = output.n + 1}
+- tapOn:
+    id: backup-continue
+- assertVisible: Let.s confirm you got it right
+- assertVisible:
+    id: verify-phrase-continue
+    enabled: false
+# Put the words back in order: each tap fills the next empty slot. A repeated word has one chip per occurrence,
+# and a placed chip is disabled, so the next enabled chip with that word is the one to tap.
+- evalScript: ${output.n = 0}
+- repeat:
+    times: 24
+    commands:
+      - scrollUntilVisible:
+          element:
+            id: verify-chip-.*
+            text: ${output.words[output.n]}
+            enabled: true
+          visibilityPercentage: 100
+      - tapOn:
+          id: verify-chip-.*
+          text: ${output.words[output.n]}
+          enabled: true
+      - evalScript: ${output.n = output.n + 1}
+- assertVisible:
+    id: verify-phrase-continue
+    enabled: true
+- tapOn:
+    id: verify-phrase-continue
+- assertVisible: Before you finish...
+- tapOn: I understand.*
+- tapOn:
+    id: verify-finish-continue
+- runFlow: ../subflows/skip-protect.yaml
+- assertVisible:
+    id: password-input
+# Too short, too simple, then mismatched, before the valid password.
+- tapOn:
+    id: password-input
+- inputText: short
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- inputText: short
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Password must be 8~256 characters
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: password1
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- eraseText: 40
+- inputText: password1
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Password is too simple\.?
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: ${PASSWORD}
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-confirm
+- eraseText: 40
+- inputText: ${PASSWORD}-typo
+- runFlow: ../subflows/dismiss-keyboard.yaml
+- tapOn:
+    id: password-submit
+- assertVisible: Passwords do not match\.?
+# Re-enter both fields: re-editing a secure field on iOS can drop characters.
+- tapOn:
+    id: password-input
+- eraseText: 40
+- inputText: ${PASSWORD}
+- pressKey: Enter
+- eraseText: 40
+- inputText: ${PASSWORD}
+# Submit from the keyboard; with it open the footer can cover the button.
+- pressKey: Enter
+- extendedWaitUntil:
+    visible:
+      id: home-send
+    timeout: 60000
+- assertVisible:
+    id: home-receive

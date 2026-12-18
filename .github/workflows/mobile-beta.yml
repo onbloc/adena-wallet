@@ -1,0 +1,247 @@
+name: Mobile QA/RC Build
+
+# Uploads adena-mobile to TestFlight and the Play internal testing track.
+# Runs only from a QA/RC tag (adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>);
+# scripts/check-mobile-tag.sh enforces it and the STORE_SUBMITTERS /
+# STORE_SUBMITTER_TEAM allow-list in every upload attempt. qa builds use the
+# dev push/relay servers and rc builds the prd ones (scripts/select-server-env.mjs).
+# Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
+on:
+  push:
+    tags:
+      - adena-wallet/mobile-v*-qa.*
+      - adena-wallet/mobile-v*-rc.*
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Which store to upload to
+        type: choice
+        default: both
+        options:
+          - both
+          - ios
+          - android
+
+permissions:
+  contents: read
+
+jobs:
+  # Only the build number lives here. "Re-run failed jobs" reuses this job, so
+  # authorization runs in each upload job instead, and each adds its own run_attempt.
+  build-number:
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.base.outputs.value }}
+    steps:
+      - name: Compute build number base
+        id: base
+        env:
+          OFFSET: ${{ vars.MOBILE_BUILD_NUMBER_OFFSET || '100' }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          value=$(( OFFSET + RUN_NUMBER * 10 ))
+          echo "build number base $value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
+  ios:
+    needs: build-number
+    if: inputs.platform == 'both' || inputs.platform == 'ios' || github.event_name == 'push'
+    # The project is built with Xcode 27 (see ios/Podfile); macos-latest still defaults to Xcode 26.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    environment: mobile-release
+    # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
+    concurrency:
+      group: mobile-beta-ios
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: packages/adena-mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Before anything reads store credentials; see the header.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: scripts/check-mobile-tag.sh
+
+      - uses: ./.github/actions/setup
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Select server environment
+        env:
+          REF: ${{ github.ref }}
+        run: node scripts/select-server-env.mjs "$REF"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: packages/adena-mobile
+
+      - name: Install pods
+        working-directory: packages/adena-mobile/ios
+        run: bundle exec pod install
+
+      # The file is not committed; without it the build succeeds but ships without push.
+      - name: Write Firebase config
+        env:
+          CONFIG_B64: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST_B64 }}
+        run: |
+          if [ -z "$CONFIG_B64" ]; then
+            echo "::error::GOOGLE_SERVICE_INFO_PLIST_B64 is not set"
+            exit 1
+          fi
+          printf '%s' "$CONFIG_B64" | base64 --decode > ios/AdenaMobile/GoogleService-Info.plist
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' ios/AdenaMobile/GoogleService-Info.plist)
+          if [ "$bundle_id" != app.adena.Adena ]; then
+            echo "::error::GoogleService-Info.plist is for $bundle_id, not app.adena.Adena"
+            exit 1
+          fi
+
+      - name: Write App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          if [ -z "$ASC_KEY_P8" ]; then
+            echo "::error::ASC_KEY_P8 is not set"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/asc-api-key.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          chmod 600 "$key"
+          echo "ASC_KEY_PATH=$key" >> "$GITHUB_ENV"
+
+      - name: Build and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          BUILD_BASE: ${{ needs.build-number.outputs.base }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ -z "$BUILD_BASE" ]; then
+            echo "::error::build-number did not output a base"
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" -gt 9 ]; then
+            echo "::error::attempt $RUN_ATTEMPT would reuse the next run's build number; start a new run"
+            exit 1
+          fi
+          export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
+          echo "build number $BUILD_NUMBER"
+          xcodebuild -version
+          bundle exec fastlane ios upload
+
+      - name: Remove API key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/asc-api-key.p8"
+
+  android:
+    needs: build-number
+    if: inputs.platform == 'both' || inputs.platform == 'android' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: mobile-release
+    # One upload per store at a time across refs, so the Fastfile's stale-build check sees every earlier upload.
+    concurrency:
+      group: mobile-beta-android
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: packages/adena-mobile
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Before anything reads store credentials; see the header.
+      - name: Check release authorization
+        env:
+          ACTOR: ${{ github.triggering_actor }}
+          REF: ${{ github.ref }}
+          ORG: ${{ github.repository_owner }}
+          SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
+          TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
+          TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+        run: scripts/check-mobile-tag.sh
+
+      - uses: ./.github/actions/setup
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Select server environment
+        env:
+          REF: ${{ github.ref }}
+        run: node scripts/select-server-env.mjs "$REF"
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '17'
+          cache: gradle
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '4.0'
+          bundler-cache: true
+          working-directory: packages/adena-mobile
+
+      # The file is not committed; without it the Google Services plugin is skipped and push is unavailable.
+      - name: Write Firebase config
+        env:
+          CONFIG_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$CONFIG_B64" ]; then
+            echo "::error::GOOGLE_SERVICES_JSON_B64 is not set"
+            exit 1
+          fi
+          printf '%s' "$CONFIG_B64" | base64 --decode > android/app/google-services.json
+          jq -e '.client[].client_info.android_client_info | select(.package_name == "app.adena")' android/app/google-services.json > /dev/null
+
+      - name: Write upload keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_UPLOAD_KEYSTORE_BASE64 is not set"
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/upload.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          echo "ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE=$keystore" >> "$GITHUB_ENV"
+
+      - name: Build and upload to the internal track
+        env:
+          ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_ADENA_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_ADENA_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_RELEASE_STATUS: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+          BUILD_BASE: ${{ needs.build-number.outputs.base }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ -z "$BUILD_BASE" ]; then
+            echo "::error::build-number did not output a base"
+            exit 1
+          fi
+          if [ "$RUN_ATTEMPT" -gt 9 ]; then
+            echo "::error::attempt $RUN_ATTEMPT would reuse the next run's build number; start a new run"
+            exit 1
+          fi
+          export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
+          echo "build number $BUILD_NUMBER"
+          bundle exec fastlane android upload
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore"

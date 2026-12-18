@@ -1,0 +1,16 @@
+{
+  "gnoland-1": {
+    "gno.land/r/gnoland/wugnot.wugnot": "token",
+    "gno.land/r/gnoswap/gns.GNS": "token",
+    "gno.land/r/demo/defi/grc20factory.PERUN": "factory"
+  },
+  "onyx-1": {
+    "gno.land/r/gnoland/wugnot.wugnot": "token",
+    "gno.land/r/gnoswap/gns.GNS": "token"
+  },
+  "dev.gnoswap": {
+    "gno.land/r/gnoland/wugnot.wugnot": "token",
+    "gno.land/r/gnoswap/gns.GNS": "token",
+    "gno.land/r/demo/defi/foo20.FOO": "token"
+  }
+}
