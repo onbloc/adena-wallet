@@ -1,12 +1,10 @@
 import { makeStyles, spacing } from '../../../theme';
 
-// The 394 x 385 hologram sits 52pt below the top edge; the wordmark centre sits 52pt above the screen centre.
+// The 394 x 385 hologram sits 52pt below the top edge; the logo lockup centre sits 69pt above the screen centre.
 export const HOLOGRAM_WIDTH = 394;
 export const HOLOGRAM_HEIGHT = 385;
 const HOLOGRAM_TOP = 52;
-const BRAND_OFFSET = 52;
-
-export const WORDMARK_WIDTH = 223;
+const BRAND_OFFSET = 69;
 
 export const useStyles = makeStyles(() => ({
   hologram: { position: 'absolute', top: HOLOGRAM_TOP, left: 0, right: 0, alignItems: 'center' },
