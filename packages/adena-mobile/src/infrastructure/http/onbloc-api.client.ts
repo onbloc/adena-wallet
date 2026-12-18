@@ -207,6 +207,13 @@ export class OnblocApiClient {
     return data?.items ?? [];
   }
 
+  // Gnoscan's token search: tokens whose name, symbol or realm path contain `keyword`.
+  async searchTokens(apiUrl: string, keyword: string, limit: number): Promise<ListedToken[]> {
+    const data = await this.get<{ items?: ListedToken[] }>(apiUrl, `/v1/tokens?keyword=${encodeURIComponent(keyword)}&limit=${limit}`);
+
+    return data?.items ?? [];
+  }
+
   // null when the API does not know the token.
   async getToken(apiUrl: string, tokenKey: string): Promise<TokenMeta | null> {
     try {

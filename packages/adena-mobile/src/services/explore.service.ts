@@ -6,6 +6,7 @@ import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
 import { stripTokenSequence } from '../repositories/chain/gno/gno-token-key';
 
 export const EXPLORE_ROW_LIMIT = 5;
+export const SEARCH_RESULT_LIMIT = 20;
 
 // "{pkg}.{SYMBOL}.{seq}" → "SYMBOL"; "" when the id does not start with the package path.
 const collectionSymbol = (collectionId: string, packagePath: string): string =>
@@ -56,6 +57,24 @@ export class ExploreService {
         deltaPct: token.deltaPct,
       })),
     };
+  }
+
+  // Gnoscan search over every GRC20 token of the network, beyond the curated registry.
+  async searchTokens(network: Network, keyword: string, limit = SEARCH_RESULT_LIMIT): Promise<Token[]> {
+    const items = await this.api.searchTokens(network.apiUrl as string, keyword, limit);
+
+    return items.map(item => ({
+      id: stripTokenSequence(item.tokenId),
+      networkId: network.id,
+      family: ChainFamily.GNO,
+      type: TokenType.GRC20,
+      name: item.name,
+      symbol: item.symbol,
+      decimals: item.decimals,
+      pkgPath: item.path,
+      imageUrl: item.logoUrl ?? undefined,
+      isNative: false,
+    }));
   }
 
   // Token metadata from the API, for tokens the wallet does not list; null when the API does not know it.

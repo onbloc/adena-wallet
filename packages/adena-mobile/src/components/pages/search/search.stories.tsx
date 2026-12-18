@@ -31,6 +31,11 @@ const meta = {
         { key: 'gno.land/r/gnoswap/gns.GNS', name: 'Gnoswap', symbol: 'GNS', caption: '$481.68K Vol', price: '$0.3851', change: '▼ 1.93%', trend: Trend.NEGATIVE },
       ],
     },
+    favoriteTokens: [
+      { key: 'ugnot', symbol: 'GNOT', price: '$1.24', change: '▼ 0.10%', trend: Trend.NEGATIVE },
+      { key: 'gno.land/r/gnoswap/gns.GNS', symbol: 'GNS', price: '$0.3851', change: '▲ 1.93%', trend: Trend.POSITIVE },
+    ],
+    onOpenFavoriteToken: fn(),
     onOpenTopToken: fn(),
     onOpenToken: fn(),
     onOpenWallet: fn(),
@@ -46,6 +51,8 @@ type Story = StoryObj<typeof meta>;
 export const Results: Story = {};
 
 export const TopTokens: Story = { args: { query: '', searching: false, tokens: [], wallets: [], collections: [] } };
+
+export const NoFavorites: Story = { args: { query: '', searching: false, favoriteTokens: [] } };
 
 export const TopTokensLoading: Story = { args: { query: '', searching: false, topTokens: { supported: true, loading: true, items: [] } } };
 

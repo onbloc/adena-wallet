@@ -8,6 +8,9 @@ import { ChainFamily, Network } from '../../../../src/domain/network';
 import { NftCollection } from '../../../../src/domain/nft';
 import { ManagedToken, Token, TokenSource, TokenType } from '../../../../src/domain/token';
 import { useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
+import { StorageFavoriteRepository } from '../../../../src/repositories/favorite.repository';
+import { FavoriteService } from '../../../../src/services/favorite.service';
+import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
@@ -50,13 +53,17 @@ const setup = async ({
   current = { network: NETWORK },
   findToken = lookupMock(),
   getTokenList = async (): Promise<ManagedToken[]> => [token(NETWORK.id)],
+  searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => []),
+  favoriteTokenIds = [] as string[],
   resolveUsername = jest.fn(async () => {
     throw new Error('not found');
   }) as ResolveUsername,
 } = {}) => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
+  const favoriteService = new FavoriteService(new StorageFavoriteRepository(new MemoryKeyValueStore()));
   const { Wrapper } = createWrapper({
+    favoriteService,
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}`, resolveUsername },
     networkService: { getCurrentNetwork: () => current.network, getNetworks: () => [NETWORK, OTHER, CUSTOM], selectNetwork },
     tokenService: {
@@ -75,12 +82,15 @@ const setup = async ({
       getPreferences: () => ({ hidden: [HIDDEN.packagePath], pinned: [] }),
       getTokenUri: async () => null,
     },
+    exploreService: { isSupported: () => true, searchTokens, getToken: async () => null },
     swapService: { isSupported: () => true, getTokens: async () => [GNS, SWAP_GNOT] },
     priceService: {
       isSupported: () => true,
       getPrices: async () => ({ [`ugnot:${NETWORK.id}`]: { tokenId: 'ugnot', networkId: NETWORK.id, usd: 1.24, change24h: 0.83 } }),
     },
   });
+
+  favoriteTokenIds.forEach(id => favoriteService.toggleToken(NETWORK.id, id));
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const Screen = SearchScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -90,7 +100,7 @@ const setup = async ({
     </SafeAreaProvider>,
   );
 
-  return { navigation, selectNetwork, getCachedTokenList, findToken, resolveUsername, Wrapper };
+  return { navigation, selectNetwork, getCachedTokenList, findToken, resolveUsername, searchTokens, Wrapper };
 };
 
 const type = (value: string): Promise<void> => fireEvent.changeText(screen.getByLabelText('Search tokens, NFTs, and wallets'), value);
@@ -245,6 +255,44 @@ describe('SearchScreen', () => {
     ]);
   });
 
+  it('adds gnoscan hits beyond the loaded registry pages and keeps the ones already listed once', async () => {
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => [REGISTRY_TOKEN, { ...FOO, name: 'Gnoscan Only', symbol: 'GSO' }]);
+    const { navigation } = await setup({ searchTokens });
+
+    await search('realmpath');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gnoscan Only, GSO/ })).toBeTruthy());
+    expect(searchTokens).toHaveBeenCalledWith(NETWORK, 'realmpath');
+    expect(screen.queryAllByRole('button', { name: /^Gnome Token/ })).toHaveLength(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: /Gnoscan Only, GSO/ }));
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: FOO_KEY });
+  });
+
+  it('lists favorite tokens with price and change above the top tokens and opens one', async () => {
+    const { navigation } = await setup({ favoriteTokenIds: ['ugnot'] });
+
+    await waitFor(() => expect(screen.getByText('Favorite tokens')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^GNOT, \$1\.24/ })).toBeTruthy());
+    const tree = JSON.stringify(screen.toJSON());
+
+    expect(tree.indexOf('Favorite tokens')).toBeLessThan(tree.indexOf('Top tokens'));
+    await fireEvent.press(screen.getByRole('button', { name: /^GNOT, \$1\.24/ }));
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: 'ugnot' });
+  });
+
+  it('waits for the gnoscan answer before saying there are no results', async () => {
+    const answer = deferred<Token[]>();
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => answer.promise);
+
+    await setup({ searchTokens });
+    await search('qqqq');
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    await act(async () => answer.resolve([{ ...FOO, name: 'Qqqq Token', symbol: 'QQ' }]));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Qqqq Token, QQ/ })).toBeTruthy());
+    expect(screen.queryByText(/No results for/)).toBeNull();
+  });
+
   it('looks accounts up by address, not by name', async () => {
     const { navigation } = await setup();
 
@@ -304,7 +352,8 @@ describe('SearchScreen', () => {
 
       expect(findToken).toHaveBeenCalledWith(FOO_KEY.toLowerCase(), NETWORK);
       expect(screen.queryByText('Foo Token')).toBeNull();
-      expect(screen.getByText(`No results for "${FOO_KEY.toLowerCase()}"`)).toBeTruthy();
+      // The gnoscan lookup settles first, then the empty state shows.
+      expect(await screen.findByText(`No results for "${FOO_KEY.toLowerCase()}"`)).toBeTruthy();
     });
 
     it('shows the no-result state when the key is not registered or the lookup fails', async () => {
@@ -319,13 +368,13 @@ describe('SearchScreen', () => {
       await setup({ findToken });
       await search(FOO_KEY);
 
-      expect(screen.getByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
+      expect(await screen.findByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
       expect(screen.queryByText('Tokens')).toBeNull();
 
       await search('gno.land/r/demo/broken.BRK');
 
       expect(findToken).toHaveBeenCalledWith('gno.land/r/demo/broken.BRK', NETWORK);
-      expect(screen.getByText('No results for "gno.land/r/demo/broken.BRK"')).toBeTruthy();
+      expect(await screen.findByText('No results for "gno.land/r/demo/broken.BRK"')).toBeTruthy();
     });
 
     it('looks nothing up for text that is not a full key, nor per keystroke', async () => {

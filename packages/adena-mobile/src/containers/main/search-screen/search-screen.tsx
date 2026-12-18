@@ -1,24 +1,27 @@
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import React, { ReactElement, useMemo, useState } from 'react';
 
-import { SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView, TopTokensView } from '../../../components/pages';
+import { FavoriteTokenView, SearchCollectionView, SearchPage, SearchTokenView, SearchWalletView, TopTokensView } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
 import { ChainFamily } from '../../../domain/network';
-import { Token } from '../../../domain/token';
+import { Token, tokenPriceKey } from '../../../domain/token';
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
+import { useFavorites } from '../../../hooks/use-favorites';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
+import { useTokenSearchQuery } from '../../../queries/explore.queries';
 import { useNftCollectionLogos, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { queryKeys } from '../../../queries/query-keys';
-import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
+import { useTokenListQuery, useTokenPricesQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
 import { looksLikeTokenKey, parseRegistryKey } from '../../../repositories/chain/gno/gno-token-key';
 import { looksLikeUsername } from '../../../services/account.service';
 import { NftService } from '../../../services/nft.service';
 import { formatPackagePath, isValidAddress } from '../../../utils/address';
+import { changeTrend, formatTokenChange, formatTokenPriceUSD } from '../../../utils/price';
 
 const SEARCH_DEBOUNCE_MS = 200;
 // Username lookups hit the chain, so they wait for a longer pause in typing (as the view-only flow does).
@@ -44,7 +47,7 @@ const includes = (needle: string, ...values: (string | undefined)[]): boolean =>
 // Before a query: the network's most traded tokens. While typing: wallet tokens, registry tokens, held collections,
 // accounts by address and a gno.land username. A full Gno token key also finds registry tokens beyond the loaded pages.
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
-  const { accountService, addressBookService, chainRegistry, nftService } = useContainer();
+  const { accountService, addressBookService, chainRegistry, exploreService, nftService } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
   const term = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
@@ -78,6 +81,24 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
   const lookedUp = lookup.data && lookup.data.id === tokenKey && lookup.data.networkId === network.id ? lookup.data : undefined;
   const collectionsQuery = useNftCollectionsQuery(account, network);
   const top = useTopTokens(network, TOP_TOKEN_LIMIT, !needle);
+  // Gnoscan finds tokens beyond the registry pages loaded so far.
+  const gnoscanTokens = useTokenSearchQuery(network, needle);
+  const favorites = useFavorites(network.id);
+  const knownTokens = useMemo(() => [...owned, ...registryTokens], [owned, registryTokens]);
+  // Starred tokens the wallet and registry pages do not hold are fetched one by one from the API.
+  const missingFavoriteIds = favorites.tokens.filter(id => !knownTokens.some(token => token.id === id));
+  const fetchedFavorites = useQueries({
+    queries: missingFavoriteIds.map(id => ({
+      queryKey: queryKeys.exploreToken(network.id, id),
+      queryFn: () => exploreService.getToken(network, id),
+      enabled: exploreService.isSupported(network),
+      staleTime: Infinity,
+    })),
+  });
+  const favoriteTokens = favorites.tokens
+    .map(id => knownTokens.find(token => token.id === id) ?? fetchedFavorites[missingFavoriteIds.indexOf(id)]?.data ?? undefined)
+    .filter((token): token is Token => Boolean(token));
+  const favoritePrices = useTokenPricesQuery(network, favoriteTokens);
 
   const tokenResults: SearchResult<SearchTokenView>[] = useMemo(() => {
     if (!needle || !account) {
@@ -88,8 +109,14 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     const unseen = lookedUp && !registryTokens.some(token => token.id === lookedUp.id) ? [lookedUp] : [];
     const notOwned = [...registryTokens, ...unseen].filter(token => !owned.some(own => own.id === token.id));
 
-    return [...owned.map(token => ({ token, inWallet: true })), ...notOwned.map(token => ({ token, inWallet: false }))]
-      .filter(({ token }) => includes(needle, token.name, token.symbol) || token.id === tokenKey)
+    const local = [...owned.map(token => ({ token, inWallet: true })), ...notOwned.map(token => ({ token, inWallet: false }))]
+      .filter(({ token }) => includes(needle, token.name, token.symbol) || token.id === tokenKey);
+    // Gnoscan matches the name, symbol and realm path on the server, so its hits are not filtered again.
+    const remote = (gnoscanTokens.data ?? [])
+      .filter(token => !local.some(entry => entry.token.id === token.id))
+      .map(token => ({ token, inWallet: false }));
+
+    return [...local, ...remote]
       .map(({ token, inWallet }) => ({
         view: {
           key: `token:${token.id}`,
@@ -101,7 +128,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
         },
         destination: { kind: 'token', token, inWallet },
       }));
-  }, [account, lookedUp, needle, owned, registryTokens, tokenKey]);
+  }, [account, gnoscanTokens.data, lookedUp, needle, owned, registryTokens, tokenKey]);
 
   // Accounts have no on-chain names, so lookup is by address: a full address opens any account,
   // a fragment matches the wallet's own accounts and saved contacts.
@@ -170,6 +197,18 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     })),
   };
 
+  const favoriteTokenViews: FavoriteTokenView[] = favoriteTokens.map((token) => {
+    const price = favoritePrices.data?.[tokenPriceKey(token.id, network.id)];
+
+    return {
+      key: token.id,
+      symbol: token.symbol,
+      price: price ? formatTokenPriceUSD(price.usd) : undefined,
+      change: price?.change24h == null ? undefined : formatTokenChange(price.change24h),
+      trend: changeTrend(price?.change24h ?? null),
+    };
+  });
+
   const findDestination = (results: SearchResult<{ key: string }>[], key: string): Destination | undefined =>
     results.find(result => result.view.key === key)?.destination;
 
@@ -214,11 +253,13 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       query={query}
       onChangeQuery={setQuery}
       searching={needle.length > 0}
-      resolving={resolvingUser}
+      resolving={resolvingUser || gnoscanTokens.isFetching}
       tokens={tokenResults.map(result => result.view)}
       wallets={walletResults.map(result => result.view)}
       collections={collections}
       topTokens={topTokens}
+      favoriteTokens={favoriteTokenViews}
+      onOpenFavoriteToken={handleOpenTopToken}
       onOpenToken={handleOpenToken}
       onOpenWallet={handleOpenWallet}
       onOpenCollection={handleOpenCollection}
