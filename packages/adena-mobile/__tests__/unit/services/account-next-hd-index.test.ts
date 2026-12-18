@@ -157,3 +157,43 @@ describe('Adding an account after the next phrase key was imported as a private 
     expect(container.accountService.getKeyAccounts().map(account => account.id)).toEqual([first.id, imported.id, second.id, third.id]);
   });
 });
+
+describe('Skipping an imported phrase key with the HD indexes kept in the vault', () => {
+  const layout = (env: ReturnType<typeof createTestContainer>) =>
+    env.container.accountService.getKeyAccounts().map(account => [account.keyringId, account.hdIndex, account.publicKey]);
+
+  it('records the index that was added, never the skipped one, and rebuilds the same list', async () => {
+    const env = createTestContainer();
+    const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [1] });
+
+    await env.container.walletService.importPrivateKey((await hdKey(0)).privateKey, 'Imported');
+    const added = await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET);
+    const before = layout(env);
+
+    expect(added.hdIndex).toBe(2);
+
+    const next = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: new MemoryKeyValueStore() } });
+
+    await next.container.walletService.unlock(TEST_PASSWORD);
+    // A rebuild groups accounts by keyring, so compare without the list order.
+    expect(layout(next)).toHaveLength(before.length);
+    expect(new Set(layout(next).map(entry => entry.join(':')))).toEqual(new Set(before.map(entry => entry.join(':'))));
+    expect(next.container.accountService.getKeyAccounts().some(account => account.keyringId === first.keyringId && account.hdIndex === 0)).toBe(false);
+  });
+
+  it('adds nothing when the vault write fails, then picks the same index on the next add', async () => {
+    const env = createTestContainer();
+    const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [1] });
+
+    await env.container.walletService.importPrivateKey((await hdKey(0)).privateKey, 'Imported');
+    const before = env.container.accountService.getAccounts();
+    const setItem = env.secureStore.setItem.bind(env.secureStore);
+    const failing = jest.spyOn(env.secureStore, 'setItem').mockRejectedValue(new Error('keychain write failed'));
+
+    await expect(env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET)).rejects.toThrow('keychain write failed');
+    failing.mockImplementation(setItem);
+    expect(env.container.accountService.getAccounts()).toEqual(before);
+
+    expect((await env.container.accountService.createAccount(first.keyringId, KeyringType.HD_WALLET)).hdIndex).toBe(2);
+  });
+});
