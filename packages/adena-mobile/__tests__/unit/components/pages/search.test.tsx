@@ -136,4 +136,15 @@ describe('SearchPage', () => {
     await renderPage(<SearchPage {...props({ favoriteTokens: [{ key: 'ugnot', symbol: 'GNOT', trend: Trend.NEUTRAL }] })} />);
     expect(screen.queryByText('Favorite tokens')).toBeNull();
   });
+
+  it('warns that the remote search failed instead of claiming there are no results, with a retry', async () => {
+    const onRetryRemote = jest.fn();
+
+    await renderPage(<SearchPage {...props({ tokens: [], wallets: [], collections: [], remoteFailed: true, onRetryRemote })} />);
+
+    expect(screen.getByText('Couldn’t search all tokens')).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+    await fireEvent.press(screen.getByTestId('search-retry'));
+    expect(onRetryRemote).toHaveBeenCalledTimes(1);
+  });
 });

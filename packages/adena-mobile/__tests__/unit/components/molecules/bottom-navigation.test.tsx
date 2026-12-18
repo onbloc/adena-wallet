@@ -54,6 +54,13 @@ describe('floating navigation layout', () => {
     expect(result.current).toBe(spacing.space16 + sizes.bottomNavigation + spacing.space24);
   });
 
+  it('lets the destinations shrink with the pill on narrow screens, never below a 44pt target', async () => {
+    await render(<BottomNavigation items={[{ key: 'a', icon: 'home', label: 'Home' }]} selected='a' onSelect={jest.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Home' })).toHaveStyle({ flexShrink: 1, minWidth: sizes.bottomNavigationItemHeight });
+    expect(sizes.bottomNavigationItemHeight).toBeGreaterThanOrEqual(sizes.touchTarget);
+  });
+
   it('keeps every destination at least a 44pt touch target', async () => {
     await render(<BottomNavigation items={[{ key: 'a', icon: 'home', label: 'Home' }]} selected='a' onSelect={jest.fn()} />);
 

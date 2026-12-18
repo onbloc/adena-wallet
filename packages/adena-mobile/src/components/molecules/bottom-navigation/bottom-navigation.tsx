@@ -61,6 +61,7 @@ export const BottomNavigation = <T extends string>({ items, selected, onSelect, 
                 variant={item.key === selected ? 'subtle' : 'plain'}
                 size={sizes.bottomNavigationItemHeight}
                 width={sizes.bottomNavigationItemWidth}
+                shrinkable
                 disabled={item.disabled}
                 onPress={handlePress}
               />

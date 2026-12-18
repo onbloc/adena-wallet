@@ -16,6 +16,8 @@ export interface IconButtonProps {
   size?: number;
   // Wider than tall when set; defaults to `size`.
   width?: number;
+  // Lets the button shrink in a tight row, down to a square of `size`.
+  shrinkable?: boolean;
   // Defaults to 24, or 20 below the 44pt target.
   iconSize?: number;
   testID?: string;
@@ -37,6 +39,7 @@ export const IconButton = ({
   disabled = false,
   size = sizes.touchTarget,
   width = size,
+  shrinkable = false,
   iconSize = size < sizes.touchTarget ? 20 : sizes.icon,
   testID,
 }: IconButtonProps): ReactElement => {
@@ -49,6 +52,7 @@ export const IconButton = ({
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [
     styles.base,
     { width, height: size },
+    shrinkable && { flexShrink: 1, minWidth: size },
     {
       backgroundColor: disabled
         ? variant === 'plain' ? 'transparent' : colors.action.disabled

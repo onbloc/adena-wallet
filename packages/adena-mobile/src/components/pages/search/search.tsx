@@ -3,7 +3,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, IconButton, Text } from '../../atoms';
+import { Avatar, Button, IconButton, Text } from '../../atoms';
 import { AssetRow, AssetRowSkeleton, EmptyState, InlineAlert, ListRow, NftImage, Screen, SearchField, SectionLabel, TokenImage } from '../../molecules';
 import { Trend } from '../../view-models';
 import { styles, useStyles } from './search.styles';
@@ -77,6 +77,9 @@ export interface SearchPageProps {
   searching: boolean;
   // A username lookup is still pending, so "No results" waits for it.
   resolving?: boolean;
+  // The remote token search failed, so the results may be incomplete.
+  remoteFailed?: boolean;
+  onRetryRemote?: () => void;
   tokens: SearchTokenView[];
   wallets: SearchWalletView[];
   collections: SearchCollectionView[];
@@ -247,7 +250,13 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
       />
       {!props.searching && <FavoriteTokens tokens={props.favoriteTokens} onOpen={props.onOpenFavoriteToken} />}
       {!props.searching && <TopTokens topTokens={props.topTokens} onOpen={props.onOpenTopToken} />}
-      {props.searching && empty && !props.resolving && (
+      {props.searching && props.remoteFailed && (
+        <View style={styles.section}>
+          <InlineAlert tone='warning' title='Couldn’t search all tokens' description='Showing results from your wallet only.' />
+          {props.onRetryRemote && <Button label='Try again' tone='secondary' size='compact' fullWidth={false} onPress={props.onRetryRemote} testID='search-retry' />}
+        </View>
+      )}
+      {props.searching && empty && !props.resolving && !props.remoteFailed && (
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (

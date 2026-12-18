@@ -293,6 +293,61 @@ describe('SearchScreen', () => {
     expect(screen.queryByText(/No results for/)).toBeNull();
   });
 
+  it('keeps wallet addresses out of the gnoscan token search', async () => {
+    const { searchTokens } = await setup();
+
+    await search(CONTACT_ADDRESS);
+    expect(await screen.findByRole('button', { name: 'g1jg8m...fvsqf5, Contact · Gnad' })).toBeTruthy();
+    expect(searchTokens).not.toHaveBeenCalled();
+
+    await search('gnome');
+    expect(searchTokens).toHaveBeenCalledWith(NETWORK, 'gnome');
+  });
+
+  it('hides the previous term\'s gnoscan rows as soon as the input changes', async () => {
+    const searchTokens = jest.fn(async (_network: Network, keyword: string): Promise<Token[]> => (keyword === 'foo' ? [{ ...FOO, name: 'Gnoscan Foo', symbol: 'GF' }] : []));
+
+    await setup({ searchTokens });
+    await search('foo');
+    expect(await screen.findByRole('button', { name: /Gnoscan Foo, GF/ })).toBeTruthy();
+
+    // Before the debounce fires, the old remote row must not stay tappable under the new input.
+    await type('bar');
+    expect(screen.queryByRole('button', { name: /Gnoscan Foo, GF/ })).toBeNull();
+  });
+
+  it('shows a retryable error instead of "No results" when gnoscan fails, keeping local results', async () => {
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => {
+      throw new Error('gnoscan down');
+    });
+
+    await setup({ searchTokens });
+    await search('gnome');
+
+    expect(await screen.findByText('Couldn’t search all tokens')).toBeTruthy();
+    // Wallet and registry matches stay visible.
+    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    await search('zzzz');
+    expect(await screen.findByText('Couldn’t search all tokens')).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    const calls = searchTokens.mock.calls.length;
+
+    await fireEvent.press(screen.getByTestId('search-retry'));
+    await waitFor(() => expect(searchTokens.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  it('keeps a starred token that only the exact registry lookup can resolve', async () => {
+    const findToken = lookupMock(async tokenId => (tokenId === FOO_KEY ? FOO : null));
+
+    await setup({ findToken, favoriteTokenIds: [FOO_KEY] });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /^FOO/ })).toBeTruthy());
+    expect(findToken).toHaveBeenCalledWith(FOO_KEY, NETWORK);
+  });
+
   it('looks accounts up by address, not by name', async () => {
     const { navigation } = await setup();
 
