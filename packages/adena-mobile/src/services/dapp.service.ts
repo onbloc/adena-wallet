@@ -172,30 +172,42 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
     && new BigNumber(fee.amount).gt(new BigNumber(estimate.amount).times(DAPP_FEE_WARNING_MULTIPLIER)));
 };
 
-// Coins in `denom` the messages move out of the signer: a bank send's amount, a call/run/package's send.
+// What the messages move out of the signer in `denom`: a bank send's amount, a call/run/package's send.
+// `net` is what leaves for good; `peak` is the most the balance must cover at one point, since a send to the signer
+// is only a temporary debit that the next message can spend again.
 // Counting stops after the first VM message: it may pay the signer back (e.g. a wugnot withdraw), so what later
 // messages send is not known to exceed the starting balance; the simulation already ran them in order.
-const spentIn = (messages: unknown[], denom: string): string => {
-  let total = new BigNumber(0);
+const spentIn = (messages: unknown[], denom: string, signer: string): { net: BigNumber; peak: BigNumber } => {
+  let net = new BigNumber(0);
+  let peak = new BigNumber(0);
 
   for (const message of messages) {
-    const { type, value } = message as { type?: unknown; value?: { amount?: unknown; send?: unknown } };
+    const { type, value } = message as { type?: unknown; value?: { amount?: unknown; send?: unknown; to_address?: unknown } };
     const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
+    let amount = new BigNumber(0);
 
     for (const coin of coins.split(',')) {
       const parsed = parseCoin(coin.trim());
 
       if (parsed?.denom === denom) {
-        total = total.plus(parsed.amount);
+        amount = amount.plus(parsed.amount);
       }
     }
+
+    if (type === GnoMessageType.BANK_MSG_SEND && value?.to_address === signer) {
+      peak = BigNumber.max(peak, net.plus(amount));
+      continue;
+    }
+
+    net = net.plus(amount);
+    peak = BigNumber.max(peak, net);
 
     if (type !== GnoMessageType.BANK_MSG_SEND) {
       break;
     }
   }
 
-  return total.toFixed(0);
+  return { net, peak };
 };
 
 export interface DappRequestContext {
@@ -486,14 +498,17 @@ export class DappService {
 
   // The fee token must cover the fee, the storage deposit (or a margin when unknown) and any of it the messages send.
   // Reads the balance only, so the review can run it again (e.g. after a top-up) without simulating again.
-  async checkFunds(reviewed: ReviewedDappTransaction, { account, network }: DappRequestContext): Promise<void> {
+  async checkFunds(reviewed: ReviewedDappTransaction, { account, network, address }: DappRequestContext): Promise<void> {
     const { draft } = reviewed;
     const denom = network.feeToken.denom;
-    const spent = spentIn(draft.messages, denom);
+    const deposit = storageDepositOf(reviewed);
+    const { net, peak } = spentIn(draft.messages, denom, address);
+    // The deposit is locked with the last counted message, so a temporary debit earlier on only needs the rest of the peak.
+    const spent = BigNumber.max(net, peak.minus(deposit ?? '0')).toFixed(0);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
     const transfer = feeToken && spent !== '0' ? { token: feeToken, amount: spent } : undefined;
 
-    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, storageDepositOf(reviewed));
+    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, deposit);
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {

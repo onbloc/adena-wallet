@@ -213,6 +213,35 @@ describe('dApp storage deposit', () => {
       expect(await codeOf(() => service.checkFunds(sends.prepared, sends.context))).toBe('INSUFFICIENT_BALANCE');
     });
 
+    it('treats a send to the signer as a temporary debit, tracking the peak balance in message order', async () => {
+      const { gno, service, address, call, bankSend, txRequest, prepare } = await setup();
+      const self = (amount: string) => ({ ...bankSend(amount), value: { ...bankSend(amount).value, to_address: address } });
+      const feeOf = (prepared: { draft: { fee: { gasFee: string } } }) => Number(prepared.draft.fee.gasFee.replace('ugnot', ''));
+      const covers = async (messages: unknown[], extra: number, deposit?: string) => {
+        if (deposit) {
+          gno.state.simulate = withDeposit(deposit);
+        }
+
+        const { context, prepared } = await prepare(txRequest({ messages: messages as never }));
+
+        gno.state.balances[context.address] = `${feeOf(prepared) + extra}ugnot`;
+        return codeOf(() => service.checkFunds(prepared, context));
+      };
+
+      // Self-send first: only 800 leaves for good, so fee + 800 is enough.
+      expect(await covers([self('800ugnot'), bankSend('800ugnot')], 800)).toBeUndefined();
+      expect(await covers([self('800ugnot'), bankSend('800ugnot')], 799)).toBe('INSUFFICIENT_BALANCE');
+      // Self-send after the other send: the 800 debited first must still be there to send 800 again.
+      expect(await covers([bankSend('800ugnot'), self('800ugnot')], 1600)).toBeUndefined();
+      expect(await covers([bankSend('800ugnot'), self('800ugnot')], 1599)).toBe('INSUFFICIENT_BALANCE');
+      // A self-send alone needs its amount at that point, though nothing leaves.
+      expect(await covers([self('800ugnot')], 800)).toBeUndefined();
+      expect(await covers([self('800ugnot')], 799)).toBe('INSUFFICIENT_BALANCE');
+      // The deposit is locked later, so it does not stack on the earlier peak.
+      expect(await covers([self('800ugnot'), call()], 1000, '1000ugnot')).toBeUndefined();
+      expect(await covers([self('1500ugnot'), call()], 1499, '1000ugnot')).toBe('INSUFFICIENT_BALANCE');
+    });
+
     it('needs no margin for bank-only requests, whose deposit is a known zero', async () => {
       const { gno, service, bankSend, txRequest, prepare } = await setup();
       const { context, prepared } = await prepare(txRequest({ messages: [bankSend('5000ugnot')] }));
