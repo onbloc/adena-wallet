@@ -4,7 +4,7 @@ import { useWindowDimensions, View } from 'react-native';
 import { assets } from '../../../assets';
 import { Button, Text, Wordmark } from '../../atoms';
 import { Screen } from '../../molecules';
-import { HOLOGRAM_HEIGHT, HOLOGRAM_WIDTH, useStyles, WORDMARK_WIDTH } from './welcome.styles';
+import { HOLOGRAM_HEIGHT, HOLOGRAM_WIDTH, useStyles } from './welcome.styles';
 
 export interface WelcomePageProps {
   onCreateWallet: () => void;
@@ -28,7 +28,7 @@ export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpe
             <Hologram width={HOLOGRAM_WIDTH} height={HOLOGRAM_HEIGHT} />
           </View>
           <View style={styles.brand}>
-            <Wordmark width={WORDMARK_WIDTH} />
+            <Wordmark />
           </View>
         </View>
       )}

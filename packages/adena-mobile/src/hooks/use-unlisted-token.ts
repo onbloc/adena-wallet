@@ -20,7 +20,7 @@ export interface UnlistedToken {
 }
 
 // Display metadata only; the DEX's own fields stay out of the token.
-const toToken = ({ swapPath: _swapPath, verified: _verified, priceUsd: _priceUsd, volume24hUsd: _volume, ...token }: SwapToken): Token => token;
+export const toDexToken = ({ swapPath: _swapPath, verified: _verified, priceUsd: _priceUsd, volume24hUsd: _volume, ...token }: SwapToken): Token => token;
 
 // A token the wallet does not list (e.g. opened from Search): registry metadata first, then the network's DEX list
 // (the source of Search and Home recommendations), then the API's.
@@ -40,7 +40,7 @@ export const useUnlistedToken = (account: Account | null, network: Network, toke
   const dexToken = useMemo(() => {
     const match = dex.data?.find(item => item.id === tokenId && item.networkId === network.id);
 
-    return match ? toToken(match) : undefined;
+    return match ? toDexToken(match) : undefined;
   }, [dex.data, network.id, tokenId]);
   const dexLoading = dexEnabled && dex.isPending && dex.fetchStatus !== 'idle';
   const api = useExploreTokenQuery(network, tokenId, unregistered && !dexLoading && !dexToken);

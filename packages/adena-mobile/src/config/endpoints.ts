@@ -34,4 +34,5 @@ export const ADENA_LINKS = {
   privacyPolicy: 'https://adena.app/privacy',
   termsOfService: 'https://adena.app/terms',
   help: 'https://docs.adena.app/resources/faq',
+  revealSeedPhrase: 'https://docs.adena.app/user-guide/sidebar-menu/settings/security-and-privacy/reveal-seed-phrase',
 } as const;

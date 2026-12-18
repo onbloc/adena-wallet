@@ -1,9 +1,9 @@
 import React, { ReactElement, ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { LocalTokenIcon } from '../../../domain/token';
 import { formatAddress } from '../../../utils/address';
-import { Avatar, IconButton, Text } from '../../atoms';
+import { Avatar, Button, IconButton, Text } from '../../atoms';
 import { AssetRow, AssetRowSkeleton, EmptyState, InlineAlert, ListRow, NftImage, Screen, SearchField, SectionLabel, TokenImage } from '../../molecules';
 import { Trend } from '../../view-models';
 import { styles, useStyles } from './search.styles';
@@ -53,6 +53,15 @@ export interface TopTokenRowView {
   trend: Trend;
 }
 
+// A starred token: symbol, price and 24h change.
+export interface FavoriteTokenView {
+  key: string;
+  symbol: string;
+  price?: string;
+  change?: string;
+  trend: Trend;
+}
+
 export interface TopTokensView {
   // False when the network has no DEX data to rank tokens by.
   supported: boolean;
@@ -68,10 +77,16 @@ export interface SearchPageProps {
   searching: boolean;
   // A username lookup is still pending, so "No results" waits for it.
   resolving?: boolean;
+  // The remote token search failed, so the results may be incomplete.
+  remoteFailed?: boolean;
+  onRetryRemote?: () => void;
   tokens: SearchTokenView[];
   wallets: SearchWalletView[];
   collections: SearchCollectionView[];
   topTokens: TopTokensView;
+  // Shown above the top tokens while the query is empty.
+  favoriteTokens: FavoriteTokenView[];
+  onOpenFavoriteToken: (key: string) => void;
   onOpenToken: (key: string) => void;
   onOpenWallet: (key: string) => void;
   onOpenCollection: (key: string) => void;
@@ -153,6 +168,36 @@ const CollectionRow = ({ collection, onOpen }: { collection: SearchCollectionVie
   );
 };
 
+const CHANGE_COLORS = { [Trend.POSITIVE]: 'success', [Trend.NEGATIVE]: 'error', [Trend.NEUTRAL]: 'secondary' } as const;
+
+const FavoriteTokens = ({ tokens, onOpen }: { tokens: FavoriteTokenView[]; onOpen: (key: string) => void }): ReactElement | null => {
+  const cardStyles = useStyles();
+
+  if (tokens.length === 0) {
+    return null;
+  }
+
+  return (
+    <Section title='Favorite tokens'>
+      <ScrollView horizontal keyboardShouldPersistTaps='handled' showsHorizontalScrollIndicator={false} contentContainerStyle={cardStyles.favoriteCards} testID='search-favorite-tokens'>
+        {tokens.map(token => (
+          <Pressable
+            key={token.key}
+            accessibilityRole='button'
+            accessibilityLabel={[token.symbol, token.price, token.change].filter(Boolean).join(', ')}
+            onPress={() => onOpen(token.key)}
+            style={({ pressed }) => [cardStyles.favoriteCard, pressed && cardStyles.pressed]}
+          >
+            <Text variant='row' numberOfLines={1}>{token.symbol}</Text>
+            <Text variant='title' tabular numberOfLines={1} adjustsFontSizeToFit>{token.price ?? '–'}</Text>
+            {token.change && <Text variant='meta' color={CHANGE_COLORS[token.trend]} tabular>{token.change}</Text>}
+          </Pressable>
+        ))}
+      </ScrollView>
+    </Section>
+  );
+};
+
 const TopTokens = ({ topTokens, onOpen }: { topTokens: TopTokensView; onOpen: (key: string) => void }): ReactElement => {
   if (!topTokens.supported) {
     return <EmptyState title='Search tokens and wallets' description='Find tokens and NFT collections by name or symbol, or look up any wallet by its address.' />;
@@ -203,8 +248,15 @@ export const SearchPage = (props: SearchPageProps): ReactElement => {
         trailing={props.query.length === 0 && <IconButton icon='close' accessibilityLabel='Close search' onPress={props.onBack} testID='search-close' />}
         testID='search-input'
       />
+      {!props.searching && <FavoriteTokens tokens={props.favoriteTokens} onOpen={props.onOpenFavoriteToken} />}
       {!props.searching && <TopTokens topTokens={props.topTokens} onOpen={props.onOpenTopToken} />}
-      {props.searching && empty && !props.resolving && (
+      {props.searching && props.remoteFailed && (
+        <View style={styles.section}>
+          <InlineAlert tone='warning' title='Couldn’t search all tokens' description='Showing results from your wallet only.' />
+          {props.onRetryRemote && <Button label='Try again' tone='secondary' size='compact' fullWidth={false} onPress={props.onRetryRemote} testID='search-retry' />}
+        </View>
+      )}
+      {props.searching && empty && !props.resolving && !props.remoteFailed && (
         <EmptyState title={`No results for "${props.query.trim()}"`} description='Check the spelling or the address, or switch networks.' />
       )}
       {props.searching && props.tokens.length > 0 && (

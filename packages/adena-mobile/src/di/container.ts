@@ -20,6 +20,7 @@ import { StorageCloudBackupStateRepository } from '../repositories/cloud-backup/
 import { CloudBackupProvider, CloudBackupStore } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
 import { StorageConnectedAppRepository } from '../repositories/connected-app.repository';
+import { StorageFavoriteRepository } from '../repositories/favorite.repository';
 import { DexMarketDataRepository, MarketDataRepository } from '../repositories/market-data.repository';
 import { StorageNetworkRepository } from '../repositories/network.repository';
 import { StorageNftPreferenceRepository } from '../repositories/nft-preference.repository';
@@ -48,6 +49,7 @@ import { CloudBackupService } from '../services/cloud-backup.service';
 import { ConnectedAppService } from '../services/connected-app.service';
 import { DappService } from '../services/dapp.service';
 import { ExploreService } from '../services/explore.service';
+import { FavoriteService } from '../services/favorite.service';
 import { HapticEngine, HapticsService, NOOP_HAPTIC_ENGINE } from '../services/haptics.service';
 import { KeyringSession } from '../services/keyring-session';
 import { LedgerService, LedgerTiming } from '../services/ledger.service';
@@ -144,6 +146,7 @@ export interface Services {
   dappService: DappService;
   connectedAppService: ConnectedAppService;
   preferenceService: PreferenceService;
+  favoriteService: FavoriteService;
   migrationService: MigrationService;
   cloudBackupService: CloudBackupService;
   backupReminder: BackupReminder;
@@ -277,6 +280,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
         () => ledgerService.available,
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
+    favoriteService: overrides.favoriteService ?? new FavoriteService(new StorageFavoriteRepository(keyValueStore)),
     migrationService,
     cloudBackupService,
     backupReminder,

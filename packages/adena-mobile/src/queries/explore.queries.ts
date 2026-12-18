@@ -20,6 +20,19 @@ export const useExploreTokenQuery = (network: Network, tokenId: string, enabled:
   });
 };
 
+// Gnoscan token search for a typed term; idle while the term is empty or the network has no API.
+export const useTokenSearchQuery = (network: Network, keyword: string): UseQueryResult<Token[], Error> => {
+  const { exploreService } = useContainer();
+
+  return useQuery({
+    queryKey: queryKeys.exploreTokenSearch(network.id, keyword),
+    queryFn: () => exploreService.searchTokens(network, keyword),
+    enabled: keyword.length > 0 && exploreService.isSupported(network),
+    staleTime: 30_000,
+    retry: false,
+  });
+};
+
 // Every item of a collection, with its owner; for collections opened from Search.
 export const useCollectionItemsQuery = (network: Network, collection: NftCollection, enabled: boolean): UseInfiniteQueryResult<InfiniteData<Page<ExploreNftItem>, unknown>, Error> => {
   const { exploreService } = useContainer();

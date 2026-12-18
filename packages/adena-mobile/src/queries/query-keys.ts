@@ -38,6 +38,7 @@ export const queryKeys = {
   marketData: (networkId: string, tokenId: string, range: string) => [...queryKeys.all, 'market', networkId, tokenId, range] as const,
   tokenInfo: (networkId: string, tokenId: string) => [...queryKeys.all, 'token-info', networkId, tokenId] as const,
   exploreToken: (networkId: string, tokenId: string) => [...queryKeys.all, 'explore', 'token', networkId, tokenId] as const,
+  exploreTokenSearch: (networkId: string, keyword: string) => [...queryKeys.all, 'explore', 'token-search', networkId, keyword] as const,
   collectionItems: (networkId: string, collectionId: string) => [...queryKeys.all, 'explore', 'collection-items', networkId, collectionId] as const,
   // Any address, e.g. a profile opened from Search; separate from the wallet's own account caches.
   addressHoldings: (networkId: string, address: string) => [...queryKeys.balances(), 'address', networkId, address] as const,

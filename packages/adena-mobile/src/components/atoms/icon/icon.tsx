@@ -45,6 +45,7 @@ import {
   Share2,
   Shield,
   SquarePen,
+  Star,
   Trash2,
   TriangleAlert,
   User,
@@ -55,6 +56,10 @@ import React, { ReactElement } from 'react';
 
 import { sizes, useThemeColors } from '../../../theme';
 import { GlyphProps, TokenSwapGlyph } from './token-swap-glyph';
+
+const StarFilledGlyph = ({ size, color, strokeWidth }: GlyphProps): ReactElement => (
+  <Star size={size} color={color} fill={color} strokeWidth={strokeWidth} />
+);
 
 // 13 guide icon families plus wallet-specific glyphs, all on a 24px / 2px-stroke grid.
 const ICONS = {
@@ -109,6 +114,9 @@ const ICONS = {
   help: CircleHelp,
   document: FileText,
   edit: SquarePen,
+  star: Star,
+  // Filled by the same stroke color, for a starred state.
+  starFilled: StarFilledGlyph,
 } satisfies Record<string, LucideIcon | ((props: GlyphProps) => ReactElement)>;
 
 export type IconName = keyof typeof ICONS;

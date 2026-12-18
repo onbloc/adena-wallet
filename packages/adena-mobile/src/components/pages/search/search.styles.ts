@@ -1,6 +1,6 @@
 import { StyleSheet } from 'react-native';
 
-import { makeStyles, spacing } from '../../../theme';
+import { makeStyles, radius, spacing } from '../../../theme';
 
 export const styles = StyleSheet.create({
   section: { gap: spacing.space8 },
@@ -21,4 +21,13 @@ export const useStyles = makeStyles(colors => ({
   },
   resultTexts: { flex: 1, gap: spacing.space4 },
   pressed: { opacity: 0.6 },
+  // Cards side by side; a third one scrolls in from the right edge.
+  favoriteCards: { gap: spacing.space12 },
+  favoriteCard: {
+    width: 168,
+    gap: spacing.space16,
+    padding: spacing.space16,
+    borderRadius: radius.surface,
+    backgroundColor: colors.background.subtle,
+  },
 }));
