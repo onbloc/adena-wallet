@@ -1,11 +1,14 @@
+import { toHex } from '@cosmjs/encoding';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { AddWalletScreen } from '../../../src/containers/main/add-wallet-screen';
+import { deriveKeyPair } from '../../../src/crypto/key-pair';
 import { KeyringType } from '../../../src/crypto/keyring';
+import { mnemonicToSeed } from '../../../src/crypto/mnemonic';
 import { isKeyAccount, SecretImportMode } from '../../../src/domain/account';
 import { useToastStore } from '../../../src/stores/toast.store';
 import { renderScreen, resetStores, setupWallet, toastMessage } from '../../helpers/render-screen';
-import { TEST_PASSWORD } from '../../helpers/test-container';
+import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
 const PRIVATE_KEY = '01'.repeat(32);
 const WATCHED = 'g1manfred47kzduec920z88wfr64ylksmdcedlf5';
@@ -59,6 +62,24 @@ describe('AddWalletScreen', () => {
     const current = env.container.accountService.getCurrentAccount();
 
     expect(isKeyAccount(current) && current.keyringId).toBe(account.keyringId);
+  });
+
+  it('adds the next phrase account when the following index was imported as a private key', async () => {
+    const env = createTestContainer();
+    const first = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [1] });
+
+    await env.container.walletService.importPrivateKey(toHex(deriveKeyPair(await mnemonicToSeed(TEST_MNEMONIC), 0).privateKey));
+    env.container.accountService.selectAccount(first.id);
+    const { navigation } = await renderScreen(AddWalletScreen, { env });
+
+    await fireEvent.press(screen.getByTestId('add-wallet-create'));
+
+    await waitFor(() => expect(env.container.accountService.getKeyAccounts()).toHaveLength(3));
+    const created = env.container.accountService.getCurrentAccount();
+
+    expect(isKeyAccount(created) && [created.keyringId, created.hdIndex]).toEqual([first.keyringId, 2]);
+    expect(useToastStore.getState().toast?.tone).toBe('success');
+    expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
   it('sends the user to import a phrase when there is no HD keyring', async () => {
