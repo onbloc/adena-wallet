@@ -570,7 +570,14 @@ describe('SwapScreen', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Buy amount' }));
       await typeAmount('1');
       await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
-      const message = await confirmAndRead();
+      await press('Review');
+      await screen.findByText('You’re swapping', undefined, LOOKUP);
+      // The card names the GNOT Withdraw unwraps, not the router's 1 GNOT target.
+      expect(screen.getByLabelText(/^You receive, 0\.999997 GNOT/)).toBeTruthy();
+      expect(screen.getByText(/At least 0\.999997 GNOT arrives as GNOT/)).toBeTruthy();
+      await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
+      await waitFor(() => expect(toastMessage()).toMatch(/^Swapped /), LOOKUP);
+      const message = toastMessage();
       const signed = await prepare.mock.results.at(-1)!.value;
 
       // The requested 1 GNOT less the router's per-hop rounding tolerance (3 hops) is what Withdraw unwraps.
@@ -590,6 +597,7 @@ describe('SwapScreen', () => {
       await within(screen.getByTestId('swap-sell')).findByText('0.962929', undefined, LOOKUP);
       await press('Review');
       await screen.findByText('You’re swapping', undefined, LOOKUP);
+      expect(screen.getByLabelText(/^You receive, 1 GNOT/)).toBeTruthy();
       expect(screen.getByText(/At least 1 GNOT arrives as GNOT/)).toBeTruthy();
       await fireEvent.press(await screen.findByTestId('review-confirm', undefined, LOOKUP));
       await waitFor(() => expect(toastMessage()).toMatch(/^Swapped /), LOOKUP);

@@ -629,6 +629,45 @@ describe('SwapService', () => {
       });
     });
 
+    // No Withdraw unwraps a token output, so the router's one-unit-per-hop tolerance still applies to it.
+    describe('GNOT -> GRC20 through a single pool', () => {
+      const direct = { ...routeOutMainnet, estimatedRoutes: [{ ...routeOutMainnet.estimatedRoutes[1], quote: 100 }] };
+      const dry = (out: string): string => `("962929" string)\n("${out}" string)\n(undefined)`;
+      const quoteDirect = async (drySwap: GnoswapFakeOptions['drySwap']) => {
+        const env = await setup({ route: direct, drySwap });
+        const quote = await env.service.getQuote({ network: env.network, input: env.gnot, output: env.gns, exactType: 'EXACT_OUT', amount: '4000000' });
+
+        return { ...env, quote };
+      };
+
+      it('quotes a dry run one unit under the target and refuses two units under', async () => {
+        const { quote } = await quoteDirect(dry('3999999'));
+
+        expect(quote.routes.map(route => route.hops.length)).toEqual([1]);
+        const env = await setup({ route: direct, drySwap: dry('3999998') });
+
+        await expectCode(env.service.getQuote({ network: env.network, input: env.gnot, output: env.gns, exactType: 'EXACT_OUT', amount: '4000000' }), AppErrorCode.SWAP_NO_ROUTE);
+      });
+
+      it('signs when the fresh dry run lands one unit under the target', async () => {
+        const outputs = ['4000000', '3999999'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => dry(outputs.shift() ?? '3999999'));
+        const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+        expect(env.gno.state.broadcasts).toHaveLength(1);
+      });
+
+      it('refuses to sign when the fresh dry run lands two units under the target', async () => {
+        const outputs = ['4000000', '3999998'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => dry(outputs.shift() ?? '3999998'));
+        const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await expectCode(service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' }), AppErrorCode.SWAP_PRICE_MOVED);
+        expect(env.gno.state.broadcasts).toHaveLength(0);
+      });
+    });
+
     it('GRC20 -> GNOT over a multi-hop split still signs a fresh dry run within the tolerance and unwraps the guaranteed output', async () => {
       const outputs = ['1000000', '999998'];
       const { service, network, account, gnot, gns, env } = await setup({ route: routeOutToGnot, grc20Balances: { [GNS]: '100000000' }, drySwap: () => `("4100000" string)\n("${outputs.shift() ?? '999998'}" string)\n(undefined)` });
