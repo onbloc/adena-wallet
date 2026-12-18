@@ -352,5 +352,29 @@ describe('DappService while it settles earlier txs before signing', () => {
       expect(outcome).toBe('PREVIOUS_TRANSACTION_PENDING');
       expect(gno.state.broadcasts).toEqual([]);
     });
+
+    it('does not read the balance while the wait timed out with a record still pending', async () => {
+      const { container, gno, account, network, run } = await approvalWith();
+      const assets = container.chainRegistry.assets(network);
+      const getBalances = assets.getBalances.bind(assets);
+      const read = jest.spyOn(assets, 'getBalances').mockImplementation(async (...args) => {
+        const balances = await getBalances(...args);
+
+        // The slow reconcile settles the earlier send while the balance read is in flight.
+        container.pendingBroadcastRepository.remove(account.id, network.chainId, 'EARLIER');
+        return balances;
+      });
+
+      container.pendingBroadcastRepository.add({ hashes: ['EARLIER'], accountId: account.id, chainId: network.chainId, createdAt: 0, sequence: '3' });
+      jest.spyOn(container.transactionService, 'reconcilePending').mockReturnValue(new Promise(() => undefined));
+
+      const approval = run().then(() => 'answered', (error: unknown) => (isAppError(error) ? error.code : error));
+
+      await jest.advanceTimersByTimeAsync(DAPP_SETTLE_TIMEOUT_MS);
+
+      expect(await approval).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(read).not.toHaveBeenCalled();
+      expect(gno.state.broadcasts).toEqual([]);
+    });
   });
 });

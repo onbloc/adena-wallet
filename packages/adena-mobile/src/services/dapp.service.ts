@@ -577,6 +577,9 @@ export class DappService {
       // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
       // unresolved, a failed check or a slow one keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
       await settleWithin(this.transactionService.reconcilePending(account, network), DAPP_SETTLE_TIMEOUT_MS);
+      // A record still pending (e.g. the wait above timed out) could be settled mid-read and leave a pre-settlement
+      // balance, so refuse before reading; with none, nothing can clear during the read.
+      this.transactionService.assertNoPendingBroadcast(account, network);
       // Read after the reconcile, so an earlier send that just committed is already out of the balance.
       await this.checkFunds(reviewed, context);
       this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);

@@ -710,7 +710,8 @@ export class TransactionService {
     }
   }
 
-  private assertNoPendingBroadcast(account: Account, network: Network): void {
+  // Public so a flow can refuse before its own slow reads, not only when signing.
+  assertNoPendingBroadcast(account: Account, network: Network): void {
     if (this.pendingBroadcasts.list(account.id, network.chainId).length > 0) {
       throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_PENDING_MESSAGE);
     }
