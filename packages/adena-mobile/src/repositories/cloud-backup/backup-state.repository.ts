@@ -14,10 +14,9 @@ export interface CloudBackupState {
   privateKeyCount: number;
   // Written on this device but not confirmed uploaded yet (iCloud uploads in the background).
   uploading?: boolean;
-  // Older versions this write replaced, removed once it is confirmed uploaded; kept until each removal succeeds.
-  supersededFiles?: string[];
-  // The newest version this write replaced (kept as a fallback); only revisions below it are removed.
-  supersededBefore?: number;
+  // Versions that existed before this write; once it is confirmed uploaded, those older than the newest
+  // readable, uploaded one (the fallback) are removed. Kept until that pass completes.
+  previousFiles?: string[];
 }
 
 export interface CloudBackupStateRepository {
@@ -90,13 +89,13 @@ export class StorageCloudBackupStateRepository implements CloudBackupStateReposi
       return null;
     }
 
-    const { supersededFiles, supersededBefore, ...rest } = state;
+    const { previousFiles, ...rest } = state;
 
     return {
       ...rest,
       // Records saved before revisions existed read as revision 0.
       revision: typeof state.revision === 'number' && Number.isSafeInteger(state.revision) ? state.revision : 0,
-      ...(isFileList(supersededFiles) && supersededFiles.length > 0 && Number.isSafeInteger(supersededBefore) && { supersededFiles, supersededBefore }),
+      ...(isFileList(previousFiles) && previousFiles.length > 0 && { previousFiles }),
     };
   }
 }

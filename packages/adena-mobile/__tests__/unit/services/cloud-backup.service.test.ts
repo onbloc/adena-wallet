@@ -468,13 +468,13 @@ describe('CloudBackupService', () => {
     expect(await service.getStatus()).toMatchObject({ kind: 'backedUp', fileName: legacy });
     expect(await service.getStatus()).not.toHaveProperty('remoteChange');
 
-    // The next write goes to a new version and keeps the old file until a later write replaces both.
+    // The next writes go to new versions; the fixed-name file is never pruned, as an older install can still rewrite it.
     await createOn(service, NEW_WALLET_PASSWORD);
     expect(target.cloudBackupStore.files.has(legacy)).toBe(true);
     expect(await service.getStatus()).not.toHaveProperty('remoteChange');
     await createOn(service, NEW_WALLET_PASSWORD);
-    expect(target.cloudBackupStore.files.has(legacy)).toBe(false);
-    expect(revisionsIn(target.cloudBackupStore)).toEqual([2, 3]);
+    expect(target.cloudBackupStore.files.has(legacy)).toBe(true);
+    expect(revisionsIn(target.cloudBackupStore)).toEqual([1, 2, 3]);
 
     // Deleting the backup removes every version.
     await service.deleteBackup(legacy, { walletPassword: NEW_WALLET_PASSWORD });

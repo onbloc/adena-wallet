@@ -221,6 +221,8 @@ public final class AdenaCloudBackupStore: NSObject {
 
   // Resolves only once neither this device nor the iCloud metadata index has the file. An item iCloud knows but has
   // not put on this device yet has nothing local to delete, so it is fetched first and deleted on a later pass.
+  // Each pass is its own block on the serial queue and the wait between passes is scheduled, not slept, so a
+  // list/read/write that arrives meanwhile runs between passes instead of waiting for the whole delete.
   @objc(removeName:completion:)
   public func remove(_ name: String, completion: @escaping (NSError?) -> Void) {
     queue.async {
@@ -228,30 +230,40 @@ public final class AdenaCloudBackupStore: NSObject {
         let url = try self.fileURL(name)
         // Monotonic, and every wait is capped to what is left, so the whole delete stays within removeTimeout.
         let deadline = ProcessInfo.processInfo.systemUptime + Self.removeTimeout
-        let remaining = { deadline - ProcessInfo.processInfo.systemUptime }
-        let stillSyncing = Self.failure("E_NETWORK", "The backup is still syncing with iCloud and is not deleted yet")
-        var deletedLocally = false
-        while true {
-          deletedLocally = try self.deleteLocalCopies(of: url) || deletedLocally
-          guard remaining() > 0 else { throw stillSyncing }
-          guard let metadata = self.queryMetadata(timeout: min(Self.metadataTimeout, remaining())) else {
-            throw Self.failure("E_NETWORK", "iCloud did not confirm that the backup was deleted")
-          }
-          guard remaining() > 0 else { throw stillSyncing }
-          let entry = metadata[name]
-          if entry == nil && !self.exists(url) {
-            completion(nil)
-            return
-          }
-          // Once deleted here, only the index lags; a download request then could bring the file back.
-          if let entry, !deletedLocally, !self.exists(url) {
-            try? self.fileManager.startDownloadingUbiquitousItem(at: entry.url)
-          }
-          Thread.sleep(forTimeInterval: max(0, min(Self.removePollInterval, remaining())))
-        }
+        self.removePass(name, url: url, deadline: deadline, deletedLocally: false, completion: completion)
       } catch {
         completion(Self.wrap(error))
       }
+    }
+  }
+
+  private func removePass(
+    _ name: String, url: URL, deadline: TimeInterval, deletedLocally: Bool, completion: @escaping (NSError?) -> Void
+  ) {
+    do {
+      let remaining = { deadline - ProcessInfo.processInfo.systemUptime }
+      let stillSyncing = Self.failure("E_NETWORK", "The backup is still syncing with iCloud and is not deleted yet")
+      let deleted = try self.deleteLocalCopies(of: url) || deletedLocally
+      guard remaining() > 0 else { throw stillSyncing }
+      guard let metadata = self.queryMetadata(timeout: min(Self.metadataTimeout, remaining())) else {
+        throw Self.failure("E_NETWORK", "iCloud did not confirm that the backup was deleted")
+      }
+      guard remaining() > 0 else { throw stillSyncing }
+      let entry = metadata[name]
+      if entry == nil && !self.exists(url) {
+        completion(nil)
+        return
+      }
+      // Once deleted here, only the index lags; a download request then could bring the file back.
+      if let entry, !deleted, !self.exists(url) {
+        try? self.fileManager.startDownloadingUbiquitousItem(at: entry.url)
+      }
+      let delay = max(0, min(Self.removePollInterval, remaining()))
+      self.queue.asyncAfter(deadline: .now() + delay) {
+        self.removePass(name, url: url, deadline: deadline, deletedLocally: deleted, completion: completion)
+      }
+    } catch {
+      completion(Self.wrap(error))
     }
   }
 

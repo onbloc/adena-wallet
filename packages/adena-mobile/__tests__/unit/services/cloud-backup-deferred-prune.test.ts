@@ -121,7 +121,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
     expect(await check(backup)).not.toHaveProperty('uploading');
     expect(revisionsIn(store)).toEqual([2, 3]);
     // Nothing is left to prune, so later checks remove nothing.
-    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('supersededFiles');
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('previousFiles');
     const remove = jest.spyOn(store, 'remove');
 
     await check(backup);
@@ -139,7 +139,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
     await check(backup);
     expect(remove).not.toHaveBeenCalled();
     expect(revisionsIn(store)).toEqual([2, 3]);
-    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('supersededFiles');
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('previousFiles');
 
     // Removed between its read and its removal: still counted as pruned.
     const next = await setup();
@@ -150,7 +150,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
     await check(next.backup);
     await check(next.backup);
     expect(raced).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(next.keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('supersededFiles');
+    expect(JSON.parse(next.keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('previousFiles');
   });
 
   it('prunes a write that timed out but landed, once it is adopted and uploaded', async () => {
@@ -241,7 +241,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
   });
 
   it('stops removing once a restore or reset replaces the record mid-way', async () => {
-    for (const replace of ['reset', 'restore', 'reset while reading the next file'] as const) {
+    for (const replace of ['reset', 'restore', 'reset while choosing the fallback'] as const) {
       let copy = '';
       const { backup, store, keyValueStore } = await setup((cloud, backupId) => {
         copy = backupVersionFileName(backupId, 1, 'cd'.repeat(8));
@@ -250,11 +250,14 @@ describe('CloudBackupService pruning after a deferred upload', () => {
       const first = nameOf(store, 1);
       const remove = store.remove.bind(store);
       const read = store.read.bind(store);
+      let replaced = false;
       const replaceRecord = (): void => {
+        replaced = true;
+
         if (replace === 'restore') {
           const record = JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!);
 
-          keyValueStore.setString(StorageKey.CLOUD_BACKUP, JSON.stringify({ ...record, fileName: nameOf(store, 2), revision: 2, uploading: true, supersededFiles: undefined }));
+          keyValueStore.setString(StorageKey.CLOUD_BACKUP, JSON.stringify({ ...record, fileName: nameOf(store, 2), revision: 2, uploading: true, previousFiles: undefined }));
         }
         else {
           keyValueStore.remove(StorageKey.CLOUD_BACKUP);
@@ -263,7 +266,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
       const spy = jest.spyOn(store, 'remove').mockImplementation(async (name) => {
         await remove(name);
 
-        if (replace !== 'reset while reading the next file') {
+        if (replace !== 'reset while choosing the fallback') {
           replaceRecord();
         }
       });
@@ -271,7 +274,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
       jest.spyOn(store, 'read').mockImplementation(async (name) => {
         const contents = await read(name);
 
-        if (replace === 'reset while reading the next file' && spy.mock.calls.length === 1 && [first, copy].includes(name)) {
+        if (replace === 'reset while choosing the fallback' && !replaced && [first, copy].includes(name)) {
           replaceRecord();
         }
 
@@ -281,8 +284,8 @@ describe('CloudBackupService pruning after a deferred upload', () => {
       store.finishUpload(nameOf(store, 3));
       await check(backup);
 
-      expect(spy).toHaveBeenCalledTimes(1);
-      expect([first, copy].filter(name => store.files.has(name))).toHaveLength(1);
+      expect(spy).toHaveBeenCalledTimes(replace === 'reset while choosing the fallback' ? 0 : 1);
+      expect([first, copy].filter(name => store.files.has(name))).toHaveLength(replace === 'reset while choosing the fallback' ? 2 : 1);
       jest.restoreAllMocks();
     }
   });
@@ -309,7 +312,7 @@ describe('CloudBackupService pruning after a deferred upload', () => {
       await check(backup).catch(() => undefined);
       expect(remove).not.toHaveBeenCalled();
       expect(store.files.size).toBe(3);
-      expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).toMatchObject({ supersededFiles: JSON.parse(record!).supersededFiles });
+      expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).toMatchObject({ previousFiles: JSON.parse(record!).previousFiles });
       jest.restoreAllMocks();
     }
   });
@@ -341,6 +344,61 @@ describe('CloudBackupService pruning after a deferred upload', () => {
 
     await check(backup);
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps the last uploaded version when the one before the new write never uploaded', async () => {
+    let clock = 1_700_000_000_000;
+    const { container, cloudBackupStore: store } = createTestContainer({ now: () => clock, cloudBackup: { backgroundUploads: true } });
+    const backup = container.cloudBackupService;
+    const remove = jest.spyOn(store, 'remove');
+
+    await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+    // Revision 1 uploads, revision 2 fails to upload, revision 3 uploads.
+    clock += 1000;
+    await create({ container });
+    store.finishUpload(nameOf(store, 1));
+    await backup.getStatus();
+    clock += 1000;
+    await create({ container });
+    store.failUpload(nameOf(store, 2), new AppError(AppErrorCode.CLOUD_BACKUP_QUOTA, 'iCloud storage is full'));
+    clock += 1000;
+    await create({ container });
+    store.finishUpload(nameOf(store, 3));
+    await check(backup);
+
+    // Revision 2 is not a usable fallback, so revision 1 stays with it.
+    expect(revisionsIn(store)).toEqual([1, 2, 3]);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps the last uploaded version when the one before it disappears before the pruning', async () => {
+    const { backup, store } = await setup();
+
+    store.files.delete(nameOf(store, 2));
+    store.finishUpload(nameOf(store, 3));
+    await check(backup);
+
+    expect(revisionsIn(store)).toEqual([1, 3]);
+  });
+
+  it('prunes only versions older than the fallback, never a fixed-name file', async () => {
+    let legacy = '';
+    const { backup, store } = await setup((cloud, backupId) => {
+      // An older install's single-file copy, as old as revision 1.
+      legacy = backupFileName(backupId);
+      cloud.files.set(legacy, { ...cloud.files.get(nameOf(cloud, 1))! });
+    });
+    const first = nameOf(store, 1);
+    const remove = jest.spyOn(store, 'remove');
+
+    store.finishUpload(nameOf(store, 3));
+    await check(backup);
+
+    // Revision 2 is the fallback: the older versioned file goes, the fixed-name copy stays.
+    expect(remove.mock.calls.map(([name]) => name)).toEqual([first]);
+    expect(store.files.has(legacy)).toBe(true);
+    expect(revisionsIn(store)).toEqual([1, 2, 3]);
   });
 
   it('never prunes another wallet\'s backup or a version that appeared after the write', async () => {
