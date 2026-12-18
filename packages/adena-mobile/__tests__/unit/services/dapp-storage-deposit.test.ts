@@ -32,8 +32,8 @@ const codeOf = async (run: () => unknown) => {
   return isAppError(error) ? error.code : error;
 };
 
-const setup = async (balance = '1000000000ugnot') => {
-  const env = createTestContainer();
+const setup = async (balance = '1000000000ugnot', now?: () => number) => {
+  const env = createTestContainer({ now });
   const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
   const network = env.container.networkService.getCurrentNetwork();
   const address = env.container.accountService.getAddress(account, network);
@@ -192,6 +192,27 @@ describe('dApp storage deposit', () => {
       await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
     });
 
+    it('counts what a batch sends only up to the first message that can pay the signer back', async () => {
+      const { gno, service, call, bankSend, txRequest, prepare } = await setup();
+
+      gno.state.simulate = withDeposit('1000ugnot');
+      // E.g. a wugnot withdraw, then sending the withdrawn GNOT: the starting balance need not cover the later send.
+      const request = txRequest({ messages: [bankSend('2000ugnot'), call('3000ugnot'), bankSend('900000000ugnot')] });
+      const { context, prepared } = await prepare(request);
+      const fee = Number(prepared.draft.fee.gasFee.replace('ugnot', ''));
+
+      gno.state.balances[context.address] = `${fee + 1000 + 5000}ugnot`;
+      await expect(service.checkFunds(prepared, context)).resolves.toBeUndefined();
+      gno.state.balances[context.address] = `${fee + 1000 + 4999}ugnot`;
+      expect(await codeOf(() => service.checkFunds(prepared, context))).toBe('INSUFFICIENT_BALANCE');
+
+      // Without a VM message in front, every send is known to come out of the starting balance.
+      const sends = await prepare(txRequest({ messages: [bankSend('2000ugnot'), bankSend('3000ugnot')] }));
+
+      gno.state.balances[sends.context.address] = `${Number(sends.prepared.draft.fee.gasFee.replace('ugnot', '')) + 4999}ugnot`;
+      expect(await codeOf(() => service.checkFunds(sends.prepared, sends.context))).toBe('INSUFFICIENT_BALANCE');
+    });
+
     it('needs no margin for bank-only requests, whose deposit is a known zero', async () => {
       const { gno, service, bankSend, txRequest, prepare } = await setup();
       const { context, prepared } = await prepare(txRequest({ messages: [bankSend('5000ugnot')] }));
@@ -267,6 +288,47 @@ describe('dApp storage deposit', () => {
 
       gno.state.balances[context.address] = `${ESTIMATED_FEE}ugnot`;
       expect(await codeOf(() => service.approveTransaction(request, context, prepared))).toBe('INSUFFICIENT_BALANCE');
+    });
+
+    it('reads the balance after earlier sends are reconciled, so a send that just committed is counted', async () => {
+      const { container, gno, service, call, txRequest, prepare } = await setup();
+
+      gno.state.simulate = withDeposit('1500000ugnot');
+      const request = txRequest({ messages: [call()] });
+      const { context, prepared } = await prepare(request);
+
+      jest.spyOn(container.transactionService, 'reconcilePending').mockImplementation(async () => {
+        // The earlier outgoing transaction commits while it is being settled.
+        gno.state.balances[context.address] = `${ESTIMATED_FEE + 1_499_999}ugnot`;
+        return { status: 'none', settled: [] };
+      });
+      expect(await codeOf(() => service.approveTransaction(request, context, prepared))).toBe('INSUFFICIENT_BALANCE');
+      expect(gno.state.broadcasts).toEqual([]);
+      expect(service.isProcessed(request)).toBe(false);
+    });
+
+    it.each([
+      ['sign-transaction'],
+      ['sign-and-broadcast'],
+    ])('answers REQUEST_EXPIRED for a %s request that expires while the balance is read', async (method) => {
+      let clock = Date.now();
+      const { container, gno, service, call, txRequest, prepare } = await setup('1000000000ugnot', () => clock);
+      const request = txRequest({ messages: [call()] }, method);
+      const { context, prepared } = await prepare(request);
+      const assets = container.chainRegistry.assets(context.network);
+      const getBalances = assets.getBalances.bind(assets);
+
+      jest.spyOn(assets, 'getBalances').mockImplementationOnce(async (...args) => {
+        const balances = await getBalances(...args);
+
+        clock = (request.expiresAt ?? clock) + 1;
+        return balances;
+      });
+      const error = await catchError(() => service.approveTransaction(request, context, prepared));
+
+      expect(isAppError(error, 'REQUEST_EXPIRED')).toBe(true);
+      expect(gno.state.broadcasts).toEqual([]);
+      expect(service.isProcessed(request)).toBe(false);
     });
 
     it('fails closed without signing when the balance cannot be read, telling the dApp it was the network', async () => {

@@ -173,16 +173,30 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
 };
 
 // Coins in `denom` the messages move out of the signer: a bank send's amount, a call/run/package's send.
-const spentIn = (messages: unknown[], denom: string): string => messages.reduce<BigNumber>((total, message) => {
-  const value = (message as { value?: { amount?: unknown; send?: unknown } }).value;
-  const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
+// Counting stops after the first VM message: it may pay the signer back (e.g. a wugnot withdraw), so what later
+// messages send is not known to exceed the starting balance; the simulation already ran them in order.
+const spentIn = (messages: unknown[], denom: string): string => {
+  let total = new BigNumber(0);
 
-  return coins.split(',').reduce((sum, coin) => {
-    const parsed = parseCoin(coin.trim());
+  for (const message of messages) {
+    const { type, value } = message as { type?: unknown; value?: { amount?: unknown; send?: unknown } };
+    const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
 
-    return parsed?.denom === denom ? sum.plus(parsed.amount) : sum;
-  }, total);
-}, new BigNumber(0)).toFixed(0);
+    for (const coin of coins.split(',')) {
+      const parsed = parseCoin(coin.trim());
+
+      if (parsed?.denom === denom) {
+        total = total.plus(parsed.amount);
+      }
+    }
+
+    if (type !== GnoMessageType.BANK_MSG_SEND) {
+      break;
+    }
+  }
+
+  return total.toFixed(0);
+};
 
 export interface DappRequestContext {
   network: Network;
@@ -547,16 +561,15 @@ export class DappService {
     let broadcasting = false;
 
     try {
-      // Re-read right before signing: the balance may have changed since the review.
-      await this.checkFunds(reviewed, context);
-      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
-
       if (request.method === DappMethod.SIGN_TRANSACTION) {
-        const signed = await this.transactionService.sign(draft, account, network);
+        // Re-read right before signing: the balance may have changed since the review.
+        await this.checkFunds(reviewed, context);
+        this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
 
-        if (isLedgerAccount(account)) {
-          this.assertStillValid(request);
-        }
+        // The balance read and a Ledger approval can both outlast the request; recheck at signing and before answering.
+        const signed = await this.transactionService.sign(draft, account, network, undefined, () => this.assertStillValid(request));
+
+        this.assertStillValid(request);
 
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
@@ -564,7 +577,10 @@ export class DappService {
       // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
       // unresolved, a failed check or a slow one keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
       await settleWithin(this.transactionService.reconcilePending(account, network), DAPP_SETTLE_TIMEOUT_MS);
-      // The check may have taken a while; the request must still be valid when it is signed.
+      // Read after the reconcile, so an earlier send that just committed is already out of the balance.
+      await this.checkFunds(reviewed, context);
+      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
+      // The checks may have taken a while; the request must still be valid when it is signed.
       this.assertStillValid(request);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {

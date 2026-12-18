@@ -161,17 +161,22 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       : token.type === TokenType.GRC20 && token.pkgPath === transfer.tokenPath)));
   };
 
+  const fundsKey = [...preparedKey, 'funds'];
   // Only a balance the request cannot cover blocks it; an unreadable one is checked again before signing.
+  // A failed read never clears a shortfall already confirmed: only a successful read can.
   const checkFunds = async (reviewed: PreparedDappTransaction, resolved: DappRequestContext): Promise<FundsCheck> => {
     try {
       await dappService.checkFunds(reviewed, resolved);
       return { insufficient: null };
     }
     catch (error) {
-      return { insufficient: isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE) ? error : null };
+      if (isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)) {
+        return { insufficient: error };
+      }
+
+      return queryClient.getQueryData<FundsCheck>(fundsKey) ?? { insufficient: null };
     }
   };
-  const fundsKey = [...preparedKey, 'funds'];
 
   const prepared = useQuery({
     queryKey: preparedKey,

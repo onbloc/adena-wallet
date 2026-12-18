@@ -373,6 +373,29 @@ describe('useDappRequestFlow', () => {
       expect(result.current.rejectionUrl()).toBe('cb://reject');
     });
 
+    it('keeps a confirmed shortfall when a later refresh cannot read the balance', async () => {
+      const dapp = createDapp();
+
+      dapp.checkFunds.mockRejectedValueOnce(insufficient).mockRejectedValueOnce(new AppError(AppErrorCode.NETWORK_ERROR, 'rpc down'));
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(result.current.error).toBe(insufficient.message));
+      await act(async () => appStateListener('active'));
+      await waitFor(() => expect(dapp.checkFunds).toHaveBeenCalledTimes(2));
+      await act(async () => appStateListener('background'));
+
+      expect(result.current.canApprove).toBe(false);
+      expect(result.current.error).toBe(insufficient.message);
+      expect(result.current.rejectionUrl()).toBe('cb://fail');
+      expect(dapp.fail).toHaveBeenCalledWith(expect.anything(), insufficient);
+      expect(dapp.reject).not.toHaveBeenCalled();
+
+      // A successful read is what clears it.
+      await act(async () => appStateListener('active'));
+      await waitFor(() => expect(result.current.canApprove).toBe(true));
+      expect(result.current.rejectionUrl()).toBe('cb://reject');
+    });
+
     it('does not block on a balance it could not read; approval checks it again', async () => {
       const dapp = createDapp();
 
