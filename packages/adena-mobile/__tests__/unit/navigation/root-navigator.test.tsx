@@ -22,6 +22,7 @@ jest.mock('../../../src/containers/main/add-token-screen', () => ({ AddTokenScre
 jest.mock('../../../src/containers/main/add-wallet-screen', () => ({ AddWalletScreen: () => mockScreen('AddWalletScreen') }));
 jest.mock('../../../src/containers/main/add-watch-account-screen', () => ({ AddWatchAccountScreen: () => mockScreen('AddWatchAccountScreen') }));
 jest.mock('../../../src/containers/main/address-book-edit-screen', () => ({ AddressBookEditScreen: () => mockScreen('AddressBookEditScreen') }));
+jest.mock('../../../src/containers/main/assets-screen', () => ({ AssetsScreen: () => mockScreen('AssetsScreen') }));
 jest.mock('../../../src/containers/main/address-book-screen', () => ({ AddressBookScreen: () => mockScreen('AddressBookScreen') }));
 jest.mock('../../../src/containers/main/cloud-backup-screen', () => ({ CloudBackupScreen: () => mockScreen('CloudBackupScreen') }));
 jest.mock('../../../src/containers/main/connected-apps-screen', () => ({ ConnectedAppsScreen: () => mockScreen('ConnectedAppsScreen') }));
@@ -96,8 +97,9 @@ describe('RootNavigator', () => {
     useSessionStore.setState({ status: SessionStatus.UNLOCKED });
     await renderRoot();
     expect(screen.getByText('MainTabs')).toBeTruthy();
-    expect(navigationRef.getRootState()?.routeNames).toHaveLength(39);
+    expect(navigationRef.getRootState()?.routeNames).toHaveLength(41);
     expect(navigationRef.getRootState()?.routeNames).toContain('BackupMethod');
+    expect(navigationRef.getRootState()?.routeNames).toContain('ConnectLedger');
 
     await act(async () => navigationRef.navigate('DappRequest'));
     expect(await screen.findByText('DappRequestScreen')).toBeTruthy();

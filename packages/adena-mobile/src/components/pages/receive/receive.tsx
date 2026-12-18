@@ -4,9 +4,9 @@ import { Pressable, PressableStateCallbackType, StyleProp, useWindowDimensions, 
 import { LocalTokenIcon } from '../../../domain/token';
 import { useThemeColors } from '../../../theme';
 import { formatAddress } from '../../../utils/address';
-import { Button, Divider, Icon, Text } from '../../atoms';
+import { Button, Icon, Text } from '../../atoms';
 import { QrCode, SheetFrame, TokenImage } from '../../molecules';
-import { useStyles } from './receive.styles';
+import { QR_SIZE, useStyles } from './receive.styles';
 
 // 'options': the account with Copy address / Show QR. 'qr': the address as a QR code.
 export type ReceiveView = 'options' | 'qr';
@@ -38,15 +38,12 @@ const ReceiveOptions = ({ accountName, address, onCopy, onShowQr }: ViewProps): 
 
   return (
     <View style={styles.body}>
-      <View>
-        <View style={styles.account} accessible accessibilityLabel={`${accountName}, ${formatAddress(address)}`} testID='receive-account'>
-          <Icon name='wallet' size={22} color={colors.icon.primary} />
-          <View style={styles.accountTexts}>
-            <Text variant='row' numberOfLines={1}>{accountName}</Text>
-            <Text variant='meta' color='secondary' tabular numberOfLines={1}>{formatAddress(address)}</Text>
-          </View>
+      <View style={styles.account} accessible accessibilityLabel={`${accountName}, ${formatAddress(address)}`} testID='receive-account'>
+        <Icon name='wallet' size={24} color={colors.icon.primary} />
+        <View style={styles.accountTexts}>
+          <Text variant='row' numberOfLines={1}>{accountName}</Text>
+          <Text variant='meta' color='secondary' tabular numberOfLines={1}>{formatAddress(address)}</Text>
         </View>
-        <Divider />
       </View>
       <View style={styles.actions}>
         <Button label='Copy address' tone='secondary' size='compact' fullWidth={false} style={styles.action} onPress={onCopy} testID='receive-copy' />
@@ -65,7 +62,7 @@ const ReceiveQr = ({ address, networkName, tokenSymbol, tokenLocalIcon, tokenIma
     <>
       {tokenSymbol && <TokenImage symbol={tokenSymbol} localIcon={tokenLocalIcon} imageUrl={tokenImageUrl} size={24} />}
       <Text variant='row' numberOfLines={1} style={styles.networkName}>{networkName}</Text>
-      {onOpenNetworks && <Icon name='chevronDown' size={18} color={colors.icon.primary} />}
+      {onOpenNetworks && <Icon name='chevronDown' size={16} color={colors.icon.primary} />}
     </>
   );
   const styleNetwork = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [styles.network, pressed && styles.pressed];
@@ -73,7 +70,7 @@ const ReceiveQr = ({ address, networkName, tokenSymbol, tokenLocalIcon, tokenIma
   return (
     <View style={styles.body}>
       <View style={[styles.qr, compact && styles.qrCompact]} accessible accessibilityLabel={`QR code of ${address}`}>
-        <QrCode value={address} size={compact ? 150 : 208} />
+        <QrCode value={address} size={compact ? 150 : QR_SIZE} />
       </View>
       {onOpenNetworks
         ? <Pressable accessibilityRole='button' accessibilityLabel={networkName} onPress={onOpenNetworks} style={styleNetwork}>{network}</Pressable>

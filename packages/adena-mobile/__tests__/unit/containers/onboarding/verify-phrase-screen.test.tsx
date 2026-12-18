@@ -42,7 +42,7 @@ describe('VerifyPhraseScreen', () => {
     await act(() => jest.advanceTimersByTime(SHEET_EXIT_MS));
 
     expect(useOnboardingStore.getState().phraseSaved).toBe(true);
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
   });
 
   it('keeps Continue off for a wrong order until it is fixed', async () => {

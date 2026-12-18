@@ -14,7 +14,7 @@ describe('BackupMethodScreen', () => {
     await fireEvent.press(await screen.findByRole('button', { name: /Set a recovery password/ }));
     expect(navigation.navigate).toHaveBeenLastCalledWith('BackupPassword');
     await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenLastCalledWith('PushNotifications');
   });
 
   it('offers only the cloud backup for an imported phrase', async () => {
@@ -26,7 +26,7 @@ describe('BackupMethodScreen', () => {
     expect(screen.queryByRole('button', { name: /Write down recovery phrase/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'What’s a recovery phrase?' })).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Skip' }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenLastCalledWith('PushNotifications');
   });
 
   it('shows the important notes before the manual backup', async () => {

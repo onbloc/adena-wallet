@@ -1,3 +1,4 @@
+import { SigningKey } from '../../crypto/signer';
 import { TokenBalance } from '../../domain/account';
 import { FeeEstimate } from '../../domain/fee';
 import { ChainFamily, Network } from '../../domain/network';
@@ -11,13 +12,10 @@ import {
   TransactionStatus,
 } from '../../domain/transaction';
 
-export interface SigningKey {
-  privateKey: Uint8Array;
-  publicKey: Uint8Array;
-}
+export type { SigningKey } from '../../crypto/signer';
 
-// Key access for fee simulation. `withKey` is absent while the wallet is locked;
-// chains that only simulate signed txs then fall back to a conservative estimate.
+// Key access for fee simulation. `withKey` is absent while the wallet is locked or for hardware accounts; chains that only
+// simulate signed txs then fall back to a conservative estimate, as they do on endpoints not shipped with the app.
 export interface SimulationSigner {
   publicKey: Uint8Array;
   withKey?: <T>(task: (key: SigningKey) => Promise<T>) => Promise<T>;
@@ -40,7 +38,9 @@ export interface ChainRepository<TMessage = unknown> {
   // Simulates the draft and reports gas usage plus the chain's gas price.
   estimateFee(draft: TransactionDraft<TMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate>;
   // With `pin`, signs with exactly that sequence and refuses (PREVIOUS_TRANSACTION_PENDING) unless it is the on-chain one.
-  signTransaction(draft: TransactionDraft<TMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction>;
+  // A software key pair signs locally; a TransactionSigner (Ledger) gets the sign bytes. `beforeSign` runs after the
+  // RPC lookups, right before the signature; throwing stops with nothing signed.
+  signTransaction(draft: TransactionDraft<TMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction>;
   // The hash the node will report for this tx, in the form getTransactionStatus accepts.
   transactionHash(signed: SignedTransaction): string;
   // Throws TransactionPendingError (with the tx hash) when the outcome is unknown; other errors are definitive rejections.

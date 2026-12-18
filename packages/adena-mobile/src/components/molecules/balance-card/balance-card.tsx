@@ -11,13 +11,14 @@ export interface BalanceCardProps {
   label?: string;
   value?: string;
   caption?: string;
-  // `success` / `error` tint the caption; anything else keeps the muted text.
+  // `success` / `error` tint the caption and `disabled` greys it (e.g. a first wallet's zero change); anything
+  // else keeps the muted text.
   captionColor?: TextColor;
   loading?: boolean;
   // Portfolio values over the period, drawn beside the total; hidden with fewer than two points.
   series?: number[];
   seriesTrend?: Trend;
-  // Unfilled variant on the canvas, used for a brand-new wallet.
+  // Unfilled variant on the canvas.
   plain?: boolean;
 }
 
@@ -29,7 +30,9 @@ export const BalanceCard = ({ label = 'Total balance', value, caption, captionCo
   const colors = useThemeColors();
   const palette = plain ? colors : inverse;
   const textColor: TextColor = plain ? 'primary' : 'inverse';
-  const statusColor = captionColor === 'success' ? palette.status.success : captionColor === 'error' ? palette.status.error : undefined;
+  const statusColor = captionColor === 'success'
+    ? palette.status.success
+    : captionColor === 'error' ? palette.status.error : captionColor === 'disabled' ? colors.text.disabled : undefined;
   const lineColor = seriesTrend === Trend.NEGATIVE ? palette.status.error : seriesTrend === Trend.POSITIVE ? palette.status.success : palette.text.secondary;
   const showSeries = !loading && value !== undefined && (series?.length ?? 0) > 1;
 

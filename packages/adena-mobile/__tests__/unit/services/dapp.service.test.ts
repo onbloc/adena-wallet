@@ -2,13 +2,15 @@ import { fromBase64 } from '@cosmjs/encoding';
 import { Tx } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../../src/core/errors';
+import { AnswerTarget } from '../../../src/deeplink/answer-target';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/dapp-protocol';
 import { DappRequest, DappSignArbitraryRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
-import { catchError } from '../../helpers/service-fakes';
+import { catchError, untilCalled } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
 
 const ORIGIN = 'https://dapp.example.com';
@@ -207,6 +209,16 @@ describe('DappService', () => {
       expect(await reason(signRequest({ data: 'x'.repeat(4097) }))).toEqual(['INVALID_REQUEST', 'data is over 4096 UTF-8 bytes']);
       expect((await reason(signRequest({ purpose: 'has space' })) as string[])[0]).toBe('INVALID_REQUEST');
       expect(await reason(signRequest({}, { callback: 'exampleapp://cb' }))).toEqual(['NOT_CONNECTED', 'exampleapp: is not connected to this account. Connect the app first.']);
+    });
+
+    it('refuses, before review, a network whose chain id verifiers reject', async () => {
+      const { container, service, signRequest, network } = await setup();
+
+      jest.spyOn(container.networkService, 'getCurrentNetwork').mockReturnValue({ ...network, chainId: 'chain id' });
+      const error = await catchError(() => service.resolveContext(signRequest()));
+
+      expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
+      expect((error as Error).message).toBe('Arbitrary message chain id "chain id" must be 1-50 ASCII letters, digits or . _ / -');
     });
 
     it('refuses an app without a web origin even once connected', async () => {
@@ -459,6 +471,56 @@ describe('DappService', () => {
       expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
       expect(broadcast).toHaveBeenCalledTimes(1);
     });
+
+    const timedOut = async () => {
+      const { gno, service, txRequest, ...env } = await setup();
+      const context = service.resolveContext(txRequest());
+      const { draft } = await service.prepareTransaction(txRequest(), context);
+      const respond = gno.provider.sendTransaction;
+
+      gno.provider.sendTransaction = (encoded: string) => new Promise<never>(() => {
+        gno.state.broadcasts.push(encoded);
+      });
+
+      try {
+        jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+        const approval = catchError(() => service.approveTransaction(txRequest(), context, draft));
+
+        await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
+        const error = await approval;
+
+        return { ...env, gno, service, txRequest, context, draft, error, hash: env.container.chainRegistry.forNetwork(context.network).transactionHash({ encoded: gno.state.broadcasts[0] }) };
+      }
+      finally {
+        jest.useRealTimers();
+        gno.provider.sendTransaction = respond;
+      }
+    };
+
+    it('answers a broadcast the node never answers with its hash once the wait ends, and never broadcasts it again', async () => {
+      const { gno, service, txRequest, context, draft, error, hash } = await timedOut();
+
+      expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
+      expect(readResponse(service.fail(txRequest(), error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+      expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it.each(['committed', 'failed'] as const)('lets a new request send once a timed-out broadcast settles as %s, with no send screen opened', async (status) => {
+      const { gno, service, txRequest, context, draft, hash } = await timedOut();
+
+      gno.state.transactions[hash] = status;
+      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toMatchObject({ requestId: 'req-2', status: 'success' });
+      expect(gno.state.broadcasts).toHaveLength(2);
+    });
+
+    it('keeps blocking a new request while a timed-out broadcast is still unknown', async () => {
+      const { gno, service, txRequest, context, draft } = await timedOut();
+
+      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(gno.state.broadcasts).toHaveLength(1);
+    });
   });
 
   describe('expiry', () => {
@@ -507,8 +569,9 @@ describe('DappService', () => {
       expect(readResponse(service.fail(request('a'), new AppError('INSUFFICIENT_BALANCE', 'Not enough'))).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Not enough' });
       expect(readResponse(service.fail(request('b'), new Error('rpc down at http://10.0.0.1'))).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
       expect(readResponse(service.fail(request('c'), 'weird')).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
-      // A repeated answer keeps the first outcome.
-      expect(readResponse(service.fail(request('a'), 'weird')).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Not enough' });
+      // A failure of a request that never reached approval is not remembered: the next answer is its own.
+      expect(readResponse(service.fail(request('a'), 'weird')).error).toEqual({ code: 'UNEXPECTED_ERROR', message: 'The request could not be completed' });
+      expect(service.isProcessed(request('a'))).toBe(false);
     });
 
     it('keeps the code and hash of an unknown broadcast outcome', async () => {
@@ -535,12 +598,17 @@ describe('DappService', () => {
       const otherOrigin = service.parseRequestUrl(buildDappRequestUrl(payload({ callback: 'exampleapp://cb' })));
 
       expect(service.isProcessed(request)).toBe(false);
+      // The user's rejection is final for this request.
       service.reject(request);
       expect(service.isProcessed(service.parseRequestUrl(buildDappRequestUrl(payload())))).toBe(true);
       expect(service.isProcessed(otherOrigin)).toBe(false);
       expect(readResponse(service.answerDuplicate(request))).toEqual({
         requestId: 'req-1', status: 'failure', error: { code: 'USER_REJECTED', message: 'User rejected the request' },
       });
+      expect(isAppError(await catchError(() => service.approveConnect(request, service.resolveContext(request))), 'DUPLICATE_REQUEST')).toBe(true);
+      service.approveConnect(otherOrigin, service.resolveContext(otherOrigin));
+      expect(readResponse(service.answerDuplicate(otherOrigin))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' } });
+      expect(readResponse(service.reject(otherOrigin))).toMatchObject({ error: { code: 'DUPLICATE_REQUEST' } });
     });
 
     it('answers a duplicate of a pending broadcast with its hash', async () => {
@@ -580,7 +648,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
       let settle: (result: { hash: string; height: string; committed: boolean }) => void = () => undefined;
 
-      jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
+      const signAndBroadcast = jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
         settle = resolve;
       }));
       const first = service.approveTransaction(request, context, draft);
@@ -591,6 +659,9 @@ describe('DappService', () => {
       });
       expect(readResponse(service.reject(second)).error.code).toBe('REQUEST_IN_PROGRESS');
       expect(readResponse(service.fail(second, await catchError(() => service.approveTransaction(second, context, draft)))).error.code).toBe('REQUEST_IN_PROGRESS');
+
+      // Earlier txs are checked on chain before signing starts.
+      await untilCalled(signAndBroadcast);
       settle({ hash: 'HASH', height: '7', committed: true });
       expect(readResponse(await first)).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
       expect(readResponse(service.answerDuplicate(second))).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '7', committed: true } });
@@ -688,24 +759,24 @@ describe('DappService', () => {
       const connect = (topic: string) => ({ ...service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'p1' }))), callbackUrl: relayCallbackUrl(topic) });
       const guarded = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
 
-      guarded.reject(connect('a'.repeat(64)));
+      guarded.approveConnect(connect('a'.repeat(64)), guarded.resolveContext(connect('a'.repeat(64))));
       expect(guarded.isProcessed(connect('a'.repeat(64)))).toBe(true);
       expect(guarded.isProcessed(connect('b'.repeat(64)))).toBe(false);
     });
 
     it('keeps the origin and id key for deep links', async () => {
-      const env = createTestContainer();
-      const request = env.container.dappService.parseRequestUrl(buildDappRequestUrl(payload()));
+      const env = await setup();
+      const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
-      env.container.dappService.reject(request);
+      env.service.approveConnect(request, env.service.resolveContext(request));
       expect(JSON.parse(env.keyValueStore.getString('processed-dapp-requests') ?? '[]')).toMatchObject([{ key: `${ORIGIN}\nreq-1` }]);
     });
 
     it('persists processed requests in storage', async () => {
-      const env = createTestContainer();
-      const request = env.container.dappService.parseRequestUrl(buildDappRequestUrl(payload()));
+      const env = await setup();
+      const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
-      env.container.dappService.reject(request);
+      env.service.approveConnect(request, env.service.resolveContext(request));
       expect(env.keyValueStore.getString('processed-dapp-requests')).toContain('req-1');
     });
   });
@@ -734,6 +805,175 @@ describe('DappService', () => {
       expect(await codeOf(() => service.resolveContext(otherCaller))).toBe('NOT_CONNECTED');
       expect(await codeOf(() => service.resolveContext(noCaller))).toBe('NOT_CONNECTED');
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id, 'com.example.wallet')).toMatchObject({ callerPackage: 'com.example.wallet' });
+    });
+  });
+
+  describe('signed transaction delivery', () => {
+    const APP_ORIGIN = 'exampleapp:';
+    const APP_CALLBACK = 'exampleapp://cb';
+
+    // A connected app-scheme dApp; `callerPackage` is the Android launcher that connected it (none on iOS).
+    // `pinned` stands in for the platform check of whether only the requester can open the answer.
+    const setupApp = async (callerPackage?: string) => {
+      const env = await setup({ connected: false });
+      const pinned = jest.fn((_target: AnswerTarget) => false);
+      const service = new DappService(
+        env.container.networkService, env.container.accountService, env.container.transactionService, env.container.connectedAppService,
+        undefined, Date.now, () => undefined, undefined, pinned,
+      );
+
+      env.container.connectedAppService.touch(APP_ORIGIN, { name: 'Example' }, env.account.id, env.network.id, callerPackage);
+
+      const appTx = (overrides: Partial<DappRequestPayload> = {}, caller = callerPackage) => {
+        const request = env.txRequest({ method: 'sign-transaction', callback: APP_CALLBACK, ...overrides });
+
+        return (caller ? { ...request, callerPackage: caller } : request) as DappTransactionRequest;
+      };
+
+      return { ...env, service, pinned, appTx };
+    };
+
+    it('flags, for review, a signed transaction whose answer is not pinned, and signs once approved', async () => {
+      const { service, appTx, pinned } = await setupApp('com.android.chrome');
+      const request = appTx();
+      const context = service.resolveContext(request);
+
+      expect(pinned).toHaveBeenCalledWith(request);
+      expect(context.unprotectedCallback).toBe(APP_CALLBACK);
+      const { draft } = await service.prepareTransaction(request, context);
+      const answer = await service.approveTransaction(request, context, draft);
+
+      expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
+      expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('does not flag a pinned answer', async () => {
+      const { service, appTx, pinned } = await setupApp('com.example.dapp');
+      const request = appTx();
+
+      pinned.mockReturnValue(true);
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(request, context);
+
+      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('checks again right before signing and refuses when the pinned target stopped resolving', async () => {
+      const { container, service, appTx, pinned, gno } = await setupApp('com.example.dapp');
+      const sign = jest.spyOn(container.transactionService, 'sign');
+      const request = appTx();
+
+      pinned.mockReturnValue(true);
+      const context = service.resolveContext(request);
+      const { draft } = await service.prepareTransaction(request, context);
+
+      // E.g. the dApp was uninstalled or updated while the user reviewed: it was never warned about.
+      pinned.mockReturnValue(false);
+      const error = await catchError(() => service.approveTransaction(request, context, draft));
+
+      expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
+      expect(sign).not.toHaveBeenCalled();
+      expect(gno.state.broadcasts).toEqual([]);
+      expect(service.isProcessed(request)).toBe(false);
+      expect(readResponse(service.fail(request, error)).data).toBeUndefined();
+    });
+
+    it('checks the answer target once per reviewed request, so re-renders keep what the review showed', async () => {
+      const { service, appTx, pinned } = await setupApp('com.example.dapp');
+      const request = appTx();
+
+      pinned.mockReturnValue(true);
+      expect(service.resolveContext(request).unprotectedCallback).toBeUndefined();
+      pinned.mockReturnValue(false);
+      expect(service.resolveContext(request).unprotectedCallback).toBeUndefined();
+      expect(pinned).toHaveBeenCalledTimes(1);
+
+      // Another request is checked on its own.
+      expect(service.resolveContext(appTx({ id: 'req-2' })).unprotectedCallback).toBe(APP_CALLBACK);
+      expect(pinned).toHaveBeenCalledTimes(2);
+    });
+
+    it('flags and re-checks a sign-arbitrary answer: its signature is bound to the dApp origin', async () => {
+      const { container, service, signRequest, pinned, account, network } = await setupApp('com.android.chrome');
+      const signArbitrary = jest.spyOn(container.transactionService, 'signArbitrary');
+      const fromBrowser = (id: string) => ({ ...signRequest({}, { id }), callerPackage: 'com.android.chrome' }) as DappSignArbitraryRequest;
+
+      container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id, 'com.android.chrome');
+      const warned = fromBrowser('sign-1');
+      const warnedContext = service.resolveContext(warned);
+
+      expect(warnedContext.unprotectedCallback).toBe(`${ORIGIN}/cb`);
+      expect(readResponse(await service.approveSignArbitrary(warned, warnedContext)).data.signature).toEqual(expect.anything());
+
+      const request = fromBrowser('sign-2');
+
+      pinned.mockReturnValue(true);
+      const context = service.resolveContext(request);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      pinned.mockReturnValue(false);
+      const error = await catchError(() => service.approveSignArbitrary(request, context));
+
+      expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
+      expect(signArbitrary).toHaveBeenCalledTimes(1);
+      expect(service.isProcessed(request)).toBe(false);
+    });
+
+    it('still signs a warned request whose answer became pinned meanwhile', async () => {
+      const { service, appTx, pinned } = await setupApp('com.example.dapp');
+      const request = appTx();
+      const context = service.resolveContext(request);
+      const { draft } = await service.prepareTransaction(request, context);
+
+      pinned.mockReturnValue(true);
+      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('still refuses another package claiming the connected app scheme', async () => {
+      const { service, appTx } = await setupApp('com.example.dapp');
+
+      expect(await codeOf(() => service.resolveContext(appTx({}, 'com.evil.app')))).toBe('NOT_CONNECTED');
+      expect(await codeOf(() => service.resolveContext(appTx({ id: 'req-2' }, '')))).toBe('NOT_CONNECTED');
+    });
+
+    it('pins only https and relay answers without a platform check', async () => {
+      const { container, txRequest, account } = await setup();
+      const service = new DappService(container.networkService, container.accountService, container.transactionService, container.connectedAppService);
+      const https = txRequest({ method: 'sign-transaction', callback: 'HTTPS://dapp.example.com/cb' });
+      const relay = { ...txRequest({ id: 'req-2', method: 'sign-transaction' }), callbackUrl: relayCallbackUrl('a'.repeat(64)), accountId: account.id };
+
+      container.connectedAppService.touch(APP_ORIGIN, { name: 'Example' }, account.id, container.networkService.getCurrentNetwork().id, 'com.example.dapp');
+      const app = { ...txRequest({ id: 'req-3', method: 'sign-transaction', callback: APP_CALLBACK }), callerPackage: 'com.example.dapp' };
+
+      expect(service.resolveContext(https).unprotectedCallback).toBeUndefined();
+      expect(service.resolveContext(relay).unprotectedCallback).toBeUndefined();
+      expect(service.resolveContext(app).unprotectedCallback).toBe(APP_CALLBACK);
+
+      const context = service.resolveContext(relay);
+      const { draft } = await service.prepareTransaction(relay, context);
+
+      expect(parseRelayCallbackUrl(await service.approveTransaction(relay, context, draft) ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
+    });
+
+    it('does not flag connect or sign-and-broadcast: their answers hold no signature', async () => {
+      const { service, appTx } = await setupApp();
+      const connect = service.parseRequestUrl(buildDappRequestUrl(payload({ id: 'connect-1', callback: APP_CALLBACK })));
+      const connectContext = service.resolveContext(connect);
+
+      expect(connectContext.unprotectedCallback).toBeUndefined();
+      expect(readResponse(service.approveConnect(connect, connectContext)).data).not.toHaveProperty('signedTx');
+
+      const broadcast = appTx({ id: 'tx-2', method: 'sign-and-broadcast' });
+      const context = service.resolveContext(broadcast);
+
+      expect(context.unprotectedCallback).toBeUndefined();
+      const { draft } = await service.prepareTransaction(broadcast, context);
+      const data = readResponse(await service.approveTransaction(broadcast, context, draft)).data;
+
+      expect(data).toMatchObject({ hash: 'HASH', height: '42' });
+      expect(data).not.toHaveProperty('signedTx');
     });
   });
 

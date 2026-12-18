@@ -23,6 +23,8 @@ const ARBITRARY_ACCOUNT_NUMBER = '0';
 const ARBITRARY_SEQUENCE = '0';
 const ARBITRARY_GAS = '0';
 
+// The chain id's bound is tm2's MaxChainIDLen.
+const MAX_ARBITRARY_CHAIN_ID_BYTES = 50;
 const MAX_ARBITRARY_ORIGIN_BYTES = 256;
 const MAX_ARBITRARY_PURPOSE_BYTES = 64;
 
@@ -59,13 +61,15 @@ export interface SignArbitraryParams {
   hdPath?: HdPathLike;
 }
 
-// C0, DEL and C1 controls except the line feed, plus U+2028/U+2029 (which Go
-// and JavaScript encode differently), and unpaired surrogates.
+// C0, DEL and C1 controls except the line feed, U+2028/U+2029 (which Go and
+// JavaScript encode differently), U+FFFD (what Go decodes a lone surrogate or a
+// malformed byte to), and unpaired surrogates.
 const INVALID_DATA_CHARACTER
   // eslint-disable-next-line no-control-regex
-  = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029\uFFFD]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
-const PURPOSE_PATTERN = /^[A-Za-z0-9._/-]+$/;
+// ASCII only, so the length in characters is the length in bytes.
+const NAME_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
 export function validateArbitraryData(data: string): string | null {
   if (data.length === 0) {
@@ -74,7 +78,7 @@ export function validateArbitraryData(data: string): string | null {
   const invalid = INVALID_DATA_CHARACTER.exec(data);
   if (invalid) {
     const codePoint = invalid[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-    return `Arbitrary message holds U+${codePoint} at index ${invalid.index}: no control character but the line feed, no U+2028/U+2029 and no unpaired surrogate`;
+    return `Arbitrary message holds U+${codePoint} at index ${invalid.index}: no control character but the line feed, no U+2028/U+2029/U+FFFD and no unpaired surrogate`;
   }
   return null;
 }
@@ -83,14 +87,32 @@ export function validateArbitraryPurpose(purpose: string): string | null {
   if (purpose.length === 0) {
     return 'Arbitrary message signing requires a purpose (e.g. "auth/SignIn")';
   }
-  if (purpose.length > MAX_ARBITRARY_PURPOSE_BYTES || !PURPOSE_PATTERN.test(purpose)) {
+  if (purpose.length > MAX_ARBITRARY_PURPOSE_BYTES || !NAME_PATTERN.test(purpose)) {
     return `Arbitrary message purpose ${JSON.stringify(purpose.slice(0, MAX_ARBITRARY_PURPOSE_BYTES + 1))} must be 1-64 ASCII letters, digits or . _ / -`;
   }
   return null;
 }
 
+// Mirrors tm2's checkSignDataName for the chain id: the purpose's characters, at
+// most 50 bytes.
+export function validateArbitraryChainId(chainId: string): string | null {
+  if (chainId.length === 0) {
+    return 'Arbitrary message signing requires a chain id';
+  }
+  if (chainId.length > MAX_ARBITRARY_CHAIN_ID_BYTES || !NAME_PATTERN.test(chainId)) {
+    return `Arbitrary message chain id ${JSON.stringify(chainId.slice(0, MAX_ARBITRARY_CHAIN_ID_BYTES + 1))} must be 1-50 ASCII letters, digits or . _ / -`;
+  }
+  return null;
+}
+
 // Ports a browser leaves out of an origin.
-const ORIGIN_DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443', ws: '80', wss: '443' };
+const ORIGIN_DEFAULT_PORTS: Record<string, string> = {
+  ftp: '21',
+  http: '80',
+  https: '443',
+  ws: '80',
+  wss: '443',
+};
 
 const isOriginScheme = (scheme: string): boolean => /^[a-z][a-z0-9+.-]*$/.test(scheme);
 
@@ -199,11 +221,9 @@ export function validateArbitraryOrigin(origin: string): string | null {
 }
 
 export function validateArbitraryMessageContent(content: ArbitraryMessageContent): string | null {
-  if (content.chainId.length === 0) {
-    return 'Arbitrary message signing requires a chain id';
-  }
   return (
-    validateArbitraryData(content.data)
+    validateArbitraryChainId(content.chainId)
+    ?? validateArbitraryData(content.data)
     ?? validateArbitraryOrigin(content.origin)
     ?? validateArbitraryPurpose(content.purpose)
   );
@@ -262,6 +282,11 @@ export function getArbitraryMessageSignBytes(doc: TxSignPayload): Uint8Array {
 export const LEDGER_MAX_ARBITRARY_SIGN_BYTES = 16384;
 
 export function validateLedgerArbitraryMessage(content: ArbitraryMessageContent): string | null {
+  // signArbitraryMessage would throw a plain Error, which the Ledger flow retries.
+  const invalid = validateArbitraryMessageContent(content);
+  if (invalid) {
+    return invalid;
+  }
   if (content.data.includes('\n')) {
     return 'Ledger cannot sign a message with line breaks';
   }

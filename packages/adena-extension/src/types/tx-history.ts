@@ -24,6 +24,8 @@ export interface TransactionInfo {
     value: string;
     denom: string;
   };
+  /** The amount is in base units: no source knew the token's decimals. */
+  amountUnresolved?: boolean;
   valueType: 'DEFAULT' | 'ACTIVE' | 'BLUR';
   date: string;
   from?: string;

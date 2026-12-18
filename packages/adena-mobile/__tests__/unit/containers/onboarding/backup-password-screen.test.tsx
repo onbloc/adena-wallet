@@ -59,7 +59,7 @@ describe('BackupPasswordScreen', () => {
     jest.useRealTimers();
 
     expect(useOnboardingStore.getState().backupPassword).toBe(STRONG);
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
   });
 
   it('stays on the confirmation when the save reminder is closed', async () => {

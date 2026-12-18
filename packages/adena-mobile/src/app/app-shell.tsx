@@ -4,6 +4,7 @@ import React, { ReactElement, ReactNode, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { AppFailurePage } from '../components/pages';
+import { LedgerSignHost } from '../containers/ledger/ledger-sign-host';
 import { toErrorMessage } from '../core/error-message';
 import { useContainer } from '../di/container-provider';
 import { useAppTheme } from '../hooks/use-app-theme';
@@ -93,10 +94,13 @@ export const AppShell = (): ReactElement => {
     <AppThemeProvider>
       <HapticsContext value={hapticsService.play}>
         <View style={styles.root} onTouchStart={recordActivity}>
-          <ThemedNavigationContainer onReady={handleReady}>
+          {/* Remounted per status: each status has its own stack, and a fresh container keeps routes the stacks share
+              by name (e.g. BackupMethod, ResetWallet, Sheet) from carrying into the next one. */}
+          <ThemedNavigationContainer key={status} onReady={handleReady}>
             <RootNavigator />
-            <ToastHost />
           </ThemedNavigationContainer>
+          <ToastHost />
+          <LedgerSignHost />
         </View>
       </HapticsContext>
     </AppThemeProvider>

@@ -1,0 +1,10 @@
+{
+  "dev": {
+    "notificationApiBase": "https://dev-push.adena.app",
+    "relayUrl": "wss://dev-relay.adena.app"
+  },
+  "prd": {
+    "notificationApiBase": "https://push.adena.app",
+    "relayUrl": "wss://relay.adena.app"
+  }
+}

@@ -6,13 +6,15 @@ import { SecureVaultRepository } from '../../../src/repositories/vault.repositor
 import { MemorySecureStore } from '../../../src/security/memory-secure-store';
 import { SecureKey } from '../../../src/security/secure-keys';
 import { ScryptXChaChaVaultCipher } from '../../../src/security/vault-cipher';
-import { AppResetService } from '../../../src/services/app-reset.service';
+import { AppResetService, WalletLock } from '../../../src/services/app-reset.service';
 import { KeyringSession } from '../../../src/services/keyring-session';
 import { MigrationService } from '../../../src/services/migration.service';
 import { PasswordAttemptLimiter } from '../../../src/services/password-attempt-limiter';
 import { VaultService } from '../../../src/services/vault.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+const noLock: WalletLock = { runExclusive: task => task() };
 
 describe('AppResetService', () => {
   it('removes every secret except the storage encryption key and wipes general storage', async () => {
@@ -30,7 +32,7 @@ describe('AppResetService', () => {
     keyValueStore.setString(StorageKey.PROCESSED_DAPP_REQUESTS, '{}');
     const vaultService = new VaultService(new SecureVaultRepository(secureStore), new ScryptXChaChaVaultCipher(), new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore)));
 
-    await new AppResetService(session, vaultService, secureStore, keyValueStore, new MigrationService(keyValueStore, secureStore)).resetAll();
+    await new AppResetService(session, vaultService, noLock, secureStore, keyValueStore, new MigrationService(keyValueStore, secureStore)).resetAll();
 
     expect(session.isUnlocked()).toBe(false);
     expect(await secureStore.getItem(SecureKey.STORAGE_ENCRYPTION_KEY)).toBe('x');
@@ -81,7 +83,7 @@ describe('AppResetService', () => {
     await new VaultService(repository, new ScryptXChaChaVaultCipher({ N: 2 ** 9, r: 8, p: 1 }), limiter).create([pk], TEST_PASSWORD);
     // Stronger settings make the unlock re-encrypt and re-save the vault.
     const vaultService = new VaultService(repository, new ScryptXChaChaVaultCipher({ N: 2 ** 10, r: 8, p: 1 }), limiter);
-    const reset = new AppResetService(new KeyringSession(), vaultService, secureStore, keyValueStore, new MigrationService(keyValueStore, secureStore));
+    const reset = new AppResetService(new KeyringSession(), vaultService, noLock, secureStore, keyValueStore, new MigrationService(keyValueStore, secureStore));
     const unlocking = vaultService.open(TEST_PASSWORD);
 
     await reset.resetAll();

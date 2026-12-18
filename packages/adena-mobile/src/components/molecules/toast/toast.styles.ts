@@ -1,4 +1,4 @@
-import { elevation, makeStyles, radius, spacing } from '../../../theme';
+import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   toast: {
@@ -7,13 +7,13 @@ export const useStyles = makeStyles(colors => ({
     gap: spacing.space12,
     minHeight: 52,
     paddingLeft: spacing.space16,
-    paddingRight: spacing.space4,
+    paddingRight: spacing.space8,
+    paddingVertical: spacing.space8,
     borderRadius: radius.input,
     borderWidth: 1,
     borderColor: colors.border.subtle,
     backgroundColor: colors.background.surface,
-    ...elevation.overlay,
   },
-  banner: { minHeight: 64, paddingHorizontal: spacing.space20, gap: spacing.space16 },
+  banner: { minHeight: 64 },
   message: { flex: 1 },
 }));

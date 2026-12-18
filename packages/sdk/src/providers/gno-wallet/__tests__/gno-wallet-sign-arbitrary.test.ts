@@ -82,6 +82,7 @@ describe('GnoWalletProvider.signArbitrary', () => {
       `data is over ${MAX_ARBITRARY_MESSAGE_BYTES} UTF-8 bytes`,
     ],
     ['a message with a carriage return', { data: 'a\r\nb' }, 'data holds U+000D at index 1'],
+    ['a message with U+FFFD', { data: 'a\ufffdb' }, 'data holds U+FFFD at index 1'],
     ['a missing purpose', { purpose: undefined }, 'purpose is required'],
     ['a purpose with a space', { purpose: 'sign in' }, 'purpose "sign in"'],
   ])('refuses %s, naming the reason', async (_, override, reason) => {
@@ -106,6 +107,18 @@ describe('GnoWalletProvider.signArbitrary', () => {
 
     expect(response.type).toBe(WalletResponseFailureType.INVALID_FORMAT);
     expect(response.message).toContain(reason);
+  });
+
+  it.each([
+    ['with a space', 'test chain'],
+    ['over 50 bytes', 'x'.repeat(51)],
+  ])('refuses a network whose chain id is %s, which verifiers refuse', async (_, chainId) => {
+    provider = new GnoWalletProvider(await Wallet.fromMnemonic(MNEMONIC), [{ ...network, chainId }]);
+
+    const response = await provider.signArbitrary({ signer: SIGNER, data: 'hello', purpose: PURPOSE });
+
+    expect(response.type).toBe(WalletResponseFailureType.INVALID_FORMAT);
+    expect(response.message).toContain('chain id');
   });
 
   it('refuses when no wallet is connected', async () => {

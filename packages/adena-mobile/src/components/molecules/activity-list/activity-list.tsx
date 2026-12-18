@@ -44,7 +44,7 @@ export const ActivityList = ({ sections, loading, error, supported, hasMore, loa
 
   return (
     <View style={styles.list}>
-      <View style={[styles.list, timeline && styles.timeline]} testID={timeline ? 'activity-timeline' : undefined}>
+      <View style={[styles.sections, timeline && styles.timeline]} testID={timeline ? 'activity-timeline' : undefined}>
         {sections.map(section => (
           <View key={section.title} style={styles.section}>
             <SectionLabel label={section.title} />

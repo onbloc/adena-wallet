@@ -40,7 +40,7 @@ describe.each<ColorScheme>(['light', 'dark'])('%s scheme', (scheme) => {
     const input = screen.getByLabelText('Name');
 
     expect(input).toHaveStyle({ color: colors.text.primary });
-    expect(input.props.placeholderTextColor).toBe(colors.text.disabled);
+    expect(input.props.placeholderTextColor).toBe(colors.text.secondary);
     expect(input.props.keyboardAppearance).toBe(scheme);
   });
 
