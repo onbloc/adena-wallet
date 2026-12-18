@@ -9,6 +9,7 @@ export interface DappRequestRowsProps {
   // Message signatures, and requests signing on a network other than the selected one.
   network?: string;
   fee?: string;
+  storageDeposit?: string;
   accountName?: string;
 }
 
@@ -36,8 +37,8 @@ const Row = ({ label, value, divider = true }: { label: string; value: string; d
   );
 };
 
-// Rows under the request: the memo when set, the network when given, the fee for transactions, then the signing wallet.
-export const DappRequestRows = ({ memo, network, fee, accountName }: DappRequestRowsProps): ReactElement => {
+// Rows under the request: the memo when set, the network when given, the fee and storage deposit for transactions, then the signing wallet.
+export const DappRequestRows = ({ memo, network, fee, storageDeposit, accountName }: DappRequestRowsProps): ReactElement => {
   const styles = useStyles();
 
   return (
@@ -52,6 +53,7 @@ export const DappRequestRows = ({ memo, network, fee, accountName }: DappRequest
         : null}
       {network ? <Row label='Network' value={network} /> : null}
       {fee ? <Row label='Network fee' value={fee} /> : null}
+      {storageDeposit ? <Row label='Storage deposit' value={storageDeposit} /> : null}
       {/* The wallet row closes the list without a hairline. */}
       {accountName ? <Row label='Wallet' value={accountName} divider={false} /> : null}
     </View>

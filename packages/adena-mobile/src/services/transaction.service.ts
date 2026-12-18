@@ -299,17 +299,27 @@ export class TransactionService {
     }
 
     const tokens = [...required.values()].map(item => item.token);
-    const balances = readBalances
-      ? await readBalances(tokens)
-      : await this.chainRegistry.assets(network).getBalances(this.accountService.getAddress(account, network), tokens, network);
+    const balances = await (readBalances
+      ? readBalances(tokens)
+      : this.chainRegistry.assets(network).getBalances(this.accountService.getAddress(account, network), tokens, network))
+      .catch((error: unknown) => {
+        throw error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message ?? 'The balance could not be read', { cause: error });
+      });
 
     for (const { token, amount } of required.values()) {
-      const shortfall = compareAmount(balances[token.id] ?? '0', amount);
+      const balance = balances[token.id] ?? '0';
+      const shortfall = compareAmount(balance, amount);
 
       if (shortfall < 0) {
-        const forFee = token.id === feeToken?.id && transfer?.token.id !== token.id;
+        const isFeeToken = token.id === feeToken?.id;
+        // Everything else fits; only the deposit locked on top does not.
+        const forDeposit = isFeeToken && storageDeposit !== null && compareAmount(storageDeposit, '0') > 0 && compareAmount(addAmount(balance, storageDeposit), amount) >= 0;
+        const forFee = isFeeToken && transfer?.token.id !== token.id;
+        const message = forDeposit
+          ? `Insufficient ${token.symbol} for the network fee and storage deposit`
+          : forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`;
 
-        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`);
+        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, message);
       }
 
       if (shortfall === 0 && storageDeposit === null && token.id === feeToken?.id) {
@@ -700,7 +710,8 @@ export class TransactionService {
     }
   }
 
-  private assertNoPendingBroadcast(account: Account, network: Network): void {
+  // Public so a flow can refuse before its own slow reads, not only when signing.
+  assertNoPendingBroadcast(account: Account, network: Network): void {
     if (this.pendingBroadcasts.list(account.id, network.chainId).length > 0) {
       throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_PENDING_MESSAGE);
     }

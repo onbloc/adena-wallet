@@ -257,7 +257,36 @@ describe('TransactionService', () => {
 
       env.gno.state.balances[env.address] = '1110ugnot';
       await expect(env.service.assertSufficientFunds(draft, env.account, env.network, { token: env.gnot, amount: '1000' })).resolves.toBeUndefined();
+      // Amount and fee fit; only the deposit does not.
+      await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: env.gnot, amount: '1000' }, '1')))
+        .resolves.toThrow('Insufficient GNOT for the network fee and storage deposit');
+      env.gno.state.balances[env.address] = '1109ugnot';
       await expect(catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, { token: env.gnot, amount: '1000' }, '1'))).resolves.toThrow('Insufficient GNOT balance');
+    });
+
+    it('names the storage deposit only when the fee alone fits', async () => {
+      const env = await setup();
+      const draft = await priced(env);
+      const messageOf = async (): Promise<string> => ((await catchError(() => env.service.assertSufficientFunds(draft, env.account, env.network, undefined, '500'))) as Error).message;
+
+      env.gno.state.balances[env.address] = '110ugnot';
+      expect(await messageOf()).toBe('Insufficient GNOT for the network fee and storage deposit');
+      env.gno.state.balances[env.address] = '609ugnot';
+      expect(await messageOf()).toBe('Insufficient GNOT for the network fee and storage deposit');
+      env.gno.state.balances[env.address] = '109ugnot';
+      expect(await messageOf()).toBe('Insufficient GNOT for the network fee');
+      env.gno.state.balances[env.address] = '610ugnot';
+      await expect(env.service.assertSufficientFunds(draft, env.account, env.network, undefined, '500')).resolves.toBeUndefined();
+    });
+
+    it('reports an unreadable balance as a network error', async () => {
+      const env = await setup();
+
+      jest.spyOn(env.container.chainRegistry.assets(env.network), 'getBalances').mockRejectedValue(new Error('rpc timed out'));
+      const error = await catchError(async () => env.service.assertSufficientFunds(await priced(env), env.account, env.network));
+
+      expect(isAppError(error, 'NETWORK_ERROR')).toBe(true);
+      expect((error as Error).message).toBe('rpc timed out');
     });
 
     // An unmeasured deposit is not a confirmed zero: exactly the known costs leave nothing to lock.

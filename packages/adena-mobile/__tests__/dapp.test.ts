@@ -85,11 +85,15 @@ describe('DappService', () => {
     const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     const network = env.container.networkService.getCurrentNetwork();
 
+    const address = env.container.accountService.getAddress(account, network);
+
     if (connected) {
       env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
     }
 
-    return { ...env, account, network, address: env.container.accountService.getAddress(account, network) };
+    // Approval checks the fee-token balance.
+    env.gno.state.balances[address] = '1000000000ugnot';
+    return { ...env, account, network, address };
   };
 
   it('answers NOT_CONNECTED to transaction requests from a site that never connected', async () => {
@@ -141,7 +145,7 @@ describe('DappService', () => {
     const prepared = await container.dappService.prepareTransaction(request, context);
 
     expect(prepared.summaries[0]).toMatchObject({ title: 'Call' });
-    const callback = await container.dappService.approveTransaction(request, context, prepared.draft);
+    const callback = await container.dappService.approveTransaction(request, context, prepared);
 
     expect(readResponse(callback)).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '42' } });
     expect(gno.state.broadcasts).toHaveLength(1);
@@ -166,7 +170,7 @@ describe('DappService', () => {
     const prepared = await container.dappService.prepareTransaction(request, context);
 
     expect(prepared.summaries.map(summary => summary.title)).toEqual(['Transfer', 'Call', 'Call']);
-    await container.dappService.approveTransaction(request, context, prepared.draft);
+    await container.dappService.approveTransaction(request, context, prepared);
     const broadcast = Tx.decode(fromBase64(gno.state.broadcasts[0]));
 
     expect(broadcast.messages.map(message => message.type_url)).toEqual(['/bank.MsgSend', '/vm.m_call', '/vm.m_call']);

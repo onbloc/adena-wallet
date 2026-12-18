@@ -45,6 +45,9 @@ const setup = async ({ connected = true } = {}) => {
     env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
   }
 
+  // Enough for the fee of every request below; approval checks the balance.
+  env.gno.state.balances[address] = '1000000000ugnot';
+
   const call = (caller = address) => ({ type: '/vm.m_call', value: { caller, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } });
   const txRequest = (overrides: Partial<DappRequestPayload> = {}, params: DappRequestPayload['params'] = { messages: [call()] }) =>
     service.parseRequestUrl(buildDappRequestUrl(payload({ method: 'sign-and-broadcast', chainId: 'gnoland-1', expiresAt: Date.now() + 600_000, params, ...overrides }))) as DappTransactionRequest;
@@ -270,7 +273,7 @@ describe('DappService', () => {
 
     it('keeps a well-formed fee requested by the dApp', async () => {
       const { service, txRequest, call, container } = await setup();
-      const spy = jest.spyOn(container.transactionService, 'withEstimatedFee');
+      const spy = jest.spyOn(container.transactionService, 'estimateFee');
       const request = txRequest({}, { messages: [call()], gasWanted: '500000', gasFee: '600ugnot', memo: 'from dapp' });
       const prepared = await service.prepareTransaction(request, service.resolveContext(request));
 
@@ -292,7 +295,7 @@ describe('DappService', () => {
     it('keeps the dApp fee without a warning when the estimate fails', async () => {
       const { service, txRequest, call, container } = await setup();
 
-      jest.spyOn(container.transactionService, 'withEstimatedFee').mockRejectedValue(new Error('rpc down'));
+      jest.spyOn(container.transactionService, 'estimateFee').mockRejectedValue(new Error('rpc down'));
       const request = txRequest({}, { messages: [call()], gasWanted: '500000', gasFee: '600000ugnot' });
       const prepared = await service.prepareTransaction(request, service.resolveContext(request));
 
@@ -366,7 +369,7 @@ describe('DappService', () => {
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
       const before = container.connectedAppService.find(ORIGIN, account.id, network.id)?.lastUsedAt ?? 0;
-      const response = readResponse(await service.approveTransaction(request, context, draft));
+      const response = readResponse(await service.approveTransaction(request, context, { draft }));
 
       expect(response).toMatchObject({ status: 'success', data: { hash: 'HASH', height: '42' } });
       expect(gno.state.broadcasts).toHaveLength(1);
@@ -386,7 +389,7 @@ describe('DappService', () => {
       const { draft } = await guarded.prepareTransaction(request, context);
 
       active = false;
-      expect(await codeOf(() => guarded.approveTransaction(request, context, draft))).toBe('NOT_CONNECTED');
+      expect(await codeOf(() => guarded.approveTransaction(request, context, { draft }))).toBe('NOT_CONNECTED');
       expect(guarded.isProcessed(request)).toBe(false);
       expect(await codeOf(() => guarded.resolveContext(request))).toBe('NOT_CONNECTED');
     });
@@ -398,7 +401,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       expect(service.broadcastOf(request)).toBeUndefined();
-      expect(await service.approveTransaction(request, context, draft)).toBeNull();
+      expect(await service.approveTransaction(request, context, { draft })).toBeNull();
       expect(service.broadcastOf(request)).toMatchObject({ hash: 'HASH', height: '42' });
       expect(service.answerDuplicate(request)).toBeNull();
       expect(service.reject(request)).toBeNull();
@@ -410,7 +413,7 @@ describe('DappService', () => {
       const request = txRequest({ method: 'sign-transaction' });
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
-      const response = readResponse(await service.approveTransaction(request, context, draft));
+      const response = readResponse(await service.approveTransaction(request, context, { draft }));
 
       expect(response.data.address).toBe(address);
       expect(Tx.decode(fromBase64(response.data.signedTx)).signatures).toHaveLength(1);
@@ -424,7 +427,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       container.walletService.lock();
-      expect(await codeOf(() => service.approveTransaction(request, context, draft))).toBe('WALLET_LOCKED');
+      expect(await codeOf(() => service.approveTransaction(request, context, { draft }))).toBe('WALLET_LOCKED');
     });
   });
 
@@ -436,8 +439,8 @@ describe('DappService', () => {
       const context = service.resolveContext(first);
       const { draft } = await service.prepareTransaction(first, context);
       const results = await Promise.allSettled([
-        service.approveTransaction(first, context, draft),
-        service.approveTransaction(second, context, draft),
+        service.approveTransaction(first, context, { draft }),
+        service.approveTransaction(second, context, { draft }),
       ]);
 
       expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
@@ -453,10 +456,10 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       container.walletService.lock();
-      expect(await codeOf(() => service.approveTransaction(request, context, draft))).toBe('WALLET_LOCKED');
+      expect(await codeOf(() => service.approveTransaction(request, context, { draft }))).toBe('WALLET_LOCKED');
       expect(service.isProcessed(request)).toBe(false);
       await container.walletService.unlock(TEST_PASSWORD);
-      await service.approveTransaction(request, context, draft);
+      await service.approveTransaction(request, context, { draft });
       expect(gno.state.broadcasts).toHaveLength(1);
     });
 
@@ -467,8 +470,8 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
       const broadcast = jest.spyOn(container.transactionService, 'signAndBroadcast').mockRejectedValue(new TransactionPendingError('HASH'));
 
-      expect(await codeOf(() => service.approveTransaction(request, context, draft))).toBe('TRANSACTION_PENDING');
-      expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(await codeOf(() => service.approveTransaction(request, context, { draft }))).toBe('TRANSACTION_PENDING');
+      expect(await codeOf(() => service.approveTransaction(txRequest(), context, { draft }))).toBe('DUPLICATE_REQUEST');
       expect(broadcast).toHaveBeenCalledTimes(1);
     });
 
@@ -484,7 +487,7 @@ describe('DappService', () => {
 
       try {
         jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
-        const approval = catchError(() => service.approveTransaction(txRequest(), context, draft));
+        const approval = catchError(() => service.approveTransaction(txRequest(), context, { draft }));
 
         await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
         const error = await approval;
@@ -502,7 +505,7 @@ describe('DappService', () => {
 
       expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
       expect(readResponse(service.fail(txRequest(), error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
-      expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(await codeOf(() => service.approveTransaction(txRequest(), context, { draft }))).toBe('DUPLICATE_REQUEST');
       expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
       expect(gno.state.broadcasts).toHaveLength(1);
     });
@@ -511,14 +514,14 @@ describe('DappService', () => {
       const { gno, service, txRequest, context, draft, hash } = await timedOut();
 
       gno.state.transactions[hash] = status;
-      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toMatchObject({ requestId: 'req-2', status: 'success' });
+      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, { draft }))).toMatchObject({ requestId: 'req-2', status: 'success' });
       expect(gno.state.broadcasts).toHaveLength(2);
     });
 
     it('keeps blocking a new request while a timed-out broadcast is still unknown', async () => {
       const { gno, service, txRequest, context, draft } = await timedOut();
 
-      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, { draft }))).toBe('PREVIOUS_TRANSACTION_PENDING');
       expect(gno.state.broadcasts).toHaveLength(1);
     });
   });
@@ -532,6 +535,8 @@ describe('DappService', () => {
       const service = env.container.dappService;
       const caller = env.container.accountService.getAddress(account, network);
       const expiresAt = Date.now() + 60_000;
+
+      env.gno.state.balances[caller] = '1000000000ugnot';
 
       env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
       const connect = service.parseRequestUrl(buildDappRequestUrl(payload({ expiresAt })));
@@ -547,9 +552,9 @@ describe('DappService', () => {
 
       clock = expiresAt + 1;
       expect(await codeOf(() => service.approveConnect(connect, context))).toBe('REQUEST_EXPIRED');
-      expect(await codeOf(() => service.approveTransaction(tx, context, draft))).toBe('REQUEST_EXPIRED');
+      expect(await codeOf(() => service.approveTransaction(tx, context, { draft }))).toBe('REQUEST_EXPIRED');
       expect(env.gno.state.broadcasts).toEqual([]);
-      expect(readResponse(service.fail(tx, await catchError(() => service.approveTransaction(tx, context, draft)))).error.code).toBe('REQUEST_EXPIRED');
+      expect(readResponse(service.fail(tx, await catchError(() => service.approveTransaction(tx, context, { draft })))).error.code).toBe('REQUEST_EXPIRED');
     });
   });
 
@@ -618,12 +623,12 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       jest.spyOn(container.transactionService, 'signAndBroadcast').mockRejectedValue(new TransactionPendingError('HASH'));
-      await catchError(() => service.approveTransaction(request, context, draft));
+      await catchError(() => service.approveTransaction(request, context, { draft }));
       // The screen was requeued without answering; the replay must still carry the hash.
       expect(readResponse(service.answerDuplicate(txRequest()))).toEqual({
         requestId: 'req-1', status: 'failure', error: { code: 'TRANSACTION_PENDING', message: 'The transaction was sent but not confirmed yet' }, data: { hash: 'HASH' },
       });
-      expect(readResponse(service.fail(request, await catchError(() => service.approveTransaction(txRequest(), context, draft))))).toMatchObject({
+      expect(readResponse(service.fail(request, await catchError(() => service.approveTransaction(txRequest(), context, { draft }))))).toMatchObject({
         error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'HASH' },
       });
     });
@@ -634,7 +639,7 @@ describe('DappService', () => {
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
 
-      await service.approveTransaction(request, context, draft);
+      await service.approveTransaction(request, context, { draft });
       expect(readResponse(service.answerDuplicate(txRequest()))).toEqual({
         requestId: 'req-1', status: 'success', data: { hash: 'HASH', height: '42', committed: expect.any(Boolean) },
       });
@@ -651,14 +656,14 @@ describe('DappService', () => {
       const signAndBroadcast = jest.spyOn(container.transactionService, 'signAndBroadcast').mockImplementation(() => new Promise((resolve) => {
         settle = resolve;
       }));
-      const first = service.approveTransaction(request, context, draft);
+      const first = service.approveTransaction(request, context, { draft });
       const second = txRequest();
 
       expect(readResponse(service.answerDuplicate(second))).toEqual({
         requestId: 'req-1', status: 'failure', error: { code: 'REQUEST_IN_PROGRESS', message: 'This request is still being processed. Wait for its result.' },
       });
       expect(readResponse(service.reject(second)).error.code).toBe('REQUEST_IN_PROGRESS');
-      expect(readResponse(service.fail(second, await catchError(() => service.approveTransaction(second, context, draft)))).error.code).toBe('REQUEST_IN_PROGRESS');
+      expect(readResponse(service.fail(second, await catchError(() => service.approveTransaction(second, context, { draft })))).error.code).toBe('REQUEST_IN_PROGRESS');
 
       // Earlier txs are checked on chain before signing starts.
       await untilCalled(signAndBroadcast);
@@ -673,7 +678,7 @@ describe('DappService', () => {
       const request = txRequest({ method: 'sign-transaction' });
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
-      const signed = readResponse(await service.approveTransaction(request, context, draft));
+      const signed = readResponse(await service.approveTransaction(request, context, { draft }));
 
       service.approveConnect(connect, service.resolveContext(connect));
       const stored = keyValueStore.getString('processed-dapp-requests') ?? '';
@@ -696,7 +701,7 @@ describe('DappService', () => {
       const context = service.resolveContext(viaA);
       const { draft } = await service.prepareTransaction(viaA, context);
 
-      expect(parseRelayCallbackUrl(await service.approveTransaction(viaA, context, draft) ?? '')?.response).toMatchObject({ status: 'success' });
+      expect(parseRelayCallbackUrl(await service.approveTransaction(viaA, context, { draft }) ?? '')?.response).toMatchObject({ status: 'success' });
       expect(service.isProcessed(viaA)).toBe(true);
 
       expect(service.isProcessed(otherAccount)).toBe(false);
@@ -715,13 +720,13 @@ describe('DappService', () => {
       const context = service.resolveContext(first);
       const { draft } = await service.prepareTransaction(first, context);
 
-      await service.approveTransaction(first, context, draft);
+      await service.approveTransaction(first, context, { draft });
 
       expect(service.isProcessed(repaired)).toBe(true);
       expect(parseRelayCallbackUrl(service.answerDuplicate(repaired) ?? '')).toMatchObject({
         topic: 'c'.repeat(64), response: { status: 'success', data: { hash: 'HASH' } },
       });
-      expect(await codeOf(() => service.approveTransaction(repaired, context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(await codeOf(() => service.approveTransaction(repaired, context, { draft }))).toBe('DUPLICATE_REQUEST');
       expect(gno.state.broadcasts).toHaveLength(1);
     });
 
@@ -737,7 +742,7 @@ describe('DappService', () => {
         status: 'failure',
       };
 
-      await service.approveTransaction(first, context, draft);
+      await service.approveTransaction(first, context, { draft });
 
       for (const other of [{ ...first, memo: 'another' }, { ...first, messages: [...first.messages, ...first.messages] }, { ...first, chainId: 'other' }]) {
         // Not asked again: approving it could broadcast a second transaction under the id.
@@ -841,7 +846,7 @@ describe('DappService', () => {
       expect(pinned).toHaveBeenCalledWith(request);
       expect(context.unprotectedCallback).toBe(APP_CALLBACK);
       const { draft } = await service.prepareTransaction(request, context);
-      const answer = await service.approveTransaction(request, context, draft);
+      const answer = await service.approveTransaction(request, context, { draft });
 
       expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
       expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
@@ -857,7 +862,7 @@ describe('DappService', () => {
       expect(context.unprotectedCallback).toBeUndefined();
       const { draft } = await service.prepareTransaction(request, context);
 
-      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+      expect(readResponse(await service.approveTransaction(request, context, { draft })).data.signedTx).toEqual(expect.any(String));
     });
 
     it('checks again right before signing and refuses when the pinned target stopped resolving', async () => {
@@ -871,7 +876,7 @@ describe('DappService', () => {
 
       // E.g. the dApp was uninstalled or updated while the user reviewed: it was never warned about.
       pinned.mockReturnValue(false);
-      const error = await catchError(() => service.approveTransaction(request, context, draft));
+      const error = await catchError(() => service.approveTransaction(request, context, { draft }));
 
       expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
       expect(sign).not.toHaveBeenCalled();
@@ -928,7 +933,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       pinned.mockReturnValue(true);
-      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+      expect(readResponse(await service.approveTransaction(request, context, { draft })).data.signedTx).toEqual(expect.any(String));
     });
 
     it('still refuses another package claiming the connected app scheme', async () => {
@@ -954,7 +959,7 @@ describe('DappService', () => {
       const context = service.resolveContext(relay);
       const { draft } = await service.prepareTransaction(relay, context);
 
-      expect(parseRelayCallbackUrl(await service.approveTransaction(relay, context, draft) ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
+      expect(parseRelayCallbackUrl(await service.approveTransaction(relay, context, { draft }) ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
     });
 
     it('does not flag connect or sign-and-broadcast: their answers hold no signature', async () => {
@@ -970,7 +975,7 @@ describe('DappService', () => {
 
       expect(context.unprotectedCallback).toBeUndefined();
       const { draft } = await service.prepareTransaction(broadcast, context);
-      const data = readResponse(await service.approveTransaction(broadcast, context, draft)).data;
+      const data = readResponse(await service.approveTransaction(broadcast, context, { draft })).data;
 
       expect(data).toMatchObject({ hash: 'HASH', height: '42' });
       expect(data).not.toHaveProperty('signedTx');
@@ -984,7 +989,7 @@ describe('DappService', () => {
       const context = service.resolveContext(request);
       const { draft } = await service.prepareTransaction(request, context);
 
-      await service.approveTransaction(request, context, draft);
+      await service.approveTransaction(request, context, { draft });
       expect(container.connectedAppService.find(ORIGIN, account.id, network.id)).toMatchObject({ name: 'Example' });
     });
   });
@@ -999,7 +1004,7 @@ describe('DappService after the process stops mid-broadcast', () => {
     const { draft } = await env.service.prepareTransaction(request, context);
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockReturnValue(new Promise(() => undefined));
 
-    void env.service.approveTransaction(request, context, draft);
+    void env.service.approveTransaction(request, context, { draft });
 
     for (let tick = 0; tick < 100 && broadcast.mock.calls.length === 0; tick++) {
       await new Promise(resolve => setImmediate(resolve));
@@ -1034,7 +1039,7 @@ describe('DappService after the process stops mid-broadcast', () => {
     expect(readResponse(service.answerDuplicate(txRequest()))).toEqual(pending);
     await relaunched.container.walletService.unlock(TEST_PASSWORD);
     const duplicate = txRequest();
-    const error = await catchError(() => service.approveTransaction(duplicate, service.resolveContext(duplicate), { networkId: network.id, chainId: network.chainId, messages: [], fee: { gasWanted: '1', gasFee: '1ugnot' }, memo: '' }));
+    const error = await catchError(() => service.approveTransaction(duplicate, service.resolveContext(duplicate), { draft: { networkId: network.id, chainId: network.chainId, messages: [], fee: { gasWanted: '1', gasFee: '1ugnot' }, memo: '' } }));
 
     expect(readResponse(service.fail(duplicate, error))).toEqual(pending);
     await service.reconcile(txRequest());

@@ -39,10 +39,17 @@ const readVarint = (bytes: Uint8Array, start: number): [number, number] => {
   throw new Error('truncated varint');
 };
 
-// Field 2 of both events is the coin string (fee_delta / fee_refund); other fields are skipped.
-export const readEventFee = (bytes: Uint8Array): string => {
+interface StorageEventFields {
+  // Field 2 of both events: the coin string (fee_delta / fee_refund).
+  fee: string;
+  // Field 4 of StorageUnlockEvent (refund_withheld): the refund went to the fee collector, not the caller.
+  withheld: boolean;
+}
+
+// Other fields are skipped.
+const readStorageEvent = (bytes: Uint8Array): StorageEventFields => {
   let pos = 0;
-  let fee = '';
+  const fields: StorageEventFields = { fee: '', withheld: false };
 
   while (pos < bytes.length) {
     const [tag, afterTag] = readVarint(bytes, pos);
@@ -50,13 +57,19 @@ export const readEventFee = (bytes: Uint8Array): string => {
     const wireType = tag % 8;
 
     if (wireType === 0) {
-      pos = readVarint(bytes, afterTag)[1];
+      const [value, next] = readVarint(bytes, afterTag);
+
+      if (field === 4) {
+        fields.withheld = value !== 0;
+      }
+
+      pos = next;
     }
     else if (wireType === 2) {
       const [length, start] = readVarint(bytes, afterTag);
 
       if (field === 2) {
-        fee = new TextDecoder().decode(bytes.subarray(start, start + length));
+        fields.fee = new TextDecoder().decode(bytes.subarray(start, start + length));
       }
 
       pos = start + length;
@@ -66,8 +79,10 @@ export const readEventFee = (bytes: Uint8Array): string => {
     }
   }
 
-  return fee;
+  return fields;
 };
+
+export const readEventFee = (bytes: Uint8Array): string => readStorageEvent(bytes).fee;
 
 const coinAmount = (coin: string, denom: string): BigNumber => {
   const parsed = parseCoin(coin);
@@ -83,7 +98,11 @@ export const netStorageDeposit = (events: Any[], denom: string): string => {
       net = net.plus(coinAmount(readEventFee(event.value), denom));
     }
     else if (event.type_url === STORAGE_UNLOCK_EVENT) {
-      net = net.minus(coinAmount(readEventFee(event.value), denom));
+      const { fee, withheld } = readStorageEvent(event.value);
+
+      if (!withheld) {
+        net = net.minus(coinAmount(fee, denom));
+      }
     }
   }
 

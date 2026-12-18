@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import React, { PropsWithChildren } from 'react';
+import { AppState, AppStateStatus } from 'react-native';
 
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/core/errors';
 import { AppContainer } from '../../../src/di/container';
@@ -26,6 +27,7 @@ const request = (method: DappRequest['method'], requestId = 'req'): DappRequest 
 const createDapp = () => ({
   resolveContext: jest.fn(() => context),
   prepareTransaction: jest.fn().mockResolvedValue(prepared),
+  checkFunds: jest.fn().mockResolvedValue(undefined),
   approveConnect: jest.fn(() => 'cb://connect'),
   approveTransaction: jest.fn().mockResolvedValue('cb://tx'),
   approveSignArbitrary: jest.fn().mockResolvedValue('cb://signed'),
@@ -129,7 +131,7 @@ describe('useDappRequestFlow', () => {
     await act(async () => {
       await result.current.approve();
     });
-    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, prepared.draft);
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, expect.objectContaining({ draft: prepared.draft }));
 
     const plain = await setup(createDapp(), request(DappMethod.SIGN_TRANSACTION, 'plain'));
 
@@ -150,7 +152,7 @@ describe('useDappRequestFlow', () => {
     });
     expect(authorize).toHaveBeenCalled();
     expect(release).toHaveBeenCalled();
-    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, prepared.draft);
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, expect.objectContaining({ draft: prepared.draft }));
   });
 
   it('releases even when signing fails and resets the approval error', async () => {
@@ -298,6 +300,123 @@ describe('useDappRequestFlow', () => {
     expect(result.current).toMatchObject({ codeReviewPending: true, canApprove: false, expandedCode: [] });
   });
 
+  it.each([
+    [{ storageDeposit: '2500000' }, '2.5 GNOT'],
+    [{ storageDepositUnknown: true }, 'Not estimated'],
+    [{ storageDeposit: '0' }, undefined],
+    [{}, undefined],
+  ])('labels the storage deposit of %p as %p', async (deposit, label) => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, ...deposit });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.storageDeposit).toBe(label);
+  });
+
+  it('approves with the storage deposit that was reviewed', async () => {
+    const dapp = createDapp();
+
+    dapp.prepareTransaction.mockResolvedValue({ ...prepared, storageDeposit: '2500000' });
+    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+    await waitFor(() => expect(result.current.canApprove).toBe(true));
+    await act(async () => {
+      await result.current.approve();
+    });
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), context, expect.objectContaining({ draft: prepared.draft, storageDeposit: '2500000' }));
+  });
+
+  describe('funds', () => {
+    let appStateListener: (state: AppStateStatus) => void = () => undefined;
+    const insufficient = new AppError(AppErrorCode.INSUFFICIENT_BALANCE, 'Insufficient GNOT for the network fee and storage deposit');
+
+    beforeEach(() => {
+      jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
+        appStateListener = listener as (state: AppStateStatus) => void;
+        return { remove: jest.fn() } as unknown as ReturnType<typeof AppState.addEventListener>;
+      });
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it('blocks a request the balance cannot cover and answers the dApp with that reason', async () => {
+      const dapp = createDapp();
+
+      dapp.checkFunds.mockRejectedValue(insufficient);
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(result.current.error).toBe('Insufficient GNOT for the network fee and storage deposit'));
+      expect(result.current.canApprove).toBe(false);
+      expect(dapp.checkFunds).toHaveBeenCalledWith(expect.objectContaining({ draft: prepared.draft }), context);
+      expect(result.current.rejectionUrl()).toBe('cb://fail');
+      expect(dapp.fail).toHaveBeenCalledWith(expect.anything(), insufficient);
+      expect(dapp.reject).not.toHaveBeenCalled();
+    });
+
+    it('checks again when the app returns to the foreground, without preparing again', async () => {
+      const dapp = createDapp();
+
+      dapp.checkFunds.mockRejectedValueOnce(insufficient);
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(result.current.error).toBeDefined());
+      await act(async () => appStateListener('background'));
+      expect(dapp.checkFunds).toHaveBeenCalledTimes(1);
+      await act(async () => appStateListener('active'));
+
+      await waitFor(() => expect(result.current.canApprove).toBe(true));
+      expect(result.current.error).toBeUndefined();
+      expect(dapp.checkFunds).toHaveBeenCalledTimes(2);
+      expect(dapp.prepareTransaction).toHaveBeenCalledTimes(1);
+      expect(result.current.rejectionUrl()).toBe('cb://reject');
+    });
+
+    it('keeps a confirmed shortfall when a later refresh cannot read the balance', async () => {
+      const dapp = createDapp();
+
+      dapp.checkFunds.mockRejectedValueOnce(insufficient).mockRejectedValueOnce(new AppError(AppErrorCode.NETWORK_ERROR, 'rpc down'));
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(result.current.error).toBe(insufficient.message));
+      await act(async () => appStateListener('active'));
+      await waitFor(() => expect(dapp.checkFunds).toHaveBeenCalledTimes(2));
+      await act(async () => appStateListener('background'));
+
+      expect(result.current.canApprove).toBe(false);
+      expect(result.current.error).toBe(insufficient.message);
+      expect(result.current.rejectionUrl()).toBe('cb://fail');
+      expect(dapp.fail).toHaveBeenCalledWith(expect.anything(), insufficient);
+      expect(dapp.reject).not.toHaveBeenCalled();
+
+      // A successful read is what clears it.
+      await act(async () => appStateListener('active'));
+      await waitFor(() => expect(result.current.canApprove).toBe(true));
+      expect(result.current.rejectionUrl()).toBe('cb://reject');
+    });
+
+    it('does not block on a balance it could not read; approval checks it again', async () => {
+      const dapp = createDapp();
+
+      dapp.checkFunds.mockRejectedValue(new AppError(AppErrorCode.NETWORK_ERROR, 'rpc down'));
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(dapp.checkFunds).toHaveBeenCalled());
+      await waitFor(() => expect(result.current.canApprove).toBe(true));
+      expect(result.current.error).toBeUndefined();
+    });
+
+    it('never checks funds for a connect request', async () => {
+      const dapp = createDapp();
+      const { result } = await setup(dapp, request(DappMethod.CONNECT));
+
+      await act(async () => appStateListener('active'));
+      expect(result.current.canApprove).toBe(true);
+      expect(dapp.checkFunds).not.toHaveBeenCalled();
+    });
+  });
+
   it('warns about a dApp fee far above the estimate', async () => {
     const dapp = createDapp();
 
@@ -333,7 +452,7 @@ describe('useDappRequestFlow', () => {
     await act(async () => {
       await b.result.current.approve();
     });
-    expect(dapp.approveTransaction).toHaveBeenLastCalledWith(fromB, context, second.draft);
+    expect(dapp.approveTransaction).toHaveBeenLastCalledWith(fromB, context, expect.objectContaining({ draft: second.draft }));
   });
 
   it('answers a failed approval with its error and a skipped one with a rejection', async () => {

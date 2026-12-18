@@ -16,15 +16,18 @@ import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTE
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
 import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
+import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
+import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
   ProcessedDappRequestRepository,
   ProcessedDappRequestState,
 } from '../repositories/processed-dapp-request.repository';
+import { getDefaultTokensFor } from '../resources';
 import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
@@ -169,6 +172,44 @@ const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): 
     && new BigNumber(fee.amount).gt(new BigNumber(estimate.amount).times(DAPP_FEE_WARNING_MULTIPLIER)));
 };
 
+// What the messages move out of the signer in `denom`: a bank send's amount, a call/run/package's send.
+// `net` is what leaves for good; `peak` is the most the balance must cover at one point, since a send to the signer
+// is only a temporary debit that the next message can spend again.
+// Counting stops after the first VM message: it may pay the signer back (e.g. a wugnot withdraw), so what later
+// messages send is not known to exceed the starting balance; the simulation already ran them in order.
+const spentIn = (messages: unknown[], denom: string, signer: string): { net: BigNumber; peak: BigNumber } => {
+  let net = new BigNumber(0);
+  let peak = new BigNumber(0);
+
+  for (const message of messages) {
+    const { type, value } = message as { type?: unknown; value?: { amount?: unknown; send?: unknown; to_address?: unknown } };
+    const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
+    let amount = new BigNumber(0);
+
+    for (const coin of coins.split(',')) {
+      const parsed = parseCoin(coin.trim());
+
+      if (parsed?.denom === denom) {
+        amount = amount.plus(parsed.amount);
+      }
+    }
+
+    if (type === GnoMessageType.BANK_MSG_SEND && value?.to_address === signer) {
+      peak = BigNumber.max(peak, net.plus(amount));
+      continue;
+    }
+
+    net = net.plus(amount);
+    peak = BigNumber.max(peak, net);
+
+    if (type !== GnoMessageType.BANK_MSG_SEND) {
+      break;
+    }
+  }
+
+  return { net, peak };
+};
+
 export interface DappRequestContext {
   network: Network;
   // dApps always talk to the selected account, which must be able to sign.
@@ -180,12 +221,15 @@ export interface DappRequestContext {
   unprotectedCallback?: string;
 }
 
-export interface PreparedDappTransaction {
+// Carries the simulated net storage deposit, or storageDepositUnknown when it could not be estimated.
+export interface PreparedDappTransaction extends StorageDepositEstimate {
   draft: TransactionDraft;
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
 }
+
+export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit' | 'storageDepositUnknown'>;
 
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
@@ -421,23 +465,50 @@ export class DappService {
       : null;
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
-    const estimate = (): Promise<TransactionDraft> => this.transactionService.withEstimatedFee(draft, account, network, undefined, { signing: false });
+    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
+    // Only VM messages can lock storage; plain bank sends never do.
+    const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
+    const depositOf = (estimated: FeeEstimate | null): StorageDepositEstimate => {
+      if (estimated && !estimated.storageDepositUnknown) {
+        return { storageDeposit: estimated.storageDeposit ?? '0' };
+      }
+
+      return locksStorage ? { storageDepositUnknown: true } : { storageDeposit: '0' };
+    };
 
     if (!requestedFee) {
-      const priced = await estimate();
+      const estimated = await estimate();
+      const priced = this.transactionService.applyFee(draft, estimated);
 
-      return { draft: priced, summaries: summaries(priced) };
+      return { draft: priced, summaries: summaries(priced), ...depositOf(estimated) };
     }
 
     const priced = { ...draft, fee: requestedFee };
-    // The estimate only informs a warning; a failed estimate keeps the dApp's fee as before.
+    // The estimate informs the fee warning and the deposit; a failed estimate keeps the dApp's fee as before.
     const estimated = await estimate().catch(() => null);
+    const estimatedFee = estimated ? this.transactionService.applyFee(draft, estimated).fee : null;
 
     return {
       draft: priced,
       summaries: summaries(priced),
-      ...(estimated && exceedsEstimate(requestedFee, estimated.fee) ? { estimatedFee: estimated.fee } : {}),
+      ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
+      ...depositOf(estimated),
     };
+  }
+
+  // The fee token must cover the fee, the storage deposit (or a margin when unknown) and any of it the messages send.
+  // Reads the balance only, so the review can run it again (e.g. after a top-up) without simulating again.
+  async checkFunds(reviewed: ReviewedDappTransaction, { account, network, address }: DappRequestContext): Promise<void> {
+    const { draft } = reviewed;
+    const denom = network.feeToken.denom;
+    const deposit = storageDepositOf(reviewed);
+    const { net, peak } = spentIn(draft.messages, denom, address);
+    // The deposit is locked with the last counted message, so a temporary debit earlier on only needs the rest of the peak.
+    const spent = BigNumber.max(net, peak.minus(deposit ?? '0')).toFixed(0);
+    const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
+    const transfer = feeToken && spent !== '0' ? { token: feeToken, amount: spent } : undefined;
+
+    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, deposit);
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {
@@ -492,9 +563,10 @@ export class DappService {
   async approveTransaction(
     request: DappTransactionRequest,
     context: DappRequestContext,
-    draft: TransactionDraft,
+    reviewed: ReviewedDappTransaction,
   ): Promise<string | null> {
     const { account, network } = context;
+    const { draft } = reviewed;
     const key = processedKey(request);
 
     this.assertReviewedTarget(request, context);
@@ -504,14 +576,15 @@ export class DappService {
     let broadcasting = false;
 
     try {
-      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
-
       if (request.method === DappMethod.SIGN_TRANSACTION) {
-        const signed = await this.transactionService.sign(draft, account, network);
+        // Re-read right before signing: the balance may have changed since the review.
+        await this.checkFunds(reviewed, context);
+        this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
 
-        if (isLedgerAccount(account)) {
-          this.assertStillValid(request);
-        }
+        // The balance read and a Ledger approval can both outlast the request; recheck at signing and before answering.
+        const signed = await this.transactionService.sign(draft, account, network, undefined, () => this.assertStillValid(request));
+
+        this.assertStillValid(request);
 
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
@@ -519,7 +592,13 @@ export class DappService {
       // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
       // unresolved, a failed check or a slow one keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
       await settleWithin(this.transactionService.reconcilePending(account, network), DAPP_SETTLE_TIMEOUT_MS);
-      // The check may have taken a while; the request must still be valid when it is signed.
+      // A record still pending (e.g. the wait above timed out) could be settled mid-read and leave a pre-settlement
+      // balance, so refuse before reading; with none, nothing can clear during the read.
+      this.transactionService.assertNoPendingBroadcast(account, network);
+      // Read after the reconcile, so an earlier send that just committed is already out of the balance.
+      await this.checkFunds(reviewed, context);
+      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
+      // The checks may have taken a while; the request must still be valid when it is signed.
       this.assertStillValid(request);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {

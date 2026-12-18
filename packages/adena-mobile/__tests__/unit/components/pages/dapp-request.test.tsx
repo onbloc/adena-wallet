@@ -86,6 +86,19 @@ describe('DappRequestPage', () => {
     expect(page.networkSwitch?.onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['2.5 GNOT', 'Not estimated'])('shows a storage deposit of %s under the network fee', async (deposit) => {
+    await renderPage(<DappRequestPage {...props({ storageDeposit: deposit })} />);
+
+    expect(screen.getByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText(deposit)).toBeTruthy();
+  });
+
+  it('shows no storage deposit row without one', async () => {
+    await renderPage(<DappRequestPage {...props()} />);
+
+    expect(screen.queryByText('Storage deposit')).toBeNull();
+  });
+
   it('shows the network and wallet rows and only the full app notice for a connect request', async () => {
     await renderPage(
       <DappRequestPage {...props({

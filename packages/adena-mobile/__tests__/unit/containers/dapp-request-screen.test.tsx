@@ -48,10 +48,13 @@ const callRequest = (address: string, chainId = 'gnoland-1'): Partial<DappReques
   params: { memo: 'hello memo', messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] },
 });
 
+// Connects the current account and funds its fee token, which approval checks.
 const connect = (env: TestEnv): void => {
   const account = env.container.accountService.getCurrentAccount()!;
+  const network = env.container.networkService.getCurrentNetwork();
 
-  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
+  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  env.gno.state.balances[env.container.accountService.getAddress(account, network)] = '1000000000ugnot';
 };
 
 jest.setTimeout(30_000);
@@ -278,6 +281,7 @@ describe('DappRequestScreen', () => {
       const account = env.container.accountService.getCurrentAccount()!;
       const sign = jest.spyOn(env.container.transactionService, 'sign');
 
+      env.gno.state.balances[address] = '1000000000ugnot';
       env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
       activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
       await renderScreen(DappRequestScreen, { env, client: client() });
@@ -370,6 +374,55 @@ describe('DappRequestScreen', () => {
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(readResponse(openURL.mock.calls[0][0])).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
     expect(env.gno.state.broadcasts).toHaveLength(1);
+  });
+
+  it('shows the simulated storage deposit and blocks approval when the balance cannot cover it', async () => {
+    const { env, address } = await setupWallet();
+    const deposit = new TextEncoder().encode('1500000ugnot');
+
+    connect(env);
+    env.gno.state.simulate = () => ({
+      gas_used: 100_000n,
+      response_base: {
+        events: [{ type_url: '/tm.StorageDepositEvent', value: new Uint8Array([0x12, deposit.length, ...deposit]) }],
+        data: new Uint8Array(),
+        log: '',
+        info: '',
+      },
+    });
+    env.gno.state.balances[address] = '1000000ugnot';
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(await screen.findByText('Insufficient GNOT for the network fee and storage deposit', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(pageProps().canApprove).toBe(false);
+
+    // Cancelling tells the dApp why it could not be approved.
+    await fireEvent.press(screen.getByTestId('dapp-reject'));
+    await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
+    expect(readResponse(openURL.mock.calls[0][0]).error).toEqual({ code: 'INSUFFICIENT_BALANCE', message: 'Insufficient GNOT for the network fee and storage deposit' });
+    expect(env.gno.state.broadcasts).toHaveLength(0);
+  });
+
+  it('shows the storage deposit row of a funded request', async () => {
+    const { env, address } = await setupWallet();
+    const deposit = new TextEncoder().encode('1500000ugnot');
+
+    connect(env);
+    env.gno.state.simulate = () => ({
+      gas_used: 100_000n,
+      response_base: {
+        events: [{ type_url: '/tm.StorageDepositEvent', value: new Uint8Array([0x12, deposit.length, ...deposit]) }],
+        data: new Uint8Array(),
+        log: '',
+        info: '',
+      },
+    });
+    activate(callRequest(address));
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(await screen.findByText('Storage deposit', {}, { timeout: 10_000 })).toBeTruthy();
+    expect(screen.getByText('1.5 GNOT')).toBeTruthy();
   });
 
   it('broadcasts nothing when the transaction biometric check fails', async () => {

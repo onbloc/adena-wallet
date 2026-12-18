@@ -29,6 +29,9 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
     : await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
   const network = env.container.networkService.getCurrentNetwork();
   const address = env.container.accountService.getAddress(account, network);
+
+  // Approval checks the fee-token balance.
+  env.gno.state.balances[address] = '1000000000ugnot';
   const service = maxEntries === undefined
     ? env.container.dappService
     : new DappService(
@@ -55,7 +58,7 @@ const setup = async ({ maxEntries, relaunch }: { maxEntries?: number; relaunch?:
     const context = service.resolveContext(request);
     const { draft } = await service.prepareTransaction(request, context);
 
-    return service.approveTransaction(request, context, draft);
+    return service.approveTransaction(request, context, { draft });
   };
   const connect = (id: string) => {
     const request = parse({ id });
@@ -75,7 +78,7 @@ const expectReplayRefused = async ({ service, container }: Awaited<ReturnType<ty
 
   const context = service.resolveContext(replay);
   const { draft } = await service.prepareTransaction(replay, context);
-  const error = await catchError(() => service.approveTransaction(replay, context, draft));
+  const error = await catchError(() => service.approveTransaction(replay, context, { draft }));
 
   expect(isAppError(error, 'DUPLICATE_REQUEST')).toBe(true);
   expect(broadcast).not.toHaveBeenCalled();
@@ -208,7 +211,7 @@ describe('dApp replay guard', () => {
     const { draft } = await env.service.prepareTransaction(failing, context);
 
     jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockRejectedValueOnce(new TransactionPendingError('HASH-2'));
-    const error = await catchError(() => env.service.approveTransaction(failing, context, draft));
+    const error = await catchError(() => env.service.approveTransaction(failing, context, { draft }));
 
     expect(readResponse(env.service.fail(failing, error))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash: 'HASH-2' } });
     expect(readResponse(env.service.answerDuplicate(env.txRequest({ id: 'approved' })))).toMatchObject({ data: { hash: 'HASH-2' } });
@@ -270,7 +273,7 @@ describe('dApp replay guard', () => {
       env.clock.now = START - 5 * HOUR;
       return sign(...args);
     });
-    await env.service.approveTransaction(original, context, draft);
+    await env.service.approveTransaction(original, context, { draft });
     env.clock.now = START + 20 * HOUR;
     jest.restoreAllMocks();
     jest.spyOn(Date, 'now').mockImplementation(() => env.clock.now);
