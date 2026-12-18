@@ -358,6 +358,8 @@ describe('Ledger wallets', () => {
     const txRequest = (env: Awaited<ReturnType<typeof ledgerEnv>>, id = 'req-1') => {
       const address = env.container.accountService.getAddress(env.account, env.network);
 
+      // Approval checks the fee-token balance.
+      env.gno.state.balances[address] = '1000000000ugnot';
       env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, env.account.id, env.network.id);
       return env.container.dappService.parseRequestUrl(buildDappRequestUrl({
         version: 1,
@@ -378,7 +380,7 @@ describe('Ledger wallets', () => {
       const context = dapp.resolveContext(request);
       const { draft } = await dapp.prepareTransaction(request, context);
 
-      expect(await codeOf(() => dapp.approveTransaction(request, context, draft))).toBe(AppErrorCode.USER_REJECTED);
+      expect(await codeOf(() => dapp.approveTransaction(request, context, { draft }))).toBe(AppErrorCode.USER_REJECTED);
       expect(dapp.isProcessed(request)).toBe(true);
       expect(env.gno.state.broadcasts).toHaveLength(0);
     });
@@ -389,13 +391,13 @@ describe('Ledger wallets', () => {
       const request = txRequest(env);
       const context = dapp.resolveContext(request);
       const { draft } = await dapp.prepareTransaction(request, context);
-      const first = dapp.approveTransaction(request, context, draft);
+      const first = dapp.approveTransaction(request, context, { draft });
 
       await env.ledger.whenSignHeld();
       env.bluetooth.dropLink();
       expect(isLedgerError(await catchError(() => first), LedgerErrorKind.DISCONNECTED)).toBe(true);
       expect(dapp.isProcessed(request)).toBe(false);
-      await expect(dapp.approveTransaction(request, context, draft)).resolves.toEqual(expect.any(String));
+      await expect(dapp.approveTransaction(request, context, { draft })).resolves.toEqual(expect.any(String));
     });
 
     it('asks to open Adena in the overlay before the user reviews anything', async () => {

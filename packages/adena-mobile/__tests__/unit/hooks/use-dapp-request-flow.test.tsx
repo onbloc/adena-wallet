@@ -131,7 +131,7 @@ describe('useDappRequestFlow', () => {
     await act(async () => {
       await result.current.approve();
     });
-    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, prepared.draft);
+    expect(dapp.approveTransaction).toHaveBeenCalledWith(expect.anything(), warned, expect.objectContaining({ draft: prepared.draft }));
 
     const plain = await setup(createDapp(), request(DappMethod.SIGN_TRANSACTION, 'plain'));
 

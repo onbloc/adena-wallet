@@ -281,6 +281,7 @@ describe('DappRequestScreen', () => {
       const account = env.container.accountService.getCurrentAccount()!;
       const sign = jest.spyOn(env.container.transactionService, 'sign');
 
+      env.gno.state.balances[address] = '1000000000ugnot';
       env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
       activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
       await renderScreen(DappRequestScreen, { env, client: client() });

@@ -487,7 +487,7 @@ describe('DappService', () => {
 
       try {
         jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
-        const approval = catchError(() => service.approveTransaction(txRequest(), context, draft));
+        const approval = catchError(() => service.approveTransaction(txRequest(), context, { draft }));
 
         await jest.advanceTimersByTimeAsync(DEFAULT_GNO_BROADCAST_TIMEOUT_MS);
         const error = await approval;
@@ -505,7 +505,7 @@ describe('DappService', () => {
 
       expect(error).toMatchObject({ code: 'TRANSACTION_PENDING', hash });
       expect(readResponse(service.fail(txRequest(), error))).toMatchObject({ status: 'failure', error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
-      expect(await codeOf(() => service.approveTransaction(txRequest(), context, draft))).toBe('DUPLICATE_REQUEST');
+      expect(await codeOf(() => service.approveTransaction(txRequest(), context, { draft }))).toBe('DUPLICATE_REQUEST');
       expect(readResponse(service.answerDuplicate(txRequest()))).toMatchObject({ error: { code: 'TRANSACTION_PENDING' }, data: { hash } });
       expect(gno.state.broadcasts).toHaveLength(1);
     });
@@ -514,14 +514,14 @@ describe('DappService', () => {
       const { gno, service, txRequest, context, draft, hash } = await timedOut();
 
       gno.state.transactions[hash] = status;
-      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toMatchObject({ requestId: 'req-2', status: 'success' });
+      expect(readResponse(await service.approveTransaction(txRequest({ id: 'req-2' }), context, { draft }))).toMatchObject({ requestId: 'req-2', status: 'success' });
       expect(gno.state.broadcasts).toHaveLength(2);
     });
 
     it('keeps blocking a new request while a timed-out broadcast is still unknown', async () => {
       const { gno, service, txRequest, context, draft } = await timedOut();
 
-      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+      expect(await codeOf(() => service.approveTransaction(txRequest({ id: 'req-2' }), context, { draft }))).toBe('PREVIOUS_TRANSACTION_PENDING');
       expect(gno.state.broadcasts).toHaveLength(1);
     });
   });
@@ -846,7 +846,7 @@ describe('DappService', () => {
       expect(pinned).toHaveBeenCalledWith(request);
       expect(context.unprotectedCallback).toBe(APP_CALLBACK);
       const { draft } = await service.prepareTransaction(request, context);
-      const answer = await service.approveTransaction(request, context, draft);
+      const answer = await service.approveTransaction(request, context, { draft });
 
       expect(answer?.startsWith(`${APP_CALLBACK}?response=`)).toBe(true);
       expect(readResponse(answer).data.signedTx).toEqual(expect.any(String));
@@ -862,7 +862,7 @@ describe('DappService', () => {
       expect(context.unprotectedCallback).toBeUndefined();
       const { draft } = await service.prepareTransaction(request, context);
 
-      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+      expect(readResponse(await service.approveTransaction(request, context, { draft })).data.signedTx).toEqual(expect.any(String));
     });
 
     it('checks again right before signing and refuses when the pinned target stopped resolving', async () => {
@@ -876,7 +876,7 @@ describe('DappService', () => {
 
       // E.g. the dApp was uninstalled or updated while the user reviewed: it was never warned about.
       pinned.mockReturnValue(false);
-      const error = await catchError(() => service.approveTransaction(request, context, draft));
+      const error = await catchError(() => service.approveTransaction(request, context, { draft }));
 
       expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
       expect(sign).not.toHaveBeenCalled();
@@ -933,7 +933,7 @@ describe('DappService', () => {
       const { draft } = await service.prepareTransaction(request, context);
 
       pinned.mockReturnValue(true);
-      expect(readResponse(await service.approveTransaction(request, context, draft)).data.signedTx).toEqual(expect.any(String));
+      expect(readResponse(await service.approveTransaction(request, context, { draft })).data.signedTx).toEqual(expect.any(String));
     });
 
     it('still refuses another package claiming the connected app scheme', async () => {
@@ -959,7 +959,7 @@ describe('DappService', () => {
       const context = service.resolveContext(relay);
       const { draft } = await service.prepareTransaction(relay, context);
 
-      expect(parseRelayCallbackUrl(await service.approveTransaction(relay, context, draft) ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
+      expect(parseRelayCallbackUrl(await service.approveTransaction(relay, context, { draft }) ?? '')?.response.data?.signedTx).toEqual(expect.any(String));
     });
 
     it('does not flag connect or sign-and-broadcast: their answers hold no signature', async () => {
@@ -975,7 +975,7 @@ describe('DappService', () => {
 
       expect(context.unprotectedCallback).toBeUndefined();
       const { draft } = await service.prepareTransaction(broadcast, context);
-      const data = readResponse(await service.approveTransaction(broadcast, context, draft)).data;
+      const data = readResponse(await service.approveTransaction(broadcast, context, { draft })).data;
 
       expect(data).toMatchObject({ hash: 'HASH', height: '42' });
       expect(data).not.toHaveProperty('signedTx');

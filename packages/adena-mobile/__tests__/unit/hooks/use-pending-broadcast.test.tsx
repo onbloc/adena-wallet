@@ -26,6 +26,9 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
   const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
   const network = env.container.networkService.getCurrentNetwork();
   const address = env.container.accountService.getAddress(account, network);
+
+  // Approval checks the fee-token balance.
+  env.gno.state.balances[address] = '1000000000ugnot';
   const client = createTestQueryClient();
   const invalidate = jest.spyOn(client, 'invalidateQueries');
   const show = jest.fn();
@@ -101,7 +104,7 @@ const setup = async (options: { sameRuntime?: boolean } = {}) => {
     let answer: string | null = null;
 
     await act(async () => {
-      answer = await dappService.approveTransaction(request, context, draft);
+      answer = await dappService.approveTransaction(request, context, { draft });
     });
     return answer;
   };
@@ -286,6 +289,7 @@ describe('usePendingBroadcast when another caller settles the watched tx', () =>
       owner.result.current.track(error, env.account, env.network);
     });
     await sheet.container.walletService.unlock(TEST_PASSWORD);
+    sheet.gno.state.balances[env.address] = '1000000000ugnot';
     sheet.gno.state.transactions[error.hash] = 'committed';
     sheet.gno.state.sequence = '4';
     await env.dappApprove('req-1', sheet.container.dappService);

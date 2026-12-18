@@ -139,6 +139,7 @@ describe('Android overlay inject sheet', () => {
       const sign = jest.spyOn(env.container.transactionService, 'sign');
       const origin = callback.startsWith('https:') ? new URL(callback).origin : 'exampleapp:';
 
+      fund(env, env.container.accountService.getAddress(account, network));
       env.container.walletService.lock();
       env.container.connectedAppService.touch(origin, { name: 'Example' }, account.id, network.id, callerPackage);
       await renderSheet(env.container, request({

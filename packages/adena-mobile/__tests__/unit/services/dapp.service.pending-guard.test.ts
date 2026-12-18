@@ -28,6 +28,8 @@ const setup = async () => {
   const service = env.container.dappService;
 
   env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  // Approval checks the fee-token balance.
+  env.gno.state.balances[address] = '1000000000ugnot';
 
   const call = (caller = address) => ({ type: '/vm.m_call', value: { caller, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } });
   const txRequest = (overrides: Partial<DappRequestPayload> = {}, params: DappRequestPayload['params'] = { messages: [call()] }) =>
@@ -43,7 +45,7 @@ const setup = async () => {
       ...overrides,
     })) as DappTransactionRequest;
 
-  return { ...env, service, account, network, call, txRequest };
+  return { ...env, service, account, network, address, call, txRequest };
 };
 
 describe('DappService once an earlier broadcast is settled', () => {
@@ -55,7 +57,7 @@ describe('DappService once an earlier broadcast is settled', () => {
     const { draft } = await env.service.prepareTransaction(first, context);
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockRejectedValueOnce(new Error('socket hang up'));
 
-    expect(await codeOf(() => env.service.approveTransaction(first, context, draft))).toBe('TRANSACTION_PENDING');
+    expect(await codeOf(() => env.service.approveTransaction(first, context, { draft }))).toBe('TRANSACTION_PENDING');
     broadcast.mockRestore();
 
     const [record] = env.container.pendingBroadcastRepository.list(env.account.id, env.network.chainId);
@@ -68,7 +70,7 @@ describe('DappService once an earlier broadcast is settled', () => {
       const nextContext = env.service.resolveContext(next);
       const prepared = await env.service.prepareTransaction(next, nextContext);
 
-      return { request: next, run: () => env.service.approveTransaction(next, nextContext, prepared.draft) };
+      return { request: next, run: () => env.service.approveTransaction(next, nextContext, { draft: prepared.draft }) };
     };
 
     return { ...env, hash: record.hashes[0], approveNext, records: () => env.container.pendingBroadcastRepository.list(env.account.id, env.network.chainId) };
@@ -161,11 +163,13 @@ describe('DappService once an earlier broadcast is settled', () => {
     container.accountService.selectAccount(second.id);
     container.connectedAppService.touch(ORIGIN, { name: 'Example' }, second.id, container.networkService.getCurrentNetwork().id);
     const address = container.accountService.getAddress(second, container.networkService.getCurrentNetwork());
+
+    gno.state.balances[address] = '1000000000ugnot';
     const request = txRequest({ id: 'req-other' }, { messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] });
     const context = service.resolveContext(request);
     const { draft } = await service.prepareTransaction(request, context);
 
-    expect(readResponse(await service.approveTransaction(request, context, draft))).toMatchObject({ status: 'success' });
+    expect(readResponse(await service.approveTransaction(request, context, { draft }))).toMatchObject({ status: 'success' });
     expect(gno.state.broadcasts).toHaveLength(1);
   });
 
@@ -176,7 +180,7 @@ describe('DappService once an earlier broadcast is settled', () => {
     const { draft } = await service.prepareTransaction(first, context);
     const broadcast = jest.spyOn(container.transactionService, 'broadcast').mockReturnValue(new Promise(() => undefined));
 
-    void service.approveTransaction(first, context, draft);
+    void service.approveTransaction(first, context, { draft });
 
     for (let tick = 0; tick < 100 && broadcast.mock.calls.length === 0; tick++) {
       await new Promise(resolve => setImmediate(resolve));
@@ -185,7 +189,7 @@ describe('DappService once an earlier broadcast is settled', () => {
     broadcast.mockRestore();
     const second = txRequest({ id: 'req-2' });
 
-    expect(await codeOf(() => service.approveTransaction(second, context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+    expect(await codeOf(() => service.approveTransaction(second, context, { draft }))).toBe('PREVIOUS_TRANSACTION_PENDING');
     expect(gno.state.broadcasts).toEqual([]);
   });
 
@@ -196,19 +200,19 @@ describe('DappService once an earlier broadcast is settled', () => {
     const { draft } = await service.prepareTransaction(first, context);
     const broadcast = jest.spyOn(container.transactionService, 'broadcast').mockResolvedValueOnce({ hash: 'ACCEPTED', height: '0', committed: false });
 
-    expect(readResponse(await service.approveTransaction(first, context, draft))).toMatchObject({ status: 'success', data: { committed: false } });
+    expect(readResponse(await service.approveTransaction(first, context, { draft }))).toMatchObject({ status: 'success', data: { committed: false } });
     broadcast.mockRestore();
 
     const [record] = container.pendingBroadcastRepository.list(account.id, network.chainId);
     const second = txRequest({ id: 'req-2' });
 
-    expect(await codeOf(() => service.approveTransaction(second, context, draft))).toBe('PREVIOUS_TRANSACTION_PENDING');
+    expect(await codeOf(() => service.approveTransaction(second, context, { draft }))).toBe('PREVIOUS_TRANSACTION_PENDING');
     gno.state.transactions[record.hashes[0]] = 'committed';
     gno.state.sequence = '4';
 
     const third = txRequest({ id: 'req-3' });
 
-    expect(readResponse(await service.approveTransaction(third, context, draft))).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
+    expect(readResponse(await service.approveTransaction(third, context, { draft }))).toMatchObject({ status: 'success', data: { hash: 'HASH' } });
     expect(gno.state.broadcasts).toHaveLength(1);
   });
 });
@@ -221,7 +225,7 @@ describe('DappService after a restart once the interrupted tx settled', () => {
     const { draft } = await env.service.prepareTransaction(request, context);
     const broadcast = jest.spyOn(env.container.transactionService, 'broadcast').mockReturnValue(new Promise(() => undefined));
 
-    void env.service.approveTransaction(request, context, draft);
+    void env.service.approveTransaction(request, context, { draft });
 
     for (let tick = 0; tick < 100 && broadcast.mock.calls.length === 0; tick++) {
       await new Promise(resolve => setImmediate(resolve));
@@ -231,6 +235,7 @@ describe('DappService after a restart once the interrupted tx settled', () => {
     const relaunched = createTestContainer({ relaunch: { secureStore: env.secureStore, keyValueStore: env.keyValueStore } });
     const service = relaunched.container.dappService;
 
+    relaunched.gno.state.balances[env.address] = '1000000000ugnot';
     relaunched.gno.state.transactions[record.hashes[0]] = status;
     relaunched.gno.state.sequence = '4';
     await service.reconcile(env.txRequest());
@@ -242,7 +247,7 @@ describe('DappService after a restart once the interrupted tx settled', () => {
     const nextContext = service.resolveContext(next);
     const prepared = await service.prepareTransaction(next, nextContext);
 
-    expect(readResponse(await service.approveTransaction(next, nextContext, prepared.draft))).toMatchObject({ requestId: 'req-2', status: 'success' });
+    expect(readResponse(await service.approveTransaction(next, nextContext, { draft: prepared.draft }))).toMatchObject({ requestId: 'req-2', status: 'success' });
     expect(relaunched.gno.state.broadcasts).toHaveLength(1);
     expect(relaunched.container.pendingBroadcastRepository.list(env.account.id, env.network.chainId)).toEqual([]);
   });
@@ -290,7 +295,7 @@ describe('DappService while it settles earlier txs before signing', () => {
     const context = service.resolveContext(request);
     const { draft } = await service.prepareTransaction(request, context);
 
-    return { ...env, service, request, run: () => service.approveTransaction(request, context, draft), advanceClock: (ms: number) => (clock += ms) };
+    return { ...env, service, request, run: () => service.approveTransaction(request, context, { draft }), advanceClock: (ms: number) => (clock += ms) };
   };
 
   it('refuses a request that expired while the chain was checked', async () => {
