@@ -1,26 +1,60 @@
-import { parse } from 'react-native-svg';
+import { fetchLimitedText } from '../../../infrastructure/http/fetch-limited-text';
+import { MAX_SVG_BYTES, parseSafeSvg } from '../../../utils/safe-svg';
 
 // Loaded artwork of remote SVGs, so a card mounted again (e.g. lifted above the
 // long-press menu) draws what is already on screen instead of fetching it anew.
 const MAX_UNUSED_ENTRIES = 32;
+// A host that never finishes the body must not keep the artwork loading forever.
+const SVG_LOAD_TIMEOUT_MS = 15_000;
+// Bounds the bodies held in memory at once when many large SVGs are on screen.
+const MAX_CONCURRENT_LOADS = 4;
 
-// The parser accepts a document cut off before its closing tags, and draws it
-// empty. A closing tag that matches no open element throws, so one appended
-// after the document fails exactly when the <svg> root was left open.
-const END_CHECK = '</adena-end-check>';
-
-const isCompleteSvg = (xml: string): boolean => {
-  try {
-    return parse(`${xml}${END_CHECK}`)?.tag === 'svg';
-  }
-  catch {
-    return false;
-  }
-};
 const loaded = new Map<string, string>();
-const loading = new Map<string, Promise<string>>();
+const loading = new Map<string, { request: Promise<string>; controller: AbortController }>();
 // Mounted images per URI; their artwork is never evicted while they show it.
 const users = new Map<string, number>();
+
+let activeLoads = 0;
+const waitingLoads: (() => void)[] = [];
+// Bumped by the test reset, so slots of loads started before it are not returned twice.
+let generation = 0;
+
+// Waits for a free download slot; a cancelled wait gives up its place in the queue.
+const takeSlot = (signal: AbortSignal): Promise<void> => new Promise((resolve, reject) => {
+  const start = (): void => {
+    signal.removeEventListener('abort', leave);
+    activeLoads += 1;
+    resolve();
+  };
+
+  function leave(): void {
+    const index = waitingLoads.indexOf(start);
+
+    if (index >= 0) {
+      waitingLoads.splice(index, 1);
+    }
+
+    reject(new Error('Cancelled'));
+  }
+
+  if (activeLoads < MAX_CONCURRENT_LOADS) {
+    start();
+
+    return;
+  }
+
+  waitingLoads.push(start);
+  signal.addEventListener('abort', leave);
+});
+
+const freeSlot = (slotGeneration: number): void => {
+  if (slotGeneration !== generation) {
+    return;
+  }
+
+  activeLoads -= 1;
+  waitingLoads.shift()?.();
+};
 
 // Drops the oldest entries no mounted image uses, beyond the limit.
 const trim = (): void => {
@@ -52,17 +86,18 @@ export const retainSvg = (uri: string): (() => void) => {
     }
     else {
       users.delete(uri);
+
+      // No mounted image needs the download any more; a later mount starts a new one.
+      const pending = loading.get(uri);
+
+      if (pending) {
+        loading.delete(uri);
+        pending.controller.abort();
+      }
     }
 
     trim();
   };
-};
-
-// Forgets artwork that could not be drawn, so a retry fetches it again.
-export const evictLoadedSvg = (uri: string, xml: string): void => {
-  if (loaded.get(uri) === xml) {
-    loaded.delete(uri);
-  }
 };
 
 // Fetches once per URI, shares an in-flight request, and keeps only successes so a retry fetches again.
@@ -76,22 +111,20 @@ export const loadSvg = (uri: string): Promise<string> => {
   const pending = loading.get(uri);
 
   if (pending) {
-    return pending;
+    return pending.request;
   }
 
-  const request = fetch(uri)
-    .then(async (response) => {
-      if (!response.ok) {
-        throw new Error(`Failed to load ${uri}: ${response.status}`);
-      }
-
-      return response.text();
-    })
+  const controller = new AbortController();
+  const slotGeneration = generation;
+  const request: Promise<string> = takeSlot(controller.signal)
+    .then(() => fetchLimitedText(uri, { maxBytes: MAX_SVG_BYTES, timeoutMs: SVG_LOAD_TIMEOUT_MS, signal: controller.signal })
+      .finally(() => freeSlot(slotGeneration)))
     .then((xml) => {
-      // A 200 without a whole <svg> document (blank body, HTML error page, a
-      // truncated download) is a failed load: it must not be cached, so a retry refetches.
-      if (!isCompleteSvg(xml)) {
-        throw new Error(`No complete SVG in ${uri}`);
+      // A 200 without a whole, drawable <svg> document (blank body, HTML error page, a
+      // truncated or over-complex download) is a failed load: it is not cached, so a retry refetches.
+      // The markup is kept rather than the parsed tree, which is far larger.
+      if (parseSafeSvg(xml) === null) {
+        throw new Error(`No drawable SVG in ${uri}`);
       }
 
       loaded.delete(uri);
@@ -100,15 +133,23 @@ export const loadSvg = (uri: string): Promise<string> => {
 
       return xml;
     })
-    .finally(() => loading.delete(uri));
+    .finally(() => {
+      if (loading.get(uri)?.request === request) {
+        loading.delete(uri);
+      }
+    });
 
-  loading.set(uri, request);
+  loading.set(uri, { request, controller });
 
   return request;
 };
 
 export const clearLoadedSvgsForTest = (): void => {
+  loading.forEach(pending => pending.controller.abort());
   loaded.clear();
   loading.clear();
   users.clear();
+  generation += 1;
+  activeLoads = 0;
+  waitingLoads.length = 0;
 };
