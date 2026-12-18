@@ -24,6 +24,7 @@ const useStyles = makeStyles(colors => ({
   message: { maxHeight: 200 },
   row: { flexDirection: 'row', justifyContent: 'space-between', gap: spacing.space16 },
   value: { flexShrink: 1 },
+  root: { gap: spacing.space12 },
 }));
 
 // What a message signature covers: the text, its purpose and the site it is bound to.
@@ -31,19 +32,22 @@ export const DappSignMessage = ({ message, purpose, origin }: DappSignMessagePro
   const styles = useStyles();
 
   return (
-    <View style={styles.card} testID='dapp-sign-message'>
-      <Text variant='meta' color='secondary'>Message</Text>
-      <ScrollView style={styles.message} nestedScrollEnabled keyboardShouldPersistTaps='handled'>
-        <Text variant='body' selectable testID='dapp-sign-message-text'>{message}</Text>
-      </ScrollView>
-      <View style={styles.row}>
-        <Text variant='meta' color='secondary'>Purpose</Text>
-        <Text variant='meta' align='right' selectable style={styles.value}>{purpose}</Text>
+    <View style={styles.root}>
+      <View style={styles.card} testID='dapp-sign-message'>
+        <Text variant='meta' color='secondary'>Message</Text>
+        <ScrollView style={styles.message} nestedScrollEnabled keyboardShouldPersistTaps='handled'>
+          <Text variant='body' selectable testID='dapp-sign-message-text'>{message}</Text>
+        </ScrollView>
+        <View style={styles.row}>
+          <Text variant='meta' color='secondary'>Purpose</Text>
+          <Text variant='meta' align='right' selectable style={styles.value}>{purpose}</Text>
+        </View>
+        <View style={styles.row}>
+          <Text variant='meta' color='secondary'>Site</Text>
+          <Text variant='meta' align='right' numberOfLines={1} ellipsizeMode='head' style={styles.value}>{hostOf(origin)}</Text>
+        </View>
       </View>
-      <View style={styles.row}>
-        <Text variant='meta' color='secondary'>Site</Text>
-        <Text variant='meta' align='right' numberOfLines={1} ellipsizeMode='head' style={styles.value}>{hostOf(origin)}</Text>
-      </View>
+      <Text variant='meta' color='warning' testID='dapp-sign-message-warning'>Be careful: this message may transfer assets</Text>
     </View>
   );
 };

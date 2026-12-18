@@ -2,7 +2,6 @@
 import '@common/config/bignumber';
 
 import { AdenaWallet, WalletResponse } from '@adena-wallet/sdk';
-import { EVENT_KEYS } from '@common/constants/event-key.constant';
 import { deserializeSignDoc } from '@common/utils/cosmos-serialize';
 import type { StdSignDoc } from '@cosmjs/amino';
 import manifest from '@public/manifest.json';
@@ -14,6 +13,7 @@ import {
   createOfflineSignerAuto,
   decodeCosmosKey,
 } from './inject/cosmos/offline-signer';
+import { subscribeWalletEvent } from './inject/events/subscribe-wallet-event';
 import { AdenaExecutor } from './inject/executor/executor';
 import {
   AddEstablishResponse,
@@ -41,11 +41,6 @@ import {
   SwitchNetworkResponse,
   TransactionParams,
 } from './inject/types';
-
-function callbackCustomEvent<T>(event: CustomEvent<T>, callback: (message: T) => void): void {
-  event.stopImmediatePropagation();
-  callback(event.detail);
-}
 
 const init = (): void => {
   const adena = {
@@ -153,11 +148,7 @@ const init = (): void => {
       switch (eventName) {
         case 'changedAccount':
         case 'changedNetwork':
-          window.addEventListener<(typeof EVENT_KEYS)[typeof eventName]>(
-            EVENT_KEYS[eventName],
-            event => callbackCustomEvent<string>(event, callback),
-            true,
-          );
+          subscribeWalletEvent(window, eventName, callback);
           return true;
         default:
           break;

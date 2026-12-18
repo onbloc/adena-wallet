@@ -20,9 +20,7 @@ const meta = {
     headlineLoading: false,
     assets: SAMPLE_ASSETS,
     hiddenCount: SAMPLE_HIDDEN_ASSETS.length,
-    hiddenAssets: SAMPLE_HIDDEN_ASSETS,
-    hiddenExpanded: false,
-    onToggleHidden: fn(),
+    onOpenHidden: fn(),
     collections: SAMPLE_COLLECTIONS,
     nftSupported: true,
     nftLoading: false,
@@ -108,8 +106,6 @@ export const NegativeChange: Story = { args: { headlineCaption: '▼ $9.55 (2.42
 export const Error: Story = { args: { error: 'Network request failed' } };
 
 export const BackupReminder: Story = { args: { onBackUpPhrase: fn(), headline: '$0.00', headlineCaption: undefined } };
-
-export const HiddenTokensExpanded: Story = { args: { hiddenExpanded: true } };
 
 export const ViewOnly: Story = { args: { viewOnly: true, accountName: 'Watch 1', onBackUpPhrase: fn() } };
 

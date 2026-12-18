@@ -12,7 +12,7 @@ export interface Spec extends TurboModule {
   read(name: string): Promise<string>;
   // Creates the file in one step and fails when it already exists; never leaves a partial file behind.
   write(name: string, contents: string): Promise<void>;
-  // Resolves when the file is already gone.
+  // Resolves once the file is gone (also when it already was), including a copy iCloud has not synced to this device.
   remove(name: string): Promise<void>;
   // 'uploaded' or 'uploading' (iOS uploads a written file in the background); rejects with the upload error.
   uploadStatus(name: string): Promise<string>;

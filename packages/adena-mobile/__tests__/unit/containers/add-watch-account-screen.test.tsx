@@ -33,6 +33,30 @@ describe('AddWatchAccountScreen', () => {
     expect(toastMessage()).toBe('View-only 1 added');
   });
 
+  it('keeps the current account while a dApp request is open, then selects the new wallet and returns home', async () => {
+    const { env, navigation } = await setup();
+    const before = env.container.accountService.getCurrentAccount()?.id;
+
+    // A signing request opened over the screen while the wallet was being added.
+    navigation.isFocused.mockReturnValue(false);
+    navigation.getState.mockReturnValue({ routes: [{ key: 'test-route', name: 'AddWatchAccount' }, { key: 'dapp', name: 'DappRequest' }] });
+    await fireEvent.changeText(screen.getByTestId('watch-input'), WATCHED);
+    await fireEvent.press(screen.getByTestId('watch-submit'));
+
+    await waitFor(() => expect(toastMessage()).toBe('View-only 1 added'));
+    expect(env.container.accountService.getAccounts().some(item => isWatchAccount(item) && item.address === WATCHED)).toBe(true);
+    expect(env.container.accountService.getCurrentAccount()?.id).toBe(before);
+    expect(navigation.popToTop).not.toHaveBeenCalled();
+
+    navigation.isFocused.mockReturnValue(true);
+    await act(async () => navigation.emit('focus'));
+
+    const current = env.container.accountService.getCurrentAccount();
+
+    expect(isWatchAccount(current) && current.address).toBe(WATCHED);
+    expect(navigation.popToTop).toHaveBeenCalledTimes(1);
+  });
+
   it('resolves a username and names the wallet after it', async () => {
     const { env } = await setup();
 

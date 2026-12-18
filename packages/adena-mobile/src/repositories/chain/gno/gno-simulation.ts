@@ -147,7 +147,7 @@ export const simulateGnoTx = async (provider: GnoProvider, tx: Tx, denom: string
 export const requiresSignedSimulation = (messages: GnoMessage[]): boolean =>
   messages.some(message => message.type === GnoMessageType.VM_RUN || message.type === GnoMessageType.VM_ADDPKG);
 
-// Extension's static table for when no key is available to sign the simulation.
+// Extension's static table for when no signed simulation may be sent (locked, or an RPC not shipped with the app).
 const STATIC_GAS_USED = { ADD_PACKAGE: 1_000_000_000n, MSG_RUN: 1_000_000_000n, MSG_RUN_GRC20_TRANSFER: 50_000_000n };
 const GRC20_TRANSFER_MARKER = '.Transfer(';
 

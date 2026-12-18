@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { Network } from '../domain/network';
+import type { ReplacementTarget } from '../services/transaction.service';
 
 export interface PendingBroadcast {
   accountId: string;
@@ -9,12 +10,9 @@ export interface PendingBroadcast {
   phase: 'checking' | 'unconfirmed';
   // Identifies one `checking` round; a new one starts on each send or recheck.
   round: number;
-  // Last reconcile found it not on chain with its sequence still current, so a pinned replacement is safe.
-  replaceable: boolean;
-  // Hook instance that sent it (0 when restored from storage); only that screen runs its post-commit navigation.
-  ownerId: number;
-  // Record that owner sent; only its commit runs the navigation, others are reported by a toast.
-  ownedRecordId?: string;
+  // Set while the last reconcile found these records off chain with their sequence still current, so a
+  // replacement pinned to them is safe. A review takes this target, not whatever the journal holds later.
+  replacement?: ReplacementTarget;
 }
 
 interface PendingBroadcastState {

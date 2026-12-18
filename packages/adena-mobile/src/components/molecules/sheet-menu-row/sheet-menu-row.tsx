@@ -39,7 +39,7 @@ export const SheetMenuRow = ({ label, description, icon, leading, value, loading
       style={stylePressable}
     >
       {leading}
-      {icon && <Icon name={icon} size={22} color={tint} />}
+      {icon && <Icon name={icon} size={24} color={tint} />}
       <View style={styles.texts}>
         <Text variant='row' color={disabled ? 'disabled' : destructive ? 'error' : 'primary'} numberOfLines={1}>{label}</Text>
         {description && <Text variant='meta' color='secondary' numberOfLines={1}>{description}</Text>}

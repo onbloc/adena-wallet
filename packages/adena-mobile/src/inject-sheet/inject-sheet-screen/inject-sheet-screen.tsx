@@ -4,7 +4,8 @@ import { Linking, TextInputInstance } from 'react-native';
 
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
-import { AppError, AppErrorCode, isAppError } from '../../core/errors';
+import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
+import { deliversPinnedOnly } from '../../deeplink/answer-target';
 import { useContainer } from '../../di/container-provider';
 import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
@@ -30,22 +31,19 @@ export interface SheetSession {
 
 export const createSheetSession = (token?: string): SheetSession => ({ token, inFlight: false, done: false });
 
-// Hands the response back natively (Android) and closes the sheet with this token.
-export const finishSheet = (token: string | undefined, callbackUrl: string | null): void => {
+// Hands the response back natively (Android) and closes the sheet with this token; false when nothing opened the
+// callback (the sheet then stays open). pinnedOnly: the answer may reach only the launching package.
+export const finishSheet = async (token: string | undefined, callbackUrl: string | null, pinnedOnly = false): Promise<boolean> => {
   if (NativeAdenaInjectSheet && token) {
     if (callbackUrl) {
-      NativeAdenaInjectSheet.complete(token, callbackUrl);
-    }
-    else {
-      NativeAdenaInjectSheet.dismiss(token);
+      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly)).catch(() => false)) !== false;
     }
 
-    return;
+    NativeAdenaInjectSheet.dismiss(token);
+    return true;
   }
 
-  if (callbackUrl) {
-    Linking.openURL(callbackUrl).catch(() => undefined);
-  }
+  return callbackUrl ? Linking.openURL(callbackUrl).then(() => true, () => false) : true;
 };
 
 const setSheetBusy = (token: string | undefined, busy: boolean): void => {
@@ -88,6 +86,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   const [focusRequest, setFocusRequest] = useState(0);
   const passwordRef = useRef<TextInputInstance>(null);
   const [done, setDone] = useState(false);
+  const [undelivered, setUndelivered] = useState(false);
   const biometricMode = Boolean(biometricLabel) && !usePassword;
 
   // Focus follows the switch to the password, once the field is rendered.
@@ -166,9 +165,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       ? { title: 'Set up Adena first', description: 'Create or import a wallet in Adena, then try again from the app.' }
       : parsed.duplicate
         ? { title: 'Request already handled', description: 'Adena already received this request. Close to send its status back to the app.' }
-        : done
-          ? { title: 'Response sent', description: 'You can return to the app.' }
-          : undefined;
+        : undelivered
+          ? { title: 'Response not delivered', description: 'Adena could not open the app to return the response. Go back to the app and try again.' }
+          : done
+            ? { title: 'Response sent', description: 'You can return to the app.' }
+            : undefined;
 
   const { request, context } = flow;
 
@@ -193,9 +194,14 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
     : undefined;
 
-  const answer = (callbackUrl: string | null): void => {
+  const answer = (callbackUrl: string | null, pinnedOnly = false): void => {
     session.done = true;
-    finishSheet(session.token, callbackUrl);
+    finishSheet(session.token, callbackUrl, pinnedOnly).then((delivered) => {
+      if (!delivered) {
+        setDone(true);
+        setUndelivered(true);
+      }
+    });
   };
 
   // A second tap before the re-render must not authorize, sign or answer twice.
@@ -207,8 +213,14 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
     flow.resetApproval();
     session.inFlight = true;
     setSheetBusy(session.token, true);
+    let pendingUrl: string | null = null;
     // Wrapped so a request without a callback (null URL) still counts as approved.
     const approved = await flow.approve().then(callbackUrl => ({ callbackUrl }), (error: unknown) => {
+      // An unknown broadcast outcome is final, so the dApp gets the hash now rather than when the sheet is closed.
+      if (error instanceof TransactionPendingError && parsed.request) {
+        pendingUrl = dappService.fail(parsed.request, error);
+      }
+
       // Like every wallet password prompt: a cancel, lockout, changed enrollment or stale escrowed
       // password falls back to the focused password field, with biometrics still offered.
       if (biometricMode && isBiometricFallback(error)) {
@@ -226,10 +238,13 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
     session.inFlight = false;
 
-    if (approved) {
+    const answered = approved ? approved.callbackUrl : pendingUrl;
+
+    if (approved || answered) {
       setPassword('');
       setDone(true);
-      answer(approved.callbackUrl);
+      // A signed answer reviewed without a warning must reach the launching package only, as it did at review.
+      answer(answered, Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)));
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.
@@ -281,6 +296,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       fee={flow.feeLabel}
       storageDeposit={flow.storageDeposit}
       feeWarning={flow.feeWarning}
+      callbackWarning={flow.callbackWarning}
       expandedCode={flow.expandedCode}
       onToggleCode={flow.toggleCode}
       codeReviewPending={flow.codeReviewPending}

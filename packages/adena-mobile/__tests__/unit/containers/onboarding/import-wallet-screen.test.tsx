@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
-import { AppState, AppStateStatus } from 'react-native';
+import { AppState, AppStateStatus, StyleSheet } from 'react-native';
 
 import { ImportWalletScreen } from '../../../../src/containers/onboarding/import-wallet-screen/import-wallet-screen';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
@@ -34,9 +34,13 @@ describe('ImportWalletScreen', () => {
     expect(screen.queryByLabelText('Recovery phrase')).toBeNull();
     expect(screen.queryByDisplayValue(TEST_MNEMONIC)).toBeNull();
     expect(screen.getByTestId('import-secret-masked')).toBeTruthy();
+    // Grows past 176pt when larger text wraps, so Show never overlaps Paste.
+    expect(StyleSheet.flatten(screen.getByTestId('import-secret-box').props.style)).toMatchObject({ minHeight: 176 });
+    expect(StyleSheet.flatten(screen.getByTestId('import-secret-box').props.style).height).toBeUndefined();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Show' }));
     expect(screen.getByDisplayValue(TEST_MNEMONIC)).toBeTruthy();
+    expect(StyleSheet.flatten(screen.getByTestId('import-secret-box').props.style)).toMatchObject({ height: 176 });
 
     await fireEvent.press(screen.getByTestId('import-submit'));
     expect(navigation.navigate).toHaveBeenCalledWith('SelectAccounts');

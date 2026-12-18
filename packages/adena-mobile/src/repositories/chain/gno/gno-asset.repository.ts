@@ -4,9 +4,10 @@ import { AppError, AppErrorCode } from '../../../core/errors';
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token, TokenType } from '../../../domain/token';
 import { OnblocApiClient } from '../../../infrastructure/http/onbloc-api.client';
-import { getGrc20RegistryConfig, getNativeTokenFor } from '../../../resources';
+import { getGrc20CallLayout, getGrc20RegistryConfig, getNativeTokenFor, getWrappedNativeTokenPath, withWrappedNativeDecimals } from '../../../resources';
 import { parseCoin } from '../../../utils/amount';
-import { AssetRepository, RegistryPage, TransferParams } from '../asset-repository';
+import { AssetRepository, BuiltTransfer, RegistryPage, TransferParams } from '../asset-repository';
+import { verifyChainToken } from './gno-chain-token';
 import { GnoGrc20Registry } from './gno-grc20-registry';
 import { buildGrc20TransferMessage } from './gno-grc20-transfer';
 import { GnoMessage, GnoMessageType } from './gno-messages';
@@ -98,7 +99,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
           return null;
         }
 
-        return overlay({
+        return withWrappedNativeDecimals(overlay({
           id,
           networkId: network.id,
           family: ChainFamily.GNO,
@@ -109,7 +110,7 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
           pkgPath: asset.packagePath || parsed.pkgPath,
           imageUrl: asset.logoUrl ?? undefined,
           isNative: false,
-        }, curated);
+        }, curated), network);
       })
       .filter((token): token is Token => token !== null);
   }
@@ -151,24 +152,37 @@ export class GnoAssetRepository implements AssetRepository<GnoMessage> {
     return balances;
   }
 
-  async buildTransferMessages({ network, fromAddress, toAddress, token, amount }: TransferParams): Promise<GnoMessage[]> {
+  async buildTransfer({ network, fromAddress, toAddress, token, amount }: TransferParams): Promise<BuiltTransfer<GnoMessage>> {
     if (token.type === TokenType.NATIVE) {
-      return [{
-        type: GnoMessageType.BANK_MSG_SEND,
-        value: { from_address: fromAddress, to_address: toAddress, amount: `${amount}${token.denom}` },
-      }];
+      return {
+        messages: [{
+          type: GnoMessageType.BANK_MSG_SEND,
+          value: { from_address: fromAddress, to_address: toAddress, amount: `${amount}${token.denom}` },
+        }],
+        token,
+      };
+    }
+
+    // The review formats the raw amount with the token's decimals and names it by its symbol, so both come from the chain.
+    const verified = await verifyChainToken(token, network, getWrappedNativeTokenPath(network.chainId), () => this.findChainToken(token.id, network));
+
+    if (!verified) {
+      throw new AppError(AppErrorCode.INVALID_TOKEN, `${token.symbol} details don’t match the chain. Sending is blocked for this token.`);
     }
 
     const { routes } = await this.tokenResources.get(network).catch(() => ({ routes: {} as Record<string, never> }));
 
-    return [buildGrc20TransferMessage({
-      caller: fromAddress,
-      registryKey: token.id,
-      pkgPath: token.pkgPath ?? parseRegistryKey(token.id)?.pkgPath ?? '',
-      toAddress,
-      amount,
-      route: routes[token.id]?.transfer,
-      config: getGrc20RegistryConfig(network.chainId),
-    })];
+    return {
+      messages: [buildGrc20TransferMessage({
+        caller: fromAddress,
+        registryKey: verified.id,
+        toAddress,
+        amount,
+        route: routes[verified.id]?.transfer,
+        layout: getGrc20CallLayout(network.chainId, verified.id),
+        config: getGrc20RegistryConfig(network.chainId),
+      })],
+      token: verified,
+    };
   }
 }

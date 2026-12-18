@@ -1,6 +1,6 @@
 import { ChainFamily, Network } from '../../../domain/network';
 import { Token, TokenType } from '../../../domain/token';
-import { getGrc20RegistryConfig } from '../../../resources';
+import { getGrc20RegistryConfig, withWrappedNativeDecimals } from '../../../resources';
 import { GnoProviderFactory } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { parseRegistryKey } from './gno-token-key';
@@ -62,7 +62,7 @@ export class GnoGrc20Registry {
           return;
         }
 
-        tokens.push({
+        tokens.push(withWrappedNativeDecimals({
           id: key,
           networkId: network.id,
           family: ChainFamily.GNO,
@@ -72,7 +72,7 @@ export class GnoGrc20Registry {
           decimals,
           pkgPath: parsed.pkgPath,
           isNative: false,
-        });
+        }, network));
       });
     }
 

@@ -25,7 +25,7 @@ describe('NftCollectionScreen', () => {
   });
 
   it('loads more items and opens one', async () => {
-    const { env } = await setupWallet();
+    const { env, network, account } = await setupWallet();
     const getItems = jest.spyOn(env.container.nftService, 'getItems')
       .mockImplementation(async (_account, _network, _collection, cursor) => (cursor
         ? { items: [item('8')], cursor: null, hasNext: false }
@@ -36,7 +36,7 @@ describe('NftCollectionScreen', () => {
     expect(screen.getByText('Owned')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
     await fireEvent.press(await screen.findByRole('button', { name: 'Demo #7' }));
-    expect(navigation.navigate).toHaveBeenCalledWith('NftDetail', { collection, item: item('7') });
+    expect(navigation.navigate).toHaveBeenCalledWith('NftDetail', { collection, item: item('7'), origin: { networkId: network.id, accountId: account.id } });
     expect(getTokenUri).toHaveBeenCalledWith(expect.anything(), collection.packagePath, '7');
 
     await fireEvent.press(screen.getByRole('button', { name: 'Load more' }));

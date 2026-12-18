@@ -77,11 +77,11 @@ export const TextField = ({
         style={[
           styles.field,
           multiline && styles.multiline,
-          { borderColor, borderWidth: focused || error ? 1.5 : 1 },
+          { borderColor, borderWidth: focused || error ? 2 : 1 },
           disabled && styles.disabled,
         ]}
       >
-        {leadingIcon && <Icon name={leadingIcon} size={20} color={colors.icon.secondary} />}
+        {leadingIcon && <Icon name={leadingIcon} size={24} color={colors.icon.secondary} />}
         <TextInput
           {...inputProps}
           {...((secure || sensitive) && SECRET_INPUT_PROPS)}
@@ -93,7 +93,7 @@ export const TextField = ({
           editable={!disabled}
           multiline={multiline}
           secureTextEntry={secure && !revealed}
-          placeholderTextColor={colors.text.disabled}
+          placeholderTextColor={colors.text.secondary}
           keyboardAppearance={scheme}
           selectionColor={colors.text.primary}
           onFocus={handleFocus}

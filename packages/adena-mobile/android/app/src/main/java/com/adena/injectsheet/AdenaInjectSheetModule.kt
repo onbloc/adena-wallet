@@ -4,8 +4,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.Uri
 import com.adena.specs.NativeAdenaInjectSheetSpec
+import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import java.lang.ref.WeakReference
 import java.util.Collections
@@ -20,28 +23,33 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
 
   override fun getName(): String = NAME
 
-  override fun complete(sheetToken: String, callbackUrl: String) {
+  override fun complete(sheetToken: String, callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
     val caller = launched.remove(sheetToken)
     val activity = sheet(sheetToken)
     if (activity == null) {
       // The sheet closed while JS was still signing; the dApp must still get the result.
       // Without a caller entry the token is unknown or already answered.
-      if (caller != null && isAllowedCallback(callbackUrl)) {
-        openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName)
-      }
+      val opened = caller != null && isAllowedCallback(callbackUrl) &&
+          openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName, pinnedOnly)
+      promise.resolve(opened)
       return
     }
     // Each live sheet answers once, even if its caller entry is gone.
-    if (!activity.claimAnswer()) return
+    if (!activity.claimAnswer()) {
+      promise.resolve(true)
+      return
+    }
     val callerPackage = caller?.packageName ?: activity.callerPackage
     activity.runOnUiThread {
       // The response goes only to the callback the user reviewed, never back to the launching app:
       // a caller can claim any callback origin, so a result intent would hand it another origin's response.
-      activity.setResult(Activity.RESULT_OK)
-      if (isAllowedCallback(callbackUrl)) {
-        openCallback(activity, Uri.parse(callbackUrl), callerPackage)
+      val opened = isAllowedCallback(callbackUrl) && openCallback(activity, Uri.parse(callbackUrl), callerPackage, pinnedOnly)
+      // Left open when nothing opened, so the user learns the dApp got no answer; JS then dismisses it.
+      if (opened) {
+        activity.setResult(Activity.RESULT_OK)
+        activity.finish()
       }
-      activity.finish()
+      promise.resolve(opened)
     }
   }
 
@@ -55,34 +63,84 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     }
   }
 
-  override fun openBrowsable(callbackUrl: String) {
-    if (!isAllowedCallback(callbackUrl)) return
-    openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null)
+  override fun openBrowsable(callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
+    promise.resolve(
+        isAllowedCallback(callbackUrl) &&
+            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, pinnedOnly))
+  }
+
+  // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility),
+  // and always for https, which is never delivered to the launcher.
+  override fun canOpenInPackage(callbackUrl: String, packageName: String): Boolean {
+    if (!isAllowedCallback(callbackUrl)) return false
+    val uri = Uri.parse(callbackUrl)
+    return !isHttps(uri) && packageIntents(uri, packageName).any { resolves(reactApplicationContext, it) }
   }
 
   override fun setBusy(sheetToken: String, busy: Boolean) {
     sheets[sheetToken]?.get()?.busy = busy
   }
 
-  // BROWSABLE limits the callback to components that accept untrusted links. An app callback
-  // without it is still delivered, but only to the package that launched the sheet.
-  private fun openCallback(context: Context, uri: Uri, callerPackage: String?) {
-    val browsable = Intent(Intent.ACTION_VIEW, uri)
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-      context.startActivity(browsable)
-      return
-    } catch (_: ActivityNotFoundException) {
-      // Falls through to the caller-scoped attempt below.
+  // Any app can claim an app scheme, so an app-scheme answer goes to the launching package first. Launched directly:
+  // a package query can miss a launcher hidden by package visibility. https is bound to its origin and never goes to
+  // the launcher: pinnedOnly opens it only in the default browser, as an app may claim the link (even user-approved)
+  // without owning the host. Otherwise only BROWSABLE handlers may open it, unless pinnedOnly. False when nothing opened.
+  private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
+    if (isHttps(uri)) {
+      if (!pinnedOnly) return startQuietly(context, browsable(uri))
+      val browser = defaultBrowser(context) ?: return false
+      return startQuietly(context, browsable(uri).setPackage(browser))
     }
-    val caller = callerPackage ?: return
-    try {
-      context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(caller).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-      // The dApp disappeared; finishing still returns to the previous screen.
-    }
+    if (callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true
+    if (pinnedOnly) return false
+    return startQuietly(context, browsable(uri))
   }
+
+  private fun browsable(uri: Uri): Intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+
+  // The user's default browser: the system's default handler of a host-less https link, accepted only when the
+  // filter it resolved through is a browser filter and it is among the handlers (without a default the chooser
+  // answers instead). Visible through the manifest's https <queries>.
+  @Suppress("DEPRECATION")
+  private fun defaultBrowser(context: Context): String? {
+    val probe = browsable(Uri.parse("https://"))
+    val pm = context.packageManager
+    val chosen = pm.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY or PackageManager.GET_RESOLVED_FILTER) ?: return null
+    val pkg = chosen.activityInfo?.packageName ?: return null
+    if (!isBrowserFilter(chosen.filter)) return null
+    return pkg.takeIf { pm.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).any { it.activityInfo.packageName == pkg } }
+  }
+
+  // Android's browser classification: a BROWSABLE VIEW filter for web links with no host (any site, not claimed ones).
+  private fun isBrowserFilter(filter: IntentFilter?): Boolean =
+      filter != null &&
+          filter.hasAction(Intent.ACTION_VIEW) &&
+          filter.hasCategory(Intent.CATEGORY_BROWSABLE) &&
+          filter.hasDataScheme("https") &&
+          filter.countDataAuthorities() == 0
+
+  private fun isHttps(uri: Uri): Boolean = uri.scheme.equals("https", ignoreCase = true)
+
+  // Intents only packageName opens for uri: a BROWSABLE component first, then any exported VIEW handler.
+  private fun packageIntents(uri: Uri, packageName: String): Sequence<Intent> = sequenceOf(
+      Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(packageName),
+      Intent(Intent.ACTION_VIEW, uri).setPackage(packageName),
+  )
+
+  @Suppress("DEPRECATION")
+  private fun resolves(context: Context, intent: Intent): Boolean =
+      context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY).isNotEmpty()
+
+  // False when nothing may handle the intent (e.g. the dApp was uninstalled).
+  private fun startQuietly(context: Context, intent: Intent): Boolean =
+      try {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      } catch (_: SecurityException) {
+        false
+      }
 
   private fun sheet(token: String): InjectSheetActivity? = sheets[token]?.get()?.takeUnless { it.isFinishing }
 

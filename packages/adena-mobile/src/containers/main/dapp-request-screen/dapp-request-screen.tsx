@@ -5,6 +5,9 @@ import React, { ReactElement, useEffect, useEffectEvent, useState } from 'react'
 import { ErrorBoundary } from '../../../app/error-boundary';
 import { SheetPresentation } from '../../../components/molecules';
 import { CONNECT_PERMISSIONS, DappRequestPage } from '../../../components/pages';
+import { TransactionPendingError } from '../../../core/errors';
+import { isLedgerError, LedgerErrorKind } from '../../../crypto/ledger/ledger-errors';
+import { deliversPinnedOnly } from '../../../deeplink/answer-target';
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
@@ -39,7 +42,7 @@ const dappActivity = (tx: { hash: string; height?: string }, titles: string[], f
   };
 };
 
-const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
+const DappRequestContent = ({ navigation, route }: Props): ReactElement | null => {
   const { networkService, dappService } = useContainer();
 
   useSessionStore(state => state.revision);
@@ -54,22 +57,25 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
   const showToast = useToastStore(state => state.show);
 
   // Clearing the active request lets the next queued one be presented.
-  const finish = async (callbackUrl: string | null): Promise<void> => {
+  const finish = async (callbackUrl: string | null, pinnedOnly = false): Promise<void> => {
     setActive(null);
 
     if (navigation.canGoBack()) {
       navigation.goBack();
     }
 
-    if (callbackUrl) {
-      await openDappCallback(callbackUrl);
+    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly))) {
+      showToast('Could not open the app to return the response.', 'error');
     }
   };
 
   const { context } = flow;
   // The store flag is read synchronously: a second tap before the re-render must not sign twice or answer twice.
   const reject = async (): Promise<void> => {
-    if (!useDappRequestStore.getState().inFlight) {
+    const { inFlight, active } = useDappRequestStore.getState();
+
+    // An already answered request (e.g. an unknown broadcast outcome) is not answered again.
+    if (!inFlight && active?.request === request) {
       await finish(flow.rejectionUrl());
     }
   };
@@ -99,12 +105,26 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
 
     setInFlight(true);
     // Wrapped so a request without a callback (null URL) still counts as approved.
-    const approved = await (request.method === DappMethod.CONNECT ? flow.approve() : withTransactionAuth(flow.approve))
-      .then(callbackUrl => ({ callbackUrl }), () => null);
+    const outcome = await (request.method === DappMethod.CONNECT ? flow.approve() : withTransactionAuth(flow.approve))
+      .then(callbackUrl => ({ approved: { callbackUrl } }), (error: unknown) => ({ approved: null, error }));
+    const { approved } = outcome;
 
     setInFlight(false);
 
     if (!approved) {
+      // A rejection on the Ledger is the user's answer: the dApp gets it now and the review closes, callback or not.
+      if ('error' in outcome && isLedgerError(outcome.error, LedgerErrorKind.USER_REJECTED)) {
+        finish(dappService.fail(request, outcome.error));
+        return;
+      }
+
+      // An unknown broadcast outcome is final, so the dApp gets the hash now rather than when the sheet is closed.
+      const callbackUrl = 'error' in outcome && outcome.error instanceof TransactionPendingError ? dappService.fail(request, outcome.error) : null;
+
+      if (callbackUrl) {
+        finish(callbackUrl);
+      }
+
       return;
     }
 
@@ -122,7 +142,16 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       setActive(null);
 
       if (tx.committed === false) {
-        navigation.replace('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+        const routes = navigation.getState().routes;
+
+        // Activity on the Home right below; a screen in between (e.g. a send in progress) is kept and shown instead.
+        // Replacing this route with Main would stack a second Home.
+        if (routes[routes.findIndex(item => item.key === route.key) - 1]?.name === 'Main') {
+          navigation.popTo('Main', { screen: 'Wallet', params: { tab: 'activity' } });
+        }
+        else {
+          navigation.goBack();
+        }
       }
       else {
         navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });
@@ -131,7 +160,8 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
       return;
     }
 
-    finish(approved.callbackUrl);
+    // A signed answer reviewed without a warning, or to https, must reach only one target, never a fallback.
+    finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback));
   };
 
   return (
@@ -154,6 +184,7 @@ const DappRequestContent = ({ navigation }: Props): ReactElement | null => {
         fee={flow.feeLabel}
         storageDeposit={flow.storageDeposit}
         feeWarning={flow.feeWarning}
+        callbackWarning={flow.callbackWarning}
         expandedCode={flow.expandedCode}
         onToggleCode={flow.toggleCode}
         codeReviewPending={flow.codeReviewPending}

@@ -40,6 +40,12 @@ export const isWatchAccount = (account: Account | null | undefined): account is 
 
 export const isKeyAccount = (account: Account | null | undefined): account is KeyAccount => Boolean(account) && !isWatchAccount(account);
 
+// Signs on a Ledger device; the app holds only its public key.
+export type LedgerAccount = KeyAccount & { keyringType: typeof KeyringType.LEDGER };
+
+export const isLedgerAccount = (account: Account | null | undefined): account is LedgerAccount =>
+  isKeyAccount(account) && account.keyringType === KeyringType.LEDGER;
+
 // Guards every path that signs or reads key material.
 export const requireKeyAccount = (account: Account): KeyAccount => {
   if (isWatchAccount(account)) {

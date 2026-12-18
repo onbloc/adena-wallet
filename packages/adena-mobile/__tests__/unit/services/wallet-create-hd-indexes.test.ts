@@ -37,15 +37,10 @@ describe('WalletService.createWallet with picked HD indexes', () => {
 
   it('removes the new wallet when a later account cannot be added', async () => {
     const { container } = createTestContainer();
-    const append = container.accountService.appendAccount.bind(container.accountService);
+    const session = container.keyringSession;
+    const derive = session.withKeyPair.bind(session);
 
-    jest.spyOn(container.accountService, 'appendAccount').mockImplementation(async (...args) => {
-      if (args[3]?.hdIndex === 4) {
-        throw new Error('locked meanwhile');
-      }
-
-      return append(...args);
-    });
+    jest.spyOn(session, 'withKeyPair').mockImplementation((keyringId, hdIndex, use) => (hdIndex === 4 ? Promise.reject(new Error('locked meanwhile')) : derive(keyringId, hdIndex, use)));
 
     await expect(container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, hdIndexes: [0, 4] })).rejects.toThrow('locked meanwhile');
     expect(await container.walletService.getStatus()).toBe('empty');
@@ -90,8 +85,8 @@ describe('WalletService.createWallet with picked HD indexes', () => {
   it('records the backup reminder before the vault is saved, so a restart right after cannot lose it', async () => {
     const { container } = createTestContainer();
 
-    // The first account append never finishes, as if the app were stopped right after the vault write.
-    jest.spyOn(container.accountService, 'appendAccount').mockReturnValue(new Promise(() => undefined));
+    // The account append never finishes, as if the app were stopped right after the vault write.
+    jest.spyOn(container.accountService, 'appendHdAccounts').mockReturnValue(new Promise(() => undefined));
     void container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true });
 
     await waitForVault(container);
@@ -101,7 +96,7 @@ describe('WalletService.createWallet with picked HD indexes', () => {
   it('drops the reminder of a wallet that was rolled back', async () => {
     const { container } = createTestContainer();
 
-    jest.spyOn(container.accountService, 'appendAccount').mockRejectedValue(new Error('locked meanwhile'));
+    jest.spyOn(container.accountService, 'appendHdAccounts').mockRejectedValue(new Error('locked meanwhile'));
     await expect(container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true })).rejects.toThrow();
     expect(container.backupReminder.getKeyringId()).toBeNull();
   });
@@ -119,7 +114,7 @@ describe('WalletService.createWallet with picked HD indexes', () => {
     const rollbackFailure = createTestContainer();
     const service = rollbackFailure.container.walletService as unknown as { vaultService: { destroy: () => Promise<void> } };
 
-    jest.spyOn(rollbackFailure.container.accountService, 'appendAccount').mockRejectedValue(new Error('locked meanwhile'));
+    jest.spyOn(rollbackFailure.container.accountService, 'appendHdAccounts').mockRejectedValue(new Error('locked meanwhile'));
     jest.spyOn(service.vaultService, 'destroy').mockRejectedValue(new Error('delete failed'));
     await expect(rollbackFailure.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD, requireBackup: true })).rejects.toThrow('locked meanwhile');
     expect(await rollbackFailure.container.walletService.getStatus()).not.toBe('empty');

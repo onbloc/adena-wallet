@@ -28,8 +28,9 @@ export const Screen = ({ header, footer, scrollable = true, refreshControl, back
   return (
     <SafeAreaView testID={testID} style={[styles.root, styles.minTop]} edges={SAFE_AREA_EDGES}>
       {backdrop && <View style={styles.backdrop} pointerEvents='none'>{backdrop}</View>}
+      {/* Transparent, so the backdrop shows through; the canvas color is on the safe area view. */}
       <KeyboardAvoidingView
-        style={styles.root}
+        style={styles.fill}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         onFocusCapture={scrollable ? keepFocusedInputVisible.onFocusCapture : undefined}
       >

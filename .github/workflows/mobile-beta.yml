@@ -1,14 +1,16 @@
-name: Mobile Beta
+name: Mobile QA/RC Build
 
 # Uploads adena-mobile to TestFlight and the Play internal testing track.
-# Runs only from a release tag (adena-wallet/mobile-vX.Y.Z[-label]);
-# scripts/check-beta-release.sh enforces it and the STORE_SUBMITTERS /
-# STORE_SUBMITTER_TEAM allow-list in every upload attempt.
-# Setup and secrets: packages/adena-mobile/README.md, "Beta uploads".
+# Runs only from a QA/RC tag (adena-wallet/mobile-vX.Y.Z-<qa|rc>.<label>);
+# scripts/check-mobile-tag.sh enforces it and the STORE_SUBMITTERS /
+# STORE_SUBMITTER_TEAM allow-list in every upload attempt. qa builds use the
+# dev push/relay servers and rc builds the prd ones (scripts/select-server-env.mjs).
+# Setup and secrets: packages/adena-mobile/README.md, "QA/RC uploads".
 on:
   push:
     tags:
-      - adena-wallet/mobile-v*
+      - adena-wallet/mobile-v*-qa.*
+      - adena-wallet/mobile-v*-rc.*
   workflow_dispatch:
     inputs:
       platform:
@@ -69,11 +71,16 @@ jobs:
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
           TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
-        run: scripts/check-beta-release.sh
+        run: scripts/check-mobile-tag.sh
 
       - uses: ./.github/actions/setup
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Select server environment
+        env:
+          REF: ${{ github.ref }}
+        run: node scripts/select-server-env.mjs "$REF"
 
       - uses: ruby/setup-ruby@v1
         with:
@@ -133,7 +140,7 @@ jobs:
           export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
           echo "build number $BUILD_NUMBER"
           xcodebuild -version
-          bundle exec fastlane ios beta
+          bundle exec fastlane ios upload
 
       - name: Remove API key
         if: always()
@@ -166,11 +173,16 @@ jobs:
           SUBMITTERS: ${{ vars.STORE_SUBMITTERS }}
           TEAM: ${{ vars.STORE_SUBMITTER_TEAM }}
           TEAM_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
-        run: scripts/check-beta-release.sh
+        run: scripts/check-mobile-tag.sh
 
       - uses: ./.github/actions/setup
 
       - run: pnpm install --frozen-lockfile
+
+      - name: Select server environment
+        env:
+          REF: ${{ github.ref }}
+        run: node scripts/select-server-env.mjs "$REF"
 
       - uses: actions/setup-java@v6
         with:
@@ -228,7 +240,7 @@ jobs:
           fi
           export BUILD_NUMBER=$(( BUILD_BASE + RUN_ATTEMPT ))
           echo "build number $BUILD_NUMBER"
-          bundle exec fastlane android internal
+          bundle exec fastlane android upload
 
       - name: Remove keystore
         if: always()

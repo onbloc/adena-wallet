@@ -3,6 +3,7 @@ import { fromBase64, toBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { KeySigner, TM2Error, TransactionEndpoint, Tx } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, PINNED_SEQUENCE_MISMATCH_MESSAGE, TransactionPendingError } from '../../../core/errors';
+import { isTransactionSigner, TransactionSigner } from '../../../crypto/signer';
 import { TokenBalance } from '../../../domain/account';
 import { FeeEstimate, GNO_FEE_POLICY } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
@@ -19,13 +20,14 @@ import {
   TransactionLookup,
   TransactionStatus,
 } from '../../../domain/transaction';
+import { BUILT_IN_NETWORKS } from '../../../resources';
 import { isValidAddress, normalizeAddress } from '../../../utils/address';
 import { formatTokenAmount, parseCoin } from '../../../utils/amount';
 import { BigNumber } from '../../../utils/big-number';
 import { ChainRepository, SigningKey, SimulationSigner } from '../chain-repository';
 import { parseGnoMessages } from './gno-message-parser';
 import { GnoMemPackage, GnoMessage, GnoMessageType, VmCallValue } from './gno-messages';
-import { GnoProvider, GnoProviderFactory } from './gno-provider';
+import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS, GnoProvider, GnoProviderFactory, withTimeout } from './gno-provider';
 import { buildIife, decodeGoString, gnoLiteral, parseQEvalResult } from './gno-qeval';
 import { requiresSignedSimulation, simulateGnoTx, staticCodeGasUsed } from './gno-simulation';
 import {
@@ -53,6 +55,25 @@ export const DEFAULT_GNO_FEE_POLICY: GnoFeePolicy = {
   unboundedSimulationGasWanted: '3000000000',
   txSizeCostPerByte: 10,
 };
+
+// An RPC endpoint allowed to receive a signed simulation probe for its chain.
+export interface SignedSimulationEndpoint {
+  chainId: string;
+  rpcUrl: string;
+}
+
+const endpointKey = (chainId: string, rpcUrl: string): string => `${chainId}|${rpcUrl.trim().replace(/\/+$/, '')}`;
+
+export interface GnoSignedProbeOptions {
+  signedSimulationEndpoints?: readonly SignedSimulationEndpoint[];
+  // Transport for signed probes that refuses redirects; without one, no probe is signed.
+  signedProbeProviderFactory?: GnoProviderFactory;
+}
+
+// Only the RPC the app ships and connects to for each chain; any other endpoint never gets a signed tx before approval.
+export const BUILT_IN_SIGNED_SIMULATION_ENDPOINTS: readonly SignedSimulationEndpoint[] = Object.freeze(BUILT_IN_NETWORKS
+  .filter(network => network.family === ChainFamily.GNO)
+  .map(({ chainId, rpcUrl }) => Object.freeze({ chainId, rpcUrl })));
 
 const decodeAbciData = (data: string | null): string => {
   if (!data) {
@@ -101,6 +122,18 @@ const coinTransfer = (coins: string): MessageTransfer | undefined => {
 const tokenTransfer = ({ func, args, send, pkg_path }: VmCallValue): MessageTransfer | undefined =>
   (func === 'Transfer' && !send && args?.length === 2 && UINT.test(args[1]) ? { amount: args[1], tokenPath: pkg_path } : undefined);
 
+// tm2-js-client Wallet's key handling: the public key is re-derived from the private key.
+const softwareSigner = async (privateKey: Uint8Array, addressPrefix: string): Promise<{ publicKey: Uint8Array; signer: KeySigner }> => {
+  const publicKey = Secp256k1.compressPubkey((await Secp256k1.makeKeypair(privateKey)).pubkey);
+
+  return { publicKey, signer: new KeySigner(privateKey, publicKey, addressPrefix) };
+};
+
+const hardwareSigner = (key: TransactionSigner, address: string): { publicKey: Uint8Array; signer: Pick<KeySigner, 'getAddress' | 'signData'> } => ({
+  publicKey: key.publicKey,
+  signer: { getAddress: async () => address, signData: bytes => key.signBytes(bytes) },
+});
+
 const toNetworkError = (error: unknown): AppError =>
   error instanceof AppError ? error : new AppError(AppErrorCode.NETWORK_ERROR, (error as Error)?.message, { cause: error });
 
@@ -117,10 +150,19 @@ export const buildResolveUsernameExpression = (username: string): string =>
 export class GnoChainRepository implements ChainRepository<GnoMessage> {
   readonly family = ChainFamily.GNO;
 
+  private readonly signedSimulationEndpoints: Set<string>;
+
+  private readonly signedProbeProviderFactory?: GnoProviderFactory;
+
   constructor(
     private readonly providerFactory: GnoProviderFactory,
     private readonly feePolicy: GnoFeePolicy = DEFAULT_GNO_FEE_POLICY,
-  ) {}
+    private readonly broadcastTimeoutMs = DEFAULT_GNO_BROADCAST_TIMEOUT_MS,
+    { signedSimulationEndpoints = BUILT_IN_SIGNED_SIMULATION_ENDPOINTS, signedProbeProviderFactory }: GnoSignedProbeOptions = {},
+  ) {
+    this.signedSimulationEndpoints = new Set(signedSimulationEndpoints.map(({ chainId, rpcUrl }) => endpointKey(chainId, rpcUrl)));
+    this.signedProbeProviderFactory = signedProbeProviderFactory;
+  }
 
   private provider(network: Network): Promise<GnoProvider> {
     return this.providerFactory(network.rpcUrl);
@@ -276,35 +318,50 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
   }
 
   async estimateFee(draft: TransactionDraft<GnoMessage>, signer: SimulationSigner, network: Network): Promise<FeeEstimate> {
-    const provider = await this.provider(network).catch((error) => {
+    // Read once: the trust check below covers exactly the endpoint the probe is sent to.
+    const rpcUrl = network.rpcUrl;
+    const provider = await this.providerFactory(rpcUrl).catch((error) => {
       throw toNetworkError(error);
     });
     const chainPrice = await provider.getGasPrice().catch(() => null);
     const gasPrice = chainPrice ?? this.feePolicy.defaultGasPrice;
     const denom = network.nativeToken.denom;
-    const probeFee: TransactionFee = { gasWanted: await this.simulationGasWanted(provider), gasFee: `1${denom}` };
-    // Without a simulation the deposit is unknown, not zero.
+    // An unsigned read; the block limit caps every fee tier, static estimates included.
+    const maxGas = await this.blockMaxGas(provider);
+    const maxGasWanted = maxGas !== undefined && maxGas > 0n ? maxGas : undefined;
+    // An absent deposit was not measured, which is not the same as a zero deposit.
     const toEstimate = (gasUsed: bigint, storageDeposit?: string): FeeEstimate => ({
       gasUsed: gasUsed.toString(),
       ...(storageDeposit === undefined ? { storageDepositUnknown: true } : { storageDeposit }),
       gasPrice: new BigNumber(gasPrice.amount).dividedBy(gasPrice.gas).toFixed(),
       denom: network.feeToken.denom,
       policy: GNO_FEE_POLICY,
+      ...(maxGasWanted === undefined ? {} : { maxGasWanted: maxGasWanted.toString() }),
     });
 
-    // Code-bearing messages are only simulated with a real signature; without a key
-    // (locked overlay session) the extension's static gas table stands in.
+    // Code-bearing messages are only simulated with a real signature, which goes to built-in endpoints only and never
+    // follows a redirect. Without a key (locked overlay session), that transport or on any other RPC, the static table stands in.
     const signed = requiresSignedSimulation(draft.messages);
 
-    if (signed && !signer.withKey) {
-      return toEstimate(staticCodeGasUsed(draft.messages));
+    const probeProviderFactory = this.signedProbeProviderFactory;
+
+    if (signed && (!signer.withKey || !probeProviderFactory || !this.signedSimulationEndpoints.has(endpointKey(draft.chainId, rpcUrl)))) {
+      const staticGasUsed = staticCodeGasUsed(draft.messages);
+
+      // The table is a budget, not a measurement, and no tx may use more than the block allows.
+      return toEstimate(maxGasWanted !== undefined && staticGasUsed > maxGasWanted ? maxGasWanted : staticGasUsed);
     }
 
+    // 1ugnot over the whole block gas: nodes with a gas price keep it out of the mempool, but only the
+    // endpoint check above keeps the signed probe away from untrusted RPCs.
+    const probeFee: TransactionFee = { gasWanted: this.simulationGasWanted(maxGas), gasFee: `1${denom}` };
+
     try {
+      const simulator = signed && probeProviderFactory ? await probeProviderFactory(rpcUrl) : provider;
       const tx = signed && signer.withKey
         ? await signer.withKey(async key => (await this.signGnoTx(provider, { ...draft, fee: probeFee }, key, network)).tx)
         : buildSimulationGnoTx(draft.messages, probeFee, draft.memo, signer.publicKey);
-      const simulation = await simulateGnoTx(provider, tx, denom);
+      const simulation = await simulateGnoTx(simulator, tx, denom);
       // The final fee can encode longer than the probe fee, and tx bytes are charged as gas.
       const sizeHeadroom = BigInt(feeSizeHeadroomBytes(probeFee, network.feeToken.denom) * this.feePolicy.txSizeCostPerByte);
 
@@ -319,21 +376,25 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     }
   }
 
-  // Gno rejects a probe whose gas_wanted exceeds the block's MaxGas, even when simulating.
-  private async simulationGasWanted(provider: GnoProvider): Promise<string> {
+  // Block.MaxGas (-1 when unbounded), or undefined when it cannot be read.
+  private async blockMaxGas(provider: GnoProvider): Promise<bigint | undefined> {
     try {
       const params = await provider.getConsensusParams(await provider.getBlockNumber());
-      const maxGas = BigInt(params.consensus_params.Block.MaxGas);
 
-      if (maxGas === -1n) {
-        return this.feePolicy.unboundedSimulationGasWanted;
-      }
-
-      return maxGas > 0n ? maxGas.toString() : this.feePolicy.simulationGasWanted;
+      return BigInt(params.consensus_params.Block.MaxGas);
     }
     catch {
-      return this.feePolicy.simulationGasWanted;
+      return undefined;
     }
+  }
+
+  // Gno rejects a probe whose gas_wanted exceeds the block's MaxGas, even when simulating.
+  private simulationGasWanted(maxGas: bigint | undefined): string {
+    if (maxGas === -1n) {
+      return this.feePolicy.unboundedSimulationGasWanted;
+    }
+
+    return maxGas !== undefined && maxGas > 0n ? maxGas.toString() : this.feePolicy.simulationGasWanted;
   }
 
   // Signs with draft.chainId; Wallet.signTransaction would re-read the chain id from the RPC.
@@ -343,9 +404,12 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     key: SigningKey,
     network: Network,
     pin?: SignerSequence,
+    beforeSign?: () => void,
   ): Promise<{ tx: Tx; accountNumber: string; sequence: string }> {
-    const publicKey = Secp256k1.compressPubkey((await Secp256k1.makeKeypair(key.privateKey)).pubkey);
-    const signer = new KeySigner(key.privateKey, publicKey, network.addressPrefix);
+    // A software key keeps tm2's KeySigner pipeline; a hardware signer gets the same sign bytes.
+    const { publicKey, signer } = isTransactionSigner(key)
+      ? hardwareSigner(key, this.deriveAddress(key.publicKey, network))
+      : await softwareSigner(key.privateKey, network.addressPrefix);
     const { account_number: accountNumber, sequence } = (await provider.getAccount(await signer.getAddress())).BaseAccount;
 
     if (pin && (pin.sequence !== sequence || (pin.accountNumber !== undefined && pin.accountNumber !== accountNumber))) {
@@ -355,10 +419,11 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     const tx = buildUnsignedGnoTx(draft.messages, draft.fee, draft.memo);
     const signBytes = buildGnoSignBytes(tx, draft.chainId, accountNumber, sequence);
 
+    beforeSign?.();
     return { tx: { ...tx, signatures: [buildGnoTxSignature(publicKey, await signer.signData(signBytes))] }, accountNumber, sequence };
   }
 
-  async signTransaction(draft: TransactionDraft<GnoMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  async signTransaction(draft: TransactionDraft<GnoMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
     const provider = await this.provider(network).catch((error) => {
       throw toNetworkError(error);
     });
@@ -369,7 +434,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     }
 
     try {
-      const { tx, accountNumber, sequence } = await this.signGnoTx(provider, draft, key, network, pin);
+      const { tx, accountNumber, sequence } = await this.signGnoTx(provider, draft, key, network, pin, beforeSign);
 
       return { encoded: toBase64(Tx.encode(tx).finish()), accountNumber, sequence };
     }
@@ -388,7 +453,8 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
     });
 
     try {
-      const result = await provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT);
+      // A node that never answers must not hold the send open; the timeout lands below as an unknown outcome.
+      const result = await withTimeout(provider.sendTransaction(signed.encoded, TransactionEndpoint.BROADCAST_TX_COMMIT), this.broadcastTimeoutMs, 'sendTransaction');
 
       return { hash: result.hash, height: result.height, data: result.deliver_tx.ResponseBase.Data ?? undefined, committed: true };
     }

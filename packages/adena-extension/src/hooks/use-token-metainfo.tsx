@@ -1,13 +1,26 @@
 import { getWalletFundingAddress } from '@common/utils/account-address';
-import { isGRC20TokenModel, isNativeTokenModel } from '@common/validation/validation-token';
+import { isNativeTokenModel } from '@common/validation/validation-token';
+import { TOKEN_METAINFOS_RETRY_MS } from '@services/resource/token';
 import { TokenState } from '@states';
 import { useQuery } from '@tanstack/react-query';
 import { GRC20TokenModel, TokenModel } from '@types';
 import { Account, TokenProfile } from 'adena-module';
-import BigNumber from 'bignumber.js';
 import { useAtom } from 'jotai';
 import { useCallback, useEffect, useMemo } from 'react';
 
+import {
+  buildAccountTokenLogoMap,
+  buildTokenLogoMap,
+  buildTokenMetaMap,
+  makeTokenKey,
+  makeTokenKeyByDenom,
+  makeTokenKeyByPackagePath,
+  mergeResourceAndRegistryTokens,
+  mergeTokenMetaMaps,
+  resolveTokenAmount,
+  resolveTransactionTokenImage,
+  tokenResolutionRevision,
+} from './helpers/token-metainfo-maps';
 import { useChain } from './use-chain';
 import { useAdenaContext } from './use-context';
 import { useCurrentAccount } from './use-current-account';
@@ -50,28 +63,16 @@ export type UseTokenMetainfoReturn = {
   getTokenImage: (token: TokenModel) => string | null;
   getTokenImageByDenom: (denom: string) => string | null;
   getTokenImageByPkgPath: (pkgPath: string) => string | null;
+  getTransactionTokenImage: (denom: string) => string | null;
+  /** Like getTokenAmount, plus whether the token's decimals were known. */
+  resolveTransactionAmount: (amount: { value: string; denom: string }) => {
+    value: string;
+    denom: string;
+    resolved: boolean;
+  };
+  /** Changes whenever what getTokenAmount / getTransactionTokenImage resolve changes. */
+  tokenResolutionRevision: string;
 };
-
-function makeTokenKeyByDenom(denom: string): string {
-  return `${denom.toLowerCase()}`;
-}
-
-function makeTokenKeyByPackagePath(packagePath: string): string {
-  return `${packagePath.toLowerCase()}`;
-}
-
-function makeTokenKey(token: TokenModel): string {
-  if (isNativeTokenModel(token)) {
-    return makeTokenKeyByDenom(token.denom);
-  }
-  if (isGRC20TokenModel(token)) {
-    // GRC20 identity is the token path so two symbols in the same realm don't
-    // share a key. A packagePath-only fallback key is added at map build time
-    // for transaction history, which carries only the realm path.
-    return token.tokenId;
-  }
-  return `${token.symbol}`;
-}
 
 export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
   const { balanceService, tokenService, tokenRegistry } = useAdenaContext();
@@ -82,30 +83,32 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
   const { fetchTransferTokens } = useTransferTokens();
   const { data: grc20Tokens } = useGRC20Tokens();
 
-  const { data: allTokenMetainfos = null } = useQuery<TokenModel[]>({
+  const { data: allTokenMetainfos = null } = useQuery<
+    { tokenMetainfos: TokenModel[]; complete: boolean },
+    Error,
+    TokenModel[]
+  >({
     queryKey: [
       'useTokenMetainfo/allTokenMetainfos',
       grc20Tokens?.map(token => token.tokenId),
       currentNetwork.networkId,
     ],
 
-    queryFn: async (): Promise<TokenModel[]> => {
-      const fetchedTokenMetainfos = await tokenService.fetchTokenMetainfos();
-      const remainGRC20Tokens = grc20Tokens
-        ? grc20Tokens.filter(
-            token =>
-              !fetchedTokenMetainfos.find(
-                // Dedupe by token key (`{packagePath}.{symbol}`), not pkgPath, so
-                // two tokens from the same realm are treated as distinct.
-                meta => isGRC20TokenModel(meta) && meta?.tokenId === token?.tokenId,
-              ),
-          )
-        : [];
-
-      return [...fetchedTokenMetainfos, ...remainGRC20Tokens];
+    queryFn: async (): Promise<{ tokenMetainfos: TokenModel[]; complete: boolean }> => {
+      const { tokenMetainfos: fetchedTokenMetainfos, complete }
+        = await tokenService.fetchTokenMetainfosResult({ waitForRetry: true });
+      return {
+        tokenMetainfos: mergeResourceAndRegistryTokens(fetchedTokenMetainfos, grc20Tokens ?? []),
+        complete,
+      };
     },
 
+    select: data => data.tokenMetainfos,
+
     staleTime: Infinity,
+    // A list built from a partial read is refetched until it is complete.
+    refetchInterval: query =>
+      query.state.data?.complete === false ? TOKEN_METAINFOS_RETRY_MS : false,
     enabled: !!grc20Tokens,
   });
 
@@ -167,49 +170,31 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     };
   }, [currentAccount, currentAtomoneNetwork?.id, tokenRegistry, tokenService, setTokenMetainfo]);
 
-  const tokenMetaMap = useMemo(() => {
-    if (!allTokenMetainfos) {
-      return {};
-    }
-
-    return allTokenMetainfos.reduce<{ [key in string]: TokenModel }>((acc, current) => {
-      if (isNativeTokenModel(current)) {
-        acc[current.denom] = current;
-      }
-      if (isGRC20TokenModel(current)) {
-        // Primary key: token path (exact identity). Secondary key: packagePath,
-        // because transaction history only carries the realm path in
-        // amount.denom. First occurrence wins so a displayed token is not
-        // overwritten by a sibling symbol from the same realm.
-        acc[current.tokenId] = current;
-        if (!(current.pkgPath in acc)) {
-          acc[current.pkgPath] = current;
-        }
-      }
-      return acc;
-    }, {});
-  }, [allTokenMetainfos]);
+  const tokenMetaMap = useMemo(
+    () =>
+      mergeTokenMetaMaps(
+        buildTokenMetaMap(allTokenMetainfos ?? []),
+        buildTokenMetaMap(currentTokenMetainfos),
+      ),
+    [allTokenMetainfos, currentTokenMetainfos],
+  );
 
   const tokenLogoMap = useMemo(() => {
     if (!allTokenMetainfos) {
       return {};
     }
-
-    return allTokenMetainfos.reduce<Record<string, string | null>>((accum, current) => {
-      const image = current.image || null;
-      if (isGRC20TokenModel(current)) {
-        // Key by token path (exact) plus a packagePath fallback for history.
-        accum[current.tokenId] = image;
-        const pkgKey = makeTokenKeyByPackagePath(current.pkgPath);
-        if (!(pkgKey in accum)) {
-          accum[pkgKey] = image;
-        }
-        return accum;
-      }
-      accum[makeTokenKey(current)] = image;
-      return accum;
-    }, {});
+    return buildTokenLogoMap(allTokenMetainfos);
   }, [allTokenMetainfos]);
+
+  const accountTokenLogoMap = useMemo(
+    () => buildAccountTokenLogoMap(currentTokenMetainfos),
+    [currentTokenMetainfos],
+  );
+
+  const resolutionRevision = useMemo(
+    () => tokenResolutionRevision(tokenMetaMap, tokenLogoMap, accountTokenLogoMap),
+    [tokenMetaMap, tokenLogoMap, accountTokenLogoMap],
+  );
 
   const initTokenMetainfos = async (): Promise<void> => {
     if (!currentAccount) {
@@ -328,24 +313,15 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     };
   };
 
+  const resolveTransactionAmount = useCallback(
+    (amount: { value: string; denom: string }) => resolveTokenAmount(amount, tokenMetaMap),
+    [tokenMetaMap],
+  );
+
   const getTokenAmount = useCallback(
     (amount: { value: string; denom: string }) => {
-      const tokenMeta = tokenMetaMap[amount.denom];
-      if (!tokenMeta) {
-        const paths = amount.denom.split('/');
-        return {
-          ...amount,
-          denom: paths.length > 0 ? paths[paths.length - 1] : amount.denom,
-        };
-      }
-      const value = BigNumber(amount.value)
-        .shiftedBy(tokenMeta.decimals * -1)
-        .toString();
-      const denom = tokenMeta.symbol;
-      return {
-        value,
-        denom,
-      };
+      const { value, denom } = resolveTokenAmount(amount, tokenMetaMap);
+      return { value, denom };
     },
     [tokenMetaMap],
   );
@@ -372,6 +348,12 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
       return tokenLogoMap[key] || null;
     },
     [tokenLogoMap],
+  );
+
+  const getTransactionTokenImage = useCallback(
+    (denom: string): string | null =>
+      resolveTransactionTokenImage(denom, tokenLogoMap, accountTokenLogoMap),
+    [tokenLogoMap, accountTokenLogoMap],
   );
 
   const addTokenMetainfo = async (tokenMetainfo: GRC20TokenModel): Promise<boolean> => {
@@ -478,6 +460,9 @@ export const useTokenMetainfo = (): UseTokenMetainfoReturn => {
     getTokenImage,
     getTokenImageByDenom,
     getTokenImageByPkgPath,
+    getTransactionTokenImage,
+    resolveTransactionAmount,
+    tokenResolutionRevision: resolutionRevision,
     updateTokenMetainfos,
   };
 };
