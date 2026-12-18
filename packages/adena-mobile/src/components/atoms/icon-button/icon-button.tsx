@@ -14,6 +14,8 @@ export interface IconButtonProps {
   variant?: IconButtonVariant;
   disabled?: boolean;
   size?: number;
+  // Wider than tall when set; defaults to `size`.
+  width?: number;
   // Defaults to 24, or 20 below the 44pt target.
   iconSize?: number;
   testID?: string;
@@ -34,15 +36,19 @@ export const IconButton = ({
   variant = 'plain',
   disabled = false,
   size = sizes.touchTarget,
+  width = size,
   iconSize = size < sizes.touchTarget ? 20 : sizes.icon,
   testID,
 }: IconButtonProps): ReactElement => {
   const colors = useThemeColors();
   const palette = variants(colors)[variant];
+  // Pads each axis up to the 44pt target.
+  const slopX = Math.max(0, (sizes.touchTarget - width) / 2);
+  const slopY = Math.max(0, (sizes.touchTarget - size) / 2);
 
   const stylePressable = ({ pressed }: PressableStateCallbackType): StyleProp<ViewStyle> => [
     styles.base,
-    { width: size, height: size },
+    { width, height: size },
     {
       backgroundColor: disabled
         ? variant === 'plain' ? 'transparent' : colors.action.disabled
@@ -57,7 +63,7 @@ export const IconButton = ({
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      hitSlop={Math.max(0, (sizes.touchTarget - size) / 2)}
+      hitSlop={slopX === slopY ? slopY : { top: slopY, bottom: slopY, left: slopX, right: slopX }}
       onPress={onPress}
       style={stylePressable}
     >

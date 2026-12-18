@@ -22,8 +22,6 @@ export interface BottomNavigationProps<T extends string> {
   primaryAction?: { icon: IconName; label: string; onPress: () => void };
 }
 
-const DESTINATION_ICON_SIZE = 22;
-
 // Distance from the screen bottom to the floating navigation; keeps a gap on devices without a home indicator.
 export const getFloatingNavigationOffset = (bottomInset: number): number => Math.max(bottomInset, spacing.space16);
 
@@ -35,7 +33,7 @@ export const useFloatingNavigationClearance = (): number => {
   return getFloatingNavigationOffset(insets?.bottom ?? 0) + sizes.bottomNavigation + spacing.space24;
 };
 
-// Floating destination pill plus a distinct primary action; the host positions it over the content.
+// Floating 242pt destination pill (70 x 44 items) plus a distinct primary action; the host positions it over the content.
 export const BottomNavigation = <T extends string>({ items, selected, onSelect, primaryAction }: BottomNavigationProps<T>): ReactElement => {
   const styles = useStyles();
   const playHaptic = useHaptics();
@@ -61,8 +59,8 @@ export const BottomNavigation = <T extends string>({ items, selected, onSelect, 
                 icon={item.icon}
                 accessibilityLabel={item.label}
                 variant={item.key === selected ? 'subtle' : 'plain'}
-                size={sizes.bottomNavigation}
-                iconSize={DESTINATION_ICON_SIZE}
+                size={sizes.bottomNavigationItemHeight}
+                width={sizes.bottomNavigationItemWidth}
                 disabled={item.disabled}
                 onPress={handlePress}
               />
@@ -77,6 +75,7 @@ export const BottomNavigation = <T extends string>({ items, selected, onSelect, 
             accessibilityLabel={primaryAction.label}
             variant='primary'
             size={sizes.bottomNavigation}
+            width={sizes.bottomNavigationActionWidth}
             onPress={handlePrimaryAction}
           />
         </View>

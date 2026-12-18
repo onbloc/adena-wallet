@@ -33,7 +33,12 @@ export const sizes = {
   sheetRow: 64,
   topBar: 56,
   // Height of the floating navigation pill and its primary action.
-  bottomNavigation: 56,
+  bottomNavigation: 52,
+  // 70 x 44 destinations sit inside the 242pt pill; the primary action is 88pt wide.
+  bottomNavigationItemWidth: 70,
+  bottomNavigationItemHeight: 44,
+  bottomNavigationPillWidth: 242,
+  bottomNavigationActionWidth: 88,
   tab: 44,
   screenInset: spacing.space24,
   // Space between the top bar and the first content block.
