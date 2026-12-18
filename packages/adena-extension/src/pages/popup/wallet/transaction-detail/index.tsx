@@ -156,6 +156,7 @@ export const TransactionDetail = (): JSX.Element => {
                   <TokenBalance
                     value={transactionItem.amount.value || '0'}
                     denom={transactionItem.amount.denom || '0'}
+                    fontColor={transactionItem.amountUnresolved ? theme.neutral.a : undefined}
                     fontStyleKey='header6'
                     minimumFontSize='14px'
                     orientation='HORIZONTAL'

@@ -10,6 +10,7 @@ export * from './add-watch-account';
 export * from './address-book';
 export * from './address-book-edit';
 export * from './app-failure';
+export * from './assets';
 export * from './backup-complete';
 export * from './backup-method';
 export * from './backup-password';

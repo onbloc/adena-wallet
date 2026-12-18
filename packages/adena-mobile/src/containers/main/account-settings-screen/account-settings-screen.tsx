@@ -11,6 +11,7 @@ import { isKeyAccount, isWatchAccount } from '../../../domain/account';
 import { useBiometricPassword } from '../../../hooks/use-biometric-password';
 import { usePasswordGate } from '../../../hooks/use-password-gate';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { toAvatarColor } from '../../../presenters/account.presenter';
 import { cloudProviderName } from '../../../presenters/cloud-backup.presenter';
@@ -23,6 +24,7 @@ import { formatTokenAmount } from '../../../utils/amount';
 const REMOVE_PROMPT = { title: 'Remove wallet', cancel: 'Use password' };
 
 export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AccountSettings'>): ReactElement | null => {
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const { accountId } = route.params;
   const { accountService, accountPhotoService, walletService, connectedAppService, balanceService, cloudBackupService } = useContainer();
   const { accounts, network } = useWalletSnapshot();
@@ -49,8 +51,8 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
     await walletService.removeAccount(accountId, password);
     bumpRevision();
     showToast('Wallet removed', 'success', { placement: 'top' });
-    navigation.popToTop();
-  }, [accountId, bumpRevision, navigation, showToast, walletService]);
+    whenOnTop(() => navigation.popToTop());
+  }, [accountId, bumpRevision, navigation, showToast, walletService, whenOnTop]);
   // The password fallback when biometrics are off, cancelled or failed.
   const passwordGate = usePasswordGate(removeAccount, { biometrics: false });
 
@@ -63,9 +65,11 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
   const keyAccounts = accounts.filter(isKeyAccount);
   const secret: RemovedSecret = !isKeyAccount(account)
     ? 'none'
-    : account.keyringType !== KeyringType.HD_WALLET
-      ? 'key'
-      : keyAccounts.some(other => other.id !== account.id && other.keyringId === account.keyringId) ? 'none' : 'phrase';
+    : account.keyringType === KeyringType.LEDGER
+      ? 'device'
+      : account.keyringType !== KeyringType.HD_WALLET
+        ? 'key'
+        : keyAccounts.some(other => other.id !== account.id && other.keyringId === account.keyringId) ? 'none' : 'phrase';
   const connectedAppCount = new Set(connectedAppService.getConnectedApps().filter(app => app.accountId === account.id).map(app => app.origin)).size;
 
   const handleEditProfile = (): void => navigation.navigate('EditProfile', { accountId: account.id });
@@ -85,7 +89,7 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
       setConfirmingWatchRemoval(false);
       bumpRevision();
       showToast('View-only wallet removed', 'success', { placement: 'top' });
-      navigation.popToTop();
+      whenOnTop(() => navigation.popToTop());
     }
     catch (error) {
       showToast(toErrorMessage(error), 'error', { placement: 'top' });
@@ -148,7 +152,8 @@ export const AccountSettingsScreen = ({ navigation, route }: NativeStackScreenPr
   };
 
   const handleContinue = (): void => {
-    if (secret === 'none') {
+    // Nothing secret leaves the device, so no backup reminder is needed.
+    if (secret === 'none' || secret === 'device') {
       void authorizeRemoval();
       return;
     }

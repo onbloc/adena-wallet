@@ -3,7 +3,7 @@ import { Linking, Platform } from 'react-native';
 import { openDappCallback, setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callback';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
 
-jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { openBrowsable: jest.fn() } }));
+jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { openBrowsable: jest.fn(async () => true) } }));
 
 const native = NativeAdenaInjectSheet as unknown as { openBrowsable: jest.Mock };
 const CALLBACK = 'https://dapp.example.com/cb?response=x';
@@ -33,22 +33,30 @@ describe('openDappCallback', () => {
     expect(openURL).not.toHaveBeenCalled();
   });
 
-  it('opens only a BROWSABLE target on Android', async () => {
+  it('opens only a BROWSABLE target on Android and reports whether one opened', async () => {
     const openURL = jest.spyOn(Linking, 'openURL');
 
     Platform.OS = 'android';
-    await openDappCallback(CALLBACK);
-
-    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK);
+    expect(await openDappCallback(CALLBACK)).toBe(true);
+    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK, false);
     expect(openURL).not.toHaveBeenCalled();
+
+    native.openBrowsable.mockResolvedValueOnce(false);
+    expect(await openDappCallback(CALLBACK)).toBe(false);
+
+    // A signed answer reviewed without a warning: native opens https only in the default browser.
+    expect(await openDappCallback(CALLBACK, true)).toBe(true);
+    expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true);
   });
 
-  it('opens the URL directly on iOS', async () => {
+  it('opens the URL directly on iOS and reports a missing handler', async () => {
     const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
 
     Platform.OS = 'ios';
-    await openDappCallback(CALLBACK);
-
+    expect(await openDappCallback(CALLBACK)).toBe(true);
     expect(openURL).toHaveBeenCalledWith(CALLBACK);
+
+    openURL.mockRejectedValueOnce(new Error('no handler'));
+    expect(await openDappCallback(CALLBACK)).toBe(false);
   });
 });

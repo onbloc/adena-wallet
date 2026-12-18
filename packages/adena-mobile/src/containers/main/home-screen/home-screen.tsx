@@ -18,7 +18,7 @@ import { useWalletAssets } from '../../../hooks/use-wallet-assets';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainTabScreenProps } from '../../../navigation/screen-props';
 import { toAvatarColor } from '../../../presenters/account.presenter';
-import { buildAssetViews, filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
+import { filterPortfolioAssets, toAssetItem } from '../../../presenters/asset.presenter';
 import { refetchUnresolvedNftUris, useNftCollectionsQuery } from '../../../queries/nft.queries';
 import { useTokenBalancesQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
@@ -92,9 +92,8 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   }, [navigation, requestedTab]);
 
   const activityList = useActivityList(ALL_ACTIVITY, wallet.allTokens, activity => navigation.navigate('ActivityDetail', { activity }));
-  // Tokens switched off in Manage tokens; balances load only while the section is open.
+  // Tokens switched off in Manage tokens; the Assets screen lists them with their balances.
   const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
-  const [hiddenExpanded, setHiddenExpanded] = useState(false);
   const queryClient = useQueryClient();
   const [imageRetryKey, setImageRetryKey] = useState(0);
   const thumbnails = useNftImages(network, (collections.data ?? []).map(collection => ({
@@ -122,8 +121,8 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
   const emptyWallet = wallet.status === 'ready' && !wallet.error
     && wallet.assets.every(asset => asset.amount !== undefined && compareAmount(asset.amount, '0') <= 0);
   const viewOnly = isWatchAccount(account);
-  // An empty wallet also checks its hidden tokens, which are otherwise loaded only while the section is open.
-  const hiddenQueried = hiddenTokens.length > 0 && (hiddenExpanded || (emptyWallet && !viewOnly));
+  // An empty wallet also checks its hidden tokens, which are otherwise loaded only on the Assets screen.
+  const hiddenQueried = hiddenTokens.length > 0 && emptyWallet && !viewOnly;
   const hiddenBalances = useTokenBalancesQuery(account, network, hiddenQueried ? hiddenTokens : []);
   // First-wallet home: a signing account with no balance (hidden tokens included), no NFT collection (hidden ones included)
   // and no history (when the network keeps history). Derived from the chain each time, so it ends once anything shows up.
@@ -218,14 +217,14 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
 
   const handleManageNfts = (): void => navigation.navigate('ManageNfts');
 
-  const handleToggleHidden = (): void => setHiddenExpanded(value => !value);
+  const handleOpenHidden = (): void => navigation.navigate('Assets');
 
   const handleShareCollection = (collectionId: string): void => {
     const collection = collections.data?.find(item => item.id === collectionId);
     const url = collection ? realmExplorerUrl(network, collection.packagePath) : null;
 
-    if (url) {
-      Share.share({ message: url }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
+    if (collection && url) {
+      Share.share({ message: url, title: collection.name }).catch(() => showToast('Couldn’t open the share sheet', 'error'));
     }
   };
 
@@ -273,9 +272,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
       assetPlaceholderCount={Math.min(wallet.tokens.length, MAX_PLACEHOLDER_ROWS)}
       assets={listedAssets.map(toAssetItem)}
       hiddenCount={hiddenTokens.length}
-      hiddenAssets={buildAssetViews(hiddenTokens, hiddenBalances.data, undefined, hiddenBalances.isPending || hiddenBalances.isPlaceholderData).map(toAssetItem)}
-      hiddenExpanded={hiddenExpanded}
-      onToggleHidden={handleToggleHidden}
+      onOpenHidden={handleOpenHidden}
       emptyGuide={emptyWallet}
       onGetStarted={handleGetStarted}
       firstWallet={firstWallet}

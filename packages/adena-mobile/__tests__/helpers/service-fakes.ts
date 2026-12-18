@@ -75,7 +75,7 @@ export const createFakeChainModule = (family: ChainFamily) => {
       searchRegistry: jest.fn(),
       discoverHeldTokens: jest.fn(async (): Promise<Token[]> => []),
       getBalances: jest.fn(async () => ({})),
-      buildTransferMessages: jest.fn(),
+      buildTransfer: jest.fn(),
     },
     nfts: {
       family,
@@ -105,6 +105,13 @@ export const createFakeRegistry = (families: ChainFamily[] = [ChainFamily.GNO, C
 };
 
 // Returns whatever `run` throws or rejects with (undefined when it succeeds).
+// Lets pending async work run until the mock is called (or 100 turns pass).
+export const untilCalled = async (mock: jest.Mock | jest.SpyInstance): Promise<void> => {
+  for (let tick = 0; tick < 100 && mock.mock.calls.length === 0; tick++) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
+};
+
 export const catchError = async (run: () => unknown): Promise<unknown> => {
   try {
     await run();

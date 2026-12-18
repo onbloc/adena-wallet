@@ -3,6 +3,8 @@ import { fromBase64, toBase64, toBech32 } from '@cosmjs/encoding';
 import { KeySigner } from '@gnolang/tm2-js-client';
 
 import { AppError, AppErrorCode, TransactionPendingError } from '../core/errors';
+import { KeyringType } from '../crypto/keyring';
+import { LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
   ArbitraryMessageContent,
   getArbitraryMessageSignBytes,
@@ -11,8 +13,10 @@ import {
   SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
   SignArbitraryResult,
   validateArbitraryMessageContent,
+  validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
-import { Account, requireKeyAccount } from '../domain/account';
+import { isTransactionSigner, SigningKey, TransactionSigner } from '../crypto/signer';
+import { Account, isLedgerAccount, KeyAccount, requireKeyAccount } from '../domain/account';
 import { computeFee, DEFAULT_FEE_SELECTION, FeeEstimate, FeeSelection } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { Token } from '../domain/token';
@@ -27,7 +31,7 @@ import {
   TransactionStatus,
 } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
-import { SigningKey, SimulationSigner } from '../repositories/chain/chain-repository';
+import { SimulationSigner } from '../repositories/chain/chain-repository';
 import { PendingBroadcastRecord, PendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { getDefaultTokensFor } from '../resources';
 import { addAmount, compareAmount, parseCoin } from '../utils/amount';
@@ -61,12 +65,31 @@ const EMPTY_FEE: TransactionFee = { gasWanted: '0', gasFee: '' };
 export const PREVIOUS_TRANSACTION_PENDING_MESSAGE = 'A previous transaction is not confirmed yet. Check Activity before sending again.';
 export const PREVIOUS_TRANSACTION_RESOLVED_MESSAGE = 'The previous transaction was already settled. Review the send again.';
 
+// The unconfirmed records a replacement review was shown, and the sequence it signs with.
+export interface ReplacementTarget {
+  accountId: string;
+  chainId: string;
+  records: PendingBroadcastRecord[];
+  pin: SignerSequence;
+}
+
+// Signs with a Ledger account; absent where Ledger cannot be reached (e.g. the Android overlay).
+export interface HardwareSignerSource {
+  // `publicKey` is the one stored with the keyring; the device must hold the same key.
+  createSigner(account: KeyAccount, publicKey: Uint8Array, deviceId?: string): TransactionSigner;
+}
+
+export const LEDGER_OVERLAY_MESSAGE = 'Open Adena to sign with your Ledger account.';
+export const LEDGER_GNO_ONLY_MESSAGE = 'Ledger accounts can sign on Gno networks only.';
+
 export interface SignAndBroadcastOptions {
-  // Replace the unconfirmed tx of this account and chain: signed with its sequence, so only one can commit.
-  replacePending?: boolean;
+  // Replace exactly these reviewed records: signed with their sequence, so only one tx can commit.
+  replacePending?: ReplacementTarget;
   // Called with the hash once it is journaled, before the tx is sent.
   onSigned?: (hash: string) => void;
-  // Called after any preflight, right before signing starts; throwing stops the send with nothing signed.
+  // Called before the preflight and again after the signer's RPC lookups, right before the signature; throwing stops
+  // the send with nothing signed. A Ledger signature can take as long as the user needs, so it runs again before that
+  // tx is journaled.
   beforeSign?: () => void;
 }
 
@@ -82,13 +105,48 @@ export type SettledPending
     | { id: string; status: 'not_included' };
 
 // Combined state of an account and chain after checking every record. none: nothing left. replaceable:
-// every record left is off chain and pinned to the current sequence, so only a replacement with that
-// sequence may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
+// every record left is off chain and pinned to the current sequence, so only a replacement of exactly
+// `target` may be sent. pending: anything else, stays blocked. `settled` lists only records this call removed.
 export type PendingReconciliation
-  = ({ status: 'none' } | { status: 'replaceable'; sequence: string } | { status: 'pending' })
+  = ({ status: 'none' } | { status: 'replaceable'; target: ReplacementTarget } | { status: 'pending' })
     & { settled: SettledPending[] };
 
 type RecordOutcome = SettledPending | { status: 'replaceable'; sequence: string } | { status: 'pending' };
+
+// The records one reconcile settled, published once by the call that removed them. Each item is the same
+// object that call returns, so a consumer seeing it both ways can tell it was already handled.
+export interface PendingSettlement {
+  accountId: string;
+  chainId: string;
+  settled: SettledPending[];
+}
+
+export type PendingSettlementListener = (settlement: PendingSettlement) => void;
+
+// Shared by every TransactionService of the JS runtime, so a reconcile in one root (e.g. a dApp approval in
+// the Android sheet) reaches the send screens watching that tx in another.
+export class PendingSettlementFeed {
+  private readonly listeners = new Set<PendingSettlementListener>();
+
+  subscribe(listener: PendingSettlementListener): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  publish(settlement: PendingSettlement): void {
+    this.listeners.forEach((listener) => {
+      // A failing screen handler must not fail the reconcile that already removed the record.
+      try {
+        listener(settlement);
+      }
+      catch {
+        // Ignored on purpose.
+      }
+    });
+  }
+}
 
 // Chain-agnostic transaction pipeline: draft -> fee -> sign -> broadcast.
 export class TransactionService {
@@ -97,9 +155,21 @@ export class TransactionService {
     private readonly accountService: AccountService,
     private readonly keyringSession: KeyringSession,
     private readonly pendingBroadcasts: PendingBroadcastRepository,
+    private readonly settlements: PendingSettlementFeed = new PendingSettlementFeed(),
+    private readonly hardwareSigners: HardwareSignerSource | null = null,
   ) {}
 
-  async createTransferDraft({ account, network, token, toAddress, amount, memo }: TransferInput): Promise<TransactionDraft> {
+  // Every record settled by reconcilePending, whoever called it; nothing is replayed to a late listener.
+  onPendingSettled(listener: PendingSettlementListener): () => void {
+    return this.settlements.subscribe(listener);
+  }
+
+  async createTransferDraft(input: TransferInput): Promise<TransactionDraft> {
+    return (await this.prepareTransfer(input)).draft;
+  }
+
+  // The draft and the token it moves as the chain describes it, which is what the review must show.
+  async prepareTransfer({ account, network, token, toAddress, amount, memo }: TransferInput): Promise<{ draft: TransactionDraft; token: Token }> {
     const chain = this.chainRegistry.forNetwork(network);
 
     if (!chain.isValidAddress(toAddress, network)) {
@@ -111,13 +181,11 @@ export class TransactionService {
     }
 
     const fromAddress = this.accountService.getAddress(account, network);
+    const built = await this.chainRegistry.assets(network).buildTransfer({ network, fromAddress, toAddress, token, amount });
 
     return {
-      networkId: network.id,
-      chainId: network.chainId,
-      messages: await this.chainRegistry.assets(network).buildTransferMessages({ network, fromAddress, toAddress, token, amount }),
-      fee: EMPTY_FEE,
-      memo: memo ?? '',
+      draft: { networkId: network.id, chainId: network.chainId, messages: built.messages, fee: EMPTY_FEE, memo: memo ?? '' },
+      token: built.token,
     };
   }
 
@@ -140,9 +208,17 @@ export class TransactionService {
 
   estimateFee(draft: TransactionDraft, account: Account, network: Network, { signing = true }: EstimateFeeOptions = {}): Promise<FeeEstimate> {
     const keyAccount = requireKeyAccount(account);
+    const ledger = keyAccount.keyringType === KeyringType.LEDGER;
+
+    // A Ledger account only signs Gno amino sign bytes; failing here shows it before the user reviews anything.
+    if (ledger && network.family !== ChainFamily.GNO) {
+      return Promise.reject(new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE));
+    }
+
     const signer: SimulationSigner = {
       publicKey: fromBase64(keyAccount.publicKey),
-      withKey: signing && this.keyringSession.isUnlocked()
+      // A probe is never signed on a Ledger: it would ask the user to approve a tx that is not sent.
+      withKey: signing && !ledger && this.keyringSession.isUnlocked()
         ? <T>(task: (key: SigningKey) => Promise<T>): Promise<T> => this.keyringSession.withKeyPair(keyAccount.keyringId, keyAccount.hdIndex, task)
         : undefined,
     };
@@ -193,20 +269,23 @@ export class TransactionService {
   }
 
   // Every token involved (fee token, transferred token) must cover its own total,
-  // including a Gno storage deposit paid in the fee token.
+  // including a Gno storage deposit paid in the fee token. A null deposit was not measured:
+  // the fee token must then keep something beyond the known costs. `readBalances` lets a flow
+  // check the same balances it showed, e.g. tokens the registry does not list.
   async assertSufficientFunds(
     draft: TransactionDraft,
     account: Account,
     network: Network,
     transfer?: { token: Token; amount: string },
-    storageDeposit = '0',
+    storageDeposit: string | null = '0',
+    readBalances?: (tokens: Token[]) => Promise<Record<string, string>>,
   ): Promise<void> {
     const fee = parseCoin(draft.fee.gasFee);
     const feeToken = getDefaultTokensFor(network).find(token => token.denom === (fee?.denom ?? network.feeToken.denom));
     const required = new Map<string, { token: Token; amount: string }>();
 
     if (feeToken && fee) {
-      required.set(feeToken.id, { token: feeToken, amount: addAmount(fee.amount, storageDeposit) });
+      required.set(feeToken.id, { token: feeToken, amount: addAmount(fee.amount, storageDeposit ?? '0') });
     }
 
     if (transfer) {
@@ -219,29 +298,73 @@ export class TransactionService {
       return;
     }
 
-    const address = this.accountService.getAddress(account, network);
-    const balances = await this.chainRegistry.assets(network).getBalances(address, [...required.values()].map(item => item.token), network);
+    const tokens = [...required.values()].map(item => item.token);
+    const balances = readBalances
+      ? await readBalances(tokens)
+      : await this.chainRegistry.assets(network).getBalances(this.accountService.getAddress(account, network), tokens, network);
 
     for (const { token, amount } of required.values()) {
-      if (compareAmount(balances[token.id] ?? '0', amount) < 0) {
+      const shortfall = compareAmount(balances[token.id] ?? '0', amount);
+
+      if (shortfall < 0) {
         const forFee = token.id === feeToken?.id && transfer?.token.id !== token.id;
 
         throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, forFee ? `Insufficient ${token.symbol} for the network fee` : `Insufficient ${token.symbol} balance`);
       }
+
+      if (shortfall === 0 && storageDeposit === null && token.id === feeToken?.id) {
+        throw new AppError(AppErrorCode.INSUFFICIENT_BALANCE, `Insufficient ${token.symbol} for the storage deposit`);
+      }
     }
   }
 
-  // `pin` signs with exactly that sequence and fails unless it is still the on-chain one.
-  async sign(draft: TransactionDraft, account: Account, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  // `pin` signs with exactly that sequence and fails unless it is still the on-chain one; `beforeSign` runs right before
+  // the signature.
+  async sign(draft: TransactionDraft, account: Account, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
     if (draft.networkId !== network.id || draft.chainId !== network.chainId) {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'Transaction network does not match');
     }
 
-    const { keyringId, hdIndex } = requireKeyAccount(account);
+    const keyAccount = requireKeyAccount(account);
     const chain = this.chainRegistry.forNetwork(network);
 
-    return this.keyringSession.withKeyPair(keyringId, hdIndex, keyPair =>
-      chain.signTransaction(draft, keyPair, network, pin));
+    return this.withSigningKey(keyAccount, network, key => chain.signTransaction(draft, key, network, pin, beforeSign));
+  }
+
+  // Software keys sign inside withKeyPair exactly as before; a Ledger account gets a device signer. A lock while the
+  // device waits for approval fails the request, so a signature is never used by a session that was closed.
+  private async withSigningKey<T>(account: KeyAccount, network: Network, task: (key: SigningKey) => Promise<T>): Promise<T> {
+    if (account.keyringType !== KeyringType.LEDGER) {
+      return this.keyringSession.withKeyPair(account.keyringId, account.hdIndex, task);
+    }
+
+    if (network.family !== ChainFamily.GNO) {
+      throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE);
+    }
+
+    if (!this.hardwareSigners) {
+      throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_OVERLAY_MESSAGE);
+    }
+
+    const epoch = this.keyringSession.epoch;
+    const assertSession = (): void => {
+      if (this.keyringSession.epoch !== epoch || !this.keyringSession.isUnlocked()) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Adena locked while your Ledger was signing. Nothing was sent.');
+      }
+    };
+    const publicKey = await this.keyringSession.getPublicKey(account.keyringId, account.hdIndex);
+    const signer = this.hardwareSigners.createSigner(account, publicKey, this.keyringSession.getLedgerDeviceId(account.keyringId));
+    // The task may await RPC calls before signing; a lock in between must not bring up a device prompt.
+    const result = await task({
+      ...signer,
+      signBytes: (signBytes) => {
+        assertSession();
+        return signer.signBytes(signBytes);
+      },
+    });
+
+    assertSession();
+    return result;
   }
 
   // Gno sign-data proof bound to the network's chain id; the key must derive `signer`.
@@ -257,19 +380,27 @@ export class TransactionService {
       throw new AppError(AppErrorCode.INVALID_REQUEST, invalid);
     }
 
-    const { keyringId, hdIndex } = requireKeyAccount(account);
+    const keyAccount = requireKeyAccount(account);
+    const ledgerInvalid = isLedgerAccount(keyAccount) ? validateLedgerArbitraryMessage(doc) : null;
 
-    return this.keyringSession.withKeyPair(keyringId, hdIndex, async (keyPair) => {
-      if (toBech32(network.addressPrefix, ripemd160(sha256(keyPair.publicKey))) !== content.signer) {
+    if (ledgerInvalid) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, ledgerInvalid);
+    }
+
+    return this.withSigningKey(keyAccount, network, async (key) => {
+      if (toBech32(network.addressPrefix, ripemd160(sha256(key.publicKey))) !== content.signer) {
         throw new AppError(AppErrorCode.ACCOUNT_MISMATCH, SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR);
       }
 
       const signed = makeArbitraryMessageDoc(doc);
-      const signature = await new KeySigner(keyPair.privateKey, keyPair.publicKey, network.addressPrefix).signData(getArbitraryMessageSignBytes(signed));
+      const signBytes = getArbitraryMessageSignBytes(signed);
+      const signature = isTransactionSigner(key)
+        ? await key.signBytes(signBytes)
+        : await new KeySigner(key.privateKey, key.publicKey, network.addressPrefix).signData(signBytes);
 
       return {
         signed,
-        signature: { pubKey: { typeUrl: SECP256K1_PUBKEY_TYPE_URL, value: toBase64(keyPair.publicKey) }, signature: toBase64(signature) },
+        signature: { pubKey: { typeUrl: SECP256K1_PUBKEY_TYPE_URL, value: toBase64(key.publicKey) }, signature: toBase64(signature) },
       };
     });
   }
@@ -289,28 +420,35 @@ export class TransactionService {
     draft: TransactionDraft,
     account: Account,
     network: Network,
-    { replacePending = false, onSigned, beforeSign }: SignAndBroadcastOptions = {},
+    { replacePending, onSigned, beforeSign }: SignAndBroadcastOptions = {},
   ): Promise<BroadcastResult> {
     beforeSign?.();
 
-    const { records: replaced, pin } = replacePending ? this.replacementTarget(account, network) : {};
+    const pin = replacePending?.pin;
 
-    if (!replacePending) {
+    if (replacePending) {
+      this.verifyReplacement(replacePending, account, network);
+    }
+    else {
       this.assertNoPendingBroadcast(account, network);
     }
 
-    const signed = await this.sign(draft, account, network, pin);
+    const signed = await this.sign(draft, account, network, pin, beforeSign);
+
+    // The user may have switched account or network, or the request expired, while the device waited.
+    if (isLedgerAccount(account)) {
+      beforeSign?.();
+    }
+
     const hash = this.chainRegistry.forNetwork(network).transactionHash(signed);
     // Checked again right before saving: another send or a reconcile may have run while this one was signing.
     const records = this.pendingBroadcasts.list(account.id, network.chainId);
     // Re-signing the same draft with the same sequence yields the same tx, which is already tracked.
     const alreadyTracked = records.some(record => record.hashes.includes(hash));
 
-    if (replaced && pin) {
+    if (replacePending) {
       // A record added or resolved while signing changes what the pin covers.
-      if (!sameRecords(records, replaced)) {
-        throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, records.length < replaced.length ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
-      }
+      this.assertReplacing(replacePending, account, network, records);
 
       if (!alreadyTracked) {
         // One record keeps its replacements together; with several, the replacement is its own record.
@@ -318,7 +456,7 @@ export class TransactionService {
           this.pendingBroadcasts.update({ ...records[0], hashes: [...records[0].hashes, hash] });
         }
         else {
-          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...pin });
+          this.pendingBroadcasts.add({ hashes: [hash], accountId: account.id, chainId: network.chainId, createdAt: Date.now(), ...replacePending.pin });
         }
       }
     }
@@ -422,6 +560,11 @@ export class TransactionService {
 
       return outcome && 'id' in outcome ? [outcome] : [];
     });
+
+    if (settled.length > 0) {
+      this.settlements.publish({ accountId: account.id, chainId: network.chainId, settled });
+    }
+
     const remaining = this.pendingBroadcasts.list(account.id, network.chainId);
 
     if (remaining.length === 0) {
@@ -430,11 +573,19 @@ export class TransactionService {
 
     // Several unsent records stop the chain from advancing, so they would never settle on their own. A
     // replacement is safe when all are pinned to the current sequence: whichever tx takes it, the rest can't.
-    const pinned = remaining.map(record => outcomes.get(record.id));
-    const sequence = pinned[0]?.status === 'replaceable' ? pinned[0].sequence : undefined;
-    const replaceable = sequence !== undefined && pinned.every(outcome => outcome?.status === 'replaceable' && outcome.sequence === sequence);
+    const first = outcomes.get(remaining[0].id);
+    const sequence = first?.status === 'replaceable' ? first.sequence : undefined;
+    // Each verdict covers only the hashes it looked up: a record whose hashes changed meanwhile was never judged.
+    const replaceable = sequence !== undefined && remaining.every((record) => {
+      const outcome = outcomes.get(record.id);
+      const checked = records.find(item => item.id === record.id);
 
-    return replaceable ? { status: 'replaceable', sequence, settled } : { status: 'pending', settled };
+      return outcome?.status === 'replaceable' && outcome.sequence === sequence && record.sequence === sequence
+        && checked !== undefined && sameHashes(checked, record);
+    });
+
+    // The target is the records the verdict covers, so a review offered by it replaces only these.
+    return replaceable ? { status: 'replaceable', target: this.replacementTarget(account, network), settled } : { status: 'pending', settled };
   }
 
   // Undefined on an RPC error, which keeps every unfound record pending.
@@ -507,8 +658,9 @@ export class TransactionService {
       : { status: 'pending' };
   }
 
-  // A pinned replacement needs every record pinned to one sequence, already checked against the chain.
-  private replacementTarget(account: Account, network: Network): { records: PendingBroadcastRecord[]; pin: SignerSequence } {
+  // The records a replacement may replace; signAndBroadcast then replaces only these, unchanged.
+  // Needs every record pinned to one sequence; signing checks it against the chain.
+  replacementTarget(account: Account, network: Network): ReplacementTarget {
     const records = this.pendingBroadcasts.list(account.id, network.chainId);
     const [first] = records;
 
@@ -522,7 +674,30 @@ export class TransactionService {
 
     const accountNumber = records.find(record => record.accountNumber !== undefined)?.accountNumber;
 
-    return { records, pin: { sequence: first.sequence, accountNumber } };
+    return { accountId: account.id, chainId: network.chainId, records, pin: { sequence: first.sequence, accountNumber } };
+  }
+
+  // Returns the target while the account and chain still hold exactly its records (e.g. once a review is
+  // prepared), and throws otherwise.
+  verifyReplacement(target: ReplacementTarget | undefined, account: Account, network: Network): ReplacementTarget | undefined {
+    if (target) {
+      this.assertReplacing(target, account, network, this.pendingBroadcasts.list(account.id, network.chainId));
+    }
+
+    return target;
+  }
+
+  private assertReplacing(target: ReplacementTarget, account: Account, network: Network, current: PendingBroadcastRecord[]): void {
+    if (target.accountId !== account.id || target.chainId !== network.chainId) {
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, PREVIOUS_TRANSACTION_RESOLVED_MESSAGE);
+    }
+
+    if (!sameRecords(current, target.records)) {
+      // Only settled records gone: a new review may find nothing left to replace. Anything new stays blocked.
+      const onlyRemoved = current.every(record => target.records.some(item => item.id === record.id && sameRecord(item, record)));
+
+      throw new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, onlyRemoved ? PREVIOUS_TRANSACTION_RESOLVED_MESSAGE : PREVIOUS_TRANSACTION_PENDING_MESSAGE);
+    }
   }
 
   private assertNoPendingBroadcast(account: Account, network: Network): void {
@@ -532,8 +707,14 @@ export class TransactionService {
   }
 }
 
-const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
-  a.sequence === b.sequence && a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+const sameHashes = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean =>
+  a.hashes.length === b.hashes.length && a.hashes.every((hash, index) => hash === b.hashes[index]);
+
+const sameRecord = (a: PendingBroadcastRecord, b: PendingBroadcastRecord): boolean => a.sequence === b.sequence && sameHashes(a, b);
 
 const sameRecords = (current: PendingBroadcastRecord[], snapshot: PendingBroadcastRecord[]): boolean =>
   current.length === snapshot.length && snapshot.every(record => current.some(item => item.id === record.id && sameRecord(item, record)));
+
+export const sameReplacementTarget = (a: ReplacementTarget | undefined, b: ReplacementTarget | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.accountId === b.accountId && a.chainId === b.chainId
+    && a.pin.sequence === b.pin.sequence && a.pin.accountNumber === b.pin.accountNumber && sameRecords(a.records, b.records));

@@ -26,7 +26,7 @@ export const InlineAlert = ({ title, description, tone = 'info' }: InlineAlertPr
 
   return (
     <View accessibilityRole='alert' style={styles.box}>
-      <Icon name={style.icon} size={20} color={style.color} />
+      <Icon name={style.icon} size={24} color={style.color} />
       <View style={styles.texts}>
         <Text variant='row' color={style.text}>{title}</Text>
         {description && <Text variant='meta' color='secondary'>{description}</Text>}

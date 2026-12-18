@@ -36,7 +36,8 @@ class InjectSheetActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowProtection.apply(this)
-    callerPackage = systemCallerPackage()
+    // JS drops anything else too, so the package a connection is scoped to is the one answers are pinned to.
+    callerPackage = systemCallerPackage()?.takeIf { PACKAGE_NAME.matches(it) }
     AdenaInjectSheetModule.register(sheetToken, this)
     // react-native-screens cannot restore fragments, so saved state is not passed on.
     super.onCreate(null)
@@ -87,5 +88,8 @@ class InjectSheetActivity : ReactActivity() {
 
   companion object {
     const val COMPONENT_NAME = "AdenaInjectSheet"
+
+    // Same pattern as PACKAGE_NAME_PATTERN in src/deeplink/answer-target.ts (checked by a unit test).
+    private val PACKAGE_NAME = Regex("""^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$""", RegexOption.IGNORE_CASE)
   }
 }

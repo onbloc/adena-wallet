@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { spacing } from '../../../theme';
 import { Button, Text } from '../../atoms';
 import { TextField } from '../../molecules';
-import { DappRequestActions, DappRequestBody, DappRequestBodyProps, DappRequestTitle } from '../dapp-request';
+import { DappCallbackWarning, DappRequestActions, DappRequestBody, DappRequestBodyProps, DappRequestTitle } from '../dapp-request';
 import { useStyles } from './inject-sheet.styles';
 
 export const SheetAuthMode = {
@@ -65,7 +65,7 @@ export const InjectSheetPage = ({ title, unavailable, auth, approveLabel, approv
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
-  const bottomPadding = keyboardHeight > 0 ? keyboardHeight + insets.bottom + spacing.space16 : Math.max(insets.bottom, spacing.space24);
+  const bottomPadding = keyboardHeight > 0 ? keyboardHeight + insets.bottom + spacing.space16 : insets.bottom + spacing.space32;
 
   // Return approves like the button, only when approval is possible.
   const handleSubmitPassword = (): void => {
@@ -92,7 +92,8 @@ export const InjectSheetPage = ({ title, unavailable, auth, approveLabel, approv
                 <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps='handled'>
                   <DappRequestBody {...body} loadingHeight={96} />
                 </ScrollView>
-                {/* Auth stays beside the actions, never below the fold. */}
+                {/* The warning and auth stay beside the actions, never below the fold (also above the keyboard). */}
+                <DappCallbackWarning warning={body.callbackWarning} />
                 {auth && (
                   <View style={styles.auth}>
                     {auth.mode === SheetAuthMode.PASSWORD && (

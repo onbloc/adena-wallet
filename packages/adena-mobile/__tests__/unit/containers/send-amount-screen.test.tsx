@@ -1,7 +1,10 @@
+import { fromBase64 } from '@cosmjs/encoding';
+import { Tx } from '@gnolang/tm2-js-client';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { SendAmountScreen } from '../../../src/containers/main/send-amount-screen';
 import { KeyringType } from '../../../src/crypto/keyring';
+import { COSMOS_FEE_POLICY } from '../../../src/domain/fee';
 import { BiometricOutcome } from '../../../src/security/memory-secure-store';
 import { renderScreen, resetStores, setupWallet, TestEnv, toastMessage } from '../../helpers/render-screen';
 import { API_URL, createTestContainer, RESOURCE_BASE } from '../../helpers/test-container';
@@ -92,7 +95,7 @@ describe('SendAmountScreen', () => {
     expect(await screen.findByText('simulation failed')).toBeTruthy();
   });
 
-  it('reviews, switches fee tiers and broadcasts the transfer', async () => {
+  it('reviews with the default fee and broadcasts the transfer', async () => {
     const { env } = await setup();
 
     env.container.addressBookService.add({ name: 'Alice', address: RECIPIENT }, env.container.networkService.getCurrentNetwork());
@@ -113,19 +116,32 @@ describe('SendAmountScreen', () => {
     expect(screen.getByText('thanks')).toBeTruthy();
     expect(screen.queryByText('Total')).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Network fee, 0.000111 GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Fast' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Custom' }));
-    await fireEvent.changeText(screen.getByLabelText('Gas multiplier'), '0.5');
-    expect(screen.getByText('Network fee too low')).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^Send [0-9]/ })).toBeDisabled();
-    await fireEvent.press(screen.getByRole('button', { name: 'Average' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Done' }));
+    // The fee row is static: the default tier is shown and no tier sheet opens from it.
+    expect(screen.getByLabelText('Network fee, 0.000111 GNOT')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Network fee, 0.000111 GNOT' })).toBeNull();
 
     await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
     await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
     expect(env.gno.state.broadcasts).toHaveLength(1);
+    // The static row's fee is the one signed.
+    expect(Tx.decode(fromBase64(env.gno.state.broadcasts[0])).fee?.gas_fee).toBe('111ugnot');
     expect(toastMessage()).toBe('Sent 1 GNOT to Alice');
+  });
+
+  it('uses the Slow fee when only Slow is affordable and the policy keeps the gas margin on Slow', async () => {
+    const { env } = await setup();
+
+    // A price-scaled policy (Cosmos): 1,300,000 gas at 1 (Slow) fits the 1.5 GNOT left after sending 1 GNOT; Average (1.2) does not.
+    jest.spyOn(env.container.transactionService, 'estimateFee').mockResolvedValue({ gasUsed: '1000000', gasPrice: '1', denom: 'ugnot', policy: COSMOS_FEE_POLICY });
+    await render(env);
+    await waitForBalance('2.5 GNOT');
+    await press('1');
+    await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+    expect(await screen.findByLabelText('Network fee, 1.3 GNOT')).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole('button', { name: /^Send [0-9]/ }));
+    await waitFor(() => expect(env.gno.state.broadcasts).toHaveLength(1));
+    expect(Tx.decode(fromBase64(env.gno.state.broadcasts[0])).fee?.gas_fee).toBe('1300000ugnot');
   });
 
   it('sends only after the transaction biometric check passes', async () => {

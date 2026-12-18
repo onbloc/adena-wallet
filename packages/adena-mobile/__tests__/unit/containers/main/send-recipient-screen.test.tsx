@@ -1,11 +1,15 @@
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendRecipientScreen } from '../../../../src/containers/main/send-recipient-screen';
 import { Activity } from '../../../../src/domain/activity';
+import { SEND_NETWORK_CHANGED_NOTICE } from '../../../../src/hooks/use-send-draft-pin';
+import { useSessionStore } from '../../../../src/stores/session.store';
+import { useToastStore } from '../../../../src/stores/toast.store';
 import { normalizeAddress } from '../../../../src/utils/address';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
+import { createMockNavigation } from '../../../helpers/render-screen';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
@@ -13,6 +17,10 @@ const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const SAVED = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
 const SAVINGS = { ...ACCOUNT, id: 'acc-2', name: 'Savings' };
 const SAVINGS_ADDRESS = 'g1q6k4hyrqf8dl2wqydahrtehfnlymxxk2lhqt5z';
+// The wallet's live network; a test changes it the way a dApp request switches networks.
+let currentNetwork = NETWORK;
+const OTHER_NETWORK = { ...NETWORK, id: 'other', chainId: 'other' };
+
 const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
   ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
 
@@ -28,11 +36,11 @@ const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, his
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (item: { id: string }) => (item.id === SAVINGS.id ? SAVINGS_ADDRESS : 'g1self') },
     activityService: { isSupported: () => supported, getActivities },
-    networkService: { getCurrentNetwork: () => NETWORK, getNetworks: () => [NETWORK] },
+    networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK] },
     addressBookService: { getEntriesFor: () => [], findByAddress: (value: string) => (value === SAVED ? { name: 'Alice' } : undefined) },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
   });
-  const navigation = { goBack: jest.fn(), navigate: jest.fn(), setParams: jest.fn() };
+  const navigation = createMockNavigation();
   const route = { key: 'SendRecipient-1', name: 'SendRecipient', params };
   const Screen = SendRecipientScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
   const tree = (routeParams: Record<string, unknown>) => (
@@ -46,6 +54,12 @@ const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, his
 };
 
 describe('SendRecipientScreen', () => {
+  beforeEach(() => {
+    currentNetwork = NETWORK;
+    useSessionStore.setState({ revision: 0 });
+    useToastStore.setState({ toast: null });
+  });
+
   it('opens the scanner with this route as the return target', async () => {
     const { navigation } = await setup();
 
@@ -143,5 +157,89 @@ describe('SendRecipientScreen', () => {
 
     expect(screen.queryByText('Recent')).toBeNull();
     expect(getActivities).not.toHaveBeenCalled();
+  });
+
+  describe('when the network changes under the send', () => {
+    const switchNetwork = async (network = OTHER_NETWORK): Promise<void> => {
+      currentNetwork = network;
+      await act(async () => useSessionStore.getState().bumpRevision());
+    };
+
+    // A dApp request sheet covers the recipient step while it switches the network.
+    const coverWithDappRequest = (navigation: ReturnType<typeof createMockNavigation>): void => {
+      navigation.isFocused.mockReturnValue(false);
+      navigation.getState.mockReturnValue({ routes: [{ key: 'SendRecipient-1', name: 'SendRecipient' }, { key: 'DappRequest-1', name: 'DappRequest' }] });
+    };
+
+    it('closes the send flow with a notice once back on top', async () => {
+      const { navigation } = await setup();
+
+      coverWithDappRequest(navigation);
+      await switchNetwork();
+      expect(navigation.popTo).not.toHaveBeenCalled();
+
+      navigation.isFocused.mockReturnValue(true);
+      await act(async () => navigation.emit('focus'));
+
+      expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+      expect(useToastStore.getState().toast?.message).toBe(SEND_NETWORK_CHANGED_NOTICE);
+    });
+
+    it('does not carry a recipient typed for the previous network to the amount step', async () => {
+      const { navigation } = await setup();
+
+      coverWithDappRequest(navigation);
+      await fireEvent.changeText(screen.getByLabelText('Search name or address'), ADDRESS);
+      await switchNetwork();
+      await fireEvent.press(screen.getByTestId('recipient-result'));
+
+      expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
+    });
+
+    it('does not forward a scan that lands after the switch', async () => {
+      const { navigation, rerender } = await setup();
+
+      coverWithDappRequest(navigation);
+      await switchNetwork();
+      await rerender({ tokenId: 'ugnot', scannedAddress: ADDRESS });
+
+      expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
+    });
+
+    it('does not forward a recipient picked after the switch but before the screen re-rendered', async () => {
+      const { navigation } = await setup();
+
+      await fireEvent.changeText(screen.getByLabelText('Search name or address'), ADDRESS);
+      currentNetwork = OTHER_NETWORK;
+      await fireEvent.press(screen.getByTestId('recipient-result'));
+
+      expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
+    });
+
+    it('stays closed when the network switches back before the screen is on top again', async () => {
+      const { navigation } = await setup();
+
+      coverWithDappRequest(navigation);
+      await fireEvent.changeText(screen.getByLabelText('Search name or address'), ADDRESS);
+      await switchNetwork();
+      await switchNetwork(NETWORK);
+      await fireEvent.press(screen.getByTestId('recipient-result'));
+
+      expect(navigation.navigate).not.toHaveBeenCalledWith('SendAmount', expect.anything());
+      navigation.isFocused.mockReturnValue(true);
+      await act(async () => navigation.emit('focus'));
+      expect(navigation.popTo.mock.calls).toEqual([['Main', { screen: 'Wallet' }]]);
+    });
+
+    it('keeps forwarding recipients while the network is unchanged', async () => {
+      const { navigation } = await setup();
+
+      await act(async () => useSessionStore.getState().bumpRevision());
+      await fireEvent.changeText(screen.getByLabelText('Search name or address'), ADDRESS);
+      await fireEvent.press(screen.getByTestId('recipient-result'));
+
+      expect(navigation.navigate).toHaveBeenCalledWith('SendAmount', { toAddress: ADDRESS, tokenId: 'ugnot' });
+      expect(navigation.popTo).not.toHaveBeenCalled();
+    });
   });
 });

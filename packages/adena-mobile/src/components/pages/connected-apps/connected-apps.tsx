@@ -9,7 +9,6 @@ import { useStyles } from './connected-apps.styles';
 export interface ConnectedAppItem {
   origin: string;
   name: string;
-  detail: string;
 }
 
 export interface ConnectedAppsPageProps {
@@ -67,12 +66,11 @@ export const ConnectedAppsPage = ({ apps, onDisconnect, onDisconnectAll, onBack 
           return (
             <View key={app.origin} style={styles.card}>
               <View style={styles.logo}>
-                <Text variant='section'>{getInitials(app.name).slice(0, 1)}</Text>
+                <Text variant='title'>{getInitials(app.name).slice(0, 1)}</Text>
               </View>
               <View style={styles.texts}>
-                <Text variant='row' numberOfLines={1}>{app.name}</Text>
+                <Text variant='section' numberOfLines={1}>{app.name}</Text>
                 <Text variant='meta' color='secondary' numberOfLines={1}>{app.origin}</Text>
-                <Text variant='meta' color='secondary'>{app.detail}</Text>
               </View>
               {isEditing && (
                 <IconButton icon='minusCircle' accessibilityLabel={`Disconnect ${app.name}`} onPress={handlePress} testID={`connected-app-remove-${app.origin}`} />

@@ -15,11 +15,15 @@ import { useNftCollectionLogos, useNftCollectionsQuery } from '../../../queries/
 import { queryKeys } from '../../../queries/query-keys';
 import { useTokenListQuery, useTokenRegistryQuery } from '../../../queries/token.queries';
 import { useTopTokens } from '../../../queries/top-tokens.queries';
-import { looksLikeTokenKey } from '../../../repositories/chain/gno/gno-token-key';
+import { looksLikeTokenKey, parseRegistryKey } from '../../../repositories/chain/gno/gno-token-key';
+import { looksLikeUsername } from '../../../services/account.service';
 import { NftService } from '../../../services/nft.service';
-import { isValidAddress } from '../../../utils/address';
+import { formatPackagePath, isValidAddress } from '../../../utils/address';
 
 const SEARCH_DEBOUNCE_MS = 200;
+// Username lookups hit the chain, so they wait for a longer pause in typing (as the view-only flow does).
+const USERNAME_DEBOUNCE_MS = 400;
+const REALM_PATH_LENGTH = 24;
 // Shorter fragments match too many saved addresses to be useful.
 const MIN_ADDRESS_FRAGMENT = 4;
 const TOP_TOKEN_LIMIT = 10;
@@ -31,16 +35,33 @@ interface SearchResult<T> {
   destination: Destination;
 }
 
+// The token's realm, shortened for a one-line caption.
+const realmPathOf = (token: Token): string => formatPackagePath(token.pkgPath ?? parseRegistryKey(token.id)?.pkgPath ?? token.id, REALM_PATH_LENGTH);
+
 const includes = (needle: string, ...values: (string | undefined)[]): boolean =>
   values.some(value => value?.toLowerCase().includes(needle));
 
-// Before a query: the network's most traded tokens. While typing: wallet tokens, registry tokens, held collections
-// and accounts by address. A full Gno token key also finds registry tokens beyond the loaded pages.
+// Before a query: the network's most traded tokens. While typing: wallet tokens, registry tokens, held collections,
+// accounts by address and a gno.land username. A full Gno token key also finds registry tokens beyond the loaded pages.
 export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'Search'>): ReactElement => {
   const { accountService, addressBookService, chainRegistry, nftService } = useContainer();
   const { account, accounts, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
   const term = useDebouncedValue(query.trim(), SEARCH_DEBOUNCE_MS);
+  const usernameTerm = useDebouncedValue(query.trim(), USERNAME_DEBOUNCE_MS);
+  // Same r/sys/users lookup as adding a view-only wallet; each term has its own query, so a late answer for an
+  // earlier term never lands on the current one. A failed lookup shows nothing.
+  const usernameQuery = useQuery({
+    queryKey: queryKeys.username(network.id, usernameTerm),
+    queryFn: () => accountService.resolveUsername(usernameTerm, network),
+    enabled: network.family === ChainFamily.GNO && looksLikeUsername(usernameTerm),
+    retry: false,
+    staleTime: 30_000,
+  });
+  // Compared with the live input, so an edit drops the previous user at once instead of after the debounce.
+  const current = query.trim();
+  const resolvingUser = network.family === ChainFamily.GNO && looksLikeUsername(current) && (usernameTerm !== current || usernameQuery.isFetching);
+  const resolvedUser = usernameTerm === current && looksLikeUsername(current) && usernameQuery.data?.username ? usernameQuery.data : undefined;
   const needle = term.toLowerCase();
   const tokenList = useTokenListQuery(account, network);
   const registry = useTokenRegistryQuery(network);
@@ -76,7 +97,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
           symbol: token.symbol,
           localIcon: token.localIcon,
           imageUrl: token.imageUrl,
-          caption: [token.symbol, !inWallet && 'Not added'].filter(Boolean).join(' · '),
+          caption: token.isNative ? token.symbol : `${token.symbol} · ${realmPathOf(token)}`,
         },
         destination: { kind: 'token', token, inWallet },
       }));
@@ -97,12 +118,18 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
     const matches = isValidAddress(needle, network.addressPrefix)
       ? [needle]
       : needle.length >= MIN_ADDRESS_FRAGMENT ? known.map(item => item.address).filter(address => address.includes(needle)) : [];
+    const user: SearchResult<SearchWalletView>[] = resolvedUser?.username
+      ? [{
+          view: { key: `user:${resolvedUser.username}`, address: resolvedUser.address, caption: '', username: resolvedUser.username },
+          destination: { kind: 'account', address: resolvedUser.address },
+        }]
+      : [];
 
-    return [...new Set(matches)].map(address => ({
+    return [...user, ...[...new Set(matches)].map(address => ({
       view: { key: `account:${address}`, address, caption: captionFor(address) },
-      destination: { kind: 'account', address },
-    }));
-  }, [accountService, accounts, addressBookService, needle, network]);
+      destination: { kind: 'account', address } as const,
+    }))];
+  }, [accountService, accounts, addressBookService, needle, network, resolvedUser]);
 
   // Collections hidden on the home grid stay hidden here too.
   const matchedCollections = useMemo(
@@ -121,7 +148,6 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
   const collections: SearchCollectionView[] = matchedCollections.map(collection => ({
     key: collection.id,
     name: collection.name,
-    caption: `${network.chainName} · NFT collection`,
     imageUri: thumbnails[collection.id]?.uri,
     imageLoading: thumbnails[collection.id]?.loading ?? false,
     logoUrl: logos[collection.packagePath],
@@ -188,6 +214,7 @@ export const SearchScreen = ({ navigation }: NativeStackScreenProps<MainStackPar
       query={query}
       onChangeQuery={setQuery}
       searching={needle.length > 0}
+      resolving={resolvingUser}
       tokens={tokenResults.map(result => result.view)}
       wallets={walletResults.map(result => result.view)}
       collections={collections}

@@ -4,10 +4,12 @@ import React, { ReactElement, useRef, useState } from 'react';
 import { AddNetworkPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
 import { useContainer } from '../../../di/container-provider';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
 import { useSessionStore } from '../../../stores/session.store';
 
-export const AddNetworkScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'AddNetwork'>): ReactElement => {
+export const AddNetworkScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'AddNetwork'>): ReactElement => {
+  const whenOnTop = useWhenOnTop(navigation, route.key, { relative: true });
   const { networkService } = useContainer();
   const bumpRevision = useSessionStore(state => state.bumpRevision);
   const [name, setName] = useState('');
@@ -42,7 +44,7 @@ export const AddNetworkScreen = ({ navigation }: NativeStackScreenProps<MainStac
       networkService.selectNetwork(network.id);
       bumpRevision();
       // The screen is leaving; keep the guard set so nothing else is submitted.
-      navigation.pop(2);
+      whenOnTop(() => navigation.pop(2));
       return;
     }
     catch (submitError) {

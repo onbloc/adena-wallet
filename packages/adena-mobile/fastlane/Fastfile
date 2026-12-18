@@ -1,5 +1,5 @@
-# Beta uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
-require_relative 'lib/beta_build_number'
+# QA/RC uploads run from .github/workflows/mobile-beta.yml; secrets come from the environment.
+require_relative 'lib/store_build_number'
 
 default_platform(:ios)
 
@@ -21,7 +21,7 @@ end
 # Uploads are serialized per store (job concurrency in mobile-beta.yml), so a run
 # that is not above the store's latest build is stale: a later run already shipped.
 def ensure_newer_than(store, latest)
-  return if BetaBuildNumber.newer?(build_number, latest)
+  return if StoreBuildNumber.newer?(build_number, latest)
   UI.user_error!("#{store} already has build #{latest}; #{build_number} would be older. Start a new run.")
 end
 
@@ -33,10 +33,10 @@ def latest_ios_build
   UI.user_error!("#{IOS_APP_ID} is not on App Store Connect") unless app
   uploads = Spaceship::ConnectAPI.get_build_uploads(
     app_id: app.id,
-    filter: { state: BetaBuildNumber::TESTFLIGHT_STATES.join(','), platform: 'IOS' },
+    filter: { state: StoreBuildNumber::TESTFLIGHT_STATES.join(','), platform: 'IOS' },
     limit: 200
   ).all_pages.flat_map(&:to_models)
-  BetaBuildNumber.highest_testflight(uploads)
+  StoreBuildNumber.highest_testflight(uploads)
 end
 
 def latest_android_build
@@ -46,7 +46,7 @@ end
 
 platform :ios do
   desc 'Build a signed IPA and upload it to TestFlight'
-  lane :beta do
+  lane :upload do
     require_env('ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_KEY_PATH', 'APPLE_TEAM_ID')
     api_key = app_store_connect_api_key(
       key_id: ENV['ASC_KEY_ID'],
@@ -94,7 +94,7 @@ end
 
 platform :android do
   desc 'Build a signed AAB and upload it to the Play internal testing track'
-  lane :internal do
+  lane :upload do
     require_env('PLAY_SERVICE_ACCOUNT_JSON', 'ORG_GRADLE_PROJECT_ADENA_UPLOAD_STORE_FILE')
     ensure_newer_than('Play internal track', latest_android_build)
 

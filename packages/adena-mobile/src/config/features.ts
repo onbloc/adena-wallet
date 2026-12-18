@@ -4,6 +4,8 @@ export const FEATURES = {
   atomone: false,
   // Buy entry points (home, token details) stay off until an on-ramp provider is contracted; the routes are kept.
   buy: false,
-  // Push delivery is not built yet; hides the onboarding step and the Settings row.
-  pushNotifications: false,
+  // Push notifications: the onboarding step and the Settings row (servers in servers.json).
+  pushNotifications: true,
+  // Ledger over Bluetooth: the Hardware rows on Add wallet and onboarding, and Ledger signing.
+  ledger: true,
 } as const;
