@@ -4,7 +4,7 @@ import { Platform, TextInput, View } from 'react-native';
 import { useAppTheme } from '../../../hooks/use-app-theme';
 import { useThemeColors } from '../../../theme';
 import { Button, Text } from '../../atoms';
-import { BottomSheet, PageHeading, Screen, SECRET_INPUT_PROPS, TopBar } from '../../molecules';
+import { PageHeading, Screen, SECRET_INPUT_PROPS, TopBar } from '../../molecules';
 import { useStyles } from './import-phrase.styles';
 
 export interface ImportPhrasePageProps {
@@ -15,18 +15,19 @@ export interface ImportPhrasePageProps {
   hidden?: boolean;
   onReveal?: () => void;
   error?: string;
+  // Opens the guide on where to find the recovery phrase.
+  onOpenHelp: () => void;
   onSubmit: () => void;
   onBack: () => void;
 }
 
 export const countWords = (phrase: string): number => phrase.trim().split(/\s+/).filter(Boolean).length;
 
-export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = false, onReveal, error, onSubmit, onBack }: ImportPhrasePageProps): ReactElement => {
+export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = false, onReveal, error, onOpenHelp, onSubmit, onBack }: ImportPhrasePageProps): ReactElement => {
   const styles = useStyles();
   const colors = useThemeColors();
   const { scheme } = useAppTheme();
   const [focused, setFocused] = useState(false);
-  const [helpVisible, setHelpVisible] = useState(false);
   const words = countWords(phrase);
   const borderColor = error ? colors.status.error : focused ? colors.border.focus : colors.border.subtle;
 
@@ -35,7 +36,7 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
       header={<TopBar onBack={onBack} />}
       footer={(
         <>
-          <Button label='How do I find my recovery phrase?' tone='tertiary' onPress={() => setHelpVisible(true)} testID='import-help' />
+          <Button label='How do I find my recovery phrase?' tone='tertiary' onPress={onOpenHelp} testID='import-help' />
           <Button label='Continue' disabled={words === 0} onPress={onSubmit} testID='import-submit' />
         </>
       )}
@@ -78,14 +79,6 @@ export const ImportPhrasePage = ({ phrase, onChangePhrase, onPaste, hidden = fal
         <Button label='Paste' tone='secondary' onPress={onPaste} testID='import-paste' />
       </View>
       {error && <Text variant='meta' color='error' testID='import-error'>{error}</Text>}
-      <BottomSheet
-        visible={helpVisible}
-        title='How do I find my recovery phrase?'
-        description='Your recovery phrase is the 12 or 24 words you wrote down when you created your wallet. In Adena it is under Settings > Recovery phrase.'
-        onClose={() => setHelpVisible(false)}
-      >
-        <Button label='Got it' onPress={() => setHelpVisible(false)} />
-      </BottomSheet>
     </Screen>
   );
 };
