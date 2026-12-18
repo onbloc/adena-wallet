@@ -68,15 +68,15 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
         return (
           <View key={message.id} style={[styles.message, danger && styles.danger]} testID={`dapp-message-${message.position}`}>
             <View style={styles.kind}>
-              <Icon name={sending ? 'send' : 'link'} size={16} color={colors.icon.primary} />
-              <Text variant='body' color='secondary' style={styles.label}>{sending ? 'Sending' : message.title}</Text>
+              <Icon name={sending ? 'send' : 'link'} size={14} color={colors.icon.primary} />
+              <Text variant='meta' color='secondary'>{sending ? 'Sending' : message.title}</Text>
             </View>
             {sending
               ? (
                   <View style={styles.amountRow}>
                     <View style={styles.amount}>
                       <Text variant='section' numberOfLines={2} tabular>{sending.amount}</Text>
-                      {sending.usd ? <Text variant='body' color='secondary' style={styles.label} tabular>{`(${sending.usd})`}</Text> : null}
+                      {sending.usd ? <Text variant='meta' color='secondary' tabular>{`(${sending.usd})`}</Text> : null}
                       {sending.tokenPath ? <Text variant='meta' color='secondary' selectable>{`${sending.tokenPath} · raw amount`}</Text> : null}
                     </View>
                     {sending.token
@@ -105,8 +105,8 @@ export const DappMessageList = ({ messages, expandedCode = [], onToggleCode, cod
               testID={`dapp-details-toggle-${message.position}`}
             >
               <Icon name='info' size={16} color={colors.icon.primary} />
-              <Text variant='body' color='secondary' style={[styles.label, styles.toggleLabel]}>{open ? 'Hide details' : 'View details'}</Text>
-              <Icon name={open ? 'chevronUp' : 'chevronDown'} size={20} color={colors.icon.primary} />
+              <Text variant='meta' color='secondary' style={styles.toggleLabel}>{open ? 'Hide details' : 'View details'}</Text>
+              <Icon name={open ? 'chevronUp' : 'chevronDown'} size={24} color={colors.icon.primary} />
             </Pressable>
             {open && message.details.filter(detail => !isPinned(detail)).map(detail => (
               <KeyValueRow

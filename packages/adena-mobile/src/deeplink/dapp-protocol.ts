@@ -18,6 +18,13 @@ import { decodeBase64Url, encodeBase64Url } from './base64url';
  *
  * sign-arbitrary takes params { signer, data, purpose } and needs an https callback: its origin is bound
  * into the signed document.
+ *
+ * Any installed app can register an app scheme, so on Android an app-scheme answer goes to the package that launched
+ * the request (the one that connected) when that package opens it. On Android a sign-transaction or sign-arbitrary
+ * answer to an https callback is warned about (intent resolution does not verify the recipient) and opens only in the
+ * resolved default browser, never in another app (not delivered without one). Otherwise (an app scheme on iOS, QR,
+ * an Android launcher that does not open the scheme or that Adena cannot see) such a signed answer is warned about
+ * before approval and then opened by any handler.
  */
 export const PROTOCOL_VERSION = 1;
 export const REQUEST_HOST = 'request';

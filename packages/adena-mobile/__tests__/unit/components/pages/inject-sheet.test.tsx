@@ -25,7 +25,29 @@ const props = (overrides: Partial<InjectSheetPageProps> = {}): InjectSheetPagePr
   ...overrides,
 });
 
+// True when the element is rendered inside a scroll view (and can be scrolled out of sight).
+const insideScroll = (element: { type: unknown; parent: unknown }): boolean => {
+  for (let node = element.parent as { type: unknown; parent: unknown } | null; node; node = node.parent as typeof node) {
+    if (node.type === 'RCTScrollView') {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 describe('InjectSheetPage', () => {
+  it('keeps the return-link warning beside the password and actions, outside the scrolling details', async () => {
+    const auth = { mode: SheetAuthMode.PASSWORD, password: '', onChangePassword: jest.fn() };
+
+    await renderPage(<InjectSheetPage {...props({ auth, callbackWarning: 'Another app could open it.' })} />);
+
+    expect(screen.getByText('Unprotected return link')).toBeTruthy();
+    expect(insideScroll(screen.getByTestId('dapp-callback-warning'))).toBe(false);
+    expect(insideScroll(screen.getByLabelText('Wallet password'))).toBe(false);
+    expect(insideScroll(screen.getByText('0.001 GNOT'))).toBe(true);
+  });
+
   it('renders the request with password auth and reports every action', async () => {
     const auth = { mode: SheetAuthMode.PASSWORD, password: '', onChangePassword: jest.fn() };
     const page = props({ auth });

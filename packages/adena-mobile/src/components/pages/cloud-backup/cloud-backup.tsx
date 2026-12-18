@@ -43,7 +43,7 @@ export interface CloudBackupPageProps {
   // Defaults to the text for this wallet's own backup.
   deleteDialogDescription?: string;
   walletPasswordSheet: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
-  // Shown after the delete confirmation while a wallet exists.
+  // Shown after the delete confirmation; a backup is never deleted without the wallet password.
   deletePasswordSheet?: Omit<PasswordSheetProps, 'title' | 'description' | 'confirmLabel'>;
   startSheet?: CloudBackupStartSheet;
   onBack: () => void;

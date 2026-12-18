@@ -37,6 +37,21 @@ export class NetworkService {
     private readonly builtInNetworks: Network[] = BUILT_IN_NETWORKS,
   ) {}
 
+  // Bumped on every change of the current network, so a switch away and back between two reads is still seen.
+  private selectionEpoch = 0;
+
+  getSelectionEpoch(): number {
+    return this.selectionEpoch;
+  }
+
+  private setCurrentNetworkId(networkId: string, previousId: string): void {
+    this.networkRepository.setCurrentNetworkId(networkId);
+
+    if (networkId !== previousId) {
+      this.selectionEpoch += 1;
+    }
+  }
+
   getNetworks(): Network[] {
     return [...this.builtInNetworks, ...this.networkRepository.getCustomNetworks()]
       .filter(network => this.chainRegistry.supports(network.family));
@@ -66,7 +81,7 @@ export class NetworkService {
   selectNetwork(networkId: string): Network {
     const network = this.getNetwork(networkId);
 
-    this.networkRepository.setCurrentNetworkId(network.id);
+    this.setCurrentNetworkId(network.id, this.getCurrentNetwork().id);
     return network;
   }
 
@@ -154,7 +169,7 @@ export class NetworkService {
     this.networkRepository.saveCustomNetworks(remaining);
 
     if (this.networkRepository.getCurrentNetworkId() === networkId) {
-      this.networkRepository.setCurrentNetworkId(DEFAULT_NETWORK_ID);
+      this.setCurrentNetworkId(DEFAULT_NETWORK_ID, networkId);
     }
   }
 }

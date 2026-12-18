@@ -147,7 +147,8 @@ describe('QrScannerScreen', () => {
     await fireEvent.press(screen.getByTestId('qr-scanner-menu'));
     await fireEvent.press(screen.getByTestId('qr-scanner-close'));
 
-    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr' });
+    // Scanning again from there still returns the address to the route that asked.
+    expect(navigation.replace).toHaveBeenCalledWith('Receive', { view: 'qr', returnKey: 'SendRecipient-1' });
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 

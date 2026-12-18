@@ -33,6 +33,11 @@ export interface AppendAccountOptions {
   skipKeysInWallet?: boolean;
 }
 
+// Where the HD indexes of each phrase keyring are kept besides the account list (the vault).
+export interface HdIndexStore {
+  updateHdIndexes(updates: ReadonlyMap<string, { listed: number[]; add?: number; remove?: number }>): Promise<unknown>;
+}
+
 const lowestUnusedIndex = (used: ReadonlySet<number>): number => {
   let index = 0;
 
@@ -112,9 +117,25 @@ export class AccountService {
     private readonly chainRegistry: ChainRegistry,
     private readonly random: () => number = Math.random,
     private readonly mutations: SerialQueue = new SerialQueue(),
+    private readonly hdIndexStore?: HdIndexStore,
   ) {}
 
   private readonly replacedWatchListeners = new Set<(accountId: string) => void>();
+
+  // Bumped on every change of the current account, so a switch away and back between two reads is still seen.
+  private selectionEpoch = 0;
+
+  getSelectionEpoch(): number {
+    return this.selectionEpoch;
+  }
+
+  private setCurrentAccountId(accountId: string, previousId: string | null): void {
+    this.accountRepository.setCurrentAccountId(accountId);
+
+    if (accountId !== previousId) {
+      this.selectionEpoch += 1;
+    }
+  }
 
   // Called with the id of a view-only account dropped because its key was added, so account-scoped data can go too.
   onWatchAccountReplaced(listener: (accountId: string) => void): () => void {
@@ -127,11 +148,12 @@ export class AccountService {
     const addedBytes = new Set(added.map(account => publicKeyAddressBytes(account.publicKey)));
     const replaced = accounts.filter(account => isWatchAccount(account) && addedBytes.has(addressBytes(account.address) ?? ''));
     const currentId = this.accountRepository.getCurrentAccountId();
+    const previousId = this.getCurrentAccount()?.id ?? null;
 
     this.accountRepository.saveAccounts(accounts.filter(account => !replaced.includes(account)));
 
     if (!currentId || replaced.some(account => account.id === currentId)) {
-      this.accountRepository.setCurrentAccountId(added[0].id);
+      this.setCurrentAccountId(added[0].id, previousId);
     }
 
     replaced.forEach(account => this.replacedWatchListeners.forEach(listener => listener(account.id)));
@@ -166,7 +188,7 @@ export class AccountService {
   selectAccount(accountId: string): Account {
     const account = this.getAccount(accountId);
 
-    this.accountRepository.setCurrentAccountId(account.id);
+    this.setCurrentAccountId(account.id, this.getCurrentAccount()?.id ?? null);
     return account;
   }
 
@@ -184,8 +206,9 @@ export class AccountService {
 
   // Derives the account at the lowest free index of an HD keyring (requires an unlocked session), so indexes
   // skipped on a sparse import stay reachable. An index whose key is already in the wallet is passed over.
+  // The vault commits the chosen index first; if that fails, nothing is added.
   createAccount(keyringId: string, keyringType: KeyringType, name?: string): Promise<KeyAccount> {
-    return this.mutations.run(() => this.appendAccount(keyringId, keyringType, name, { skipKeysInWallet: true }));
+    return this.mutations.run(() => this.addKeyAccount(keyringId, keyringType, name, { skipKeysInWallet: true }, true));
   }
 
   runExclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -196,13 +219,23 @@ export class AccountService {
   // `hdIndex` rebuilds a known layout (backup restore); otherwise the lowest free index is used.
   // A given avatarColor is kept and `null` keeps the default; otherwise the wallet's first account
   // uses the default color and later ones get a random preset.
-  async appendAccount(keyringId: string, keyringType: KeyringType, name?: string, options: AppendAccountOptions = {}): Promise<KeyAccount> {
+  // The caller keeps the vault's HD indexes in step (e.g. it writes them with the keyring).
+  appendAccount(keyringId: string, keyringType: KeyringType, name?: string, options: AppendAccountOptions = {}): Promise<KeyAccount> {
+    return this.addKeyAccount(keyringId, keyringType, name, options, false);
+  }
+
+  private async addKeyAccount(keyringId: string, keyringType: KeyringType, name: string | undefined, options: AppendAccountOptions, recordHdIndex: boolean): Promise<KeyAccount> {
     const { hdIndex: requestedIndex, avatarColor, skipKeysInWallet = false } = options;
     const epoch = this.keyringSession.epoch;
     const keyringAccounts = this.getKeyAccounts().filter(account => account.keyringId === keyringId);
 
-    if (keyringType !== KeyringType.HD_WALLET && (keyringAccounts.length > 0 || (requestedIndex ?? 0) !== 0)) {
+    if (keyringType === KeyringType.PRIVATE_KEY && (keyringAccounts.length > 0 || (requestedIndex ?? 0) !== 0)) {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'Single-key keyrings hold exactly one account');
+    }
+
+    // A Ledger keyring holds only the accounts read from the device.
+    if (keyringType === KeyringType.LEDGER && requestedIndex === undefined) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Pick the Ledger account to add');
     }
 
     if (requestedIndex !== undefined && (!isHdIndex(requestedIndex) || keyringAccounts.some(account => account.hdIndex === requestedIndex))) {
@@ -211,7 +244,7 @@ export class AccountService {
 
     const { hdIndex, publicKey } = requestedIndex === undefined && skipKeysInWallet && keyringType === KeyringType.HD_WALLET
       ? await this.deriveFreeHdKey(keyringId, keyringAccounts)
-      : await this.deriveKey(keyringId, requestedIndex ?? lowestUnusedIndex(new Set(keyringAccounts.map(account => account.hdIndex))));
+      : await this.deriveKey(keyringId, keyringType, requestedIndex ?? lowestUnusedIndex(new Set(keyringAccounts.map(account => account.hdIndex))));
 
     // A lock or reset while deriving must not write the account into the next session's storage.
     if (this.keyringSession.epoch !== epoch) {
@@ -219,10 +252,23 @@ export class AccountService {
     }
 
     // Re-read so edits made during the derivation (rename, removal) are kept.
-    const accounts = this.getAccounts();
+    let accounts = this.getAccounts();
 
     if (accounts.some(account => isKeyAccount(account) && account.publicKey === publicKey)) {
       throw new AppError(AppErrorCode.WALLET_ALREADY_EXISTS, 'This account is already added');
+    }
+
+    if (recordHdIndex && keyringType === KeyringType.HD_WALLET && this.hdIndexStore) {
+      const listed = accounts.filter(isKeyAccount).filter(account => account.keyringId === keyringId).map(account => account.hdIndex);
+
+      await this.hdIndexStore.updateHdIndexes(new Map([[keyringId, { listed, add: hdIndex }]]));
+
+      // A lock during the write wins here; the index is committed, so the next unlock lists it.
+      if (this.keyringSession.epoch !== epoch) {
+        throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
+      }
+
+      accounts = this.getAccounts();
     }
 
     const account: KeyAccount = {
@@ -240,8 +286,12 @@ export class AccountService {
     return account;
   }
 
-  private async deriveKey(keyringId: string, hdIndex: number): Promise<{ hdIndex: number; publicKey: string }> {
-    return { hdIndex, publicKey: toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey)) };
+  private async deriveKey(keyringId: string, keyringType: KeyringType, hdIndex: number): Promise<{ hdIndex: number; publicKey: string }> {
+    const publicKey = keyringType === KeyringType.LEDGER
+      ? await this.keyringSession.getPublicKey(keyringId, hdIndex)
+      : await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey);
+
+    return { hdIndex, publicKey: toBase64(publicKey) };
   }
 
   // Lowest free index of the keyring whose key no account holds yet. Each pass-over matches a distinct listed key,
@@ -250,7 +300,7 @@ export class AccountService {
     const used = new Set(keyringAccounts.map(account => account.hdIndex));
 
     for (;;) {
-      const key = await this.deriveKey(keyringId, lowestUnusedIndex(used));
+      const key = await this.deriveKey(keyringId, KeyringType.HD_WALLET, lowestUnusedIndex(used));
 
       if (!this.isDuplicatePublicKey(key.publicKey)) {
         return key;
@@ -274,6 +324,31 @@ export class AccountService {
       derived.push({ hdIndex, name, publicKey: toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey)) });
     }
 
+    return this.saveDerivedAccounts(keyringId, KeyringType.HD_WALLET, derived, epoch);
+  }
+
+  // appendHdAccounts for a Ledger keyring: the keys come from the keyring record, not from a derivation.
+  async appendLedgerAccounts(keyringId: string, entries: { hdIndex: number; name: string }[]): Promise<KeyAccount[]> {
+    const epoch = this.keyringSession.epoch;
+    const read: { hdIndex: number; name: string; publicKey: string }[] = [];
+
+    for (const { hdIndex, name } of entries) {
+      if (!isHdIndex(hdIndex)) {
+        throw new AppError(AppErrorCode.INVALID_REQUEST, 'This account index is not available');
+      }
+
+      read.push({ hdIndex, name, publicKey: toBase64(await this.keyringSession.getPublicKey(keyringId, hdIndex)) });
+    }
+
+    return this.saveDerivedAccounts(keyringId, KeyringType.LEDGER, read, epoch);
+  }
+
+  private saveDerivedAccounts(
+    keyringId: string,
+    keyringType: KeyringType,
+    derived: { hdIndex: number; name: string; publicKey: string }[],
+    epoch: number,
+  ): KeyAccount[] {
     if (this.keyringSession.epoch !== epoch) {
       throw new AppError(AppErrorCode.WALLET_LOCKED, 'Wallet is locked');
     }
@@ -289,7 +364,7 @@ export class AccountService {
       const account: KeyAccount = {
         id: createId(),
         keyringId,
-        keyringType: KeyringType.HD_WALLET,
+        keyringType,
         name: entry.name,
         hdIndex: entry.hdIndex,
         publicKey: entry.publicKey,
@@ -373,7 +448,8 @@ export class AccountService {
   }
 
   // Adds a view-only account for an address (any case, canonicalized to the `g` prefix) and selects it.
-  addWatchAccount(address: string, network: Network, name?: string): Promise<WatchAccount> {
+  // `select: false` leaves the current account as it is, e.g. while a dApp request bound to it is open.
+  addWatchAccount(address: string, network: Network, name?: string, { select = true } = {}): Promise<WatchAccount> {
     return this.mutations.run(async () => {
       const canonical = normalizeAddress(address, WATCH_ADDRESS_PREFIX);
 
@@ -396,8 +472,14 @@ export class AccountService {
         ...this.resolveAvatarColor(accounts),
       };
 
+      const previousId = this.getCurrentAccount()?.id ?? null;
+
       this.accountRepository.saveAccounts([...accounts, account]);
-      this.accountRepository.setCurrentAccountId(account.id);
+
+      if (select) {
+        this.setCurrentAccountId(account.id, previousId);
+      }
+
       return account;
     });
   }
@@ -420,6 +502,11 @@ export class AccountService {
     }
 
     return target;
+  }
+
+  // A username's address on r/sys/users, whether or not the wallet already holds it (Search).
+  resolveUsername(input: string, network: Network): Promise<ResolvedWatchTarget> {
+    return this.lookUpUsername(input.trim(), network);
   }
 
   private parseWatchAddress(input: string): string {
@@ -473,7 +560,7 @@ export class AccountService {
     this.accountRepository.saveAccounts(remaining);
 
     if (this.accountRepository.getCurrentAccountId() === accountId) {
-      this.accountRepository.setCurrentAccountId(remaining[0].id);
+      this.setCurrentAccountId(remaining[0].id, accountId);
     }
 
     return plan;

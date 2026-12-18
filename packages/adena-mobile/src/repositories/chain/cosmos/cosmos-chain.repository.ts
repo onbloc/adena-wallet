@@ -2,6 +2,7 @@ import { ripemd160, Secp256k1, sha256 } from '@cosmjs/crypto';
 import { fromBase64, toBase64, toBech32, toHex } from '@cosmjs/encoding';
 
 import { AppError, AppErrorCode, PINNED_SEQUENCE_MISMATCH_MESSAGE, TransactionPendingError } from '../../../core/errors';
+import { isTransactionSigner } from '../../../crypto/signer';
 import { TokenBalance } from '../../../domain/account';
 import { COSMOS_FEE_POLICY, FeeEstimate } from '../../../domain/fee';
 import { ChainFamily, Network } from '../../../domain/network';
@@ -25,6 +26,8 @@ import { COSMOS_MSG_SEND_AMINO_TYPE, CosmosMessage } from './cosmos-messages';
 import { encodeAuthInfo, encodeSignDoc, encodeTxBody, encodeTxRaw } from './cosmos-tx-encoder';
 
 const ZERO_SIGNATURE = new Uint8Array(64);
+
+export const HARDWARE_SIGNER_UNSUPPORTED_MESSAGE = 'Ledger accounts can sign on Gno networks only.';
 
 const restUrlOf = (network: Network): string => {
   if (!network.restUrl) {
@@ -150,7 +153,12 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
     return { gasUsed, gasPrice: new BigNumber(gasPrice).toFixed(), denom: feeDenom, policy: COSMOS_FEE_POLICY };
   }
 
-  async signTransaction(draft: TransactionDraft<CosmosMessage>, key: SigningKey, network: Network, pin?: SignerSequence): Promise<SignedTransaction> {
+  async signTransaction(draft: TransactionDraft<CosmosMessage>, key: SigningKey, network: Network, pin?: SignerSequence, beforeSign?: () => void): Promise<SignedTransaction> {
+    // Txs here are signed in SIGN_MODE_DIRECT, which the Ledger Cosmos app does not sign over this path.
+    if (isTransactionSigner(key)) {
+      throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, HARDWARE_SIGNER_UNSUPPORTED_MESSAGE);
+    }
+
     const chainId = await this.getChainId(network);
 
     if (chainId !== draft.chainId) {
@@ -170,6 +178,8 @@ export class CosmosChainRepository implements ChainRepository<CosmosMessage> {
     const bodyBytes = encodeTxBody(draft.messages, draft.memo);
     const authInfoBytes = encodeAuthInfo(key.publicKey, sequence, toCosmosFee(draft.fee));
     const signBytes = encodeSignDoc(bodyBytes, authInfoBytes, draft.chainId, accountNumber);
+
+    beforeSign?.();
     const signature = await Secp256k1.createSignature(sha256(signBytes), key.privateKey);
     const txBytes = encodeTxRaw(bodyBytes, authInfoBytes, new Uint8Array([...signature.r(32), ...signature.s(32)]));
 

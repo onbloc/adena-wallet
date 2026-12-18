@@ -10,18 +10,19 @@ export const setRelayCallbackHandler = (handler: typeof relayCallbackHandler): v
   relayCallbackHandler = handler;
 };
 
-// Answers a request presented in the main app. On Android these come only from a QR scan, so there is no
-// verified caller: the callback may open only a BROWSABLE target, as for the inject sheet.
-export const openDappCallback = async (callbackUrl: string): Promise<void> => {
+// Answers a request presented in the main app; false when nothing could open the callback. On Android these come
+// only from a QR scan, so there is no verified caller: the callback may open only a BROWSABLE target, and a
+// pinnedOnly https answer only the default browser.
+export const openDappCallback = async (callbackUrl: string, pinnedOnly = false): Promise<boolean> => {
   if (isRelayCallbackUrl(callbackUrl)) {
+    // The relay keeps an unsent answer and retries it.
     await relayCallbackHandler?.(callbackUrl);
-    return;
+    return true;
   }
 
   if (Platform.OS === 'android') {
-    NativeAdenaInjectSheet?.openBrowsable(callbackUrl);
-    return;
+    return (await Promise.resolve(NativeAdenaInjectSheet?.openBrowsable(callbackUrl, pinnedOnly)).catch(() => false)) === true;
   }
 
-  await Linking.openURL(callbackUrl).catch(() => undefined);
+  return Linking.openURL(callbackUrl).then(() => true, () => false);
 };

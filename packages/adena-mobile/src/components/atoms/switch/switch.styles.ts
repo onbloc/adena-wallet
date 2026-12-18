@@ -2,7 +2,7 @@ import { StyleSheet } from 'react-native';
 
 import { radius } from '../../../theme';
 
-export const TRACK_WIDTH = 40;
+export const TRACK_WIDTH = 44;
 export const TRACK_HEIGHT = 24;
 export const OFFSET = 3;
 export const THUMB = 18;

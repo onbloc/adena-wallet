@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 
 import { useThemeColors } from '../../../theme';
 import { Icon, Switch, Text } from '../../atoms';
-import { BottomSheet } from '../../molecules';
+import { BottomSheet, SheetTitleVariant } from '../../molecules';
 import { styles, useSheetStyles } from './settings.styles';
 
 export interface SettingsOptionView {
@@ -34,7 +34,7 @@ export const OptionSheet = ({ visible, title, options, selected, onSelect, onClo
 
   return (
     <BottomSheet visible={visible} title={title} onClose={onClose}>
-      <View accessibilityRole='radiogroup' style={variant === 'radio' ? styles.options : undefined}>
+      <View accessibilityRole='radiogroup' style={variant === 'radio' ? sheetStyles.radioOptions : undefined}>
         {options.map((option, index) => {
           const isSelected = option.value === selected;
           const handlePress = (): void => onSelect(option.value);
@@ -101,24 +101,27 @@ export interface ToggleSheetProps {
   onClose: () => void;
   // Switch before the title with the description under both, instead of a trailing switch.
   leadingSwitch?: boolean;
+  titleVariant?: SheetTitleVariant;
 }
 
-export const ToggleSheet = ({ visible, title, toggles, onClose, leadingSwitch = false }: ToggleSheetProps): ReactElement => {
+export const ToggleSheet = ({ visible, title, titleVariant, toggles, onClose, leadingSwitch = false }: ToggleSheetProps): ReactElement => {
   const sheetStyles = useSheetStyles();
 
   return (
-    <BottomSheet visible={visible} title={title} onClose={onClose}>
-      <View style={leadingSwitch ? sheetStyles.leadingToggles : styles.options}>
+    <BottomSheet visible={visible} title={title} titleVariant={titleVariant} onClose={onClose}>
+      <View style={leadingSwitch ? undefined : styles.options}>
         {toggles.map(toggle => (leadingSwitch
           ? (
               <View key={toggle.key} style={sheetStyles.leadingToggle}>
-                <View style={sheetStyles.radioRow}>
-                  <Switch
-                    value={toggle.value}
-                    onValueChange={toggle.onChange}
-                    disabled={toggle.disabled}
-                    accessibilityLabel={toggle.title}
-                  />
+                <View style={sheetStyles.switchRow}>
+                  <View style={sheetStyles.switchTarget}>
+                    <Switch
+                      value={toggle.value}
+                      onValueChange={toggle.onChange}
+                      disabled={toggle.disabled}
+                      accessibilityLabel={toggle.title}
+                    />
+                  </View>
                   <Text variant='body'>{toggle.title}</Text>
                 </View>
                 <Text variant='meta' color='secondary'>{toggle.description}</Text>

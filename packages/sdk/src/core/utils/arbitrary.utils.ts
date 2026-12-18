@@ -23,6 +23,8 @@ const SECP256K1_COMPRESSED_PUBKEY_LENGTH = 33;
 // which the bundled `@scure/base` rejects as a non-integer.
 const BECH32_MAX_LENGTH = 90;
 
+const GNO_ADDRESS_PREFIX = 'g';
+
 export interface ArbitrarySignDocContent {
   chainId: string;
   signer: string;
@@ -46,20 +48,30 @@ export interface VerifyArbitrarySignatureOptions {
   purpose?: string;
 }
 
+// The chain id's bound is tm2's MaxChainIDLen.
+const MAX_ARBITRARY_CHAIN_ID_BYTES = 50;
 const MAX_ARBITRARY_ORIGIN_BYTES = 256;
 const MAX_ARBITRARY_PURPOSE_BYTES = 64;
 
-// C0, DEL and C1 controls except the line feed, U+2028/U+2029, and unpaired surrogates.
+// C0, DEL and C1 controls except the line feed, U+2028/U+2029, U+FFFD (what Go
+// decodes a lone surrogate or a malformed byte to), and unpaired surrogates.
 const INVALID_DATA_CHARACTER
   // eslint-disable-next-line no-control-regex
-  = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029\uFFFD]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 // Ports a browser leaves out of an origin.
-const ORIGIN_DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443', ws: '80', wss: '443' };
+const ORIGIN_DEFAULT_PORTS: Record<string, string> = {
+  ftp: '21',
+  http: '80',
+  https: '443',
+  ws: '80',
+  wss: '443',
+};
 
-const PURPOSE_PATTERN = /^[A-Za-z0-9._/-]+$/;
+// ASCII only, so the length in characters is the length in bytes.
+const NAME_PATTERN = /^[A-Za-z0-9._/-]+$/;
 
-/** Why `data` cannot be signed, or `null`: non-empty text with no control character but the line feed, and no U+2028/U+2029. */
+/** Why `data` cannot be signed, or `null`: non-empty text with no control character but the line feed, and no U+2028/U+2029/U+FFFD. */
 export function getArbitraryDataError(data: unknown): string | null {
   if (typeof data !== 'string') {
     return 'data must be a string';
@@ -70,7 +82,7 @@ export function getArbitraryDataError(data: unknown): string | null {
   const invalid = INVALID_DATA_CHARACTER.exec(data);
   if (invalid) {
     const codePoint = invalid[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
-    return `data holds U+${codePoint} at index ${invalid.index}: no control character but the line feed, no U+2028/U+2029 and no unpaired surrogate`;
+    return `data holds U+${codePoint} at index ${invalid.index}: no control character but the line feed, no U+2028/U+2029/U+FFFD and no unpaired surrogate`;
   }
   return null;
 }
@@ -83,8 +95,19 @@ export function getArbitraryPurposeError(purpose: unknown): string | null {
   if (typeof purpose !== 'string') {
     return 'purpose must be a string';
   }
-  if (purpose.length === 0 || purpose.length > MAX_ARBITRARY_PURPOSE_BYTES || !PURPOSE_PATTERN.test(purpose)) {
+  if (purpose.length === 0 || purpose.length > MAX_ARBITRARY_PURPOSE_BYTES || !NAME_PATTERN.test(purpose)) {
     return `purpose ${JSON.stringify(purpose.slice(0, MAX_ARBITRARY_PURPOSE_BYTES + 1))} must be 1-64 ASCII letters, digits or . _ / -`;
+  }
+  return null;
+}
+
+/** Why `chainId` is invalid, or `null`: 1 to 50 ASCII letters, digits, `.`, `_`, `/` or `-`. */
+export function getArbitraryChainIdError(chainId: unknown): string | null {
+  if (typeof chainId !== 'string' || chainId.length === 0) {
+    return 'chain id is required';
+  }
+  if (chainId.length > MAX_ARBITRARY_CHAIN_ID_BYTES || !NAME_PATTERN.test(chainId)) {
+    return `chain id ${JSON.stringify(chainId.slice(0, MAX_ARBITRARY_CHAIN_ID_BYTES + 1))} must be 1-50 ASCII letters, digits or . _ / -`;
   }
   return null;
 }
@@ -141,8 +164,9 @@ export function getArbitraryOriginError(origin: unknown): string | null {
 
 /** Why `content` cannot be a sign-data document, or `null`. */
 export function getArbitrarySignDocContentError(content: ArbitrarySignDocContent): string | null {
-  if (typeof content.chainId !== 'string' || content.chainId.length === 0) {
-    return 'chain id is required';
+  const chainIdError = getArbitraryChainIdError(content.chainId);
+  if (chainIdError) {
+    return chainIdError;
   }
   if (typeof content.signer !== 'string' || content.signer.length === 0) {
     return 'signer is required';
@@ -154,9 +178,14 @@ export function getArbitrarySignDocContentError(content: ArbitrarySignDocContent
   );
 }
 
-/** Non-empty text with no control character but the line feed, and no U+2028/U+2029. */
+/** Non-empty text with no control character but the line feed, and no U+2028/U+2029/U+FFFD. */
 export function isValidArbitraryData(data: string): boolean {
   return getArbitraryDataError(data) === null;
+}
+
+/** 1 to 50 ASCII letters, digits, `.`, `_`, `/` or `-`. */
+export function isValidArbitraryChainId(chainId: string): boolean {
+  return getArbitraryChainIdError(chainId) === null;
 }
 
 /** 1 to 64 ASCII letters, digits, `.`, `_`, `/` or `-`. */
@@ -316,8 +345,11 @@ export async function checkArbitrarySignature(
       );
     }
 
-    const prefix = fromBech32(content.signer, BECH32_MAX_LENGTH).prefix;
-    const keyAddress = pubkeyToAddress(encodeSecp256k1Pubkey(publicKey), prefix);
+    // tm2 reads the signer with AddressFromBech32, which takes only the `g` prefix.
+    if (fromBech32(content.signer, BECH32_MAX_LENGTH).prefix !== GNO_ADDRESS_PREFIX) {
+      return refuse(`the signer ${content.signer} is not a gno address (prefix "${GNO_ADDRESS_PREFIX}")`);
+    }
+    const keyAddress = pubkeyToAddress(encodeSecp256k1Pubkey(publicKey), GNO_ADDRESS_PREFIX);
     if (keyAddress !== content.signer) {
       return refuse(`the public key belongs to ${keyAddress}, not to the signer ${content.signer}`);
     }

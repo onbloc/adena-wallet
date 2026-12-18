@@ -6,6 +6,7 @@ import {
   FeeRateTarget,
   FeeTier,
   GNO_FEE_POLICY,
+  pickFeeTier,
 } from '../../../src/domain/fee';
 
 const gno = (overrides: Partial<FeeEstimate> = {}): FeeEstimate => ({ gasUsed: '100000', gasPrice: '0.001', denom: 'ugnot', policy: GNO_FEE_POLICY, ...overrides });
@@ -47,6 +48,26 @@ describe('computeFee (gno, scales gas)', () => {
   });
 });
 
+// A gas_wanted above Block.MaxGas is rejected by the node, whatever the tier.
+describe('computeFee (block gas limit)', () => {
+  it.each([
+    [FeeTier.SLOW, 1],
+    [FeeTier.AVERAGE, 1],
+    [FeeTier.FAST, 1],
+    [FeeTier.CUSTOM, 3],
+  ])('caps the %s budget at the limit', (tier, adjustment) => {
+    expect(computeFee(gno({ gasUsed: '40000000', maxGasWanted: '40000000' }), { tier, adjustment })).toEqual({ gasWanted: '40000000', gasFee: '40000ugnot', tooLow: false });
+  });
+
+  it('leaves budgets under the limit alone', () => {
+    expect(computeFee(gno({ maxGasWanted: '40000000' }), DEFAULT_FEE_SELECTION)).toEqual({ gasWanted: '110000', gasFee: '110ugnot', tooLow: false });
+  });
+
+  it('still flags a capped budget below the simulated usage', () => {
+    expect(computeFee(gno({ gasUsed: '40000001', maxGasWanted: '40000000' }), DEFAULT_FEE_SELECTION)).toMatchObject({ gasWanted: '40000000', tooLow: true });
+  });
+});
+
 describe('computeFee (cosmos, scales price)', () => {
   it('applies the gas margin and tier price rate', () => {
     expect(computeFee(cosmos(), { tier: FeeTier.SLOW, adjustment: 1 })).toEqual({ gasWanted: '130000', gasFee: '3250uphoton', tooLow: false });
@@ -55,5 +76,34 @@ describe('computeFee (cosmos, scales price)', () => {
 
   it('rounds the gas budget up', () => {
     expect(computeFee(cosmos({ gasUsed: '1' }), { tier: FeeTier.CUSTOM, adjustment: 2 })).toEqual({ gasWanted: '2', gasFee: '1uphoton', tooLow: false });
+  });
+});
+
+describe('pickFeeTier', () => {
+  const affordableUpTo = (limit: number) => jest.fn(async (fee: { gasFee: string }) => parseInt(fee.gasFee, 10) <= limit);
+
+  it('keeps Average when it is affordable', async () => {
+    const canAfford = affordableUpTo(Number.MAX_SAFE_INTEGER);
+
+    await expect(pickFeeTier(cosmos(), canAfford)).resolves.toBe(FeeTier.AVERAGE);
+    expect(canAfford).toHaveBeenCalledTimes(1);
+  });
+
+  it('falls back to Slow on Cosmos when only Slow is affordable, since Slow keeps the gas margin', async () => {
+    const slow = parseInt(computeFee(cosmos(), { tier: FeeTier.SLOW, adjustment: 1 }).gasFee, 10);
+
+    expect(computeFee(cosmos(), { tier: FeeTier.SLOW, adjustment: 1 }).gasWanted).toBe(computeFee(cosmos(), DEFAULT_FEE_SELECTION).gasWanted);
+    await expect(pickFeeTier(cosmos(), affordableUpTo(slow))).resolves.toBe(FeeTier.SLOW);
+  });
+
+  it('keeps Average when neither tier is affordable, so Confirm reports the shortfall', async () => {
+    await expect(pickFeeTier(cosmos(), affordableUpTo(0))).resolves.toBe(FeeTier.AVERAGE);
+  });
+
+  it('never picks Slow on Gno, whose Slow tier has no gas margin', async () => {
+    const canAfford = affordableUpTo(0);
+
+    await expect(pickFeeTier(gno(), canAfford)).resolves.toBe(FeeTier.AVERAGE);
+    expect(canAfford).not.toHaveBeenCalled();
   });
 });

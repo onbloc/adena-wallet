@@ -1,5 +1,4 @@
 import { toGnoNetworkProfile } from '@common/mapper/network-profile-mapper';
-import { getDappVisibleAddress } from '@common/utils/account-address';
 import { fetchHealth } from '@common/utils/fetch-utils';
 import {
   pickDefaultByMode,
@@ -9,7 +8,6 @@ import {
 import { createRegisterUrl } from '@common/utils/register-url';
 import { makeScannerParameters, toScannerNetworkInfo } from '@common/utils/scanner-utils';
 import { closeUnlessSidePanel } from '@common/utils/side-panel';
-import { EventMessage } from '@inject/message';
 import CHAIN_DATA from '@resources/chains/chains.json';
 import { NetworkState, WalletState } from '@states';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +22,6 @@ import {
 } from './helpers/atomone-to-profile';
 import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
-import { useEvent } from './use-event';
 
 export type ChainGroup = 'gno' | 'atomone';
 export type NetworkMode = NetworkState.NetworkMode;
@@ -85,7 +82,6 @@ function isAtomoneNetwork(
 }
 
 export const useNetwork = (): NetworkResponse => {
-  const { dispatchEvent } = useEvent();
   const chain = useChain();
   const { changeNetwork: changeNetworkProvider, wallet } = useWalletContext();
   const [networkMetainfos, setNetworkMetainfos] = useAtom(NetworkState.networkMetainfos);
@@ -218,10 +214,10 @@ export const useNetwork = (): NetworkResponse => {
     [networkMetainfos, atomoneNetworks, chainService],
   );
 
+  // The background tells dApps about the change (see wallet-event-notifier).
   const changeNetworkOfProvider = useCallback(
     async (network: NetworkMetainfo) => {
-      const changedNetwork = await changeNetworkProvider(network);
-      dispatchChangedEvent(changedNetwork);
+      await changeNetworkProvider(network);
     },
     [changeNetworkProvider],
   );
@@ -298,27 +294,10 @@ export const useNetwork = (): NetworkResponse => {
       return false;
     }
 
-    const prevAccount = currentAccount;
     await accountService.changeCurrentAccount(nextAccount);
     setCurrentAccount(nextAccount);
-
-    const nextAddress = await getDappVisibleAddress(nextAccount, chain.bech32Prefix);
-    const prevAddress = prevAccount
-      ? await getDappVisibleAddress(prevAccount, chain.bech32Prefix)
-      : null;
-    if (prevAddress !== nextAddress) {
-      dispatchEvent(EventMessage.event('changedAccount', nextAddress));
-    }
     return true;
-  }, [
-    accountService,
-    chain.bech32Prefix,
-    currentAccount,
-    dispatchEvent,
-    findSessionMasterAccount,
-    setCurrentAccount,
-    wallet,
-  ]);
+  }, [accountService, findSessionMasterAccount, setCurrentAccount]);
 
   const ensureSessionCanSwitchNetwork = useCallback(
     async (targetChainId: string): Promise<boolean> => {
@@ -575,14 +554,6 @@ export const useNetwork = (): NetworkResponse => {
       setCurrentAtomoneNetwork,
       setSelectedProfileByChainGroup,
     ],
-  );
-
-  const dispatchChangedEvent = useCallback(
-    (network: NetworkMetainfo) => {
-      const message = EventMessage.event('changedNetwork', network.networkId);
-      dispatchEvent(message);
-    },
-    [currentGnoNetwork],
   );
 
   const fallbackNetwork: NetworkMetainfo

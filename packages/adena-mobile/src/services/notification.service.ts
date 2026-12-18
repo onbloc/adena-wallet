@@ -2,6 +2,7 @@ import { sha256 } from '@cosmjs/crypto';
 import { toHex } from '@cosmjs/encoding';
 import { bytesToHex } from '@noble/hashes/utils.js';
 
+import { APP_ENV, REMOTE_RESOURCES } from '../config/endpoints';
 import { isKeyAccount } from '../domain/account';
 import {
   buildSubscriptionProofMessage,
@@ -69,6 +70,9 @@ const HTTP_CONFLICT = 409;
 
 const createIdentity = (): DeviceIdentity => ({ installationId: createId(), deviceSecret: bytesToHex(randomBytes(32)) });
 
+// Where registrations go; a build on another push server must not reuse or forget this device's state there.
+const pushServer = (): string => `${APP_ENV}:${REMOTE_RESOURCES.notificationApiBase}`;
+
 const secretHash = (secret: string): string => toHex(sha256(new TextEncoder().encode(secret)));
 
 // Keeps the local notification settings and the server registration in step.
@@ -84,12 +88,17 @@ export class NotificationService {
     private readonly networkService: NetworkService,
     private readonly locale: () => string = () => 'en',
     private readonly signer: SubscriptionSigner = NO_SUBSCRIPTION_SIGNER,
-    // Connected web apps need pushes even while activity notifications are off.
+    // Session topics of connected web apps, registered only while notifications are on.
     private readonly relayTopics: () => string[] = () => [],
   ) {}
 
   getSettings(): NotificationSettings {
     return this.repository.getSettings();
+  }
+
+  // Turned off here but not yet confirmed by the server: the old registration, relay topics included, may still deliver.
+  isRemovalPending(): boolean {
+    return !this.repository.getSettings().enabled && this.repository.mayBeRegistered();
   }
 
   getPermission(): Promise<NotificationPermission> {
@@ -199,6 +208,10 @@ export class NotificationService {
 
   private update(patch: Parameters<NotificationSettingRepository['updateSettings']>[0]): void {
     this.repository.updateSettings(patch);
+    this.notify();
+  }
+
+  private notify(): void {
     this.listeners.forEach(listener => listener());
   }
 
@@ -216,9 +229,11 @@ export class NotificationService {
   }
 
   private async syncNow(): Promise<void> {
+    await this.retireOtherServer();
+
     const settings = this.repository.getSettings();
     const permission = await this.messaging.getPermission();
-    const active = (settings.enabled || this.relayTopics().length > 0) && permission === NotificationPermission.GRANTED;
+    const active = settings.enabled && permission === NotificationPermission.GRANTED;
     const synced = this.repository.getSyncedFingerprint();
 
     if (!active) {
@@ -227,9 +242,12 @@ export class NotificationService {
         return;
       }
 
-      await this.api.unregister(this.identity());
+      // Cleared first: a DELETE the server applied but whose answer was lost must not let a later
+      // opt-in skip its PUT as unchanged. mayBeRegistered stays until the DELETE is confirmed.
       this.repository.setSyncedFingerprint(null);
+      await this.api.unregister(this.identity());
       this.repository.setMayBeRegistered(false);
+      this.notify();
       return;
     }
 
@@ -247,16 +265,34 @@ export class NotificationService {
     }
   }
 
-  private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
-    const identity = this.identity();
-    const registration = await this.buildRegistration(identity, settings);
-    const fingerprint = JSON.stringify({ installationId: identity.installationId, registration });
-
-    if (fingerprint === synced) {
+  // A registration on another push server (e.g. a QA install updated to RC) cannot be deleted from this build;
+  // dropping the FCM token leaves that server nothing to deliver to, even after notifications are turned off here.
+  private async retireOtherServer(): Promise<void> {
+    if (!this.repository.mayBeRegistered() || this.repository.getRegisteredServer() === pushServer()) {
       return;
     }
 
-    this.repository.setMayBeRegistered(true);
+    await this.messaging.deleteToken();
+    this.repository.setSyncedFingerprint(null);
+    this.repository.setMayBeRegistered(false);
+    this.notify();
+  }
+
+  private async register(settings: NotificationSettings, synced: string | null): Promise<void> {
+    const identity = this.identity();
+    const registration = await this.buildRegistration(identity, settings);
+    const server = pushServer();
+    // The server is part of the key, so a build that talks to another push server registers again (and old keys never match).
+    const fingerprint = JSON.stringify({ installationId: identity.installationId, server, registration });
+
+    // Turned off while the registration was being built: the sync queued by the switch handles it, with nothing sent.
+    if (fingerprint === synced || !this.repository.getSettings().enabled) {
+      return;
+    }
+
+    this.repository.setMayBeRegistered(true, server);
+    // Settings screens show a pending removal from this flag, so they hear when it turns on as well.
+    this.notify();
     await this.api.register(identity, registration);
     this.repository.setSyncedFingerprint(fingerprint);
   }
@@ -280,7 +316,7 @@ export class NotificationService {
     const network = this.networkService.getCurrentNetwork();
 
     // The server rejects the whole registration for a chain it does not follow.
-    if (!isPushSupportedChain(network.chainId)) {
+    if (!isPushSupportedChain(network.chainId, APP_ENV === 'dev')) {
       return [];
     }
 
