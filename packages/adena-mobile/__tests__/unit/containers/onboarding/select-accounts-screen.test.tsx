@@ -75,7 +75,7 @@ describe('SelectAccountsScreen', () => {
     await screen.findByTestId('select-account-4');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
   });
 
   it('shows the search for wallets until the first accounts are derived', async () => {

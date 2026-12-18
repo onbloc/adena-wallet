@@ -211,6 +211,16 @@ describe('DappService', () => {
       expect(await reason(signRequest({}, { callback: 'exampleapp://cb' }))).toEqual(['NOT_CONNECTED', 'exampleapp: is not connected to this account. Connect the app first.']);
     });
 
+    it('refuses, before review, a network whose chain id verifiers reject', async () => {
+      const { container, service, signRequest, network } = await setup();
+
+      jest.spyOn(container.networkService, 'getCurrentNetwork').mockReturnValue({ ...network, chainId: 'chain id' });
+      const error = await catchError(() => service.resolveContext(signRequest()));
+
+      expect(isAppError(error, 'INVALID_REQUEST')).toBe(true);
+      expect((error as Error).message).toBe('Arbitrary message chain id "chain id" must be 1-50 ASCII letters, digits or . _ / -');
+    });
+
     it('refuses an app without a web origin even once connected', async () => {
       const { service, signRequest, container, account, network } = await setup();
 

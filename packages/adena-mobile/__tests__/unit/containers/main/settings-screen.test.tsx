@@ -74,10 +74,12 @@ describe('SettingsScreen', () => {
     ]);
   });
 
-  it('hides the notifications row while push is off', async () => {
-    await setup();
+  it('opens the notification settings from the Notifications row', async () => {
+    const { navigation } = await setup();
 
-    expect(screen.queryByTestId('settings-notifications')).toBeNull();
+    await fireEvent.press(screen.getByTestId('settings-notifications'));
+
+    expect(navigation.navigate).toHaveBeenCalledWith('NotificationSettings');
   });
 
   it('opens help and the About links in the browser', async () => {
