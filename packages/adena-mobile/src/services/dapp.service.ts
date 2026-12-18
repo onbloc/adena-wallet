@@ -8,6 +8,7 @@ import {
   SIGN_ARBITRARY_NO_ORIGIN_ERROR,
   SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
   SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
+  validateArbitraryChainId,
   validateArbitraryOrigin,
   validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
@@ -194,6 +195,13 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
 
   if (network.family !== ChainFamily.GNO) {
     throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Arbitrary message signing is available on Gno networks only');
+  }
+
+  // Signing checks it again; refusing here keeps the user from approving a proof that cannot be signed.
+  const chainIdError = validateArbitraryChainId(network.chainId);
+
+  if (chainIdError) {
+    invalidRequest(chainIdError);
   }
 
   if (!isValidAddress(request.signer, network.addressPrefix)) {

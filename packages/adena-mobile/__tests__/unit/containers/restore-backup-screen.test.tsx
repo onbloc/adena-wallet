@@ -279,7 +279,7 @@ describe('RestoreWalletsScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
 
     expect(useOnboardingStore.getState().restoreKeyringIds).toBeNull();
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
   });
 
   it('restores only the wallets left selected', async () => {
@@ -299,7 +299,7 @@ describe('RestoreWalletsScreen', () => {
     await fireEvent.press(screen.getByTestId(`restore-wallet-${imported.id}`));
     await fireEvent.press(screen.getByRole('button', { name: 'Continue' }));
     expect(useOnboardingStore.getState().restoreKeyringIds).toEqual([imported.id]);
-    expect(navigation.navigate).toHaveBeenCalledWith('ProtectWallet');
+    expect(navigation.navigate).toHaveBeenCalledWith('PushNotifications');
   });
 
   it('goes back without a decrypted backup', async () => {
