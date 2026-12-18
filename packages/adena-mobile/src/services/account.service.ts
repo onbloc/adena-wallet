@@ -29,6 +29,8 @@ export type AccountWithAddress = Account & { address: string };
 export interface AppendAccountOptions {
   hdIndex?: number;
   avatarColor?: AvatarColor | null;
+  // Without `hdIndex`, passes over HD indexes whose key is already in the wallet (e.g. imported as a private key).
+  skipKeysInWallet?: boolean;
 }
 
 // Where the HD indexes of each phrase keyring are kept besides the account list (the vault).
@@ -36,8 +38,7 @@ export interface HdIndexStore {
   updateHdIndexes(updates: ReadonlyMap<string, { listed: number[]; add?: number; remove?: number }>): Promise<unknown>;
 }
 
-const lowestUnusedIndex = (accounts: KeyAccount[]): number => {
-  const used = new Set(accounts.map(account => account.hdIndex));
+const lowestUnusedIndex = (used: ReadonlySet<number>): number => {
   let index = 0;
 
   while (used.has(index)) {
@@ -204,9 +205,10 @@ export class AccountService {
   }
 
   // Derives the account at the lowest free index of an HD keyring (requires an unlocked session), so indexes
-  // skipped on a sparse import stay reachable. The vault commits the new index first; if that fails, nothing is added.
+  // skipped on a sparse import stay reachable. An index whose key is already in the wallet is passed over.
+  // The vault commits the chosen index first; if that fails, nothing is added.
   createAccount(keyringId: string, keyringType: KeyringType, name?: string): Promise<KeyAccount> {
-    return this.mutations.run(() => this.addKeyAccount(keyringId, keyringType, name, {}, true));
+    return this.mutations.run(() => this.addKeyAccount(keyringId, keyringType, name, { skipKeysInWallet: true }, true));
   }
 
   runExclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -223,7 +225,7 @@ export class AccountService {
   }
 
   private async addKeyAccount(keyringId: string, keyringType: KeyringType, name: string | undefined, options: AppendAccountOptions, recordHdIndex: boolean): Promise<KeyAccount> {
-    const { hdIndex: requestedIndex, avatarColor } = options;
+    const { hdIndex: requestedIndex, avatarColor, skipKeysInWallet = false } = options;
     const epoch = this.keyringSession.epoch;
     const keyringAccounts = this.getKeyAccounts().filter(account => account.keyringId === keyringId);
 
@@ -240,10 +242,9 @@ export class AccountService {
       throw new AppError(AppErrorCode.INVALID_REQUEST, 'This account index is not available');
     }
 
-    const hdIndex = requestedIndex ?? lowestUnusedIndex(keyringAccounts);
-    const publicKey = keyringType === KeyringType.LEDGER
-      ? toBase64(await this.keyringSession.getPublicKey(keyringId, hdIndex))
-      : toBase64(await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey));
+    const { hdIndex, publicKey } = requestedIndex === undefined && skipKeysInWallet && keyringType === KeyringType.HD_WALLET
+      ? await this.deriveFreeHdKey(keyringId, keyringAccounts)
+      : await this.deriveKey(keyringId, keyringType, requestedIndex ?? lowestUnusedIndex(new Set(keyringAccounts.map(account => account.hdIndex))));
 
     // A lock or reset while deriving must not write the account into the next session's storage.
     if (this.keyringSession.epoch !== epoch) {
@@ -283,6 +284,30 @@ export class AccountService {
 
     this.saveReplacingWatchAccounts([...accounts, account], [account]);
     return account;
+  }
+
+  private async deriveKey(keyringId: string, keyringType: KeyringType, hdIndex: number): Promise<{ hdIndex: number; publicKey: string }> {
+    const publicKey = keyringType === KeyringType.LEDGER
+      ? await this.keyringSession.getPublicKey(keyringId, hdIndex)
+      : await this.keyringSession.withKeyPair(keyringId, hdIndex, async keyPair => keyPair.publicKey);
+
+    return { hdIndex, publicKey: toBase64(publicKey) };
+  }
+
+  // Lowest free index of the keyring whose key no account holds yet. Each pass-over matches a distinct listed key,
+  // so this ends within the number of key accounts.
+  private async deriveFreeHdKey(keyringId: string, keyringAccounts: KeyAccount[]): Promise<{ hdIndex: number; publicKey: string }> {
+    const used = new Set(keyringAccounts.map(account => account.hdIndex));
+
+    for (;;) {
+      const key = await this.deriveKey(keyringId, KeyringType.HD_WALLET, lowestUnusedIndex(used));
+
+      if (!this.isDuplicatePublicKey(key.publicKey)) {
+        return key;
+      }
+
+      used.add(key.hdIndex);
+    }
   }
 
   // Adds several HD accounts of one keyring in a single write, so an interruption leaves none or all of them.
