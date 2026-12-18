@@ -14,6 +14,9 @@ export interface CloudBackupState {
   privateKeyCount: number;
   // Written on this device but not confirmed uploaded yet (iCloud uploads in the background).
   uploading?: boolean;
+  // Versions that existed before this write; once it is confirmed uploaded, those older than the newest
+  // readable, uploaded one (the fallback) are removed. Kept until that pass completes.
+  previousFiles?: string[];
 }
 
 export interface CloudBackupStateRepository {
@@ -39,6 +42,8 @@ const isState = (value: unknown): value is Omit<CloudBackupState, 'revision'> & 
     && typeof state.mnemonicCount === 'number'
     && typeof state.privateKeyCount === 'number';
 };
+
+const isFileList = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 
 export class StorageCloudBackupStateRepository implements CloudBackupStateRepository {
   constructor(private readonly store: KeyValueStore) {}
@@ -80,7 +85,17 @@ export class StorageCloudBackupStateRepository implements CloudBackupStateReposi
   private read(key: StorageKey): CloudBackupState | null {
     const state = readJson<unknown>(this.store, key);
 
-    // Records saved before revisions existed read as revision 0.
-    return isState(state) ? { ...state, revision: typeof state.revision === 'number' && Number.isSafeInteger(state.revision) ? state.revision : 0 } : null;
+    if (!isState(state)) {
+      return null;
+    }
+
+    const { previousFiles, ...rest } = state;
+
+    return {
+      ...rest,
+      // Records saved before revisions existed read as revision 0.
+      revision: typeof state.revision === 'number' && Number.isSafeInteger(state.revision) ? state.revision : 0,
+      ...(isFileList(previousFiles) && previousFiles.length > 0 && { previousFiles }),
+    };
   }
 }
