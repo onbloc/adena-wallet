@@ -530,7 +530,9 @@ export class CloudBackupService {
         return;
       }
 
-      for (const name of await this.supersededBy(written)) {
+      const { superseded, settled } = await this.supersededBy(written);
+
+      for (const name of superseded) {
         // A restore or reset meanwhile replaced the record; its own backup decides what to keep.
         if (!hasPreviousFiles(this.stateRepository.get(), fileName)) {
           return;
@@ -546,7 +548,10 @@ export class CloudBackupService {
         }
       }
 
-      this.forgetPreviousFiles(fileName);
+      // A newer candidate still uploading (or not checkable now) may become the fallback, so the pass is repeated.
+      if (settled) {
+        this.forgetPreviousFiles(fileName);
+      }
     }
     catch {
       // The new version is stored; leftovers are pruned by the next status check or write.
@@ -555,9 +560,10 @@ export class CloudBackupService {
 
   // The earlier versions that are older than the fallback: the newest earlier one that reads back and is confirmed
   // uploaded, so another device always has a usable previous copy. None qualifying leaves everything in place.
+  // `settled` is false while a readable version newer than that fallback is not confirmed uploaded yet.
   // Single files (fixed name) are never returned: an older install can rewrite one between the check and the delete.
   // A file that is gone, or now holds another backup or a newer revision, is left alone.
-  private async supersededBy(written: CloudBackupState): Promise<string[]> {
+  private async supersededBy(written: CloudBackupState): Promise<{ superseded: string[]; settled: boolean }> {
     const files: { name: string; header: BackupHeader | RemoteChange }[] = [];
 
     for (const name of written.previousFiles ?? []) {
@@ -575,9 +581,17 @@ export class CloudBackupService {
       return own ? [{ name, revision: header.revision }] : [];
     });
 
+    let settled = true;
+
     for (const fallback of readable.sort((a, b) => b.revision - a.revision)) {
-      if (await this.isUploaded(fallback.name)) {
-        return files
+      const upload = await this.uploadOf(fallback.name);
+
+      if (upload === 'pending') {
+        settled = false;
+      }
+
+      if (upload === 'uploaded') {
+        const superseded = files
           .filter(({ name, header }) => {
             const nameRevision = parseBackupFileName(name)?.revision ?? null;
 
@@ -590,18 +604,21 @@ export class CloudBackupService {
               : header.backupId === written.backupId && header.revision < fallback.revision;
           })
           .map(({ name }) => name);
+
+        return { superseded, settled };
       }
     }
 
-    return [];
+    return { superseded: [], settled };
   }
 
-  private async isUploaded(fileName: string): Promise<boolean> {
+  // Not uploaded yet, or not checkable now, counts as pending; a file that is gone is not a candidate any more.
+  private async uploadOf(fileName: string): Promise<'uploaded' | 'pending' | 'gone'> {
     try {
-      return (await this.store.uploadStatus(fileName)) === UploadState.UPLOADED;
+      return (await this.store.uploadStatus(fileName)) === UploadState.UPLOADED ? 'uploaded' : 'pending';
     }
-    catch {
-      return false;
+    catch (error) {
+      return isAppError(error, AppErrorCode.BACKUP_NOT_FOUND) ? 'gone' : 'pending';
     }
   }
 

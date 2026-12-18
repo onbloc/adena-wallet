@@ -372,6 +372,58 @@ describe('CloudBackupService pruning after a deferred upload', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it('prunes once the previous version finishes uploading after the new one was confirmed', async () => {
+    let clock = 1_700_000_000_000;
+    const { container, cloudBackupStore: store, keyValueStore } = createTestContainer({ now: () => clock, cloudBackup: { backgroundUploads: true } });
+    const backup = container.cloudBackupService;
+
+    await container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+
+    // Revision 1 is uploaded, revision 2 is still uploading, and revision 3 uploads first.
+    for (const revision of [1, 2, 3]) {
+      clock += 1000;
+      await create({ container });
+
+      if (revision === 1) {
+        store.finishUpload(nameOf(store, 1));
+        await backup.getStatus();
+      }
+    }
+
+    store.finishUpload(nameOf(store, 3));
+    await check(backup);
+    expect(revisionsIn(store)).toEqual([1, 2, 3]);
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).toHaveProperty('previousFiles');
+
+    store.finishUpload(nameOf(store, 2));
+    await check(backup);
+    expect(revisionsIn(store)).toEqual([2, 3]);
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('previousFiles');
+  });
+
+  it('retries the pruning when the upload check of the previous version fails only now', async () => {
+    const { backup, store, keyValueStore } = await setup();
+    const second = nameOf(store, 2);
+    const uploadStatus = store.uploadStatus.bind(store);
+
+    store.finishUpload(nameOf(store, 3));
+    jest.spyOn(store, 'uploadStatus').mockImplementation(async (name) => {
+      if (name === second) {
+        throw new AppError(AppErrorCode.NETWORK_ERROR);
+      }
+
+      return uploadStatus(name);
+    });
+    await check(backup);
+    expect(revisionsIn(store)).toEqual([1, 2, 3]);
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).toHaveProperty('previousFiles');
+    jest.restoreAllMocks();
+
+    await check(backup);
+    expect(revisionsIn(store)).toEqual([2, 3]);
+    expect(JSON.parse(keyValueStore.getString(StorageKey.CLOUD_BACKUP)!)).not.toHaveProperty('previousFiles');
+  });
+
   it('keeps the last uploaded version when the one before it disappears before the pruning', async () => {
     const { backup, store } = await setup();
 
