@@ -6,6 +6,7 @@ import {
   effectiveSlippage,
   encodeRoutes,
   estimatePriceImpact,
+  exactOutMinimum,
   exactOutTarget,
   hopCount,
   isRawAmount,
@@ -17,6 +18,7 @@ import {
   swapLimits,
   SwapQuote,
   SwapQuoteSource,
+  SwapRoute,
   SwapSettings,
   SwapToken,
   SwapType,
@@ -263,7 +265,7 @@ export class SwapService {
       try {
         const dry = await repository.drySwap(network, config, { ...request, ...encoded });
 
-        if (!this.fills(exactType, amount, dry, hopCount(candidate.routes))) {
+        if (!this.fills(exactType, amount, dry, candidate.routes, output.isNative)) {
           return null;
         }
 
@@ -313,9 +315,9 @@ export class SwapService {
     };
   }
 
-  // Exact-in must consume the whole input (a partial fill means no liquidity); exact-out must deliver
-  // the target within the router's one-unit-per-hop tolerance.
-  private fills(exactType: SwapType, amount: string, dry: { amountIn: string; amountOut: string }, hops: number): boolean {
+  // Exact-in must consume the whole input (a partial fill means no liquidity). Exact-out may land within the router's
+  // one-unit-per-hop tolerance of the target; a native output is also refused below what its Withdraw unwraps.
+  private fills(exactType: SwapType, amount: string, dry: { amountIn: string; amountOut: string }, routes: SwapRoute[], unwraps: boolean): boolean {
     if (BigInt(dry.amountIn) <= 0n || BigInt(dry.amountOut) <= 0n) {
       return false;
     }
@@ -324,9 +326,11 @@ export class SwapService {
       return dry.amountIn === amount;
     }
 
-    const diff = BigInt(dry.amountOut) - BigInt(amount);
+    const tolerance = BigInt(hopCount(routes));
+    const floor = unwraps ? BigInt(exactOutMinimum(amount, routes)) : BigInt(amount) - tolerance;
+    const delivered = BigInt(dry.amountOut);
 
-    return (diff < 0n ? -diff : diff) <= BigInt(hops);
+    return delivered >= floor && delivered - BigInt(amount) <= tolerance;
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
@@ -503,7 +507,7 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The route can no longer fill this swap. Review a new quote.', { cause: error });
     });
     const moved = exactOut
-      ? !this.fills(quote.exactType, exactOutTarget(quote), dry, hopCount(quote.routes)) || BigInt(dry.amountIn) > BigInt(prepared.maxAmountIn)
+      ? !this.fills(quote.exactType, exactOutTarget(quote), dry, quote.routes, prepared.output.isNative) || BigInt(dry.amountIn) > BigInt(prepared.maxAmountIn)
       : dry.amountIn !== quote.amountIn || BigInt(dry.amountOut) < BigInt(prepared.minAmountOut);
 
     if (moved) {

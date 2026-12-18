@@ -158,9 +158,11 @@ export const maxAmountIn = (amountIn: string, slippageBps: number): string => {
 
 export const hopCount = (routes: SwapRoute[]): number => routes.reduce((total, route) => total + route.hops.length, 0);
 
-// EXACT_OUT may deliver up to one unit per hop less than requested (router rounding tolerance).
+// What EXACT_OUT is sure to deliver. Single-pool routes deliver the request exactly (the router nets its fee back to
+// it); a multi-hop route runs its later hops exact-in, so the router's one-unit-per-hop tolerance applies.
 export const exactOutMinimum = (amountOut: string, routes: SwapRoute[]): string => {
-  const min = assertPositiveRaw(amountOut, 'amount out') - BigInt(hopCount(routes));
+  const tolerance = routes.every(route => route.hops.length === 1) ? 0 : hopCount(routes);
+  const min = assertPositiveRaw(amountOut, 'amount out') - BigInt(tolerance);
 
   return (min > 0n ? min : 1n).toString();
 };
