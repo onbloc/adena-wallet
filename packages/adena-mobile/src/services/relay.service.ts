@@ -27,6 +27,7 @@ import {
   RelayPairing,
   RelayProposal,
   RelayTtl,
+  sessionDeleteTtl,
 } from '../relay/relay-protocol';
 import { RelayOutboxEntry, RelaySession, RelaySessionRepository } from '../repositories/relay-session.repository';
 import { randomBytes } from '../utils/id';
@@ -814,8 +815,15 @@ export class RelayService {
     }
   }
 
+  // An expired session is already over for the dApp, so it gets no notice.
   private sendSessionDelete(session: RelaySession): Promise<void> {
-    return this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, RelayTtl.SESSION_DELETE);
+    const now = this.now();
+
+    if (session.expiresAt <= now) {
+      return Promise.resolve();
+    }
+
+    return this.send(session, { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomBytes(16)) }, sessionDeleteTtl(session.expiresAt, now));
   }
 
   private send(session: RelaySession, body: Record<string, unknown>, ttl: number): Promise<void> {

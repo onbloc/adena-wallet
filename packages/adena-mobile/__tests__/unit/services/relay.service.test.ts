@@ -13,6 +13,7 @@ const addpkg = (body: string) => [{
 }];
 
 let client: RelayHarness['client'];
+let clock: RelayHarness['clock'];
 let connectedApps: RelayHarness['connectedApps'];
 let repository: RelayHarness['repository'];
 let service: RelayHarness['service'];
@@ -20,7 +21,7 @@ let received: RelayHarness['received'];
 let connect: RelayHarness['connect'];
 
 beforeEach(() => {
-  ({ client, connectedApps, repository, service, received, connect } = createRelayHarness());
+  ({ client, clock, connectedApps, repository, service, received, connect } = createRelayHarness());
 });
 
 // Clears a pending rate-limit retry.
@@ -53,6 +54,8 @@ describe('RelayService', () => {
       id: 'p1',
       response: { requestId: 'p1', status: 'success', data: { address: 'g1me' } },
     });
+    expect(client.published.filter(item => item.topic === dapp.pairingTopic).map(item => item.options)).toEqual([{ ttl: 300 }]);
+    expect(client.published.filter(item => item.topic === sessionTopic).map(item => item.options)).toEqual([{ ttl: 300 }]);
     expect(service.getTopics()).toEqual([sessionTopic]);
     expect(client.topics).toEqual([sessionTopic]);
     expect(repository.getSessions()[0]).toMatchObject({ topic: sessionTopic, origin: ORIGIN, accountId: 'acc1' });
@@ -110,7 +113,7 @@ describe('RelayService', () => {
       id: 'r1',
       response: { requestId: 'r1', status: 'success', data: { hash: 'H' } },
     });
-    expect(client.published.at(-1)?.options).toEqual({ ttl: 3600 });
+    expect(client.published.at(-1)?.options).toEqual({ ttl: 300 });
     expect(client.acked).toContain('m-req');
   });
 
@@ -166,7 +169,8 @@ describe('RelayService', () => {
     expect(service.getTopics()).toHaveLength(MAX_RELAY_SESSIONS);
     expect(service.getTopics()).toContain(sessionTopic);
     expect(service.getTopics()).not.toContain(sessions[0].topic);
-    expect(client.published.some(item => item.topic === sessions[0].topic && item.options.ttl === 604800)).toBe(true);
+    // Kept on the relay for the rest of the ended session.
+    expect(client.ttlsOn(sessions[0].topic, Buffer.from(sessions[0].key, 'hex'), 'session_delete')).toEqual([60]);
   });
 
   it('tells every app and forgets all sessions on a factory reset', async () => {
@@ -230,6 +234,7 @@ describe('RelayService', () => {
     const response = client.lastOn(dapp.pairingTopic, dapp.pairingKey);
 
     expect(response).toEqual({ type: 'pair_response', id: 'p1', response: { requestId: 'p1', status: 'failure', error: { code: 'USER_REJECTED', message: 'no' } } });
+    expect(client.published.filter(item => item.topic === dapp.pairingTopic).map(item => item.options)).toEqual([{ ttl: 300 }]);
     expect(repository.getSessions()).toEqual([]);
     expect(client.topics).toEqual([]);
   });
@@ -363,13 +368,13 @@ describe('RelayService', () => {
   });
 
   it('forgets expired sessions on start', async () => {
-    const { sessionTopic } = await connect();
+    const { sessionKey, sessionTopic } = await connect();
     const later = new RelayService(repository, client, connectedApps, {} as AccountService, () => NOW + 8 * 24 * 60 * 60 * 1000);
 
     expect(later.getTopics()).toEqual([]);
     later.start();
     expect(repository.getSessions()).toEqual([]);
-    expect(client.published.some(item => item.topic === sessionTopic && item.options.ttl === 604800)).toBe(false);
+    expect(client.ttlsOn(sessionTopic, sessionKey, 'session_delete')).toEqual([]);
   });
 
   it('refuses to pair without a relay', async () => {
@@ -522,6 +527,32 @@ describe('RelayService: a pairing whose answer cannot be sent', () => {
       requestId: 'p1', status: DappResponseStatus.FAILURE, error: { code: 'USER_REJECTED', message: 'no' },
     }))).resolves.toBe(true);
     expect(repository.getSessions()).toEqual([]);
+  });
+});
+
+describe('RelayService: session_delete lifetime', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const ends: Record<string, () => Promise<unknown>> = {
+    'a disconnect': async () => {
+      connectedApps.disconnect(ORIGIN);
+      await Promise.resolve();
+    },
+    'a new pairing of the same app': () => connect(),
+    'a factory reset': () => service.reset(),
+  };
+
+  it.each(Object.keys(ends).flatMap(end => [
+    [end, 'right after it was made', 0, [604800]],
+    [end, '6 days in', 6 * DAY, [86400]],
+    [end, '3 s before it expires', 7 * DAY - 3000, [10]],
+    [end, 'once it has expired', 7 * DAY, []],
+  ]))('keeps the notice of %s %s for the rest of the session', async (end, _, elapsed, ttls) => {
+    const { sessionKey, sessionTopic } = await connect();
+
+    clock.now = NOW + (elapsed as number);
+    await ends[end as string]();
+
+    expect(client.ttlsOn(sessionTopic, sessionKey, 'session_delete')).toEqual(ttls);
   });
 });
 

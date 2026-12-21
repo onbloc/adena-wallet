@@ -174,7 +174,12 @@ socket.addEventListener('open', async () => {
   }
 
   if (!has('keep')) {
-    await call('publish', { topic: sessionTopic, ttl: 604800, message: seal(sessionKey, { type: 'session_delete', id: `delete-${Date.now()}` }) });
+    // session_delete lives as long as the session it ends, within the relay's 10 s - 7 day range.
+    const ttl = Number.isSafeInteger(paired.expiresAt)
+      ? Math.min(604800, Math.max(10, Math.ceil((paired.expiresAt - Date.now()) / 1000)))
+      : 604800;
+
+    await call('publish', { topic: sessionTopic, ttl, message: seal(sessionKey, { type: 'session_delete', id: `delete-${Date.now()}` }) });
   }
 
   process.exit(0);
