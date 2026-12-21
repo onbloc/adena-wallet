@@ -4,6 +4,7 @@ import { ImportMethodScreen } from '../../../../src/containers/onboarding/import
 import { SelectAccountsScreen } from '../../../../src/containers/onboarding/select-accounts-screen';
 import { WelcomeScreen } from '../../../../src/containers/onboarding/welcome-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
+import { AFTER_WALLET_SETUP } from '../../../../src/navigation/onboarding-routes';
 import { CloudBackupFile } from '../../../../src/repositories/cloud-backup/cloud-backup-store';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { renderScreen, resetStores, setupWallet, TestEnv } from '../../../helpers/render-screen';
@@ -324,7 +325,7 @@ describe('Select accounts while the cloud check is pending', () => {
     await pressContinue();
     await act(async () => check.resolve(false));
     await settleAll();
-    expect(navigation.navigate.mock.calls).toEqual([['ProtectWallet']]);
+    expect(navigation.navigate.mock.calls).toEqual([[AFTER_WALLET_SETUP]]);
   });
 
   it('keeps the selection made at Continue while waiting', async () => {
