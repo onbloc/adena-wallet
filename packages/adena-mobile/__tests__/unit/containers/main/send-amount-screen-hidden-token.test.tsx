@@ -15,6 +15,7 @@ import { usePendingBroadcastStore } from '../../../../src/stores/pending-broadca
 import { useToastStore } from '../../../../src/stores/toast.store';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 import { createMockNavigation } from '../../../helpers/render-screen';
+import { createSettlementFeed } from '../../../helpers/stack-navigation';
 
 jest.mock('../../../../src/hooks/use-wallet-assets', () => ({ useWalletAssets: jest.fn() }));
 
@@ -57,6 +58,8 @@ const setup = async (allTokens?: ManagedToken[], getBalances?: () => Promise<Rec
     assertSufficientFunds: jest.fn(async (..._args: unknown[]) => undefined),
     signAndBroadcast: jest.fn(async (..._args: unknown[]): Promise<BroadcastResult> => ({ hash: 'h', height: '1', committed: true })),
     reconcilePending: jest.fn(async () => ({ status: 'pending', settled: [] })),
+    onPendingSettled: createSettlementFeed().onPendingSettled,
+    verifyReplacement: jest.fn((target?: unknown) => target),
   };
   const tokenService = { getBalances: jest.fn(getBalances ?? (async (..._args: unknown[]) => ({ [HIDDEN.id]: '5000000' }))) };
   const { Wrapper } = createWrapper({
