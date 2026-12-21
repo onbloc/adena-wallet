@@ -82,6 +82,57 @@ describe('SwapSettingsSheet', () => {
     expect(onSelectCustom).toHaveBeenCalledTimes(1);
   });
 
+  const pressStep = async (testID: string, slippageText: string, slippagePlaceholder?: string): Promise<jest.Mock> => {
+    const onChangeSlippage = jest.fn();
+
+    await renderSheet({ autoSlippage: false, slippageText, slippagePlaceholder, onChangeSlippage, initialView: 'slippage' });
+    await fireEvent.press(screen.getByTestId(testID));
+
+    return onChangeSlippage;
+  };
+
+  it.each([
+    ['0.05', undefined, '0.01'],
+    ['0.1', undefined, '0.01'],
+    ['0.11', undefined, '0.01'],
+    ['0.15', undefined, '0.05'],
+    ['0.3', undefined, '0.2'],
+    ['0.01', undefined, '0.01'],
+    ['', '0.05', '0.01'],
+    ['50', undefined, '49.9'],
+    ['99', undefined, '50'],
+  ])('decreases %p (placeholder %p) to %p, never above the current value', async (text, placeholder, expected) => {
+    const onChangeSlippage = await pressStep('swap-settings-slippage-decrease', text, placeholder);
+
+    expect(onChangeSlippage).toHaveBeenCalledTimes(1);
+    expect(onChangeSlippage).toHaveBeenLastCalledWith(expected);
+  });
+
+  it.each(['0', '0.00', '0.005'])('leaves %p alone on decrease instead of raising it to the minimum', async (text) => {
+    const onChangeSlippage = await pressStep('swap-settings-slippage-decrease', text);
+
+    expect(onChangeSlippage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['0', '0.1'],
+    ['0.01', '0.11'],
+    ['0.05', '0.15'],
+    ['0.2', '0.3'],
+    ['49.95', '50'],
+    ['50', '50'],
+  ])('increases %p to %p', async (text, expected) => {
+    const onChangeSlippage = await pressStep('swap-settings-slippage-increase', text);
+
+    expect(onChangeSlippage).toHaveBeenLastCalledWith(expected);
+  });
+
+  it.each(['50.5', '99'])('leaves %p alone on increase instead of lowering it to the maximum', async (text) => {
+    const onChangeSlippage = await pressStep('swap-settings-slippage-increase', text);
+
+    expect(onChangeSlippage).not.toHaveBeenCalled();
+  });
+
   it('closes the whole sheet from the slippage editor', async () => {
     const onClose = jest.fn();
 

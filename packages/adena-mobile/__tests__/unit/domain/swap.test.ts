@@ -10,6 +10,7 @@ import {
   minAmountOut,
   routerFeeOf,
   slippageToBps,
+  stepSlippage,
   swapDeadline,
   swapLimits,
   SwapRoute,
@@ -141,5 +142,53 @@ describe('swap math', () => {
     expect(estimatePriceImpact([{ percent: 100, hops: [{ tokenIn: WUGNOT, tokenOut: GNS, fee: 3000 }] }], '1', '1', 0)).toBeNull();
     // EXACT_OUT: the mid price needs 4,006,010 / 4.1 = 977,076 for the 4 GNS; paying 980,000 is about -0.30%.
     expect(estimatePriceImpact([{ percent: 100, hops: [{ tokenIn: WUGNOT, tokenOut: GNS, fee: 3000, midPrice: '4.1' }] }], '980000', '4000000', 15, 'EXACT_OUT')).toBeCloseTo(-0.298, 2);
+  });
+});
+
+describe('stepSlippage', () => {
+  // Every two-decimal value in range, plus out-of-range values a user can type (the field allows up to 99.99).
+  const inRange = Array.from({ length: 5000 }, (_, i) => (i + 1) / 100);
+  const typed = [0, 0.001, 0.005, 0.009, 50.01, 50.5, 99, 99.99];
+
+  it.each([-1, 1] as const)('never moves a value against the direction (%p) and lands on a valid two-decimal slippage', (direction) => {
+    [...inRange, ...typed].forEach((current) => {
+      const next = stepSlippage(current, direction);
+
+      if (next === null) {
+        return;
+      }
+
+      expect(isValidSlippage(next)).toBe(true);
+      expect((next - current) * direction).toBeGreaterThanOrEqual(0);
+      expect(Math.round(next * 100) / 100).toBe(next);
+    });
+  });
+
+  it('steps by 0.1 inside the range and stops at the limits', () => {
+    inRange.forEach((current) => {
+      const down = Math.round((current - 0.1) * 100) / 100;
+      const up = Math.round((current + 0.1) * 100) / 100;
+
+      expect(stepSlippage(current, -1)).toBe(Math.max(0.01, down));
+      expect(stepSlippage(current, 1)).toBe(Math.min(50, up));
+    });
+  });
+
+  it('lowers the low end to the 0.01 minimum instead of raising it', () => {
+    expect(stepSlippage(0.05, -1)).toBe(0.01);
+    expect(stepSlippage(0.1, -1)).toBe(0.01);
+    expect(stepSlippage(0.15, -1)).toBe(0.05);
+    expect(stepSlippage(0.01, -1)).toBe(0.01);
+    expect(stepSlippage(0.3, -1)).toBe(0.2);
+    expect(stepSlippage(0.01, 1)).toBe(0.11);
+  });
+
+  it('does not move out-of-range values the wrong way', () => {
+    [0, 0.005].forEach(current => expect(stepSlippage(current, -1)).toBeNull());
+    [50.5, 99].forEach(current => expect(stepSlippage(current, 1)).toBeNull());
+    expect(stepSlippage(0, 1)).toBe(0.1);
+    expect(stepSlippage(0.005, 1)).toBe(0.11);
+    expect(stepSlippage(99, -1)).toBe(50);
+    expect(stepSlippage(50, 1)).toBe(50);
   });
 });

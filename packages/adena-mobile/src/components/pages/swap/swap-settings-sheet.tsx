@@ -1,6 +1,7 @@
 import React, { ReactElement, useRef, useState } from 'react';
 import { Pressable, PressableStateCallbackType, ScrollView, StyleProp, TextInput, TextInputInstance, View, ViewStyle } from 'react-native';
 
+import { stepSlippage } from '../../../domain/swap';
 import { useThemeColors } from '../../../theme';
 import { Button, IconButton, Text } from '../../atoms';
 import { BottomSheet, InlineAlert } from '../../molecules';
@@ -33,17 +34,6 @@ export interface SwapSettingsSheetProps {
 export type SwapSettingsView = 'main' | 'slippage';
 
 const TITLES: Record<SwapSettingsView, string> = { main: 'Swap settings', slippage: 'Slippage Settings' };
-
-const SLIPPAGE_STEP = 0.1;
-const SLIPPAGE_MIN = 0.1;
-const SLIPPAGE_MAX = 50;
-
-// The value -/+ start from: the draft custom value, or Auto's.
-const steppedSlippage = (current: number, direction: 1 | -1): string => {
-  const next = Math.min(SLIPPAGE_MAX, Math.max(SLIPPAGE_MIN, Math.round((current + direction * SLIPPAGE_STEP) * 100) / 100));
-
-  return String(next);
-};
 
 const parsePercentLabel = (label: string): number => Number(label.replace(/%/g, '').replace(',', '.')) || 0;
 
@@ -102,10 +92,14 @@ export const SwapSettingsSheet = (props: SwapSettingsSheetProps): ReactElement =
     props.onChangeSlippage(value);
   };
 
+  // -/+ start from the draft custom value, or Auto's.
   const step = (direction: 1 | -1): void => {
     const current = props.autoSlippage ? autoValue : parsePercentLabel(props.slippageText || props.slippagePlaceholder || props.autoSlippageLabel);
+    const next = stepSlippage(current, direction);
 
-    changeSlippage(steppedSlippage(current, direction));
+    if (next !== null) {
+      changeSlippage(String(next));
+    }
   };
 
   return (
