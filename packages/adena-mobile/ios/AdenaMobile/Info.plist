@@ -47,6 +47,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Adena uses Bluetooth to connect to your Ledger hardware wallet.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Adena uses the camera to scan wallet address QR codes.</string>
 	<key>NSFaceIDUsageDescription</key>

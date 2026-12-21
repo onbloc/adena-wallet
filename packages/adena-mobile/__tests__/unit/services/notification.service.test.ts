@@ -4,11 +4,26 @@ import { fromBase64, toBech32, toHex } from '@cosmjs/encoding';
 import { buildSubscriptionProofMessage, NotificationPermission } from '../../../src/domain/notification';
 import { HttpStatusError } from '../../../src/infrastructure/http/http-client';
 import { DeviceRegistration, NotificationRegistrationApi } from '../../../src/infrastructure/http/notification-api.client';
+import { StorageKey } from '../../../src/migration/storage-keys';
 import { DeviceIdentity, StorageNotificationSettingRepository } from '../../../src/repositories/notification-setting.repository';
 import { NotificationService, PushMessaging } from '../../../src/services/notification.service';
 import { KeyringSubscriptionSigner } from '../../../src/services/subscription-signer';
+import { readJson, writeJson } from '../../../src/storage/key-value-store';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
+
+let mockAppEnv: 'dev' | 'prd' = 'dev';
+
+jest.mock('../../../src/config/endpoints', () => {
+  const actual = jest.requireActual('../../../src/config/endpoints');
+
+  return {
+    ...actual,
+    get APP_ENV() {
+      return mockAppEnv;
+    },
+  };
+});
 
 const createMessaging = (initial: NotificationPermission = NotificationPermission.NOT_DETERMINED) => {
   let permission = initial;
@@ -74,23 +89,27 @@ describe('NotificationService', () => {
     const TOPIC_A = 'a'.repeat(64);
     const TOPIC_B = 'b'.repeat(64);
 
-    it('registers connected web app topics with no activity while notifications are off', async () => {
+    it('registers no connected web app topics while notifications are off', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.sync();
+      expect(api.register).not.toHaveBeenCalled();
+    });
+
+    it('drops the topics when notifications are turned off', async () => {
       let topics = [TOPIC_B, TOPIC_A, TOPIC_B];
       const { service, registrations, api } = await setup(NotificationPermission.GRANTED, () => topics);
 
-      await service.sync();
-      expect(registrations.at(-1)?.registration).toEqual({
-        token: 'token-1',
-        platform: 'android',
-        subscriptions: [],
-        topics: [],
-        relayTopics: [TOPIC_A, TOPIC_B],
-        locale: 'en',
-      });
+      await service.setEnabled(true);
+      expect(registrations.at(-1)?.registration.relayTopics).toEqual([TOPIC_A, TOPIC_B]);
 
-      topics = [];
-      await service.sync();
+      await service.setEnabled(false);
       expect(api.unregister).toHaveBeenCalledTimes(1);
+
+      // A session added while off does not register the device again.
+      topics = [TOPIC_A, TOPIC_B, 'c'.repeat(64)];
+      await service.sync();
+      expect(api.register).toHaveBeenCalledTimes(1);
     });
 
     it('adds the topics to an enabled registration', async () => {
@@ -99,6 +118,94 @@ describe('NotificationService', () => {
       await service.setEnabled(true);
       expect(registrations.at(-1)?.registration).toMatchObject({ topics: ['received', 'sent', 'swap'], relayTopics: [TOPIC_A] });
       expect(registrations.at(-1)?.registration.subscriptions).toHaveLength(1);
+    });
+
+    it('reports the removal as pending until a failed unregister succeeds on a later sync', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn();
+
+      await service.setEnabled(true);
+      service.subscribe(listener);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+      expect(service.getSettings().enabled).toBe(false);
+      expect(service.isRemovalPending()).toBe(true);
+
+      listener.mockClear();
+      await service.sync();
+      expect(api.unregister).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+      expect(listener).toHaveBeenCalled();
+      expect(api.register).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends nothing when turned off while the first registration is being built', async () => {
+      const { service, push, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      let releaseToken: (token: string) => void = () => undefined;
+
+      push.messaging.getToken = () => new Promise(resolve => (releaseToken = resolve));
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      const disabling = service.setEnabled(false);
+
+      releaseToken('token-1');
+      await enabling;
+      await disabling;
+
+      expect(api.register).not.toHaveBeenCalled();
+      expect(api.unregister).not.toHaveBeenCalled();
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
+    it('keeps the removal pending when turned off during the PUT and the DELETE fails', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+      const listener = jest.fn(() => service.isRemovalPending());
+      let finishPut: () => void = () => undefined;
+
+      (api.register as jest.Mock).mockImplementationOnce(() => new Promise<void>(resolve => (finishPut = resolve)));
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      service.subscribe(listener);
+      const enabling = service.setEnabled(true);
+
+      await new Promise(resolve => setImmediate(resolve));
+      expect(api.register).toHaveBeenCalledTimes(1);
+      const disabling = service.setEnabled(false);
+
+      finishPut();
+      await enabling;
+      await expect(disabling).rejects.toThrow('offline');
+
+      expect(service.isRemovalPending()).toBe(true);
+      // The settings screen read the pending state on its last notification.
+      expect(listener.mock.results.at(-1)?.value).toBe(true);
+    });
+
+    it('registers again when turned back on after a DELETE whose answer was lost', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      await service.setEnabled(true);
+      // The server removed the device, but the client only saw a timeout.
+      api.unregister.mockRejectedValueOnce(new Error('timeout'));
+      await expect(service.setEnabled(false)).rejects.toThrow('timeout');
+      expect(service.isRemovalPending()).toBe(true);
+
+      await service.setEnabled(true);
+      expect(api.register).toHaveBeenCalledTimes(2);
+      expect(service.isRemovalPending()).toBe(false);
+    });
+
+    it('is not pending once turned back on, or when nothing was registered', async () => {
+      const { service, api } = await setup(NotificationPermission.GRANTED, () => [TOPIC_A]);
+
+      expect(service.isRemovalPending()).toBe(false);
+      await service.setEnabled(true);
+      api.unregister.mockRejectedValueOnce(new Error('offline'));
+      await expect(service.setEnabled(false)).rejects.toThrow('offline');
+
+      await service.setEnabled(true);
+      expect(service.isRemovalPending()).toBe(false);
     });
 
     it('needs push permission', async () => {
@@ -218,15 +325,12 @@ describe('NotificationService', () => {
     expect(api.register).not.toHaveBeenCalled();
   });
 
-  describe('in a release build', () => {
-    const globals = globalThis as { __DEV__?: boolean };
-    const dev = globals.__DEV__;
-
+  describe('on the prd push server', () => {
     beforeEach(() => {
-      globals.__DEV__ = false;
+      mockAppEnv = 'prd';
     });
     afterEach(() => {
-      globals.__DEV__ = dev;
+      mockAppEnv = 'dev';
     });
 
     it('registers no address on a chain the push server does not follow', async () => {
@@ -237,6 +341,28 @@ describe('NotificationService', () => {
       await service.setEnabled(true);
       expect(registrations).toHaveLength(1);
       expect(registrations[0].registration.subscriptions).toEqual([]);
+    });
+  });
+
+  describe('in a qa upload (release build on the dev push server)', () => {
+    const globals = globalThis as { __DEV__?: boolean };
+    const dev = globals.__DEV__;
+
+    beforeEach(() => {
+      globals.__DEV__ = false;
+    });
+    afterEach(() => {
+      globals.__DEV__ = dev;
+    });
+
+    it('subscribes on the test networks the dev server follows', async () => {
+      const { service, registrations, container } = await setup();
+      const testnet = container.networkService.getNetworks().find(network => network.chainId === 'onyx-1');
+
+      container.networkService.selectNetwork(testnet!.id);
+      await service.setEnabled(true);
+      expect(registrations).toHaveLength(1);
+      expect(registrations[0].registration.subscriptions.map(subscription => subscription.chainId)).toEqual(['onyx-1']);
     });
   });
 
@@ -273,6 +399,38 @@ describe('NotificationService', () => {
     await service.sync();
     expect(registrations).toHaveLength(2);
     expect(registrations[1].registration.token).toBe('token-2');
+  });
+
+  it('registers again when the same install and token move to another push server', async () => {
+    const { service, registrations } = await setup();
+
+    await service.setEnabled(true);
+    expect(registrations).toHaveLength(1);
+
+    mockAppEnv = 'prd';
+
+    try {
+      await service.sync();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+
+    expect(registrations).toHaveLength(2);
+    expect(registrations[1].id).toBe(registrations[0].id);
+  });
+
+  it('registers again when the stored fingerprint predates the server key', async () => {
+    const { service, store, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const repository = new StorageNotificationSettingRepository(store);
+    const { server, ...legacy } = JSON.parse(repository.getSyncedFingerprint()!);
+
+    expect(server).toBeDefined();
+    repository.setSyncedFingerprint(JSON.stringify(legacy));
+    await service.sync();
+    expect(registrations).toHaveLength(2);
   });
 
   it('unregisters when turned off or when the OS permission is revoked', async () => {
@@ -421,6 +579,81 @@ describe('NotificationService', () => {
 
     await service.setEnabled(false);
     expect(api.unregister).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('NotificationService after an update to a build on another push server', () => {
+  // FCM issues a new token once the old one is deleted.
+  const rotateOnDelete = (push: Awaited<ReturnType<typeof setup>>['push']) => {
+    push.messaging.deleteToken = jest.fn(async () => {
+      push.messaging.token = `${push.messaging.token}-next`;
+    });
+    return push.messaging.deleteToken as jest.Mock;
+  };
+  const onPrd = async (run: () => Promise<unknown>) => {
+    mockAppEnv = 'prd';
+
+    try {
+      await run();
+    }
+    finally {
+      mockAppEnv = 'dev';
+    }
+  };
+
+  it('drops the token the old server holds before registering on the new one', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.sync());
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(deleteToken.mock.invocationCallOrder[0]).toBeLessThan((api.register as jest.Mock).mock.invocationCallOrder[1]);
+    expect(registrations.map(item => item.registration.token)).toEqual(['token-1', 'token-1-next']);
+
+    // Turning off on the new build removes the only registration that still has a live token.
+    await onPrd(() => service.setEnabled(false));
+    expect(api.unregister).toHaveBeenCalledTimes(1);
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the old token when notifications are turned off before any sync on the new build', async () => {
+    const { service, push, api, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await onPrd(() => service.setEnabled(false));
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(api.unregister).not.toHaveBeenCalled();
+    expect(registrations).toHaveLength(1);
+  });
+
+  it('treats a registration saved without its server as one on another server', async () => {
+    const { service, store, push, registrations } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    const { registeredServer, ...legacy } = readJson<Record<string, unknown>>(store, StorageKey.NOTIFICATIONS)!;
+
+    expect(registeredServer).toBeDefined();
+    writeJson(store, StorageKey.NOTIFICATIONS, legacy);
+    await service.sync();
+
+    expect(deleteToken).toHaveBeenCalledTimes(1);
+    expect(registrations).toHaveLength(2);
+  });
+
+  it('keeps the token while the server stays the same', async () => {
+    const { service, push } = await setup();
+    const deleteToken = rotateOnDelete(push);
+
+    await service.setEnabled(true);
+    await service.setTopic('sent', false);
+    await service.setEnabled(false);
+
+    expect(deleteToken).not.toHaveBeenCalled();
   });
 });
 

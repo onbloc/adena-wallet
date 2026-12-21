@@ -103,7 +103,7 @@ describe('SendNftScreen', () => {
     await review();
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await fireEvent(screen.getByText('Review NFT transfer'), 'accessibilityEscape');
     await waitFor(() => expect(screen.queryByText('Review NFT transfer')).toBeNull());
     // Reviewed again before the first prompt settles: that prompt must not send this one either.
     await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
@@ -127,7 +127,7 @@ describe('SendNftScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Confirm send' }));
     expect(await screen.findByText('out of gas')).toBeTruthy();
 
-    await fireEvent.press(screen.getAllByRole('button', { name: 'Close' }).at(-1)!);
+    await fireEvent(screen.getByText('Review NFT transfer'), 'accessibilityEscape');
     await waitFor(() => expect(screen.queryByText('out of gas')).toBeNull());
   });
 

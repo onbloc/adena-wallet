@@ -22,6 +22,12 @@ describe('pickProfilePhoto', () => {
     }));
   });
 
+  it('maps the iOS "image/jpg" type to image/jpeg so the saved photo passes validation', async () => {
+    launchMock.mockResolvedValue({ assets: [{ base64: 'QUJD', type: 'image/jpg' }] });
+
+    await expect(pickProfilePhoto()).resolves.toBe('data:image/jpeg;base64,QUJD');
+  });
+
   it('defaults the type to JPEG and returns null when canceled', async () => {
     launchMock.mockResolvedValueOnce({ assets: [{ base64: 'QUJD' }] });
     launchMock.mockResolvedValueOnce({ didCancel: true });

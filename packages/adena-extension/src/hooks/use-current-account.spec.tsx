@@ -9,13 +9,11 @@ import type { Mock } from 'vitest';
 import { useChain } from './use-chain';
 import { useAdenaContext, useWalletContext } from './use-context';
 import { useCurrentAccount } from './use-current-account';
-import { useEvent } from './use-event';
 import { useNetwork } from './use-network';
 import { useSessions } from './use-sessions';
 
 vi.mock('./use-chain', () => ({ useChain: vi.fn() }));
 vi.mock('./use-context', () => ({ useAdenaContext: vi.fn(), useWalletContext: vi.fn() }));
-vi.mock('./use-event', () => ({ useEvent: vi.fn() }));
 vi.mock('./use-network', () => ({ useNetwork: vi.fn() }));
 vi.mock('./use-sessions', () => ({ useSessions: vi.fn() }));
 
@@ -55,7 +53,6 @@ describe('useCurrentAccount address split for session accounts', () => {
     (useAdenaContext as Mock).mockReturnValue({ accountService: {} });
     (useWalletContext as Mock).mockReturnValue({ wallet: null });
     (useNetwork as Mock).mockReturnValue({ currentNetwork: { chainId: 'test-13' } });
-    (useEvent as Mock).mockReturnValue({ dispatchEvent: vi.fn() });
   });
 
   it('an ACTIVE session funds from, and shows the balance of, the master', async () => {

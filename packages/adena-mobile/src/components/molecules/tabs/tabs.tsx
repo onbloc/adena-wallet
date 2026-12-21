@@ -44,7 +44,7 @@ export const Tabs = <T extends string>({ items, selected, onSelect, fill = false
             onPress={handlePress}
             style={[styles.tab, fill && styles.tabFill, active && styles.active]}
           >
-            <Text variant='body' color={item.disabled ? 'disabled' : active ? 'primary' : 'secondary'} style={active ? styles.activeLabel : styles.label}>
+            <Text variant='row' color={item.disabled ? 'disabled' : active ? 'primary' : 'secondary'}>
               {item.label}
             </Text>
           </Pressable>

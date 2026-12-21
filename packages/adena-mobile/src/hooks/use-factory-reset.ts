@@ -10,7 +10,7 @@ import { useToastStore } from '../stores/toast.store';
 
 // Wipes persisted data, caches and client stores, then returns the app to onboarding.
 export const useFactoryReset = (): (() => Promise<void>) => {
-  const { appResetService, walletService, notificationService, relayService } = useContainer();
+  const { appResetService, favoriteService, walletService, notificationService, relayService } = useContainer();
   const queryClient = useQueryClient();
 
   return useCallback(async () => {
@@ -25,6 +25,7 @@ export const useFactoryReset = (): (() => Promise<void>) => {
     }
     catch (error) {
       // The session is already closed and data may be half removed: follow what is actually stored.
+      favoriteService.reset();
       queryClient.clear();
       const status = await walletService.getStatus().catch(() => SessionStatus.LOCKED);
 
@@ -38,10 +39,11 @@ export const useFactoryReset = (): (() => Promise<void>) => {
       throw error;
     }
 
+    favoriteService.reset();
     queryClient.clear();
     useDappRequestStore.setState({ queue: [], active: null, inFlight: false });
     useOnboardingStore.getState().clear();
     useToastStore.getState().dismiss();
     useSessionStore.setState(state => ({ status: SessionStatus.EMPTY, revision: state.revision + 1 }));
-  }, [appResetService, notificationService, queryClient, relayService, walletService]);
+  }, [appResetService, favoriteService, notificationService, queryClient, relayService, walletService]);
 };

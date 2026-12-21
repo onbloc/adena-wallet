@@ -2,39 +2,57 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
+import { isLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
   getSignArbitraryParamsError,
   SIGN_ARBITRARY_NO_ORIGIN_ERROR,
   SIGN_ARBITRARY_SIGNER_MISMATCH_ERROR,
   SIGN_ARBITRARY_UNBOUND_ORIGIN_ERROR,
+  validateArbitraryChainId,
   validateArbitraryOrigin,
+  validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
+import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
 import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
-import { isWatchAccount, KeyAccount } from '../domain/account';
+import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
+import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
+import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
   ProcessedDappRequestRepository,
   ProcessedDappRequestState,
 } from '../repositories/processed-dapp-request.repository';
+import { getDefaultTokensFor } from '../resources';
 import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
 import { NetworkService } from './network.service';
-import { TransactionService } from './transaction.service';
+import { LEDGER_GNO_ONLY_MESSAGE, LEDGER_OVERLAY_MESSAGE, TransactionService } from './transaction.service';
 
 const GAS_WANTED_PATTERN = /^[1-9]\d{0,17}$/;
-// Android package names; anything else from the native side is ignored.
-const PACKAGE_NAME_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i;
 
 // A dApp fee above this multiple of the wallet's estimate is flagged (never blocked).
 export const DAPP_FEE_WARNING_MULTIPLIER = 3;
+
+// Longest an approval waits for earlier txs to be checked on chain; past it the guard decides on what is stored.
+export const DAPP_SETTLE_TIMEOUT_MS = 10_000;
+
+// Resolves when `task` settles or the time is up, whichever comes first; never rejects.
+const settleWithin = (task: Promise<unknown>, timeoutMs: number): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs);
+  });
+
+  return Promise.race([task.then(() => undefined, () => undefined), timeout]).finally(() => clearTimeout(timer));
+};
 
 const duplicateRequest = (): AppError => new AppError(AppErrorCode.DUPLICATE_REQUEST, 'This request is already being handled.');
 
@@ -46,6 +64,18 @@ const failure = (code: string, message: string, data?: Record<string, unknown>):
 const PENDING_MESSAGE = new TransactionPendingError('').message;
 
 const ANSWERED = failure(AppErrorCode.DUPLICATE_REQUEST, 'This request was already answered.');
+
+const UNEXPECTED = failure(AppErrorCode.UNEXPECTED_ERROR, 'The request could not be completed');
+
+// Only AppError messages (written for dApps) are forwarded; anything else stays generic.
+const failureOf = (error: unknown): ResponseBody => {
+  if (!isAppError(error)) {
+    return UNEXPECTED;
+  }
+
+  // An unknown broadcast outcome carries the hash, so the dApp can track the transaction.
+  return failure(error.code, error.message, error instanceof TransactionPendingError ? { hash: error.hash } : undefined);
+};
 
 // What the dApp was (or will be) told, kept so a duplicate gets the same outcome instead of a new prompt.
 const toProcessed = (response: ResponseBody): ProcessedDappRequest => {
@@ -126,12 +156,58 @@ const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was alr
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
   record?.digest !== undefined && record.digest !== contentDigest(request);
 
+// Every record of a relay session request names what it signed, so a reused id is told apart, and keeps the
+// request's deadline, so the record outlives it.
+const recordOf = (request: DappRequest, record: ProcessedDappRequest): ProcessedDappRequest => {
+  const digest = contentDigest(request);
+
+  return { ...record, ...(digest ? { digest } : {}), ...(request.expiresAt !== undefined ? { expiresAt: request.expiresAt } : {}) };
+};
+
 const exceedsEstimate = (requested: TransactionFee, estimated: TransactionFee): boolean => {
   const fee = parseCoin(requested.gasFee);
   const estimate = parseCoin(estimated.gasFee);
 
   return Boolean(fee && estimate && fee.denom === estimate.denom && new BigNumber(estimate.amount).gt(0)
     && new BigNumber(fee.amount).gt(new BigNumber(estimate.amount).times(DAPP_FEE_WARNING_MULTIPLIER)));
+};
+
+// What the messages move out of the signer in `denom`: a bank send's amount, a call/run/package's send.
+// `net` is what leaves for good; `peak` is the most the balance must cover at one point, since a send to the signer
+// is only a temporary debit that the next message can spend again.
+// Counting stops after the first VM message: it may pay the signer back (e.g. a wugnot withdraw), so what later
+// messages send is not known to exceed the starting balance; the simulation already ran them in order.
+const spentIn = (messages: unknown[], denom: string, signer: string): { net: BigNumber; peak: BigNumber } => {
+  let net = new BigNumber(0);
+  let peak = new BigNumber(0);
+
+  for (const message of messages) {
+    const { type, value } = message as { type?: unknown; value?: { amount?: unknown; send?: unknown; to_address?: unknown } };
+    const coins = typeof value?.amount === 'string' ? value.amount : typeof value?.send === 'string' ? value.send : '';
+    let amount = new BigNumber(0);
+
+    for (const coin of coins.split(',')) {
+      const parsed = parseCoin(coin.trim());
+
+      if (parsed?.denom === denom) {
+        amount = amount.plus(parsed.amount);
+      }
+    }
+
+    if (type === GnoMessageType.BANK_MSG_SEND && value?.to_address === signer) {
+      peak = BigNumber.max(peak, net.plus(amount));
+      continue;
+    }
+
+    net = net.plus(amount);
+    peak = BigNumber.max(peak, net);
+
+    if (type !== GnoMessageType.BANK_MSG_SEND) {
+      break;
+    }
+  }
+
+  return { net, peak };
 };
 
 export interface DappRequestContext {
@@ -141,14 +217,19 @@ export interface DappRequestContext {
   address: string;
   // True when the request targets a network other than the selected one.
   requiresNetworkSwitch: boolean;
+  // Set when a signed answer goes back through a link another installed app could open; the review warns about it.
+  unprotectedCallback?: string;
 }
 
-export interface PreparedDappTransaction {
+// Carries the simulated net storage deposit, or storageDepositUnknown when it could not be estimated.
+export interface PreparedDappTransaction extends StorageDepositEstimate {
   draft: TransactionDraft;
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
 }
+
+export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit' | 'storageDepositUnknown'>;
 
 // What the extension checks before showing a sign-arbitrary prompt, with the same reasons.
 const assertSignable = (request: DappSignArbitraryRequest, network: Network, address: string): void => {
@@ -158,6 +239,13 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
 
   if (network.family !== ChainFamily.GNO) {
     throw new AppError(AppErrorCode.UNSUPPORTED_NETWORK, 'Arbitrary message signing is available on Gno networks only');
+  }
+
+  // Signing checks it again; refusing here keeps the user from approving a proof that cannot be signed.
+  const chainIdError = validateArbitraryChainId(network.chainId);
+
+  if (chainIdError) {
+    invalidRequest(chainIdError);
   }
 
   if (!isValidAddress(request.signer, network.addressPrefix)) {
@@ -191,6 +279,24 @@ const assertSignable = (request: DappSignArbitraryRequest, network: Network, add
   }
 };
 
+const assertLedgerSignable = (request: DappRequest, network: Network, available: boolean): void => {
+  if (!available) {
+    throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_OVERLAY_MESSAGE);
+  }
+
+  if (network.family !== ChainFamily.GNO) {
+    throw new LedgerError(LedgerErrorKind.UNAVAILABLE, LEDGER_GNO_ONLY_MESSAGE);
+  }
+
+  const invalid = request.method === DappMethod.SIGN_ARBITRARY
+    ? validateLedgerArbitraryMessage({ chainId: network.chainId, signer: request.signer, data: request.data, origin: request.callbackOrigin, purpose: request.purpose })
+    : null;
+
+  if (invalid) {
+    throw new AppError(AppErrorCode.INVALID_REQUEST, invalid);
+  }
+};
+
 // Handles external dApp requests received through deep links.
 export class DappService {
   // Transaction approvals running in this process; an in-progress mark outside it was interrupted.
@@ -205,7 +311,41 @@ export class DappService {
     private readonly now: () => number = Date.now,
     // Throws when the transport behind a request is gone (e.g. a disconnected relay session).
     private readonly assertActive: (request: DappRequest) => void = () => undefined,
+    // User rejections, bounded apart from approvals: losing one only lets the request be asked again.
+    private readonly rejectedRequests: ProcessedDappRequestRepository = new MemoryProcessedDappRequestRepository(),
+    // True when only the requester can open the answer (platform check: verified links, Android launcher).
+    private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
+    // False where no Ledger can be reached (the Android overlay); such requests ask the user to open Adena.
+    private readonly canSignWithLedger: () => boolean = () => false,
   ) {}
+
+  // The review's answer target per request, so re-renders do not repeat the (sync, native) check or flip the warning.
+  private readonly reviewedTargets = new WeakMap<DappRequest, { unprotected?: string }>();
+
+  // The callback a signed answer would be returned through although another app could open it.
+  private unprotectedCallbackOf(request: DappRequest): string | undefined {
+    return carriesSignature(request.method) && !this.isAnswerPinned(request) ? request.callbackUrl : undefined;
+  }
+
+  private reviewedUnprotectedCallbackOf(request: DappRequest): string | undefined {
+    let reviewed = this.reviewedTargets.get(request);
+
+    if (!reviewed) {
+      reviewed = { unprotected: this.unprotectedCallbackOf(request) };
+      this.reviewedTargets.set(request, reviewed);
+    }
+
+    return reviewed.unprotected;
+  }
+
+  // Checked again right before signing: a target pinned at review (no warning) may have stopped resolving.
+  private assertReviewedTarget(request: DappRequest, context: DappRequestContext): void {
+    const unprotected = this.unprotectedCallbackOf(request);
+
+    if (unprotected !== undefined && unprotected !== context.unprotectedCallback) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Where the answer goes changed after it was reviewed. Send the request again.');
+    }
+  }
 
   // callerPackage: Android's launching package (InjectSheetActivity), never a payload field.
   parseRequestUrl(url: string, callerPackage?: string): DappRequest {
@@ -214,15 +354,18 @@ export class DappService {
     return callerPackage && PACKAGE_NAME_PATTERN.test(callerPackage) ? { ...request, callerPackage } : request;
   }
 
-  // True when this request id from this origin was already answered.
+  // True when this request id from this origin was already approved or rejected.
   isProcessed(request: DappRequest): boolean {
-    return this.processedRequests.has(processedKey(request));
+    const key = processedKey(request);
+
+    return this.processedRequests.has(key) || this.rejectedRequests.has(key);
   }
 
   // Answers a repeated request with the state of the first one: still processing, pending with its hash,
   // or the original outcome. Never asks for a new request, which could execute it twice.
   answerDuplicate(request: DappRequest): string | null {
-    const record = this.processedRequests.get(processedKey(request)) ?? { state: ProcessedDappRequestState.DONE };
+    const key = processedKey(request);
+    const record = this.processedRequests.get(key) ?? this.rejectedRequests.get(key) ?? { state: ProcessedDappRequestState.DONE };
 
     return answerUrl(request, reusedId(request, record) ? REUSED_ID : fromProcessed(record));
   }
@@ -302,7 +445,14 @@ export class DappService {
       assertSignable(request, network, address);
     }
 
-    return { network, account, address, requiresNetworkSwitch: network.id !== current.id };
+    // Checked at review, so the user never approves something the Ledger cannot sign.
+    if (isLedgerAccount(account) && request.method !== DappMethod.CONNECT) {
+      assertLedgerSignable(request, network, this.canSignWithLedger());
+    }
+
+    const unprotectedCallback = this.reviewedUnprotectedCallbackOf(request);
+
+    return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {
@@ -315,23 +465,50 @@ export class DappService {
       : null;
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
-    const estimate = (): Promise<TransactionDraft> => this.transactionService.withEstimatedFee(draft, account, network, undefined, { signing: false });
+    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
+    // Only VM messages can lock storage; plain bank sends never do.
+    const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
+    const depositOf = (estimated: FeeEstimate | null): StorageDepositEstimate => {
+      if (estimated && !estimated.storageDepositUnknown) {
+        return { storageDeposit: estimated.storageDeposit ?? '0' };
+      }
+
+      return locksStorage ? { storageDepositUnknown: true } : { storageDeposit: '0' };
+    };
 
     if (!requestedFee) {
-      const priced = await estimate();
+      const estimated = await estimate();
+      const priced = this.transactionService.applyFee(draft, estimated);
 
-      return { draft: priced, summaries: summaries(priced) };
+      return { draft: priced, summaries: summaries(priced), ...depositOf(estimated) };
     }
 
     const priced = { ...draft, fee: requestedFee };
-    // The estimate only informs a warning; a failed estimate keeps the dApp's fee as before.
+    // The estimate informs the fee warning and the deposit; a failed estimate keeps the dApp's fee as before.
     const estimated = await estimate().catch(() => null);
+    const estimatedFee = estimated ? this.transactionService.applyFee(draft, estimated).fee : null;
 
     return {
       draft: priced,
       summaries: summaries(priced),
-      ...(estimated && exceedsEstimate(requestedFee, estimated.fee) ? { estimatedFee: estimated.fee } : {}),
+      ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
+      ...depositOf(estimated),
     };
+  }
+
+  // The fee token must cover the fee, the storage deposit (or a margin when unknown) and any of it the messages send.
+  // Reads the balance only, so the review can run it again (e.g. after a top-up) without simulating again.
+  async checkFunds(reviewed: ReviewedDappTransaction, { account, network, address }: DappRequestContext): Promise<void> {
+    const { draft } = reviewed;
+    const denom = network.feeToken.denom;
+    const deposit = storageDepositOf(reviewed);
+    const { net, peak } = spentIn(draft.messages, denom, address);
+    // The deposit is locked with the last counted message, so a temporary debit earlier on only needs the rest of the peak.
+    const spent = BigNumber.max(net, peak.minus(deposit ?? '0')).toFixed(0);
+    const feeToken = getDefaultTokensFor(network).find(token => token.denom === denom);
+    const transfer = feeToken && spent !== '0' ? { token: feeToken, amount: spent } : undefined;
+
+    await this.transactionService.assertSufficientFunds(draft, account, network, transfer, deposit);
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {
@@ -357,6 +534,7 @@ export class DappService {
   async approveSignArbitrary(request: DappSignArbitraryRequest, context: DappRequestContext): Promise<string | null> {
     const { account, network } = context;
 
+    this.assertReviewedTarget(request, context);
     this.begin(request);
 
     try {
@@ -368,10 +546,16 @@ export class DappService {
         purpose: request.purpose,
       });
 
+      // A Ledger approval can take long; the request must still be valid when it is answered.
+      if (isLedgerAccount(account)) {
+        this.assertStillValid(request);
+      }
+
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
     }
     catch (error) {
       this.processedRequests.remove(processedKey(request));
+      this.recordDeviceRejection(request, error);
       throw error;
     }
   }
@@ -379,26 +563,52 @@ export class DappService {
   async approveTransaction(
     request: DappTransactionRequest,
     context: DappRequestContext,
-    draft: TransactionDraft,
+    reviewed: ReviewedDappTransaction,
   ): Promise<string | null> {
     const { account, network } = context;
+    const { draft } = reviewed;
     const key = processedKey(request);
 
+    this.assertReviewedTarget(request, context);
     this.begin(request);
     this.approving.add(key);
+    // Set once the tx is journaled for broadcast: from then on a failure is final for this request.
+    let broadcasting = false;
 
     try {
-      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
-
       if (request.method === DappMethod.SIGN_TRANSACTION) {
-        const signed = await this.transactionService.sign(draft, account, network);
+        // Re-read right before signing: the balance may have changed since the review.
+        await this.checkFunds(reviewed, context);
+        this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
+
+        // The balance read and a Ledger approval can both outlast the request; recheck at signing and before answering.
+        const signed = await this.transactionService.sign(draft, account, network, undefined, () => this.assertStillValid(request));
+
+        this.assertStillValid(request);
 
         return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { signedTx: signed.encoded, address: context.address } });
       }
 
+      // Earlier txs are otherwise settled only by the send screens, so check them on chain first. Anything still
+      // unresolved, a failed check or a slow one keeps signAndBroadcast's PREVIOUS_TRANSACTION_PENDING guard.
+      await settleWithin(this.transactionService.reconcilePending(account, network), DAPP_SETTLE_TIMEOUT_MS);
+      // A record still pending (e.g. the wait above timed out) could be settled mid-read and leave a pre-settlement
+      // balance, so refuse before reading; with none, nothing can clear during the read.
+      this.transactionService.assertNoPendingBroadcast(account, network);
+      // Read after the reconcile, so an earlier send that just committed is already out of the balance.
+      await this.checkFunds(reviewed, context);
+      this.connectedAppService.markUsed(request.callbackOrigin, account.id, network.id, request.callerPackage);
+      // The checks may have taken a while; the request must still be valid when it is signed.
+      this.assertStillValid(request);
+
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
+        // Runs again after a Ledger signature, before anything is journaled or sent.
+        ...(isLedgerAccount(account) && { beforeSign: (): void => this.assertStillValid(request) }),
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
-        onSigned: hash => this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId }),
+        onSigned: (hash) => {
+          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });
+          broadcasting = true;
+        },
       });
 
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
@@ -408,8 +618,13 @@ export class DappService {
       if (error instanceof TransactionPendingError) {
         this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
       }
+      // A rejected broadcast (e.g. a DeliverTx failure) is the request's outcome; one before it sent nothing and may be retried.
+      else if (broadcasting) {
+        this.mark(request, toProcessed(failureOf(error)));
+      }
       else {
         this.processedRequests.remove(key);
+        this.recordDeviceRejection(request, error);
       }
 
       throw error;
@@ -419,36 +634,45 @@ export class DappService {
     }
   }
 
+  // The user's decision is final: a redelivered request gets the same rejection instead of a new prompt.
   reject(request: DappRequest): string | null {
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.USER_REJECTED, message: 'User rejected the request' } });
-  }
-
-  // Only AppError messages (written for dApps) are forwarded; anything else stays generic.
-  fail(request: DappRequest, error: unknown): string | null {
-    if (!isAppError(error)) {
-      return this.failUnexpected(request);
+    if (this.isProcessed(request)) {
+      return this.answerDuplicate(request);
     }
 
-    // An unknown broadcast outcome carries the hash, so the dApp can track the transaction.
-    const data = error instanceof TransactionPendingError ? { data: { hash: error.hash } } : {};
+    const response = failure(AppErrorCode.USER_REJECTED, 'User rejected the request');
 
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: error.code, message: error.message }, ...data });
+    this.rejectedRequests.set(processedKey(request), recordOf(request, toProcessed(response)));
+    return answerUrl(request, response);
+  }
+
+  fail(request: DappRequest, error: unknown): string | null {
+    return this.answer(request, failureOf(error));
   }
 
   // Crashes (error boundaries) must not leak internal error text to the dApp.
   failUnexpected(request: DappRequest): string | null {
-    return this.answer(request, { status: DappResponseStatus.FAILURE, error: { code: AppErrorCode.UNEXPECTED_ERROR, message: 'The request could not be completed' } });
+    return this.answer(request, UNEXPECTED);
+  }
+
+  // A rejection on the Ledger is the user's final answer, like Reject in Adena: the dApp hears it and a redelivered
+  // request gets the same answer.
+  private recordDeviceRejection(request: DappRequest, error: unknown): void {
+    if (!isLedgerError(error, LedgerErrorKind.USER_REJECTED)) {
+      return;
+    }
+
+    try {
+      this.rejectedRequests.set(processedKey(request), recordOf(request, toProcessed(failure(AppErrorCode.USER_REJECTED, error.message))));
+    }
+    catch {
+      // A full store only lets the request be asked again.
+    }
   }
 
   // Marks the request in the shared store before signing, so another sheet or screen cannot approve it too.
   private begin(request: DappRequest): void {
-    // Checked again here: the request may have sat in review past its deadline.
-    if (request.expiresAt !== undefined && request.expiresAt < this.now()) {
-      throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This request has expired');
-    }
-
-    // Likewise its relay session may have ended while it waited.
-    this.assertActive(request);
+    this.assertStillValid(request);
 
     if (this.isProcessed(request)) {
       throw duplicateRequest();
@@ -457,11 +681,18 @@ export class DappService {
     this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS });
   }
 
-  // Every record of a relay session request names what it signed, so a reused id is told apart.
-  private mark(request: DappRequest, record: ProcessedDappRequest): void {
-    const digest = contentDigest(request);
+  private assertStillValid(request: DappRequest): void {
+    // Checked again here: the request may have sat in review past its deadline.
+    if (request.expiresAt !== undefined && request.expiresAt < this.now()) {
+      throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This request has expired');
+    }
 
-    this.processedRequests.set(processedKey(request), digest ? { ...record, digest } : record);
+    // Likewise its relay session may have ended while it waited.
+    this.assertActive(request);
+  }
+
+  private mark(request: DappRequest, record: ProcessedDappRequest): void {
+    this.processedRequests.set(processedKey(request), recordOf(request, record));
   }
 
   // The outcome of this service's own approval; it replaces the in-progress mark.
@@ -471,7 +702,21 @@ export class DappService {
   }
 
   // A rejection or failure must not overwrite a request another sheet is approving, or hide a pending hash.
+  // One for a request that never reached approval ran nothing, so it is answered unrecorded and may be asked again.
   private answer(request: DappRequest, response: ResponseBody): string | null {
-    return this.isProcessed(request) ? this.answerDuplicate(request) : this.respond(request, response);
+    if (this.isProcessed(request)) {
+      return this.answerDuplicate(request);
+    }
+
+    if (toProcessed(response).tx) {
+      try {
+        this.mark(request, toProcessed(response));
+      }
+      catch {
+        // A full store must not leave the dApp without its answer.
+      }
+    }
+
+    return answerUrl(request, response);
   }
 }

@@ -6,6 +6,7 @@ import { isSidePanelRequestOpenMessage, SIDE_PANEL_OPEN, SidePanelOpenMessage } 
 import { EventMessageData } from '@inject/message';
 import { CommandHandler } from '@inject/message/command-handler';
 import { CommandMessageData } from '@inject/message/command-message';
+import { isEventForPage } from '@inject/message/event-message';
 import { GnoInterceptorManager } from '@inject/message/methods/gno-interceptor-manager';
 import { GnoSessionUpdateMessage } from '@inject/message/methods/gno-session';
 import { forwardPageRequest } from '@inject/message/page-request-forwarder';
@@ -59,11 +60,15 @@ const initExtensionListener = (): void => {
       }
 
       if (message.status === 'event') {
-        const changedAccountEvent = new CustomEvent(EVENT_KEYS[message.type], {
+        if (!isEventForPage(message, window.location)) {
+          sendResponse({ received: false });
+          return;
+        }
+        const walletEvent = new CustomEvent(EVENT_KEYS[message.type], {
           detail: message.data,
         });
 
-        window.dispatchEvent(changedAccountEvent);
+        window.dispatchEvent(walletEvent);
         sendResponse({ received: true });
         return;
       }

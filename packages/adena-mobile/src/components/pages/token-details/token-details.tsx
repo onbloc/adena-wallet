@@ -3,7 +3,7 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useRefreshControlColors } from '../../../theme';
-import { Button, Skeleton, Spinner, Text, TextColor } from '../../atoms';
+import { Button, IconButton, Skeleton, Spinner, Text, TextColor } from '../../atoms';
 import { EmptyState, PopoverMenu, PopoverMenuItem, PriceChart, RangeSelector, TokenImage, TopBar } from '../../molecules';
 import { AssetItemView, Trend } from '../../view-models';
 import { useStyles } from './token-details.styles';
@@ -45,12 +45,15 @@ export interface TokenDetailsPageProps<R extends string> {
   // "…" menu: Hide token while listed, Unhide token once hidden; omitted for tokens that cannot be hidden.
   hidden?: boolean;
   onToggleHidden?: () => void;
+  // Star next to the token name; omitted when the token cannot be starred.
+  favorite?: boolean;
+  onToggleFavorite?: () => void;
   onBack: () => void;
 }
 
 const PRICE_LINE_HEIGHT = 44;
 const CHANGE_LINE_HEIGHT = 18;
-const IDENTITY_ICON_SIZE = 32;
+const IDENTITY_ICON_SIZE = 36;
 
 // Name, price, balance, change, chart and ranges, then the full About text.
 export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<R>): ReactElement => {
@@ -63,7 +66,7 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
     ...(props.onShare ? [{ key: 'share', label: 'Share', onPress: props.onShare, testID: 'token-menu-share' }] : []),
     ...(props.onToggleHidden
       ? [props.hidden
-          ? { key: 'unhide', label: 'Unhide token', icon: 'eye' as const, onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
+          ? { key: 'unhide', label: 'Unhide token', onPress: props.onToggleHidden, testID: 'token-menu-unhide' }
           : { key: 'hide', label: 'Hide token', icon: 'eye' as const, destructive: true, onPress: props.onToggleHidden, testID: 'token-menu-hide' }]
       : []),
   ];
@@ -76,6 +79,14 @@ export const TokenDetailsPage = <R extends string>(props: TokenDetailsPageProps<
           <View style={styles.identity}>
             <TokenImage symbol={asset.symbol} localIcon={asset.localIcon} imageUrl={asset.imageUrl} size={IDENTITY_ICON_SIZE} />
             <Text variant='title' numberOfLines={1} accessibilityRole='header' style={styles.name}>{asset.name}</Text>
+            {props.onToggleFavorite && (
+              <IconButton
+                icon={props.favorite ? 'starFilled' : 'star'}
+                accessibilityLabel={props.favorite ? 'Remove from favorites' : 'Add to favorites'}
+                onPress={props.onToggleFavorite}
+                testID='token-favorite'
+              />
+            )}
           </View>
           {market.loading
             ? <Skeleton width={180} height={PRICE_LINE_HEIGHT} />

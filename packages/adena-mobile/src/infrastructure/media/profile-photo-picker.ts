@@ -26,5 +26,8 @@ export const pickProfilePhoto = async (): Promise<string | null> => {
     throw new AppError(AppErrorCode.INVALID_REQUEST, response.errorMessage ?? 'Could not load this photo');
   }
 
-  return `data:${asset.type ?? 'image/jpeg'};base64,${asset.base64}`;
+  // iOS reports JPEGs as "image/jpg", which is not a registered type.
+  const type = asset.type === 'image/jpg' ? 'image/jpeg' : asset.type ?? 'image/jpeg';
+
+  return `data:${type};base64,${asset.base64}`;
 };

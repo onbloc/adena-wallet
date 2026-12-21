@@ -12,9 +12,10 @@ describe('useFactoryReset', () => {
   const getStatus = jest.fn();
   // Runs the wipe inside the push sync queue, as NotificationService does.
   const reset = jest.fn((wipe: () => Promise<void>) => wipe());
+  const resetFavorites = jest.fn();
 
   const setup = () => {
-    const { Wrapper, client } = createWrapper({ appResetService: { resetAll }, walletService: { getStatus }, notificationService: { reset } });
+    const { Wrapper, client } = createWrapper({ favoriteService: { reset: resetFavorites }, appResetService: { resetAll }, walletService: { getStatus }, notificationService: { reset } });
 
     client.setQueryData(['secret'], 'cached');
     return { client, hook: renderHook(() => useFactoryReset(), { wrapper: Wrapper }) };
@@ -42,6 +43,7 @@ describe('useFactoryReset', () => {
     expect(useSessionStore.getState()).toMatchObject({ status: SessionStatus.EMPTY, revision: 1 });
     expect(reset).toHaveBeenCalledTimes(1);
     expect(resetAll).toHaveBeenCalledTimes(1);
+    expect(resetFavorites).toHaveBeenCalledTimes(1);
   });
 
   it('follows the stored state when the reset fails part way', async () => {
@@ -55,6 +57,8 @@ describe('useFactoryReset', () => {
     });
 
     expect(client.getQueryData(['secret'])).toBeUndefined();
+    // Data may be half wiped, so cached favorites are dropped here too.
+    expect(resetFavorites).toHaveBeenCalledTimes(1);
     expect(useSessionStore.getState().status).toBe(SessionStatus.LOCKED);
     // Started unlocked: the reset screen unmounts with the navigator, so the toast carries the error.
     expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: 'Reset failed: Keychain locked' });

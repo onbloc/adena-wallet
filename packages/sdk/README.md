@@ -233,10 +233,10 @@ Signs arbitrary off-chain data with the connected account as a gno sign-data pro
 **Parameters:**
 
 - signer: Address expected to sign. The wallet answers `ACCOUNT_MISMATCH` if it is not the current account
-- data: Text shown to the user and signed as-is (non-empty, at most 4096 bytes, no control character but the line feed, no U+2028/U+2029)
+- data: Text shown to the user and signed as-is (non-empty, at most 4096 bytes, no control character but the line feed, no U+2028/U+2029/U+FFFD)
 - purpose: What the proof is for, as your service names it (e.g. `auth/SignIn`): 1 to 64 ASCII letters, digits, `.`, `_`, `/` or `-`. Give each use its own purpose
 
-The signed document is a single `sign/MsgSignData` message with zero account number, sequence and fee. `chain_id` carries the connected network, and the message carries the `origin` of the requesting page and the `purpose`, so a proof issued for one network, one service or one use cannot be replayed at another. The origin is never a parameter: the Adena extension reads it from the browser, and `GnoWalletProvider` uses `location.origin` (it answers `INVALID_FORMAT` where there is none, e.g. outside a browser).
+The signed document is a single `sign/MsgSignData` message with zero account number, sequence and fee. `chain_id` carries the connected network, whose id must be 1 to 50 ASCII letters, digits, `.`, `_`, `/` or `-` (the wallet refuses to sign for any other), and the message carries the `origin` of the requesting page and the `purpose`, so a proof issued for one network, one service or one use cannot be replayed at another. The origin is never a parameter: the Adena extension reads it from the browser, and `GnoWalletProvider` uses `location.origin` (it answers `INVALID_FORMAT` where there is none, e.g. outside a browser).
 
 > Note: Requires an Adena extension version that signs the gno sign-data format. Older versions, including ones that sign the legacy `{signer, data}` document, answer `UNSUPPORTED_TYPE`. On any failure, `message` names the reason (e.g. `purpose is required`, `data holds U+0009 at index 4: ...`).
 

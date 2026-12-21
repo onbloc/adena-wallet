@@ -1,5 +1,3 @@
-import { StyleSheet } from 'react-native';
-
 import { makeStyles, radius, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
@@ -17,9 +15,9 @@ export const useStyles = makeStyles(colors => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.space16,
-    paddingVertical: spacing.space16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: spacing.space12,
+    paddingVertical: spacing.space12,
+    borderBottomWidth: 1,
     borderBottomColor: colors.border.subtle,
   },
   rowPressed: { opacity: 0.6 },

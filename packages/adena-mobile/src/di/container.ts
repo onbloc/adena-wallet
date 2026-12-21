@@ -1,10 +1,13 @@
 import { REMOTE_RESOURCES } from '../config/endpoints';
 import { FEATURES } from '../config/features';
+import { isAnswerPinned } from '../deeplink/callback-delivery';
 import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
 import { AppCheckTokenSource, NOOP_NOTIFICATION_API, NotificationApiClient, NotificationRegistrationApi } from '../infrastructure/http/notification-api.client';
 import { OnblocApiClient } from '../infrastructure/http/onbloc-api.client';
+import { LedgerTransportFactory } from '../infrastructure/ledger/ledger-transport';
 import { RelayClient, WebSocketRelayClient } from '../infrastructure/relay/relay-client';
+import { StorageKey } from '../migration/storage-keys';
 import { StorageAccountRepository } from '../repositories/account.repository';
 import { StorageAccountPhotoRepository } from '../repositories/account-photo.repository';
 import { StorageAddressBookRepository } from '../repositories/address-book.repository';
@@ -12,11 +15,12 @@ import { BiometricCredentialRepository, SecureBiometricCredentialRepository } fr
 import { ChainModule, ChainRegistry } from '../repositories/chain/chain-registry';
 import { createCosmosModule } from '../repositories/chain/cosmos/cosmos-module';
 import { createGnoModule } from '../repositories/chain/gno/gno-module';
-import { createCachedGnoProviderFactory } from '../repositories/chain/gno/gno-provider';
+import { createCachedGnoProviderFactory, createNoRedirectGnoProviderFactory, NoRedirectPost } from '../repositories/chain/gno/gno-provider';
 import { StorageCloudBackupStateRepository } from '../repositories/cloud-backup/backup-state.repository';
 import { CloudBackupProvider, CloudBackupStore } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
 import { StorageConnectedAppRepository } from '../repositories/connected-app.repository';
+import { StorageFavoriteRepository } from '../repositories/favorite.repository';
 import { DexMarketDataRepository, MarketDataRepository } from '../repositories/market-data.repository';
 import { StorageNetworkRepository } from '../repositories/network.repository';
 import { StorageNftPreferenceRepository } from '../repositories/nft-preference.repository';
@@ -25,7 +29,7 @@ import { SecurePasswordAttemptRepository } from '../repositories/password-attemp
 import { PendingBroadcastRepository, StoragePendingBroadcastRepository } from '../repositories/pending-broadcast.repository';
 import { StoragePreferenceRepository } from '../repositories/preference.repository';
 import { ApiPriceRepository, PriceRepository } from '../repositories/price.repository';
-import { StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
+import { ProcessedOverflow, StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
 import { StorageRelaySessionRepository } from '../repositories/relay-session.repository';
 import { StorageTokenListRepository } from '../repositories/token-list.repository';
 import { SecureVaultRepository } from '../repositories/vault.repository';
@@ -45,8 +49,10 @@ import { CloudBackupService } from '../services/cloud-backup.service';
 import { ConnectedAppService } from '../services/connected-app.service';
 import { DappService } from '../services/dapp.service';
 import { ExploreService } from '../services/explore.service';
+import { FavoriteService } from '../services/favorite.service';
 import { HapticEngine, HapticsService, NOOP_HAPTIC_ENGINE } from '../services/haptics.service';
 import { KeyringSession } from '../services/keyring-session';
+import { LedgerService, LedgerTiming } from '../services/ledger.service';
 import { MarketDataService } from '../services/market-data.service';
 import { MigrationService } from '../services/migration.service';
 import { NetworkService } from '../services/network.service';
@@ -62,7 +68,7 @@ import { RestoreMarker } from '../services/restore-marker';
 import { KeyringSubscriptionSigner } from '../services/subscription-signer';
 import { SwapService } from '../services/swap.service';
 import { TokenService } from '../services/token.service';
-import { TransactionService } from '../services/transaction.service';
+import { PendingSettlementFeed, TransactionService } from '../services/transaction.service';
 import { VaultService } from '../services/vault.service';
 import { WalletService } from '../services/wallet.service';
 import { KeyValueStore } from '../storage/key-value-store';
@@ -78,6 +84,8 @@ export interface Infrastructure {
   transactionBiometricRepository?: BiometricCredentialRepository;
   vaultCipher?: VaultCipher;
   http?: HttpClient;
+  // Native POST that refuses redirects; without it no signed fee probe is ever sent.
+  noRedirectPost?: NoRedirectPost;
   chainModules?: ChainModule[];
   priceRepository?: PriceRepository;
   // Mock by default until a market data source is chosen.
@@ -95,6 +103,8 @@ export interface Infrastructure {
   random?: () => number;
   // Wallet mutation queue; defaults to the one shared by every container in this JS runtime.
   walletMutations?: SerialQueue;
+  // Pending-broadcast settlements; defaults to the feed shared by every container in this JS runtime.
+  pendingSettlements?: PendingSettlementFeed;
   // FCM in the native container; push is unavailable when omitted.
   pushMessaging?: PushMessaging;
   // Push registration server; defaults to REMOTE_RESOURCES.notificationApiBase (no-op while empty).
@@ -103,11 +113,17 @@ export interface Infrastructure {
   appCheckToken?: AppCheckTokenSource;
   // Web dApp relay; defaults to REMOTE_RESOURCES.relayUrl (null, unavailable, while empty).
   relayClient?: RelayClient | null;
+  // Bluetooth access to Ledger devices; Ledger accounts cannot sign when omitted (e.g. the Android overlay).
+  ledgerTransport?: LedgerTransportFactory | null;
+  // Shorter waits for tests.
+  ledgerTiming?: LedgerTiming;
 }
 
 // The main app and each Android inject sheet build their own container over the same storage. Sharing
 // this queue lets a restore and another root's rollback check never interleave; keyring sessions stay separate.
 const runtimeWalletMutations = new SerialQueue();
+// Likewise a tx settled by the inject sheet's dApp approval still reaches the main app's send screens.
+const runtimePendingSettlements = new PendingSettlementFeed();
 
 export interface Services {
   walletService: WalletService;
@@ -130,6 +146,7 @@ export interface Services {
   dappService: DappService;
   connectedAppService: ConnectedAppService;
   preferenceService: PreferenceService;
+  favoriteService: FavoriteService;
   migrationService: MigrationService;
   cloudBackupService: CloudBackupService;
   backupReminder: BackupReminder;
@@ -139,6 +156,7 @@ export interface Services {
 
 export type AppContainer = Services & {
   keyringSession: KeyringSession;
+  ledgerService: LedgerService;
   chainRegistry: ChainRegistry;
   pendingBroadcastRepository: PendingBroadcastRepository;
 };
@@ -149,7 +167,11 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const http = infra.http ?? new FetchHttpClient();
   // Networks of families without a registered module are filtered out by NetworkService.
   const defaultModules = [
-    createGnoModule({ providerFactory: createCachedGnoProviderFactory(), http }),
+    createGnoModule({
+      providerFactory: createCachedGnoProviderFactory(),
+      signedProbeProviderFactory: infra.noRedirectPost && createNoRedirectGnoProviderFactory(infra.noRedirectPost),
+      http,
+    }),
     ...(FEATURES.atomone ? [createCosmosModule({ http })] : []),
   ];
   const chainRegistry = new ChainRegistry(infra.chainModules ?? defaultModules);
@@ -167,14 +189,25 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
 
   const keyringSession = new KeyringSession();
+  const ledgerService = new LedgerService(FEATURES.ledger ? infra.ledgerTransport ?? null : null, infra.ledgerTiming);
+
+  // A lock or reset cancels a Ledger request still waiting on the device and closes the link.
+  keyringSession.onClose(() => void ledgerService.disconnect());
   const attemptLimiter = new PasswordAttemptLimiter(new SecurePasswordAttemptRepository(secureStore), infra.now);
   const vaultService = new VaultService(vaultRepository, infra.vaultCipher ?? new ScryptXChaChaVaultCipher(), attemptLimiter);
-  const accountService = overrides.accountService ?? new AccountService(accountRepository, keyringSession, chainRegistry, infra.random, infra.walletMutations ?? runtimeWalletMutations);
+  const accountService = overrides.accountService ?? new AccountService(accountRepository, keyringSession, chainRegistry, infra.random, infra.walletMutations ?? runtimeWalletMutations, vaultService);
   const accountPhotoService = overrides.accountPhotoService ?? new AccountPhotoService(new StorageAccountPhotoRepository(keyValueStore));
   const networkService = overrides.networkService ?? new NetworkService(networkRepository, chainRegistry);
   const balanceService = overrides.balanceService ?? new BalanceService(chainRegistry, accountService);
   const transactionService = overrides.transactionService
-    ?? new TransactionService(chainRegistry, accountService, keyringSession, pendingBroadcastRepository);
+    ?? new TransactionService(
+      chainRegistry,
+      accountService,
+      keyringSession,
+      pendingBroadcastRepository,
+      infra.pendingSettlements ?? runtimePendingSettlements,
+      ledgerService.available ? ledgerService : null,
+    );
   const connectedAppService = overrides.connectedAppService ?? new ConnectedAppService(connectedAppRepository);
   const priceService = overrides.priceService ?? new PriceService(priceRepository);
   const tokenService = overrides.tokenService ?? new TokenService(chainRegistry, accountService, tokenListRepository);
@@ -197,7 +230,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
   );
 
   const relayService: RelayService = overrides.relayService ?? new RelayService(
-    new StorageRelaySessionRepository(keyValueStore),
+    new StorageRelaySessionRepository(keyValueStore, REMOTE_RESOURCES.relayUrl),
     infra.relayClient !== undefined
       ? infra.relayClient
       : REMOTE_RESOURCES.relayUrl ? new WebSocketRelayClient(REMOTE_RESOURCES.relayUrl, () => relayService.clientId()) : null,
@@ -208,6 +241,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
 
   return {
     keyringSession,
+    ledgerService,
     chainRegistry,
     pendingBroadcastRepository,
     accountService,
@@ -226,7 +260,7 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     addressBookService: overrides.addressBookService
       ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry),
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
-    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, secureStore, keyValueStore, migrationService, resetMarker),
+    appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, accountService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),
     exploreService: overrides.exploreService ?? new ExploreService(new OnblocApiClient(http)),
     walletService,
@@ -239,8 +273,14 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
         new StorageProcessedDappRequestRepository(keyValueStore, infra.now),
         infra.now,
         request => relayService.assertActive(request),
+        new StorageProcessedDappRequestRepository(
+          keyValueStore, infra.now, undefined, undefined, StorageKey.PROCESSED_DAPP_REJECTIONS, ProcessedOverflow.EVICT_OLDEST,
+        ),
+        isAnswerPinned,
+        () => ledgerService.available,
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
+    favoriteService: overrides.favoriteService ?? new FavoriteService(new StorageFavoriteRepository(keyValueStore)),
     migrationService,
     cloudBackupService,
     backupReminder,

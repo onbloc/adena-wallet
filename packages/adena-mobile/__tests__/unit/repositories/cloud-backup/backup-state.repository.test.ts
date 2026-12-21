@@ -25,6 +25,22 @@ describe('StorageCloudBackupStateRepository', () => {
     expect(new StorageCloudBackupStateRepository(store).get()).toEqual({ ...STATE, revision: 0 });
   });
 
+  it('keeps the versions left to prune, dropping a malformed or empty list', () => {
+    const store = new MemoryKeyValueStore();
+    const repository = new StorageCloudBackupStateRepository(store);
+    const pruning = { previousFiles: ['a.json', 'b.json'] };
+
+    repository.save({ ...STATE, ...pruning });
+    expect(repository.get()).toEqual({ ...STATE, ...pruning });
+    repository.savePendingWrite({ ...STATE, ...pruning });
+    expect(repository.getPendingWrite()).toEqual({ ...STATE, ...pruning });
+
+    for (const malformed of [{ previousFiles: [] }, { previousFiles: 'a.json' }, { previousFiles: [1] }, { previousFiles: null }]) {
+      store.setString(StorageKey.CLOUD_BACKUP, JSON.stringify({ ...STATE, ...pruning, ...malformed }));
+      expect(repository.get()).toEqual(STATE);
+    }
+  });
+
   it('ignores malformed records', () => {
     const store = new MemoryKeyValueStore();
 

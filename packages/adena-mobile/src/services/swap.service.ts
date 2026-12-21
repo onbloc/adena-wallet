@@ -1,11 +1,12 @@
 import { AppError, AppErrorCode } from '../core/errors';
 import { Account } from '../domain/account';
-import { FeeEstimate } from '../domain/fee';
+import { FeeEstimate, storageDepositOf } from '../domain/fee';
 import { Network } from '../domain/network';
 import {
   effectiveSlippage,
   encodeRoutes,
   estimatePriceImpact,
+  exactOutMinimum,
   exactOutTarget,
   hopCount,
   isRawAmount,
@@ -17,6 +18,7 @@ import {
   swapLimits,
   SwapQuote,
   SwapQuoteSource,
+  SwapRoute,
   SwapSettings,
   SwapToken,
   SwapType,
@@ -25,6 +27,7 @@ import {
 import { Token, TokenType } from '../domain/token';
 import { BroadcastResult, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { ChainRegistry } from '../repositories/chain/chain-registry';
+import { verifyChainToken } from '../repositories/chain/gno/gno-chain-token';
 import { SwapDataError } from '../repositories/chain/gno/gno-swap-parsers';
 import { SwapRepository } from '../repositories/chain/swap-repository';
 import { DEX_API_CONFIG, DexApiConfig, DexApiConfigMap, DexSwapConfig, isTokenPath } from '../resources';
@@ -165,7 +168,8 @@ export class SwapService {
     return repository.getTokens(network, config);
   }
 
-  async getBalances(account: Account, network: Network, tokens: SwapToken[]): Promise<Record<string, string>> {
+  // The confirm checks funds through this too, so it reads what the screen showed.
+  async getBalances(account: Account, network: Network, tokens: Token[]): Promise<Record<string, string>> {
     const address = this.accountService.getAddress(account, network);
     const swap = this.configFor(network)?.swap;
     const unregistered = swap ? tokens.filter(token => wrappedPairOf(swap, token)) : [];
@@ -261,7 +265,7 @@ export class SwapService {
       try {
         const dry = await repository.drySwap(network, config, { ...request, ...encoded });
 
-        if (!this.fills(exactType, amount, dry, hopCount(candidate.routes))) {
+        if (!this.fills(exactType, amount, dry, candidate.routes, output.isNative)) {
           return null;
         }
 
@@ -311,9 +315,9 @@ export class SwapService {
     };
   }
 
-  // Exact-in must consume the whole input (a partial fill means no liquidity); exact-out must deliver
-  // the target within the router's one-unit-per-hop tolerance.
-  private fills(exactType: SwapType, amount: string, dry: { amountIn: string; amountOut: string }, hops: number): boolean {
+  // Exact-in must consume the whole input (a partial fill means no liquidity). Exact-out may land within the router's
+  // one-unit-per-hop tolerance of the target; a native output is also refused below what its Withdraw unwraps.
+  private fills(exactType: SwapType, amount: string, dry: { amountIn: string; amountOut: string }, routes: SwapRoute[], unwraps: boolean): boolean {
     if (BigInt(dry.amountIn) <= 0n || BigInt(dry.amountOut) <= 0n) {
       return false;
     }
@@ -322,29 +326,31 @@ export class SwapService {
       return dry.amountIn === amount;
     }
 
-    const diff = BigInt(dry.amountOut) - BigInt(amount);
+    const tolerance = BigInt(hopCount(routes));
+    const floor = unwraps ? BigInt(exactOutMinimum(amount, routes)) : BigInt(amount) - tolerance;
+    const delivered = BigInt(dry.amountOut);
 
-    return (diff < 0n ? -diff : diff) <= BigInt(hops);
+    return delivered >= floor && delivered - BigInt(amount) <= tolerance;
   }
 
   // GRC20 decimals from the API must match the raw registry metadata (no curated overlay), whose symbol and
-  // name the review then shows. GNOT and wugnot keep their listed metadata: they move 1:1 in raw units.
+  // name the review then shows. GNOT keeps its listed metadata; wugnot keeps its labels but needs the native decimals.
   private async onChainTokens(network: Network, config: DexSwapConfig, tokens: SwapToken[]): Promise<SwapToken[]> {
     const assets = this.chainRegistry.assets(network);
 
     return Promise.all(tokens.map(async (token) => {
-      // An unregistered underlying token has no registry entry; wugnot's registry decimals (0 on gnoland-1) never apply.
-      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token) || token.id === config.wrappedNative.tokenPath) {
+      // An unregistered underlying token has no registry entry.
+      if (token.type !== TokenType.GRC20 || wrappedPairOf(config, token)) {
         return token;
       }
 
-      const onChain = await assets.findChainToken(token.id, network);
+      const verified = await verifyChainToken(token, network, config.wrappedNative.tokenPath, () => assets.findChainToken(token.id, network));
 
-      if (!onChain || onChain.type !== TokenType.GRC20 || onChain.decimals !== token.decimals) {
+      if (!verified) {
         throw new AppError(AppErrorCode.SWAP_INVALID_TOKEN, `${token.symbol} details don’t match the chain. Swap is blocked for this token.`);
       }
 
-      return { ...token, symbol: onChain.symbol, name: onChain.name };
+      return verified;
     }));
   }
 
@@ -501,7 +507,7 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The route can no longer fill this swap. Review a new quote.', { cause: error });
     });
     const moved = exactOut
-      ? !this.fills(quote.exactType, exactOutTarget(quote), dry, hopCount(quote.routes)) || BigInt(dry.amountIn) > BigInt(prepared.maxAmountIn)
+      ? !this.fills(quote.exactType, exactOutTarget(quote), dry, quote.routes, prepared.output.isNative) || BigInt(dry.amountIn) > BigInt(prepared.maxAmountIn)
       : dry.amountIn !== quote.amountIn || BigInt(dry.amountOut) < BigInt(prepared.minAmountOut);
 
     if (moved) {
@@ -522,7 +528,14 @@ export class SwapService {
       throw new AppError(AppErrorCode.SWAP_PRICE_MOVED, 'The swap transaction changed since the review. Review a new quote.');
     }
 
-    await this.transactionService.assertSufficientFunds(draft, account, network, { token: prepared.input, amount: prepared.maxAmountIn }, prepared.estimate.storageDeposit);
+    await this.transactionService.assertSufficientFunds(
+      draft,
+      account,
+      network,
+      { token: prepared.input, amount: prepared.maxAmountIn },
+      storageDepositOf(prepared.estimate),
+      tokens => this.getBalances(account, network, tokens),
+    );
     return this.transactionService.signAndBroadcast(draft, account, network, options);
   }
 }

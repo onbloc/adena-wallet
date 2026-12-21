@@ -9,10 +9,12 @@ export interface ImportMethodPageProps {
   // e.g. "iCloud"; the cloud option is hidden without it.
   cloudProviderName?: string;
   onCloudBackup?: () => void;
+  // Starts the wallet from Ledger accounts; the row is hidden without it.
+  onHardware?: () => void;
   onBack: () => void;
 }
 
-export const ImportMethodPage = ({ onRecoveryPhrase, cloudProviderName, onCloudBackup, onBack }: ImportMethodPageProps): ReactElement => (
+export const ImportMethodPage = ({ onRecoveryPhrase, cloudProviderName, onCloudBackup, onHardware, onBack }: ImportMethodPageProps): ReactElement => (
   <Screen header={<TopBar onBack={onBack} />}>
     <PageHeading title='Choose how you want to add your wallet' icon='wallet' />
     <View style={styles.options}>
@@ -34,6 +36,7 @@ export const ImportMethodPage = ({ onRecoveryPhrase, cloudProviderName, onCloudB
           testID='import-method-cloud'
         />
       )}
+      {onHardware && <OptionCard variant='row' icon='wallet' title='Hardware' onPress={onHardware} testID='import-method-hardware' />}
     </View>
   </Screen>
 );

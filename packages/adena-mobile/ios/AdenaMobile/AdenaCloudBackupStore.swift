@@ -15,6 +15,9 @@ public final class AdenaCloudBackupStore: NSObject {
   private static let placeholderSuffix = ".icloud"
 
   private static let metadataTimeout: TimeInterval = 10
+  // Bounds a delete that waits for iCloud; stays well under the JS call timeout (120 s).
+  private static let removeTimeout: TimeInterval = 30
+  private static let removePollInterval: TimeInterval = 0.5
 
   private let queue = DispatchQueue(label: "com.adena.cloud-backup", qos: .userInitiated)
   private let fileManager = FileManager()
@@ -216,31 +219,81 @@ public final class AdenaCloudBackupStore: NSObject {
     }
   }
 
+  // Resolves only once neither this device nor the iCloud metadata index has the file. An item iCloud knows but has
+  // not put on this device yet has nothing local to delete, so it is fetched first and deleted on a later pass.
+  // Each pass is its own block on the serial queue and the wait between passes is scheduled, not slept, so a
+  // list/read/write that arrives meanwhile runs between passes instead of waiting for the whole delete.
   @objc(removeName:completion:)
   public func remove(_ name: String, completion: @escaping (NSError?) -> Void) {
     queue.async {
       do {
         let url = try self.fileURL(name)
-        let placeholder = url.deletingLastPathComponent()
-          .appendingPathComponent(Self.placeholderPrefix + name + Self.placeholderSuffix)
-        var removeError: Error?
-        for target in [url, placeholder] where self.fileManager.fileExists(atPath: target.path) {
-          try self.coordinate { coordinator, coordinationError in
-            coordinator.coordinate(writingItemAt: target, options: .forDeleting, error: coordinationError) { deleteURL in
-              do {
-                try self.fileManager.removeItem(at: deleteURL)
-              } catch {
-                removeError = error
-              }
-            }
-          }
-          if let removeError { throw removeError }
-        }
-        completion(nil)
+        // Monotonic, and every wait is capped to what is left, so the whole delete stays within removeTimeout.
+        let deadline = ProcessInfo.processInfo.systemUptime + Self.removeTimeout
+        self.removePass(name, url: url, deadline: deadline, deletedLocally: false, completion: completion)
       } catch {
         completion(Self.wrap(error))
       }
     }
+  }
+
+  private func removePass(
+    _ name: String, url: URL, deadline: TimeInterval, deletedLocally: Bool, completion: @escaping (NSError?) -> Void
+  ) {
+    do {
+      let remaining = { deadline - ProcessInfo.processInfo.systemUptime }
+      let stillSyncing = Self.failure("E_NETWORK", "The backup is still syncing with iCloud and is not deleted yet")
+      let deleted = try self.deleteLocalCopies(of: url) || deletedLocally
+      guard remaining() > 0 else { throw stillSyncing }
+      guard let metadata = self.queryMetadata(timeout: min(Self.metadataTimeout, remaining())) else {
+        throw Self.failure("E_NETWORK", "iCloud did not confirm that the backup was deleted")
+      }
+      guard remaining() > 0 else { throw stillSyncing }
+      let entry = metadata[name]
+      if entry == nil && !self.exists(url) {
+        completion(nil)
+        return
+      }
+      // Once deleted here, only the index lags; a download request then could bring the file back.
+      if let entry, !deleted, !self.exists(url) {
+        try? self.fileManager.startDownloadingUbiquitousItem(at: entry.url)
+      }
+      let delay = max(0, min(Self.removePollInterval, remaining()))
+      self.queue.asyncAfter(deadline: .now() + delay) {
+        self.removePass(name, url: url, deadline: deadline, deletedLocally: deleted, completion: completion)
+      }
+    } catch {
+      completion(Self.wrap(error))
+    }
+  }
+
+  // Coordinated deletes of the file and its placeholder, so iCloud syncs them; true when anything was deleted.
+  private func deleteLocalCopies(of url: URL) throws -> Bool {
+    var deleted = false
+    for target in [url, Self.placeholderURL(of: url)] where fileManager.fileExists(atPath: target.path) {
+      var removeError: Error?
+      do {
+        try coordinate { coordinator, coordinationError in
+          coordinator.coordinate(writingItemAt: target, options: .forDeleting, error: coordinationError) { deleteURL in
+            do {
+              try self.fileManager.removeItem(at: deleteURL)
+            } catch {
+              removeError = error
+            }
+          }
+        }
+      } catch {
+        // Coordination itself can fail with no-such-file before the accessor runs.
+        removeError = error
+      }
+      if let removeError {
+        // Gone meanwhile (e.g. the placeholder turned into the downloaded file): the next pass checks again.
+        guard Self.isNoSuchFile(removeError) else { throw removeError }
+      } else {
+        deleted = true
+      }
+    }
+    return deleted
   }
 
   // nil = the first container in the entitlements (iCloud.app.adena.Adena). Blocks, so never on the main thread.
@@ -263,10 +316,17 @@ public final class AdenaCloudBackupStore: NSObject {
 
   // Counts a file that exists only as an iCloud placeholder (not downloaded yet).
   private func exists(_ url: URL) -> Bool {
-    if fileManager.fileExists(atPath: url.path) { return true }
-    let placeholder = url.deletingLastPathComponent()
-      .appendingPathComponent(Self.placeholderPrefix + url.lastPathComponent + Self.placeholderSuffix)
-    return fileManager.fileExists(atPath: placeholder.path)
+    fileManager.fileExists(atPath: url.path) || fileManager.fileExists(atPath: Self.placeholderURL(of: url).path)
+  }
+
+  private static func placeholderURL(of url: URL) -> URL {
+    url.deletingLastPathComponent().appendingPathComponent(placeholderPrefix + url.lastPathComponent + placeholderSuffix)
+  }
+
+  private static func isNoSuchFile(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    return (nsError.domain == NSCocoaErrorDomain && (nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError))
+      || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT))
   }
 
   private func coordinate(_ body: (NSFileCoordinator, NSErrorPointer) -> Void) throws {

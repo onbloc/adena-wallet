@@ -23,8 +23,10 @@ const props = (overrides: Partial<SearchPageProps> = {}): SearchPageProps => ({
   searching: true,
   tokens: [{ key: 'token:1', name: 'Gno.land', symbol: 'GNOT', localIcon: 'gnot', caption: 'GNOT' }],
   wallets: [{ key: 'account:1', address, caption: 'Account' }],
-  collections: [{ key: 'col', name: 'Gnome Punks', caption: 'Gno.land · NFT collection', imageUri: null, imageLoading: false }],
+  collections: [{ key: 'col', name: 'Gnome Punks', imageUri: null, imageLoading: false }],
   topTokens: topTokens(),
+  favoriteTokens: [],
+  onOpenFavoriteToken: jest.fn(),
   onOpenToken: jest.fn(),
   onOpenWallet: jest.fn(),
   onOpenCollection: jest.fn(),
@@ -47,13 +49,24 @@ describe('SearchPage', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Clear' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT' }));
     await fireEvent.press(screen.getByRole('button', { name: 'g1jg8m...fvsqf5, Account' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks, Gno.land · NFT collection' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks' }));
 
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(1, 'gno');
     expect(page.onChangeQuery).toHaveBeenNthCalledWith(2, '');
     expect(page.onOpenToken).toHaveBeenCalledWith('token:1');
     expect(page.onOpenWallet).toHaveBeenCalledWith('account:1');
     expect(page.onOpenCollection).toHaveBeenCalledWith('col');
+  });
+
+  it('shows a resolved username as a wallet row with its shortened address', async () => {
+    const page = props({ tokens: [], collections: [], wallets: [{ key: 'user:gnome', address, caption: 'Account', username: 'gnome' }] });
+
+    await renderPage(<SearchPage {...page} />);
+
+    expect(screen.getByText('gnome')).toBeTruthy();
+    expect(screen.getByText('g1jg8m...fvsqf5')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('search-username-result'));
+    expect(page.onOpenWallet).toHaveBeenCalledWith('user:gnome');
   });
 
   it('lists the top tokens by volume before searching and closes from the empty field', async () => {
@@ -94,5 +107,44 @@ describe('SearchPage', () => {
 
     await rerender(<SearchPage {...props({ query: ' zzz ', tokens: [], wallets: [], collections: [] })} />);
     expect(screen.getByText('No results for "zzz"')).toBeTruthy();
+  });
+
+  it('lists favorite tokens above the top tokens while the query is empty', async () => {
+    const page = props({
+      query: '',
+      searching: false,
+      favoriteTokens: [{ key: 'ugnot', symbol: 'GNOT', price: '$1.24', change: '▼ 0.10%', trend: Trend.NEGATIVE }],
+    });
+
+    await renderPage(<SearchPage {...page} />);
+
+    const favorite = screen.getByText('Favorite tokens');
+    const top = screen.getByText('Top tokens');
+    const tree = JSON.stringify(screen.toJSON());
+
+    expect(tree.indexOf('Favorite tokens')).toBeLessThan(tree.indexOf('Top tokens'));
+    expect(favorite).toBeTruthy();
+    expect(top).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'GNOT, $1.24, ▼ 0.10%' }));
+    expect(page.onOpenFavoriteToken).toHaveBeenCalledWith('ugnot');
+  });
+
+  it('hides the favorites section without favorites and while searching', async () => {
+    await renderPage(<SearchPage {...props({ query: '', searching: false })} />);
+    expect(screen.queryByText('Favorite tokens')).toBeNull();
+
+    await renderPage(<SearchPage {...props({ favoriteTokens: [{ key: 'ugnot', symbol: 'GNOT', trend: Trend.NEUTRAL }] })} />);
+    expect(screen.queryByText('Favorite tokens')).toBeNull();
+  });
+
+  it('warns that the remote search failed instead of claiming there are no results, with a retry', async () => {
+    const onRetryRemote = jest.fn();
+
+    await renderPage(<SearchPage {...props({ tokens: [], wallets: [], collections: [], remoteFailed: true, onRetryRemote })} />);
+
+    expect(screen.getByText('Couldn’t search all tokens')).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+    await fireEvent.press(screen.getByTestId('search-retry'));
+    expect(onRetryRemote).toHaveBeenCalledTimes(1);
   });
 });

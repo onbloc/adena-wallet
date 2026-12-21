@@ -98,6 +98,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode adenaVersionCode
         versionName "1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -142,6 +143,10 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // Authorization API for the Google Drive appDataFolder backup (drive.appdata scope).
     implementation("com.google.android.gms:play-services-auth:21.3.0")
+
+    // Device tests for native modules (./gradlew connectedDebugAndroidTest).
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

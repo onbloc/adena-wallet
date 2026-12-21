@@ -2,18 +2,20 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
 
-import { DappMessageView, DappRiskSubject, DappRiskView } from '../components/pages';
+import { DappMessageView, DappRiskSubject, DappRiskView, hostOf } from '../components/pages';
 import { ORIGIN_POLICY } from '../config/origin-policy';
 import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
-import { AppErrorCode, isAppError } from '../core/errors';
+import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { useContainer } from '../di/container-provider';
 import { classifyOrigin, classifyTransaction, DappMethod, DappRequest, DappRisk, isDappTransactionRequest } from '../domain/dapp';
 import { Token, tokenPriceKey, TokenType } from '../domain/token';
 import { MessageKind, MessageSummary } from '../domain/transaction';
+import { storageDepositLabel } from '../presenters/fee.presenter';
 import { queryKeys } from '../queries/query-keys';
-import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext } from '../services/dapp.service';
+import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext, PreparedDappTransaction } from '../services/dapp.service';
 import { PriceService, TokenPriceMap } from '../services/price.service';
 import { formatTokenAmount, parseCoin } from '../utils/amount';
 import { formatUSD } from '../utils/price';
@@ -25,9 +27,9 @@ const TITLES: Record<DappRequest['method'], { title: string; approve: string }> 
   [DappMethod.SIGN_ARBITRARY]: { title: 'Signature request', approve: 'Sign' },
 };
 
-// A message signature names the app that asks, as its sheet title.
+// A message signature names the host the answer is bound to, never the name the app declares.
 const titleOf = (request: DappRequest): string =>
-  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${request.dapp.name}` : TITLES[request.method].title);
+  (request.method === DappMethod.SIGN_ARBITRARY ? `Request from ${hostOf(request.callbackOrigin)}` : TITLES[request.method].title);
 
 // What a sign-arbitrary request asks to sign, for the review sheet.
 export interface DappSignMessageView {
@@ -69,8 +71,12 @@ export interface DappRequestFlow {
   feeLabel: string | undefined;
   // Raw gas fee of the prepared draft, e.g. "1000ugnot".
   draftFee: string | undefined;
+  // Locked on top of the fee when positive, or a notice when it could not be estimated.
+  storageDeposit: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
   feeWarning: string | undefined;
+  // Set when the signed response is returned through a link another app could open; approval stays possible.
+  callbackWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
   expandedCode: string[];
   toggleCode: (id: string) => void;
@@ -86,11 +92,17 @@ export interface DappRequestFlow {
   rejectionUrl: () => string | null;
 }
 
+interface FundsCheck {
+  insufficient: AppError | null;
+}
+
 // requestId is chosen by the dApp, so the cached draft is keyed by the whole request (minus receive time).
 const requestDigest = (request: DappRequest | null): string =>
   request ? bytesToHex(sha256(utf8ToBytes(JSON.stringify({ ...request, receivedAt: undefined })))) : '';
 
 const PRICE_STALE_MS = 30_000;
+
+export const CALLBACK_WARNING = 'The signed response is returned through a link that another installed app could also open. Approve only if you trust the apps on this device.';
 
 export const useDappRequestFlow = (request: DappRequest | null, options: DappRequestFlowOptions): DappRequestFlow => {
   const { dappService, tokenService, priceService } = useContainer();
@@ -117,8 +129,8 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   const preparedKey = [...queryKeys.all, 'dapp-request', request?.callbackOrigin, request?.method, request?.requestId, digest, context?.network.id, context?.account.id];
   const preparedKeyHash = JSON.stringify(preparedKey);
 
-  // A finished (approved, rejected or unmounted) request drops its draft.
-  useEffect(() => (): void => queryClient.removeQueries({ queryKey: JSON.parse(preparedKeyHash), exact: true }), [preparedKeyHash, queryClient]);
+  // A finished (approved, rejected or unmounted) request drops its draft and funds check.
+  useEffect(() => (): void => queryClient.removeQueries({ queryKey: JSON.parse(preparedKeyHash) }), [preparedKeyHash, queryClient]);
 
   // The last error from the wallet's own approval step (after authorization); the dApp hears it instead of a rejection.
   const [attempt, setAttempt] = useState<{ key: string; error: unknown } | null>(null);
@@ -132,8 +144,9 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       throw error;
     }
   };
-  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash.
-  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST);
+  // Approving again would only answer DUPLICATE_REQUEST and hide the pending hash or the recorded outcome.
+  const approvalLocked = isAppError(attemptError, AppErrorCode.TRANSACTION_PENDING) || isAppError(attemptError, AppErrorCode.DUPLICATE_REQUEST)
+    || (attemptError !== undefined && request !== null && dappService.isProcessed(request));
 
   // Tokens moved by value transfers, from the wallet's known list; an unknown token stays a plain call.
   const transferTokensOf = (summaries: MessageSummary[], { account, network }: DappRequestContext): (Token | undefined)[] => {
@@ -148,6 +161,23 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       : token.type === TokenType.GRC20 && token.pkgPath === transfer.tokenPath)));
   };
 
+  const fundsKey = [...preparedKey, 'funds'];
+  // Only a balance the request cannot cover blocks it; an unreadable one is checked again before signing.
+  // A failed read never clears a shortfall already confirmed: only a successful read can.
+  const checkFunds = async (reviewed: PreparedDappTransaction, resolved: DappRequestContext): Promise<FundsCheck> => {
+    try {
+      await dappService.checkFunds(reviewed, resolved);
+      return { insufficient: null };
+    }
+    catch (error) {
+      if (isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)) {
+        return { insufficient: error };
+      }
+
+      return queryClient.getQueryData<FundsCheck>(fundsKey) ?? { insufficient: null };
+    }
+  };
+
   const prepared = useQuery({
     queryKey: preparedKey,
     queryFn: async () => {
@@ -157,12 +187,40 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
 
       const result = await dappService.prepareTransaction(request, context);
 
+      // Seeded here so the review never shows an unchecked request as approvable.
+      queryClient.setQueryData(fundsKey, await checkFunds(result, context));
       return { ...result, tokens: transferTokensOf(result.summaries, context) };
     },
     enabled: isTransaction && Boolean(context) && !needsSwitch,
     retry: false,
     staleTime: Infinity,
   });
+
+  // Balance only, apart from the draft: it runs again on returning to the app (e.g. after a top-up) without simulating.
+  const funds = useQuery({
+    queryKey: fundsKey,
+    queryFn: () => {
+      if (!prepared.data || !context) {
+        throw new Error('Nothing to check');
+      }
+
+      return checkFunds(prepared.data, context);
+    },
+    enabled: Boolean(prepared.data && context),
+    retry: false,
+    staleTime: Infinity,
+  });
+  const fundsError = funds.data?.insufficient ?? undefined;
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        queryClient.invalidateQueries({ queryKey: [...JSON.parse(preparedKeyHash), 'funds'], exact: true });
+      }
+    });
+
+    return (): void => subscription.remove();
+  }, [preparedKeyHash, queryClient]);
 
   const approve = useMutation({
     mutationFn: async () => {
@@ -189,13 +247,13 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
         return authorized(() => attempted(() => dappService.approveSignArbitrary(request, context)));
       }
 
-      const draft = prepared.data?.draft;
+      const reviewed = prepared.data;
 
-      if (!draft) {
+      if (!reviewed) {
         throw new Error('Transaction is not ready');
       }
 
-      return authorized(() => attempted(() => dappService.approveTransaction(request, context, draft)));
+      return authorized(() => attempted(() => dappService.approveTransaction(request, context, reviewed)));
     },
   });
 
@@ -287,9 +345,11 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     acknowledgeRisk: (acknowledged: boolean): void => setAcknowledgement({ key: digest, acknowledged }),
     feeLabel: fee ? formatFee(fee.amount) : undefined,
     draftFee: prepared.data?.draft.fee.gasFee,
+    storageDeposit: prepared.data && feeToken ? storageDepositLabel(prepared.data, feeToken) : undefined,
     feeWarning: estimated
       ? `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.`
       : undefined,
+    callbackWarning: context?.unprotectedCallback ? CALLBACK_WARNING : undefined,
     expandedCode: current.expanded,
     toggleCode: (id: string): void => setReview(() => ({
       key: reviewKey,
@@ -300,8 +360,10 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     loading: isTransaction && prepared.isFetching,
     error: resolveError
       ?? (prepared.error ? toErrorMessage(prepared.error) : undefined)
+      ?? (fundsError ? toErrorMessage(fundsError) : undefined)
       ?? (approve.error ? toErrorMessage(approve.error) : undefined),
-    canApprove: Boolean(context) && !needsSwitch && (!isTransaction || Boolean(prepared.data)) && !codeReviewPending && !riskBlocks && !approve.isPending && !approvalLocked,
+    canApprove: Boolean(context) && !needsSwitch && (!isTransaction || (Boolean(prepared.data) && !fundsError))
+      && !codeReviewPending && !riskBlocks && !approve.isPending && !approvalLocked,
     approving: approve.isPending,
     approve: (): Promise<string | null> => approve.mutateAsync(),
     resetApproval: (): void => approve.reset(),
@@ -316,7 +378,12 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
         return dappService.fail(request, resolveCause ?? new Error(resolveError));
       }
 
-      return attemptError !== undefined ? dappService.fail(request, attemptError) : dappService.reject(request);
+      if (attemptError !== undefined) {
+        return dappService.fail(request, attemptError);
+      }
+
+      // A request the balance cannot cover tells the dApp why, not that the user declined.
+      return fundsError ? dappService.fail(request, fundsError) : dappService.reject(request);
     },
   };
 };

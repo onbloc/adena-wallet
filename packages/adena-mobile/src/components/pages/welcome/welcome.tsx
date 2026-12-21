@@ -1,10 +1,10 @@
 import React, { ReactElement } from 'react';
-import { Image, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 
 import { assets } from '../../../assets';
 import { Button, Text, Wordmark } from '../../atoms';
-import { Screen, TokenImage } from '../../molecules';
-import { ARC_ASPECT, useStyles } from './welcome.styles';
+import { Screen } from '../../molecules';
+import { HOLOGRAM_HEIGHT, HOLOGRAM_WIDTH, useStyles } from './welcome.styles';
 
 export interface WelcomePageProps {
   onCreateWallet: () => void;
@@ -13,21 +13,27 @@ export interface WelcomePageProps {
   onOpenPrivacy?: () => void;
 }
 
+const Hologram = assets.welcomeHologram;
+
 export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpenPrivacy }: WelcomePageProps): ReactElement => {
   const styles = useStyles();
-  const { width } = useWindowDimensions();
+  const { height } = useWindowDimensions();
 
   return (
     <Screen
       scrollable={false}
-      backdrop={<Image source={assets.welcomeArc} style={{ width, height: width / ARC_ASPECT }} resizeMode='stretch' accessibilityElementsHidden importantForAccessibility='no-hide-descendants' />}
+      backdrop={(
+        <View style={{ height }}>
+          <View style={styles.hologram} accessibilityElementsHidden importantForAccessibility='no-hide-descendants'>
+            <Hologram width={HOLOGRAM_WIDTH} height={HOLOGRAM_HEIGHT} />
+          </View>
+          <View style={styles.brand}>
+            <Wordmark />
+          </View>
+        </View>
+      )}
       footer={(
         <>
-          <View style={styles.tokens} accessibilityElementsHidden importantForAccessibility='no-hide-descendants'>
-            <TokenImage symbol='ATONE' localIcon='atone' size={40} />
-            <TokenImage symbol='GNOT' localIcon='gnot' size={56} />
-            <TokenImage symbol='PHOTON' localIcon='photon' size={40} />
-          </View>
           <Button label='Create a wallet' onPress={onCreateWallet} testID='welcome-create' />
           <Button label='Add an existing wallet' tone='tertiary' onPress={onImportWallet} testID='welcome-import' />
           <Text variant='meta' color='secondary' align='center' style={styles.terms} testID='welcome-terms'>
@@ -39,10 +45,6 @@ export const WelcomePage = ({ onCreateWallet, onImportWallet, onOpenTerms, onOpe
           </Text>
         </>
       )}
-    >
-      <View style={styles.brand}>
-        <Wordmark width={180} />
-      </View>
-    </Screen>
+    />
   );
 };

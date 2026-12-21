@@ -25,7 +25,6 @@ export const darkPalette = {
   gray950: '#121212',
   gray900: '#1C1C1E',
   gray850: '#242426',
-  gray800: '#2F2F32',
   gray750: '#303033',
   gray700: '#3A3A3F',
   gray500: '#68686D',
@@ -109,7 +108,7 @@ export const darkColors: ThemeColors = {
     canvas: darkPalette.gray950,
     surface: darkPalette.gray900,
     subtle: darkPalette.gray850,
-    pressed: darkPalette.gray800,
+    pressed: darkPalette.gray750,
   },
   action: {
     primary: darkPalette.gray50,

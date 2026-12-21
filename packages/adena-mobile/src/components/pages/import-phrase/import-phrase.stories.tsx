@@ -7,7 +7,7 @@ const meta = {
   title: 'Pages/Onboarding/ImportPhrase',
   component: ImportPhrasePage,
   parameters: { layout: 'fullscreen' },
-  args: { phrase: '', onChangePhrase: fn(), onPaste: fn(), onReveal: fn(), onSubmit: fn(), onBack: fn() },
+  args: { phrase: '', onChangePhrase: fn(), onPaste: fn(), onReveal: fn(), onOpenHelp: fn(), onSubmit: fn(), onBack: fn() },
 } satisfies Meta<typeof ImportPhrasePage>;
 
 export default meta;

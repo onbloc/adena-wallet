@@ -13,9 +13,13 @@ import { GnoTokenResourceRepository } from '../../../src/repositories/chain/gno/
 import { BUILT_IN_NETWORKS } from '../../../src/resources';
 import { SWAP_QUOTE_TTL_MS, SWAP_REVIEW_TTL_MS } from '../../../src/services/swap.service';
 import routeDevNone from '../../fixtures/gnoswap/route-dev-none.json';
-import { GNS, installGnoswapFakes, poolsDev, qeval, ROUTER, ROUTER_ADDRESS, WUGNOT } from '../../helpers/gnoswap-fakes';
+import routeOutMainnet from '../../fixtures/gnoswap/route-out-mainnet.json';
+import { GnoswapFakeOptions, GNS, installGnoswapFakes, poolsDev, qeval, ROUTER, ROUTER_ADDRESS, WUGNOT } from '../../helpers/gnoswap-fakes';
 import { setupWallet } from '../../helpers/render-screen';
 import { createTestContainer } from '../../helpers/test-container';
+
+// The captured exact-out split with each route's pools listed from GNS towards wugnot (two GNOMIC hops plus a direct pool).
+const routeOutToGnot = { ...routeOutMainnet, estimatedRoutes: routeOutMainnet.estimatedRoutes.map(route => ({ ...route, pools: [...route.pools].reverse() })) };
 
 const expectCode = async (promise: Promise<unknown>, code: AppErrorCode): Promise<void> => {
   const error = await promise.then(() => null, (caught: unknown) => caught);
@@ -359,6 +363,49 @@ describe('SwapService', () => {
     });
   });
 
+  describe('wugnot metadata', () => {
+    it('keeps the native decimals although its registry reports 0, and refuses any other listed decimals', async () => {
+      const { service, network, account, gnot, tokens } = await setup({ decimals: { [WUGNOT]: 0 } });
+      const wugnot = tokens.find(token => token.id === WUGNOT)!;
+      const quote = await service.getQuote({ network, input: wugnot, output: gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expect(service.prepare({ account, network, input: wugnot, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ input: { id: WUGNOT, decimals: 6 } });
+      await expectCode(service.prepare({ account, network, input: { ...wugnot, decimals: 0 }, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
+    });
+
+    it('shows the registry labels of wugnot instead of the listed ones', async () => {
+      const labels = { [WUGNOT]: { name: 'Wrapped GNOT', symbol: 'WGNOT' } };
+      const { service, network, account, gnot, tokens } = await setup({ decimals: { [WUGNOT]: 0 }, labels });
+      const wugnot = { ...tokens.find(token => token.id === WUGNOT)!, name: 'Old Wrapped', symbol: 'OLDW' };
+      const quote = await service.getQuote({ network, input: wugnot, output: gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expect(service.prepare({ account, network, input: wugnot, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ input: { id: WUGNOT, decimals: 6, name: 'Wrapped GNOT', symbol: 'WGNOT' } });
+
+      const unusable = await setup({ decimals: { [WUGNOT]: 0 }, labels: { [WUGNOT]: { name: 'Wrapped GNOT', symbol: 'W GNOT' } } });
+      const listed = unusable.tokens.find(token => token.id === WUGNOT)!;
+      const unusableQuote = await unusable.service.getQuote({ network: unusable.network, input: listed, output: unusable.gnot, exactType: 'EXACT_IN', amount: '700' });
+
+      await expectCode(unusable.service.prepare({ account: unusable.account, network: unusable.network, input: listed, output: unusable.gnot, quote: unusableQuote, settings: DEFAULT_SWAP_SETTINGS }), AppErrorCode.SWAP_INVALID_TOKEN);
+    });
+
+    it('wraps into and routes to wugnot although its registry reports 0', async () => {
+      const { service, network, account, gnot, gns, tokens } = await setup({ decimals: { [WUGNOT]: 0 }, grc20Balances: { [GNS]: '100000000' } });
+      const wugnot = tokens.find(token => token.id === WUGNOT)!;
+      const wrap = await service.getQuote({ network, input: gnot, output: wugnot, exactType: 'EXACT_IN', amount: '2500000' });
+
+      await expect(service.prepare({ account, network, input: gnot, output: wugnot, quote: wrap, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ output: { id: WUGNOT, decimals: 6 } });
+
+      const route = await service.getQuote({ network, input: gns, output: wugnot, exactType: 'EXACT_IN', amount: '1000000' });
+
+      expect(route.kind).toBe('route');
+      await expect(service.prepare({ account, network, input: gns, output: wugnot, quote: route, settings: DEFAULT_SWAP_SETTINGS }))
+        .resolves.toMatchObject({ output: { id: WUGNOT, decimals: 6 } });
+    });
+  });
+
   describe('approve form', () => {
     const curated = { tokens: [], complete: true, routes: { [GNS]: { approve: { name: 'Approve', args: ['$spender', '$amount'] } } } };
 
@@ -392,6 +439,19 @@ describe('SwapService', () => {
 
       expect(tx.messages[0].type_url).toBe('/vm.m_call');
       expect([approve.pkg_path, approve.func, approve.args]).toEqual(['gno.land/r/gnoswap/gns', 'Approve', [ROUTER_ADDRESS, '1000000']]);
+    });
+
+    it('approves through the registry when the curated approve uses an opaque token selector', async () => {
+      const opaque = { tokens: [], complete: true, routes: { [GNS]: { approve: { name: 'Approve', args: ['0000001', '$spender', '$amount'] } } } };
+
+      jest.spyOn(GnoTokenResourceRepository.prototype, 'get').mockResolvedValue(opaque);
+      const env = await setup({ grc20Balances: { [GNS]: '100000000' } });
+      const quote = await env.service.getQuote({ network: env.network, input: env.gns, output: env.gnot, exactType: 'EXACT_IN', amount: '1000000' });
+      const prepared = await env.service.prepare({ account: env.account, network: env.network, input: env.gns, output: env.gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+      const [approve] = prepared.draft.messages as { type: string; value: { package?: { files: { body: string }[] } } }[];
+
+      expect(approve.type).toBe('/vm.m_run');
+      expect(approve.value.package?.files[0].body).toContain(`grc20reg0.Approve(0, cur, "${GNS}", address("${ROUTER_ADDRESS}"), 1000000)`);
     });
 
     it('refuses to sign messages that differ from the reviewed draft', async () => {
@@ -494,13 +554,14 @@ describe('SwapService', () => {
       expect(env.gno.state.broadcasts).toHaveLength(0);
     });
 
-    it('GRC20 -> GNOT approves amountInMax, clears the allowance and unwraps only the guaranteed output', async () => {
-      const { service, network, account, gnot, gns, env } = await setup({ grc20Balances: { [GNS]: '100000000' }, drySwap: '("4100000" string)\n("1000000" string)\n(undefined)' });
+    it('GRC20 -> GNOT over a multi-hop split approves amountInMax, clears the allowance and unwraps only the guaranteed output', async () => {
+      const { service, network, account, gnot, gns, env } = await setup({ route: routeOutToGnot, grc20Balances: { [GNS]: '100000000' }, drySwap: '("4100000" string)\n("1000000" string)\n(undefined)' });
       const quote = await service.getQuote({ network, input: gns, output: gnot, exactType: 'EXACT_OUT', amount: '1000000' });
       const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
       const hops = quote.routes.reduce((total, route) => total + route.hops.length, 0);
 
-      // ceil(4,100,000 x 1.005) = 4,120,500; the GNOT side is the exact output minus one unit per hop.
+      // ceil(4,100,000 x 1.005) = 4,120,500; a multi-hop route may land one unit per hop short of the exact output.
+      expect(hops).toBe(3);
       expect(prepared).toMatchObject({ maxAmountIn: '4120500', minAmountOut: String(1_000_000 - hops) });
       await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
       const tx = Tx.decode(fromBase64(env.gno.state.broadcasts[0]));
@@ -514,12 +575,227 @@ describe('SwapService', () => {
       expect(calls.some(call => call.func === 'Deposit')).toBe(false);
     });
 
+    describe('GRC20 -> GNOT through a single pool', () => {
+      // The direct wugnot/GNS pool of the captured split, as the only route.
+      const direct = { ...routeOutMainnet, estimatedRoutes: [{ ...routeOutMainnet.estimatedRoutes[1], quote: 100 }] };
+      const signedCalls = (env: Awaited<ReturnType<typeof setup>>['env']) =>
+        Tx.decode(fromBase64(env.gno.state.broadcasts[0])).messages
+          .filter(message => message.type_url === '/vm.m_call')
+          .map(message => MsgCall.decode(message.value))
+          .map(call => [call.func, call.args]);
+      const quoteDirect = async (drySwap: GnoswapFakeOptions['drySwap'], amount = '1000000') => {
+        const env = await setup({ route: direct, grc20Balances: { [GNS]: '100000000' }, drySwap });
+        const quote = await env.service.getQuote({ network: env.network, input: env.gns, output: env.gnot, exactType: 'EXACT_OUT', amount });
+
+        return { ...env, quote };
+      };
+
+      it('unwraps exactly the requested GNOT', async () => {
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect('("4100000" string)\n("1000000" string)\n(undefined)');
+
+        expect(quote.routes.map(route => route.hops.length)).toEqual([1]);
+        const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        expect(prepared).toMatchObject({ maxAmountIn: '4120500', minAmountOut: '1000000' });
+        await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+        expect(signedCalls(env)).toEqual([
+          ['ExactOutSwapRoute', [GNS, WUGNOT, '1000000', quote.routeArr, '100', '4120500', String(now / 1000 + 600), '']],
+          ['Withdraw', ['1000000']],
+        ]);
+      });
+
+      it('refuses a single-pool quote whose dry run lands short of the request it would unwrap', async () => {
+        const env = await setup({ route: direct, grc20Balances: { [GNS]: '100000000' }, drySwap: '("4100000" string)\n("999999" string)\n(undefined)' });
+
+        await expectCode(env.service.getQuote({ network: env.network, input: env.gns, output: env.gnot, exactType: 'EXACT_OUT', amount: '1000000' }), AppErrorCode.SWAP_NO_ROUTE);
+      });
+
+      it('refuses to sign when the fresh dry run delivers less than the unwrap', async () => {
+        const outputs = ['1000000', '999999'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => `("4100000" string)\n("${outputs.shift() ?? '999999'}" string)\n(undefined)`);
+        const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await expectCode(service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' }), AppErrorCode.SWAP_PRICE_MOVED);
+        expect(env.gno.state.broadcasts).toHaveLength(0);
+      });
+
+      it('still signs when the fresh dry run delivers more than the request', async () => {
+        const outputs = ['1000000', '1000001'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => `("4100000" string)\n("${outputs.shift() ?? '1000001'}" string)\n(undefined)`);
+        const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+        expect(signedCalls(env).at(-1)).toEqual(['Withdraw', ['1000000']]);
+      });
+    });
+
+    // No Withdraw unwraps a token output, so the router's one-unit-per-hop tolerance still applies to it.
+    describe('GNOT -> GRC20 through a single pool', () => {
+      const direct = { ...routeOutMainnet, estimatedRoutes: [{ ...routeOutMainnet.estimatedRoutes[1], quote: 100 }] };
+      const dry = (out: string): string => `("962929" string)\n("${out}" string)\n(undefined)`;
+      const quoteDirect = async (drySwap: GnoswapFakeOptions['drySwap']) => {
+        const env = await setup({ route: direct, drySwap });
+        const quote = await env.service.getQuote({ network: env.network, input: env.gnot, output: env.gns, exactType: 'EXACT_OUT', amount: '4000000' });
+
+        return { ...env, quote };
+      };
+
+      it('quotes a dry run one unit under the target and refuses two units under', async () => {
+        const { quote } = await quoteDirect(dry('3999999'));
+
+        expect(quote.routes.map(route => route.hops.length)).toEqual([1]);
+        const env = await setup({ route: direct, drySwap: dry('3999998') });
+
+        await expectCode(env.service.getQuote({ network: env.network, input: env.gnot, output: env.gns, exactType: 'EXACT_OUT', amount: '4000000' }), AppErrorCode.SWAP_NO_ROUTE);
+      });
+
+      it('signs when the fresh dry run lands one unit under the target', async () => {
+        const outputs = ['4000000', '3999999'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => dry(outputs.shift() ?? '3999999'));
+        const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+        expect(env.gno.state.broadcasts).toHaveLength(1);
+      });
+
+      it('refuses to sign when the fresh dry run lands two units under the target', async () => {
+        const outputs = ['4000000', '3999998'];
+        const { service, network, account, gnot, gns, env, quote } = await quoteDirect(() => dry(outputs.shift() ?? '3999998'));
+        const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+        await expectCode(service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' }), AppErrorCode.SWAP_PRICE_MOVED);
+        expect(env.gno.state.broadcasts).toHaveLength(0);
+      });
+    });
+
+    it('GRC20 -> GNOT over a multi-hop split still signs a fresh dry run within the tolerance and unwraps the guaranteed output', async () => {
+      const outputs = ['1000000', '999998'];
+      const { service, network, account, gnot, gns, env } = await setup({ route: routeOutToGnot, grc20Balances: { [GNS]: '100000000' }, drySwap: () => `("4100000" string)\n("${outputs.shift() ?? '999998'}" string)\n(undefined)` });
+      const quote = await service.getQuote({ network, input: gns, output: gnot, exactType: 'EXACT_OUT', amount: '1000000' });
+      const prepared = await service.prepare({ account, network, input: gns, output: gnot, quote, settings: DEFAULT_SWAP_SETTINGS });
+
+      expect(quote.routes.some(route => route.hops.length > 1)).toBe(true);
+      expect(prepared.minAmountOut).toBe('999997');
+      await service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' });
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+    });
+
     it('checks the balance against amountInMax plus the fee', async () => {
       const { service, network, account, gnot, gns, env, address, quote } = await quoteOut();
       const prepared = await service.prepare({ account, network, input: gnot, output: gns, quote, settings: DEFAULT_SWAP_SETTINGS });
 
       env.gno.state.balances[address] = '970000ugnot';
       await expectCode(service.submit(prepared, { gasWanted: '5000000', gasFee: '5000ugnot' }), AppErrorCode.INSUFFICIENT_BALANCE);
+    });
+  });
+
+  describe('a wrapped pair whose underlying token is not in the registry', () => {
+    const BUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble.BUBBLE';
+    const BUBBLE_PKG = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/bubble';
+    const WBUBBLE = 'gno.land/r/g1leu8d2vsplhehcfkjg50mwgdpxdkt8tztu95wr/wbubble.BUBBLE';
+    const FEE = { gasWanted: '5000000', gasFee: '5000ugnot' };
+    const funcsOf = (broadcast: string): string[] => Tx.decode(fromBase64(broadcast)).messages.map(message => MsgCall.decode(message.value).func);
+
+    const wrapSetup = async (options: Parameters<typeof installGnoswapFakes>[1] = {}) => {
+      const realmBalances = { [BUBBLE_PKG]: '5000000', ...options.realmBalances };
+      const env = await setup({ unregistered: [BUBBLE], ...options, realmBalances });
+      const bubble = env.tokens.find(token => token.id === BUBBLE)!;
+      const wbubble = env.tokens.find(token => token.id === WBUBBLE)!;
+      const review = async (input: SwapToken, output: SwapToken, amount: string) => {
+        const quote = await env.service.getQuote({ network: env.network, input, output, exactType: 'EXACT_IN', amount });
+
+        return env.service.prepare({ account: env.account, network: env.network, input, output, quote, settings: DEFAULT_SWAP_SETTINGS });
+      };
+
+      return { ...env, realmBalances, bubble, wbubble, review };
+    };
+
+    const rejection = async (promise: Promise<unknown>): Promise<unknown> => promise.then(() => null, (caught: unknown) => caught);
+
+    it('signs a wrap of the whole shown balance, checked against the same realm balance', async () => {
+      const { service, account, network, bubble, wbubble, gnot, env, review } = await wrapSetup();
+      const shown = await service.getBalances(account, network, [bubble, gnot]);
+
+      expect(shown[BUBBLE]).toBe('5000000');
+      await service.submit(await review(bubble, wbubble, shown[BUBBLE]), FEE);
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+      expect(funcsOf(env.gno.state.broadcasts[0])).toEqual(['Approve', 'Wrap']);
+    });
+
+    it('still blocks a wrap above the realm balance', async () => {
+      const { service, bubble, wbubble, env, review } = await wrapSetup();
+      const error = await rejection(service.submit(await review(bubble, wbubble, '5000001'), FEE));
+
+      expect(isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)).toBe(true);
+      expect((error as Error).message).toBe('Insufficient BUBBLE balance');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('still blocks a covered wrap when GNOT cannot pay the network fee', async () => {
+      const { service, bubble, wbubble, env, address, review } = await wrapSetup();
+      const prepared = await review(bubble, wbubble, '1000000');
+
+      env.gno.state.balances[address] = '4999ugnot';
+      const error = await rejection(service.submit(prepared, FEE));
+
+      expect(isAppError(error, AppErrorCode.INSUFFICIENT_BALANCE)).toBe(true);
+      expect((error as Error).message).toBe('Insufficient GNOT for the network fee');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('re-reads the realm balance at confirm, after the review was prepared', async () => {
+      const dropped = await wrapSetup();
+      const reviewed = await dropped.review(dropped.bubble, dropped.wbubble, '5000000');
+
+      dropped.realmBalances[BUBBLE_PKG] = '4999999';
+      await expectCode(dropped.service.submit(reviewed, FEE), AppErrorCode.INSUFFICIENT_BALANCE);
+      expect(dropped.env.gno.state.broadcasts).toHaveLength(0);
+
+      // Funds that arrive between the review and the confirm count.
+      const topped = await wrapSetup({ realmBalances: { [BUBBLE_PKG]: '1000000' } });
+      const pending = await topped.review(topped.bubble, topped.wbubble, '3000000');
+
+      topped.realmBalances[BUBBLE_PKG] = '3000000';
+      await topped.service.submit(pending, FEE);
+      expect(topped.env.gno.state.broadcasts).toHaveLength(1);
+    });
+
+    it('signs nothing when the realm balance cannot be read at confirm', async () => {
+      const { service, bubble, wbubble, env, review } = await wrapSetup();
+      const prepared = await review(bubble, wbubble, '1000000');
+      const evaluate = env.gno.state.evaluate;
+
+      env.gno.state.evaluate = (pkgPath: string, expression: string): string => {
+        if (pkgPath === BUBBLE_PKG) {
+          throw new Error('socket hang up');
+        }
+
+        return evaluate(pkgPath, expression);
+      };
+
+      await expect(service.submit(prepared, FEE)).rejects.toThrow('socket hang up');
+      expect(env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('checks an unwrap against the registered wrapped token', async () => {
+      const covered = await wrapSetup({ grc20Balances: { [WBUBBLE]: '2000000' } });
+
+      await covered.service.submit(await covered.review(covered.wbubble, covered.bubble, '2000000'), FEE);
+      expect(funcsOf(covered.env.gno.state.broadcasts[0])).toEqual(['Unwrap']);
+
+      const short = await wrapSetup({ grc20Balances: { [WBUBBLE]: '2000000' } });
+
+      await expectCode(short.service.submit(await short.review(short.wbubble, short.bubble, '2000001'), FEE), AppErrorCode.INSUFFICIENT_BALANCE);
+      expect(short.env.gno.state.broadcasts).toHaveLength(0);
+    });
+
+    it('shows and checks the same balance even when the registry lists the underlying token', async () => {
+      const { service, account, network, bubble, wbubble, env, review } = await wrapSetup({ unregistered: [], grc20Balances: { [BUBBLE]: '1' } });
+      const shown = await service.getBalances(account, network, [bubble]);
+
+      expect(shown[BUBBLE]).toBe('5000000');
+      await service.submit(await review(bubble, wbubble, shown[BUBBLE]), FEE);
+      expect(env.gno.state.broadcasts).toHaveLength(1);
     });
   });
 

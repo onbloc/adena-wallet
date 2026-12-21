@@ -23,17 +23,26 @@ export const sizes = {
   iconStroke: 2,
   control: 52,
   controlCompact: 44,
+  // Rounded search field at the top of Explore.
+  searchPill: 48,
   chip: 32,
   assetRow: 60,
   assetRowCompact: 52,
   expandedRow: 72,
-  topBar: 44,
+  // Option rows in sheets such as Add wallet and the wallet switcher.
+  sheetRow: 64,
+  topBar: 56,
   // Height of the floating navigation pill and its primary action.
-  bottomNavigation: 56,
+  bottomNavigation: 52,
+  // 70 x 44 destinations sit inside the 242pt pill; the primary action is 88pt wide.
+  bottomNavigationItemWidth: 70,
+  bottomNavigationItemHeight: 44,
+  bottomNavigationPillWidth: 242,
+  bottomNavigationActionWidth: 88,
   tab: 44,
   screenInset: spacing.space24,
   // Space between the top bar and the first content block.
-  contentTop: spacing.space20,
+  contentTop: spacing.space16,
   // Space between a pinned footer action and the bottom safe area.
   footerBottom: spacing.space16,
 } as const;

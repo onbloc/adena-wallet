@@ -29,12 +29,14 @@ import {
 import { useDebouncedValue } from '../../../hooks/use-debounced-value';
 import { useFeeSelection } from '../../../hooks/use-fee-selection';
 import { useHaptics } from '../../../hooks/use-haptics';
-import { usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
+import { PREVIOUS_CONFIRMED_MESSAGE, usePendingBroadcast } from '../../../hooks/use-pending-broadcast';
 import { usePreference } from '../../../hooks/use-preference';
 import { SelectionChangedError, useSelectionGuard } from '../../../hooks/use-selection-guard';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
+import { useWhenOnTop } from '../../../hooks/use-when-on-top';
 import { MainStackParamList } from '../../../navigation/types';
+import { storageDepositLabel } from '../../../presenters/fee.presenter';
 import {
   carriedAmountOnFocus,
   displayAmount,
@@ -57,11 +59,11 @@ import {
 } from '../../../presenters/swap.presenter';
 import { NO_ID_KEY, queryKeys } from '../../../queries/query-keys';
 import { PreparedSwap, SWAP_QUOTE_TTL_MS, SwapMaxResult, SwapService } from '../../../services/swap.service';
+import { ReplacementTarget } from '../../../services/transaction.service';
 import { useToastStore } from '../../../stores/toast.store';
 import { formatPackagePath } from '../../../utils/address';
 import { compareAmount, formatTokenAmount, isPositiveAmount, toBaseUnit, toDisplayAmount } from '../../../utils/amount';
 import { formatUSD } from '../../../utils/price';
-import { useLeaveWhenOnTop } from './use-leave-when-on-top';
 import { useSlippageDraft } from './use-slippage-draft';
 
 const QUOTE_DEBOUNCE_MS = 400;
@@ -86,11 +88,9 @@ export const searchSwapTokens = (tokens: SwapToken[], query: string): SwapToken[
 
 // Locked in the reviewed network's fee token on top of the gas fee; shown without Show more as it leaves the wallet too.
 const storageDepositRows = ({ estimate, network }: PreparedSwap): SwapReviewRow[] => {
-  const deposit = estimate.storageDeposit ?? '0';
+  const value = storageDepositLabel(estimate, network.feeToken);
 
-  return compareAmount(deposit, '0') > 0
-    ? [{ label: 'Storage deposit', value: `${formatTokenAmount(deposit, network.feeToken.decimals)} ${network.feeToken.symbol}`, pinned: true }]
-    : [];
+  return value ? [{ label: 'Storage deposit', value, pinned: true }] : [];
 };
 
 const fullLabel = (raw: string, token: SwapToken): string => `${formatTokenAmount(raw, token.decimals)} ${token.symbol}`;
@@ -183,8 +183,9 @@ const routeReview = (
 ): SwapReviewView => {
   const { input: paid, output: received, quote: signed } = prepared;
   const exactOut = signed.exactType === SwapType.EXACT_OUT;
-  // The exact side and the limits at full precision; only the estimated side is compact.
-  const outRaw = exactOut ? exactOutTarget(signed) : signed.amountOut;
+  // The exact side and the limits at full precision; only the estimated side is compact. A native output shows what
+  // the signed Withdraw unwraps, which a multi-hop route can leave below the request.
+  const outRaw = exactOut ? (received.isNative ? prepared.minAmountOut : exactOutTarget(signed)) : signed.amountOut;
   const outLabel = `${exactOut ? formatTokenAmount(outRaw, received.decimals) : formatSwapAmount(displayAmount(outRaw, received.decimals))} ${received.symbol}`;
   const inLabel = `${exactOut ? formatSwapAmount(displayAmount(signed.amountIn, paid.decimals)) : formatTokenAmount(signed.amountIn, paid.decimals)} ${paid.symbol}`;
   const minLabel = `${formatTokenAmount(prepared.minAmountOut, received.decimals)} ${received.symbol}`;
@@ -194,7 +195,8 @@ const routeReview = (
     { label: 'Rate', value: formatSwapRate(signed, paid, received) ?? '—', stacked: true },
     { label: 'Max slippage', value: formatPercent(prepared.slippageBps / 100) },
     exactOut ? { label: 'Max. sent', value: maxLabel } : { label: 'Min. received', value: minLabel },
-    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee } : undefined,
+    // Shown with the review collapsed, next to the network fee.
+    routerFee ? { label: `Fee (${formatPercent(signed.routerFeeBps / 100)})`, value: routerFee, pinned: true } : undefined,
     // Listed only when high, next to the warning that names it.
     isHighPriceImpact(signed.priceImpactPercent) ? { label: 'Price impact', value: formatPriceImpact(signed.priceImpactPercent) } : undefined,
     ...storageDepositRows(prepared),
@@ -239,7 +241,7 @@ const networkFeeLabelOf = (gasFee: string, estimate: FeeEstimate, network: Netwo
   formatNetworkFee(gasFee.replace(estimate.denom, ''), network.feeToken, priceUsd);
 
 export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'Swap'>): ReactElement => {
-  const { swapService, preferenceService } = useContainer();
+  const { swapService, preferenceService, transactionService } = useContainer();
   const { account, network } = useWalletSnapshot();
   const queryClient = useQueryClient();
   const showToast = useToastStore(state => state.show);
@@ -259,8 +261,8 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
   const [sheetSide, setSheetSide] = useState<SwapSide | null>(null);
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
-  // replacesPending: reviewed while a previous unconfirmed tx could be replaced; sent pinned to its sequence.
-  const [prepared, setPrepared] = useState<(PreparedSwap & { replacesPending?: boolean }) | null>(null);
+  // replacement: the unconfirmed records this review replaces; the swap is refused if they changed since.
+  const [prepared, setPrepared] = useState<(PreparedSwap & { replacement?: ReplacementTarget }) | null>(null);
   // Bound to this review: a biometric result for one that closed meanwhile does not send.
   const withTransactionAuth = useTransactionAuth(prepared);
   // Verb of a sent swap awaiting confirmation; shows the pending view until closed or confirmed.
@@ -384,29 +386,30 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   // A landed swap closes the modal and lands on the wallet home, where the toast names it; under another
   // screen, it is announced now and leaves once the swap is back on top.
-  const leaveSwap = useLeaveWhenOnTop(navigation, route.key);
+  const whenOnTop = useWhenOnTop(navigation, route.key);
   const finishSwap = useCallback((message: string): void => {
     announceConfirmed(message);
-    leaveSwap();
-  }, [announceConfirmed, leaveSwap]);
+    whenOnTop(() => navigation.popTo('Main', { screen: 'Wallet' }));
+  }, [announceConfirmed, navigation, whenOnTop]);
 
   // Confirmed while the pending view is up: finish like a direct confirmation. Confirmed later, after the pending
   // view was closed: keep what is being typed; a replacement review mid-confirm stays so its error shows.
+  // A hash this screen did not send is the tx its replacement replaced: no swap landed, so nothing finishes.
   const handlePolledCommit = useCallback((hash: string): void => {
-    const message = pendingCompletionsRef.current.get(hash) ?? 'Swap confirmed';
+    const message = pendingCompletionsRef.current.get(hash);
 
     pendingCompletionsRef.current.clear();
     setPendingVerb(null);
 
-    if (pendingVerb !== null && !sendingRef.current) {
+    if (message !== undefined && pendingVerb !== null && !sendingRef.current) {
       finishSwap(message);
       return;
     }
 
-    announceConfirmed(message);
+    announceConfirmed(message ?? PREVIOUS_CONFIRMED_MESSAGE);
 
     if (!sendingRef.current) {
-      setPrepared(current => (current?.replacesPending ? null : current));
+      setPrepared(current => (current?.replacement ? null : current));
     }
   }, [announceConfirmed, finishSwap, pendingVerb]);
 
@@ -417,14 +420,16 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
   const pendingBroadcast = usePendingBroadcast(account ?? null, network, handlePolledCommit, handlePendingSettled);
 
-  // Edits detach the in-flight estimate through reset(), like the send flow.
+  // Edits detach the in-flight estimate through reset(), like the send flow. `replacement` is taken when Review
+  // is pressed, so preparing it cannot pick up records that changed meanwhile.
   const prepare = useMutation({
-    mutationFn: async (): Promise<PreparedSwap> => {
+    mutationFn: async (replacement?: ReplacementTarget): Promise<PreparedSwap & { replacement?: ReplacementTarget }> => {
       if (!account || !input || !output || !quote) {
         throw new Error('Select tokens and an amount');
       }
 
-      return swapService.prepare({ account, network, input, output, quote, settings });
+      // Checked once the swap is prepared.
+      return { ...await swapService.prepare({ account, network, input, output, quote, settings }), replacement: transactionService.verifyReplacement(replacement, account, network) };
     },
   });
 
@@ -464,7 +469,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
       return swapService.submit(
         prepared,
         { gasWanted: feeSelection.fee.gasWanted, gasFee: feeSelection.fee.gasFee },
-        { replacePending: prepared.replacesPending, beforeSign: () => selection.assertCurrent(prepared) },
+        { replacePending: prepared.replacement, beforeSign: () => selection.assertCurrent(prepared), onSigned: hash => pendingBroadcast.claim(hash, prepared.account, prepared.network) },
       );
     },
   });
@@ -648,7 +653,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
 
     const requestedKey = reviewKey;
 
-    prepare.mutate(undefined, {
+    prepare.mutate(pendingBroadcast.replacement, {
       onSuccess: (result) => {
         if (requestedKey !== reviewKeyRef.current) {
           prepare.reset();
@@ -656,7 +661,7 @@ export const SwapScreen = ({ navigation, route }: NativeStackScreenProps<MainSta
         }
 
         feeSelection.reset();
-        setPrepared({ ...result, replacesPending: pendingBroadcast.replacesPending });
+        setPrepared(result);
       },
       onError: (error) => {
         // An expired or moved quote is fetched again; its error must not outlive the new quote.

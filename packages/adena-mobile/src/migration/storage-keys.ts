@@ -5,10 +5,13 @@ export const StorageKey = {
   NETWORKS: 'networks',
   CONNECTED_APPS: 'connected-apps',
   PROCESSED_DAPP_REQUESTS: 'processed-dapp-requests',
+  // User rejections, kept apart so they never take room from approved requests.
+  PROCESSED_DAPP_REJECTIONS: 'processed-dapp-rejections',
   PREFERENCES: 'preferences',
   TOKEN_LISTS: 'token-lists',
   ADDRESS_BOOK: 'address-book',
   NFT_PREFERENCES: 'nft-preferences',
+  FAVORITES: 'favorites',
   PENDING_BROADCASTS: 'pending-broadcasts',
   RESET_PENDING: 'reset.pending',
   RESTORE_PENDING: 'restore.pending',

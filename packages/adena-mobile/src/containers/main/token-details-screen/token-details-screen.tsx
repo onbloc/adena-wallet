@@ -9,6 +9,7 @@ import { useContainer } from '../../../di/container-provider';
 import { isWatchAccount } from '../../../domain/account';
 import { CHART_RANGES, ChartRange } from '../../../domain/market';
 import { tokenPriceKey, TokenType } from '../../../domain/token';
+import { useFavorites } from '../../../hooks/use-favorites';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useUnlistedToken } from '../../../hooks/use-unlisted-token';
 import { useWalletAssets } from '../../../hooks/use-wallet-assets';
@@ -26,7 +27,8 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
   const { account, network, allTokens, tokensLoading } = useWalletAssets();
   const viewOnly = isWatchAccount(account);
   const showToast = useToastStore(state => state.show);
-  const { marketDataService, onrampService, tokenService } = useContainer();
+  const { favoriteService, marketDataService, onrampService, tokenService } = useContainer();
+  const favorites = useFavorites(network.id);
   const queryClient = useQueryClient();
   const walletToken = allTokens.find(item => item.id === tokenId);
   const unlisted = useUnlistedToken(account, network, tokenId, !walletToken && !tokensLoading);
@@ -79,6 +81,10 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
     showToast(walletToken.visible ? `${walletToken.symbol} hidden` : `${walletToken.symbol} shown on Home`);
   };
 
+  const handleToggleFavorite = (): void => {
+    favoriteService.toggleToken(network.id, token.id);
+  };
+
   const handleShare = (): void => {
     if (shareUrl) {
       const title = `Get ${token.symbol} on ADENA`;
@@ -107,6 +113,8 @@ export const TokenDetailsScreen = ({ navigation, route }: NativeStackScreenProps
       onShare={shareUrl ? handleShare : undefined}
       hidden={walletToken ? !walletToken.visible : undefined}
       onToggleHidden={walletToken && !walletToken.isNative ? handleToggleHidden : undefined}
+      favorite={favorites.tokens.includes(token.id)}
+      onToggleFavorite={handleToggleFavorite}
       onBack={navigation.goBack}
     />
   );

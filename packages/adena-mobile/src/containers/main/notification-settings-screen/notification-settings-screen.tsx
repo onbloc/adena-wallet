@@ -22,7 +22,7 @@ const reportSyncError = (error: unknown): void => useToastStore.getState().show(
 
 export const NotificationSettingsScreen = ({ navigation }: NativeStackScreenProps<MainStackParamList, 'NotificationSettings'>): ReactElement => {
   const { notificationService } = useContainer();
-  const { settings, permission, refreshPermission } = useNotificationSettings();
+  const { settings, removalPending, permission, refreshPermission } = useNotificationSettings();
   // Set once the OS refused a request, so a not-yet-asked Android 13 device is not told to open settings.
   const [permissionRefused, setPermissionRefused] = useState(false);
 
@@ -43,7 +43,12 @@ export const NotificationSettingsScreen = ({ navigation }: NativeStackScreenProp
     ? { title: 'Notifications are unavailable', description: 'This build is not set up for push notifications.' }
     : permissionDenied
       ? { title: 'Notifications are turned off for Adena', description: 'Allow them in your device settings to get alerts.' }
-      : undefined;
+      : removalPending
+        ? {
+            title: 'Notifications are still being turned off',
+            description: 'Adena could not reach the server yet, so alerts and connected app requests may still arrive. It tries again when you open Adena.',
+          }
+        : undefined;
 
   return (
     <NotificationSettingsPage

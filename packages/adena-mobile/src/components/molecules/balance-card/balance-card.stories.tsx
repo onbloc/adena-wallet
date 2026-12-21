@@ -23,3 +23,5 @@ export const Loading: Story = { args: { loading: true } };
 export const WithSparkline: Story = { args: { series: [2010, 2004, 2021, 2018, 2035, 2042, 2038, 2056, 2065.97], seriesTrend: 'positive' } };
 
 export const Plain: Story = { args: { value: '$0.00', caption: '0.00%', captionColor: undefined, plain: true } };
+
+export const FirstWallet: Story = { args: { value: '$0.00', caption: '$0.00%', captionColor: 'disabled' } };

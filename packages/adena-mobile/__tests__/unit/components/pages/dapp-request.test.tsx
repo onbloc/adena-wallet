@@ -28,7 +28,26 @@ const props = (overrides: Partial<DappRequestPageProps> = {}): DappRequestPagePr
   ...overrides,
 });
 
+// True when the element is rendered inside a scroll view (and can be scrolled out of sight).
+const insideScroll = (element: { type: unknown; parent: unknown }): boolean => {
+  for (let node = element.parent as { type: unknown; parent: unknown } | null; node; node = node.parent as typeof node) {
+    if (node.type === 'RCTScrollView') {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 describe('DappRequestPage', () => {
+  it('keeps the return-link warning beside the actions, outside the scrolling details', async () => {
+    await renderPage(<DappRequestPage {...props({ callbackWarning: 'Another app could open it.' })} />);
+
+    expect(screen.getByText('Unprotected return link')).toBeTruthy();
+    expect(insideScroll(screen.getByTestId('dapp-callback-warning'))).toBe(false);
+    expect(insideScroll(screen.getByText('0.001 GNOT'))).toBe(true);
+  });
+
   it('renders a multi-message request and reports every action', async () => {
     const page = props();
 
@@ -65,6 +84,19 @@ describe('DappRequestPage', () => {
     expect(page.onApprove).toHaveBeenCalledTimes(1);
     expect(page.networkSwitch?.onConfirm).toHaveBeenCalledTimes(1);
     expect(page.networkSwitch?.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['2.5 GNOT', 'Not estimated'])('shows a storage deposit of %s under the network fee', async (deposit) => {
+    await renderPage(<DappRequestPage {...props({ storageDeposit: deposit })} />);
+
+    expect(screen.getByText('Storage deposit')).toBeTruthy();
+    expect(screen.getByText(deposit)).toBeTruthy();
+  });
+
+  it('shows no storage deposit row without one', async () => {
+    await renderPage(<DappRequestPage {...props()} />);
+
+    expect(screen.queryByText('Storage deposit')).toBeNull();
   });
 
   it('shows the network and wallet rows and only the full app notice for a connect request', async () => {
@@ -147,7 +179,8 @@ describe('DappRequestPage', () => {
       />,
     );
 
-    expect(screen.getByText('Malicious app detected')).toBeTruthy();
+    // A web origin is called a site.
+    expect(screen.getByText('Malicious site detected')).toBeTruthy();
     expect(screen.getByTestId('dapp-permissions')).toHaveStyle({ borderColor: '#B42318' });
     expect(screen.queryByText('Network')).toBeNull();
     await fireEvent.press(screen.getByTestId('dapp-permissions-toggle'));
@@ -155,10 +188,27 @@ describe('DappRequestPage', () => {
     expect(screen.getByTestId('dapp-reject')).toHaveTextContent('Reject');
   });
 
+  it('calls a malicious requester without a web origin an app', async () => {
+    await renderPage(
+      <DappRequestPage {...props({
+        title: 'Connect request',
+        origin: 'exampleapp:',
+        risk: { level: DappRisk.MALICIOUS, subject: DappRiskSubject.APP },
+        permissions: CONNECT_PERMISSIONS,
+        messages: [],
+        networkSwitch: undefined,
+      })}
+      />,
+    );
+
+    expect(screen.getByText('Malicious app detected')).toBeTruthy();
+    expect(screen.queryByText('Malicious site detected')).toBeNull();
+  });
+
   it('shows the message, purpose and site of a message signature', async () => {
     await renderPage(
       <DappRequestPage {...props({
-        title: 'Request from Example',
+        title: 'Request from app.example.com',
         risk: { level: DappRisk.UNVERIFIED, subject: DappRiskSubject.APP },
         signMessage: { message: 'Sign in to Example', purpose: 'auth/SignIn', origin: 'https://app.example.com' },
         messages: [],
@@ -170,8 +220,9 @@ describe('DappRequestPage', () => {
       />,
     );
 
-    expect(screen.getByText('Request from Example')).toBeTruthy();
+    expect(screen.getByText('Request from app.example.com')).toBeTruthy();
     expect(screen.getByTestId('dapp-sign-message-text')).toHaveTextContent('Sign in to Example');
+    expect(screen.getByTestId('dapp-sign-message-warning')).toHaveTextContent('Be careful: this message may transfer assets');
     expect(screen.getByText('auth/SignIn')).toBeTruthy();
     expect(screen.getByText('app.example.com')).toBeTruthy();
     expect(screen.getByText('Network')).toBeTruthy();

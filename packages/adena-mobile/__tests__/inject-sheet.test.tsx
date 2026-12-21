@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import React from 'react';
+import { Platform } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppError, AppErrorCode } from '../src/core/errors';
@@ -11,23 +12,31 @@ import { createSheetSession, InjectSheetScreen } from '../src/inject-sheet/injec
 import NativeAdenaInjectSheet from '../src/native/NativeAdenaInjectSheet';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
 
-jest.mock('../src/native/NativeAdenaInjectSheet', () => ({ __esModule: true, default: { complete: jest.fn(), dismiss: jest.fn(), setBusy: jest.fn() } }));
+jest.mock('../src/native/NativeAdenaInjectSheet', () => ({
+  __esModule: true,
+  default: { complete: jest.fn(), dismiss: jest.fn(), setBusy: jest.fn(), canOpenInPackage: jest.fn() },
+}));
 
-const native = NativeAdenaInjectSheet as unknown as { complete: jest.Mock; dismiss: jest.Mock };
+const native = NativeAdenaInjectSheet as unknown as { complete: jest.Mock; dismiss: jest.Mock; canOpenInPackage: jest.Mock };
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 
-const renderSheet = async (container: ReturnType<typeof createTestContainer>['container'], requestUrl?: string): Promise<void> => {
+const renderSheet = async (container: ReturnType<typeof createTestContainer>['container'], requestUrl?: string, callerPackage?: string): Promise<void> => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
   await render(
     <SafeAreaProvider initialMetrics={metrics}>
       <ContainerProvider container={container}>
         <QueryClientProvider client={client}>
-          <InjectSheetScreen requestUrl={requestUrl} session={createSheetSession('sheet-1')} />
+          <InjectSheetScreen requestUrl={requestUrl} callerPackage={callerPackage} session={createSheetSession('sheet-1')} />
         </QueryClientProvider>
       </ContainerProvider>
     </SafeAreaProvider>,
   );
+};
+
+// Approval checks the fee-token balance of the signer.
+const fund = (env: ReturnType<typeof createTestContainer>, address: string): void => {
+  env.gno.state.balances[address] = '1000000000ugnot';
 };
 
 const request = (overrides: object): string => buildDappRequestUrl({
@@ -41,8 +50,9 @@ const request = (overrides: object): string => buildDappRequestUrl({
 
 describe('Android overlay inject sheet', () => {
   beforeEach(() => {
-    native.complete.mockReset();
+    native.complete.mockReset().mockResolvedValue(true);
     native.dismiss.mockReset();
+    native.canOpenInPackage.mockReset().mockReturnValue(false);
   });
 
   it('signs with biometrics, returns the response natively and locks again', async () => {
@@ -55,6 +65,8 @@ describe('Android overlay inject sheet', () => {
 
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
     const address = env.container.accountService.getAddress(account, network);
+
+    fund(env, address);
 
     await renderSheet(env.container, request({
       method: 'sign-and-broadcast',
@@ -84,6 +96,7 @@ describe('Android overlay inject sheet', () => {
 
     env.container.walletService.lock();
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
+    fund(env, env.container.accountService.getAddress(account, network));
     jest.spyOn(env.container.transactionService, 'signAndBroadcast')
       .mockRejectedValue(new AppError(AppErrorCode.PREVIOUS_TRANSACTION_PENDING, 'A previous transaction is not confirmed yet.'));
     await renderSheet(env.container, request({
@@ -104,13 +117,167 @@ describe('Android overlay inject sheet', () => {
     expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'PREVIOUS_TRANSACTION_PENDING' } });
   });
 
+  describe('sign-transaction on Android', () => {
+    const os = Platform.OS;
+    const WARNING = 'Unprotected return link';
+    const responseOf = (callbackUrl: string) => JSON.parse(decodeBase64Url(new URL(callbackUrl).searchParams.get('response') ?? ''));
+
+    beforeEach(() => {
+      Platform.OS = 'android';
+      jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);
+    });
+
+    afterEach(() => {
+      Platform.OS = os;
+      jest.restoreAllMocks();
+    });
+
+    const renderSignTx = async (callerPackage?: string, callback = 'exampleapp://adena') => {
+      const env = createTestContainer();
+      const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const network = env.container.networkService.getCurrentNetwork();
+      const sign = jest.spyOn(env.container.transactionService, 'sign');
+      const origin = callback.startsWith('https:') ? new URL(callback).origin : 'exampleapp:';
+
+      fund(env, env.container.accountService.getAddress(account, network));
+      env.container.walletService.lock();
+      env.container.connectedAppService.touch(origin, { name: 'Example' }, account.id, network.id, callerPackage);
+      await renderSheet(env.container, request({
+        method: 'sign-transaction',
+        callback,
+        expiresAt: Date.now() + 600_000,
+        chainId: 'gnoland-1',
+        params: { messages: [{ type: '/vm.m_call', value: { caller: env.container.accountService.getAddress(account, network), pkg_path: 'gno.land/r/demo/counter', func: 'Increment' } }] },
+      }), callerPackage);
+      await waitFor(() => expect(screen.getByText('Network fee')).toBeTruthy());
+
+      return { ...env, sign };
+    };
+
+    const approveWithPassword = async (): Promise<void> => {
+      await fireEvent.changeText(screen.getByPlaceholderText('Password'), TEST_PASSWORD);
+      await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
+    };
+
+    it('signs without a warning when the launching package opens the callback, and sends it there only', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
+      const { sign } = await renderSignTx('com.example.dapp');
+
+      expect(native.canOpenInPackage).toHaveBeenCalledWith('exampleapp://adena', 'com.example.dapp');
+      expect(screen.queryByText(WARNING)).toBeNull();
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/), true);
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
+      expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    it('warns when a browser launched the request for another app scheme, and lets it reach any handler once approved', async () => {
+      const { sign } = await renderSignTx('com.android.chrome');
+
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(sign).not.toHaveBeenCalled();
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.any(String), false);
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
+    });
+
+    it('warns when Android did not report the launching package', async () => {
+      await renderSignTx();
+
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
+      expect(native.canOpenInPackage).not.toHaveBeenCalled();
+    });
+
+    it('warns about an https callback, and still completes it pinned so it reaches no fallback app', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
+      await renderSignTx('com.example.dapp', 'https://dapp.example.com/cb');
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      expect(native.canOpenInPackage).not.toHaveBeenCalled();
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+    });
+
+    it('warns about a sign-arbitrary answer and completes it pinned, so native opens it only in the browser', async () => {
+      const env = createTestContainer();
+      const account = await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+      const network = env.container.networkService.getCurrentNetwork();
+
+      env.container.walletService.lock();
+      env.container.connectedAppService.touch('https://dapp.example.com', { name: 'Example' }, account.id, network.id, 'com.example.dapp');
+      await renderSheet(env.container, request({
+        method: 'sign-arbitrary',
+        callback: 'https://dapp.example.com/cb',
+        expiresAt: Date.now() + 600_000,
+        params: { signer: env.container.accountService.getAddress(account, network), data: 'Sign in to Example', purpose: 'auth/SignIn' },
+      }), 'com.example.dapp');
+      await screen.findByRole('button', { name: 'Sign' });
+
+      expect(screen.getByText(WARNING)).toBeTruthy();
+      await approveWithPassword();
+
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+      expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
+    });
+
+    it('refuses to sign when the launching package stops opening the callback before signing', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
+      const { container, sign } = await renderSignTx('com.example.dapp');
+      const unlock = container.walletService.unlock.bind(container.walletService);
+
+      expect(screen.queryByText(WARNING)).toBeNull();
+      // Uninstalled or updated after the last review render, while the user authenticated.
+      jest.spyOn(container.walletService, 'unlock').mockImplementation(async (password) => {
+        await unlock(password);
+        native.canOpenInPackage.mockReturnValue(false);
+      });
+      await approveWithPassword();
+
+      expect(await screen.findByText(/changed after it was reviewed/)).toBeTruthy();
+      expect(sign).not.toHaveBeenCalled();
+      expect(native.complete).not.toHaveBeenCalled();
+    });
+
+    it('tells the user when nothing could open the answer instead of reporting it sent', async () => {
+      native.canOpenInPackage.mockReturnValue(true);
+      native.complete.mockResolvedValue(false);
+      await renderSignTx('com.example.dapp');
+      await approveWithPassword();
+
+      expect(await screen.findByText('Response not delivered')).toBeTruthy();
+      expect(screen.queryByText('Response sent')).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+      expect(native.dismiss).toHaveBeenCalledWith('sheet-1');
+    });
+
+    it('answers Cancel on a warned request without signing', async () => {
+      const { sign } = await renderSignTx();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+      const answer = responseOf(native.complete.mock.calls[0][1]);
+
+      expect(answer).toMatchObject({ status: 'failure', error: { code: 'USER_REJECTED' } });
+      expect(answer.data).toBeUndefined();
+      expect(native.complete.mock.calls[0][2]).toBe(false);
+      expect(sign).not.toHaveBeenCalled();
+    });
+  });
+
   it('answers a rejection through the callback', async () => {
     const env = createTestContainer();
 
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     await renderSheet(env.container, request({}));
     await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/));
+    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena\?response=/), false);
   });
 
   it('answers a reopened request with a duplicate error instead of prompting again', async () => {
@@ -147,6 +314,7 @@ describe('Android overlay inject sheet', () => {
     const network = env.container.networkService.getCurrentNetwork();
     const address = env.container.accountService.getAddress(account, network);
 
+    fund(env, address);
     env.container.walletService.lock();
     env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, network.id);
     await renderSheet(env.container, request({

@@ -84,7 +84,7 @@ export const RestoreWalletsPage = ({ wallets, onToggle, onSubmit, onBack }: Rest
       {wallets && single && (
         <>
           <Heading title='One wallet found' description='Please confirm that the wallet below is the one you’d like to import.' />
-          <View style={[styles.walletRow, styles.walletList]} accessible accessibilityLabel={wallets[0].address} testID={`restore-wallet-${wallets[0].id}`}>
+          <View style={[styles.walletRow, styles.singleWalletRow, styles.walletList]} accessible accessibilityLabel={wallets[0].address} testID={`restore-wallet-${wallets[0].id}`}>
             <Text variant='row' numberOfLines={1}>{formatAddress(wallets[0].address)}</Text>
           </View>
         </>

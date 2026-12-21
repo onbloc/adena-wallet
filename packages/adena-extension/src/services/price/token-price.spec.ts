@@ -1,5 +1,6 @@
+import { getTokenPriceKeyOf, toTokenPriceRequest } from '@common/utils/price-utils';
 import { ITokenPriceRepository } from '@repositories/price';
-import { AssetPrice } from '@types';
+import { AssetPrice, TokenModel } from '@types';
 
 import { TokenPriceService } from './token-price';
 
@@ -50,6 +51,21 @@ describe('TokenPriceService', () => {
     ).resolves.toEqual({
       'ugnot:gnoland-1': { tokenId: 'ugnot', networkId: 'gnoland-1', usd: 1.25, change24h: 25 },
     });
+  });
+
+  it('quotes GNOT stored under its symbol once the request goes through its denom', async () => {
+    const service = new TokenPriceService(makeRepository([gnotQuote]));
+    const legacyGnot = {
+      tokenId: 'GNOT',
+      networkId: 'gnoland-1',
+      type: 'gno-native',
+      denom: 'ugnot',
+      decimals: 6,
+    } as unknown as TokenModel;
+
+    const prices = await service.getTokenPrices([toTokenPriceRequest(legacyGnot)]);
+
+    expect(prices[getTokenPriceKeyOf(legacyGnot)]).toMatchObject({ usd: 1.25, change24h: 25 });
   });
 
   it('prices a GRC20 token under its own registry key', async () => {

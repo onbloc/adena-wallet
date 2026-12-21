@@ -8,6 +8,9 @@ import { ChainFamily, Network } from '../../../../src/domain/network';
 import { NftCollection } from '../../../../src/domain/nft';
 import { ManagedToken, Token, TokenSource, TokenType } from '../../../../src/domain/token';
 import { useUnlistedToken } from '../../../../src/hooks/use-unlisted-token';
+import { StorageFavoriteRepository } from '../../../../src/repositories/favorite.repository';
+import { FavoriteService } from '../../../../src/services/favorite.service';
+import { MemoryKeyValueStore } from '../../../../src/storage/memory-key-value-store';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { ACCOUNT, createWrapper, NETWORK } from '../../../helpers/query-wrapper';
 
@@ -42,17 +45,26 @@ const deferred = <T, >() => {
   return { promise, resolve };
 };
 
+type ResolveUsername = (input: string) => Promise<{ address: string; username?: string }>;
+
 const lookupMock = (impl: (tokenId: string, network: Network) => Promise<Token | null> = async () => null) => jest.fn(impl);
 
 const setup = async ({
   current = { network: NETWORK },
   findToken = lookupMock(),
   getTokenList = async (): Promise<ManagedToken[]> => [token(NETWORK.id)],
+  searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => []),
+  favoriteTokenIds = [] as string[],
+  resolveUsername = jest.fn(async () => {
+    throw new Error('not found');
+  }) as ResolveUsername,
 } = {}) => {
   const selectNetwork = jest.fn();
   const getCachedTokenList = jest.fn((_account: Account, network: Network) => [token(network.id)]);
+  const favoriteService = new FavoriteService(new StorageFavoriteRepository(new MemoryKeyValueStore()));
   const { Wrapper } = createWrapper({
-    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}` },
+    favoriteService,
+    accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (account: Account) => `g1${account.id}`, resolveUsername },
     networkService: { getCurrentNetwork: () => current.network, getNetworks: () => [NETWORK, OTHER, CUSTOM], selectNetwork },
     tokenService: {
       getTokenList,
@@ -70,12 +82,15 @@ const setup = async ({
       getPreferences: () => ({ hidden: [HIDDEN.packagePath], pinned: [] }),
       getTokenUri: async () => null,
     },
+    exploreService: { isSupported: () => true, searchTokens, getToken: async () => null },
     swapService: { isSupported: () => true, getTokens: async () => [GNS, SWAP_GNOT] },
     priceService: {
       isSupported: () => true,
       getPrices: async () => ({ [`ugnot:${NETWORK.id}`]: { tokenId: 'ugnot', networkId: NETWORK.id, usd: 1.24, change24h: 0.83 } }),
     },
   });
+
+  favoriteTokenIds.forEach(id => favoriteService.toggleToken(NETWORK.id, id));
   const navigation = { goBack: jest.fn(), navigate: jest.fn() };
   const Screen = SearchScreen as unknown as React.ComponentType<{ navigation: unknown; route: unknown }>;
 
@@ -85,13 +100,18 @@ const setup = async ({
     </SafeAreaProvider>,
   );
 
-  return { navigation, selectNetwork, getCachedTokenList, findToken, Wrapper };
+  return { navigation, selectNetwork, getCachedTokenList, findToken, resolveUsername, searchTokens, Wrapper };
 };
 
 const type = (value: string): Promise<void> => fireEvent.changeText(screen.getByLabelText('Search tokens, NFTs, and wallets'), value);
 
 const settle = (): Promise<void> => act(() => new Promise<void>((done) => {
   setTimeout(done, 250);
+}));
+
+// Username lookups wait out a longer pause than the other results.
+const settleUsername = (): Promise<void> => act(() => new Promise<void>((done) => {
+  setTimeout(done, 450);
 }));
 
 const search = async (value: string): Promise<void> => {
@@ -125,13 +145,96 @@ describe('SearchScreen', () => {
     expect(navigation.goBack).toHaveBeenCalledTimes(1);
   });
 
+  describe('usernames', () => {
+    it('shows the wallet a username resolves to and opens its profile', async () => {
+      const resolveUsername = jest.fn(async (input: string) => ({ address: CONTACT_ADDRESS, username: input }));
+      const { navigation } = await setup({ resolveUsername });
+
+      await type('gnome');
+      await settleUsername();
+
+      expect(resolveUsername).toHaveBeenCalledWith('gnome', NETWORK);
+      await fireEvent.press(await screen.findByTestId('search-username-result'));
+      expect(navigation.navigate).toHaveBeenLastCalledWith('AccountProfile', { address: CONTACT_ADDRESS });
+    });
+
+    it('shows nothing when the lookup fails', async () => {
+      const resolveUsername = jest.fn(async () => {
+        throw new Error('No user named gnome');
+      }) as ResolveUsername;
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+
+      expect(resolveUsername).toHaveBeenCalled();
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('drops an answer that arrives after the query moved on', async () => {
+      const pending = deferred<{ address: string; username?: string }>();
+      const resolveUsername = jest.fn((input: string) => (input === 'gnome' ? pending.promise : Promise.reject(new Error('not found'))));
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+      await type('gnomes');
+      await settleUsername();
+      await act(async () => pending.resolve({ address: CONTACT_ADDRESS, username: 'gnome' }));
+
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('hides the previous term\'s wallet while the new term waits for its own lookup', async () => {
+      const resolveUsername = jest.fn((input: string) => (input === 'gnome'
+        ? Promise.resolve({ address: CONTACT_ADDRESS, username: 'gnome' })
+        : new Promise<{ address: string; username?: string }>(() => undefined)));
+
+      await setup({ resolveUsername });
+      await type('gnome');
+      await settleUsername();
+      expect(await screen.findByTestId('search-username-result')).toBeTruthy();
+
+      // Gone as soon as the input changes, before either debounce passes.
+      await type('gnomes');
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+
+      await settle();
+      expect(screen.queryByTestId('search-username-result')).toBeNull();
+    });
+
+    it('waits for the username lookup before showing the no-result state', async () => {
+      const pending = deferred<{ address: string; username?: string }>();
+      const resolveUsername = jest.fn(() => pending.promise);
+
+      await setup({ resolveUsername });
+      await search('zzz');
+      expect(screen.queryByText('No results for "zzz"')).toBeNull();
+
+      await settleUsername();
+      expect(screen.queryByText('No results for "zzz"')).toBeNull();
+
+      await act(async () => pending.resolve({ address: CONTACT_ADDRESS }));
+      expect(await screen.findByText('No results for "zzz"')).toBeTruthy();
+    });
+
+    it('skips the lookup for input that cannot be a username', async () => {
+      const { resolveUsername } = await setup();
+
+      await type(CONTACT_ADDRESS);
+      await settleUsername();
+
+      expect(resolveUsername).not.toHaveBeenCalled();
+    });
+  });
+
   it('searches only the current network', async () => {
     const { getCachedTokenList } = await setup();
 
     await search('gno');
 
     expect(screen.getByRole('button', { name: 'Gno.land, GNOT' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Gno.land, GNOT · Gno.land Other' })).toBeNull();
     expect(getCachedTokenList).not.toHaveBeenCalled();
   });
@@ -141,8 +244,8 @@ describe('SearchScreen', () => {
 
     await search('gn');
     await fireEvent.press(screen.getByRole('button', { name: 'Gno.land, GNOT' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' }));
-    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks, Gno.land · NFT collection' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Gnome Punks' }));
 
     expect(screen.queryByText('Gnome Hidden')).toBeNull();
     expect(navigation.navigate.mock.calls).toEqual([
@@ -150,6 +253,99 @@ describe('SearchScreen', () => {
       ['TokenDetails', { tokenId: REGISTRY_TOKEN.id }],
       ['NftCollection', { collection: COLLECTION }],
     ]);
+  });
+
+  it('adds gnoscan hits beyond the loaded registry pages and keeps the ones already listed once', async () => {
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => [REGISTRY_TOKEN, { ...FOO, name: 'Gnoscan Only', symbol: 'GSO' }]);
+    const { navigation } = await setup({ searchTokens });
+
+    await search('realmpath');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Gnoscan Only, GSO/ })).toBeTruthy());
+    expect(searchTokens).toHaveBeenCalledWith(NETWORK, 'realmpath');
+    expect(screen.queryAllByRole('button', { name: /^Gnome Token/ })).toHaveLength(1);
+
+    await fireEvent.press(screen.getByRole('button', { name: /Gnoscan Only, GSO/ }));
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: FOO_KEY });
+  });
+
+  it('lists favorite tokens with price and change above the top tokens and opens one', async () => {
+    const { navigation } = await setup({ favoriteTokenIds: ['ugnot'] });
+
+    await waitFor(() => expect(screen.getByText('Favorite tokens')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: /^GNOT, \$1\.24/ })).toBeTruthy());
+    const tree = JSON.stringify(screen.toJSON());
+
+    expect(tree.indexOf('Favorite tokens')).toBeLessThan(tree.indexOf('Top tokens'));
+    await fireEvent.press(screen.getByRole('button', { name: /^GNOT, \$1\.24/ }));
+    expect(navigation.navigate).toHaveBeenCalledWith('TokenDetails', { tokenId: 'ugnot' });
+  });
+
+  it('waits for the gnoscan answer before saying there are no results', async () => {
+    const answer = deferred<Token[]>();
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => answer.promise);
+
+    await setup({ searchTokens });
+    await search('qqqq');
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    await act(async () => answer.resolve([{ ...FOO, name: 'Qqqq Token', symbol: 'QQ' }]));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Qqqq Token, QQ/ })).toBeTruthy());
+    expect(screen.queryByText(/No results for/)).toBeNull();
+  });
+
+  it('keeps wallet addresses out of the gnoscan token search', async () => {
+    const { searchTokens } = await setup();
+
+    await search(CONTACT_ADDRESS);
+    expect(await screen.findByRole('button', { name: 'g1jg8m...fvsqf5, Contact · Gnad' })).toBeTruthy();
+    expect(searchTokens).not.toHaveBeenCalled();
+
+    await search('gnome');
+    expect(searchTokens).toHaveBeenCalledWith(NETWORK, 'gnome');
+  });
+
+  it('hides the previous term\'s gnoscan rows as soon as the input changes', async () => {
+    const searchTokens = jest.fn(async (_network: Network, keyword: string): Promise<Token[]> => (keyword === 'foo' ? [{ ...FOO, name: 'Gnoscan Foo', symbol: 'GF' }] : []));
+
+    await setup({ searchTokens });
+    await search('foo');
+    expect(await screen.findByRole('button', { name: /Gnoscan Foo, GF/ })).toBeTruthy();
+
+    // Before the debounce fires, the old remote row must not stay tappable under the new input.
+    await type('bar');
+    expect(screen.queryByRole('button', { name: /Gnoscan Foo, GF/ })).toBeNull();
+  });
+
+  it('shows a retryable error instead of "No results" when gnoscan fails, keeping local results', async () => {
+    const searchTokens = jest.fn(async (_network: Network, _keyword: string): Promise<Token[]> => {
+      throw new Error('gnoscan down');
+    });
+
+    await setup({ searchTokens });
+    await search('gnome');
+
+    expect(await screen.findByText('Couldn’t search all tokens')).toBeTruthy();
+    // Wallet and registry matches stay visible.
+    expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    await search('zzzz');
+    expect(await screen.findByText('Couldn’t search all tokens')).toBeTruthy();
+    expect(screen.queryByText(/No results for/)).toBeNull();
+
+    const calls = searchTokens.mock.calls.length;
+
+    await fireEvent.press(screen.getByTestId('search-retry'));
+    await waitFor(() => expect(searchTokens.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  it('keeps a starred token that only the exact registry lookup can resolve', async () => {
+    const findToken = lookupMock(async tokenId => (tokenId === FOO_KEY ? FOO : null));
+
+    await setup({ findToken, favoriteTokenIds: [FOO_KEY] });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /^FOO/ })).toBeTruthy());
+    expect(findToken).toHaveBeenCalledWith(FOO_KEY, NETWORK);
   });
 
   it('looks accounts up by address, not by name', async () => {
@@ -181,7 +377,7 @@ describe('SearchScreen', () => {
     await setup();
     await search('zzz');
 
-    expect(screen.getByText('No results for "zzz"')).toBeTruthy();
+    expect(await screen.findByText('No results for "zzz"')).toBeTruthy();
   });
   describe('by full token key', () => {
     it('finds a registry token beyond the loaded pages and opens its details with the lookup reused', async () => {
@@ -189,7 +385,7 @@ describe('SearchScreen', () => {
       const { navigation, Wrapper } = await setup({ findToken });
 
       await search(`  ${FOO_KEY} `);
-      await fireEvent.press(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' }));
 
       expect(findToken).toHaveBeenCalledTimes(1);
       expect(findToken).toHaveBeenCalledWith(FOO_KEY, NETWORK);
@@ -211,7 +407,8 @@ describe('SearchScreen', () => {
 
       expect(findToken).toHaveBeenCalledWith(FOO_KEY.toLowerCase(), NETWORK);
       expect(screen.queryByText('Foo Token')).toBeNull();
-      expect(screen.getByText(`No results for "${FOO_KEY.toLowerCase()}"`)).toBeTruthy();
+      // The gnoscan lookup settles first, then the empty state shows.
+      expect(await screen.findByText(`No results for "${FOO_KEY.toLowerCase()}"`)).toBeTruthy();
     });
 
     it('shows the no-result state when the key is not registered or the lookup fails', async () => {
@@ -226,13 +423,13 @@ describe('SearchScreen', () => {
       await setup({ findToken });
       await search(FOO_KEY);
 
-      expect(screen.getByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
+      expect(await screen.findByText(`No results for "${FOO_KEY}"`)).toBeTruthy();
       expect(screen.queryByText('Tokens')).toBeNull();
 
       await search('gno.land/r/demo/broken.BRK');
 
       expect(findToken).toHaveBeenCalledWith('gno.land/r/demo/broken.BRK', NETWORK);
-      expect(screen.getByText('No results for "gno.land/r/demo/broken.BRK"')).toBeTruthy();
+      expect(await screen.findByText('No results for "gno.land/r/demo/broken.BRK"')).toBeTruthy();
     });
 
     it('looks nothing up for text that is not a full key, nor per keystroke', async () => {
@@ -267,12 +464,12 @@ describe('SearchScreen', () => {
       await search(FOO_KEY);
 
       expect(screen.getAllByText('Foo Token')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
 
       await search(REGISTRY_TOKEN.id);
 
       expect(screen.getAllByText('Gnome Token')).toHaveLength(1);
-      expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · Not added' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Gnome Token, GNOME · gno.land/r/demo/gnome' })).toBeTruthy();
       expect(findToken).not.toHaveBeenCalled();
     });
 
@@ -283,11 +480,11 @@ describe('SearchScreen', () => {
       await setup({ findToken: lookupMock(async () => FOO), getTokenList: () => list.promise });
       await search(FOO_KEY);
 
-      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
 
       await act(async () => list.resolve([token(NETWORK.id), owned]));
 
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Foo Token, FOO' })).toBeTruthy());
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy());
       expect(screen.getAllByText('Foo Token')).toHaveLength(1);
     });
 
@@ -319,7 +516,7 @@ describe('SearchScreen', () => {
       // The late result was kept for its own key.
       await search(FOO_KEY);
 
-      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · Not added' })).toBeTruthy();
+      expect(await screen.findByRole('button', { name: 'Foo Token, FOO · gno.land/r/demo/foo20' })).toBeTruthy();
     });
 
     it('ignores a lookup that resolves after the network changed', async () => {

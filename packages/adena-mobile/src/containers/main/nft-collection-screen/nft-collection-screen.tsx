@@ -4,7 +4,9 @@ import React, { ReactElement, useMemo, useState } from 'react';
 
 import { NftCollectionPage } from '../../../components/pages';
 import { toErrorMessage } from '../../../core/error-message';
+import { useContainer } from '../../../di/container-provider';
 import { NftItem, nftItemKey } from '../../../domain/nft';
+import { useFavorites } from '../../../hooks/use-favorites';
 import { useNftImages } from '../../../hooks/use-nft-images';
 import { usePullToRefresh } from '../../../hooks/use-pull-to-refresh';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
@@ -15,6 +17,8 @@ import { refetchUnresolvedNftUris, useNftCollectionLogos, useNftItemsQuery } fro
 export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'NftCollection'>): ReactElement => {
   const { collection, ownerAddress, allItems = false } = route.params;
   const { account, network } = useWalletSnapshot();
+  const { favoriteService } = useContainer();
+  const favorites = useFavorites(network.id);
   const ownItemsQuery = useNftItemsQuery(ownerAddress || allItems ? null : account, network, collection);
   const addressItemsQuery = useAddressNftItemsQuery(network, allItems ? undefined : ownerAddress, collection);
   const collectionItemsQuery = useCollectionItemsQuery(network, collection, allItems);
@@ -42,6 +46,10 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
     return Promise.all([itemsQuery.refetch(), refetchUnresolvedNftUris(queryClient, network.id)]);
   });
 
+  const handleToggleFavorite = (): void => {
+    favoriteService.toggleCollection(network.id, collection.id);
+  };
+
   const handleLoadMore = (): void => {
     itemsQuery.fetchNextPage();
   };
@@ -53,6 +61,8 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
       navigation.navigate('NftDetail', {
         collection,
         item: { collectionId: item.collectionId, packagePath: item.packagePath, nftId: item.nftId, name: item.name, symbol: item.symbol },
+        // The selection these items were listed for; a later send is pinned to it.
+        origin: { networkId: network.id, accountId: account?.id ?? null },
         ownerAddress: item.ownerAddress ?? ownerAddress,
         viewOnly: allItems || undefined,
       });
@@ -82,6 +92,8 @@ export const NftCollectionScreen = ({ navigation, route }: NativeStackScreenProp
       loadingMore={itemsQuery.isFetchingNextPage}
       onLoadMore={handleLoadMore}
       onOpen={handleOpen}
+      favorite={favorites.collections.includes(collection.id)}
+      onToggleFavorite={handleToggleFavorite}
       onBack={navigation.goBack}
       refreshing={pull.refreshing}
       onRefresh={pull.onRefresh}

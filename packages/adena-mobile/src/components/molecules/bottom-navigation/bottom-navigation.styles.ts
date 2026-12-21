@@ -1,4 +1,4 @@
-import { makeStyles, radius, sizes } from '../../../theme';
+import { makeStyles, radius, sizes, spacing } from '../../../theme';
 
 export const useStyles = makeStyles(colors => ({
   // Only the pill and the action paint; the gap between them lets touches reach the content.
@@ -8,10 +8,19 @@ export const useStyles = makeStyles(colors => ({
     justifyContent: 'space-between',
     paddingHorizontal: sizes.screenInset,
   },
-  // Flat pill of edge-to-edge 56pt destinations, as in the design.
+  // Bordered pill holding the 70 x 44 destinations, as in the design.
   destinations: {
+    width: sizes.bottomNavigationPillWidth,
+    // Narrower than 242pt on small screens, so the swap action keeps its place inside the side insets.
+    flexShrink: 1,
+    height: sizes.bottomNavigation,
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.space4 + 2,
     borderRadius: radius.circle,
+    borderWidth: 1,
+    borderColor: colors.border.subtle,
     backgroundColor: colors.background.surface,
   },
   action: {
