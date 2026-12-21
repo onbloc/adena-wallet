@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import { ImportMethodScreen } from '../../../../src/containers/onboarding/import-method-screen';
@@ -5,9 +6,10 @@ import { SelectAccountsScreen } from '../../../../src/containers/onboarding/sele
 import { WelcomeScreen } from '../../../../src/containers/onboarding/welcome-screen';
 import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { AFTER_WALLET_SETUP } from '../../../../src/navigation/onboarding-routes';
+import { queryKeys } from '../../../../src/queries/query-keys';
 import { CloudBackupFile } from '../../../../src/repositories/cloud-backup/cloud-backup-store';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
-import { renderScreen, resetStores, setupWallet, TestEnv } from '../../../helpers/render-screen';
+import { createQueryClient, renderScreen, resetStores, setupWallet, TestEnv } from '../../../helpers/render-screen';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../../helpers/test-container';
 
 jest.setTimeout(30_000);
@@ -66,6 +68,22 @@ const driveWithBackup = async (): Promise<TestEnv> => {
 };
 
 const pressImport = (): Promise<void> => fireEvent.press(screen.getByRole('button', { name: 'Add an existing wallet' }));
+
+// An earlier Drive lookup left this list cached; the screen refetches it on mount.
+const withCachedBackups = async (env: TestEnv, cached: 'empty' | 'current'): Promise<QueryClient> => {
+  const client = createQueryClient();
+
+  client.setQueryData(queryKeys.cloudBackupAvailable(), true);
+
+  if (cached === 'empty') {
+    client.setQueryData(queryKeys.restorableBackups(false), []);
+  }
+  else {
+    await client.fetchQuery({ queryKey: queryKeys.restorableBackups(false), queryFn: () => env.container.cloudBackupService.findBackups({ interactive: false }) });
+  }
+
+  return client;
+};
 
 describe('Welcome import while the cloud check is pending', () => {
   beforeEach(resetStores);
@@ -157,6 +175,70 @@ describe('Welcome import while the cloud check is pending', () => {
     await act(async () => check.reject(new Error('module crashed')));
     await settleAll();
     expect(navigation.navigate.mock.calls).toEqual([['ImportWallet']]);
+  });
+
+  it('waits for a Google Drive refresh after a cached empty list and opens the chooser once it finds a backup', async () => {
+    const env = await driveWithBackup();
+    const client = await withCachedBackups(env, 'empty');
+    const gate = holdListing(env);
+    const { navigation } = await renderScreen(WelcomeScreen, { env, client });
+
+    await settleAll();
+    await pressImport();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+    expect(screen.getByTestId('welcome-import').props.accessibilityState).toMatchObject({ busy: true });
+
+    await act(async () => gate.resolve());
+    await settleAll();
+    expect(navigation.navigate.mock.calls).toEqual([['ImportMethod']]);
+  });
+
+  it('goes to the phrase once a Google Drive refresh confirms the cached empty list', async () => {
+    const env = createTestContainer({ cloudBackup: { provider: 'google-drive' } });
+    const client = await withCachedBackups(env, 'empty');
+    const gate = holdListing(env);
+    const { navigation } = await renderScreen(WelcomeScreen, { env, client });
+
+    await settleAll();
+    await pressImport();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await act(async () => gate.resolve());
+    await settleAll();
+    expect(navigation.navigate.mock.calls).toEqual([['ImportWallet']]);
+  });
+
+  it('opens the chooser without waiting for a Google Drive refresh when the cached list has a backup', async () => {
+    const env = await driveWithBackup();
+    const client = await withCachedBackups(env, 'current');
+
+    holdListing(env);
+    const { navigation } = await renderScreen(WelcomeScreen, { env, client });
+
+    await settleAll();
+    await pressImport();
+    expect(navigation.navigate.mock.calls).toEqual([['ImportMethod']]);
+  });
+
+  it.each([
+    [true, 'ImportMethod'],
+    [false, 'ImportWallet'],
+  ])('waits for an availability refresh after a cached unavailable answer (refresh: %s)', async (available, route) => {
+    const env = createTestContainer();
+    const client = createQueryClient();
+
+    // Older than the availability staleTime, so mounting refetches it.
+    client.setQueryData(queryKeys.cloudBackupAvailable(), false, { updatedAt: Date.now() - 120_000 });
+    const check = holdAvailability(env);
+    const { navigation } = await renderScreen(WelcomeScreen, { env, client });
+
+    await settleAll();
+    await pressImport();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    await act(async () => check.resolve(available));
+    await settleAll();
+    expect(navigation.navigate.mock.calls).toEqual([[route]]);
   });
 
   it('opens the chooser after a bounded wait and ignores the late answer', async () => {

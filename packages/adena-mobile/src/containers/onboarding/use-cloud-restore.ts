@@ -24,12 +24,13 @@ export const useCloudProviderState = (options: { forRestore: boolean }): CloudPr
     enabled: searchBackups && available.data === true,
   });
 
+  // A cached answer that hides the cloud is not final while a refetch is running.
   if (available.isPending) {
     return { name: undefined, pending: true };
   }
 
   if (available.data !== true) {
-    return { name: undefined, pending: false };
+    return { name: undefined, pending: available.isFetching };
   }
 
   if (searchBackups && backups.isPending) {
@@ -42,7 +43,9 @@ export const useCloudProviderState = (options: { forRestore: boolean }): CloudPr
   const canUse = !searchBackups
     || (backups.isSuccess ? backups.data.length > 0 : !isAppError(backups.error, AppErrorCode.CLOUD_BACKUP_UNAVAILABLE));
 
-  return { name: canUse ? cloudProviderName(provider) : undefined, pending: false };
+  return canUse
+    ? { name: cloudProviderName(provider), pending: false }
+    : { name: undefined, pending: backups.isFetching };
 };
 
 export const useCloudProvider = (options: { forRestore: boolean }): string | undefined => useCloudProviderState(options).name;
