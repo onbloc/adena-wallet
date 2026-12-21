@@ -10,13 +10,13 @@ import { OnboardingStackParamList } from '../../../navigation/types';
 import { useBiometricStatusQuery } from '../../../queries/wallet.queries';
 import { useOnboardingStore } from '../../../stores/onboarding.store';
 import { useToastStore } from '../../../stores/toast.store';
-import { useCloudProvider } from '../use-cloud-restore';
+import { useCloudProviderDecision } from '../use-cloud-restore';
 
 export const WelcomeScreen = ({ navigation }: NativeStackScreenProps<OnboardingStackParamList, 'Welcome'>): ReactElement => {
   const { walletService } = useContainer();
   const setMnemonic = useOnboardingStore(state => state.setMnemonic);
   const clearOnboarding = useOnboardingStore(state => state.clear);
-  const restoreProvider = useCloudProvider({ forRestore: true });
+  const restore = useCloudProviderDecision({ forRestore: true });
   const showToast = useToastStore(state => state.show);
 
   // Prefetched so the protect and password steps render with biometric support already known.
@@ -26,14 +26,16 @@ export const WelcomeScreen = ({ navigation }: NativeStackScreenProps<OnboardingS
   useFocusEffect(clearOnboarding);
 
   const handleCreateWallet = (): void => {
+    restore.cancel();
     setMnemonic(walletService.generateMnemonic());
     navigation.navigate('BackupMethod');
   };
 
-  // With a single import method the chooser is skipped.
+  // With a single import method the chooser is skipped; a cloud check still running is waited for (bounded),
+  // and one that does not answer in time keeps the chooser, which shows the cloud option once it does.
   const handleImportWallet = (): void => {
     setMnemonic(null);
-    navigation.navigate(restoreProvider ? 'ImportMethod' : 'ImportWallet');
+    restore.run(({ name, timedOut }) => navigation.navigate(name || timedOut ? 'ImportMethod' : 'ImportWallet'));
   };
 
   const openLink = (url: string): void => {
@@ -44,6 +46,7 @@ export const WelcomeScreen = ({ navigation }: NativeStackScreenProps<OnboardingS
     <WelcomePage
       onCreateWallet={handleCreateWallet}
       onImportWallet={handleImportWallet}
+      importing={restore.waiting}
       onOpenTerms={() => openLink(ADENA_LINKS.termsOfService)}
       onOpenPrivacy={() => openLink(ADENA_LINKS.privacyPolicy)}
     />
