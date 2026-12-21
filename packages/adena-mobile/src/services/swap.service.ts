@@ -12,6 +12,7 @@ import {
   isRawAmount,
   isWrapKind,
   slippageToBps,
+  SWAP_MAX_ROUTES,
   SwapApproveRoute,
   swapDeadline,
   SwapKind,
@@ -299,7 +300,7 @@ export class SwapService {
     };
   }
 
-  // Dry-runs every candidate not in `tried` at once and keeps the best fill: EXACT_IN the largest output,
+  // Dry-runs up to SWAP_MAX_ROUTES candidates not in `tried` at once and keeps the best fill: EXACT_IN the largest output,
   // EXACT_OUT the smallest input.
   private async checkCandidates(
     network: Network,
@@ -313,25 +314,30 @@ export class SwapService {
     const { exactType, amount } = request;
     const checking = new Set(tried);
     let transportFailed = false;
-    const results = await Promise.all(candidates.map(async (candidate): Promise<CheckedRoute | null> => {
-      let encoded: ReturnType<typeof encodeRoutes>;
+    const fresh: { candidate: SwapRouteCandidate; encoded: ReturnType<typeof encodeRoutes> }[] = [];
+
+    // Invalid and already-tried routes are dropped before the cap, so they never take a slot from an untried one.
+    for (const candidate of candidates) {
+      if (fresh.length >= SWAP_MAX_ROUTES) {
+        break;
+      }
 
       try {
         validateRoutes(candidate.routes, request.inputPath, request.outputPath, config.swap.feeTiers, isTokenPath);
-        encoded = encodeRoutes(candidate.routes);
+        const encoded = encodeRoutes(candidate.routes);
+        const key = `${encoded.routeArr}|${encoded.quoteArr}`;
+
+        if (!checking.has(key)) {
+          checking.add(key);
+          fresh.push({ candidate, encoded });
+        }
       }
       catch {
-        return null;
+        // An invalid route is not checked.
       }
+    }
 
-      const key = `${encoded.routeArr}|${encoded.quoteArr}`;
-
-      if (checking.has(key)) {
-        return null;
-      }
-
-      checking.add(key);
-
+    const results = await Promise.all(fresh.map(async ({ candidate, encoded }): Promise<CheckedRoute | null> => {
       try {
         const dry = await repository.drySwap(network, config, { ...request, ...encoded });
 

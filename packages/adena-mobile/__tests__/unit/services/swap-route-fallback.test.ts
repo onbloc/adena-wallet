@@ -143,6 +143,25 @@ describe('SwapService route search when the suggested route does not fill on cha
     expect(dryExpressions.slice(1).map(routeArrOf).sort()).toEqual([direct(100), direct(10000)].sort());
   });
 
+  it('does not let the already-tried suggested route take one of the pool checks', async () => {
+    const single = { ...routeMainnet, estimatedRoutes: [{ ...routeMainnet.estimatedRoutes[1], quote: 100 }] };
+    const [wugnotGns] = poolsDev.data;
+    const middles = Array.from({ length: SWAP_MAX_ROUTES }, (_, index) => `gno.land/r/demo/m${index}.M`);
+    const pools = [
+      { ...wugnotGns, fee: 3000, tvl: '1000000000', tokenA: { path: WUGNOT }, tokenB: { path: GNS } },
+      ...middles.flatMap((middle, index) => [
+        { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: WUGNOT }, tokenB: { path: middle } },
+        { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: middle }, tokenB: { path: GNS } },
+      ]),
+    ];
+    // The shallowest route sits right past the cap when the refused suggestion takes a slot.
+    const lastRoute = `${WUGNOT}:${middles[0]}:3000*POOL*${middles[0]}:${GNS}:3000`;
+    const { service, network, gnot, gns, dryExpressions } = await setup({ route: single, pools, drySwap: router({ [lastRoute]: filled('1000000', '4000000') }) });
+
+    expect((await service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' })).routeArr).toBe(lastRoute);
+    expect(dryExpressions).toHaveLength(1 + SWAP_MAX_ROUTES);
+  });
+
   it('bounds the extra checks to the router route limit', async () => {
     const [wugnotGns] = poolsDev.data;
     const middles = Array.from({ length: 12 }, (_, index) => `gno.land/r/demo/m${index}.M`);

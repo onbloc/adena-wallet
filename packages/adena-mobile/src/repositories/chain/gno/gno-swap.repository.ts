@@ -109,7 +109,7 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
     }
 
     return {
-      candidates: buildPoolCandidates(listed.pools, request.inputPath, request.outputPath).map(route => ({ routes: [route], source: SwapQuoteSource.POOLS })),
+      candidates: buildPoolCandidates(listed.pools, request.inputPath, request.outputPath, Number.POSITIVE_INFINITY).map(route => ({ routes: [route], source: SwapQuoteSource.POOLS })),
       exhaustive: listed.complete,
     };
   }

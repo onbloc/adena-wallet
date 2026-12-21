@@ -58,7 +58,8 @@ export interface SwapRepository<TMessage = unknown> {
   getUnregisteredBalances(network: Network, address: string, tokens: Token[]): Promise<Record<string, string>>;
   // The route API's suggestion; null when it suggests nothing or cannot be reached.
   findSuggestedRoute(network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidate | null>;
-  // Single pool-derived routes (each direct pool, one-intermediate paths), deepest first and at most SWAP_MAX_ROUTES;
+  // Single pool-derived routes (each direct pool, one-intermediate paths), deepest first, uncapped (the service caps what it checks
+  // after excluding routes it already tried);
   // rejects with SWAP_QUOTE_FAILED when the pools cannot be listed.
   findPoolCandidates(network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidates>;
   // Executes DrySwapRoute on the router; rejects with the router's message when the route fails.
