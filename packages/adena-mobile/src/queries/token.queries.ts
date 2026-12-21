@@ -54,7 +54,8 @@ export const useTokenPricesQuery = (network: Network, tokens: Token[]): UseQuery
   return useQuery({
     queryKey,
     queryFn: () => priceService.getPrices(tokens, network),
-    enabled: priceService.isSupported(network) && tokens.length > 0,
+    // An empty token set never reaches the price service (e.g. Send with no hidden token).
+    enabled: tokens.length > 0 && priceService.isSupported(network),
     placeholderData: keepWithinScope<TokenPriceMap>(queryKey, queryKey.length - 1),
     refetchInterval: PRICE_POLL_MS,
   });

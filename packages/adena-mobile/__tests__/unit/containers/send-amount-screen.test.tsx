@@ -259,6 +259,80 @@ describe('SendAmountScreen', () => {
     expect(await screen.findByText(/This token isn’t in your token list/)).toBeTruthy();
   });
 
+  describe('a token hidden in Manage tokens', () => {
+    const hide = async (wallet: Awaited<ReturnType<typeof setup>>, tokenId: string): Promise<void> => {
+      const { env, account, network } = wallet;
+
+      await env.container.tokenService.getTokenList(account, network);
+      env.container.tokenService.setVisibility(account, network, tokenId, false);
+    };
+
+    it('sends the hidden GRC20 token a send was started for, without un-hiding it', async () => {
+      const wallet = await setup();
+      const { env, account, network } = wallet;
+
+      await hide(wallet, PERUN);
+      const prepare = jest.spyOn(env.container.transactionService, 'prepareTransfer');
+      const { navigation } = await render(env, { tokenId: PERUN });
+
+      await waitForBalance('7 PERUN');
+      expect(screen.queryByText(/This token isn’t in your token list/)).toBeNull();
+      await press('2');
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      await fireEvent.press(await screen.findByRole('button', { name: 'Send 2 PERUN' }));
+
+      await waitFor(() => expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } }));
+      // Fee previews and MAX also prepare one-unit drafts; the reviewed one carries the entered amount.
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ token: expect.objectContaining({ id: PERUN }), amount: '2000000' }));
+      expect(env.gno.state.broadcasts).toHaveLength(1);
+      expect(toastMessage()).toBe('Sent 2 PERUN to g1jg8m...fvsqf5');
+      expect(env.container.tokenService.getStoredToken(account, network, PERUN)?.visible).toBe(false);
+    });
+
+    it('fills MAX with the hidden token balance and flags amounts above it', async () => {
+      const wallet = await setup();
+
+      await hide(wallet, PERUN);
+      await render(wallet.env, { tokenId: PERUN });
+      await waitForBalance('7 PERUN');
+      await fireEvent.press(screen.getByRole('button', { name: 'Max' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Review transfer' })).toBeEnabled());
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      expect(await screen.findByRole('button', { name: 'Send 7 PERUN' })).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Back' }));
+
+      await press('1');
+      expect(screen.getByText('Insufficient balance')).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Review transfer' })).toBeDisabled();
+    });
+
+    it('keeps the hidden token out of the token picker', async () => {
+      const wallet = await setup();
+
+      await hide(wallet, PERUN);
+      await render(wallet.env, { tokenId: PERUN });
+      await waitForBalance('7 PERUN');
+      await fireEvent.press(screen.getByRole('button', { name: 'Select token, PERUN' }));
+      expect(await screen.findByText('Gno.land')).toBeTruthy();
+      expect(screen.queryByText('Perun')).toBeNull();
+
+      await fireEvent.press(screen.getByText('Gno.land'));
+      await waitForBalance('2.5 GNOT');
+    });
+
+    it('still sends GNOT requested by id, which cannot be hidden', async () => {
+      const wallet = await setup();
+
+      await hide(wallet, 'ugnot');
+      await render(wallet.env, { tokenId: 'ugnot' });
+      await waitForBalance('2.5 GNOT');
+      await fireEvent.press(screen.getByRole('button', { name: 'Max' }));
+      expect(await screen.findByText('2.499867')).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Review transfer' }));
+      expect(await screen.findByRole('button', { name: 'Send 2.499867 GNOT' })).toBeTruthy();
+    });
+  });
+
   it('cannot review without an account', async () => {
     await render(createTestContainer());
     expect(screen.getByText('… GNOT')).toBeTruthy();
