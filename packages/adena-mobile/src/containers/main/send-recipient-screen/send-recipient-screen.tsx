@@ -3,27 +3,23 @@ import React, { ReactElement, useEffect, useState } from 'react';
 
 import { RecipientItem, SendRecipientPage } from '../../../components/pages';
 import { useContainer } from '../../../di/container-provider';
-import { useRecentRecipients } from '../../../hooks/use-recent-recipients';
 import { useSendDraftPin } from '../../../hooks/use-send-draft-pin';
 import { useWalletSnapshot } from '../../../hooks/use-wallet-snapshot';
 import { MainStackParamList } from '../../../navigation/types';
 import { formatAddress } from '../../../utils/address';
 
-const RECENT_LIMIT = 3;
-
 export const SendRecipientScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendRecipient'>): ReactElement => {
   const tokenId = route.params?.tokenId;
   const scannedAddress = route.params?.scannedAddress;
-  const { accountService, chainRegistry, addressBookService } = useContainer();
+  const { accountService, chainRegistry, addressBookService, recentRecipientService } = useContainer();
   const { accounts, account: current, address: currentAddress, network } = useWalletSnapshot();
   const [query, setQuery] = useState('');
   // The typed recipient and the requested token belong to the network the send started on.
   const { abandoned, isAbandoned, leave } = useSendDraftPin(navigation, route.key, network, current);
   // Own wallets are left to "Your wallets", so no recipient is listed twice.
   const ownAddresses = [currentAddress, ...accounts.map(item => accountService.getAddress(item, network))].filter(Boolean);
-  // Recent recipients come from the account's on-chain send history (shared with Activity), so they follow
-  // the account across devices and reinstalls; networks without a history API show none.
-  const recentAddresses = useRecentRecipients(current, network, RECENT_LIMIT, ownAddresses);
+  // Recent recipients are the addresses sent to from this device on this network, kept locally.
+  const recentAddresses = recentRecipientService.getFor(network).filter(item => !ownAddresses.includes(item));
 
   const [appliedScan, setAppliedScan] = useState<string>();
 

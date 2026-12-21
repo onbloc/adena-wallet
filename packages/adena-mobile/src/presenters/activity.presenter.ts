@@ -219,26 +219,6 @@ export const previousTransfersLabel = (pages: Page<Activity>[] | undefined, toAd
   return `${count}${complete ? '' : '+'} previous transfer${count === 1 && complete ? '' : 's'}`;
 };
 
-// Latest distinct recipients of successful outgoing transfers in the loaded history, newest first.
-export const recentRecipients = (pages: Page<Activity>[] | undefined, limit: number, exclude: string[] = []): string[] => {
-  const recipients: string[] = [];
-
-  for (const item of pages?.flatMap(page => page.items) ?? []) {
-    if (recipients.length >= limit) {
-      break;
-    }
-
-    const to = item.to;
-
-    if (item.type === ActivityType.TRANSFER && item.direction === ActivityDirection.OUT && item.status === ActivityStatus.SUCCESS
-      && to && !recipients.includes(to) && !exclude.includes(to)) {
-      recipients.push(to);
-    }
-  }
-
-  return recipients;
-};
-
 export const activityNetworkLabel = (network: Network): string => `${network.chainName} ${network.networkName}`;
 
 const ACTIVITY_ICON: Record<Activity['type'], ActivityItemView['icon']> = {
