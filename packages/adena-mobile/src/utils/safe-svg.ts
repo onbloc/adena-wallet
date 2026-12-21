@@ -1,5 +1,7 @@
 import { JsxAST, parse, XmlAST } from 'react-native-svg';
 
+import { isValidPathData } from './svg-path-data';
+
 // Upper bounds for third-party SVG artwork (NFT token URIs, token logos).
 export const MAX_SVG_BYTES = 512 * 1024;
 export const MAX_SVG_ELEMENTS = 10_000;
@@ -40,6 +42,10 @@ const normalizeProps = (node: XmlAST): void => {
       props[name] = String(value);
     }
   });
+
+  if (node.tag === 'path' && typeof props.d === 'string' && !isValidPathData(props.d)) {
+    throw new Error('SVG has malformed path data');
+  }
 };
 
 // How react-native-svg resolves `#id` references: brushes need `url(#id)`, the rest take the id after `#`.

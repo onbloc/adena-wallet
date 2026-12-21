@@ -511,7 +511,7 @@ describe('NftImage SVG attribute types', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const svg = '<svg viewBox="0 0 10 10" preserveAspectRatio><defs><clipPath id="5"><rect width="1" height="1"/></clipPath></defs>'
       + '<rect width="1" height="1" fill="1" stroke="2" clipPath="5" mask="6" filter="7" marker-start="8" transform="9" opacity="0.5" fill-rule/>'
-      + '<polygon points="1"/><path d="0"/><use href="5" xlink:href="5"/></svg>';
+      + '<polygon points="1"/><use href="5" xlink:href="5"/></svg>';
     const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     const { container } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
 
@@ -520,6 +520,34 @@ describe('NftImage SVG attribute types', () => {
     expect(drawn(container)).toBe(1);
     expect(placeholderShown()).toBe(false);
     warn.mockRestore();
+  });
+});
+
+describe('NftImage SVG path data', () => {
+  beforeEach(() => {
+    clearLoadedSvgsForTest();
+  });
+
+  const inline = (path: string): string => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg viewBox="0 0 10 10"><path d="${path}"/></svg>`)}`;
+
+  it('shows the placeholder for path data the native parser would reject', async () => {
+    for (const path of ['L0 0', 'M0 0 L1', '5', '0', 'M0 0 a1 1 0 2 0 1 1']) {
+      const { container, unmount } = await render(<NftImage uri={inline(path)} placeholderLabel='Art' />);
+
+      await flush();
+      expect(drawn(container)).toBe(0);
+      expect(placeholderShown()).toBe(true);
+      await unmount();
+    }
+  });
+
+  it('draws well-formed path data', async () => {
+    const { container } = await render(<NftImage uri={inline('M0 0h5v5H0z m1 1 2 2a1 1 0 00 1 1')} placeholderLabel='Art' />);
+
+    await flush();
+
+    expect(drawn(container)).toBe(1);
+    expect(placeholderShown()).toBe(false);
   });
 });
 

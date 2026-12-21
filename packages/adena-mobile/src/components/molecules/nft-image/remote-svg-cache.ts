@@ -73,6 +73,13 @@ const trim = (): void => {
   }
 };
 
+// Forgets artwork that failed to draw, so a retry fetches it again; a newer copy stays.
+export const evictSvg = (uri: string, xml: string): void => {
+  if (loaded.get(uri) === xml) {
+    loaded.delete(uri);
+  }
+};
+
 export const getLoadedSvg = (uri: string): string | undefined => loaded.get(uri);
 
 // Keeps the URI's artwork cached while the returned release has not been called.

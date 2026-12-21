@@ -4,7 +4,7 @@ import { SvgAst } from 'react-native-svg';
 
 import { ErrorBoundary } from '../../../app/error-boundary';
 import { parseSafeSvg } from '../../../utils/safe-svg';
-import { getLoadedSvg, loadSvg, retainSvg } from './remote-svg-cache';
+import { evictSvg, getLoadedSvg, loadSvg, retainSvg } from './remote-svg-cache';
 
 interface SvgArtworkProps {
   onError: () => void;
@@ -62,5 +62,10 @@ export const RemoteSvg = ({ uri, onError, width, height }: SvgArtworkProps & { u
     };
   }, [uri, xml]);
 
-  return xml === null ? null : <SafeSvgXml xml={xml} onError={onError} width={width} height={height} />;
+  const handleDrawError = (): void => {
+    evictSvg(uri, xml as string);
+    onErrorRef.current();
+  };
+
+  return xml === null ? null : <SafeSvgXml xml={xml} onError={handleDrawError} width={width} height={height} />;
 };
