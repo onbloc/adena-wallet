@@ -9,6 +9,11 @@ const LOADING = 3;
 
 const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
+// The text is counted as UTF-8, which is never smaller than the bytes the transport read for
+// UTF-8, single-byte and multi-byte legacy charsets (invalid input decodes to U+FFFD, three bytes
+// counted for one read). Only UTF-16 and UTF-32 bodies would be undercounted, so they are refused.
+const WIDE_CHARSET = /charset\s*=\s*["']?\s*(?:utf-?(?:16|32)|ucs-?[24]|unicode)/i;
+
 // Counts the UTF-8 size of a growing text, each part once, stopping once past the limit.
 const createByteCounter = (maxBytes: number): ((text: string) => boolean) => {
   let counted = 0;
@@ -103,6 +108,9 @@ export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: L
 
       if (!isSuccess(xhr.status)) {
         fail(`Status ${xhr.status} loading`);
+      }
+      else if (WIDE_CHARSET.test(xhr.getResponseHeader('Content-Type') ?? '')) {
+        fail('Unsupported charset');
       }
       else if (Number.isFinite(declared) && declared > maxBytes) {
         fail('Too large');

@@ -102,4 +102,21 @@ describe('fetchLimitedText', () => {
 
     await expect(result).resolves.toBe(`${emoji}${emoji}`);
   });
+
+  it.each(['image/svg+xml; charset=utf-16', 'text/xml;charset="UTF-32LE"', 'text/plain; charset=UCS-2'])('refuses a body declared as %s, which the byte count cannot cover', async (contentType) => {
+    const result = fetchLimitedText(URL, LIMITS);
+
+    server.last(URL).head(200, { 'Content-Type': contentType });
+
+    expect(server.last(URL).aborted).toBe(true);
+    await expect(result).rejects.toThrow('Unsupported charset');
+  });
+
+  it.each(['image/svg+xml', 'image/svg+xml; charset=utf-8', 'text/plain; charset=ISO-8859-1', 'text/xml; charset=Shift_JIS'])('accepts a body declared as %s', async (contentType) => {
+    const result = fetchLimitedText(URL, LIMITS);
+
+    server.last(URL).respond('<svg/>', 200, { 'Content-Type': contentType });
+
+    await expect(result).resolves.toBe('<svg/>');
+  });
 });
