@@ -48,7 +48,14 @@ export const isValidPathData = (data: string): boolean => {
     }
 
     index += 1;
-    skipSeparator();
+
+    // Unlike after a number, a comma must follow the flag at once: Android's parser reads a
+    // flag, an optional comma right after it, then the spaces, so "1 ,1" throws there.
+    if (data[index] === ',') {
+      index += 1;
+    }
+
+    skipSpace();
 
     return true;
   };

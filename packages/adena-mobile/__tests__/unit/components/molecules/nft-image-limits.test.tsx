@@ -531,7 +531,7 @@ describe('NftImage SVG path data', () => {
   const inline = (path: string): string => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg viewBox="0 0 10 10"><path d="${path}"/></svg>`)}`;
 
   it('shows the placeholder for path data the native parser would reject', async () => {
-    for (const path of ['L0 0', 'M0 0 L1', '5', '0', 'M0 0 a1 1 0 2 0 1 1']) {
+    for (const path of ['L0 0', 'M0 0 L1', '5', '0', 'M0 0 a1 1 0 2 0 1 1', 'M0 0 a1 1 0 1 ,1 5 5']) {
       const { container, unmount } = await render(<NftImage uri={inline(path)} placeholderLabel='Art' />);
 
       await flush();
