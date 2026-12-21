@@ -95,7 +95,11 @@ socket.addEventListener('message', ({ data }) => {
 
   if (frame.method === 'message') {
     call('ack', { topic: frame.params.topic, messageId: frame.params.messageId }).catch(() => undefined);
-    handlers.get(frame.params.topic)?.(frame.params.message);
+    const handler = handlers.get(frame.params.topic);
+
+    if (typeof handler === 'function') {
+      handler(frame.params.message);
+    }
   }
 });
 socket.addEventListener('close', () => fail('Relay connection closed'));
