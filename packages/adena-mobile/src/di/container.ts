@@ -30,6 +30,7 @@ import { PendingBroadcastRepository, StoragePendingBroadcastRepository } from '.
 import { StoragePreferenceRepository } from '../repositories/preference.repository';
 import { ApiPriceRepository, PriceRepository } from '../repositories/price.repository';
 import { ProcessedOverflow, StorageProcessedDappRequestRepository } from '../repositories/processed-dapp-request.repository';
+import { StorageRecentRecipientRepository } from '../repositories/recent-recipient.repository';
 import { StorageRelaySessionRepository } from '../repositories/relay-session.repository';
 import { StorageTokenListRepository } from '../repositories/token-list.repository';
 import { SecureVaultRepository } from '../repositories/vault.repository';
@@ -62,6 +63,7 @@ import { OnrampService } from '../services/onramp.service';
 import { PasswordAttemptLimiter } from '../services/password-attempt-limiter';
 import { PreferenceService } from '../services/preference.service';
 import { PriceService } from '../services/price.service';
+import { RecentRecipientService } from '../services/recent-recipient.service';
 import { RelayService } from '../services/relay.service';
 import { ResetMarker } from '../services/reset-marker';
 import { RestoreMarker } from '../services/restore-marker';
@@ -139,6 +141,7 @@ export interface Services {
   activityService: ActivityService;
   exploreService: ExploreService;
   addressBookService: AddressBookService;
+  recentRecipientService: RecentRecipientService;
   onrampService: OnrampService;
   appResetService: AppResetService;
   transactionService: TransactionService;
@@ -259,6 +262,8 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
     nftService,
     addressBookService: overrides.addressBookService
       ?? new AddressBookService(new StorageAddressBookRepository(keyValueStore), chainRegistry),
+    recentRecipientService: overrides.recentRecipientService
+      ?? new RecentRecipientService(new StorageRecentRecipientRepository(keyValueStore), chainRegistry),
     onrampService: overrides.onrampService ?? new OnrampService(infra.onrampConfig ?? ONRAMP_CONFIG),
     appResetService: overrides.appResetService ?? new AppResetService(keyringSession, vaultService, accountService, secureStore, keyValueStore, migrationService, resetMarker),
     activityService: overrides.activityService ?? new ActivityService(chainRegistry, accountService),

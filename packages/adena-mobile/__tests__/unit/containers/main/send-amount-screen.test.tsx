@@ -58,6 +58,8 @@ let keyValueStore = new MemoryKeyValueStore();
 // The wallet's live selection; a test changes it the way a dApp request switches networks.
 let currentNetwork = NETWORK;
 let currentAccount = ACCOUNT;
+// The wallet's accounts; the send skips remembering a recipient that is one of them.
+let ownAccounts: typeof ACCOUNT[] = [];
 
 const walletAssets = (network = NETWORK, prices?: Record<string, unknown>) => ({
   account: ACCOUNT,
@@ -94,13 +96,15 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
     onPendingSettled: settlements.onPendingSettled,
     verifyReplacement: jest.fn((target?: ReplacementTarget, ..._rest: unknown[]) => target),
   };
+  const recentRecipientService = { record: jest.fn() };
   const pendingBroadcastRepository = new StoragePendingBroadcastRepository(keyValueStore);
   const { Wrapper } = createWrapper({
     transactionService: { ...transactionService, signAndBroadcast: journaling(transactionService.signAndBroadcast, pendingBroadcastRepository) },
     pendingBroadcastRepository,
-    accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
+    accountService: { getAccounts: () => ownAccounts, getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
+    recentRecipientService,
     walletService: { confirmTransactionBiometrics: async () => undefined },
   }, client);
   const route = { key: 'SendAmount', name: 'SendAmount', params: { toAddress: RECIPIENT, ...params } };
@@ -116,7 +120,7 @@ const setup = async (prices?: Record<string, unknown>, params: Record<string, un
   );
   const { rerender } = await render(tree());
 
-  return { transactionService, navigation, route, settlements, rerender: () => rerender(tree()) };
+  return { transactionService, navigation, route, settlements, recentRecipientService, rerender: () => rerender(tree()) };
 };
 
 describe('SendAmountScreen', () => {
@@ -125,6 +129,7 @@ describe('SendAmountScreen', () => {
     keyValueStore = new MemoryKeyValueStore();
     currentNetwork = NETWORK;
     currentAccount = ACCOUNT;
+    ownAccounts = [];
     usePendingBroadcastStore.setState({ entries: {} });
   });
 
@@ -212,7 +217,7 @@ describe('SendAmountScreen', () => {
   });
 
   it('broadcasts once when confirm is pressed twice before a re-render', async () => {
-    const { transactionService, navigation } = await setup();
+    const { transactionService, navigation, recentRecipientService } = await setup();
 
     await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
     await fireEvent.press(screen.getByTestId('send-review'));
@@ -228,6 +233,58 @@ describe('SendAmountScreen', () => {
     expect(navigation.popTo).toHaveBeenCalledTimes(1);
     expect(navigation.popTo).toHaveBeenCalledWith('Main', { screen: 'Wallet', params: { tab: 'activity' } });
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', tone: 'success', placement: 'top' });
+    expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+    expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+  });
+
+  it('remembers the recipient only once the node accepted the send', async () => {
+    const { transactionService, recentRecipientService } = await setup();
+
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    const confirm = await screen.findByTestId('review-confirm');
+
+    // A failed broadcast sent nothing.
+    transactionService.signAndBroadcast.mockRejectedValueOnce(new Error('rejected'));
+    await fireEvent.press(confirm);
+    await act(async () => undefined);
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
+    expect(recentRecipientService.record).not.toHaveBeenCalled();
+
+    // Accepted into the mempool but not committed yet: the node has the send, so it counts.
+    transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'SYNC', height: '0', committed: false });
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
+    await act(async () => undefined);
+    expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+    expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+  });
+
+  it('does not remember a recipient that is one of the wallet\'s own accounts', async () => {
+    ownAccounts = [ACCOUNT];
+    const { recentRecipientService, navigation } = await setup(undefined, { toAddress: 'g1self' });
+
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
+    await act(async () => undefined);
+
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    expect(recentRecipientService.record).not.toHaveBeenCalled();
+  });
+
+  it('still finishes the send when remembering the recipient fails', async () => {
+    const { recentRecipientService, navigation, transactionService } = await setup();
+
+    recentRecipientService.record.mockImplementation(() => {
+      throw new Error('storage full');
+    });
+    await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+    await fireEvent.press(screen.getByTestId('send-review'));
+    await fireEvent.press(await screen.findByTestId('review-confirm'));
+    await act(async () => undefined);
+
+    expect(navigation.popTo).toHaveBeenCalledTimes(1);
+    expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
   });
 
   it('shows the estimated network fee above the keypad in USD when priced', async () => {
@@ -311,9 +368,11 @@ describe('SendAmountScreen', () => {
     afterEach(() => jest.useRealTimers());
 
     it('closes the review and blocks a re-send until the tx hash is found committed', async () => {
-      const { transactionService, navigation } = await setup();
+      const { transactionService, navigation, recentRecipientService } = await setup();
 
       await confirmOnce(transactionService, new TransactionPendingError('ABC'));
+      // The outcome is unknown, so the recipient is not remembered yet.
+      expect(recentRecipientService.record).not.toHaveBeenCalled();
 
       expect(screen.queryByTestId('review-confirm')).toBeNull();
       expect(screen.getByText(PENDING_NOTICE)).toBeTruthy();
@@ -326,6 +385,9 @@ describe('SendAmountScreen', () => {
       expect(transactionService.reconcilePending).toHaveBeenCalledWith(ACCOUNT, NETWORK);
       expect(transactionService.signAndBroadcast).toHaveBeenCalledTimes(1);
       expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      // Remembered once the commit is found.
+      expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+      expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
     });
 
     it('leaves only after a dApp request covering the screen closes when the tx commits', async () => {

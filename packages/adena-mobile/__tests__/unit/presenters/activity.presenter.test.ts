@@ -14,7 +14,6 @@ import {
   formatShortDateTime,
   groupActivities,
   previousTransfersLabel,
-  recentRecipients,
   toActivitySectionViews,
   toActivityView,
 } from '../../../src/presenters/activity.presenter';
@@ -302,26 +301,6 @@ describe('wraps', () => {
     expect(toActivityView(wrap({ type: ActivityType.UNWRAP, title: 'Unwrapped', swap: undefined, typeName: 'Unwrap' }), TOKENS))
       .toMatchObject({ title: 'Unwrapped', summary: undefined, description: 'Unwrap' });
     expect(activityIcon(wrap({ type: ActivityType.UNWRAP }))).toBe('tokenSwap');
-  });
-});
-
-describe('recentRecipients', () => {
-  const page = (items: Activity[]) => ({ items, cursor: null, hasNext: false });
-
-  it('lists distinct recipients of successful sends, newest first, up to the limit', () => {
-    const items = [
-      activity({ hash: 'a', to: 'g1a' }),
-      activity({ hash: 'b', to: 'g1b', status: ActivityStatus.FAIL }),
-      activity({ hash: 'c', to: 'g1c', direction: ActivityDirection.IN }),
-      activity({ hash: 'd', to: 'g1a' }),
-      activity({ hash: 'e', to: 'g1e', type: ActivityType.CONTRACT_CALL }),
-      activity({ hash: 'f', to: undefined }),
-      activity({ hash: 'g', to: 'g1self' }),
-    ];
-
-    expect(recentRecipients([page(items), page([activity({ hash: 'h', to: 'g1h' }), activity({ hash: 'i', to: 'g1i' })])], 2, ['g1self'])).toEqual(['g1a', 'g1h']);
-    expect(recentRecipients([page(items)], 3)).toEqual(['g1a', 'g1self']);
-    expect(recentRecipients(undefined, 3)).toEqual([]);
   });
 });
 

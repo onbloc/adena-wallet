@@ -10,6 +10,7 @@ export const StorageKey = {
   PREFERENCES: 'preferences',
   TOKEN_LISTS: 'token-lists',
   ADDRESS_BOOK: 'address-book',
+  RECENT_RECIPIENTS: 'recent-recipients',
   NFT_PREFERENCES: 'nft-preferences',
   FAVORITES: 'favorites',
   PENDING_BROADCASTS: 'pending-broadcasts',

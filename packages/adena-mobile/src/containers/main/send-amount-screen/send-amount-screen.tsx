@@ -49,9 +49,17 @@ interface PreparedTransfer {
 // Total fee in the fee token's smallest unit: the gas fee plus any Gno storage deposit.
 const totalFee = (gasFee: string, storageDeposit?: string): string => addAmount(parseCoin(gasFee)?.amount ?? '0', storageDeposit ?? '0');
 
+// What the latest broadcast sent: the toast text, the hash once known, and who it went to.
+interface SentTransfer {
+  label: string;
+  hash?: string;
+  recipient: string;
+  network: Network;
+}
+
 export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
   const { toAddress } = route.params;
-  const { transactionService, accountService, addressBookService } = useContainer();
+  const { transactionService, accountService, addressBookService, recentRecipientService } = useContainer();
   const wallet = useWalletAssets();
   const { account, network } = wallet;
   const queryClient = useQueryClient();
@@ -76,7 +84,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const reviewingRef = useRef(false);
   // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
   // The banner names the transfer only when the committed hash is the one this send broadcast.
-  const sentRef = useRef<{ label: string; hash?: string } | null>(null);
+  const sentRef = useRef<SentTransfer | null>(null);
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
   const { prices } = wallet;
 
@@ -158,8 +166,25 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     },
   });
 
+  // Bookkeeping after the send: a failure here must never change the send's outcome.
+  // Own wallets are listed under "Your wallets", so they never take a Recent slot.
+  const rememberRecipient = useCallback((sent: SentTransfer): void => {
+    try {
+      if (!accountService.getAccounts().some(item => accountService.getAddress(item, sent.network) === sent.recipient)) {
+        recentRecipientService.record(sent.network, sent.recipient);
+      }
+    }
+    catch {
+      // The recipient is just not remembered.
+    }
+  }, [accountService, recentRecipientService]);
+
   const handleCommitted = useCallback((hash: string): void => {
     const sent = sentRef.current;
+
+    if (sent?.hash === hash) {
+      rememberRecipient(sent);
+    }
 
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
@@ -168,7 +193,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     reviewingRef.current = false;
     setPrepared(null);
     leaveFlow('sent', { tab: 'activity' });
-  }, [leaveFlow, queryClient, showToast]);
+  }, [leaveFlow, queryClient, rememberRecipient, showToast]);
 
   const pendingBroadcast = usePendingBroadcast(account, network, handleCommitted);
 
@@ -319,7 +344,11 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
     const { account: sender, network: sentNetwork, toAddress: recipient } = prepared;
 
-    const sent: { label: string; hash?: string } = { label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientNameOf(recipient, sentNetwork) ?? formatAddress(recipient)}` };
+    const sent: SentTransfer = {
+      label: `Sent ${formatTokenAmount(prepared.amount, prepared.token.decimals)} ${prepared.token.symbol} to ${recipientNameOf(recipient, sentNetwork) ?? formatAddress(recipient)}`,
+      recipient,
+      network: sentNetwork,
+    };
 
     sentRef.current = sent;
     sendingRef.current = true;
@@ -329,12 +358,14 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         sent.hash = result.hash;
         draftPin.markSent();
 
+        // A committed send is remembered by handleCommitted.
         if (result.committed) {
           handleCommitted(result.hash);
           return;
         }
 
         // Only accepted into the mempool: wait for it like an unknown outcome.
+        rememberRecipient(sent);
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
         send.reset();
         setPrepared(null);
