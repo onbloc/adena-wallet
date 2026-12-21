@@ -6,7 +6,7 @@ import { isWrapKind, MAX_INT64, SwapApproveRoute, SwapKind, SwapQuoteSource, Swa
 import { Token, TokenType } from '../../../domain/token';
 import { GnoswapApiClient } from '../../../infrastructure/http/gnoswap-api.client';
 import { DexApiConfig, DexSwapConfig, getGrc20CallLayout, getGrc20RegistryConfig } from '../../../resources';
-import { DrySwapRequest, SwapMessagesRequest, SwapRepository, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
+import { DrySwapRequest, SwapMessagesRequest, SwapRepository, SwapRouteCandidate, SwapRouteCandidates, SwapRouteRequest } from '../swap-repository';
 import { GnoMessage } from './gno-messages';
 import { GnoProviderFactory } from './gno-provider';
 import { gnoLiteral, parseQEvalResult } from './gno-qeval';
@@ -89,27 +89,27 @@ export class GnoSwapRepository implements SwapRepository<GnoMessage> {
     return value;
   }
 
-  async findRouteCandidates(_network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidates> {
+  async findSuggestedRoute(_network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidate | null> {
     const swap = swapConfigOf(config);
     const { inputPath, outputPath, exactType, amount } = request;
-    const fromApi = await this.api.getRoute(config.apiUrl, { inputTokenPath: inputPath, outputTokenPath: outputPath, exactType, amount })
+    const routes = await this.api.getRoute(config.apiUrl, { inputTokenPath: inputPath, outputTokenPath: outputPath, exactType, amount })
       .then(raw => parseRouteResponse(raw, inputPath, outputPath, swap.feeTiers))
       .catch(() => null);
 
-    if (fromApi?.length) {
-      return { candidates: [{ routes: fromApi, source: SwapQuoteSource.ROUTER_API }], exhaustive: true };
-    }
+    return routes?.length ? { routes, source: SwapQuoteSource.ROUTER_API } : null;
+  }
 
-    // The API's empty answer does not tell no liquidity from an unavailable quote, so the pools are searched too.
+  async findPoolCandidates(_network: Network, config: DexApiConfig, request: SwapRouteRequest): Promise<SwapRouteCandidates> {
+    const swap = swapConfigOf(config);
     const listed = await this.listPools(config.apiUrl, swap.feeTiers).catch(() => null);
 
-    // Neither source answered, so this is an outage rather than a missing route.
+    // Unlisted pools are an outage rather than a missing route.
     if (listed === null) {
       throw new AppError(AppErrorCode.SWAP_QUOTE_FAILED, 'Couldn’t get a quote. Check your connection and try again.');
     }
 
     return {
-      candidates: buildPoolCandidates(listed.pools, inputPath, outputPath).map(route => ({ routes: [route], source: SwapQuoteSource.POOLS })),
+      candidates: buildPoolCandidates(listed.pools, request.inputPath, request.outputPath, Number.POSITIVE_INFINITY).map(route => ({ routes: [route], source: SwapQuoteSource.POOLS })),
       exhaustive: listed.complete,
     };
   }
