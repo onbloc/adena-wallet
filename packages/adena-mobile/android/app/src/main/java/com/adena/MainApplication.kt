@@ -11,6 +11,7 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import io.invertase.firebase.appcheck.ReactNativeFirebaseAppCheckPackage
 
 class MainApplication : Application(), ReactApplication {
 
@@ -19,6 +20,10 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
+          // App Check's module reads the default FirebaseApp when created, which builds without google-services.json lack.
+          if (!BuildConfig.HAS_FIREBASE_CONFIG) {
+            removeAll { it is ReactNativeFirebaseAppCheckPackage }
+          }
           add(AdenaInjectSheetPackage())
           add(AdenaBiometricVaultPackage())
           add(AdenaCloudBackupPackage())
