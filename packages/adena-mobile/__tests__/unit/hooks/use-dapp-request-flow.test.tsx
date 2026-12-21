@@ -36,6 +36,16 @@ const createDapp = () => ({
   isProcessed: jest.fn(() => false),
 });
 
+// Keeps the preparation pending until the returned function runs, so the in-flight state can be asserted.
+const holdPreparation = (dapp: ReturnType<typeof createDapp>, value: unknown): (() => Promise<void>) => {
+  let resolve: (result: unknown) => void = () => undefined;
+
+  dapp.prepareTransaction.mockReturnValue(new Promise((done) => {
+    resolve = done;
+  }));
+  return () => act(async () => resolve(value));
+};
+
 const setup = async (
   dapp: ReturnType<typeof createDapp>,
   req: DappRequest | null,
@@ -142,9 +152,11 @@ describe('useDappRequestFlow', () => {
     const dapp = createDapp();
     const authorize = jest.fn().mockResolvedValue(undefined);
     const release = jest.fn();
+    const finishPreparation = holdPreparation(dapp, prepared);
     const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST), { allowCrossNetwork: false, authorize, release });
 
     expect(result.current).toMatchObject({ title: 'Transaction request', approveLabel: 'Confirm', loading: true, canApprove: false });
+    await finishPreparation();
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current).toMatchObject({ canApprove: true, messages: prepared.summaries, feeLabel: `1.5 ${network.feeToken.symbol}` });
     await act(async () => {
@@ -483,11 +495,11 @@ describe('useDappRequestFlow', () => {
     expect(connectFlow.result.current.risk).toEqual({ level: 'unverified', subject: 'app' });
 
     const dapp = createDapp();
-
-    dapp.prepareTransaction.mockResolvedValue({ ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
+    const finishPreparation = holdPreparation(dapp, { ...prepared, summaries: [{ title: 'Call', details: [], kind: 'call', packagePath: 'gno.land/r/gnoswap/v1/router' }] });
     const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
 
     expect(result.current.risk).toBeUndefined();
+    await finishPreparation();
     await waitFor(() => expect(result.current.risk).toEqual({ level: 'verified', subject: 'contract' }));
     expect(result.current.canApprove).toBe(true);
   });
