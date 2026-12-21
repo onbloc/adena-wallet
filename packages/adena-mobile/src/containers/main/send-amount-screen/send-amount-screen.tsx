@@ -373,13 +373,21 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       network: sentNetwork,
     };
 
+    // A retry of the same draft at the same sequence has the same hash; its entry keeps whether it is already in Recent.
+    const broadcastAs = (hash: string): void => {
+      sent.hash = hash;
+
+      if (!sentByHashRef.current.has(hash)) {
+        sentByHashRef.current.set(hash, sent);
+      }
+    };
+
     sentRef.current = sent;
     sendingRef.current = true;
     signingRef.current = false;
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
-        sent.hash = result.hash;
-        sentByHashRef.current.set(result.hash, sent);
+        broadcastAs(result.hash);
         draftPin.markSent();
 
         // A committed send is remembered by handleCommitted.
@@ -399,8 +407,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         }
       }, (error) => {
         if (error instanceof TransactionPendingError) {
-          sent.hash = error.hash;
-          sentByHashRef.current.set(error.hash, sent);
+          broadcastAs(error.hash);
         }
 
         // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a

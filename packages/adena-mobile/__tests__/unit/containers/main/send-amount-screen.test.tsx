@@ -848,15 +848,25 @@ describe('SendAmountScreen', () => {
       expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
     });
 
-    describe('when an unknown send is replaced', () => {
+    describe('when a pending send is replaced', () => {
       const OTHER = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
 
-      // The send to RECIPIENT is left unknown as ORIGINAL and found replaceable; the replacement goes to `toAddress`.
-      const replaceWith = async (toAddress: string, outcome: unknown) => {
+      // The send to RECIPIENT is left pending as ORIGINAL (unknown, or only accepted into the mempool) and found
+      // replaceable; the replacement goes to `toAddress` and ends with `outcome`.
+      const replaceWith = async (toAddress: string, outcome: BroadcastResult | Error, original: 'unknown' | 'accepted' = 'unknown') => {
         const env = await setup();
         const repository = new StoragePendingBroadcastRepository(keyValueStore);
 
-        await confirmOnce(env.transactionService, new TransactionPendingError('ORIGINAL'));
+        if (original === 'accepted') {
+          env.transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'ORIGINAL', height: '0', committed: false });
+          await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+          await fireEvent.press(screen.getByTestId('send-review'));
+          await fireEvent.press(await screen.findByTestId('review-confirm'));
+        }
+        else {
+          await confirmOnce(env.transactionService, new TransactionPendingError('ORIGINAL'));
+        }
+
         env.transactionService.reconcilePending.mockImplementation(async () => ({
           status: 'replaceable',
           target: { accountId: ACCOUNT.id, chainId: NETWORK.chainId, records: repository.list(ACCOUNT.id, NETWORK.chainId), pin: { sequence: '3', accountNumber: '7' } },
@@ -867,7 +877,14 @@ describe('SendAmountScreen', () => {
 
         env.route.params.toAddress = toAddress;
         await env.rerender();
-        env.transactionService.signAndBroadcast.mockRejectedValueOnce(outcome);
+
+        if (outcome instanceof Error) {
+          env.transactionService.signAndBroadcast.mockRejectedValueOnce(outcome);
+        }
+        else {
+          env.transactionService.signAndBroadcast.mockResolvedValueOnce(outcome);
+        }
+
         await fireEvent.press(screen.getByTestId('send-review'));
         await fireEvent.press(await screen.findByTestId('review-confirm'));
         expect(env.transactionService.prepareTransfer).toHaveBeenLastCalledWith(expect.objectContaining({ toAddress }));
@@ -911,6 +928,22 @@ describe('SendAmountScreen', () => {
 
         expect(await screen.findByText('rejected')).toBeTruthy();
         await commit(transactionService, 'ORIGINAL');
+
+        expect(navigation.popTo).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+      });
+
+      // Re-signing the same draft at the same sequence gives the same hash.
+      it.each([
+        ['times out and the hash later commits', new TransactionPendingError('ORIGINAL'), true],
+        ['commits', { hash: 'ORIGINAL', height: '9', committed: true }, false],
+      ])('does not remember an accepted send again when an identical retry %s', async (_label, outcome, later) => {
+        const { transactionService, navigation, recentRecipientService } = await replaceWith(RECIPIENT, outcome, 'accepted');
+
+        if (later) {
+          await commit(transactionService, 'ORIGINAL');
+        }
 
         expect(navigation.popTo).toHaveBeenCalledTimes(1);
         expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
