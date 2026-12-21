@@ -3,49 +3,43 @@ import React from 'react';
 
 import { NftImage, PopoverMenu } from '../../../../src/components/molecules';
 import { clearLoadedSvgsForTest, loadSvg } from '../../../../src/components/molecules/nft-image/remote-svg-cache';
+import { FakeSvgServer, installFakeSvgServer } from '../../../helpers/fake-svg-server';
 import { anchorPopovers } from '../../../helpers/popover';
 
 jest.mock('react-native-svg', () => {
   const { View } = jest.requireActual('react-native');
-  const SvgUri = (props: object) => <View testID='svg-uri' {...props} />;
-  const SvgXml = (props: object) => <View testID='svg-xml' {...props} />;
-  // The real parser, so the cache's SVG checks run against what draws.
+  // Exposes the drawn document's root id; the real parser runs, so the checks match what draws.
+  const SvgAst = ({ ast }: { ast: { props: { id?: string } } }) => <View testID='svg-xml' svgId={ast.props.id} />;
   const { parse } = jest.requireActual('react-native-svg');
 
-  return { __esModule: true, default: View, SvgUri, SvgXml, parse };
+  return { __esModule: true, default: View, SvgAst, parse };
 });
 
 type Deferred = { resolve: (xml: string) => void; reject: () => void };
 
-// Remote SVGs are fetched by NftImage itself; each call waits until the test settles it.
-const mockFetch = (): Map<string, Deferred[]> => {
-  const requests = new Map<string, Deferred[]>();
-
-  global.fetch = jest.fn((uri: string) => new Promise((resolve, reject) => {
-    const deferred = {
-      resolve: (xml: string) => resolve({ ok: true, status: 200, text: async () => xml }),
-      reject: () => reject(new Error('network')),
-    };
-
-    requests.set(uri, [...(requests.get(uri) ?? []), deferred]);
-  })) as unknown as typeof fetch;
-
-  return requests;
-};
+// Remote SVGs are fetched by NftImage itself; each request waits until the test settles it.
+const pendingRequests = (server: FakeSvgServer) => ({
+  get: (uri: string): Deferred[] => server.requests(uri).map(request => ({ resolve: (xml: string) => request.respond(xml), reject: () => request.fail() })),
+});
 
 const settle = async (action: () => void): Promise<void> => {
   await act(async () => {
     action();
-    await Promise.resolve();
+
+    for (let index = 0; index < 5; index++) {
+      await Promise.resolve();
+    }
   });
 };
 
 describe('NftImage', () => {
-  let requests: Map<string, Deferred[]>;
+  let server: FakeSvgServer;
+  let requests: ReturnType<typeof pendingRequests>;
 
   beforeEach(() => {
     clearLoadedSvgsForTest();
-    requests = mockFetch();
+    server = installFakeSvgServer();
+    requests = pendingRequests(server);
   });
 
   it('shows a skeleton while loading', async () => {
@@ -53,10 +47,14 @@ describe('NftImage', () => {
     expect(screen.getByLabelText('Loading')).toBeTruthy();
   });
 
-  it('falls back to the placeholder when an inline SVG fails', async () => {
-    await render(<NftImage uri={`data:image/svg+xml,${encodeURIComponent('<svg/>')}`} />);
-    await fireEvent(screen.getByTestId('svg-xml'), 'error');
+  it('draws an inline SVG, and falls back to the placeholder when it cannot be drawn', async () => {
+    const view = await render(<NftImage uri={`data:image/svg+xml,${encodeURIComponent('<svg id="inline"/>')}`} placeholderLabel='Art' />);
+
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('inline');
+
+    await view.rerender(<NftImage uri={`data:image/svg+xml,${encodeURIComponent('<svg><g>')}`} placeholderLabel='Art' />);
     expect(screen.queryByTestId('svg-xml')).toBeNull();
+    expect(screen.getByText('Art')).toBeTruthy();
   });
 
   it('draws a remote SVG once it is loaded', async () => {
@@ -65,7 +63,7 @@ describe('NftImage', () => {
 
     await settle(() => requests.get('https://x.io/a.svg')?.[0].resolve('<svg id="a"/>'));
 
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="a"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('a');
   });
 
   it('falls back when a remote SVG fails to load', async () => {
@@ -77,13 +75,18 @@ describe('NftImage', () => {
     expect(container.queryAll(node => node.props.children === 'Art').length).toBeGreaterThan(0);
   });
 
-  it('falls back when a loaded remote SVG cannot be drawn', async () => {
-    await render(<NftImage uri='https://x.io/a.svg' />);
-    await settle(() => requests.get('https://x.io/a.svg')?.[0].resolve('<svg id="undrawable"/>'));
+  it('falls back when a loaded remote SVG is too complex to draw, and fetches it again on refresh', async () => {
+    const uri = 'https://x.io/a.svg';
+    const view = await render(<NftImage uri={uri} retryKey={0} />);
 
-    await fireEvent(screen.getByTestId('svg-xml'), 'error');
-
+    await settle(() => requests.get(uri)?.[0].resolve(`<svg>${'<g/>'.repeat(20_000)}</svg>`));
     expect(screen.queryByTestId('svg-xml')).toBeNull();
+
+    await view.rerender(<NftImage uri={uri} retryKey={1} />);
+    expect(server.count()).toBe(2);
+    await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
+
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('fixed');
   });
 
   it('draws an already loaded remote SVG at once when mounted again, without fetching it again', async () => {
@@ -94,23 +97,8 @@ describe('NftImage', () => {
 
     await render(<NftImage uri='https://x.io/a.svg' />);
 
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="a"/>');
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-  });
-
-  it('fetches a payload that could not be drawn again on refresh', async () => {
-    const uri = 'https://x.io/a.svg';
-    const view = await render(<NftImage uri={uri} retryKey={0} />);
-
-    await settle(() => requests.get(uri)?.[0].resolve('<svg id="undrawable"/>'));
-    await fireEvent(screen.getByTestId('svg-xml'), 'error');
-    expect(screen.queryByTestId('svg-xml')).toBeNull();
-
-    await view.rerender(<NftImage uri={uri} retryKey={1} />);
-    expect(global.fetch).toHaveBeenCalledTimes(2);
-    await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
-
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="fixed"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('a');
+    expect(server.count()).toBe(1);
   });
 
   it.each([
@@ -129,10 +117,10 @@ describe('NftImage', () => {
     expect(container.queryAll(node => node.props.children === 'Art').length).toBeGreaterThan(0);
 
     await rerender(<NftImage uri={uri} retryKey={1} placeholderLabel='Art' />);
-    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(server.count()).toBe(2);
     await settle(() => requests.get(uri)?.[1].resolve('<svg id="fixed"/>'));
 
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="fixed"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('fixed');
   });
 
   it('keeps the artwork of a shown image cached while many others load', async () => {
@@ -140,15 +128,15 @@ describe('NftImage', () => {
     await settle(() => requests.get('https://x.io/shown.svg')?.[0].resolve('<svg id="shown"/>'));
 
     // Far more than the cache keeps for images no longer on screen.
-    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => '<svg/>' })) as unknown as typeof fetch;
+    server.autoRespond('<svg/>');
     await act(async () => {
       await Promise.all(Array.from({ length: 50 }, (_, index) => loadSvg(`https://x.io/other-${index}.svg`)));
     });
 
     await render(<NftImage uri='https://x.io/shown.svg' />);
 
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="shown"/>');
-    expect(global.fetch).not.toHaveBeenCalledWith('https://x.io/shown.svg');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('shown');
+    expect(server.count('https://x.io/shown.svg')).toBe(1);
   });
 
   it('lifts a long-pressed card with its artwork after many other SVGs loaded, without fetching it again', async () => {
@@ -166,17 +154,17 @@ describe('NftImage', () => {
       />,
     );
     await settle(() => requests.get('https://x.io/card.svg')?.[0].resolve('<svg id="card"/>'));
-    global.fetch = jest.fn(async () => ({ ok: true, status: 200, text: async () => '<svg/>' })) as unknown as typeof fetch;
+    server.autoRespond('<svg/>');
     await act(async () => {
       await Promise.all(Array.from({ length: 50 }, (_, index) => loadSvg(`https://x.io/other-${index}.svg`)));
     });
 
     await fireEvent(screen.getByTestId('card'), 'longPress');
 
-    const drawn = screen.getAllByTestId('svg-xml', { includeHiddenElements: true }).map(node => node.props.xml);
+    const drawn = screen.getAllByTestId('svg-xml', { includeHiddenElements: true }).map(node => node.props.svgId);
 
-    expect(drawn.filter(xml => xml === '<svg id="card"/>')).toHaveLength(2);
-    expect(global.fetch).not.toHaveBeenCalledWith('https://x.io/card.svg');
+    expect(drawn.filter(id => id === 'card')).toHaveLength(2);
+    expect(server.count('https://x.io/card.svg')).toBe(1);
   });
 
   it('shares one request between copies mounted while it loads', async () => {
@@ -189,7 +177,7 @@ describe('NftImage', () => {
 
     await settle(() => requests.get('https://x.io/a.svg')?.[0].resolve('<svg id="a"/>'));
 
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(server.count()).toBe(1);
     expect(screen.getAllByTestId('svg-xml')).toHaveLength(2);
   });
 
@@ -206,22 +194,25 @@ describe('NftImage', () => {
     await render(<NftImage uri='ipfs://abc' />);
     await render(<NftImage />);
     expect(screen.queryByTestId('svg-xml')).toBeNull();
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(server.count()).toBe(0);
   });
 
   it('tries a new source after a failure, and a late result from the old source cannot affect it', async () => {
     const view = await render(<NftImage uri='https://x.io/a.svg' />);
 
-    await view.rerender(<NftImage uri='https://x.io/b.svg' />);
+    await view.rerender(<NftImage uri='https://x.io/b.svg' placeholderLabel='Art' />);
     await settle(() => requests.get('https://x.io/a.svg')?.[0].reject());
+    expect(screen.queryByText('Art')).toBeNull();
     await settle(() => requests.get('https://x.io/b.svg')?.[0].resolve('<svg id="b"/>'));
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="b"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('b');
 
-    await fireEvent(screen.getByTestId('svg-xml'), 'error');
+    await view.rerender(<NftImage uri='https://x.io/broken.svg' placeholderLabel='Art' />);
+    await settle(() => requests.get('https://x.io/broken.svg')?.[0].reject());
     expect(screen.queryByTestId('svg-xml')).toBeNull();
+    expect(screen.getByText('Art')).toBeTruthy();
     await view.rerender(<NftImage uri='https://x.io/c.svg' />);
     await settle(() => requests.get('https://x.io/c.svg')?.[0].resolve('<svg id="c"/>'));
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="c"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('c');
   });
 
   it('retries a failed source when the retry key changes', async () => {
@@ -231,9 +222,9 @@ describe('NftImage', () => {
     await settle(() => requests.get(uri)?.[0].reject());
     expect(screen.queryByTestId('svg-xml')).toBeNull();
     await view.rerender(<NftImage uri={uri} retryKey={0} />);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(server.count()).toBe(1);
     await view.rerender(<NftImage uri={uri} retryKey={1} />);
     await settle(() => requests.get(uri)?.[1].resolve('<svg id="a"/>'));
-    expect(screen.getByTestId('svg-xml').props.xml).toBe('<svg id="a"/>');
+    expect(screen.getByTestId('svg-xml').props.svgId).toBe('a');
   });
 });
