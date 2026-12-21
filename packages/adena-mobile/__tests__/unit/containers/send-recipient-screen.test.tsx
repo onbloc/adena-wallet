@@ -50,4 +50,27 @@ describe('SendRecipientScreen', () => {
     expect(screen.queryByText(second.name)).toBeNull();
     expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
   });
+
+  it('lists recent recipients by name, once each, without own wallets', async () => {
+    const { env, account, network } = await setupWallet();
+    const second = await env.container.accountService.createAccount(account.keyringId, KeyringType.HD_WALLET);
+    const other = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+
+    env.container.accountService.selectAccount(account.id);
+    env.container.addressBookService.add({ name: 'Alice', address: RECIPIENT }, network);
+    env.container.recentRecipientService.record(network, other);
+    env.container.recentRecipientService.record(network, RECIPIENT);
+    env.container.recentRecipientService.record(network, env.container.accountService.getAddress(second, network));
+    env.container.recentRecipientService.record(network, other.toUpperCase());
+    const { navigation } = await renderScreen(SendRecipientScreen, { env });
+
+    // Recent lists the unnamed address (once, despite the repeat in upper case) by its short address and the saved one by name;
+    // "Alice" appears a second time in the address book. The own wallet stays under "Your wallets" only.
+    expect(screen.getAllByRole('button', { name: /^g1us84/ })).toHaveLength(1);
+    expect(screen.getAllByText('Alice')).toHaveLength(2);
+    expect(screen.getAllByText(second.name)).toHaveLength(1);
+
+    await fireEvent.press(screen.getAllByRole('button', { name: /^Alice/ })[0]);
+    expect(navigation.navigate).toHaveBeenLastCalledWith('SendAmount', { toAddress: RECIPIENT, tokenId: undefined });
+  });
 });

@@ -78,6 +78,7 @@ const setup = async (params: Record<string, unknown> = {}) => {
     accountService: { getAccounts: () => [], getAddress: () => 'g1self', getCurrentAccount: () => currentAccount },
     networkService: { getCurrentNetwork: () => currentNetwork },
     addressBookService: { findByAddress: () => undefined },
+    recentRecipientService: { record: jest.fn() },
     walletService: { confirmTransactionBiometrics },
   });
   const navigation = createMockNavigation();

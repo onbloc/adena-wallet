@@ -3,7 +3,6 @@ import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SendRecipientScreen } from '../../../../src/containers/main/send-recipient-screen';
-import { Activity } from '../../../../src/domain/activity';
 import { SEND_NETWORK_CHANGED_NOTICE } from '../../../../src/hooks/use-send-draft-pin';
 import { useSessionStore } from '../../../../src/stores/session.store';
 import { useToastStore } from '../../../../src/stores/toast.store';
@@ -21,21 +20,11 @@ const SAVINGS_ADDRESS = 'g1q6k4hyrqf8dl2wqydahrtehfnlymxxk2lhqt5z';
 let currentNetwork = NETWORK;
 const OTHER_NETWORK = { ...NETWORK, id: 'other', chainId: 'other' };
 
-const sent = (hash: string, to: string, overrides: Partial<Activity> = {}): Activity =>
-  ({ hash, type: 'TRANSFER', title: 'Sent', status: 'SUCCESS', direction: 'out', to, ...overrides });
-
-const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, history: Activity[] | Activity[][] = [], supported = true) => {
-  // A flat list is one page; a list of lists is served page by page ("c1", "c2", ...).
-  const pages = (history.length > 0 && Array.isArray(history[0]) ? history : [history]) as Activity[][];
-  const getActivities = jest.fn(async (_account: unknown, _network: unknown, _filter: unknown, cursor?: string | null) => {
-    const index = cursor ? Number(cursor.slice(1)) : 0;
-    const hasNext = index < pages.length - 1;
-
-    return { items: pages[index] ?? [], cursor: hasNext ? `c${index + 1}` : null, hasNext };
-  });
+// Addresses the wallet remembers as recent recipients, newest first.
+const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, recent: string[] = []) => {
   const { Wrapper } = createWrapper({
     accountService: { getCurrentAccount: () => ACCOUNT, getAccounts: () => [ACCOUNT, SAVINGS], getAddress: (item: { id: string }) => (item.id === SAVINGS.id ? SAVINGS_ADDRESS : 'g1self') },
-    activityService: { isSupported: () => supported, getActivities },
+    recentRecipientService: { getFor: () => recent },
     networkService: { getCurrentNetwork: () => currentNetwork, getNetworks: () => [NETWORK, OTHER_NETWORK] },
     addressBookService: { getEntriesFor: () => [], findByAddress: (value: string) => (value === SAVED ? { name: 'Alice' } : undefined) },
     chainRegistry: { forNetwork: () => ({ normalizeAddress: (value: string) => normalizeAddress(value, 'g') }) },
@@ -50,7 +39,7 @@ const setup = async (params: Record<string, unknown> = { tokenId: 'ugnot' }, his
   );
   const view = await render(tree(params));
 
-  return { navigation, getActivities, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
+  return { navigation, rerender: (next: Record<string, unknown>) => view.rerender(tree(next)) };
 };
 
 describe('SendRecipientScreen', () => {
@@ -116,22 +105,12 @@ describe('SendRecipientScreen', () => {
     expect(screen.queryByText('Enter a valid Gno.land address.')).toBeNull();
   });
 
-  it('lists recent recipients from the send history, named when known, and picks them', async () => {
-    const history = [
-      sent('h1', ADDRESS),
-      sent('h2', SAVED),
-      sent('h3', ADDRESS),
-      sent('h4', 'g1self'),
-      sent('h4b', SAVINGS_ADDRESS),
-      sent('h5', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { status: 'FAIL' }),
-      sent('h6', 'g1manfred47kzduec920z88wfr64ylksmdcedlf5', { direction: 'in' }),
-    ];
-    const { navigation } = await setup({ tokenId: 'ugnot' }, history);
+  it('lists recent recipients, named when known, and picks them', async () => {
+    // The service hands over each address once; an own wallet stays under "Your wallets" only.
+    const { navigation } = await setup({ tokenId: 'ugnot' }, [ADDRESS, SAVED, 'g1self', SAVINGS_ADDRESS]);
 
     expect(await screen.findByText('Recent')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /g1manf/ })).toBeNull();
-    // An own wallet stays under "Your wallets" only.
     expect(screen.getAllByText('Savings')).toHaveLength(1);
     expect(screen.getAllByRole('button').filter(node => /^(g1jg8m|Alice|Savings)/.test(node.props.accessibilityLabel ?? '')).map(node => node.props.accessibilityLabel))
       .toEqual(['g1jg8m...fvsqf5', 'Alice, g1us84...5anjlj', 'Savings, g1q6k4...lhqt5z']);
@@ -144,19 +123,10 @@ describe('SendRecipientScreen', () => {
     expect(screen.getByRole('button', { name: 'Alice, g1us84...5anjlj' })).toBeTruthy();
   });
 
-  it('finds recent recipients on later history pages without Activity having paged there', async () => {
-    const received = sent('r1', 'g1self', { direction: 'in', title: 'Received', from: ADDRESS });
-    const { getActivities } = await setup({ tokenId: 'ugnot' }, [[received], [sent('h1', ADDRESS)]]);
-
-    expect(await screen.findByRole('button', { name: 'g1jg8m...fvsqf5' })).toBeTruthy();
-    expect(getActivities.mock.calls.map(args => args[3])).toEqual([null, 'c1']);
-  });
-
-  it('shows no recent section without history support', async () => {
-    const { getActivities } = await setup({ tokenId: 'ugnot' }, [sent('h1', ADDRESS)], false);
+  it('shows no recent section before anything was sent', async () => {
+    await setup({ tokenId: 'ugnot' }, []);
 
     expect(screen.queryByText('Recent')).toBeNull();
-    expect(getActivities).not.toHaveBeenCalled();
   });
 
   describe('when the network changes under the send', () => {
