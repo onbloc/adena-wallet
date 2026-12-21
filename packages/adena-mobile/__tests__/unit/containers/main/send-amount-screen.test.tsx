@@ -831,6 +831,93 @@ describe('SendAmountScreen', () => {
       expect(useToastStore.getState().toast).toMatchObject({ message: 'Sent 1 GNOT to g1jg8m...fvsqf5', placement: 'top' });
     });
 
+    it('remembers a send accepted into the mempool once, so its commit does not move it up again', async () => {
+      const { transactionService, navigation, recentRecipientService } = await setup();
+
+      transactionService.signAndBroadcast.mockResolvedValueOnce({ hash: 'SYNC', height: '0', committed: false });
+      await fireEvent.press(screen.getByRole('keyboardkey', { name: '1' }));
+      await fireEvent.press(screen.getByTestId('send-review'));
+      await fireEvent.press(await screen.findByTestId('review-confirm'));
+      expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+
+      transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'SYNC', status: 'committed', hash: 'SYNC' }] });
+      await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+
+      expect(navigation.popTo).toHaveBeenCalledTimes(1);
+      expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+      expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+    });
+
+    describe('when an unknown send is replaced', () => {
+      const OTHER = 'g1us8428u2a5satrlxzagqqa5m6vmuze025anjlj';
+
+      // The send to RECIPIENT is left unknown as ORIGINAL and found replaceable; the replacement goes to `toAddress`.
+      const replaceWith = async (toAddress: string, outcome: unknown) => {
+        const env = await setup();
+        const repository = new StoragePendingBroadcastRepository(keyValueStore);
+
+        await confirmOnce(env.transactionService, new TransactionPendingError('ORIGINAL'));
+        env.transactionService.reconcilePending.mockImplementation(async () => ({
+          status: 'replaceable',
+          target: { accountId: ACCOUNT.id, chainId: NETWORK.chainId, records: repository.list(ACCOUNT.id, NETWORK.chainId), pin: { sequence: '3', accountNumber: '7' } },
+          settled: [],
+        }));
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+        expect(screen.getByText(REPLACEABLE_NOTICE)).toBeTruthy();
+
+        env.route.params.toAddress = toAddress;
+        await env.rerender();
+        env.transactionService.signAndBroadcast.mockRejectedValueOnce(outcome);
+        await fireEvent.press(screen.getByTestId('send-review'));
+        await fireEvent.press(await screen.findByTestId('review-confirm'));
+        expect(env.transactionService.prepareTransfer).toHaveBeenLastCalledWith(expect.objectContaining({ toAddress }));
+        expect(env.transactionService.signAndBroadcast).toHaveBeenCalledTimes(2);
+
+        return env;
+      };
+
+      // One hash of the record (the original or its replacement) is found committed.
+      const commit = async (transactionService: Awaited<ReturnType<typeof setup>>['transactionService'], hash: string): Promise<void> => {
+        transactionService.reconcilePending.mockResolvedValueOnce({ status: 'none', settled: [{ id: 'ORIGINAL', status: 'committed', hash }] });
+        await act(() => jest.advanceTimersByTimeAsync(PENDING_POLL_INTERVAL_MS));
+      };
+
+      it('remembers the original recipient, not the replacement\'s, when the original commits', async () => {
+        const { transactionService, navigation, recentRecipientService } = await replaceWith(OTHER, new TransactionPendingError('REPLACEMENT'));
+
+        expect(recentRecipientService.record).not.toHaveBeenCalled();
+        await commit(transactionService, 'ORIGINAL');
+
+        expect(navigation.popTo).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+      });
+
+      it('remembers the replacement\'s recipient only when the replacement commits', async () => {
+        const { transactionService, navigation, recentRecipientService } = await replaceWith(OTHER, new TransactionPendingError('REPLACEMENT'));
+
+        await commit(transactionService, 'REPLACEMENT');
+
+        expect(navigation.popTo).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, OTHER);
+      });
+
+      it.each([
+        ['the same recipient', RECIPIENT],
+        ['another recipient', OTHER],
+      ])('remembers the original recipient when a replacement to %s is rejected outright and the original commits', async (_label, toAddress) => {
+        const { transactionService, navigation, recentRecipientService } = await replaceWith(toAddress, new AppError(AppErrorCode.TRANSACTION_FAILED, 'rejected'));
+
+        expect(await screen.findByText('rejected')).toBeTruthy();
+        await commit(transactionService, 'ORIGINAL');
+
+        expect(navigation.popTo).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledTimes(1);
+        expect(recentRecipientService.record).toHaveBeenCalledWith(NETWORK, RECIPIENT);
+      });
+    });
+
     it('is blocked by a record of the previous version written for another network of the same chain', async () => {
       writeJson(keyValueStore, StorageKey.PENDING_BROADCASTS, {
         legacy: { hash: 'OLD', accountId: ACCOUNT.id, networkId: `custom:${NETWORK.chainId}:http://localhost:26657`, createdAt: 0 },

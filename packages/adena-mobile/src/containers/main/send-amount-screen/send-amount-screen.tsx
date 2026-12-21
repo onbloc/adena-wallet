@@ -57,6 +57,8 @@ interface SentTransfer {
   hash?: string;
   recipient: string;
   network: Network;
+  // Set once the recipient is in Recent, so a later commit of the same hash does not move it up again.
+  remembered?: boolean;
 }
 
 export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<MainStackParamList, 'SendAmount'>): ReactElement => {
@@ -87,6 +89,8 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   // What the latest broadcast sent, for the banner once it confirms (possibly after the review closed).
   // The banner names the transfer only when the committed hash is the one this send broadcast.
   const sentRef = useRef<SentTransfer | null>(null);
+  // Every send this screen broadcast, by hash: an earlier one may still commit after a later one replaced it or failed.
+  const sentByHashRef = useRef(new Map<string, SentTransfer>());
   const feeSelection = useFeeSelection(prepared?.estimate ?? null, prepared?.network ?? network);
   const listedAsset = wallet.assets.find(item => item.token.id === tokenId);
   // A token hidden in Manage tokens stays sendable when a send was started for it; the picker still lists visible tokens only.
@@ -182,7 +186,15 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
 
   // Bookkeeping after the send: a failure here must never change the send's outcome.
   // Own wallets are listed under "Your wallets", so they never take a Recent slot.
-  const rememberRecipient = useCallback((sent: SentTransfer): void => {
+  const rememberRecipient = useCallback((hash: string): void => {
+    const sent = sentByHashRef.current.get(hash);
+
+    if (!sent || sent.remembered) {
+      return;
+    }
+
+    sent.remembered = true;
+
     try {
       if (!accountService.getAccounts().some(item => accountService.getAddress(item, sent.network) === sent.recipient)) {
         recentRecipientService.record(sent.network, sent.recipient);
@@ -196,10 +208,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
   const handleCommitted = useCallback((hash: string): void => {
     const sent = sentRef.current;
 
-    if (sent?.hash === hash) {
-      rememberRecipient(sent);
-    }
-
+    rememberRecipient(hash);
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
     queryClient.invalidateQueries({ queryKey: [...queryKeys.all, 'activities'] });
     showToast(sent?.hash === hash ? sent.label : 'Transaction confirmed', 'success', { placement: 'top' });
@@ -370,6 +379,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
     withTransactionAuth(() => send.mutateAsync())
       .then((result) => {
         sent.hash = result.hash;
+        sentByHashRef.current.set(result.hash, sent);
         draftPin.markSent();
 
         // A committed send is remembered by handleCommitted.
@@ -379,7 +389,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
         }
 
         // Only accepted into the mempool: wait for it like an unknown outcome.
-        rememberRecipient(sent);
+        rememberRecipient(result.hash);
         pendingBroadcast.trackSubmitted(result, sender, sentNetwork);
         send.reset();
         setPrepared(null);
@@ -390,6 +400,7 @@ export const SendAmountScreen = ({ navigation, route }: NativeStackScreenProps<M
       }, (error) => {
         if (error instanceof TransactionPendingError) {
           sent.hash = error.hash;
+          sentByHashRef.current.set(error.hash, sent);
         }
 
         // Unknown outcome: close the review so the same draft cannot be confirmed again; a review of a
