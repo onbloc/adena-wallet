@@ -10,6 +10,7 @@ const BPS_DENOMINATOR = 10_000n;
 export const AUTO_SLIPPAGE_PERCENT = 0.5;
 export const MIN_SLIPPAGE_PERCENT = 0.01;
 export const MAX_SLIPPAGE_PERCENT = 50;
+export const SLIPPAGE_STEP_PERCENT = 0.1;
 export const HIGH_SLIPPAGE_PERCENT = 5;
 export const DEFAULT_DEADLINE_MINUTES = 10;
 export const MIN_DEADLINE_MINUTES = 1;
@@ -107,6 +108,15 @@ export const effectiveSlippage = (settings: SwapSettings): number => settings.sl
 
 export const isValidSlippage = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= MIN_SLIPPAGE_PERCENT && value <= MAX_SLIPPAGE_PERCENT;
+
+// One -/+ step within the valid range, rounded to two decimals; null when it would move the value the other way
+// (decrease below the minimum, increase above the maximum).
+export const stepSlippage = (current: number, direction: 1 | -1): number | null => {
+  const stepped = Math.round((current + direction * SLIPPAGE_STEP_PERCENT) * 100) / 100;
+  const next = Math.min(MAX_SLIPPAGE_PERCENT, Math.max(MIN_SLIPPAGE_PERCENT, stepped));
+
+  return (next - current) * direction < 0 ? null : next;
+};
 
 export const isValidDeadline = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= MIN_DEADLINE_MINUTES && value <= MAX_DEADLINE_MINUTES;

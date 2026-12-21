@@ -1,5 +1,7 @@
 import { fromBase64 } from '@cosmjs/encoding';
 
+import { MAX_SVG_BYTES } from './safe-svg';
+
 export const ImageSourceKind = {
   SVG_XML: 'svg-xml',
   SVG_URI: 'svg-uri',
@@ -14,8 +16,6 @@ export type ImageSource
     | { kind: typeof ImageSourceKind.SVG_URI; uri: string }
     | { kind: typeof ImageSourceKind.RASTER; uri: string }
     | { kind: typeof ImageSourceKind.NONE };
-
-const MAX_SVG_BYTES = 512 * 1024;
 
 // Classifies on-chain/remote image URIs; only https and data URIs are rendered.
 export const resolveImageSource = (uri?: string | null): ImageSource => {

@@ -1,12 +1,12 @@
 import React, { ReactElement, useState } from 'react';
 import { Image, View } from 'react-native';
-import { SvgUri } from 'react-native-svg';
 
 import { assets, tokenIcons } from '../../../assets';
 import { LocalTokenIcon } from '../../../domain/token';
 import { radius } from '../../../theme';
 import { ImageSourceKind, resolveImageSource } from '../../../utils/image-source';
 import { Text } from '../../atoms';
+import { RemoteSvg } from '../nft-image/svg-artwork';
 import { useStyles } from './token-image.styles';
 
 export interface TokenImageProps {
@@ -36,7 +36,7 @@ export const TokenImage = ({ symbol, localIcon, imageUrl, size = 32 }: TokenImag
   if (source.kind === ImageSourceKind.SVG_URI) {
     return (
       <View style={[styles.clip, frame]}>
-        <SvgUri key={source.uri} uri={source.uri} width={size} height={size} onError={handleError} />
+        <RemoteSvg key={source.uri} uri={source.uri} width={size} height={size} onError={handleError} />
       </View>
     );
   }
