@@ -2,6 +2,7 @@ import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react
 import { DimensionValue } from 'react-native';
 import { SvgAst } from 'react-native-svg';
 
+import { ErrorBoundary } from '../../../app/error-boundary';
 import { parseSafeSvg } from '../../../utils/safe-svg';
 import { getLoadedSvg, loadSvg, retainSvg } from './remote-svg-cache';
 
@@ -24,7 +25,14 @@ export const SafeSvgXml = ({ xml, onError, width = '100%', height = '100%' }: Sv
     }
   }, [ast]);
 
-  return ast === null ? null : <SvgAst ast={ast} override={{ width, height }} />;
+  // A render error in the untrusted tree stays here and shows the placeholder, not the app-wide lock screen.
+  return ast === null
+    ? null
+    : (
+        <ErrorBoundary onError={() => onErrorRef.current()} fallback={() => null}>
+          <SvgAst ast={ast} override={{ width, height }} />
+        </ErrorBoundary>
+      );
 };
 
 // Draws a remote SVG from the shared cache, so a second mount shows it at once.

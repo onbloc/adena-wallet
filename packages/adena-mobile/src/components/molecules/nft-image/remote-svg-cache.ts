@@ -4,7 +4,8 @@ import { MAX_SVG_BYTES, parseSafeSvg } from '../../../utils/safe-svg';
 // Loaded artwork of remote SVGs, so a card mounted again (e.g. lifted above the
 // long-press menu) draws what is already on screen instead of fetching it anew.
 const MAX_UNUSED_ENTRIES = 32;
-// A host that never finishes the body must not keep the artwork loading forever.
+// A host that never finishes the body must not keep the artwork loading forever. The
+// deadline starts when the load is requested, so waiting for a download slot counts too.
 const SVG_LOAD_TIMEOUT_MS = 15_000;
 // Bounds the bodies held in memory at once when many large SVGs are on screen.
 const MAX_CONCURRENT_LOADS = 4;
@@ -116,8 +117,11 @@ export const loadSvg = (uri: string): Promise<string> => {
 
   const controller = new AbortController();
   const slotGeneration = generation;
+  const deadline = Date.now() + SVG_LOAD_TIMEOUT_MS;
+  // Aborting leaves the queue without starting, or cancels the download in progress.
+  const timer = setTimeout(() => controller.abort(), SVG_LOAD_TIMEOUT_MS);
   const request: Promise<string> = takeSlot(controller.signal)
-    .then(() => fetchLimitedText(uri, { maxBytes: MAX_SVG_BYTES, timeoutMs: SVG_LOAD_TIMEOUT_MS, signal: controller.signal })
+    .then(() => fetchLimitedText(uri, { maxBytes: MAX_SVG_BYTES, timeoutMs: Math.max(1, deadline - Date.now()), signal: controller.signal })
       .finally(() => freeSlot(slotGeneration)))
     .then((xml) => {
       // A 200 without a whole, drawable <svg> document (blank body, HTML error page, a
@@ -134,6 +138,8 @@ export const loadSvg = (uri: string): Promise<string> => {
       return xml;
     })
     .finally(() => {
+      clearTimeout(timer);
+
       if (loading.get(uri)?.request === request) {
         loading.delete(uri);
       }

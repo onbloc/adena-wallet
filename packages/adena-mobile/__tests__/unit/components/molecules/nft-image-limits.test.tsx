@@ -433,6 +433,96 @@ describe('NftImage remote SVG requests', () => {
   });
 });
 
+describe('NftImage remote SVG deadline', () => {
+  let server: FakeSvgServer;
+  const uris = Array.from({ length: 6 }, (_, index) => `https://evil.example/${index}.svg`);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    clearLoadedSvgsForTest();
+    server = installFakeSvgServer();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('counts the wait for a download slot, and never starts a queued download past its deadline', async () => {
+    await render(<>{uris.map(uri => <NftImage key={uri} uri={uri} placeholderLabel='Art' />)}</>);
+    expect(server.count()).toBe(4);
+
+    await act(async () => {
+      jest.advanceTimersByTime(15_000);
+    });
+    await flush();
+
+    expect(server.count()).toBe(4);
+    expect(server.requests().every(request => request.aborted)).toBe(true);
+    expect(screen.getAllByText('Art')).toHaveLength(6);
+  });
+
+  it('gives a download that waited in the queue only the rest of its budget', async () => {
+    await render(<>{uris.map(uri => <NftImage key={uri} uri={uri} placeholderLabel='Art' />)}</>);
+
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+    await act(async () => server.last(uris[0]).respond('<svg viewBox="0 0 1 1"/>'));
+    await flush();
+    expect(server.count(uris[4])).toBe(1);
+
+    await act(async () => {
+      jest.advanceTimersByTime(4_000);
+    });
+    await flush();
+    expect(server.last(uris[4]).aborted).toBe(false);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1_000);
+    });
+    await flush();
+    expect(server.last(uris[4]).aborted).toBe(true);
+  });
+
+  it('frees the slot of a download that hit its deadline for the next one', async () => {
+    await render(<>{uris.slice(0, 4).map(uri => <NftImage key={uri} uri={uri} />)}</>);
+
+    await act(async () => {
+      jest.advanceTimersByTime(14_000);
+    });
+    await render(<NftImage uri={uris[5]} />);
+    expect(server.count(uris[5])).toBe(0);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1_000);
+    });
+    await flush();
+
+    expect(server.count(uris[5])).toBe(1);
+  });
+});
+
+describe('NftImage SVG attribute types', () => {
+  beforeEach(() => {
+    clearLoadedSvgsForTest();
+  });
+
+  it('draws an inline SVG whose attributes the parser turned into numbers or booleans', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const svg = '<svg viewBox="0 0 10 10" preserveAspectRatio><defs><clipPath id="5"><rect width="1" height="1"/></clipPath></defs>'
+      + '<rect width="1" height="1" fill="1" stroke="2" clipPath="5" mask="6" filter="7" marker-start="8" transform="9" opacity="0.5" fill-rule/>'
+      + '<polygon points="1"/><path d="0"/><use href="5" xlink:href="5"/></svg>';
+    const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+    const { container } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
+
+    await flush();
+
+    expect(drawn(container)).toBe(1);
+    expect(placeholderShown()).toBe(false);
+    warn.mockRestore();
+  });
+});
+
 describe('TokenImage remote SVG limits', () => {
   let server: FakeSvgServer;
 

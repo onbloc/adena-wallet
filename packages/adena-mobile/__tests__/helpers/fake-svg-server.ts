@@ -19,6 +19,9 @@ export interface FakeSvgServer {
   count(url?: string): number;
   // Answers every later request at once with this body; null turns it off.
   autoRespond(body: string | null): void;
+  // Makes XHR progress events keep reporting the byte count from before the body was read,
+  // as React Native's Android networking module does.
+  staleProgress(on: boolean): void;
 }
 
 const HEADERS_RECEIVED = 2;
@@ -30,6 +33,7 @@ const utf8Length = (text: string): number => new TextEncoder().encode(text).leng
 export const installFakeSvgServer = (): FakeSvgServer => {
   const all: FakeSvgRequest[] = [];
   let autoBody: string | null = null;
+  let progressIsStale = false;
 
   const track = (request: FakeSvgRequest): void => {
     all.push(request);
@@ -127,7 +131,7 @@ export const installFakeSvgServer = (): FakeSvgServer => {
           setState(LOADING);
 
           if (live()) {
-            this.onprogress?.({ loaded: this.loaded, total: -1, lengthComputable: false });
+            this.onprogress?.({ loaded: progressIsStale ? 0 : this.loaded, total: -1, lengthComputable: false });
           }
         },
         end: () => {
@@ -193,6 +197,9 @@ export const installFakeSvgServer = (): FakeSvgServer => {
     count: url => all.filter(request => url === undefined || request.url === url).length,
     autoRespond: (body) => {
       autoBody = body;
+    },
+    staleProgress: (on) => {
+      progressIsStale = on;
     },
   };
 };

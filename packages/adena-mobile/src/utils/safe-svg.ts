@@ -20,6 +20,28 @@ const RASTER_DATA_URI = /^\s*data:image\/(png|jpe?g|gif|webp);base64,/i;
 const loadsExternalResource = (node: XmlAST): boolean => IMAGE_TAGS.has(node.tag)
   && Object.entries(node.props).some(([name, value]) => /href$/i.test(name) && !(typeof value === 'string' && RASTER_DATA_URI.test(value)));
 
+// The parser turns numeric-looking values into numbers and valueless attributes into `true`,
+// but the renderer calls string methods (match, trim, split) on these props and would throw.
+const STRING_PROPS = new Set([
+  'fill', 'stroke', 'href', 'xlinkHref', 'clipPath', 'mask', 'filter', 'marker', 'markerStart', 'markerMid', 'markerEnd',
+  'viewBox', 'preserveAspectRatio', 'points', 'stdDeviation', 'd', 'transform',
+]);
+
+const normalizeProps = (node: XmlAST): void => {
+  const props = node.props as Record<string, unknown>;
+
+  Object.keys(props).forEach((name) => {
+    const value = props[name];
+
+    if (typeof value === 'boolean') {
+      delete props[name];
+    }
+    else if (typeof value === 'number' && STRING_PROPS.has(name)) {
+      props[name] = String(value);
+    }
+  });
+};
+
 // How react-native-svg resolves `#id` references: brushes need `url(#id)`, the rest take the id after `#`.
 const ID_REFERENCE = /#([^)]+)'?\)?$/;
 const PAINT_REFERENCE = /^url\(#(.+)\)$/;
@@ -140,6 +162,8 @@ const sanitize = (root: XmlAST): XmlAST => {
     if (nodes.length > MAX_SVG_ELEMENTS || depth > MAX_SVG_DEPTH) {
       throw new Error('SVG is too complex');
     }
+
+    normalizeProps(node);
 
     const keepText = TEXT_TAGS.has(node.tag);
 

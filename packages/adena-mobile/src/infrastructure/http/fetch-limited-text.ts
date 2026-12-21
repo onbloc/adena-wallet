@@ -9,37 +9,50 @@ const LOADING = 3;
 
 const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
-// UTF-8 size, stopping once it passes the limit.
-const exceedsBytes = (text: string, maxBytes: number): boolean => {
-  if (text.length > maxBytes) {
-    return true;
-  }
-
+// Counts the UTF-8 size of a growing text, each part once, stopping once past the limit.
+const createByteCounter = (maxBytes: number): ((text: string) => boolean) => {
+  let counted = 0;
   let bytes = 0;
 
-  for (let index = 0; index < text.length && bytes <= maxBytes; index++) {
-    const code = text.charCodeAt(index);
+  return (text) => {
+    // A UTF-16 unit is never more than one byte, so this length alone proves the limit is passed.
+    if (text.length > maxBytes) {
+      return true;
+    }
 
-    if (code < 0x80) {
-      bytes += 1;
-    }
-    else if (code < 0x800) {
-      bytes += 2;
-    }
-    else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      index += 1;
-    }
-    else {
-      bytes += 3;
-    }
-  }
+    let index = counted;
 
-  return bytes > maxBytes;
+    for (; index < text.length && bytes <= maxBytes; index++) {
+      const code = text.charCodeAt(index);
+
+      if (code < 0x80) {
+        bytes += 1;
+      }
+      else if (code < 0x800) {
+        bytes += 2;
+      }
+      else if (code >= 0xd800 && code <= 0xdbff) {
+        // Its pair may arrive in the next chunk.
+        if (index + 1 >= text.length) {
+          break;
+        }
+
+        bytes += 4;
+        index += 1;
+      }
+      else {
+        bytes += 3;
+      }
+    }
+
+    counted = index;
+
+    return bytes > maxBytes;
+  };
 };
 
 // GETs a text body from an untrusted host with a total deadline and a size cap checked
-// while the body streams in (Content-Length may lie or be absent); either aborts the request,
+// on the bytes received while the body streams in (Content-Length may lie or be absent); either aborts the request,
 // as does the optional signal. XMLHttpRequest is used because React Native's fetch only
 // exposes the body once it is complete.
 export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: LimitedTextOptions): Promise<string> => new Promise((resolve, reject) => {
@@ -50,6 +63,7 @@ export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: L
   }
 
   const xhr = new XMLHttpRequest();
+  const exceedsBytes = createByteCounter(maxBytes);
   let settled = false;
 
   const finish = (): boolean => {
@@ -94,14 +108,16 @@ export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: L
         fail('Too large');
       }
     }
-    else if (xhr.readyState === LOADING && xhr.responseText.length > maxBytes) {
+    else if (xhr.readyState === LOADING && exceedsBytes(xhr.responseText)) {
       fail('Too large');
     }
   };
 
   // Listening for progress also makes React Native deliver the body in chunks as it arrives.
+  // Its `loaded` can lag behind (Android reports the count from before the body was read),
+  // so the size is also counted on the text received.
   xhr.onprogress = (event: ProgressEvent): void => {
-    if (event.loaded > maxBytes) {
+    if (event.loaded > maxBytes || (!settled && exceedsBytes(xhr.responseText))) {
       fail('Too large');
     }
   };
@@ -114,7 +130,7 @@ export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: L
     if (!isSuccess(xhr.status)) {
       fail(`Status ${xhr.status} loading`);
     }
-    else if (exceedsBytes(text, maxBytes)) {
+    else if (exceedsBytes(text)) {
       fail('Too large');
     }
     else if (finish()) {
