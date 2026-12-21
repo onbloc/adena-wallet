@@ -9,11 +9,6 @@ const LOADING = 3;
 
 const isSuccess = (status: number): boolean => status >= 200 && status < 300;
 
-// The text is counted as UTF-8, which is never smaller than the bytes the transport read for
-// UTF-8, single-byte and multi-byte legacy charsets (invalid input decodes to U+FFFD, three bytes
-// counted for one read). Only UTF-16 and UTF-32 bodies would be undercounted, so they are refused.
-const WIDE_CHARSET = /charset\s*=\s*["']?\s*(?:utf-?(?:16|32)|ucs-?[24]|unicode)/i;
-
 // Counts the UTF-8 size of a growing text, each part once, stopping once past the limit.
 const createByteCounter = (maxBytes: number): ((text: string) => boolean) => {
   let counted = 0;
@@ -56,10 +51,13 @@ const createByteCounter = (maxBytes: number): ((text: string) => boolean) => {
   };
 };
 
-// GETs a text body from an untrusted host with a total deadline and a size cap checked
-// on the bytes received while the body streams in (Content-Length may lie or be absent); either aborts the request,
-// as does the optional signal. XMLHttpRequest is used because React Native's fetch only
-// exposes the body once it is complete.
+// GETs a text body from an untrusted host with a total deadline and a limit on the size of
+// the text (counted as UTF-8) received while the body streams in; Content-Length is checked
+// too, though it may lie or be absent. Either aborts the request, as does the optional signal.
+// This bounds what is kept and parsed, not the bytes the transport reads: on Android the native
+// decoder drops chunks it cannot decode without telling JS, and its progress count is stale, so
+// the download itself is bounded by the deadline only. XMLHttpRequest is used because React
+// Native's fetch only exposes the body once it is complete.
 export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: LimitedTextOptions): Promise<string> => new Promise((resolve, reject) => {
   if (signal?.aborted) {
     reject(new Error(`Cancelled loading: ${url}`));
@@ -108,9 +106,6 @@ export const fetchLimitedText = (url: string, { maxBytes, timeoutMs, signal }: L
 
       if (!isSuccess(xhr.status)) {
         fail(`Status ${xhr.status} loading`);
-      }
-      else if (WIDE_CHARSET.test(xhr.getResponseHeader('Content-Type') ?? '')) {
-        fail('Unsupported charset');
       }
       else if (Number.isFinite(declared) && declared > maxBytes) {
         fail('Too large');

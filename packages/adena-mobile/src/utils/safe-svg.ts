@@ -59,6 +59,12 @@ const normalizeProps = (node: XmlAST): void => {
     }
   });
 
+  // react-native-svg spreads a polygon's or polyline's own props after the path it generates from
+  // `points`, so an explicit `d` would replace the path validated below.
+  if (node.tag === 'polygon' || node.tag === 'polyline') {
+    delete props.d;
+  }
+
   if (!hasValidPathData(node.tag, props)) {
     throw new Error('SVG has malformed path data');
   }

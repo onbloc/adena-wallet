@@ -563,6 +563,22 @@ describe('NftImage SVG path data', () => {
     expect(placeholderShown()).toBe(false);
   });
 
+  it('ignores an explicit d on a polygon or polyline, so it cannot replace the validated path', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    for (const shape of ['<polygon points="1,2 3,4 5,6" d="L0 0"/>', '<polyline points="1 2 3 4" d="M0 0 a1 1 0 2 0 1 1"/>', '<polygon d="L1"/>']) {
+      const uri = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg viewBox="0 0 10 10">${shape}</svg>`)}`;
+      const { container, unmount } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
+
+      await flush();
+      expect(drawn(container)).toBe(1);
+      expect(container.queryAll(node => node.type === 'RNSVGPath' && typeof node.props.d === 'string' && /L0 0|L1|a1 1 0 2/.test(node.props.d as string))).toHaveLength(0);
+      await unmount();
+    }
+
+    warn.mockRestore();
+  });
+
   it('draws well-formed path data', async () => {
     const { container } = await render(<NftImage uri={inline('M0 0h5v5H0z m1 1 2 2a1 1 0 00 1 1')} placeholderLabel='Art' />);
 
