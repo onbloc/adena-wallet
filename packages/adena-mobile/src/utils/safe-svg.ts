@@ -29,6 +29,22 @@ const STRING_PROPS = new Set([
   'viewBox', 'preserveAspectRatio', 'points', 'stdDeviation', 'd', 'transform',
 ]);
 
+// Same rewrite as react-native-svg's extractPolyPoints, which builds the path of polygons and polylines.
+const polyPointsToPath = (points: string): string => `M${points.replace(/[^eE]-/, ' -').split(/(?:\s+|\s*,\s*)/g).join(' ')}`;
+
+// The path data that reaches the native path parser: a path's own, or the one generated from a polygon's or polyline's points.
+const hasValidPathData = (tag: string, props: Record<string, unknown>): boolean => {
+  if (tag === 'path') {
+    return typeof props.d !== 'string' || isValidPathData(props.d);
+  }
+
+  if ((tag === 'polygon' || tag === 'polyline') && typeof props.points === 'string' && props.points !== '') {
+    return isValidPathData(`${polyPointsToPath(props.points)}${tag === 'polygon' ? 'z' : ''}`);
+  }
+
+  return true;
+};
+
 const normalizeProps = (node: XmlAST): void => {
   const props = node.props as Record<string, unknown>;
 
@@ -43,7 +59,7 @@ const normalizeProps = (node: XmlAST): void => {
     }
   });
 
-  if (node.tag === 'path' && typeof props.d === 'string' && !isValidPathData(props.d)) {
+  if (!hasValidPathData(node.tag, props)) {
     throw new Error('SVG has malformed path data');
   }
 };

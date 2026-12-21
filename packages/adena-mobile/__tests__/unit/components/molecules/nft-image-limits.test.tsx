@@ -511,7 +511,7 @@ describe('NftImage SVG attribute types', () => {
     const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const svg = '<svg viewBox="0 0 10 10" preserveAspectRatio><defs><clipPath id="5"><rect width="1" height="1"/></clipPath></defs>'
       + '<rect width="1" height="1" fill="1" stroke="2" clipPath="5" mask="6" filter="7" marker-start="8" transform="9" opacity="0.5" fill-rule/>'
-      + '<polygon points="1"/><use href="5" xlink:href="5"/></svg>';
+      + '<polygon points="1 2,3 4"/><use href="5" xlink:href="5"/></svg>';
     const uri = `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
     const { container } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
 
@@ -539,6 +539,28 @@ describe('NftImage SVG path data', () => {
       expect(placeholderShown()).toBe(true);
       await unmount();
     }
+  });
+
+  it('shows the placeholder for polygon and polyline points that make malformed path data', async () => {
+    for (const shape of ['<polygon points="1"/>', '<polyline points="1 2 3"/>', '<polygon points="a b"/>', '<polyline points="1 2 e"/>']) {
+      const uri = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg viewBox="0 0 10 10">${shape}</svg>`)}`;
+      const { container, unmount } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
+
+      await flush();
+      expect(drawn(container)).toBe(0);
+      expect(placeholderShown()).toBe(true);
+      await unmount();
+    }
+  });
+
+  it('draws well-formed polygon and polyline points', async () => {
+    const uri = `data:image/svg+xml;utf8,${encodeURIComponent('<svg viewBox="0 0 10 10"><polygon points="1,2 3,4 5,6"/><polyline points="1 2, 3 -4 5 6"/></svg>')}`;
+    const { container } = await render(<NftImage uri={uri} placeholderLabel='Art' />);
+
+    await flush();
+
+    expect(drawn(container)).toBe(1);
+    expect(placeholderShown()).toBe(false);
   });
 
   it('draws well-formed path data', async () => {
