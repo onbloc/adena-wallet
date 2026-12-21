@@ -127,8 +127,17 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
     });
   };
 
-  // Funded accounts are selected as their balances arrive, so Import waits until every listed row has settled.
-  const balancesPending = candidates.some(candidate => candidate.balance === undefined);
+  // Paging would change the selection that Continue already committed.
+  const handleLoadMore = (): void => {
+    if (cloud.waiting) {
+      return;
+    }
+
+    void load(candidates.length);
+  };
+
+  // Funded accounts are selected as their balances arrive, so Import waits until every page and listed row has settled.
+  const balancesPending = loadingMore || candidates.some(candidate => candidate.balance === undefined);
 
   const handleSubmit = (): void => {
     if (balancesPending) {
@@ -172,7 +181,7 @@ export const SelectAccountsScreen = ({ navigation }: NativeStackScreenProps<Onbo
       checkingBalances={balancesPending}
       submitting={cloud.waiting}
       onToggle={handleToggle}
-      onLoadMore={() => void load(candidates.length)}
+      onLoadMore={handleLoadMore}
       onSubmit={handleSubmit}
       onBack={navigation.goBack}
     />

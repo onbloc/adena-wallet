@@ -8,6 +8,7 @@ import { AppError, AppErrorCode } from '../../../../src/core/errors';
 import { AFTER_WALLET_SETUP } from '../../../../src/navigation/onboarding-routes';
 import { queryKeys } from '../../../../src/queries/query-keys';
 import { CloudBackupFile } from '../../../../src/repositories/cloud-backup/cloud-backup-store';
+import { HdAccountPreview } from '../../../../src/services/hd-account-preview';
 import { useOnboardingStore } from '../../../../src/stores/onboarding.store';
 import { createQueryClient, renderScreen, resetStores, setupWallet, TestEnv } from '../../../helpers/render-screen';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../../helpers/test-container';
@@ -372,8 +373,17 @@ describe('Select accounts while the cloud check is pending', () => {
   });
   afterEach(async () => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
     await settle();
   });
+
+  const addressesOf = async (env: TestEnv, count: number): Promise<string[]> => {
+    const preview = new HdAccountPreview(TEST_MNEMONIC, env.container.chainRegistry, env.container.networkService.getCurrentNetwork());
+    const candidates = await preview.derive(0, count);
+
+    preview.destroy();
+    return candidates.map(candidate => candidate.address);
+  };
 
   const waitForContinue = async (): Promise<void> => {
     await screen.findByTestId('select-account-4');
@@ -442,6 +452,57 @@ describe('Select accounts while the cloud check is pending', () => {
     await act(async () => check.resolve(false));
     await act(() => jest.advanceTimersByTimeAsync(1_000));
     expect(navigation.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not load more accounts while Continue is waiting', async () => {
+    const env = createTestContainer();
+    const addresses = await addressesOf(env, 10);
+
+    env.gno.state.balances[addresses[7]] = '1ugnot';
+    const check = holdAvailability(env);
+    const { navigation } = await renderScreen(SelectAccountsScreen, { env });
+
+    await pressContinue();
+    await fireEvent.press(screen.getByRole('button', { name: 'Load 5 more' }));
+    await settleAll();
+    expect(screen.queryByTestId('select-account-5')).toBeNull();
+
+    await act(async () => check.resolve(true));
+    await settleAll();
+    expect(useOnboardingStore.getState().hdIndexes).toEqual([0]);
+    expect(navigation.navigate.mock.calls).toEqual([['BackupMethod', { imported: true }]]);
+  });
+
+  it('holds Continue until a requested page and its balances have loaded', async () => {
+    const env = createTestContainer();
+    const addresses = await addressesOf(env, 10);
+    const page = deferred<void>();
+    const derive = HdAccountPreview.prototype.derive;
+
+    env.gno.state.balances[addresses[7]] = '1ugnot';
+    jest.spyOn(HdAccountPreview.prototype, 'derive').mockImplementation(async function (this: HdAccountPreview, from, count) {
+      if (from > 0) {
+        await page.promise;
+      }
+
+      return derive.call(this, from, count);
+    });
+    const check = holdAvailability(env);
+    const { navigation } = await renderScreen(SelectAccountsScreen, { env });
+
+    await waitForContinue();
+    await fireEvent.press(screen.getByRole('button', { name: 'Load 5 more' }));
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+    await fireEvent.press(screen.getByTestId('select-accounts-submit'));
+    expect(useOnboardingStore.getState().hdIndexes).toBeNull();
+
+    await act(async () => page.resolve());
+    await waitFor(() => expect(screen.getByTestId('select-account-7').props.accessibilityState?.checked).toBe(true));
+    await pressContinue();
+    await act(async () => check.resolve(true));
+    await settleAll();
+    expect(useOnboardingStore.getState().hdIndexes).toEqual([0, 7]);
+    expect(navigation.navigate.mock.calls).toEqual([['BackupMethod', { imported: true }]]);
   });
 
   it('does not navigate when the answer arrives after leaving the screen', async () => {
