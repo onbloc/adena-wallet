@@ -183,8 +183,9 @@ const routeReview = (
 ): SwapReviewView => {
   const { input: paid, output: received, quote: signed } = prepared;
   const exactOut = signed.exactType === SwapType.EXACT_OUT;
-  // The exact side and the limits at full precision; only the estimated side is compact.
-  const outRaw = exactOut ? exactOutTarget(signed) : signed.amountOut;
+  // The exact side and the limits at full precision; only the estimated side is compact. A native output shows what
+  // the signed Withdraw unwraps, which a multi-hop route can leave below the request.
+  const outRaw = exactOut ? (received.isNative ? prepared.minAmountOut : exactOutTarget(signed)) : signed.amountOut;
   const outLabel = `${exactOut ? formatTokenAmount(outRaw, received.decimals) : formatSwapAmount(displayAmount(outRaw, received.decimals))} ${received.symbol}`;
   const inLabel = `${exactOut ? formatSwapAmount(displayAmount(signed.amountIn, paid.decimals)) : formatTokenAmount(signed.amountIn, paid.decimals)} ${paid.symbol}`;
   const minLabel = `${formatTokenAmount(prepared.minAmountOut, received.decimals)} ${received.symbol}`;
