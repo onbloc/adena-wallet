@@ -265,7 +265,8 @@ export class SwapService {
       const pools = await repository.findPoolCandidates(network, config, request);
 
       checked = await this.checkCandidates(network, config, repository, request, pools.candidates, output.isNative, checked.tried);
-      exhaustive = pools.exhaustive;
+      // Candidates left past the dry-run budget leave the search incomplete, like an unlisted page does.
+      exhaustive = pools.exhaustive && !checked.truncated;
     }
 
     const { best } = checked;
@@ -300,7 +301,7 @@ export class SwapService {
     };
   }
 
-  // Dry-runs up to SWAP_MAX_ROUTES candidates not in `tried` at once and keeps the best fill: EXACT_IN the largest output,
+  // Dry-runs up to SWAP_MAX_ROUTES candidates not in `tried` at once (`truncated` when more were left) and keeps the best fill: EXACT_IN the largest output,
   // EXACT_OUT the smallest input.
   private async checkCandidates(
     network: Network,
@@ -310,27 +311,31 @@ export class SwapService {
     candidates: SwapRouteCandidate[],
     unwraps: boolean,
     tried: ReadonlySet<string> = new Set(),
-  ): Promise<{ best: CheckedRoute | null; transportFailed: boolean; tried: Set<string> }> {
+  ): Promise<{ best: CheckedRoute | null; transportFailed: boolean; truncated: boolean; tried: Set<string> }> {
     const { exactType, amount } = request;
     const checking = new Set(tried);
     let transportFailed = false;
+    let truncated = false;
     const fresh: { candidate: SwapRouteCandidate; encoded: ReturnType<typeof encodeRoutes> }[] = [];
 
     // Invalid and already-tried routes are dropped before the cap, so they never take a slot from an untried one.
     for (const candidate of candidates) {
-      if (fresh.length >= SWAP_MAX_ROUTES) {
-        break;
-      }
-
       try {
         validateRoutes(candidate.routes, request.inputPath, request.outputPath, config.swap.feeTiers, isTokenPath);
         const encoded = encodeRoutes(candidate.routes);
         const key = `${encoded.routeArr}|${encoded.quoteArr}`;
 
-        if (!checking.has(key)) {
-          checking.add(key);
-          fresh.push({ candidate, encoded });
+        if (checking.has(key)) {
+          continue;
         }
+
+        if (fresh.length >= SWAP_MAX_ROUTES) {
+          truncated = true;
+          break;
+        }
+
+        checking.add(key);
+        fresh.push({ candidate, encoded });
       }
       catch {
         // An invalid route is not checked.
@@ -356,7 +361,7 @@ export class SwapService {
       exactType === SwapType.EXACT_IN ? BigInt(next.dry.amountOut) > BigInt(current.dry.amountOut) : BigInt(next.dry.amountIn) < BigInt(current.dry.amountIn);
     const best = results.reduce<CheckedRoute | null>((current, next) => (next && (!current || better(next, current)) ? next : current), null);
 
-    return { best, transportFailed, tried: checking };
+    return { best, transportFailed, truncated, tried: checking };
   }
 
   // Exact-in must consume the whole input (a partial fill means no liquidity). Exact-out may land within the router's

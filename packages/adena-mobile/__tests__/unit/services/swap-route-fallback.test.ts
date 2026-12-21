@@ -162,16 +162,47 @@ describe('SwapService route search when the suggested route does not fill on cha
     expect(dryExpressions).toHaveLength(1 + SWAP_MAX_ROUTES);
   });
 
-  it('bounds the extra checks to the router route limit', async () => {
-    const [wugnotGns] = poolsDev.data;
-    const middles = Array.from({ length: 12 }, (_, index) => `gno.land/r/demo/m${index}.M`);
-    const pools = middles.flatMap((middle, index) => [
-      { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: WUGNOT }, tokenB: { path: middle } },
-      { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: middle }, tokenB: { path: GNS } },
-    ]);
-    const { service, network, gnot, gns, dryExpressions } = await setup({ drySwap: router({}), pools });
+  describe('when the check budget is smaller than the pool candidates', () => {
+    const throughMiddles = (count: number) => {
+      const [wugnotGns] = poolsDev.data;
+      const middles = Array.from({ length: count }, (_, index) => `gno.land/r/demo/m${index}.M`);
+      const pools = middles.flatMap((middle, index) => [
+        { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: WUGNOT }, tokenB: { path: middle } },
+        { ...wugnotGns, fee: 3000, tvl: String(1000 + index), tokenA: { path: middle }, tokenB: { path: GNS } },
+      ]);
 
-    await expectCode(service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' }), AppErrorCode.SWAP_NO_ROUTE);
-    expect(dryExpressions).toHaveLength(1 + SWAP_MAX_ROUTES);
+      return { pools, shallowest: `${WUGNOT}:${middles[0]}:3000*POOL*${middles[0]}:${GNS}:3000` };
+    };
+
+    it('offers a retry, not insufficient liquidity, when unchecked candidates remain and every checked route is refused', async () => {
+      const { pools } = throughMiddles(SWAP_MAX_ROUTES + 5);
+      const { service, network, gnot, gns, dryExpressions } = await setup({ drySwap: router({}), pools });
+
+      await expectCode(service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' }), AppErrorCode.SWAP_QUOTE_FAILED);
+      expect(dryExpressions).toHaveLength(1 + SWAP_MAX_ROUTES);
+    });
+
+    it('offers a retry when the only fillable route is the one past the budget', async () => {
+      const { pools, shallowest } = throughMiddles(SWAP_MAX_ROUTES + 1);
+      const { service, network, gnot, gns } = await setup({ drySwap: router({ [shallowest]: filled('1000000', '4000000') }), pools });
+
+      await expectCode(service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' }), AppErrorCode.SWAP_QUOTE_FAILED);
+    });
+
+    it('still reports insufficient liquidity when the budget covers every candidate', async () => {
+      const { pools } = throughMiddles(SWAP_MAX_ROUTES);
+      const { service, network, gnot, gns, dryExpressions } = await setup({ drySwap: router({}), pools });
+
+      await expectCode(service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' }), AppErrorCode.SWAP_NO_ROUTE);
+      expect(dryExpressions).toHaveLength(1 + SWAP_MAX_ROUTES);
+    });
+
+    it('quotes a filling route within the budget even when candidates remain unchecked', async () => {
+      const { pools } = throughMiddles(SWAP_MAX_ROUTES + 5);
+      const best = `${WUGNOT}:gno.land/r/demo/m${SWAP_MAX_ROUTES + 4}.M:3000*POOL*gno.land/r/demo/m${SWAP_MAX_ROUTES + 4}.M:${GNS}:3000`;
+      const { service, network, gnot, gns } = await setup({ drySwap: router({ [best]: filled('1000000', '4000000') }), pools });
+
+      expect((await service.getQuote({ network, input: gnot, output: gns, exactType: 'EXACT_IN', amount: '1000000' })).routeArr).toBe(best);
+    });
   });
 });
