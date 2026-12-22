@@ -8,6 +8,7 @@ import { buildDappRequestUrl, DappRequestPayload } from '../../../src/deeplink/d
 import { DappRequest, DappSignArbitraryRequest, DappTransactionRequest } from '../../../src/domain/dapp';
 import { parseRelayCallbackUrl, relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
+import { NetworkRepository } from '../../../src/repositories/network.repository';
 import { StorageProcessedDappRequestRepository } from '../../../src/repositories/processed-dapp-request.repository';
 import { DappService } from '../../../src/services/dapp.service';
 import { connectSession, TestSession } from '../../helpers/dapp-session';
@@ -90,6 +91,79 @@ describe('DappService', () => {
       const { service } = await setup();
 
       expect(await codeOf(() => service.resolveContext(service.parseRequestUrl(buildDappRequestUrl(payload({ chainId: 'unknown-9' })))))).toBe('NETWORK_MISMATCH');
+    });
+
+    describe('with a custom network that shares a built-in chain id', () => {
+      const addCustom = (container: Awaited<ReturnType<typeof setup>>['container']) => {
+        const custom = { ...container.networkService.getCurrentNetwork(), id: 'custom-1', networkName: 'My RPC', rpcUrl: 'https://rpc.example.com', isCustom: true };
+
+        (container.networkService as unknown as { networkRepository: NetworkRepository }).networkRepository.saveCustomNetworks([custom]);
+        return custom;
+      };
+
+      // Approves and leaves the outcome unknown, as a broadcast that timed out does.
+      const sendUnconfirmed = async (env: Awaited<ReturnType<typeof setup>>) => {
+        const request = env.txRequest();
+        const context = env.service.resolveContext(request);
+        const { draft } = await env.service.prepareTransaction(request, context);
+
+        jest.spyOn(env.container.transactionService, 'signAndBroadcast').mockImplementation(async (_draft, _account, _network, options) => {
+          options?.onSigned?.('hash-1');
+          throw new TransactionPendingError('hash-1');
+        });
+        await catchError(() => env.service.approveTransaction(request, context, { draft }));
+      };
+
+      const lookedUpOn = async (env: Awaited<ReturnType<typeof setup>>) => {
+        const status = jest.spyOn(env.container.transactionService, 'getTransactionStatus').mockResolvedValue('committed');
+
+        await env.service.reconcile(env.txRequest());
+        return status.mock.calls.map(([, network]) => network.id);
+      };
+
+      it('keeps the selected custom network', async () => {
+        const { container, service, txRequest } = await setup();
+        const custom = addCustom(container);
+
+        container.networkService.selectNetwork(custom.id);
+
+        expect(service.resolveContext(txRequest())).toMatchObject({ network: { id: custom.id }, requiresNetworkSwitch: false });
+      });
+
+      it('takes the built-in network while another chain is selected', async () => {
+        const { container, service, txRequest } = await setup();
+        const builtIn = container.networkService.getCurrentNetwork();
+
+        addCustom(container);
+        container.networkService.selectNetwork('onyx-1');
+
+        expect(service.resolveContext(txRequest())).toMatchObject({ network: { id: builtIn.id }, requiresNetworkSwitch: true });
+      });
+
+      it('looks a sent tx up on the network that signed it after the user switched', async () => {
+        const env = await setup();
+        const builtIn = env.container.networkService.getCurrentNetwork();
+        const custom = addCustom(env.container);
+
+        env.container.networkService.selectNetwork(custom.id);
+        await sendUnconfirmed(env);
+        env.container.networkService.selectNetwork(builtIn.id);
+
+        expect(await lookedUpOn(env)).toEqual([custom.id]);
+      });
+
+      it('falls back to the chain id once the signing network was removed', async () => {
+        const env = await setup();
+        const builtIn = env.container.networkService.getCurrentNetwork();
+        const custom = addCustom(env.container);
+
+        env.container.networkService.selectNetwork(custom.id);
+        await sendUnconfirmed(env);
+        env.container.networkService.selectNetwork(builtIn.id);
+        (env.container.networkService as unknown as { networkRepository: NetworkRepository }).networkRepository.saveCustomNetworks([]);
+
+        expect(await lookedUpOn(env)).toEqual([builtIn.id]);
+      });
     });
 
     it('requires an account', async () => {

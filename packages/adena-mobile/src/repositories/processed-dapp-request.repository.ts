@@ -23,6 +23,8 @@ export interface ProcessedDappRequest {
   error?: { code: string; message: string };
   // Chain of `tx`, to look it up again after a restart.
   chainId?: string;
+  // Network that signed it: several may share a chain id.
+  networkId?: string;
   // Digest of what a relay session request asked to sign; a reused id with other content is not this request.
   digest?: string;
   // The request's deadline (ms); the entry is kept through it plus the clock skew allowance, whatever the clock said when it was written.
@@ -62,12 +64,13 @@ const STATES: string[] = Object.values(ProcessedDappRequestState);
 
 const isDeadline = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-const toRecord = ({ state, tx, error, chainId, digest, expiresAt }: ProcessedEntry): ProcessedDappRequest => ({
+const toRecord = ({ state, tx, error, chainId, networkId, digest, expiresAt }: ProcessedEntry): ProcessedDappRequest => ({
   // Entries written before states existed only say the request was answered.
   state: state && STATES.includes(state) ? state : ProcessedDappRequestState.DONE,
   ...(typeof tx?.hash === 'string' ? { tx } : {}),
   ...(typeof error?.code === 'string' && typeof error.message === 'string' ? { error } : {}),
   ...(typeof chainId === 'string' ? { chainId } : {}),
+  ...(typeof networkId === 'string' ? { networkId } : {}),
   ...(typeof digest === 'string' ? { digest } : {}),
   ...(isDeadline(expiresAt) ? { expiresAt } : {}),
 });

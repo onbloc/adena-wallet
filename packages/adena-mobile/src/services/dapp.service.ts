@@ -491,7 +491,10 @@ export class DappService {
     const key = processedKey(request);
     const record = this.processedRequests.get(key);
     const hash = record?.tx?.hash;
-    const network = record?.chainId ? this.networkService.findByChainId(record.chainId) : undefined;
+    // The user may have switched networks since it was signed.
+    const network = record?.chainId
+      ? this.networkService.getNetworks().find(item => item.id === record.networkId && item.chainId === record.chainId) ?? this.networkFor(record.chainId)
+      : undefined;
     const unsettled = (current: ProcessedDappRequest | undefined): boolean => !this.approving.has(key) && current?.tx?.hash === hash
       && (current?.state === ProcessedDappRequestState.IN_PROGRESS || current?.state === ProcessedDappRequestState.PENDING);
 
@@ -510,10 +513,17 @@ export class DappService {
       ? { state: ProcessedDappRequestState.DONE, tx: { hash, committed: true } }
       : status === 'failed'
         ? { state: ProcessedDappRequestState.FAILED, error: { code: AppErrorCode.TRANSACTION_FAILED, message: 'The transaction failed on chain' } }
-        : { state: ProcessedDappRequestState.PENDING, tx: { hash }, chainId: network.chainId, error: { code: AppErrorCode.TRANSACTION_PENDING, message: PENDING_MESSAGE } };
+        : { state: ProcessedDappRequestState.PENDING, tx: { hash }, chainId: network.chainId, networkId: network.id, error: { code: AppErrorCode.TRANSACTION_PENDING, message: PENDING_MESSAGE } };
 
     // The record keeps naming the request that was signed, even when a reused id asked for this.
     this.processedRequests.set(key, record?.digest ? { ...settled, digest: record.digest } : settled);
+  }
+
+  // The selected network when it serves that chain, so the user's RPC choice stands.
+  private networkFor(chainId: string): Network | undefined {
+    const current = this.networkService.getCurrentNetwork();
+
+    return current.chainId === chainId ? current : this.networkService.findByChainId(chainId);
   }
 
   resolveContext(request: DappRequest): DappRequestContext {
@@ -528,7 +538,7 @@ export class DappService {
     }
 
     const current = this.networkService.getCurrentNetwork();
-    const network = request.chainId ? this.networkService.findByChainId(request.chainId) : current;
+    const network = request.chainId ? this.networkFor(request.chainId) : current;
 
     if (!network) {
       throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Network ${request.chainId} is not configured in Adena`);
@@ -814,7 +824,7 @@ export class DappService {
         ...((isLedgerAccount(account) || request.deepLinkSessionId !== undefined) && { beforeSign: (): void => this.assertStillValid(request) }),
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
         onSigned: (hash) => {
-          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });
+          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId, networkId: network.id });
           broadcasting = true;
         },
       });
@@ -824,7 +834,7 @@ export class DappService {
     catch (error) {
       // An unknown broadcast outcome keeps the mark with its hash, so the request cannot be broadcast again.
       if (error instanceof TransactionPendingError) {
-        this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
+        this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId, networkId: network.id });
       }
       // A rejected broadcast (e.g. a DeliverTx failure) is the request's outcome; one before it sent nothing and may be retried.
       else if (broadcasting) {
