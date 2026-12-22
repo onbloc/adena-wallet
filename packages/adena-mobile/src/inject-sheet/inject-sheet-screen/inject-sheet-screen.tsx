@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import React, { ReactElement, useEffect, useMemo, useRef, useState } from 'react';
-import { Linking, TextInputInstance } from 'react-native';
+import { TextInputInstance } from 'react-native';
 
 import { CONNECT_PERMISSIONS, InjectSheetAuthView, InjectSheetPage, SheetAuthMode } from '../../components/pages';
 import { toErrorMessage } from '../../core/error-message';
 import { AppError, AppErrorCode, isAppError, TransactionPendingError } from '../../core/errors';
 import { deliversPinnedOnly } from '../../deeplink/answer-target';
+import { openByLink } from '../../deeplink/open-dapp-callback';
 import { useContainer } from '../../di/container-provider';
 import { DappMethod, DappRequest, isDappTransactionRequest } from '../../domain/dapp';
 import { describeBiometricFailure } from '../../hooks/use-biometric-password';
@@ -33,17 +34,22 @@ export const createSheetSession = (token?: string): SheetSession => ({ token, in
 
 // Hands the response back natively (Android) and closes the sheet with this token; false when nothing opened the
 // callback (the sheet then stays open). pinnedOnly: the answer may reach only the launching package.
-export const finishSheet = async (token: string | undefined, callbackUrl: string | null, pinnedOnly = false): Promise<boolean> => {
+export const finishSheet = async (
+  token: string | undefined,
+  callbackUrl: string | null,
+  pinnedOnly = false,
+  recipientPackage: string | null = null,
+): Promise<boolean> => {
   if (NativeAdenaInjectSheet && token) {
     if (callbackUrl) {
-      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly)).catch(() => false)) !== false;
+      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly, recipientPackage)).catch(() => false)) !== false;
     }
 
     NativeAdenaInjectSheet.dismiss(token);
     return true;
   }
 
-  return callbackUrl ? Linking.openURL(callbackUrl).then(() => true, () => false) : true;
+  return callbackUrl ? openByLink(callbackUrl, pinnedOnly) : true;
 };
 
 const setSheetBusy = (token: string | undefined, busy: boolean): void => {
@@ -86,7 +92,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
   const [focusRequest, setFocusRequest] = useState(0);
   const passwordRef = useRef<TextInputInstance>(null);
   const [done, setDone] = useState(false);
-  const [undelivered, setUndelivered] = useState(false);
+  const [undelivered, setUndelivered] = useState<'answer' | 'connect'>();
   const biometricMode = Boolean(biometricLabel) && !usePassword;
 
   // Focus follows the switch to the password, once the field is rendered.
@@ -166,7 +172,12 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       : parsed.duplicate
         ? { title: 'Request already handled', description: 'Adena already received this request. Close to send its status back to the app.' }
         : undelivered
-          ? { title: 'Response not delivered', description: 'Adena could not open the app to return the response. Go back to the app and try again.' }
+          ? {
+              title: 'Response not delivered',
+              description: undelivered === 'connect'
+                ? 'Adena could not open the app to return the response, so the connection did not complete. Go back to the app and connect again.'
+                : 'Adena could not open the app to return the response. Go back to the app and try again.',
+            }
           : done
             ? { title: 'Response sent', description: 'You can return to the app.' }
             : undefined;
@@ -194,12 +205,18 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       }
     : undefined;
 
-  const answer = (callbackUrl: string | null, pinnedOnly = false): void => {
+  const answer = (callbackUrl: string | null, pinnedOnly = false, connected?: DappRequest): void => {
     session.done = true;
-    finishSheet(session.token, callbackUrl, pinnedOnly).then((delivered) => {
+    const recipient = connected ? dappService.connectRecipientPackage(connected) : null;
+
+    finishSheet(session.token, callbackUrl, pinnedOnly, recipient).then((delivered) => {
       if (!delivered) {
+        if (connected) {
+          dappService.undoConnect(connected);
+        }
+
         setDone(true);
-        setUndelivered(true);
+        setUndelivered(connected ? 'connect' : 'answer');
       }
     });
   };
@@ -244,7 +261,11 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       setPassword('');
       setDone(true);
       // A signed answer reviewed without a warning must reach the launching package only, as it did at review.
-      answer(answered, Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)));
+      answer(
+        answered,
+        Boolean(request && deliversPinnedOnly(request, context?.unprotectedCallback)),
+        request?.method === DappMethod.CONNECT ? request : undefined,
+      );
     }
 
     // Cleared after the answer, so a back press cannot slip in before complete.
@@ -295,8 +316,9 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       memo={request && isDappTransactionRequest(request) ? request.memo : undefined}
       fee={flow.feeLabel}
       storageDeposit={flow.storageDeposit}
-      feeWarning={flow.feeWarning}
+      feeWarnings={flow.feeWarnings}
       callbackWarning={flow.callbackWarning}
+      browserOnly={context?.browserOnly}
       expandedCode={flow.expandedCode}
       onToggleCode={flow.toggleCode}
       codeReviewPending={flow.codeReviewPending}

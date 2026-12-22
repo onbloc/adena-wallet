@@ -123,7 +123,7 @@ export const createRelayHarness = (repository: RelaySessionRepository = new Memo
 
   service.setRequestHandler((request) => {
     received.push(request);
-    return true;
+    return 'queued';
   });
 
   // Scans, receives the proposal and approves it like DappService.approveConnect does.

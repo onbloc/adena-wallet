@@ -47,3 +47,9 @@ jest.mock('./src/config/servers.json', () => ({
   dev: { notificationApiBase: '', relayUrl: '' },
   prd: { notificationApiBase: '', relayUrl: '' },
 }));
+// Suites approve as soon as a request is shown; the approval delay has its own tests with the real value.
+jest.mock('./src/config/app', () => {
+  const actual = jest.requireActual('./src/config/app');
+
+  return { ...actual, APP_CONFIG: { ...actual.APP_CONFIG, dappApproveDelayMs: 0 } };
+});

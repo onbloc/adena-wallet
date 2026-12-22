@@ -1,6 +1,3 @@
-import { sha256 } from '@noble/hashes/sha2.js';
-import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-
 import { AppError, AppErrorCode, isAppError, TransactionPendingError, VIEW_ONLY_ACCOUNT_MESSAGE } from '../core/errors';
 import { isLedgerError, LedgerError, LedgerErrorKind } from '../crypto/ledger/ledger-errors';
 import {
@@ -12,15 +9,19 @@ import {
   validateArbitraryOrigin,
   validateLedgerArbitraryMessage,
 } from '../crypto/sign-arbitrary';
-import { AnswerTarget, carriesSignature, isPinnedByTransport, PACKAGE_NAME_PATTERN } from '../deeplink/answer-target';
-import { buildCallbackUrl, parseDappRequestUrl } from '../deeplink/dapp-protocol';
+import { AnswerTarget, carriesSignature, ConnectRecipient, isPinnedByTransport, PACKAGE_NAME_PATTERN, UNVERIFIED_RECIPIENT } from '../deeplink/answer-target';
+import { encodeBytesBase64Url } from '../deeplink/base64url';
+import { buildCallbackUrl, getQueryParam, parseDappRequestUrl } from '../deeplink/dapp-protocol';
+import { verifyRequestMac } from '../deeplink/request-mac';
 import { isLedgerAccount, isWatchAccount, KeyAccount } from '../domain/account';
 import { DappMethod, DappRequest, DappResponse, DappResponseStatus, DappSignArbitraryRequest, DappTransactionRequest, isOriginBound } from '../domain/dapp';
 import { FeeEstimate, StorageDepositEstimate, storageDepositOf } from '../domain/fee';
 import { ChainFamily, Network } from '../domain/network';
+import { contentDigest, REUSED_ID_ERROR } from '../domain/request-content';
 import { MessageSummary, TransactionDraft, TransactionFee } from '../domain/transaction';
 import { relayCallbackTopic } from '../relay/relay-protocol';
 import { GnoMessageType } from '../repositories/chain/gno/gno-messages';
+import { DeepLinkSession, DeepLinkSessionRepository, MemoryDeepLinkSessionRepository } from '../repositories/deep-link-session.repository';
 import {
   MemoryProcessedDappRequestRepository,
   ProcessedDappRequest,
@@ -31,6 +32,7 @@ import { getDefaultTokensFor } from '../resources';
 import { isValidAddress } from '../utils/address';
 import { parseCoin } from '../utils/amount';
 import { BigNumber } from '../utils/big-number';
+import { randomBytes } from '../utils/id';
 import { isBlockedRpcUrl } from '../utils/rpc-url';
 import { AccountService } from './account.service';
 import { ConnectedAppService } from './connected-app.service';
@@ -55,9 +57,43 @@ const settleWithin = (task: Promise<unknown>, timeoutMs: number): Promise<void> 
   return Promise.race([task.then(() => undefined, () => undefined), timeout]).finally(() => clearTimeout(timer));
 };
 
+// One code and message for every way a request fails to verify, so a caller learns nothing about sessions.
+const notVerified = (): AppError =>
+  new AppError(AppErrorCode.NOT_CONNECTED, 'This app is not connected to this account. Connect the app first.');
+
+const relayTopicOf = ({ callbackUrl }: DappRequest): string | null => (callbackUrl ? relayCallbackTopic(callbackUrl) : null);
+
+// Connect asks for a session and a relay request arrived over one; every other request needs a verified MAC.
+const isUnverified = (request: DappRequest): boolean =>
+  request.method !== DappMethod.CONNECT && request.deepLinkSessionId === undefined && relayTopicOf(request) === null;
+
 const duplicateRequest = (): AppError => new AppError(AppErrorCode.DUPLICATE_REQUEST, 'This request is already being handled.');
 
 type ResponseBody = Omit<DappResponse, 'requestId'>;
+
+// What a deep link connect changed, to undo it if its answer is never delivered.
+interface ConnectChange {
+  sessionId: string;
+  replaced?: DeepLinkSession;
+  addedConnection: boolean;
+  // The app the session and connection are bound to, which a request from a QR scan does not name.
+  callerPackage?: string;
+  accountId: string;
+  networkId: string;
+}
+
+const sameOwner = (session: DeepLinkSession, origin: string, accountId: string, callerPackage?: string): boolean =>
+  session.origin === origin && session.accountId === accountId && session.callerPackage === callerPackage;
+
+// Runs every cleanup step, so one that fails (e.g. a full store) does not leave the later ones out.
+const runAll = (...steps: (() => void)[]): void => steps.forEach((step) => {
+  try {
+    step();
+  }
+  catch {
+    // The caller reports the failure that made it clean up.
+  }
+});
 
 const failure = (code: string, message: string, data?: Record<string, unknown>): ResponseBody =>
   ({ status: DappResponseStatus.FAILURE, error: { code, message }, ...(data ? { data } : {}) });
@@ -121,43 +157,41 @@ const fromProcessed = ({ state, tx, error }: ProcessedDappRequest): ResponseBody
 const answerUrl = (request: DappRequest, response: ResponseBody): string | null =>
   (request.callbackUrl ? buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...response }) : null);
 
-// Relay session requests are scoped to the session's account (a re-paired session keeps it), pairing requests
-// to their pairing topic; deep links keep the origin and id key. Relay keys are JSON, so no dApp-chosen id can collide.
+// Relay and deep link session requests are each scoped to the session's account (a re-paired or reconnected app
+// keeps it), pairing requests to their pairing topic. Deep link connects and unverified requests have their own keys.
+// A relay or unverified request only declares its origin, so it cannot reach a deep link session's record.
+// JSON keys cannot collide with a chosen id.
 const processedKey = (request: DappRequest): string => {
-  const { callbackOrigin, requestId, accountId, callbackUrl } = request;
+  const { callbackOrigin, requestId, accountId, deepLinkSessionId } = request;
+
+  // Not keyed by the session id: a retry after a reconnect must find the first record.
+  if (deepLinkSessionId !== undefined) {
+    return JSON.stringify([callbackOrigin, requestId, 'deep-link', accountId]);
+  }
 
   if (accountId !== undefined) {
     return JSON.stringify([callbackOrigin, requestId, 'account', accountId]);
   }
 
-  const topic = callbackUrl ? relayCallbackTopic(callbackUrl) : null;
+  const topic = relayTopicOf(request);
 
-  return topic ? JSON.stringify([callbackOrigin, requestId, 'topic', topic]) : `${callbackOrigin}\n${requestId}`;
-};
-
-const canonical = (value: unknown): unknown => {
-  if (Array.isArray(value)) {
-    return value.map(canonical);
+  if (topic) {
+    return JSON.stringify([callbackOrigin, requestId, 'topic', topic]);
   }
 
-  return value !== null && typeof value === 'object'
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical((value as Record<string, unknown>)[key])]))
-    : value;
+  return JSON.stringify([callbackOrigin, requestId, isUnverified(request) ? 'unverified' : 'connect']);
 };
 
-// What a relay session request asks to sign, whatever the key order; the fee is left out, so a retry with a new
-// estimate is still the same transaction. Deep link and pairing requests have none.
-const contentDigest = (request: DappRequest): string | undefined => (request.accountId !== undefined && 'messages' in request
-  ? bytesToHex(sha256(utf8ToBytes(JSON.stringify(canonical([request.method, request.chainId, request.messages, request.memo])))))
-  : undefined);
+// Protocol v1 recorded every deep link outcome under this key, and records live on through an upgrade.
+const legacyKey = ({ callbackOrigin, requestId }: DappRequest): string => `${callbackOrigin}\n${requestId}`;
 
 // Its id was answered for another transaction: neither that answer nor a new prompt (which could broadcast twice) fits.
-const REUSED_ID = failure(AppErrorCode.INVALID_REQUEST, 'This request id was already used for another transaction. Send it with a new id.');
+const REUSED_ID = failure(REUSED_ID_ERROR.code, REUSED_ID_ERROR.message);
 
 const reusedId = (request: DappRequest, record: ProcessedDappRequest | undefined): boolean =>
   record?.digest !== undefined && record.digest !== contentDigest(request);
 
-// Every record of a relay session request names what it signed, so a reused id is told apart, and keeps the
+// Every record of a session request names what it signed, so a reused id is told apart, and keeps the
 // request's deadline, so the record outlives it.
 const recordOf = (request: DappRequest, record: ProcessedDappRequest): ProcessedDappRequest => {
   const digest = contentDigest(request);
@@ -220,6 +254,8 @@ export interface DappRequestContext {
   requiresNetworkSwitch: boolean;
   // Set when a signed answer goes back through a link another installed app could open; the review warns about it.
   unprotectedCallback?: string;
+  // A connect with no launching app, bound to the default browser: a later QR scan cannot use it.
+  browserOnly?: boolean;
 }
 
 // Carries the simulated net storage deposit, or storageDepositUnknown when it could not be estimated.
@@ -228,6 +264,8 @@ export interface PreparedDappTransaction extends StorageDepositEstimate {
   summaries: MessageSummary[];
   // Set when the dApp's fee exceeds DAPP_FEE_WARNING_MULTIPLIER x the estimate.
   estimatedFee?: TransactionFee;
+  // The dApp's fee is kept but the simulation failed.
+  estimateFailed?: true;
 }
 
 export type ReviewedDappTransaction = Pick<PreparedDappTransaction, 'draft' | 'storageDeposit' | 'storageDepositUnknown'>;
@@ -318,7 +356,15 @@ export class DappService {
     private readonly isAnswerPinned: (target: AnswerTarget) => boolean = isPinnedByTransport,
     // False where no Ledger can be reached (the Android overlay); such requests ask the user to open Adena.
     private readonly canSignWithLedger: () => boolean = () => false,
-  ) {}
+    private readonly sessions: DeepLinkSessionRepository = new MemoryDeepLinkSessionRepository(),
+    // Who receives a connect's answer, or why it cannot reach the app that asked (platform check).
+    private readonly connectRecipientOf: (target: AnswerTarget) => ConnectRecipient = target =>
+      (isPinnedByTransport(target) ? { callerPackage: target.callerPackage } : { refusal: UNVERIFIED_RECIPIENT }),
+  ) {
+    connectedAppService.onRemoved(() => this.pruneSessions());
+  }
+
+  private readonly connectChanges = new WeakMap<DappRequest, ConnectChange>();
 
   // The review's answer target per request, so re-renders do not repeat the (sync, native) check or flip the warning.
   private readonly reviewedTargets = new WeakMap<DappRequest, { unprotected?: string }>();
@@ -350,14 +396,78 @@ export class DappService {
 
   // callerPackage: Android's launching package (InjectSheetActivity), never a payload field.
   parseRequestUrl(url: string, callerPackage?: string): DappRequest {
-    const request = parseDappRequestUrl(url);
+    const parsed = parseDappRequestUrl(url);
+    const caller = callerPackage && PACKAGE_NAME_PATTERN.test(callerPackage) ? callerPackage : undefined;
+    const request = caller ? { ...parsed, callerPackage: caller } : parsed;
 
-    return callerPackage && PACKAGE_NAME_PATTERN.test(callerPackage) ? { ...request, callerPackage } : request;
+    if (request.method === DappMethod.CONNECT) {
+      return request;
+    }
+
+    const session = this.verifiedSession(url, caller);
+
+    if (!session) {
+      // With a callback the review shows the refusal and answers it; without one there is nobody to answer.
+      if (!request.callbackUrl) {
+        throw notVerified();
+      }
+
+      return request;
+    }
+
+    if (request.callbackUrl && request.callbackOrigin !== session.origin) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'The callback does not belong to the connected app');
+    }
+
+    return { ...request, callbackOrigin: session.origin, accountId: session.accountId, deepLinkSessionId: session.id };
+  }
+
+  // The session the link's MAC proves, launched by the same app that connected.
+  private verifiedSession(url: string, callerPackage?: string): DeepLinkSession | undefined {
+    let payload: string | null;
+    let id: string | null;
+    let mac: string | null;
+
+    try {
+      [payload, id, mac] = [getQueryParam(url, 'payload'), getQueryParam(url, 'session'), getQueryParam(url, 'mac')];
+    }
+    catch {
+      return undefined;
+    }
+
+    if (!payload || !id || !mac) {
+      return undefined;
+    }
+
+    const session = this.sessions.getAll().find(item => item.id === id);
+
+    return session && verifyRequestMac(session.key, payload, mac) && session.callerPackage === callerPackage ? session : undefined;
+  }
+
+  // Ends the sessions of apps that are no longer connected.
+  private pruneSessions(): void {
+    const sessions = this.sessions.getAll();
+    const kept = sessions.filter(session => this.connectedAppService.isConnected(session.origin, session.accountId, session.callerPackage));
+
+    if (kept.length !== sessions.length) {
+      this.sessions.saveAll(kept);
+    }
   }
 
   // True when this request id from this origin was already approved or rejected.
   isProcessed(request: DappRequest): boolean {
     const key = processedKey(request);
+
+    return this.processedRequests.has(key) || this.rejectedRequests.has(key) || this.answeredByV1(request);
+  }
+
+  // A v1 record names no account, so it only blocks the repeat: its outcome is never passed on.
+  private answeredByV1(request: DappRequest): boolean {
+    if (request.deepLinkSessionId === undefined) {
+      return false;
+    }
+
+    const key = legacyKey(request);
 
     return this.processedRequests.has(key) || this.rejectedRequests.has(key);
   }
@@ -383,7 +493,10 @@ export class DappService {
     const key = processedKey(request);
     const record = this.processedRequests.get(key);
     const hash = record?.tx?.hash;
-    const network = record?.chainId ? this.networkService.findByChainId(record.chainId) : undefined;
+    // The user may have switched networks since it was signed.
+    const network = record?.chainId
+      ? this.networkService.getNetworks().find(item => item.id === record.networkId && item.chainId === record.chainId) ?? this.networkFor(record.chainId)
+      : undefined;
     const unsettled = (current: ProcessedDappRequest | undefined): boolean => !this.approving.has(key) && current?.tx?.hash === hash
       && (current?.state === ProcessedDappRequestState.IN_PROGRESS || current?.state === ProcessedDappRequestState.PENDING);
 
@@ -402,18 +515,34 @@ export class DappService {
       ? { state: ProcessedDappRequestState.DONE, tx: { hash, committed: true } }
       : status === 'failed'
         ? { state: ProcessedDappRequestState.FAILED, error: { code: AppErrorCode.TRANSACTION_FAILED, message: 'The transaction failed on chain' } }
-        : { state: ProcessedDappRequestState.PENDING, tx: { hash }, chainId: network.chainId, error: { code: AppErrorCode.TRANSACTION_PENDING, message: PENDING_MESSAGE } };
+        : { state: ProcessedDappRequestState.PENDING, tx: { hash }, chainId: network.chainId, networkId: network.id, error: { code: AppErrorCode.TRANSACTION_PENDING, message: PENDING_MESSAGE } };
 
     // The record keeps naming the request that was signed, even when a reused id asked for this.
     this.processedRequests.set(key, record?.digest ? { ...settled, digest: record.digest } : settled);
   }
 
-  resolveContext(request: DappRequest): DappRequestContext {
+  // The selected network when it serves that chain, so the user's RPC choice stands; a blocked one gives way to a usable one.
+  private networkFor(chainId: string): Network | undefined {
     const current = this.networkService.getCurrentNetwork();
-    const network = request.chainId ? this.networkService.findByChainId(request.chainId) : current;
+
+    return current.chainId === chainId && !isBlockedRpcUrl(current.rpcUrl) ? current : this.networkService.findByChainId(chainId);
+  }
+
+  resolveContext(request: DappRequest): DappRequestContext {
+    // Before anything else, so an unverified request learns nothing about the wallet.
+    if (isUnverified(request)) {
+      throw notVerified();
+    }
+
+    // Refused at review, before the user approves.
+    const recipient = request.method === DappMethod.CONNECT ? this.connectCallerOf(request) : undefined;
+    const browserOnly = recipient !== undefined && request.callerPackage === undefined;
+
+    const current = this.networkService.getCurrentNetwork();
+    const network = request.chainId ? this.networkFor(request.chainId) : current;
 
     if (!network) {
-      throw new AppError(AppErrorCode.NETWORK_MISMATCH, `Network ${request.chainId} is not configured in Adena`);
+      throw new AppError(AppErrorCode.NETWORK_MISMATCH, 'The requested network is not configured in Adena');
     }
 
     // Refused before review, as a network problem: the request itself is fine.
@@ -442,7 +571,7 @@ export class DappService {
     // (and, on Android, the same launching package).
     if (request.method !== DappMethod.CONNECT && !this.connectedAppService.isConnected(request.callbackOrigin, account.id, request.callerPackage)) {
       // The message reaches the dApp, so it must not reveal the account name.
-      throw new AppError(AppErrorCode.NOT_CONNECTED, `${request.callbackOrigin} is not connected to this account. Connect the app first.`);
+      throw notVerified();
     }
 
     const address = this.accountService.getAddress(account, network);
@@ -458,7 +587,14 @@ export class DappService {
 
     const unprotectedCallback = this.reviewedUnprotectedCallbackOf(request);
 
-    return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
+    return {
+      network,
+      account,
+      address,
+      requiresNetworkSwitch: network.id !== current.id,
+      ...(unprotectedCallback ? { unprotectedCallback } : {}),
+      ...(browserOnly ? { browserOnly } : {}),
+    };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {
@@ -471,7 +607,13 @@ export class DappService {
       : null;
     const summaries = (priced: TransactionDraft): MessageSummary[] => this.transactionService.describe(priced, network);
     // Runs before approval, so it must not sign: code-bearing messages fall back to the static gas table.
-    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false });
+    // The node's reason for a failed simulation can repeat what the request sent, so it is not shown.
+    const estimate = (): Promise<FeeEstimate> => this.transactionService.estimateFee(draft, account, network, { signing: false })
+      .catch((error: unknown) => {
+        throw isAppError(error, AppErrorCode.TRANSACTION_FAILED)
+          ? new AppError(AppErrorCode.TRANSACTION_FAILED, 'The transaction could not be simulated, so it was not sent.', { cause: error })
+          : error;
+      });
     // Only VM messages can lock storage; plain bank sends never do.
     const locksStorage = (draft.messages as { type?: unknown }[]).some(message => message.type !== GnoMessageType.BANK_MSG_SEND);
     const depositOf = (estimated: FeeEstimate | null): StorageDepositEstimate => {
@@ -498,6 +640,7 @@ export class DappService {
       draft: priced,
       summaries: summaries(priced),
       ...(estimatedFee && exceedsEstimate(requestedFee, estimatedFee) ? { estimatedFee } : {}),
+      ...(estimated ? {} : { estimateFailed: true as const }),
       ...depositOf(estimated),
     };
   }
@@ -518,23 +661,119 @@ export class DappService {
   }
 
   approveConnect(request: DappRequest, context: DappRequestContext): string | null {
+    // Read once, so what is checked here (the default browser may have changed) is what gets stored.
+    const callerPackage = this.connectCallerOf(request);
+
     this.begin(request);
 
+    const { callbackOrigin } = request;
+    const { account, network } = context;
+    // A relay pairing has its own session; only a deep link connect gets one here.
+    const deepLink = relayTopicOf(request) === null;
+    let change: ConnectChange | undefined;
+
     try {
-      this.connectedAppService.touch(request.callbackOrigin, request.dapp, context.account.id, context.network.id, request.callerPackage);
-      return this.respond(request, {
+      let session: DeepLinkSession | undefined;
+
+      if (deepLink) {
+        const replaced = this.sessions.getAll().find(item => sameOwner(item, callbackOrigin, account.id, callerPackage));
+        const addedConnection = this.connectedAppService.find(callbackOrigin, account.id, network.id, callerPackage) === undefined;
+
+        // Filled in before anything is written, so a failed write is undone too.
+        change = { sessionId: '', replaced, addedConnection, callerPackage, accountId: account.id, networkId: network.id };
+        session = this.openSession(callbackOrigin, account.id, callerPackage);
+        change.sessionId = session.id;
+      }
+
+      this.connectedAppService.touch(callbackOrigin, request.dapp, account.id, network.id, callerPackage);
+      const answer = this.respond(request, {
         status: DappResponseStatus.SUCCESS,
         data: {
           address: context.address,
-          publicKey: context.account.publicKey,
-          chainId: context.network.chainId,
+          publicKey: account.publicKey,
+          chainId: network.chainId,
+          ...(session ? { session: { id: session.id, key: session.key } } : {}),
         },
       });
+
+      if (change) {
+        this.connectChanges.set(request, change);
+      }
+
+      return answer;
     }
     catch (error) {
-      this.processedRequests.remove(processedKey(request));
+      // The dApp never gets this session, so nothing made by this approval stays.
+      this.revertConnect(request, change);
       throw error;
     }
+  }
+
+  // The package an approved connect bound its session to; the only one its answer may be opened in.
+  connectRecipientPackage(request: DappRequest): string | null {
+    return this.connectChanges.get(request)?.callerPackage ?? null;
+  }
+
+  // For a connect whose answer could not be delivered: takes it back so it can be asked again. Does nothing once a
+  // later connect replaced its session or the app was disconnected.
+  undoConnect(request: DappRequest): void {
+    const change = this.connectChanges.get(request);
+
+    this.connectChanges.delete(request);
+    // Guarded, so the screen still tells the user when storage cannot be read.
+    runAll(() => {
+      if (change && this.sessions.getAll().some(item => item.id === change.sessionId)) {
+        this.revertConnect(request, change);
+      }
+    });
+  }
+
+  // Sessions first, so removing the connection does not prune the one put back.
+  private revertConnect(request: DappRequest, change: ConnectChange | undefined): void {
+    const { callbackOrigin } = request;
+    const callerPackage = change?.callerPackage;
+
+    runAll(
+      () => {
+        if (change) {
+          const others = this.sessions.getAll().filter(item => !sameOwner(item, callbackOrigin, change.accountId, callerPackage));
+
+          this.sessions.saveAll(change.replaced ? [...others, change.replaced] : others);
+        }
+      },
+      () => {
+        if (change?.addedConnection) {
+          this.connectedAppService.remove(callbackOrigin, change.accountId, change.networkId, callerPackage);
+        }
+      },
+      () => this.processedRequests.remove(processedKey(request)),
+    );
+  }
+
+  private connectCallerOf(request: DappRequest): string | undefined {
+    const recipient = this.connectRecipientOf(request);
+
+    if (recipient.refusal !== undefined) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, recipient.refusal);
+    }
+
+    return recipient.callerPackage;
+  }
+
+  // Replaces the earlier session of this origin, caller and account, so its key stops working.
+  private openSession(callbackOrigin: string, accountId: string, callerPackage?: string): DeepLinkSession {
+    const session: DeepLinkSession = {
+      id: encodeBytesBase64Url(randomBytes(16)),
+      key: encodeBytesBase64Url(randomBytes(32)),
+      origin: callbackOrigin,
+      ...(callerPackage ? { callerPackage } : {}),
+      accountId,
+      createdAt: this.now(),
+    };
+    const others = this.sessions.getAll().filter(item => !sameOwner(item, callbackOrigin, accountId, callerPackage));
+
+    this.sessions.saveAll([...others, session]);
+    return session;
   }
 
   async approveSignArbitrary(request: DappSignArbitraryRequest, context: DappRequestContext): Promise<string | null> {
@@ -552,10 +791,8 @@ export class DappService {
         purpose: request.purpose,
       });
 
-      // A Ledger approval can take long; the request must still be valid when it is answered.
-      if (isLedgerAccount(account)) {
-        this.assertStillValid(request);
-      }
+      // Signing can take long (e.g. on a Ledger); the request must still be valid when it is answered.
+      this.assertStillValid(request);
 
       return this.respond(request, { status: DappResponseStatus.SUCCESS, data: { ...result } });
     }
@@ -608,11 +845,11 @@ export class DappService {
       this.assertStillValid(request);
 
       const result = await this.transactionService.signAndBroadcast(draft, account, network, {
-        // Runs again after a Ledger signature, before anything is journaled or sent.
-        ...(isLedgerAccount(account) && { beforeSign: (): void => this.assertStillValid(request) }),
+        // Right before signing, and again after a Ledger signature, before anything is journaled or sent.
+        ...((isLedgerAccount(account) || request.deepLinkSessionId !== undefined) && { beforeSign: (): void => this.assertStillValid(request) }),
         // Saved before the broadcast, so a restart mid-broadcast still answers with this hash.
         onSigned: (hash) => {
-          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId });
+          this.mark(request, { state: ProcessedDappRequestState.IN_PROGRESS, tx: { hash }, chainId: network.chainId, networkId: network.id });
           broadcasting = true;
         },
       });
@@ -622,7 +859,7 @@ export class DappService {
     catch (error) {
       // An unknown broadcast outcome keeps the mark with its hash, so the request cannot be broadcast again.
       if (error instanceof TransactionPendingError) {
-        this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId });
+        this.mark(request, { ...toProcessed(failure(error.code, error.message, { hash: error.hash })), chainId: network.chainId, networkId: network.id });
       }
       // A rejected broadcast (e.g. a DeliverTx failure) is the request's outcome; one before it sent nothing and may be retried.
       else if (broadcasting) {
@@ -693,8 +930,12 @@ export class DappService {
       throw new AppError(AppErrorCode.REQUEST_EXPIRED, 'This request has expired');
     }
 
-    // Likewise its relay session may have ended while it waited.
+    // Likewise its session may have ended or been replaced while it waited.
     this.assertActive(request);
+
+    if (isUnverified(request) || (request.deepLinkSessionId !== undefined && !this.sessions.getAll().some(item => item.id === request.deepLinkSessionId))) {
+      throw notVerified();
+    }
   }
 
   private mark(request: DappRequest, record: ProcessedDappRequest): void {

@@ -46,6 +46,14 @@ describe('classifyTransaction', () => {
     expect(classifyTransaction([call('test12.testnets.gno.land/r/gnoland/blog')], policy(), mainnet)).toBe(DappRisk.VERIFIED);
   });
 
+  it.each(['Transfer', 'TransferFrom', 'Approve', 'SetApprovalForAll', 'SafeTransferFrom'])('never verifies %s, even on a verified realm', (functionName) => {
+    const router = call('gno.land/r/gnoswap/v1/router');
+
+    expect(classifyTransaction([{ ...router, functionName }], policy(), mainnet)).toBe(DappRisk.UNVERIFIED);
+    expect(classifyTransaction([router, { ...router, functionName }], policy(), mainnet)).toBe(DappRisk.UNVERIFIED);
+    expect(classifyTransaction([{ ...router, functionName: 'Swap' }], policy(), mainnet)).toBe(DappRisk.VERIFIED);
+  });
+
   it('never verifies plain sends, alone or beside verified calls', () => {
     expect(classifyTransaction([send], policy(), mainnet)).toBe(DappRisk.UNVERIFIED);
     expect(classifyTransaction([send, send], policy(), mainnet)).toBe(DappRisk.UNVERIFIED);

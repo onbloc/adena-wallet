@@ -230,6 +230,8 @@ One-time setup:
 
 ```bash
 node scripts/dapp-request.mjs connect --chain dev.gnoswap
+node scripts/dapp-request.mjs decode '<callback url from the connect answer>'   # prints --session and --key
+# Every request below also needs: --session <id> --key <base64url>
 node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to <g1 recipient> --amount 1000ugnot
 node scripts/dapp-request.mjs call --chain dev.gnoswap --caller <g1 sender> --pkg gno.land/r/gnoswap/gns --func Transfer --args <g1 recipient>,1000000
 node scripts/dapp-request.mjs tx --chain dev.gnoswap --caller <g1 sender> --send <g1 recipient>:1ugnot --call gno.land/r/gnoswap/gns:Transfer:<g1 recipient>,1000
@@ -237,26 +239,53 @@ node scripts/dapp-request.mjs send --chain dev.gnoswap --caller <g1 sender> --to
 node scripts/dapp-request.mjs decode '<callback url from the browser>'
 ```
 
-`node scripts/dapp-request.mjs sign --caller <g1 signer> --data '<message>' --purpose auth/SignIn` builds a `sign-arbitrary` request: params `{ signer, data, purpose }`, answered with `{ signed, signature: { pubKey: { typeUrl, value }, signature } }` like the extension's `SignArbitrary` (gno sign-data, bound to the chain id and the callback's https origin; `purpose` is required). It needs a prior connect, an https callback on the declared origin and `expiresAt` (relay sessions cannot ask for it: their origin is only declared), and the signer must be the selected account (`ACCOUNT_MISMATCH` otherwise).
+A connect answer carries `session: { id, key }`. Every other request names that session and signs its payload: `adena://request?payload=<p>&session=<id>&mac=<m>`, where `m` is the base64url HMAC-SHA256 of the `payload` value (after percent-decoding) under the key. The app is identified by the session, never by `dapp.url`; a request without a valid `mac` is answered `NOT_CONNECTED`. Keep the key secret. Connecting again replaces the session, and disconnecting the app, removing the account or resetting the wallet ends it. Requests use protocol `version: 2`. A connect is refused unless its answer can reach the requester alone. An https connect answer is opened only in the default browser on Android, so there it is refused when no default browser is set or another app launched it. An app-scheme callback is accepted only on Android, from an app that launched the request and opens the scheme itself; iOS apps connect with an https callback or a relay pairing code. On iOS an https answer opens the app associated with the callback's domain, else that site in the browser, and Adena cannot tell which: a native app needs a working universal link to receive it, and the callback page must not log or expose the fragment. A connect whose answer cannot be opened is undone and can be asked again; that includes an Android https answer when the default browser changed after the connect was approved. A QR connect with an https callback on Android hands the connection to the default browser (the connect screen says so): later requests must be launched by that browser, not scanned.
 
-Add `--sign-only` for `sign-transaction` (signed, not broadcast). On Android an app-scheme callback is opened only in the app that launched the request when that app handles the scheme. A `sign-transaction` or `sign-arbitrary` answer to an https callback is warned about, since intent resolution does not verify the recipient, and opens only in the resolved default browser, never in another app; without one it is not delivered. Otherwise (an app scheme on iOS, QR requests, an Android launcher that does not handle the scheme or that package visibility hides from Adena) the review warns that a `sign-transaction` or `sign-arbitrary` answer goes back through a link another installed app could also open; after approval it is opened as before. https callbacks (universal links) on iOS and relay sessions show no warning. When nothing opens the callback, the overlay says so instead of reporting the response sent. Transaction requests (`sign-transaction`, `sign-and-broadcast`) must set `expiresAt` (ms since epoch) no more than 24 hours after the wallet receives them, or they are answered `INVALID_REQUEST`; the script sets one hour (`--expires-in <seconds>`). `expiresAt` stays optional for `connect`. `tx` builds one multi-message transaction (up to 16 messages); repeat `--send` / `--call` in the order the messages should run.
+`node scripts/dapp-request.mjs sign --caller <g1 signer> --data '<message>' --purpose auth/SignIn` builds a `sign-arbitrary` request: params `{ signer, data, purpose }`, answered with `{ signed, signature: { pubKey: { typeUrl, value }, signature } }` like the extension's `SignArbitrary` (gno sign-data, bound to the chain id and the callback's https origin; `purpose` is required). It needs a prior connect, an https callback on the connected origin and `expiresAt` (relay sessions cannot ask for it: their origin is only declared), and the signer must be the selected account (`ACCOUNT_MISMATCH` otherwise).
+
+Answers come back in the callback's fragment (`<callback>#response=<base64url JSON>`), so read `location.hash`; the query is left as it was, and a callback must not have a fragment of its own. A server that verifies a `sign-arbitrary` answer should put a one-time nonce of its own in `data` and accept it once.
+
+Add `--sign-only` for `sign-transaction` (signed, not broadcast). On Android an app-scheme callback is opened only in the app that launched the request when that app handles the scheme. A `sign-transaction` or `sign-arbitrary` answer to an https callback is warned about, since intent resolution does not verify the recipient, and opens only in the resolved default browser, never in another app; without one it is not delivered. Otherwise (QR requests, an Android launcher that no longer handles the scheme or that package visibility hides from Adena) the review warns that a `sign-transaction` or `sign-arbitrary` answer goes back through a link another installed app could also open; after approval it is opened as before. https callbacks on iOS and relay sessions show no warning. When nothing opens the callback, the overlay says so instead of reporting the response sent. Transaction requests (`sign-transaction`, `sign-and-broadcast`) must set `expiresAt` (ms since epoch) no more than 24 hours after the wallet receives them, or they are answered `INVALID_REQUEST`; the script sets one hour (`--expires-in <seconds>`). `expiresAt` stays optional for `connect`. `tx` builds one multi-message transaction (up to 16 messages); repeat `--send` / `--call` in the order the messages should run.
 
 
 ```bash
 # Android: opens the overlay sheet on top of the current app
-adb shell am start -a android.intent.action.VIEW -d "adena://request?payload=<base64url JSON>"
+# (quoted twice: the device shell would split the link at `&`)
+# `adb` (and Maestro) launch as `com.android.shell`, so an https connect sent this way is refused: open it from the
+# default browser instead (e.g. as a link on a test page).
+adb shell am start -a android.intent.action.VIEW -d "'adena://request?payload=<base64url JSON>&session=<id>&mac=<mac>'"
 # iOS simulator: opens the in-app request screen
-xcrun simctl openurl booted "adena://request?payload=<base64url JSON>"
+xcrun simctl openurl booted "adena://request?payload=<base64url JSON>&session=<id>&mac=<mac>"
 ```
 
 Build the payload with `buildDappRequestUrl` (`src/deeplink/dapp-protocol.ts`) or see the protocol notes at the top of that file.
+
+### Request links
+
+A request can be opened as `adena://request?…` or as `https://relay.adena.app/request?…` (also `/request/`) with the same query. A callback on `relay.adena.app` is refused, since the answer would open the wallet again. Pairing links stay `adena://pair`.
+
+The `https` form opens Adena only once `relay.adena.app` serves these two files as `application/json` without a redirect. The relay (`adena-push-service` `apps/relay`) serves them; `assetlinks.json` only once its `android_cert_sha256s` is set.
+
+* `/.well-known/apple-app-site-association`
+
+  ```json
+  { "applinks": { "details": [{ "appIDs": ["B7JC2QW6YV.app.adena.Adena"], "components": [{ "/": "/request" }, { "/": "/request/" }] }] } }
+  ```
+
+* `/.well-known/assetlinks.json`
+
+  ```json
+  [{ "relation": ["delegate_permission/common.handle_all_urls"], "target": { "namespace": "android_app", "package_name": "app.adena", "sha256_cert_fingerprints": ["<PLAY_APP_SIGNING_SHA256>"] } }]
+  ```
+
+The App ID also needs the Associated Domains capability, otherwise signed iOS builds fail. Until the link is verified (or without Adena installed) it opens in the browser, which sends the request to the relay server.
 
 ### Web dApps over the relay
 
 A web app on another device (e.g. GnoSwap on a PC) connects through the Adena relay (`adena-push-service` `apps/relay`; protocol in its `docs/relay.md`).
 
 * **Pairing**: the app shows `adena://pair?v=1&key=<base64url 32 bytes>&pub=<base64url app X25519 key>&expiresAt=<ms>` as a QR code (valid up to 5 minutes). Scanning it in Adena subscribes to `sha256(key)`, waits up to 20 s for the app's encrypted `pair_proposal` (refused unless its key is the `pub` from the QR), and shows it as a normal connect request for the app's `https` origin. Approving sends the wallet's X25519 key; both sides derive the session key with HKDF-SHA256 (salt = pairing key). Anyone who saw the QR can read the pairing topic, so the account (`address`, `publicKey`, `chainId`) is sent only afterwards, over the session.
-* **Requests**: `sign-transaction` / `sign-and-broadcast` requests on the session topic go through the same validation and request sheet as deep links; the answer goes back over the relay instead of a callback URL. Sessions last 7 days and are bound to the connected app and the approving account: a request is refused while another account is selected. At most 20 sessions are kept (the oldest end first), and they end when either side sends `session_delete`, the app is disconnected in *Connected apps*, its account is removed, or the wallet is reset. A request is acked to the relay only once answered, so it comes back if Adena is closed before the user decides. An answer is stored until the relay accepts it and is resent after a lost connection or a restart, without signing or broadcasting again.
+* **Requests**: `sign-transaction` / `sign-and-broadcast` requests on the session topic go through the same validation and request sheet as deep links; the answer goes back over the relay instead of a callback URL. Sessions last 7 days and are bound to the connected app and the approving account: a request is refused while another account is selected. At most 20 sessions are kept (the oldest end first), and they end when either side sends `session_delete`, the app is disconnected in *Connected apps*, its account is removed, or the wallet is reset. A request is acked to the relay only once answered, so it comes back if Adena is closed before the user decides. An answer is stored until the relay accepts it and is resent after a lost connection or a restart, without signing or broadcasting again. Request ids must be unique: an id gets one answer, so while the first request with it is unanswered, another message with that id is acked and gets none of its own, even with other content.
 * **Wake-ups**: the relay is connected only while Adena is in the foreground. Session topics are added to the push registration (`relayTopics`), so the server can push "A connected app sent a request" while the app is closed. They are registered only while notifications are on and the OS permission is granted; with notifications off, a request waits until Adena is opened.
 * **Storage**: the relay client id and session keys live in the encrypted MMKV store (`relay`), wiped by a factory reset.
 * `REMOTE_RESOURCES.relayUrl` comes from the server environment (see *Server environments*); pairing codes are refused while it is empty.

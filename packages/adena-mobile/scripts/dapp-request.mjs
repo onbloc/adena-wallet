@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { URLSearchParams } from 'node:url';
 
 // Builds adena:// deep link requests for manual testing, and decodes callback responses.
 //
@@ -20,7 +22,10 @@ import { existsSync, readFileSync } from 'node:fs';
 // Common flags: --chain <chainId> (default gnoland-1), --sign-only (sign-transaction instead of
 // sign-and-broadcast), --callback <url> (default https://example.com/adena-callback), --memo <text>,
 // --expires-in <seconds> (transactions only, default 3600, at most 86400), --no-callback (sign-and-broadcast
-// only: the wallet answers nobody and opens the transaction in the app; dapp.url stands in as the origin).
+// only: the wallet answers nobody and opens the transaction in the app; the session names the app).
+//
+// Every request but `connect` needs --session <id> --key <base64url> from the connect answer (`decode`
+// prints them); without them the wallet answers that the app is not connected. dapp.url is never the origin.
 
 const args = process.argv.slice(2);
 const command = args[0];
@@ -40,14 +45,21 @@ const fromBase64Url = text => Buffer.from(text.replace(/-/g, '+').replace(/_/g, 
 
 if (command === 'decode') {
   const url = args[1] ?? fail('Usage: decode <callback url>');
-  const response = new URL(url).searchParams.get('response') ?? fail('No response parameter in the URL');
+  const response = new URLSearchParams(new URL(url).hash.slice(1)).get('response') ?? fail('No response in the URL fragment');
 
-  console.log(JSON.stringify(JSON.parse(fromBase64Url(response)), null, 2));
+  const answer = JSON.parse(fromBase64Url(response));
+
+  console.log(JSON.stringify(answer, null, 2));
+
+  if (answer.data?.session) {
+    console.log(`\nSign the next requests with: --session ${answer.data.session.id} --key ${answer.data.session.key}`);
+  }
+
   process.exit(0);
 }
 
 const base = {
-  version: 1,
+  version: 2,
   id: flag('id', `req-${Date.now()}`),
   ...(has('no-callback') ? {} : { callback: flag('callback', 'https://example.com/adena-callback') }),
   dapp: { name: flag('name', 'Adena Test dApp'), url: 'https://example.com' },
@@ -171,4 +183,16 @@ if (payload.method !== 'connect') {
   payload.expiresAt = Date.now() + Number(flag('expires-in', '3600')) * 1000;
 }
 
-console.log(`adena://request?payload=${encodeURIComponent(toBase64Url(JSON.stringify(payload)))}`);
+const encoded = toBase64Url(JSON.stringify(payload));
+const session = flag('session');
+const key = flag('key');
+
+if (!session !== !key) {
+  fail('--session and --key go together');
+}
+
+// The MAC covers the payload value as it appears in the link, before percent-encoding.
+const mac = key ? createHmac('sha256', Buffer.from(key, 'base64url')).update(encoded, 'utf8').digest('base64url') : '';
+const signature = key ? `&session=${encodeURIComponent(session)}&mac=${mac}` : '';
+
+console.log(`adena://request?payload=${encodeURIComponent(encoded)}${signature}`);

@@ -11,11 +11,12 @@ import { deliversPinnedOnly } from '../../../deeplink/answer-target';
 import { openDappCallback } from '../../../deeplink/open-dapp-callback';
 import { useContainer } from '../../../di/container-provider';
 import { Activity, ActivityDirection, ActivityStatus, ActivityType } from '../../../domain/activity';
-import { DappMethod, isDappTransactionRequest } from '../../../domain/dapp';
+import { DappMethod, DappRequest, isDappTransactionRequest } from '../../../domain/dapp';
 import { useDappRequestFlow } from '../../../hooks/use-dapp-request-flow';
 import { useTransactionAuth } from '../../../hooks/use-transaction-auth';
 import { MainStackParamList } from '../../../navigation/types';
 import { queryKeys } from '../../../queries/query-keys';
+import { isRelayCallbackUrl } from '../../../relay/relay-protocol';
 import { useDappRequestStore } from '../../../stores/dapp-request.store';
 import { useSessionStore } from '../../../stores/session.store';
 import { useToastStore } from '../../../stores/toast.store';
@@ -43,7 +44,7 @@ const dappActivity = (tx: { hash: string; height?: string }, titles: string[], f
 };
 
 const DappRequestContent = ({ navigation, route }: Props): ReactElement | null => {
-  const { networkService, dappService } = useContainer();
+  const { networkService, dappService, relayService } = useContainer();
 
   useSessionStore(state => state.revision);
   const bumpRevision = useSessionStore(state => state.bumpRevision);
@@ -57,15 +58,35 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
   const showToast = useToastStore(state => state.show);
 
   // Clearing the active request lets the next queued one be presented.
-  const finish = async (callbackUrl: string | null, pinnedOnly = false): Promise<void> => {
+  const finish = async (callbackUrl: string | null, pinnedOnly = false, connected?: DappRequest): Promise<void> => {
     setActive(null);
 
     if (navigation.canGoBack()) {
       navigation.goBack();
     }
 
-    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly))) {
-      showToast('Could not open the app to return the response.', 'error');
+    const showConnected = (): void => showToast('Connected', 'success', { placement: 'top' });
+    // The relay reports a failed pairing itself, so its notice comes after this one.
+    const relayed = callbackUrl !== null && isRelayCallbackUrl(callbackUrl);
+
+    if (connected && relayed) {
+      showConnected();
+    }
+
+    const recipient = connected ? dappService.connectRecipientPackage(connected) : null;
+
+    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly, recipient))) {
+      if (connected) {
+        dappService.undoConnect(connected);
+        bumpRevision();
+      }
+
+      showToast(connected
+        ? 'Could not return the response, so the connection did not complete.'
+        : 'Could not open the app to return the response.', 'error');
+    }
+    else if (connected && !relayed) {
+      showConnected();
     }
   };
 
@@ -105,7 +126,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
 
     setInFlight(true);
     // Wrapped so a request without a callback (null URL) still counts as approved.
-    const outcome = await (request.method === DappMethod.CONNECT ? flow.approve() : withTransactionAuth(flow.approve))
+    const outcome = await flow.approve(request.method === DappMethod.CONNECT ? undefined : withTransactionAuth)
       .then(callbackUrl => ({ approved: { callbackUrl } }), (error: unknown) => ({ approved: null, error }));
     const { approved } = outcome;
 
@@ -129,10 +150,6 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
     }
 
     queryClient.invalidateQueries({ queryKey: queryKeys.balances() });
-
-    if (request.method === DappMethod.CONNECT) {
-      showToast('Connected', 'success', { placement: 'top' });
-    }
 
     // Nobody to answer: show the committed tx in the app, or Activity while it is still unconfirmed.
     const tx = approved.callbackUrl ? undefined : dappService.broadcastOf(request);
@@ -164,8 +181,16 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
     }
 
     // A signed answer reviewed without a warning, or to https, must reach only one target, never a fallback.
-    finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback));
+    finish(approved.callbackUrl, deliversPinnedOnly(request, context?.unprotectedCallback), request.method === DappMethod.CONNECT ? request : undefined);
   };
+
+  // Only a relay pairing keeps one session per app and account that the new one ends.
+  const replacesConnection = request.method === DappMethod.CONNECT
+    && request.callbackUrl !== undefined
+    && isRelayCallbackUrl(request.callbackUrl)
+    && context !== undefined
+    && context !== null
+    && relayService.hasLiveSession(request.callbackOrigin, context.account.id);
 
   return (
     <SheetPresentation dismissible={false} onDismiss={navigation.goBack}>
@@ -173,6 +198,8 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         title={flow.title}
         origin={request.callbackOrigin}
         originVerified={flow.originVerified}
+        replacesConnection={replacesConnection}
+        browserOnly={context?.browserOnly}
         callerPackage={request.callerPackage}
         // Other networks are switched to first, so only a message signature names its network.
         network={flow.signMessage ? flow.networkLabel ?? '-' : undefined}
@@ -186,7 +213,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         memo={isDappTransactionRequest(request) ? request.memo : undefined}
         fee={flow.feeLabel}
         storageDeposit={flow.storageDeposit}
-        feeWarning={flow.feeWarning}
+        feeWarnings={flow.feeWarnings}
         callbackWarning={flow.callbackWarning}
         expandedCode={flow.expandedCode}
         onToggleCode={flow.toggleCode}

@@ -205,9 +205,9 @@ describe('GnoChainRepository', () => {
       expect(setup().repository.describeMessages(messages, network)).toEqual([
         // Several coins are not one headline transfer.
         { title: 'Transfer', details: [{ label: 'To', value: RECIPIENT }, { label: 'Amount', value: '1.5 GNOT, 7foo' }], kind: 'transfer', recipient: RECIPIENT },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '1. "a"\n2. "b, c"' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0.000001 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
-        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '1. "a"\n2. "b, c"' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x', functionName: 'Do' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0.000001 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x', functionName: 'Do' },
+        { title: 'Call', details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Function', value: 'Do' }, { label: 'Arguments', value: '-' }, { label: 'Send', value: '0 GNOT' }], kind: 'call', packagePath: 'gno.land/r/demo/x', functionName: 'Do' },
         {
           title: 'Add package',
           details: [{ label: 'Package', value: 'gno.land/r/demo/x' }, { label: 'Files', value: '1' }, { label: 'Send', value: '100,000,000,000,000 GNOT' }],

@@ -1,5 +1,6 @@
 package com.adena
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.ViewGroup
@@ -16,11 +17,19 @@ class MainActivity : ReactActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     WindowProtection.apply(this)
+    // Another app can start this exported activity with a link; only InjectSheetActivity takes dApp requests.
+    intent?.data = null
     // react-native-screens cannot restore fragments, so saved state is not passed on.
     super.onCreate(null)
     WindowProtection.filterObscuredTouches(this)
     applyNavigationBarAppearance(resources.configuration)
     releaseLaunchBackgroundAfterFirstContent()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    intent.data = null
+    setIntent(intent)
+    super.onNewIntent(intent)
   }
 
   // The launch art (a large bitmap) is the window background only until React draws its splash over it;

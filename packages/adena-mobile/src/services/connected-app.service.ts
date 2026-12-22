@@ -63,10 +63,10 @@ export class ConnectedAppService {
     return this.save(existing, { origin, callerPackage, name: connected.name, icon: connected.icon, accountId, networkId });
   }
 
-  // One connection without a launching package, e.g. one whose relay pairing failed after approval.
-  remove(origin: string, accountId: string, networkId: string): void {
+  // One connection, e.g. one whose approval failed after it was saved.
+  remove(origin: string, accountId: string, networkId: string, callerPackage?: string): void {
     this.connectedAppRepository.saveAll(this.connectedAppRepository.getAll().filter(app =>
-      !(app.origin === origin && sameCaller(app) && app.accountId === accountId && app.networkId === networkId)));
+      !(app.origin === origin && sameCaller(app, callerPackage) && app.accountId === accountId && app.networkId === networkId)));
     this.notifyRemoved();
   }
 

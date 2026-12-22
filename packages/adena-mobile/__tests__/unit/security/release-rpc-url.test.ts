@@ -127,13 +127,32 @@ describe('a stored http network in a release build', () => {
     networkService.selectNetwork(local.id);
     globals.__DEV__ = false;
     const request = dappService.parseRequestUrl(buildDappRequestUrl({
-      version: 1, id: 'req-1', method: 'connect', ...named, callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' },
+      version: 2, id: 'req-1', method: 'connect', ...named, callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' },
     }));
 
     expect(await catchError(() => dappService.resolveContext(request))).toMatchObject({
       code: 'UNSUPPORTED_NETWORK',
       message: 'The selected network can\'t be used. Choose another network in Adena.',
     });
+  });
+
+  it('offers a usable network of the chain a dApp request names', async () => {
+    const env = createTestContainer();
+    const { walletService, networkService, dappService } = env.container;
+
+    await walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
+    globals.__DEV__ = true;
+    env.gno.state.chainId = 'local-dev';
+    const local = await networkService.addCustomNetwork({ networkName: 'Local', rpcUrl: 'http://localhost:26657', chainId: 'local-dev' });
+    const secure = await networkService.addCustomNetwork({ networkName: 'Secure', rpcUrl: 'https://node.example.com', chainId: 'local-dev' });
+
+    networkService.selectNetwork(local.id);
+    globals.__DEV__ = false;
+    const request = dappService.parseRequestUrl(buildDappRequestUrl({
+      version: 2, id: 'req-1', method: 'connect', chainId: 'local-dev', callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' },
+    }));
+
+    expect(dappService.resolveContext(request)).toMatchObject({ network: { id: secure.id }, requiresNetworkSwitch: true });
   });
 });
 

@@ -129,7 +129,7 @@ describe('RelayService', () => {
     }));
 
     expect(received).toHaveLength(0);
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method sign-arbitrary' } } });
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 's1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
   });
 
   it('refuses a proposal whose key is not the one in the QR code', async () => {
@@ -189,7 +189,7 @@ describe('RelayService', () => {
     const { sessionKey, sessionTopic } = await connect();
 
     client.deliver(sessionTopic, 'm1', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'connect', expiresAt: NOW + 1000 }));
-    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method connect' } } });
+    expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { status: 'failure', error: { code: 'INVALID_REQUEST', message: 'Unsupported method' } } });
 
     client.deliver(sessionTopic, 'm2', sealRelayMessage(sessionKey, { type: 'request', id: 'r2', method: 'sign-transaction', chainId: 'test', params: { messages: [] } }));
     expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r2', response: { error: { message: 'expiresAt is required for transaction requests' } } });
@@ -202,7 +202,7 @@ describe('RelayService', () => {
       type: 'request', id, method: 'sign-transaction', chainId: 'test', expiresAt: NOW + 1000, params: { messages: [] },
     });
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.deliver(sessionTopic, 'm1', request('r1'));
     expect(client.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r1', response: { error: { code: 'REQUEST_IN_PROGRESS' } } });
     await Promise.resolve();
@@ -365,6 +365,32 @@ describe('RelayService', () => {
 
     expect(service.getTopics()).toEqual([second.sessionTopic]);
     expect(client.lastOn(first.sessionTopic, first.sessionKey)).toMatchObject({ type: 'session_delete' });
+  });
+
+  it('reports a live session only for its own app and account', async () => {
+    await connect();
+
+    expect(service.hasLiveSession(ORIGIN, 'acc1')).toBe(true);
+    expect(service.hasLiveSession(ORIGIN, 'acc2')).toBe(false);
+    expect(service.hasLiveSession('https://other.example.com', 'acc1')).toBe(false);
+
+    const later = new RelayService(repository, client, connectedApps, {} as AccountService, () => NOW + 8 * 24 * 60 * 60 * 1000);
+
+    expect(later.hasLiveSession(ORIGIN, 'acc1')).toBe(false);
+  });
+
+  it('keeps the earlier session when the replacing pairing is rejected', async () => {
+    const first = await connect();
+    const dapp = createDapp();
+    const pending = service.pair(dapp.url);
+
+    client.deliver(dapp.pairingTopic, 'proposal-2', dapp.proposal());
+    const request = await pending;
+
+    await service.handleCallback(buildCallbackUrl(request.callbackUrl!, { requestId: 'p1', status: DappResponseStatus.FAILURE, error: { code: 'USER_REJECTED', message: 'no' } }));
+
+    expect(service.getTopics()).toEqual([first.sessionTopic]);
+    expect(client.published.some(item => item.topic === first.sessionTopic && item.options.ttl === 604800)).toBe(false);
   });
 
   it('forgets expired sessions on start', async () => {

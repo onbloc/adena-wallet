@@ -345,8 +345,11 @@ describe('useDappRequestFlow', () => {
     const insufficient = new AppError(AppErrorCode.INSUFFICIENT_BALANCE, 'Insufficient GNOT for the network fee and storage deposit');
 
     beforeEach(() => {
+      const listeners: ((state: AppStateStatus) => void)[] = [];
+
+      appStateListener = state => listeners.forEach(listener => listener(state));
       jest.spyOn(AppState, 'addEventListener').mockImplementation((_, listener) => {
-        appStateListener = listener as (state: AppStateStatus) => void;
+        listeners.push(listener as (state: AppStateStatus) => void);
         return { remove: jest.fn() } as unknown as ReturnType<typeof AppState.addEventListener>;
       });
     });
@@ -429,14 +432,34 @@ describe('useDappRequestFlow', () => {
     });
   });
 
-  it('warns about a dApp fee far above the estimate', async () => {
-    const dapp = createDapp();
+  describe('fee warnings', () => {
+    const OVER = 'This network fee is over 1 GNOT. Make sure you expect this charge.';
+    const FAILED = 'The network fee could not be estimated. This transaction may fail.';
+    const ABOVE = 'The app set a fee more than 3x the estimated 0.1 GNOT. Approve only if you expect it.';
+    const estimatedFee = { gasWanted: '1', gasFee: '100000ugnot' };
 
-    dapp.prepareTransaction.mockResolvedValue({ ...prepared, estimatedFee: { gasWanted: '1', gasFee: '100000ugnot' } });
-    const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+    const warningsFor = async (gasFee: string, extra: object = {}) => {
+      const dapp = createDapp();
 
-    await waitFor(() => expect(result.current.feeWarning).toBe('The app set a fee more than 3x the estimated 0.1 GNOT. Approve only if you expect it.'));
-    expect(result.current.canApprove).toBe(true);
+      dapp.prepareTransaction.mockResolvedValue({ ...prepared, draft: { fee: { gasFee, gasWanted: '1' } }, ...extra });
+      const { result } = await setup(dapp, request(DappMethod.SIGN_AND_BROADCAST));
+
+      await waitFor(() => expect(result.current.feeLabel).toBeDefined());
+      expect(result.current.canApprove).toBe(true);
+      return result.current.feeWarnings.map(warning => warning.description);
+    };
+
+    it.each<[string, object, string[]]>([
+      ['1000001ugnot', {}, [OVER]],
+      ['1000001ugnot', { estimatedFee }, [ABOVE, OVER]],
+      ['1000000ugnot', {}, []],
+      ['5000000uatom', {}, []],
+      ['500000ugnot', { estimatedFee }, [ABOVE]],
+      ['500000ugnot', { estimateFailed: true }, [FAILED]],
+      ['2000000ugnot', { estimatedFee, estimateFailed: true }, [ABOVE, OVER, FAILED]],
+    ])('for a fee of %s with %p', async (gasFee, extra, expected) => {
+      expect(await warningsFor(gasFee, extra)).toEqual(expected);
+    });
   });
 
   it('never reuses a draft prepared for another request with the same id', async () => {

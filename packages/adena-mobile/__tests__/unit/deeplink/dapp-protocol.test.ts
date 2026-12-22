@@ -11,14 +11,17 @@ import {
   buildDappRequestUrl,
   DappRequestPayload,
   getCallbackOrigin,
+  getQueryParam,
   isDappRequestUrl,
   parseDappRequestPayload,
   parseDappRequestUrl,
   PROTOCOL_VERSION,
   REQUEST_HOST,
 } from '../../../src/deeplink/dapp-protocol';
+import { computeRequestMac } from '../../../src/deeplink/request-mac';
 import { DappMethod, DappResponseStatus } from '../../../src/domain/dapp';
 import { PROCESSED_REQUEST_TTL_MS } from '../../../src/repositories/processed-dapp-request.repository';
+import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 
 const NOW = 1_700_000_000_000;
 
@@ -60,7 +63,7 @@ const expectInvalid = (fn: () => unknown, message?: string | RegExp, code: AppEr
 
 describe('constants', () => {
   it('exposes protocol constants', () => {
-    expect(PROTOCOL_VERSION).toBe(1);
+    expect(PROTOCOL_VERSION).toBe(2);
     expect(REQUEST_HOST).toBe('request');
   });
 });
@@ -213,12 +216,12 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(rawUrl(value)), 'payload must be an object');
   });
 
-  it.each([0, 2, '1', undefined])('rejects protocol version %p', (version) => {
+  it.each([0, 1, '2', undefined])('rejects protocol version %p', (version) => {
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), version })), /Unsupported protocol version/);
   });
 
-  it.each(['sign', '', undefined, 'CONNECT'])('rejects method %p', (method) => {
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), method })), /Unsupported method/);
+  it.each(['sign', '', undefined, 'CONNECT', HOSTILE_TEXT])('rejects method %p without echoing it', (method) => {
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), method })), /^Unsupported method$/);
   });
 
   it('validates required and optional strings', () => {
@@ -238,18 +241,17 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(buildDappRequestUrl(connect({ callback: 'javascript:alert(1)' })), NOW), 'callback must use https or an app scheme');
   });
 
-  it('lets sign-and-broadcast leave the callback out, with dapp.url as the origin', () => {
+  it('lets sign-and-broadcast leave the callback out, taking no origin from dapp.url', () => {
     for (const callback of [undefined, '']) {
       const request = parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'Example', url: 'https://App.Example.com/swap' } }), callback }), NOW);
 
       expect(request.callbackUrl).toBeUndefined();
-      expect(request.callbackOrigin).toBe('https://app.example.com');
+      expect(request.callbackOrigin).toBe('');
     }
 
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), callback: undefined }), NOW), 'dapp.url must be an https URL when callback is omitted');
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ dapp: { name: 'x', url: 'http://app.example.com' } }), callback: undefined }), NOW), /dapp.url must be an https URL/);
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ method: DappMethod.SIGN_TRANSACTION, dapp: { name: 'x', url: 'https://app.example.com' } }), callback: undefined }), NOW), 'callback is required');
-    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect({ dapp: { name: 'x', url: 'https://app.example.com' } }), callback: '' }), NOW), 'callback is required');
+    expect(parseDappRequestUrl(rawUrl({ ...sign(), callback: undefined }), NOW).callbackOrigin).toBe('');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign({ method: DappMethod.SIGN_TRANSACTION }), callback: undefined }), NOW), 'callback is required');
+    expectInvalid(() => parseDappRequestUrl(rawUrl({ ...connect(), callback: '' }), NOW), 'callback is required');
   });
 
   it('validates transaction params', () => {
@@ -261,6 +263,15 @@ describe('parseDappRequestUrl', () => {
     expectInvalid(() => parseDappRequestUrl(rawUrl({ ...sign(), params: { messages: [], gasFee: 'f'.repeat(65) } }), NOW), /params.gasFee must be/);
   });
 
+  it('appends the session and a MAC of the payload value when built for a session', () => {
+    const session = { id: 'session-id', key: encodeBase64Url('k'.repeat(32)) };
+    const url = buildDappRequestUrl(sign(), session);
+
+    expect(getQueryParam(url, 'session')).toBe('session-id');
+    expect(getQueryParam(url, 'mac')).toBe(computeRequestMac(session.key, getQueryParam(url, 'payload')!));
+    expect(buildDappRequestUrl(sign())).not.toMatch(/session=|mac=/);
+  });
+
   it('keeps unicode metadata', () => {
     expect(parseDappRequestUrl(buildDappRequestUrl(connect({ dapp: { name: '아데나 🙂' } })), NOW).dapp.name).toBe('아데나 🙂');
   });
@@ -268,23 +279,23 @@ describe('parseDappRequestUrl', () => {
   it.todo('malformed percent-encoding in the query should throw INVALID_REQUEST (currently a raw URIError from decodeURIComponent)');
 });
 
+describe('a callback with a fragment', () => {
+  it.each(['https://dapp.example.com/cb#state', 'https://dapp.example.com/cb#', 'myapp://cb?a=1#response=x'])('is refused: %s', (callback) => {
+    expect(() => parseDappRequestUrl(buildDappRequestUrl({ version: 2, id: 'req-1', method: 'connect', callback, dapp: { name: 'Example' } }))).toThrow('callback must not contain a fragment');
+  });
+});
+
 describe('buildCallbackUrl', () => {
   const response = { requestId: 'r', status: DappResponseStatus.SUCCESS, data: { address: 'g1' } };
 
   const decodeResponse = (url: string): unknown =>
-    JSON.parse(decodeBase64Url(decodeURIComponent(/response=([^#&]+)/.exec(url)?.[1] ?? '')));
+    JSON.parse(decodeBase64Url(decodeURIComponent(/#response=([^&]+)/.exec(url)?.[1] ?? '')));
 
-  it('appends the response with ? or &', () => {
-    expect(buildCallbackUrl('https://x/cb', response)).toMatch(/^https:\/\/x\/cb\?response=[\w-]+$/);
-    expect(buildCallbackUrl('https://x/cb?a=1', response)).toMatch(/^https:\/\/x\/cb\?a=1&response=/);
-    expect(decodeResponse(buildCallbackUrl('https://x/cb', response))).toEqual(response);
-  });
-
-  it('keeps the fragment after the query', () => {
-    const url = buildCallbackUrl('myapp://cb#state', response);
-
-    expect(url).toMatch(/^myapp:\/\/cb\?response=[\w-]+#state$/);
-    expect(buildCallbackUrl('myapp://cb#', response)).toMatch(/#$/);
+  it('puts the response in the fragment and leaves the query untouched', () => {
+    expect(buildCallbackUrl('https://x/cb', response)).toMatch(/^https:\/\/x\/cb#response=[\w-]+$/);
+    expect(buildCallbackUrl('https://x/cb?a=1&response=theirs', response)).toMatch(/^https:\/\/x\/cb\?a=1&response=theirs#response=[\w-]+$/);
+    expect(buildCallbackUrl('myapp://cb', response)).toMatch(/^myapp:\/\/cb#response=[\w-]+$/);
+    expect(decodeResponse(buildCallbackUrl('https://x/cb?a=1', response))).toEqual(response);
   });
 });
 

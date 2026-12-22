@@ -1,6 +1,6 @@
 import { REMOTE_RESOURCES } from '../config/endpoints';
 import { FEATURES } from '../config/features';
-import { isAnswerPinned } from '../deeplink/callback-delivery';
+import { connectRecipientOf, isAnswerPinned } from '../deeplink/callback-delivery';
 import { MonotonicClock } from '../infrastructure/clock/monotonic-clock';
 import { GnoswapApiClient } from '../infrastructure/http/gnoswap-api.client';
 import { FetchHttpClient, HttpClient } from '../infrastructure/http/http-client';
@@ -21,6 +21,7 @@ import { StorageCloudBackupStateRepository } from '../repositories/cloud-backup/
 import { CloudBackupProvider, CloudBackupStore } from '../repositories/cloud-backup/cloud-backup-store';
 import { NativeCloudBackupStore } from '../repositories/cloud-backup/native-cloud-backup-store';
 import { StorageConnectedAppRepository } from '../repositories/connected-app.repository';
+import { StorageDeepLinkSessionRepository } from '../repositories/deep-link-session.repository';
 import { StorageFavoriteRepository } from '../repositories/favorite.repository';
 import { DexMarketDataRepository, MarketDataRepository } from '../repositories/market-data.repository';
 import { StorageNetworkRepository } from '../repositories/network.repository';
@@ -286,6 +287,8 @@ export const createContainer = (infra: Infrastructure, overrides: Partial<Servic
         ),
         isAnswerPinned,
         () => ledgerService.available,
+        new StorageDeepLinkSessionRepository(keyValueStore),
+        connectRecipientOf,
       ),
     preferenceService: overrides.preferenceService ?? new PreferenceService(preferenceRepository),
     favoriteService: overrides.favoriteService ?? new FavoriteService(new StorageFavoriteRepository(keyValueStore)),
