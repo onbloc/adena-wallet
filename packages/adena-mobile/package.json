@@ -119,6 +119,7 @@
       "modulesProvider": {
         "AdenaCloudBackup": "AdenaCloudBackup",
         "AdenaLaunchNotification": "AdenaLaunchNotification",
+        "AdenaMonotonicClock": "AdenaMonotonicClock",
         "AdenaQrImageScanner": "AdenaQrImageScanner",
         "AdenaSecureClipboard": "AdenaSecureClipboard",
         "AdenaStrictHttp": "AdenaStrictHttp"
