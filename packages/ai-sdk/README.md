@@ -1,0 +1,81 @@
+# @adena-wallet/ai-sdk
+
+Client for the [Onbloc AI service](https://github.com/onbloc/onbloc-ai-service) and the
+list of wallet actions the AI may request. It is a private workspace package.
+
+It has no UI, holds no keys and never signs. The wallet injects storage, signing and the
+action handlers, and the dependency only goes `adena-extension -> ai-sdk`. The lint config
+blocks React, browser extension APIs and the GPL packages of this repository.
+
+## Usage
+
+```ts
+import { createAdenaAi } from '@adena-wallet/ai-sdk';
+
+const ai = createAdenaAi({
+  baseUrl: 'https://aiagent.dev.onbloc.xyz',
+  origin: location.origin, // must be on the service's allow list
+  tokenStore, // e.g. chrome.storage.session; clear it when the wallet locks
+  signLogin, // signs the checked sign/MsgSignData login document
+  handlers: { requestTransaction }, // opens the approval screen
+});
+
+// `owner` holds the funds and chats, `signer` is the key's own address.
+const identity = { chainId: 'onyx-1', owner: address, signer: address };
+
+for await (const event of ai.chat.send(identity, { text: 'What is my balance?' })) {
+  if (event.type === 'messages') render(event.messages);
+}
+```
+
+- `ai.chat`: `send`, `resume`, `cancel`
+- `ai.threads`: `list`, `getMessages`, `rename`, `delete`
+- `ai.getRunLimits`, `ai.signIn`, `ai.signOut`, `ai.execute`
+
+A message is never sent twice after a lost response, because an accepted run counts
+against the daily limit. When an `AiServiceError` has `runMayExist`, reload the thread
+before offering to send again. After a disconnect the stream continues by itself. Store
+the `run` event to `resume` after the screen was closed. When `end` has `needsReload`, part
+of the answer did not arrive, so load the thread with `getMessages`.
+
+`signOut(identity)` deletes that account's token. `signOut()` stops every login in flight
+but leaves the token store to the host. Both only reach work of the same `AdenaAi`
+instance, so call them in every page or worker that has one.
+
+## Wallet actions
+
+`actionDefinitions` in [`src/actions/registry.ts`](src/actions/registry.ts) lists every
+action. `ai.execute` refuses unknown names, versions and fields, and actions the wallet did
+not implement.
+
+| Action | What it does |
+| ------ | ------------ |
+| `requestTransaction` | Asks the wallet to approve and send `/bank.MsgSend` and `/vm.m_call` messages |
+
+A `proposal` message only describes a transaction. Call `ai.execute` when the user clicks:
+
+```ts
+if (message.kind === 'proposal' && message.proposal.status === 'valid') {
+  await ai.execute(identity, {
+    name: 'requestTransaction',
+    version: 1,
+    params: message.proposal.request,
+  });
+}
+```
+
+The handler must check the request again with `parseTransactionRequest` and
+`assertTransactionRequestUsable` where it is received and right before signing.
+
+To add an action, add its definition to the registry and its handler to the wallet.
+
+Session accounts use the same action with a different `signer`. The service cannot sign
+them in yet, so `signIn` refuses them with `unsupported_account`.
+
+## Development
+
+```
+pnpm --filter @adena-wallet/ai-sdk test
+pnpm --filter @adena-wallet/ai-sdk lint
+pnpm --filter @adena-wallet/ai-sdk build
+```

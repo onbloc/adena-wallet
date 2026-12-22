@@ -1,0 +1,73 @@
+import { ActionRequest, executeAction } from '../actions/execute';
+import { ActionName, ActionResult, WalletActionHandlers } from '../actions/registry';
+import { createWalletAuth, SignLogin, TokenStore, WalletAuth } from '../auth/wallet-auth';
+import { WalletIdentity } from '../identity';
+import { createHttpTransport, FetchLike } from '../transport/http';
+import { ChatClient, createChatClient } from './chat';
+import { createThreadsClient, getRunLimits, RunLimits, ThreadsClient } from './threads';
+
+export interface AdenaAiOptions {
+  /** https URL of the AI service (http only for localhost). */
+  baseUrl: string;
+  /** Origin the browser sends with requests, e.g. `chrome-extension://<id>`. */
+  origin: string;
+  tokenStore: TokenStore;
+  /** Signs the login document. The key never enters this package. */
+  signLogin: SignLogin;
+  /** The wallet functions this host implements; a missing one is refused. */
+  handlers: WalletActionHandlers;
+  /** Must support streamed response bodies. */
+  fetch?: FetchLike;
+  now?: () => number;
+  assistantId?: string;
+  requestTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
+  reconnectDelaysMs?: readonly number[];
+}
+
+export interface AdenaAi {
+  chat: ChatClient;
+  threads: ThreadsClient;
+  signIn: WalletAuth['signIn'];
+  signOut: WalletAuth['signOut'];
+  getRunLimits(identity: WalletIdentity, signal?: AbortSignal): Promise<RunLimits>;
+  /** Runs a registered wallet action. See `executeAction` for when to call it. */
+  execute<Name extends ActionName>(
+    identity: WalletIdentity,
+    request: ActionRequest & { name: Name | string },
+  ): Promise<ActionResult<Name>>;
+}
+
+export const createAdenaAi = (options: AdenaAiOptions): AdenaAi => {
+  const now = options.now ?? Date.now;
+  const http = createHttpTransport({
+    baseUrl: options.baseUrl,
+    // Bound to the global: a bare reference throws "Illegal invocation" in browsers.
+    fetch: options.fetch ?? ((input, init): Promise<Response> => globalThis.fetch(input, init)),
+    now,
+    requestTimeoutMs: options.requestTimeoutMs ?? 30_000,
+    streamIdleTimeoutMs: options.streamIdleTimeoutMs ?? 30_000,
+  });
+  const auth = createWalletAuth({
+    http,
+    origin: options.origin,
+    tokenStore: options.tokenStore,
+    signLogin: options.signLogin,
+    now,
+  });
+
+  const ai: AdenaAi = {
+    chat: createChatClient({
+      http,
+      auth,
+      assistantId: options.assistantId ?? 'gnoland',
+      reconnectDelaysMs: options.reconnectDelaysMs ?? [500, 1_000, 2_000, 4_000, 8_000],
+    }),
+    threads: createThreadsClient(http, auth),
+    signIn: auth.signIn,
+    signOut: auth.signOut,
+    getRunLimits: (identity, signal) => getRunLimits(http, auth, identity, signal),
+    execute: (identity, request) => executeAction(options.handlers, request, { identity, now: now() }),
+  };
+  return ai;
+};

@@ -33,6 +33,9 @@ importers:
 
   packages/adena-extension:
     dependencies:
+      '@adena-wallet/ai-sdk':
+        specifier: workspace:*
+        version: link:../ai-sdk
       '@adena-wallet/sdk':
         specifier: workspace:*
         version: link:../sdk
@@ -302,6 +305,39 @@ importers:
       crypto-js:
         specifier: 4.2.0
         version: 4.2.0
+      eslint:
+        specifier: 10.16.0
+        version: 10.16.0(supports-color@7.2.0)
+      eslint-plugin-simple-import-sort:
+        specifier: 14.0.0
+        version: 14.0.0(eslint@10.16.0(supports-color@7.2.0))
+      tsdown:
+        specifier: 0.23.8
+        version: 0.23.8(@arethetypeswrong/core@0.18.2)(oxc-resolver@11.21.2)(typescript@6.0.3)(unrun@0.2.34(@emnapi/core@1.11.0)(@emnapi/runtime@1.11.0))
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      typescript-eslint:
+        specifier: 8.74.0
+        version: 8.74.0(eslint@10.16.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
+      typescript-native:
+        specifier: npm:typescript@7.0.2
+        version: typescript@7.0.2
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1(@noble/hashes@2.4.0))(vite@8.4.1(@types/node@26.6.11)(terser@5.46.1)(yaml@2.9.1))
+
+  packages/ai-sdk:
+    devDependencies:
+      '@eslint/js':
+        specifier: 10.0.1
+        version: 10.0.1(eslint@10.16.0(supports-color@7.2.0))
+      '@stylistic/eslint-plugin':
+        specifier: 5.10.0
+        version: 5.10.0(eslint@10.16.0(supports-color@7.2.0))
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       eslint:
         specifier: 10.16.0
         version: 10.16.0(supports-color@7.2.0)

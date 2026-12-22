@@ -1,0 +1,168 @@
+import { identityKey } from '../identity';
+import { challengeFor, identity, MemoryTokenStore, NOW, ORIGIN, OTHER, OWNER } from '../testing/fixtures';
+import { AiServiceError } from '../transport/errors';
+import { HttpTransport } from '../transport/http';
+import { createWalletAuth, LoginProof, WalletAuth } from './wallet-auth';
+
+const proof: LoginProof = { signed: {}, signature: { pubKey: {}, signature: 'sig' } };
+
+const setup = (challenge: Record<string, unknown> = challengeFor(OWNER)): {
+  auth: WalletAuth;
+  json: ReturnType<typeof vi.fn>;
+  signLogin: ReturnType<typeof vi.fn>;
+  store: MemoryTokenStore;
+  clock: { now: number };
+} => {
+  let issued = 0;
+  const json = vi.fn(async (path: string) => path === '/auth/challenge'
+    ? challenge
+    : { access_token: `token-${++issued}`, token_type: 'Bearer', expires_in: 3600 });
+  const signLogin = vi.fn().mockResolvedValue(proof);
+  const store = new MemoryTokenStore();
+  const clock = { now: NOW };
+  const auth = createWalletAuth({
+    http: { json } as unknown as HttpTransport,
+    origin: ORIGIN,
+    tokenStore: store,
+    signLogin,
+    now: () => clock.now,
+  });
+  return { auth, json, signLogin, store, clock };
+};
+
+const unauthorized = new AiServiceError('unauthorized', 'expired', { status: 401 });
+
+describe('createWalletAuth', () => {
+  it('signs the checked challenge and sends the proof', async () => {
+    const { auth, json, signLogin } = setup();
+    await expect(auth.withToken(identity, async token => token)).resolves.toBe('token-1');
+    expect(signLogin).toHaveBeenCalledExactlyOnceWith(
+      {
+        chainId: 'onyx-1',
+        signer: OWNER,
+        data: `Sign in to Onbloc AI Service at ${ORIGIN}. Nonce: 00`,
+        origin: ORIGIN,
+        purpose: 'auth/SignIn',
+      },
+      identity,
+    );
+    expect(json).toHaveBeenLastCalledWith('/auth/verify', {
+      method: 'POST',
+      body: { challenge_id: 'challenge', proof },
+    });
+  });
+
+  it.each([
+    ['signer', OTHER],
+    ['chain_id', 'gnoland-1'],
+    ['origin', 'https://evil.example'],
+    ['purpose', 'tx/Approve'],
+    ['data', ''],
+    ['data', 'x'.repeat(1025)],
+    ['challenge_id', null],
+  ])('does not sign a challenge with a wrong %s', async (field, value) => {
+    const { auth, signLogin } = setup({ ...challengeFor(OWNER), [field]: value });
+    await expect(auth.signIn(identity)).rejects.toMatchObject({ kind: 'invalid_response' });
+    expect(signLogin).not.toHaveBeenCalled();
+  });
+
+  it('refuses a session account before any request', async () => {
+    const { auth, json } = setup();
+    await expect(auth.signIn({ ...identity, signer: OTHER }))
+      .rejects.toMatchObject({ kind: 'unsupported_account' });
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it('shares one login between callers and reuses the token until it nearly expires', async () => {
+    const { auth, signLogin, clock } = setup();
+    await Promise.all([auth.signIn(identity), auth.signIn(identity)]);
+    await auth.signIn(identity);
+    expect(signLogin).toHaveBeenCalledTimes(1);
+    clock.now += 3600_000 - 30_000;
+    await auth.signIn(identity);
+    expect(signLogin).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a shared login alive when one caller aborts', async () => {
+    const { auth, signLogin } = setup();
+    const controller = new AbortController();
+    const aborted = auth.signIn(identity, controller.signal);
+    const kept = auth.signIn(identity);
+    controller.abort();
+    await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(kept).resolves.toBeUndefined();
+    expect(signLogin).toHaveBeenCalledTimes(1);
+  });
+
+  it('signs in again once after a 401', async () => {
+    const { auth, signLogin } = setup();
+    const call = vi.fn().mockRejectedValueOnce(unauthorized).mockResolvedValue('ok');
+    await expect(auth.withToken(identity, call)).resolves.toBe('ok');
+    expect(call.mock.calls).toEqual([['token-1'], ['token-2']]);
+    expect(signLogin).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after a second 401', async () => {
+    const { auth } = setup();
+    const call = vi.fn().mockRejectedValue(unauthorized);
+    await expect(auth.withToken(identity, call)).rejects.toBe(unauthorized);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not sign in again when a request gets a 401 after signing out', async () => {
+    const { auth, signLogin, store } = setup();
+    const call = vi.fn(async () => {
+      await auth.signOut(identity);
+      throw unauthorized;
+    });
+    await expect(auth.withToken(identity, call)).rejects.toMatchObject({ kind: 'signed_out' });
+    expect(signLogin).toHaveBeenCalledTimes(1);
+    expect(store.tokens.size).toBe(0);
+  });
+
+  it('does not sign in when signed out while the token was read', async () => {
+    const { auth, signLogin } = setup();
+    const login = auth.signIn(identity);
+    await auth.signOut(identity);
+    await expect(login).rejects.toMatchObject({ kind: 'signed_out' });
+    expect(signLogin).not.toHaveBeenCalled();
+  });
+
+  it.each(['/auth/verify', 'set'])('leaves no token when signed out during %s', async (step) => {
+    const { auth, json, store } = setup();
+    if (step === 'set') {
+      const set = store.set.bind(store);
+      store.set = async (key, token): Promise<void> => {
+        await auth.signOut(identity);
+        await set(key, token);
+      };
+    }
+    else {
+      const respond = json.getMockImplementation() as (path: string) => Promise<unknown>;
+      json.mockImplementation(async (path: string) => {
+        if (path === step) await auth.signOut(identity);
+        return respond(path);
+      });
+    }
+    await expect(auth.signIn(identity)).rejects.toMatchObject({ kind: 'signed_out' });
+    expect(store.tokens.size).toBe(0);
+  });
+
+  it.each([
+    ['the account', identity],
+    ['every account', undefined],
+  ])('does not store a token after signing out %s mid-login', async (_, target) => {
+    const { auth, signLogin, store, json } = setup();
+    let finish: (value: LoginProof) => void = () => undefined;
+    signLogin.mockReturnValue(new Promise<LoginProof>((resolve) => {
+      finish = resolve;
+    }));
+    const login = auth.signIn(identity);
+    await vi.waitFor(() => expect(signLogin).toHaveBeenCalled());
+    await auth.signOut(target);
+    finish(proof);
+    await expect(login).rejects.toMatchObject({ kind: 'signed_out' });
+    expect(store.tokens.has(identityKey(identity))).toBe(false);
+    expect(json).toHaveBeenCalledTimes(1);
+  });
+});

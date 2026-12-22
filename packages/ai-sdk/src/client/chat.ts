@@ -1,0 +1,300 @@
+import { AuthSession, WalletAuth } from '../auth/wallet-auth';
+import { asRecord } from '../guards';
+import { WalletIdentity } from '../identity';
+import { sleep, throwIfAborted } from '../transport/abort';
+import { AiServiceError } from '../transport/errors';
+import { HttpTransport, pathSegment } from '../transport/http';
+import { parseSse, SseEvent } from '../transport/sse';
+import { ChatMessage, MessageAccumulator } from './messages';
+
+export type RunEndStatus = 'success' | 'error' | 'interrupted';
+
+export type ChatEvent
+  = | { type: 'thread'; threadId: string }
+    /** Store the run id: `resume` needs it after the screen was closed. */
+    | { type: 'run'; threadId: string; runId: string }
+    /** The whole visible conversation so far, not a delta. */
+    | { type: 'messages'; messages: ChatMessage[] }
+    | { type: 'reconnecting'; attempt: number }
+    /** With `needsReload`, part of the answer did not arrive: load the thread's messages. */
+    | { type: 'end'; status: RunEndStatus; needsReload: boolean };
+
+export interface SendMessageParams {
+  text: string;
+  /** Omit to start a new thread. */
+  threadId?: string;
+  /** Locale and IANA time zone hints for the answer. */
+  locale?: string;
+  timezone?: string;
+}
+
+export interface RunReference {
+  threadId: string;
+  runId: string;
+}
+
+export interface ChatClient {
+  /**
+   * Sends one message and streams the answer. It is never repeated after a lost
+   * response, because an accepted run counts against the daily limit. Aborting
+   * `signal` only stops listening; call `cancel` to stop the run.
+   */
+  send(
+    identity: WalletIdentity,
+    params: SendMessageParams,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatEvent, void, undefined>;
+  /** Follows a run again. If it ended meanwhile only `end` arrives, so reload the thread then. */
+  resume(
+    identity: WalletIdentity,
+    run: RunReference,
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatEvent, void, undefined>;
+  cancel(identity: WalletIdentity, run: RunReference, signal?: AbortSignal): Promise<void>;
+}
+
+export interface ChatClientOptions {
+  http: HttpTransport;
+  auth: WalletAuth;
+  assistantId: string;
+  /** Waits before each reconnect; its length is the number of attempts in a row. */
+  reconnectDelaysMs: readonly number[];
+}
+
+const TITLE_LENGTH = 60;
+
+const titleOf = (text: string): string => {
+  const characters = Array.from(text.replace(/\s+/g, ' ').trim());
+  return characters.length > TITLE_LENGTH
+    ? `${characters.slice(0, TITLE_LENGTH - 1).join('')}…`
+    : characters.join('');
+};
+
+const runPath = ({ threadId, runId }: RunReference): string =>
+  `/threads/${pathSegment(threadId)}/runs/${pathSegment(runId)}`;
+
+const parseData = (event: SseEvent): unknown => {
+  if (event.data === '') return null;
+  try {
+    return JSON.parse(event.data) as unknown;
+  }
+  catch (cause) {
+    throw new AiServiceError('invalid_response', 'The AI service sent an invalid event', { cause });
+  }
+};
+
+/** Ids look like `<run>_event_<sequence>`. */
+const sequenceOf = (id: string | null): number | null => {
+  const match = id === null ? null : /_event_(\d+)$/.exec(id);
+  return match ? Number(match[1]) : null;
+};
+
+const toEndStatus = (status: unknown): RunEndStatus | null => {
+  switch (status) {
+    case 'success':
+    case 'interrupted':
+      return status;
+    case 'error':
+    case 'timeout':
+      return 'error';
+    default:
+      return null;
+  }
+};
+
+const isRetryable = (error: unknown): boolean =>
+  error instanceof AiServiceError && (error.kind === 'network' || error.kind === 'unavailable');
+
+const withRunMayExist = (error: unknown): unknown => {
+  if (!(error instanceof AiServiceError) || error.runMayExist) return error;
+  const { kind, message, status, retryAfterSeconds } = error;
+  return new AiServiceError(kind, message, { status, retryAfterSeconds, runMayExist: true, cause: error });
+};
+
+export const createChatClient = (options: ChatClientOptions): ChatClient => {
+  const { http, auth, assistantId, reconnectDelaysMs } = options;
+
+  const createThread = async (
+    session: AuthSession,
+    title: string,
+    signal?: AbortSignal,
+  ): Promise<string> => {
+    const thread = asRecord(await session.withToken(
+      token => http.json('/threads', { method: 'POST', body: { metadata: { title } }, token, signal }),
+      signal,
+    ));
+    if (typeof thread?.thread_id !== 'string' || !thread.thread_id) {
+      throw new AiServiceError('invalid_response', 'The AI service did not create a thread');
+    }
+    return thread.thread_id;
+  };
+
+  const finishedStatus = async (
+    session: AuthSession,
+    run: RunReference,
+    signal?: AbortSignal,
+  ): Promise<RunEndStatus | null> => {
+    const record = asRecord(await session.withToken(
+      token => http.json(runPath(run), { token, signal }),
+      signal,
+    ));
+    return toEndStatus(record?.status);
+  };
+
+  async function* follow(
+    identity: WalletIdentity,
+    session: AuthSession,
+    threadId: string,
+    first: { body: AsyncIterable<Uint8Array> } | { runId: string },
+    signal?: AbortSignal,
+  ): AsyncGenerator<ChatEvent, void, undefined> {
+    const accumulator = new MessageAccumulator(identity);
+    let body = 'body' in first ? first.body : null;
+    let runId = 'runId' in first ? first.runId : null;
+    let lastEventId: string | null = null;
+    let lastSequence = -1;
+    let failures = 0;
+
+    while (true) {
+      let failure: unknown = null;
+      let connected = body !== null;
+      const reconnected = !connected;
+      let progressed = false;
+      try {
+        if (!body && runId) {
+          const path = `${runPath({ threadId, runId })}/stream`;
+          const headers: Record<string, string> = lastEventId ? { 'Last-Event-ID': lastEventId } : {};
+          body = await session.withToken(token => http.stream(path, { token, headers, signal }), signal);
+          connected = true;
+        }
+        if (!body) throw new AiServiceError('network', 'The run has no stream');
+        for await (const event of parseSse(body)) {
+          throwIfAborted(signal);
+          // The server replays everything once the last id has left its buffer.
+          const sequence = sequenceOf(event.id);
+          if (sequence !== null) {
+            if (sequence <= lastSequence) continue;
+            if (reconnected && !progressed && lastEventId && sequence > lastSequence + 1) {
+              accumulator.markGap();
+            }
+            lastSequence = sequence;
+            lastEventId = event.id;
+            // Only new events count as progress; an error event without an id does not.
+            progressed = true;
+            failures = 0;
+          }
+          const data = parseData(event);
+          if (event.event === 'metadata') {
+            const metadata = asRecord(data);
+            if (!runId && typeof metadata?.run_id === 'string' && metadata.run_id) {
+              runId = metadata.run_id;
+              yield { type: 'run', threadId, runId };
+            }
+            if (typeof metadata?.attempt === 'number' && metadata.attempt > 1) accumulator.restart();
+          }
+          else if (event.event === 'values') {
+            if (accumulator.applyValues(data)) yield { type: 'messages', messages: accumulator.snapshot() };
+          }
+          else if (event.event === 'messages') {
+            if (accumulator.applyDelta(data)) yield { type: 'messages', messages: accumulator.snapshot() };
+          }
+          else if (event.event === 'end') {
+            // The server sends an `end` without an id instead of the events it no longer has.
+            const needsReload = sequence === null || !accumulator.isSettled;
+            yield { type: 'end', status: toEndStatus(asRecord(data)?.status) ?? 'error', needsReload };
+            return;
+          }
+        }
+      }
+      catch (error) {
+        throwIfAborted(signal);
+        if (!isRetryable(error)) throw withRunMayExist(error);
+        failure = error;
+      }
+
+      // The stream stopped without an `end` event.
+      throwIfAborted(signal);
+      body = null;
+      if (!runId) {
+        throw new AiServiceError('network', 'The connection closed before the run was confirmed', {
+          runMayExist: true,
+          cause: failure,
+        });
+      }
+
+      // A finished run whose events have expired never sends `end`. Ask only
+      // after a stream had nothing new, or replayable text would be skipped.
+      if (reconnected && connected && !progressed) {
+        try {
+          const status = await finishedStatus(session, { threadId, runId }, signal);
+          if (status) {
+            yield { type: 'end', status, needsReload: true };
+            return;
+          }
+        }
+        catch (error) {
+          throwIfAborted(signal);
+          if (!isRetryable(error)) throw withRunMayExist(error);
+          failure = error;
+        }
+      }
+
+      if (failures >= reconnectDelaysMs.length) {
+        throw new AiServiceError('network', 'Lost the connection to the answer', {
+          runMayExist: true,
+          cause: failure,
+        });
+      }
+      const delay = reconnectDelaysMs[failures];
+      failures++;
+      yield { type: 'reconnecting', attempt: failures };
+      await sleep(delay, signal);
+    }
+  }
+
+  const client: ChatClient = {
+    send: async function* (identity, { text, threadId: existingThreadId, locale, timezone }, signal) {
+      if (!text.trim()) throw new AiServiceError('rejected', 'The message is empty');
+      const session = auth.startSession(identity);
+      const threadId = existingThreadId ?? await createThread(session, titleOf(text), signal);
+      if (!existingThreadId) yield { type: 'thread', threadId };
+
+      const path = `/threads/${pathSegment(threadId)}/runs/stream`;
+      const request = {
+        assistant_id: assistantId,
+        input: { messages: [{ type: 'human', content: text }] },
+        context: {
+          account: identity.owner,
+          chain_id: identity.chainId,
+          ...(locale ? { locale } : {}),
+          ...(timezone ? { timezone } : {}),
+        },
+        stream_mode: ['values', 'messages-tuple'],
+        on_disconnect: 'continue',
+      };
+      // Only a 401 is sent again: the server refused it before creating a run.
+      const body = await session.withToken(async (token) => {
+        try {
+          return await http.stream(path, { method: 'POST', body: request, token, signal });
+        }
+        catch (error) {
+          const refused = error instanceof AiServiceError && error.status !== undefined && error.status < 500;
+          throw refused ? error : withRunMayExist(error);
+        }
+      }, signal);
+      yield* follow(identity, session, threadId, { body }, signal);
+    },
+
+    resume: (identity, { threadId, runId }, signal) =>
+      follow(identity, auth.startSession(identity), threadId, { runId }, signal),
+
+    cancel: async (identity, run, signal) => {
+      await auth.withToken(
+        identity,
+        token => http.json(`${runPath(run)}/cancel`, { method: 'POST', token, signal }),
+        signal,
+      );
+    },
+  };
+  return client;
+};
