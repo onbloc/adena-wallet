@@ -62,6 +62,8 @@ const CATCH_UP_MS = 15 * 1000;
 // Hidden for less than this, a page keeps its socket.
 const SUSPEND_MS = 2 * 1000;
 const MAX_SEEN = 200;
+const MIN_ENDING_RETRY_MS = 5 * 1000;
+const MAX_ENDING_RETRY_MS = 5 * 60 * 1000;
 
 const StorageKey = {
   CLIENT: 'adena:mobile:v1:client',
@@ -69,12 +71,18 @@ const StorageKey = {
   PAIRING: 'adena:mobile:v1:pairing',
   CANCELED: 'adena:mobile:v1:canceled',
   REQUESTS: 'adena:mobile:v1:requests',
+  ENDING: 'adena:mobile:v1:ending',
 } as const;
 
 interface SessionKey {
   topic: string;
   key: string;
   expiresAt: number;
+}
+
+// A session over for the page that the wallet still has to be told about.
+interface StoredEnding extends SessionKey {
+  relayUrl: string;
 }
 
 interface StoredSession extends SessionKey {
@@ -150,6 +158,9 @@ export class AdenaMobile {
   private catchUpUntil = 0;
   // When the running timer is due.
   private wakeAt: number | null = null;
+  private readonly ending = new Map<string, Promise<boolean>>();
+  private endingTimer: ReturnType<typeof setTimeout> | null = null;
+  private endingDelay = MIN_ENDING_RETRY_MS;
   private connecting: Deferred<MobileAccount> | null = null;
   private readonly waiting = new Map<string, Deferred<WalletResponse>>();
   private readonly listeners = new Set<(state: MobileState) => void>();
@@ -186,8 +197,7 @@ export class AdenaMobile {
     this.catchUpUntil = Date.now() + CATCH_UP_MS;
     this.stopListening = this.listen();
     this.update();
-    // Approved before the reload, but the wallet may not have been told.
-    this.canceled.forEach(pairing => pairing.session && this.closeCanceled(pairing, pairing.session));
+    this.sendEndings().catch(() => undefined);
   }
 
   /** Closes the connection to the relay and forgets nothing: `start` picks the session up again. */
@@ -206,6 +216,13 @@ export class AdenaMobile {
       clearTimeout(this.timer);
       this.timer = null;
     }
+
+    if (this.endingTimer) {
+      clearTimeout(this.endingTimer);
+      this.endingTimer = null;
+    }
+
+    this.ending.clear();
 
     const error = new AdenaMobileError(AdenaMobileErrorCode.CANCELED, 'The page stopped waiting for Adena');
 
@@ -301,19 +318,21 @@ export class AdenaMobile {
     const { pairing } = this;
 
     if (pairing) {
-      if (pairing.ready) {
+      if (pairing.session) {
+        this.endInWallet(pairing.session);
+      }
+      else if (pairing.ready) {
         this.canceled = [...this.canceled, pairing];
       }
 
       this.endPairing(pairing.id, new AdenaMobileError(AdenaMobileErrorCode.CANCELED, 'The connection was canceled'));
-
-      if (pairing.session) {
-        this.closeCanceled(pairing, pairing.session);
-      }
     }
   }
 
-  /** Ends the session on both sides. */
+  /**
+   * Ends the session on both sides. The page is disconnected at once; it rejects with `DISCONNECT_PENDING` while the
+   * wallet could not be told, which is tried again by itself and by another call.
+   */
   async disconnect(): Promise<void> {
     this.start();
     this.cancelConnect();
@@ -321,8 +340,12 @@ export class AdenaMobile {
     const session = this.session;
 
     if (session) {
+      this.endInWallet(session);
       this.endSession('The page disconnected from Adena');
-      await this.sendSessionDelete(session);
+    }
+
+    if (!await this.sendEndings()) {
+      throw new AdenaMobileError(AdenaMobileErrorCode.DISCONNECT_PENDING, 'Disconnected here, but Adena could not be told yet');
     }
   }
 
@@ -485,28 +508,12 @@ export class AdenaMobile {
     const session = message.response.status === 'success' ? this.sessionKeyOf(pairing, message) : null;
 
     if (session) {
-      this.closeCanceled(pairing, session);
-    }
-    else {
-      this.forgetCanceled(pairing.id);
+      this.endInWallet(session);
     }
 
-    return true;
-  }
-
-  // Kept with its session until the wallet is told, so a reload in between does not leave the session open.
-  private closeCanceled(pairing: StoredPairing, session: SessionKey): void {
-    this.canceled = this.canceled.map(item => (item.id === pairing.id ? { ...item, session } : item));
+    this.canceled = this.canceled.filter(({ id }) => id !== pairing.id);
     this.update();
-    this.sendSessionDelete(session).then(() => this.forgetCanceled(pairing.id), () => undefined);
-  }
-
-  private forgetCanceled(id: string): void {
-    // Stopped meanwhile: the next start sends it.
-    if (this.relay) {
-      this.canceled = this.canceled.filter(pairing => pairing.id !== id);
-      this.update();
-    }
+    return true;
   }
 
   private sessionKeyOf(pairing: StoredPairing, { publicKey, expiresAt }: Extract<WalletMessage, { type: 'pair_response' }>): SessionKey | null {
@@ -543,7 +550,7 @@ export class AdenaMobile {
     }
 
     if (typeof data?.address !== 'string' || typeof data.chainId !== 'string') {
-      this.sendSessionDelete(key).catch(() => undefined);
+      this.endInWallet(key);
       this.endPairing(pairing.id, new AdenaMobileError(AdenaMobileErrorCode.RELAY_ERROR, 'Adena sent no account'));
       return true;
     }
@@ -568,7 +575,7 @@ export class AdenaMobile {
     // A copy of this tab may have stored the very same session first.
     if (previous && previous.topic !== session.topic) {
       this.dropRequests('Another connection replaced this one');
-      this.sendSessionDelete(previous).catch(() => undefined);
+      this.endInWallet(previous);
     }
 
     this.update();
@@ -649,15 +656,66 @@ export class AdenaMobile {
       .forEach(request => this.endRequest(request.id, new AdenaMobileError(AdenaMobileErrorCode.NOT_CONNECTED, reason)));
   }
 
-  private async sendSessionDelete({ key, topic, expiresAt }: SessionKey): Promise<void> {
-    const now = Date.now();
+  // Stored first, so neither a failure nor a reload leaves the wallet connected.
+  private endInWallet({ topic, key, expiresAt }: SessionKey): void {
+    this.saveEndings([...this.readEndings().filter(item => item.topic !== topic), { topic, key, expiresAt, relayUrl: this.relayUrl }]);
+    this.sendEndings().catch(() => undefined);
+  }
 
-    if (expiresAt > now) {
-      const message = { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomKey()).slice(0, 32) };
+  // Shared by the tabs, like the session: the one that ended it may be closed.
+  private readEndings(): StoredEnding[] {
+    return (readJson<StoredEnding[]>(this.shared, StorageKey.ENDING) ?? []).filter(({ expiresAt }) => expiresAt > Date.now());
+  }
 
-      // Unsent, it only leaves a dead entry in the wallet's list of apps.
-      await this.relay?.publish(topic, sealRelayMessage(hexToBytes(key), message), sessionDeleteTtl(expiresAt, now)).catch(() => undefined);
+  private saveEndings(endings: StoredEnding[]): void {
+    writeJson(this.shared, StorageKey.ENDING, endings.length > 0 ? endings : null);
+  }
+
+  // Whether the relay took every session_delete.
+  private async sendEndings(): Promise<boolean> {
+    const endings = this.readEndings().filter(({ relayUrl }) => relayUrl === this.relayUrl);
+    const sent = await Promise.all(endings.map((ending) => {
+      const sending = this.ending.get(ending.topic) ?? this.sendSessionDelete(ending);
+
+      this.ending.set(ending.topic, sending);
+      return sending;
+    }));
+
+    return !sent.includes(false);
+  }
+
+  private async sendSessionDelete({ key, topic, expiresAt }: SessionKey): Promise<boolean> {
+    const message = { type: RelayMessageType.SESSION_DELETE, id: bytesToHex(randomKey()).slice(0, 32) };
+    const { relay } = this;
+
+    try {
+      await this.publish(topic, sealRelayMessage(hexToBytes(key), message), sessionDeleteTtl(expiresAt, Date.now()));
+      this.saveEndings(this.readEndings().filter(item => item.topic !== topic));
+      this.endingDelay = MIN_ENDING_RETRY_MS;
+      return true;
     }
+    catch {
+      return false;
+    }
+    finally {
+      // Stopped meanwhile: the next start sends what is left.
+      if (this.relay && this.relay === relay) {
+        this.ending.delete(topic);
+        this.scheduleEndings();
+      }
+    }
+  }
+
+  private scheduleEndings(): void {
+    if (this.endingTimer || !this.readEndings().some(({ relayUrl, topic }) => relayUrl === this.relayUrl && !this.ending.has(topic))) {
+      return;
+    }
+
+    this.endingTimer = setTimeout(() => {
+      this.endingTimer = null;
+      this.sendEndings().catch(() => undefined);
+    }, this.endingDelay);
+    this.endingDelay = Math.min(this.endingDelay * 2, MAX_ENDING_RETRY_MS);
   }
 
   private publish(topic: string, message: string, ttl: number, prompt = false): Promise<void> {
@@ -712,6 +770,7 @@ export class AdenaMobile {
   private resume(): void {
     this.catchUp(Date.now());
     this.update();
+    this.sendEndings().catch(() => undefined);
   }
 
   private catchUp(now: number): void {

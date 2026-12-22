@@ -327,6 +327,63 @@ describe('AdenaMobile', () => {
       expect(create().getState().status).toBe('disconnected');
     });
 
+    it('keeps telling the wallet after the relay refused the disconnect', async () => {
+      const client = create();
+      const ended = (): number => wallet.requests().filter(({ type }) => type === 'session_delete').length;
+
+      await connect(client);
+      relay.failPublish = 'storage_full';
+      await expect(codeOf(client.disconnect())).resolves.toBe('DISCONNECT_PENDING');
+      expect(client.getState().status).toBe('disconnected');
+      await expect(codeOf(client.disconnect())).resolves.toBe('DISCONNECT_PENDING');
+
+      relay.failPublish = null;
+      expect(ended()).toBe(0);
+      await expect(codeOf(client.disconnect())).resolves.toBe('resolved');
+      expect(ended()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(ended()).toBe(1);
+      expect(storage.getItem('adena:mobile:v1:ending')).toBeNull();
+    });
+
+    it.each([
+      ['by itself', false],
+      ['on the next visit, in another tab', true],
+    ])('tells the wallet %s once the relay is back', async (_, revisit) => {
+      const client = create();
+
+      await connect(client);
+      relay.failPublish = 'rate_limited';
+      client.disconnect().catch(() => undefined);
+      await flush();
+
+      if (revisit) {
+        client.stop();
+        await vi.advanceTimersByTimeAsync(60_000);
+      }
+
+      relay.failPublish = null;
+
+      if (revisit) {
+        create().start();
+      }
+
+      await vi.advanceTimersByTimeAsync(revisit ? 1 : 6_000);
+      expect(wallet.requests()).toMatchObject([{ type: 'session_delete' }]);
+    });
+
+    it('gives up telling the wallet once the session expired', async () => {
+      const client = create();
+
+      await connect(client);
+      relay.failPublish = 'storage_full';
+      client.disconnect().catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(7 * 24 * 60 * 60_000 + 1_000);
+      relay.failPublish = null;
+      await expect(codeOf(client.disconnect())).resolves.toBe('resolved');
+      expect(wallet.requests()).toEqual([]);
+    });
+
     it('tells the wallet when the page disconnects', async () => {
       const client = create();
 

@@ -12,6 +12,8 @@ export const AdenaMobileErrorCode = {
   REQUEST_EXPIRED: 'REQUEST_EXPIRED',
   /** `connect` was canceled by the page, or replaced by a later `connect`. */
   CANCELED: 'CANCELED',
+  /** `disconnect` ended the session here, but the relay has not taken the message for the wallet yet. It is sent again. */
+  DISCONNECT_PENDING: 'DISCONNECT_PENDING',
 } as const;
 
 export type AdenaMobileErrorCode = (typeof AdenaMobileErrorCode)[keyof typeof AdenaMobileErrorCode];

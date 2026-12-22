@@ -546,7 +546,7 @@ Answers come back over an end-to-end encrypted relay in both cases, so the page 
 - `connect({ chainId? })` resolves once the user approves. `cancelConnect()` stops waiting; a connection the wallet approves after that is ended, also after a reload of the tab. A pairing is valid for 5 minutes, a session for 7 days.
 - `signTransaction(params, options?)`, `signAndBroadcast(params, options?)` take `{ messages, memo?, gasWanted?, gasFee? }`; Adena estimates the fee when it is left out.
 - `signArbitrary({ data, purpose, signer? }, options?)` returns the same proof as the extension, with another origin (below).
-- `disconnect()` ends the session on both sides.
+- `disconnect()` ends the session on both sides. The page is disconnected at once. If the wallet could not be told, it rejects with `DISCONNECT_PENDING`; the SDK tries again while the page is open and on later visits, and so does another `disconnect()`.
 - `getState()` returns the same object until something changes, for `useSyncExternalStore`.
 - `onResumedAnswer(listener)` gets answers to requests made before the page was reloaded, which a phone browser may do while Adena is in front.
 - `options.expiresInMs` is how long the user has to answer: 5 minutes by default, 23 hours 55 minutes at most.
