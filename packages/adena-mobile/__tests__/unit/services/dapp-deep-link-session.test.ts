@@ -700,3 +700,90 @@ describe('app-scheme connect', () => {
     expectNothingSaved(env);
   });
 });
+
+// Protocol v1 recorded a deep link outcome under the origin and id alone.
+describe('records written by protocol v1', () => {
+  const legacy = (record: object, key: StorageKey = StorageKey.PROCESSED_DAPP_REQUESTS) => async () => {
+    const env = await setup();
+    const session = connectSession(env.service, CALLBACK);
+
+    env.keyValueStore.setString(key, JSON.stringify([
+      ...JSON.parse(env.keyValueStore.getString(key) ?? '[]'),
+      { key: `${ORIGIN}\nreq-1`, at: Date.now(), ...record },
+    ]));
+
+    return { ...env, session };
+  };
+  const PENDING = { state: 'pending', tx: { hash: 'V1HASH' }, chainId: 'gnoland-1', error: { code: 'TRANSACTION_PENDING', message: 'The transaction was sent but not confirmed yet' } };
+
+  it.each<[string, object, StorageKey]>([
+    ['a pending broadcast', PENDING, StorageKey.PROCESSED_DAPP_REQUESTS],
+    ['an interrupted approval', { state: 'in_progress', tx: { hash: 'V1HASH' }, chainId: 'gnoland-1' }, StorageKey.PROCESSED_DAPP_REQUESTS],
+    ['a sent transaction', { state: 'done', tx: { hash: 'V1HASH' } }, StorageKey.PROCESSED_DAPP_REQUESTS],
+    ['a rejection', { state: 'failed', error: { code: 'USER_REJECTED', message: 'User rejected the request' } }, StorageKey.PROCESSED_DAPP_REJECTIONS],
+  ])('never signs again after %s, and tells nothing about it', async (_, record, key) => {
+    const { service, session, parseTx, gno } = await legacy(record, key)();
+    const request = parseTx(session);
+
+    expect(service.isProcessed(request)).toBe(true);
+    expect(readAnswer(service.answerDuplicate(request))).toEqual({
+      requestId: 'req-1', status: 'failure', error: { code: 'DUPLICATE_REQUEST', message: 'This request was already answered.' },
+    });
+    expect(service.broadcastOf(request)).toBeUndefined();
+    await expect(async () => {
+      const context = service.resolveContext(request);
+
+      await service.approveTransaction(request, context, await service.prepareTransaction(request, context));
+    }).rejects.toMatchObject({ code: 'DUPLICATE_REQUEST' });
+    expect(gno.state.broadcasts).toEqual([]);
+  });
+
+  it('blocks a signature for the same id too, and lets another id through', async () => {
+    const { service, session, parseSign, parseTx } = await legacy(PENDING)();
+
+    expect(service.isProcessed(parseSign(session))).toBe(true);
+    expect(service.isProcessed(parseTx(session, { id: 'req-2' }))).toBe(false);
+  });
+
+  it('keeps an unverified request from learning about them', async () => {
+    const { service, parseTx } = await legacy(PENDING)();
+
+    expect(service.isProcessed(parseTx())).toBe(false);
+  });
+
+  it('does not let a connect of this version block a transaction with its id', async () => {
+    const { service, parseTx } = await setup();
+    const session = connectSession(service, CALLBACK);
+    const connect = service.parseRequestUrl(buildDappRequestUrl(payload()));
+    const next = readAnswer(service.approveConnect(connect, service.resolveContext(connect))).data.session as TestSession;
+
+    expect(session.id).not.toBe(next.id);
+    expect(service.isProcessed(connect)).toBe(true);
+    expect(service.isProcessed(parseTx(next))).toBe(false);
+  });
+});
+
+describe('connect handed to the default browser', () => {
+  const os = Platform.OS;
+  const BROWSER = 'com.android.chrome';
+
+  beforeEach(() => {
+    native.getDefaultBrowser.mockReset().mockReturnValue(BROWSER);
+  });
+
+  afterEach(() => {
+    Platform.OS = os;
+  });
+
+  it.each<[string, 'android' | 'ios', string | undefined, true | undefined]>([
+    ['a QR scan on Android', 'android', undefined, true],
+    ['a browser launch on Android', 'android', BROWSER, undefined],
+    ['iOS', 'ios', undefined, undefined],
+  ])('is pointed out only for %s', async (_, platform, callerPackage, expected) => {
+    Platform.OS = platform;
+    const { service } = await setup();
+    const request = service.parseRequestUrl(buildDappRequestUrl(payload()), callerPackage);
+
+    expect(service.resolveContext(request).browserOnly).toBe(expected);
+  });
+});

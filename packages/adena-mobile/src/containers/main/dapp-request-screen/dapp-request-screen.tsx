@@ -197,6 +197,7 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         origin={request.callbackOrigin}
         originVerified={flow.originVerified}
         replacesConnection={replacesConnection}
+        browserOnly={context?.browserOnly}
         callerPackage={request.callerPackage}
         // Other networks are switched to first, so only a message signature names its network.
         network={flow.signMessage ? flow.networkLabel ?? '-' : undefined}

@@ -158,8 +158,8 @@ const answerUrl = (request: DappRequest, response: ResponseBody): string | null 
   (request.callbackUrl ? buildCallbackUrl(request.callbackUrl, { requestId: request.requestId, ...response }) : null);
 
 // Relay and deep link session requests are each scoped to the session's account (a re-paired or reconnected app
-// keeps it), pairing requests to their pairing topic. Connects keep the origin and id key, and unverified requests have
-// their own. A relay or unverified request only declares its origin, so it cannot reach a deep link session's record.
+// keeps it), pairing requests to their pairing topic. Deep link connects and unverified requests have their own keys.
+// A relay or unverified request only declares its origin, so it cannot reach a deep link session's record.
 // JSON keys cannot collide with a chosen id.
 const processedKey = (request: DappRequest): string => {
   const { callbackOrigin, requestId, accountId, deepLinkSessionId } = request;
@@ -179,8 +179,11 @@ const processedKey = (request: DappRequest): string => {
     return JSON.stringify([callbackOrigin, requestId, 'topic', topic]);
   }
 
-  return isUnverified(request) ? JSON.stringify([callbackOrigin, requestId, 'unverified']) : `${callbackOrigin}\n${requestId}`;
+  return JSON.stringify([callbackOrigin, requestId, isUnverified(request) ? 'unverified' : 'connect']);
 };
+
+// Protocol v1 recorded every deep link outcome under this key, and records live on through an upgrade.
+const legacyKey = ({ callbackOrigin, requestId }: DappRequest): string => `${callbackOrigin}\n${requestId}`;
 
 // Its id was answered for another transaction: neither that answer nor a new prompt (which could broadcast twice) fits.
 const REUSED_ID = failure(REUSED_ID_ERROR.code, REUSED_ID_ERROR.message);
@@ -251,6 +254,8 @@ export interface DappRequestContext {
   requiresNetworkSwitch: boolean;
   // Set when a signed answer goes back through a link another installed app could open; the review warns about it.
   unprotectedCallback?: string;
+  // A connect with no launching app, bound to the default browser: a later QR scan cannot use it.
+  browserOnly?: boolean;
 }
 
 // Carries the simulated net storage deposit, or storageDepositUnknown when it could not be estimated.
@@ -453,6 +458,17 @@ export class DappService {
   isProcessed(request: DappRequest): boolean {
     const key = processedKey(request);
 
+    return this.processedRequests.has(key) || this.rejectedRequests.has(key) || this.answeredByV1(request);
+  }
+
+  // A v1 record names no account, so it only blocks the repeat: its outcome is never passed on.
+  private answeredByV1(request: DappRequest): boolean {
+    if (request.deepLinkSessionId === undefined) {
+      return false;
+    }
+
+    const key = legacyKey(request);
+
     return this.processedRequests.has(key) || this.rejectedRequests.has(key);
   }
 
@@ -519,9 +535,8 @@ export class DappService {
     }
 
     // Refused at review, before the user approves.
-    if (request.method === DappMethod.CONNECT) {
-      this.connectCallerOf(request);
-    }
+    const recipient = request.method === DappMethod.CONNECT ? this.connectCallerOf(request) : undefined;
+    const browserOnly = recipient !== undefined && request.callerPackage === undefined;
 
     const current = this.networkService.getCurrentNetwork();
     const network = request.chainId ? this.networkFor(request.chainId) : current;
@@ -572,7 +587,14 @@ export class DappService {
 
     const unprotectedCallback = this.reviewedUnprotectedCallbackOf(request);
 
-    return { network, account, address, requiresNetworkSwitch: network.id !== current.id, ...(unprotectedCallback ? { unprotectedCallback } : {}) };
+    return {
+      network,
+      account,
+      address,
+      requiresNetworkSwitch: network.id !== current.id,
+      ...(unprotectedCallback ? { unprotectedCallback } : {}),
+      ...(browserOnly ? { browserOnly } : {}),
+    };
   }
 
   async prepareTransaction(request: DappTransactionRequest, context: DappRequestContext): Promise<PreparedDappTransaction> {

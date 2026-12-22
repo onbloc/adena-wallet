@@ -27,6 +27,8 @@ export interface DappRequestBodyProps {
   originVerified?: boolean;
   // Approving ends the connection this account already has with the site.
   replacesConnection?: boolean;
+  // The connection goes to the default browser, so later requests must come from it.
+  browserOnly?: boolean;
   // Network the request signs on; callers pass it only where the sheet shows it.
   network?: string;
   accountName?: string;
@@ -66,6 +68,15 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
     {props.replacesConnection && props.origin
       ? <InlineAlert tone='warning' title={`This replaces your current connection to ${hostOf(props.origin)}.`} />
+      : null}
+    {props.browserOnly
+      ? (
+          <InlineAlert
+            tone='warning'
+            title='Send later requests from your default browser.'
+            description='This connection belongs to that browser. Requests scanned as a QR code are not accepted.'
+          />
+        )
       : null}
     {props.risk && <DappRiskNotice risk={props.risk} origin={props.origin} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
     {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}

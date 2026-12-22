@@ -5,7 +5,6 @@ import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
 import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest, EnqueueResult } from '../domain/dapp';
-import { contentDigest, REUSED_ID_ERROR } from '../domain/request-content';
 import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
@@ -112,7 +111,7 @@ interface PendingPairing {
 export type RelayRequestHandler = (request: DappRequest) => EnqueueResult;
 
 // 'retry' when the request could not be queued yet; queued requests await the user, refused ones are answered at once.
-type SessionOutcome = 'done' | 'retry' | { reused: string; expiresAt?: number } | { queued: DappRequest } | { refused: DappResponse; expiresAt?: number };
+type SessionOutcome = 'done' | 'retry' | 'conflict' | { queued: DappRequest } | { refused: DappResponse; expiresAt?: number };
 
 // Beyond the cap, refusals go first so they never push out the result of a signature or broadcast.
 const capOutbox = (entries: RelayOutboxEntry[]): RelayOutboxEntry[] => {
@@ -133,8 +132,6 @@ export class RelayService {
   private readonly handled: string[] = [];
   // Queued requests are acked once answered, so a restart before the user decides gets them again.
   private readonly unacked = new Map<string, { messageId: string; expiresAt?: number }>();
-  // Content of queued requests by topic and id, stored with their answers.
-  private readonly digests = new Map<string, string>();
   // Outbox entries being sent right now, so overlapping retries do not double-publish.
   private readonly sending = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -283,13 +280,11 @@ export class RelayService {
 
     // An answer the relay would refuse is replaced by one it accepts, rather than retried for good.
     const fits = sealedRelayLength({ type: RelayMessageType.RESPONSE, id: response.requestId, response }) <= RELAY_MAX_MESSAGE_CHARS;
-    const digest = this.digests.get(ackKey(topic, response.requestId));
     const expiresAt = this.unacked.get(ackKey(topic, response.requestId))?.expiresAt;
     const entry = {
       topic,
       response: fits ? response : failure(response.requestId, new AppError(AppErrorCode.INVALID_REQUEST, ANSWER_TOO_LARGE_MESSAGE)),
       createdAt: this.now(),
-      ...(digest ? { digest } : {}),
       ...(expiresAt === undefined ? {} : { expiresAt }),
     };
 
@@ -314,7 +309,6 @@ export class RelayService {
     this.stopped = true;
     this.clearRetry();
     this.unacked.clear();
-    this.digests.clear();
     this.repository.saveOutbox([]);
     this.saveSessions([]);
   }
@@ -441,16 +435,7 @@ export class RelayService {
       const requestId = relayMessageType(body) === RelayMessageType.REQUEST ? (body as { id?: unknown }).id : undefined;
 
       // Answered before a restart or a lost connection: the stored answer is sent instead of asking again.
-      const stored = typeof requestId === 'string'
-        ? this.repository.getOutbox().find(item => item.topic === topic && item.response.requestId === requestId)
-        : undefined;
-
-      if (typeof requestId === 'string' && stored) {
-        if (this.reusesId(session, body, stored.digest)) {
-          this.refuseReused(session, messageId, requestId, (body as { expiresAt?: number }).expiresAt);
-          return;
-        }
-
+      if (typeof requestId === 'string' && this.repository.getOutbox().some(item => item.topic === topic && item.response.requestId === requestId)) {
         this.remember(messageId);
 
         // Another message with this id already waits for the answer; this one is a duplicate.
@@ -480,8 +465,11 @@ export class RelayService {
         return;
       }
 
-      if (typeof outcome !== 'string' && 'reused' in outcome) {
-        this.refuseReused(session, messageId, outcome.reused, outcome.expiresAt);
+      // Other content under a waiting id. The wire cannot tell the two apart, so a second response could be taken for
+      // the waiting request's result: that one gets the only answer.
+      if (outcome === 'conflict') {
+        this.remember(messageId);
+        this.client?.ack(topic, messageId);
         return;
       }
 
@@ -581,19 +569,13 @@ export class RelayService {
     const result = this.requestHandler(request);
 
     if (result === 'conflict') {
-      return { reused: request.requestId, expiresAt: request.expiresAt };
+      return 'conflict';
     }
 
     if (result === 'full') {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
       return { refused: failure(request.requestId, busy), expiresAt: request.expiresAt };
-    }
-
-    const digest = contentDigest(request);
-
-    if (digest) {
-      this.digests.set(ackKey(session.topic, request.requestId), digest);
     }
 
     return { queued: request };
@@ -629,32 +611,6 @@ export class RelayService {
     }
 
     return request;
-  }
-
-  // A message that cannot be parsed (e.g. an expired retry) is not told apart and gets the stored answer.
-  private reusesId(session: RelaySession, body: unknown, digest: string | undefined): boolean {
-    if (digest === undefined) {
-      return false;
-    }
-
-    try {
-      return contentDigest(this.parseSessionRequest(session, body as Record<string, unknown>)) !== digest;
-    }
-    catch {
-      return false;
-    }
-  }
-
-  // Sent directly: the refusal queue and the outbox are keyed by the id, which belongs to the first request.
-  private refuseReused(session: RelaySession, messageId: string, requestId: string, expiresAt?: number): void {
-    const response: DappResponse = { requestId, status: DappResponseStatus.FAILURE, error: REUSED_ID_ERROR };
-
-    this.send(session, { type: RelayMessageType.RESPONSE, id: requestId, response }, responseTtl(expiresAt, this.now()))
-      .then(() => {
-        this.remember(messageId);
-        this.client?.ack(session.topic, messageId);
-      })
-      .catch(() => undefined);
   }
 
   // A refusal goes through the outbox like any answer, so the request is acked only once the refusal is sent.

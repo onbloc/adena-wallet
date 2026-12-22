@@ -53,6 +53,13 @@ describe('DappRequestPage', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled();
   });
 
+  it('says when the connection goes to the default browser', async () => {
+    await renderPage(<DappRequestPage {...props({ browserOnly: true })} />);
+
+    expect(screen.getByText('Send later requests from your default browser.')).toBeTruthy();
+    expect(screen.getByText('This connection belongs to that browser. Requests scanned as a QR code are not accepted.')).toBeTruthy();
+  });
+
   it('keeps the return-link warning beside the actions, outside the scrolling details', async () => {
     await renderPage(<DappRequestPage {...props({ callbackWarning: 'Another app could open it.' })} />);
 

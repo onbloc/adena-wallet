@@ -311,6 +311,7 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
       storageDeposit={flow.storageDeposit}
       feeWarnings={flow.feeWarnings}
       callbackWarning={flow.callbackWarning}
+      browserOnly={context?.browserOnly}
       expandedCode={flow.expandedCode}
       onToggleCode={flow.toggleCode}
       codeReviewPending={flow.codeReviewPending}

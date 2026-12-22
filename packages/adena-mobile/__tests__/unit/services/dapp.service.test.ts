@@ -886,12 +886,12 @@ describe('DappService', () => {
       expect(guarded.isProcessed(connect('b'.repeat(64)))).toBe(false);
     });
 
-    it('keeps the origin and id key for deep link connects', async () => {
+    it('records a deep link connect apart from the origin and id key of protocol v1', async () => {
       const env = await setup({ connected: false });
       const request = env.service.parseRequestUrl(buildDappRequestUrl(payload()));
 
       env.service.approveConnect(request, env.service.resolveContext(request));
-      expect(JSON.parse(env.keyValueStore.getString('processed-dapp-requests') ?? '[]')).toMatchObject([{ key: `${ORIGIN}\nreq-1` }]);
+      expect(JSON.parse(env.keyValueStore.getString('processed-dapp-requests') ?? '[]')).toMatchObject([{ key: JSON.stringify([ORIGIN, 'req-1', 'connect']) }]);
     });
 
     it('persists processed requests in storage', async () => {
