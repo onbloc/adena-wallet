@@ -14,6 +14,7 @@ import { KeyringSubscriptionSigner } from '../../../src/services/subscription-si
 import { LEDGER_OVERLAY_MESSAGE } from '../../../src/services/transaction.service';
 import { VaultService } from '../../../src/services/vault.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { connectSession, TestSession } from '../../helpers/dapp-session';
 import { createFakeLedger, createFakeLedgerTransport, FAKE_DEVICE } from '../../helpers/fake-ledger';
 import { catchError } from '../../helpers/service-fakes';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from '../../helpers/test-container';
@@ -355,14 +356,17 @@ describe('Ledger wallets', () => {
   });
 
   describe('dApp requests', () => {
+    const sessions = new WeakMap<object, TestSession>();
     const txRequest = (env: Awaited<ReturnType<typeof ledgerEnv>>, id = 'req-1') => {
       const address = env.container.accountService.getAddress(env.account, env.network);
 
       // Approval checks the fee-token balance.
       env.gno.state.balances[address] = '1000000000ugnot';
-      env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, env.account.id, env.network.id);
+      const session = sessions.get(env) ?? connectSession(env.container.dappService, `${ORIGIN}/cb`);
+
+      sessions.set(env, session);
       return env.container.dappService.parseRequestUrl(buildDappRequestUrl({
-        version: 1,
+        version: 2,
         id,
         method: 'sign-and-broadcast',
         callback: `${ORIGIN}/cb`,
@@ -370,7 +374,7 @@ describe('Ledger wallets', () => {
         chainId: env.network.chainId,
         expiresAt: Date.now() + 600_000,
         params: { messages: [{ type: '/bank.MsgSend', value: { from_address: address, to_address: RECIPIENT, amount: '5ugnot' } }] },
-      })) as DappTransactionRequest;
+      }, session)) as DappTransactionRequest;
     };
 
     it('records a rejection on the device as the final answer', async () => {

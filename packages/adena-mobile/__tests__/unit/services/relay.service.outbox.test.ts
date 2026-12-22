@@ -6,6 +6,7 @@ import { StorageRelaySessionRepository } from '../../../src/repositories/relay-s
 import { AccountService } from '../../../src/services/account.service';
 import { RATE_LIMIT_RETRY_MS, RelayService } from '../../../src/services/relay.service';
 import { MemoryKeyValueStore } from '../../../src/storage/memory-key-value-store';
+import { HOSTILE_TEXT } from '../../helpers/hostile-text';
 import { createRelayHarness, FakeRelayClient, NOW, RelayHarness } from '../../helpers/relay-harness';
 
 let client: RelayHarness['client'];
@@ -106,7 +107,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
       type: 'request', id, method, chainId: 'test', expiresAt: NOW + 3_600_000, params: { messages: [] },
     });
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.deliver(sessionTopic, 'm1', request('r1', 'sign-transaction'));
     client.deliver(sessionTopic, 'm2', request('r2', 'connect'));
     await Promise.resolve();
@@ -125,7 +126,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
     const queued: DappRequest[] = [];
 
-    restarted.setRequestHandler(request => queued.push(request) > 0);
+    restarted.setRequestHandler((request) => {
+      queued.push(request);
+      return 'queued';
+    });
     restartedClient.deliver(sessionTopic, 'm-req', signRequest(sessionKey));
     await Promise.resolve();
     await Promise.resolve();
@@ -193,7 +197,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('keeps a queue-full refusal and acks the request only once the refusal is sent', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = true;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -204,7 +208,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     // Redelivered in the same run: the stored refusal goes out, the request is not offered to the queue again.
     const offered: DappRequest[] = [];
 
-    service.setRequestHandler(request => offered.push(request) > 0);
+    service.setRequestHandler((request) => {
+      offered.push(request);
+      return 'queued';
+    });
     client.failPublish = false;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -231,7 +238,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     await flush();
 
     expect(restarted.getTopics()).toEqual([sessionTopic]);
-    expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r9', response: { error: { message: 'Unsupported method connect' } } });
+    expect(restartedClient.lastOn(sessionTopic, sessionKey)).toMatchObject({ id: 'r9', response: { error: { message: 'Unsupported method' } } });
     expect(restartedClient.acked).toContain('m-bad');
     expect(repository.getOutbox()).toEqual([]);
   });
@@ -261,7 +268,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const before = client.published.length;
 
     repository.saveOutbox(results);
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey, 'busy'));
     await flush();
 
@@ -284,7 +291,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
     it('keeps a refusal and sends it again after a growing back-off, acking its request only then', async () => {
       const { sessionKey, sessionTopic } = await connect();
 
-      service.setRequestHandler(() => false);
+      service.setRequestHandler(() => 'full');
       client.failPublish = limited();
       client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
       await flush();
@@ -434,7 +441,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('gives up a refusal and acks its request when the topic is full, so the topic can drain', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = new RelayError('topic_full', 'topic is full');
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -446,7 +453,7 @@ describe('RelayService: answers that cannot be sent yet', () => {
   it('keeps a stored refusal after a restart until its request is delivered again', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    service.setRequestHandler(() => false);
+    service.setRequestHandler(() => 'full');
     client.failPublish = true;
     client.deliver(sessionTopic, 'm-busy', signRequest(sessionKey));
     await flush();
@@ -455,7 +462,10 @@ describe('RelayService: answers that cannot be sent yet', () => {
     const restarted = new RelayService(repository, restartedClient, connectedApps, { getCurrentAccount: () => ({ id: 'acc1' }) } as unknown as AccountService, () => NOW);
     const offered: DappRequest[] = [];
 
-    restarted.setRequestHandler(request => offered.push(request) > 0);
+    restarted.setRequestHandler((request) => {
+      offered.push(request);
+      return 'queued';
+    });
     restarted.start();
     await flush();
 
@@ -514,15 +524,15 @@ describe('RelayService: answers that cannot be sent yet', () => {
     expect(repository.getOutbox()).toEqual([]);
   });
 
-  it('bounds the message of a refusal that repeats what the dApp sent', async () => {
+  it('does not repeat what the dApp sent in a refusal', async () => {
     const { sessionKey, sessionTopic } = await connect();
 
-    client.deliver(sessionTopic, 'm-method', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: 'x'.repeat(5_000), expiresAt: NOW + 1000 }));
+    client.deliver(sessionTopic, 'm-method', sealRelayMessage(sessionKey, { type: 'request', id: 'r1', method: HOSTILE_TEXT, expiresAt: NOW + 1000 }));
     await flush();
 
     const refusal = client.lastOn(sessionTopic, sessionKey) as { response: { error: { message: string } } };
 
-    expect(refusal.response.error.message).toHaveLength(256);
+    expect(refusal.response.error.message).toBe('Unsupported method');
     expect(client.acked).toContain('m-method');
   });
 });

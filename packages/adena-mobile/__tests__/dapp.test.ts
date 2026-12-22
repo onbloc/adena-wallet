@@ -5,10 +5,11 @@ import { isAppError } from '../src/core/errors';
 import { decodeBase64Url } from '../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, getCallbackOrigin, isDappRequestUrl, parseDappRequestUrl } from '../src/deeplink/dapp-protocol';
 import { DappTransactionRequest } from '../src/domain/dapp';
+import { connectSession } from './helpers/dapp-session';
 import { createTestContainer, TEST_MNEMONIC, TEST_PASSWORD } from './helpers/test-container';
 
 const basePayload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPayload => ({
-  version: 1,
+  version: 2,
   id: 'req-1',
   method: 'connect',
   callback: 'https://dapp.example.com/adena/callback?session=abc',
@@ -17,7 +18,7 @@ const basePayload = (overrides: Partial<DappRequestPayload> = {}): DappRequestPa
 });
 
 const readResponse = (callbackUrl: string | null) => {
-  const encoded = decodeURIComponent(new URL(callbackUrl ?? '').searchParams.get('response') ?? '');
+  const encoded = decodeURIComponent(new URLSearchParams(new URL(callbackUrl ?? '').hash.slice(1)).get('response') ?? '');
 
   return JSON.parse(decodeBase64Url(encoded));
 };
@@ -87,23 +88,22 @@ describe('DappService', () => {
 
     const address = env.container.accountService.getAddress(account, network);
 
-    if (connected) {
-      env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
-    }
+    const session = connected ? connectSession(env.container.dappService, `${ORIGIN}/cb`) : undefined;
 
     // Approval checks the fee-token balance.
     env.gno.state.balances[address] = '1000000000ugnot';
-    return { ...env, account, network, address };
+    return { ...env, account, network, address, session };
   };
 
   it('answers NOT_CONNECTED to transaction requests from a site that never connected', async () => {
     const { container, address } = await setup({ connected: false });
-    const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload({
+    const payload = basePayload({
       method: 'sign-and-broadcast',
       expiresAt: Date.now() + 600_000,
       chainId: 'gnoland-1',
       params: { messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] },
-    })));
+    });
+    const request = container.dappService.parseRequestUrl(buildDappRequestUrl(payload));
     let error: unknown;
 
     try {
@@ -117,10 +117,10 @@ describe('DappService', () => {
     expect(readResponse(container.dappService.fail(request, error))).toMatchObject({ status: 'failure', error: { code: 'NOT_CONNECTED' } });
 
     // A connect from the same origin unlocks transactions for that account on any network.
-    const connect = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload({ id: 'connect-1' })));
+    const session = connectSession(container.dappService, `${ORIGIN}/cb`);
+    const signed = container.dappService.parseRequestUrl(buildDappRequestUrl(payload, session));
 
-    container.dappService.approveConnect(connect, container.dappService.resolveContext(connect));
-    expect(() => container.dappService.resolveContext(request)).not.toThrow();
+    expect(() => container.dappService.resolveContext(signed)).not.toThrow();
   });
 
   it('answers a connect request with the account address and records the app', async () => {
@@ -128,19 +128,19 @@ describe('DappService', () => {
     const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload()));
     const callback = container.dappService.approveConnect(request, container.dappService.resolveContext(request));
 
-    expect(callback?.startsWith('https://dapp.example.com/adena/callback?session=abc&response=')).toBe(true);
+    expect(callback?.startsWith('https://dapp.example.com/adena/callback?session=abc#response=')).toBe(true);
     expect(readResponse(callback)).toMatchObject({ requestId: 'req-1', status: 'success', data: { address, chainId: 'gnoland-1' } });
     expect(container.connectedAppService.getConnectedApps()).toHaveLength(1);
   });
 
   it('signs and broadcasts a contract call after review', async () => {
-    const { container, address, gno } = await setup();
+    const { container, address, gno, session } = await setup();
     const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload({
       method: 'sign-and-broadcast',
       expiresAt: Date.now() + 600_000,
       chainId: 'gnoland-1',
       params: { messages: [{ type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } }] },
-    }))) as DappTransactionRequest;
+    }), session)) as DappTransactionRequest;
     const context = container.dappService.resolveContext(request);
     const prepared = await container.dappService.prepareTransaction(request, context);
 
@@ -152,7 +152,7 @@ describe('DappService', () => {
   });
 
   it('signs every message of a multi-message request into one transaction', async () => {
-    const { container, address, gno } = await setup();
+    const { container, address, gno, session } = await setup();
     const recipient = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
     const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload({
       method: 'sign-and-broadcast',
@@ -165,7 +165,7 @@ describe('DappService', () => {
           { type: '/vm.m_call', value: { caller: address, pkg_path: 'gno.land/r/gnoswap/gns', func: 'Transfer', args: [recipient, '2'] } },
         ],
       },
-    }))) as DappTransactionRequest;
+    }), session)) as DappTransactionRequest;
     const context = container.dappService.resolveContext(request);
     const prepared = await container.dappService.prepareTransaction(request, context);
 
@@ -178,7 +178,7 @@ describe('DappService', () => {
   });
 
   it('refuses a multi-message request when any message has another signer', async () => {
-    const { container, address } = await setup();
+    const { container, address, session } = await setup();
     const other = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
     const request = container.dappService.parseRequestUrl(buildDappRequestUrl(basePayload({
       method: 'sign-and-broadcast',
@@ -190,7 +190,7 @@ describe('DappService', () => {
           { type: '/vm.m_call', value: { caller: other, pkg_path: 'gno.land/r/demo/counter', func: 'Increment', args: [] } },
         ],
       },
-    }))) as DappTransactionRequest;
+    }), session)) as DappTransactionRequest;
     const context = container.dappService.resolveContext(request);
     const error = await container.dappService.prepareTransaction(request, context).catch((e: unknown) => e);
 

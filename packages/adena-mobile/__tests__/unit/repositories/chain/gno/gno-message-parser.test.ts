@@ -1,5 +1,6 @@
 import { AppError } from '../../../../../src/core/errors';
 import { parseGnoMessages } from '../../../../../src/repositories/chain/gno/gno-message-parser';
+import { HOSTILE_TEXT } from '../../../../helpers/hostile-text';
 
 const SIGNER = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
 const OTHER = 'g1other';
@@ -50,11 +51,11 @@ describe('parseGnoMessages', () => {
       expectInvalid([{ type: '/bank.MsgSend', value: [] }], 'message.value must be an object');
     });
 
-    it.each(['/auth.m_create_session', '/vm.m_enable_package', undefined, 42])('rejects unsupported type %p', (type) => {
+    it.each(['/auth.m_create_session', '/vm.m_enable_package', undefined, 42, HOSTILE_TEXT])('rejects unsupported type %p', (type) => {
       const error = errorOf([{ type, value: {} }]);
 
       expect(error.code).toBe('UNSUPPORTED_MESSAGE');
-      expect(error.message).toBe(`Unsupported message type: ${String(type)}`);
+      expect(error.message).toBe('Unsupported message type');
     });
   });
 

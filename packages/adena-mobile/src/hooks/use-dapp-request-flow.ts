@@ -1,10 +1,12 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import BigNumber from 'bignumber.js';
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { DappMessageView, DappRiskSubject, DappRiskView, hostOf } from '../components/pages';
+import { DappFeeWarning, DappMessageView, DappRiskSubject, DappRiskView, hostOf } from '../components/pages';
+import { APP_CONFIG } from '../config/app';
 import { ORIGIN_POLICY } from '../config/origin-policy';
 import { REALM_POLICY } from '../config/realm-policy';
 import { toErrorMessage } from '../core/error-message';
@@ -19,6 +21,7 @@ import { DAPP_FEE_WARNING_MULTIPLIER, DappRequestContext, PreparedDappTransactio
 import { PriceService, TokenPriceMap } from '../services/price.service';
 import { formatTokenAmount, parseCoin } from '../utils/amount';
 import { formatUSD } from '../utils/price';
+import { useApprovalDelay } from './use-approval-delay';
 
 const TITLES: Record<DappRequest['method'], { title: string; approve: string }> = {
   [DappMethod.CONNECT]: { title: 'Connect request', approve: 'Connect' },
@@ -74,7 +77,7 @@ export interface DappRequestFlow {
   // Locked on top of the fee when positive, or a notice when it could not be estimated.
   storageDeposit: string | undefined;
   // Set when the dApp's fee is far above the wallet's estimate; approval stays possible.
-  feeWarning: string | undefined;
+  feeWarnings: DappFeeWarning[];
   // Set when the signed response is returned through a link another app could open; approval stays possible.
   callbackWarning: string | undefined;
   // Code files are `${messageIndex}:${fileIndex}`; Approve waits until every one was opened.
@@ -85,8 +88,9 @@ export interface DappRequestFlow {
   error: string | undefined;
   canApprove: boolean;
   approving: boolean;
-  // Resolves to the callback URL, or null for a request without a callback.
-  approve: () => Promise<string | null>;
+  // Resolves to the callback URL, or null for a request without a callback. `authorize` wraps the approval in a check
+  // made after the tap (e.g. biometrics); what it takes on screen does not restart the delay.
+  approve: (authorize?: (run: () => Promise<string | null>) => Promise<string | null>) => Promise<string | null>;
   resetApproval: () => void;
   // Callback URL answering the dApp with a rejection, or with the resolution/approval error.
   rejectionUrl: () => string | null;
@@ -257,6 +261,15 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     },
   });
 
+  // What the user is asked to approve; reading code, ticking the risk box or re-checking funds leaves it unchanged.
+  const reviewable = context && !needsSwitch && (!isTransaction || prepared.data)
+    ? JSON.stringify([digest, context.network.id, context.account.id, prepared.data?.draft ?? null])
+    : null;
+  const delay = useApprovalDelay(reviewable);
+  const refuseEarlyApproval = (): never => {
+    throw new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Review the request before approving it.');
+  };
+
   const network = context?.network;
   const transferTokens = prepared.data?.tokens ?? [];
   const pricedTokens = [...new Map(transferTokens.filter((token): token is Token => Boolean(token)).map(token => [token.id, token])).values()];
@@ -327,6 +340,23 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
   const formatFee = (amount: string): string | undefined =>
     feeToken ? `${formatTokenAmount(amount, feeToken.decimals)} ${feeToken.symbol}` : undefined;
 
+  // Each is a notice only; none blocks approval.
+  const feeWarnings = (): DappFeeWarning[] => {
+    const high = 'High network fee';
+
+    return [
+      ...(estimated
+        ? [{ title: high, description: `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.` }]
+        : []),
+      ...(fee?.denom === 'ugnot' && new BigNumber(fee.amount).gt(APP_CONFIG.dappHighFeeUgnot)
+        ? [{ title: high, description: 'This network fee is over 1 GNOT. Make sure you expect this charge.' }]
+        : []),
+      ...(prepared.data?.estimateFailed
+        ? [{ title: 'Network fee not estimated', description: 'The network fee could not be estimated. This transaction may fail.' }]
+        : []),
+    ];
+  };
+
   return {
     request,
     context,
@@ -346,9 +376,7 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
     feeLabel: fee ? formatFee(fee.amount) : undefined,
     draftFee: prepared.data?.draft.fee.gasFee,
     storageDeposit: prepared.data && feeToken ? storageDepositLabel(prepared.data, feeToken) : undefined,
-    feeWarning: estimated
-      ? `The app set a fee more than ${DAPP_FEE_WARNING_MULTIPLIER}x the estimated ${formatFee(estimated.amount) ?? estimated.amount}. Approve only if you expect it.`
-      : undefined,
+    feeWarnings: feeWarnings(),
     callbackWarning: context?.unprotectedCallback ? CALLBACK_WARNING : undefined,
     expandedCode: current.expanded,
     toggleCode: (id: string): void => setReview(() => ({
@@ -363,9 +391,18 @@ export const useDappRequestFlow = (request: DappRequest | null, options: DappReq
       ?? (fundsError ? toErrorMessage(fundsError) : undefined)
       ?? (approve.error ? toErrorMessage(approve.error) : undefined),
     canApprove: Boolean(context) && !needsSwitch && (!isTransaction || (Boolean(prepared.data) && !fundsError))
-      && !codeReviewPending && !riskBlocks && !approve.isPending && !approvalLocked,
+      && !codeReviewPending && !riskBlocks && !approve.isPending && !approvalLocked && delay.ready,
     approving: approve.isPending,
-    approve: (): Promise<string | null> => approve.mutateAsync(),
+    approve: async (authorize): Promise<string | null> => {
+      if (!delay.isReady()) {
+        refuseEarlyApproval();
+      }
+
+      const tapped = delay.current();
+      const run = (): Promise<string | null> => (delay.current() === tapped ? approve.mutateAsync() : refuseEarlyApproval());
+
+      return authorize ? authorize(run) : run();
+    },
     resetApproval: (): void => approve.reset(),
     // Callback URL answering the dApp with a rejection, or with the resolution/approval error.
     rejectionUrl: (): string | null => {

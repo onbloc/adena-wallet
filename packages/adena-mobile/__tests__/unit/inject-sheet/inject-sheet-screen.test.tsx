@@ -53,7 +53,7 @@ const flow = (overrides: object = {}) => ({
   riskAcknowledged: false,
   acknowledgeRisk: jest.fn(),
   feeLabel: '0.1 GNOT',
-  feeWarning: undefined,
+  feeWarnings: [],
   expandedCode: [],
   toggleCode: jest.fn(),
   codeReviewPending: false,
@@ -78,7 +78,7 @@ describe('finishSheet', () => {
 
   it('completes natively the sheet with the token', () => {
     finishSheet('sheet-1', 'cb://x');
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://x', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://x', false, null);
   });
 
   it('dismisses natively the sheet with the token', () => {
@@ -94,6 +94,15 @@ describe('finishSheet', () => {
     finishSheet('sheet-1', null);
     await act(async () => undefined);
     expect(openURL).toHaveBeenCalledTimes(1);
+    openURL.mockRestore();
+  });
+
+  it('does not send a pinned answer to any app that claims the scheme without the native module', async () => {
+    mockNative.current = null;
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+    expect(await finishSheet('sheet-1', 'cb://x', true)).toBe(false);
+    expect(openURL).not.toHaveBeenCalled();
     openURL.mockRestore();
   });
 });
@@ -345,7 +354,7 @@ describe('InjectSheetScreen', () => {
     await act(async () => page().auth?.onChangePassword('pw'));
     await act(async () => page().onApprove());
     expect(approved.resetApproval).toHaveBeenCalled();
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false, null);
     expect(page().auth?.password).toBe('');
     expect(session.inFlight).toBe(false);
   });
@@ -383,7 +392,7 @@ describe('InjectSheetScreen', () => {
     await act(async () => page().auth?.onChangePassword('pw'));
     await act(async () => page().onApprove());
     expect(fail).toHaveBeenCalledWith({ requestId: 'adena://request?payload=x' }, pending);
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://pending', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://pending', false, null);
     expect(page()).toMatchObject({ unavailable: { title: 'Response sent' }, canApprove: false });
     await act(async () => page().onApprove());
     await act(async () => page().onReject());
@@ -399,7 +408,7 @@ describe('InjectSheetScreen', () => {
     await act(async () => page().auth?.onChangePassword('pw'));
     await act(async () => page().onApprove());
 
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://pending', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://pending', false, null);
     expect(page()).toMatchObject({ unavailable: { title: 'Response not delivered' }, canApprove: false });
   });
 
@@ -483,7 +492,7 @@ describe('InjectSheetScreen', () => {
       await first;
     });
     expect(mockNative.current?.complete).toHaveBeenCalledTimes(1);
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false, null);
   });
 
   it('shows the memo that will be signed', async () => {
@@ -495,7 +504,7 @@ describe('InjectSheetScreen', () => {
   it('rejects through the dApp callback', async () => {
     await renderScreen('adena://request?payload=x');
     await act(async () => page().onReject());
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://reject', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://reject', false, null);
   });
 
   it('reports a missing request and only closes', async () => {
@@ -630,7 +639,7 @@ describe('InjectSheetScreen', () => {
     await renderScreen('adena://request?payload=x');
     await act(async () => page().auth?.onChangePassword('pw'));
     await act(async () => page().onApprove());
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://ok', false, null);
     expect(other).toMatchObject({ inFlight: true, done: false });
   });
 
@@ -642,13 +651,13 @@ describe('InjectSheetScreen', () => {
     expect(reconcile).toHaveBeenCalledWith({ requestId: 'adena://request?payload=x' });
     await act(async () => page().onReject());
     expect(answerDuplicate).toHaveBeenCalledWith({ requestId: 'adena://request?payload=x' });
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://duplicate', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://duplicate', false, null);
   });
 
   it('rejects through the dApp callback on back press', async () => {
     await renderScreen('adena://request?payload=x');
     await act(async () => session.onDismissRequest?.());
-    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://reject', false);
+    expect(mockNative.current?.complete).toHaveBeenCalledWith('sheet-1', 'cb://reject', false, null);
     expect(session.done).toBe(true);
   });
 });

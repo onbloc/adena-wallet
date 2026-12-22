@@ -4,7 +4,7 @@ import { bytesToHex, hexToBytes, utf8ToBytes } from '@noble/hashes/utils.js';
 import { APP_CONFIG } from '../config/app';
 import { AppError, AppErrorCode, isAppError } from '../core/errors';
 import { DappRequestPayload, MAX_REQUEST_ID_LENGTH, parseDappRequestPayload } from '../deeplink/dapp-protocol';
-import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest } from '../domain/dapp';
+import { ConnectedApp, DappConnectRequest, DappMethod, DappRequest, DappResponse, DappResponseStatus, DappTransactionRequest, EnqueueResult } from '../domain/dapp';
 import { RelayClient, RelayClientErrorCode, RelayError, RelayInboundMessage } from '../infrastructure/relay/relay-client';
 import {
   createRelayKeyPair,
@@ -108,11 +108,10 @@ interface PendingPairing {
   timer?: ReturnType<typeof setTimeout>;
 }
 
-// Returns false when the request could not be queued.
-export type RelayRequestHandler = (request: DappRequest) => boolean;
+export type RelayRequestHandler = (request: DappRequest) => EnqueueResult;
 
 // 'retry' when the request could not be queued yet; queued requests await the user, refused ones are answered at once.
-type SessionOutcome = 'done' | 'retry' | { queued: DappRequest } | { refused: DappResponse; expiresAt?: number };
+type SessionOutcome = 'done' | 'retry' | 'conflict' | { queued: DappRequest } | { refused: DappResponse; expiresAt?: number };
 
 // Beyond the cap, refusals go first so they never push out the result of a signature or broadcast.
 const capOutbox = (entries: RelayOutboxEntry[]): RelayOutboxEntry[] => {
@@ -224,6 +223,11 @@ export class RelayService {
     if (!active) {
       throw new AppError(AppErrorCode.NOT_CONNECTED, 'This app was disconnected from Adena. Connect it again to continue.');
     }
+  }
+
+  // True when approving a pairing for this app would end a session the account already has with it.
+  hasLiveSession(origin: string, accountId: string): boolean {
+    return this.repository.getSessions().some(session => session.origin === origin && session.accountId === accountId && session.expiresAt > this.now());
   }
 
   // Throws for a malformed or expired pairing link, before anything is sent.
@@ -461,6 +465,14 @@ export class RelayService {
         return;
       }
 
+      // Other content under a waiting id. The wire cannot tell the two apart, so a second response could be taken for
+      // the waiting request's result: that one gets the only answer.
+      if (outcome === 'conflict') {
+        this.remember(messageId);
+        this.client?.ack(topic, messageId);
+        return;
+      }
+
       if (outcome !== 'done') {
         this.remember(messageId);
 
@@ -544,33 +556,7 @@ export class RelayService {
     let request: DappRequest;
 
     try {
-      if (!SESSION_METHODS.includes(message.method as DappMethod)) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, `Unsupported method ${String(message.method)}`);
-      }
-
-      // Same bound as a deep link payload.
-      if (JSON.stringify(message).length > APP_CONFIG.dappRequestMaxBytes) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, 'payload is too large');
-      }
-
-      request = {
-        ...parseDappRequestPayload({
-          version: 1,
-          id: message.id as string,
-          method: message.method as DappMethod,
-          dapp: session.dapp,
-          chainId: message.chainId as string | undefined,
-          expiresAt: message.expiresAt as number | undefined,
-          params: message.params as DappRequestPayload['params'],
-        }, { now: this.now(), origin: session.origin }),
-        callbackUrl: relayCallbackUrl(session.topic),
-        accountId: session.accountId,
-      };
-
-      // Refused before the user is asked, not after signing.
-      if (request.method === DappMethod.SIGN_TRANSACTION && !signedResponseFits(request)) {
-        throw new AppError(AppErrorCode.INVALID_REQUEST, TOO_LARGE_MESSAGE);
-      }
+      request = this.parseSessionRequest(session, message);
     }
     catch (error) {
       return requestId ? { refused: failure(requestId, error) } : 'done';
@@ -580,13 +566,51 @@ export class RelayService {
       return 'retry';
     }
 
-    if (!this.requestHandler(request)) {
+    const result = this.requestHandler(request);
+
+    if (result === 'conflict') {
+      return 'conflict';
+    }
+
+    if (result === 'full') {
       const busy = new AppError(AppErrorCode.REQUEST_IN_PROGRESS, 'Too many requests are waiting in Adena. Try again later.');
 
       return { refused: failure(request.requestId, busy), expiresAt: request.expiresAt };
     }
 
     return { queued: request };
+  }
+
+  private parseSessionRequest(session: RelaySession, message: Record<string, unknown>): DappRequest {
+    if (!SESSION_METHODS.includes(message.method as DappMethod)) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'Unsupported method');
+    }
+
+    // Same bound as a deep link payload.
+    if (JSON.stringify(message).length > APP_CONFIG.dappRequestMaxBytes) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, 'payload is too large');
+    }
+
+    const request: DappRequest = {
+      ...parseDappRequestPayload({
+        version: 1,
+        id: message.id as string,
+        method: message.method as DappMethod,
+        dapp: session.dapp,
+        chainId: message.chainId as string | undefined,
+        expiresAt: message.expiresAt as number | undefined,
+        params: message.params as DappRequestPayload['params'],
+      }, { now: this.now(), origin: session.origin }),
+      callbackUrl: relayCallbackUrl(session.topic),
+      accountId: session.accountId,
+    };
+
+    // Refused before the user is asked, not after signing.
+    if (request.method === DappMethod.SIGN_TRANSACTION && !signedResponseFits(request)) {
+      throw new AppError(AppErrorCode.INVALID_REQUEST, TOO_LARGE_MESSAGE);
+    }
+
+    return request;
   }
 
   // A refusal goes through the outbox like any answer, so the request is acked only once the refusal is sent.

@@ -279,6 +279,7 @@ export class GnoChainRepository implements ChainRepository<GnoMessage> {
             ],
             kind: MessageKind.CALL,
             packagePath: message.value.pkg_path,
+            functionName: message.value.func,
             ...withReferences(packagePathsIn(message.value.args ?? [])),
             ...(transfer && message.value.args ? { transfer, recipient: message.value.args[0] } : {}),
           };

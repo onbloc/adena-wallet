@@ -42,12 +42,14 @@ interface DappRequestBase {
   method: DappMethod;
   // Absent only for sign-and-broadcast; the result is then shown in the app instead of returned.
   callbackUrl?: string;
-  // Self-declared by the requester (the callback's origin, else dapp.url's); only the user's review vouches for it.
+  // The verified deep link session's or relay session's origin; else self-declared by the callback.
   callbackOrigin: string;
   // Android launching package reported by the system (not by the payload); absent on iOS.
   callerPackage?: string;
-  // Set by relay sessions: only the account that approved the session may answer.
+  // Set by relay and verified deep link sessions: only the account that approved the session may answer.
   accountId?: string;
+  // Set only after the request's MAC was verified against this session.
+  deepLinkSessionId?: string;
   dapp: DappMetadata;
   chainId?: string;
   expiresAt?: number;
@@ -81,6 +83,9 @@ export type DappRequest = DappConnectRequest | DappTransactionRequest | DappSign
 
 export const isDappTransactionRequest = (request: DappRequest): request is DappTransactionRequest =>
   request.method === DappMethod.SIGN_TRANSACTION || request.method === DappMethod.SIGN_AND_BROADCAST;
+
+// What queueing a request did; 'conflict' is an id already waiting with other content.
+export type EnqueueResult = 'queued' | 'full' | 'conflict';
 
 export interface DappResponse {
   requestId: string;
@@ -124,10 +129,12 @@ const listed = (path: string, list: RealmList): boolean => {
   return list.paths.includes(path.trim()) || (namespace !== undefined && list.namespaces.some(item => item.toLowerCase() === namespace));
 };
 
+const TOKEN_FUNCTIONS: readonly string[] = ['Transfer', 'TransferFrom', 'Approve', 'SetApprovalForAll', 'SafeTransferFrom'];
+
 // Any blocked package -> malicious; anything but calls into verified realms on a trusted network -> unverified.
 // Plain sends are unverified too: only the self-declared origin vouches for them.
 export const classifyTransaction = (
-  messages: Pick<MessageSummary, 'kind' | 'packagePath' | 'references'>[],
+  messages: Pick<MessageSummary, 'kind' | 'packagePath' | 'references' | 'functionName'>[],
   policy: RealmPolicy,
   network: Pick<Network, 'id' | 'isCustom'>,
 ): DappRisk => {
@@ -139,7 +146,9 @@ export const classifyTransaction = (
 
   const trustedNetwork = !network.isCustom && policy.networkIds.includes(network.id);
   const trusted = (message: (typeof messages)[number]): boolean =>
-    message.kind === MessageKind.CALL && message.packagePath !== undefined && listed(message.packagePath, policy.verified);
+    message.kind === MessageKind.CALL && message.packagePath !== undefined && listed(message.packagePath, policy.verified)
+    // Token moves and allowances are reviewed whoever owns the realm.
+    && !TOKEN_FUNCTIONS.includes(message.functionName ?? '');
 
   return trustedNetwork && messages.length > 0 && messages.every(trusted) ? DappRisk.VERIFIED : DappRisk.UNVERIFIED;
 };
@@ -160,7 +169,7 @@ const matchesDomain = (host: string, domains: readonly string[]): boolean =>
   });
 
 // True when the answer only reaches the declared origin: an https callback on that same origin.
-// Relay sessions answer over the relay and sign-and-broadcast may skip the callback, so their origin stays self-declared.
+// Relay sessions answer over the relay and sign-and-broadcast may skip the callback, so nothing binds their answer.
 export const isOriginBound = (request: Pick<DappRequest, 'callbackOrigin' | 'callbackUrl'>): boolean => {
   const callbackHost = request.callbackUrl ? /^https:\/\/([^/?#]+)/i.exec(request.callbackUrl)?.[1] : undefined;
 

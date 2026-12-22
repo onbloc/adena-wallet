@@ -144,7 +144,7 @@ const parseMessage = (raw: unknown, signerAddress: string): GnoMessage => {
       };
     default:
       // Session and package-governance messages grant authority and are not accepted over deep links.
-      throw new AppError(AppErrorCode.UNSUPPORTED_MESSAGE, `Unsupported message type: ${String(message.type)}`);
+      throw new AppError(AppErrorCode.UNSUPPORTED_MESSAGE, 'Unsupported message type');
   }
 };
 

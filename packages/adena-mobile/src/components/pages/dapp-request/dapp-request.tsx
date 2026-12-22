@@ -11,15 +11,24 @@ import { DappPermissions, DappPermissionView } from './dapp-permissions';
 import { useStyles } from './dapp-request.styles';
 import { DappRequestRows } from './dapp-request-rows';
 import { DappRequestTitle } from './dapp-request-title';
-import { DappRequester } from './dapp-requester';
+import { DappRequester, hostOf } from './dapp-requester';
 import { DappRiskNotice, DappRiskSubject, DappRiskView } from './dapp-risk-notice';
 import { DappSignMessage, DappSignMessageProps } from './dapp-sign-message';
+
+export interface DappFeeWarning {
+  title: string;
+  description: string;
+}
 
 export interface DappRequestBodyProps {
   origin?: string;
   callerPackage?: string;
   // The site is on the verified list and bound to this request's answer.
   originVerified?: boolean;
+  // Approving ends the connection this account already has with the site.
+  replacesConnection?: boolean;
+  // The connection goes to the default browser, so later requests must come from it.
+  browserOnly?: boolean;
   // Network the request signs on; callers pass it only where the sheet shows it.
   network?: string;
   accountName?: string;
@@ -35,7 +44,7 @@ export interface DappRequestBodyProps {
   fee?: string;
   // Storage deposit locked on top of the fee, or a notice when it could not be estimated.
   storageDeposit?: string;
-  feeWarning?: string;
+  feeWarnings?: DappFeeWarning[];
   // The answer goes back through a link another installed app could open; shown beside the actions, not in the body.
   callbackWarning?: string;
   memo?: string;
@@ -57,6 +66,18 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
     />
     {/* Blocks approval, so it leads the details. */}
     {props.error && <InlineAlert tone='error' title='This request cannot be completed' description={props.error} />}
+    {props.replacesConnection && props.origin
+      ? <InlineAlert tone='warning' title={`This replaces your current connection to ${hostOf(props.origin)}.`} />
+      : null}
+    {props.browserOnly
+      ? (
+          <InlineAlert
+            tone='warning'
+            title='Send later requests from your default browser.'
+            description='This connection belongs to that browser. Requests scanned as a QR code are not accepted.'
+          />
+        )
+      : null}
     {props.risk && <DappRiskNotice risk={props.risk} origin={props.origin} acknowledged={props.riskAcknowledged} onAcknowledge={props.onAcknowledgeRisk} />}
     {props.permissions && <DappPermissions permissions={props.permissions} danger={props.risk?.level === DappRisk.MALICIOUS} />}
     {props.signMessage && <DappSignMessage {...props.signMessage} />}
@@ -69,7 +90,7 @@ export const DappRequestBody = (props: DappRequestBodyProps & { loadingHeight?: 
       danger={props.risk?.level === DappRisk.MALICIOUS}
     />
     <DappRequestRows memo={props.memo} network={props.network} fee={props.fee} storageDeposit={props.storageDeposit} accountName={props.accountName} />
-    {props.feeWarning && <InlineAlert tone='warning' title='High network fee' description={props.feeWarning} />}
+    {props.feeWarnings?.map(warning => <InlineAlert key={warning.description} tone='warning' title={warning.title} description={warning.description} />)}
   </>
 );
 

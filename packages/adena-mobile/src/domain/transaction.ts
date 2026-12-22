@@ -74,6 +74,8 @@ export interface MessageSummary {
   kind?: MessageKind;
   // Package called or published (MsgRun: its own path), and the package paths its source or arguments reference.
   packagePath?: string;
+  // Function a call names.
+  functionName?: string;
   references?: string[];
   transfer?: MessageTransfer;
   // Receiving address of a send or token transfer.

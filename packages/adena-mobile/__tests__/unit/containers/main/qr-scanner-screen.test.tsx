@@ -23,7 +23,7 @@ jest.mock('../../../../src/native/NativeAdenaQrImageScanner', () => ({ __esModul
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } };
 const ADDRESS = 'g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5';
-const REQUEST_URL = buildDappRequestUrl({ version: 1, id: 'req-1', method: 'connect', callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' } });
+const REQUEST_URL = buildDappRequestUrl({ version: 2, id: 'req-1', method: 'connect', callback: 'https://dapp.example.com/cb', dapp: { name: 'Example' } });
 
 type ScannerOptions = { types: string[]; onObjectsScanned: (objects: { type: string; value?: string }[]) => void };
 

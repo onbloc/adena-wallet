@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react-native';
 import React, { PropsWithChildren } from 'react';
-import { Linking } from 'react-native';
+import { Linking, Platform } from 'react-native';
 
 import { AppError, AppErrorCode } from '../../../src/core/errors';
 import { AppContainer } from '../../../src/di/container';
@@ -31,6 +31,7 @@ describe('useDeepLinkHandler', () => {
   };
 
   beforeEach(() => {
+    urlListener = undefined as never;
     initialUrl = null;
     remove.mockClear();
     parseRequestUrl.mockClear();
@@ -159,6 +160,33 @@ describe('useDeepLinkHandler', () => {
     await act(async () => urlListener({ url: link('bad2') }));
     expect(useToastStore.getState().toast?.message).toBe('Invalid request link');
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  describe('on Android', () => {
+    beforeEach(() => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      (Linking.getInitialURL as jest.Mock).mockClear();
+      (Linking.addEventListener as jest.Mock).mockClear();
+    });
+
+    it('takes no request from the main activity', async () => {
+      useSessionStore.setState({ status: SessionStatus.LOCKED });
+      initialUrl = link('initial');
+      await setup();
+      await act(async () => urlListener?.({ url: link('later') }));
+      expect(useDappRequestStore.getState().queue).toEqual([]);
+      expect(Linking.getInitialURL).not.toHaveBeenCalled();
+      expect(Linking.addEventListener).not.toHaveBeenCalledWith('url', expect.anything());
+    });
+
+    it('still presents a request queued by the QR scanner', async () => {
+      await setup();
+      await act(async () => {
+        useDappRequestStore.getState().enqueue(link('scanned'));
+      });
+      expect(useDappRequestStore.getState().active?.url).toBe(link('scanned'));
+      expect(navigate).toHaveBeenCalledWith('DappRequest');
+    });
   });
 
   it('does nothing when the dequeued link vanished', async () => {

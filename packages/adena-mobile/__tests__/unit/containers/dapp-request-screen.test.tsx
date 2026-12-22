@@ -3,22 +3,27 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import { Linking, Platform } from 'react-native';
 
 import { DappRequestPage, DappRequestPageProps } from '../../../src/components/pages';
+import { APP_CONFIG } from '../../../src/config/app';
 import { DappRequestScreen } from '../../../src/containers/main/dapp-request-screen';
 import { AppError, AppErrorCode, TransactionPendingError } from '../../../src/core/errors';
 import { LedgerError, LedgerErrorKind } from '../../../src/crypto/ledger/ledger-errors';
 import { decodeBase64Url } from '../../../src/deeplink/base64url';
 import { buildDappRequestUrl, DappRequestPayload, parseDappRequestUrl } from '../../../src/deeplink/dapp-protocol';
+import { setRelayCallbackHandler } from '../../../src/deeplink/open-dapp-callback';
 import { DappRequest } from '../../../src/domain/dapp';
 import NativeAdenaInjectSheet from '../../../src/native/NativeAdenaInjectSheet';
+import { relayCallbackUrl } from '../../../src/relay/relay-protocol';
 import { DEFAULT_GNO_BROADCAST_TIMEOUT_MS } from '../../../src/repositories/chain/gno/gno-provider';
+import { RelaySessionRepository } from '../../../src/repositories/relay-session.repository';
 import { useDappRequestStore } from '../../../src/stores/dapp-request.store';
 import { useSessionStore } from '../../../src/stores/session.store';
 import { useToastStore } from '../../../src/stores/toast.store';
+import { connectSession, TestSession } from '../../helpers/dapp-session';
 import { createMockNavigation, renderScreen, resetStores, setupWallet, TestEnv } from '../../helpers/render-screen';
 
 jest.mock('../../../src/native/NativeAdenaInjectSheet', () => ({
   __esModule: true,
-  default: { openBrowsable: jest.fn(async () => true), canOpenInPackage: jest.fn(() => false) },
+  default: { openBrowsable: jest.fn(async () => true), canOpenInPackage: jest.fn(() => false), getDefaultBrowser: jest.fn(() => 'com.android.chrome') },
 }));
 
 jest.mock('../../../src/components/pages', () => {
@@ -31,11 +36,16 @@ const ORIGIN = 'https://dapp.example.com';
 const pageProps = (): DappRequestPageProps => jest.mocked(DappRequestPage).mock.calls.at(-1)![0];
 const client = (): QueryClient => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { gcTime: Infinity } } });
 
-const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URL(callbackUrl).searchParams.get('response') ?? '')));
+const readResponse = (callbackUrl: string) => JSON.parse(decodeBase64Url(decodeURIComponent(new URLSearchParams(new URL(callbackUrl).hash.slice(1)).get('response') ?? '')));
+
+let linked: { env: TestEnv; session: TestSession } | undefined;
 
 const activate = (overrides: Partial<DappRequestPayload> = {}, patch: Partial<DappRequest> = {}): DappRequest => {
-  const url = buildDappRequestUrl({ version: 1, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides });
-  const request = { ...parseDappRequestUrl(url), ...patch } as DappRequest;
+  const payload: DappRequestPayload = { version: 2, id: 'req-1', method: 'connect', callback: `${ORIGIN}/cb`, dapp: { name: 'Example' }, ...overrides };
+  // A connected app's requests carry its session and are parsed by the wallet; the rest are only read.
+  const signed = payload.method === 'connect' ? undefined : linked;
+  const url = buildDappRequestUrl(payload, signed?.session);
+  const request = { ...(signed ? signed.env.container.dappService.parseRequestUrl(url) : parseDappRequestUrl(url)), ...patch } as DappRequest;
 
   useDappRequestStore.getState().setActive({ url, request });
   return request;
@@ -49,11 +59,11 @@ const callRequest = (address: string, chainId = 'gnoland-1'): Partial<DappReques
 });
 
 // Connects the current account and funds its fee token, which approval checks.
-const connect = (env: TestEnv): void => {
+const connect = (env: TestEnv, callback = `${ORIGIN}/cb`): void => {
   const account = env.container.accountService.getCurrentAccount()!;
   const network = env.container.networkService.getCurrentNetwork();
 
-  env.container.connectedAppService.touch(ORIGIN, { name: 'Example' }, account.id, network.id);
+  linked = { env, session: connectSession(env.container.dappService, callback) };
   env.gno.state.balances[env.container.accountService.getAddress(account, network)] = '1000000000ugnot';
 };
 
@@ -64,6 +74,7 @@ describe('DappRequestScreen', () => {
 
   beforeEach(() => {
     resetStores();
+    linked = undefined;
     openURL.mockReset().mockResolvedValue(undefined);
   });
 
@@ -97,6 +108,132 @@ describe('DappRequestScreen', () => {
     expect(navigation.goBack).toHaveBeenCalled();
     expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1);
     expect(useToastStore.getState().toast).toMatchObject({ message: 'Connected', tone: 'success', placement: 'top' });
+  });
+
+  it('undoes a connect whose answer could not be delivered and does not report it as connected', async () => {
+    const { env } = await setupWallet();
+
+    openURL.mockRejectedValue(new Error('No activity'));
+    const request = activate();
+
+    await renderScreen(DappRequestScreen, { env, client: client() });
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+    await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: expect.stringContaining('did not complete') }));
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+    expect(env.container.dappService.isProcessed(request)).toBe(false);
+  });
+
+  it('opens an Android connect answer only in the browser the session was bound to, and undoes it otherwise', async () => {
+    const os = Platform.OS;
+    const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear().mockResolvedValueOnce(false);
+
+    Platform.OS = 'android';
+
+    try {
+      const { env } = await setupWallet();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, client: client() });
+      await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+      await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: expect.stringContaining('did not complete') }));
+      expect(openBrowsable).toHaveBeenCalledWith(expect.stringContaining('#response='), true, 'com.android.chrome');
+      expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+    }
+    finally {
+      Platform.OS = os;
+    }
+  });
+
+  it('keeps what the relay reports about a pairing over the connected notice', async () => {
+    const { env } = await setupWallet();
+
+    jest.spyOn(env.container.relayService, 'assertActive').mockImplementation(() => undefined);
+    setRelayCallbackHandler(async () => useToastStore.getState().show('Pairing failed', 'error'));
+
+    try {
+      activate({}, { callbackUrl: relayCallbackUrl('a'.repeat(64)) });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+      await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+      await waitFor(() => expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(1));
+      await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ message: 'Pairing failed', tone: 'error' }));
+    }
+    finally {
+      setRelayCallbackHandler(null);
+    }
+  });
+
+  describe('a relay connect', () => {
+    const RELAY_URL = relayCallbackUrl('a'.repeat(64));
+    const NOTICE = 'This replaces your current connection to dapp.example.com.';
+
+    // A session the current account already has with the app, as an earlier pairing left it.
+    const seedSession = (env: TestEnv, patch: Record<string, unknown> = {}) => {
+      const repository = (env.container.relayService as unknown as { repository: RelaySessionRepository }).repository;
+
+      // The pairing behind this request is not set up here.
+      jest.spyOn(env.container.relayService, 'assertActive').mockImplementation(() => undefined);
+      repository.saveSessions([{
+        topic: 'b'.repeat(64),
+        key: 'c'.repeat(64),
+        origin: ORIGIN,
+        dapp: { name: 'Example' },
+        accountId: env.container.accountService.getCurrentAccount()!.id,
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        ...patch,
+      }]);
+      return repository;
+    };
+
+    it('says it replaces the live session of that site and keeps it when cancelled', async () => {
+      const { env } = await setupWallet();
+      const repository = seedSession(env);
+
+      activate({}, { callbackUrl: RELAY_URL });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.getByText(NOTICE)).toBeTruthy();
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(repository.getSessions()).toHaveLength(1);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['another account', { accountId: 'other' }],
+      ['another site', { origin: 'https://other.example.com' }],
+      ['an expired session', { expiresAt: 1 }],
+    ])('does not mention a replacement for %s', async (_, patch) => {
+      const { env } = await setupWallet();
+
+      seedSession(env, patch);
+      activate({}, { callbackUrl: RELAY_URL });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByText(/replaces your current connection/)).toBeNull();
+    });
+
+    it('does not mention a replacement for a deep link connect', async () => {
+      const { env } = await setupWallet();
+
+      seedSession(env);
+      activate();
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByText(/replaces your current connection/)).toBeNull();
+    });
+
+    it('never marks the site verified, even one on the verified list', async () => {
+      const { env } = await setupWallet();
+
+      activate({}, { callbackUrl: RELAY_URL, callbackOrigin: 'https://app.gnoswap.io' });
+      await renderScreen(DappRequestScreen, { env, client: client() });
+
+      expect(screen.queryByTestId('dapp-verified')).toBeNull();
+      expect(screen.getByText('Unverified app')).toBeTruthy();
+    });
   });
 
   it('connects without the transaction biometric check', async () => {
@@ -265,7 +402,7 @@ describe('DappRequestScreen', () => {
     activate(callRequest(address));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText(`${ORIGIN} is not connected to this account. Connect the app first.`)).toBeTruthy();
+    expect(screen.getByText('This app is not connected to this account. Connect the app first.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }));
 
@@ -276,45 +413,25 @@ describe('DappRequestScreen', () => {
   describe('sign-transaction answer target', () => {
     const WARNING = 'Unprotected return link';
 
-    it('warns that an app-scheme answer could reach another app, and signs only once approved', async () => {
-      const { env, address } = await setupWallet();
-      const account = env.container.accountService.getCurrentAccount()!;
-      const sign = jest.spyOn(env.container.transactionService, 'sign');
-
-      env.gno.state.balances[address] = '1000000000ugnot';
-      env.container.connectedAppService.touch('exampleapp:', { name: 'Example' }, account.id, env.container.networkService.getCurrentNetwork().id);
-      activate({ ...callRequest(address), method: 'sign-transaction', callback: 'exampleapp://cb' });
-      await renderScreen(DappRequestScreen, { env, client: client() });
-
-      expect(await screen.findByText('Network fee', {}, { timeout: 10_000 })).toBeTruthy();
-      expect(screen.getByText(WARNING)).toBeTruthy();
-      expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
-      expect(sign).not.toHaveBeenCalled();
-      await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
-
-      await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
-      expect(openURL.mock.calls[0][0]).toMatch(/^exampleapp:\/\/cb\?response=/);
-      expect(readResponse(openURL.mock.calls[0][0]).data.signedTx).toEqual(expect.any(String));
-      expect(sign).toHaveBeenCalledTimes(1);
-    });
-
     it('warns about a signed https answer from a QR request on Android and opens it only in the default browser', async () => {
       const os = Platform.OS;
       const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear();
 
-      Platform.OS = 'android';
-
       try {
         const { env, address } = await setupWallet();
 
+        // Connected before the switch: an Android connect would bind the session to the browser, which no scan names.
         connect(env);
+        Platform.OS = 'android';
         activate({ method: 'sign-arbitrary', expiresAt: Date.now() + 600_000, params: { signer: address, data: 'Sign in to Example', purpose: 'auth/SignIn' } });
         await renderScreen(DappRequestScreen, { env, client: client() });
 
         expect(screen.getByText(WARNING)).toBeTruthy();
+        expect(screen.getByText(/another installed app could also open/)).toBeTruthy();
+        expect(openBrowsable).not.toHaveBeenCalled();
         await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
         await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
-        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb\?response=/), true);
+        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true, null);
         expect(openURL).not.toHaveBeenCalled();
       }
       finally {
@@ -350,10 +467,11 @@ describe('DappRequestScreen', () => {
   it('names the unconfigured network in the error', async () => {
     const { env, address } = await setupWallet();
 
+    connect(env);
     activate(callRequest(address, 'unknown-9'));
     await renderScreen(DappRequestScreen, { env, client: client() });
 
-    expect(screen.getByText('Network unknown-9 is not configured in Adena')).toBeTruthy();
+    expect(screen.getByText('The requested network is not configured in Adena')).toBeTruthy();
   });
 
   it('signs and broadcasts a connected transaction', async () => {
@@ -568,7 +686,7 @@ describe('DappRequestScreen', () => {
     });
     await waitFor(() => expect(approveTransaction).toHaveBeenCalledTimes(1));
     expect(openURL).not.toHaveBeenCalled();
-    await act(async () => settle(`${ORIGIN}/cb?response=ok`));
+    await act(async () => settle(`${ORIGIN}/cb#response=ok`));
     await waitFor(() => expect(openURL).toHaveBeenCalledTimes(1));
     expect(approveTransaction).toHaveBeenCalledTimes(1);
   });
@@ -773,6 +891,7 @@ describe('DappRequestScreen after a rejection on the Ledger', () => {
 
   beforeEach(() => {
     resetStores();
+    linked = undefined;
     openURL.mockReset().mockResolvedValue(undefined);
   });
 
@@ -832,5 +951,35 @@ describe('DappRequestScreen after a rejection on the Ledger', () => {
     expect(useDappRequestStore.getState().active).not.toBeNull();
     expect(navigation.goBack).not.toHaveBeenCalled();
     expect(openURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('DappRequestScreen approval delay', () => {
+  const config = APP_CONFIG as { dappApproveDelayMs: number };
+
+  beforeEach(() => resetStores());
+
+  afterEach(() => {
+    config.dappApproveDelayMs = 0;
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('cannot connect during the first second', async () => {
+    const { env } = await setupWallet();
+
+    activate();
+    jest.useFakeTimers();
+    config.dappApproveDelayMs = 1000;
+    await renderScreen(DappRequestScreen, { env, client: client() });
+
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDisabled();
+    await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+    expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeEnabled();
   });
 });

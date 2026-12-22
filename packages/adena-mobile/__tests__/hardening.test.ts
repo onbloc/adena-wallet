@@ -174,7 +174,7 @@ describe('dApp request queue', () => {
     const store = useDappRequestStore.getState();
     const accepted = Array.from({ length: 7 }, (_, i) => store.enqueue(`adena://request?payload=${i}`));
 
-    expect(accepted.filter(Boolean)).toHaveLength(5);
+    expect(accepted.filter(result => result === 'queued')).toHaveLength(5);
   });
 });
 

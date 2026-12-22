@@ -15,11 +15,11 @@ describe('useDappRequestStore', () => {
     const { enqueue } = useDappRequestStore.getState();
 
     for (let index = 0; index < MAX_QUEUED_DAPP_REQUESTS; index++) {
-      expect(enqueue(`u${index}`)).toBe(true);
+      expect(enqueue(`u${index}`)).toBe('queued');
     }
 
-    expect(enqueue('u0')).toBe(true);
-    expect(enqueue('overflow')).toBe(false);
+    expect(enqueue('u0')).toBe('queued');
+    expect(enqueue('overflow')).toBe('full');
     expect(useDappRequestStore.getState().queue).toEqual(['u0', 'u1', 'u2', 'u3', 'u4']);
   });
 
@@ -27,14 +27,14 @@ describe('useDappRequestStore', () => {
     const state = useDappRequestStore.getState();
     const relayed: DappRequest = { ...request, requestId: 'relay-1', callbackOrigin: 'https://app.example' };
 
-    expect(state.enqueue(relayed)).toBe(true);
-    expect(state.enqueue({ ...relayed, receivedAt: 5 })).toBe(true);
-    expect(state.enqueue('relay-1')).toBe(true);
+    expect(state.enqueue(relayed)).toBe('queued');
+    expect(state.enqueue({ ...relayed, receivedAt: 5 })).toBe('queued');
+    expect(state.enqueue('relay-1')).toBe('queued');
     expect(useDappRequestStore.getState().queue).toEqual([relayed, 'relay-1']);
 
     state.dequeue();
     state.setActive({ request: relayed });
-    expect(state.enqueue(relayed)).toBe(true);
+    expect(state.enqueue(relayed)).toBe('queued');
     state.requeueActive();
     expect(useDappRequestStore.getState().queue).toEqual([relayed, 'relay-1']);
   });
@@ -44,14 +44,14 @@ describe('useDappRequestStore', () => {
     const fromA: DappRequest = { ...request, requestId: '1', callbackOrigin: 'https://app.example', callbackUrl: `adena://relay/${'a'.repeat(64)}` };
     const fromB: DappRequest = { ...fromA, callbackUrl: `adena://relay/${'b'.repeat(64)}` };
 
-    expect(state.enqueue(fromA)).toBe(true);
-    expect(state.enqueue(fromB)).toBe(true);
+    expect(state.enqueue(fromA)).toBe('queued');
+    expect(state.enqueue(fromB)).toBe('queued');
     expect(useDappRequestStore.getState().queue).toEqual([fromA, fromB]);
 
     state.dequeue();
     state.setActive({ request: fromA });
-    expect(state.enqueue(fromA)).toBe(true);
-    expect(state.enqueue({ ...fromB })).toBe(true);
+    expect(state.enqueue(fromA)).toBe('queued');
+    expect(state.enqueue({ ...fromB })).toBe('queued');
     expect(useDappRequestStore.getState().queue).toEqual([fromB]);
   });
 
@@ -59,7 +59,7 @@ describe('useDappRequestStore', () => {
     const state = useDappRequestStore.getState();
 
     state.setActive({ url: 'a', request });
-    expect(state.enqueue('a')).toBe(true);
+    expect(state.enqueue('a')).toBe('queued');
     expect(useDappRequestStore.getState().queue).toEqual([]);
   });
 
@@ -103,5 +103,33 @@ describe('useDappRequestStore', () => {
     state.setInFlight(true);
     state.requeueActive();
     expect(useDappRequestStore.getState()).toMatchObject({ active: { url: 'a' }, queue: [] });
+  });
+
+  it.each<[string, 'queue' | 'active']>([['is queued', 'queue'], ['is shown', 'active']])('tells other content apart while the first request %s', (_, where) => {
+    const state = useDappRequestStore.getState();
+    const first: DappRequest = {
+      requestId: 'r1',
+      method: 'sign-transaction',
+      callbackOrigin: 'https://a.example',
+      callbackUrl: 'adena://relay/t',
+      accountId: 'account',
+      dapp: { name: 'A' },
+      chainId: 'test',
+      messages: [],
+      memo: 'first',
+      receivedAt: 1,
+    };
+
+    if (where === 'active') {
+      state.setActive({ request: first });
+    }
+    else {
+      state.enqueue(first);
+    }
+
+    expect(state.enqueue({ ...first, receivedAt: 2, gasFee: '5ugnot' })).toBe('queued');
+    expect(state.enqueue({ ...first, memo: 'second' })).toBe('conflict');
+    expect(state.enqueue({ ...first, method: 'sign-and-broadcast' })).toBe('conflict');
+    expect(useDappRequestStore.getState().queue).toHaveLength(where === 'queue' ? 1 : 0);
   });
 });
