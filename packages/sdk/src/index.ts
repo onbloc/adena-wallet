@@ -1,5 +1,6 @@
 export * from './core';
 export * from './providers';
+export { relayOriginOf } from '@adena-wallet/protocol/connect';
 
 /**
  * `core/types/methods` and `providers/adena-wallet/types` both declare these
