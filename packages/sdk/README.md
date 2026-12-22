@@ -543,7 +543,7 @@ const { hash } = await adena.signAndBroadcast({
 
 Answers come back over an end-to-end encrypted relay in both cases, so the page keeps its state. A browser may block a link opened without a tap: whenever `walletLink` is set, also show a button that calls `adena.openWallet()`. On iOS the user goes back to the browser by themselves.
 
-- `connect({ chainId? })` resolves once the user approves. `cancelConnect()` stops waiting. A pairing is valid for 5 minutes, a session for 7 days.
+- `connect({ chainId? })` resolves once the user approves. `cancelConnect()` stops waiting; a connection the wallet approves after that is ended, also after a reload of the tab. A pairing is valid for 5 minutes, a session for 7 days.
 - `signTransaction(params, options?)`, `signAndBroadcast(params, options?)` take `{ messages, memo?, gasWanted?, gasFee? }`; Adena estimates the fee when it is left out.
 - `signArbitrary({ data, purpose, signer? }, options?)` returns the same proof as the extension, with another origin (below).
 - `disconnect()` ends the session on both sides.

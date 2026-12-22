@@ -406,6 +406,56 @@ describe('AdenaMobile', () => {
       expect(after.getState()).toMatchObject({ status: 'connected', account: { address: 'g1account' } });
     });
 
+    it.each([
+      ['before', 0],
+      ['after', 5 * 60_000 + 30_000],
+    ])('ends the session of a canceled connection when the page comes back %s the deadline', async (_, away) => {
+      const tabStorage = createMemoryStorage();
+      const before = create({ tabStorage });
+
+      before.connect().catch(() => undefined);
+      await flush();
+
+      const uri = before.getState().pairing?.uri as string;
+
+      before.cancelConnect();
+      before.stop();
+      wallet.approve(uri);
+      await vi.advanceTimersByTimeAsync(away);
+
+      const after = create({ tabStorage });
+
+      after.start();
+      expect(after.getState()).toMatchObject({ status: 'disconnected', pairing: null });
+      await flush();
+      expect(wallet.requests()).toMatchObject([{ type: 'session_delete' }]);
+      await flush();
+      expect(after.getState().status).toBe('disconnected');
+      expect(tabStorage.getItem('adena:mobile:v1:canceled')).toBeNull();
+      expect(relay.sockets.every(({ readyState }) => readyState === 3)).toBe(true);
+    });
+
+    it('still ends a canceled session when the page reloaded before the wallet was told', async () => {
+      const tabStorage = createMemoryStorage();
+      const before = create({ tabStorage });
+
+      before.connect().catch(() => undefined);
+      await flush();
+      wallet.shareKey(before.getState().pairing?.uri as string);
+      await flush();
+      relay.sockets.forEach((socket) => {
+        socket.dead = true;
+      });
+      before.cancelConnect();
+      before.stop();
+      await flush();
+      expect(wallet.requests()).toEqual([]);
+
+      create({ tabStorage }).start();
+      await flush();
+      expect(wallet.requests()).toMatchObject([{ type: 'session_delete' }]);
+    });
+
     it('hands over an answer that came in time when the page comes back after the deadline', async () => {
       const tabStorage = createMemoryStorage();
       const before = create({ tabStorage });

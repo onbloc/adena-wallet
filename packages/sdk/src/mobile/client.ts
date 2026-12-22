@@ -67,6 +67,7 @@ const StorageKey = {
   CLIENT: 'adena:mobile:v1:client',
   SESSION: 'adena:mobile:v1:session',
   PAIRING: 'adena:mobile:v1:pairing',
+  CANCELED: 'adena:mobile:v1:canceled',
   REQUESTS: 'adena:mobile:v1:requests',
 } as const;
 
@@ -181,9 +182,12 @@ export class AdenaMobile {
     // One not on the relay yet died with the page that was sending it.
     this.pairing = pairing?.relayUrl === this.relayUrl && pairing.ready ? pairing : null;
     this.requests = (readJson<StoredRequest[]>(this.tab, StorageKey.REQUESTS) ?? []).filter(request => request.topic === this.session?.topic);
+    this.canceled = (readJson<StoredPairing[]>(this.tab, StorageKey.CANCELED) ?? []).filter(({ relayUrl }) => relayUrl === this.relayUrl);
     this.catchUpUntil = Date.now() + CATCH_UP_MS;
     this.stopListening = this.listen();
     this.update();
+    // Approved before the reload, but the wallet may not have been told.
+    this.canceled.forEach(pairing => pairing.session && this.closeCanceled(pairing, pairing.session));
   }
 
   /** Closes the connection to the relay and forgets nothing: `start` picks the session up again. */
@@ -297,14 +301,15 @@ export class AdenaMobile {
     const { pairing } = this;
 
     if (pairing) {
-      if (pairing.session) {
-        this.sendSessionDelete(pairing.session).catch(() => undefined);
-      }
-      else if (pairing.ready) {
+      if (pairing.ready) {
         this.canceled = [...this.canceled, pairing];
       }
 
       this.endPairing(pairing.id, new AdenaMobileError(AdenaMobileErrorCode.CANCELED, 'The connection was canceled'));
+
+      if (pairing.session) {
+        this.closeCanceled(pairing, pairing.session);
+      }
     }
   }
 
@@ -480,12 +485,28 @@ export class AdenaMobile {
     const session = message.response.status === 'success' ? this.sessionKeyOf(pairing, message) : null;
 
     if (session) {
-      this.sendSessionDelete(session).catch(() => undefined);
+      this.closeCanceled(pairing, session);
+    }
+    else {
+      this.forgetCanceled(pairing.id);
     }
 
-    this.canceled = this.canceled.filter(({ id }) => id !== pairing.id);
-    this.update();
     return true;
+  }
+
+  // Kept with its session until the wallet is told, so a reload in between does not leave the session open.
+  private closeCanceled(pairing: StoredPairing, session: SessionKey): void {
+    this.canceled = this.canceled.map(item => (item.id === pairing.id ? { ...item, session } : item));
+    this.update();
+    this.sendSessionDelete(session).then(() => this.forgetCanceled(pairing.id), () => undefined);
+  }
+
+  private forgetCanceled(id: string): void {
+    // Stopped meanwhile: the next start sends it.
+    if (this.relay) {
+      this.canceled = this.canceled.filter(pairing => pairing.id !== id);
+      this.update();
+    }
   }
 
   private sessionKeyOf(pairing: StoredPairing, { publicKey, expiresAt }: Extract<WalletMessage, { type: 'pair_response' }>): SessionKey | null {
@@ -709,7 +730,7 @@ export class AdenaMobile {
       this.endPairing(this.pairing.id, new AdenaMobileError(AdenaMobileErrorCode.REQUEST_EXPIRED, 'Adena did not answer in time'));
     }
 
-    this.canceled = this.canceled.filter(pairing => pairing.expiresAt + PAIRING_GRACE_MS > now);
+    this.canceled = this.canceled.filter(pairing => this.deadlineOf(pairing, PAIRING_GRACE_MS) > now);
     this.requests
       .filter(request => this.deadlineOf(request, REQUEST_GRACE_MS) <= now)
       .forEach(request => this.endRequest(request.id, new AdenaMobileError(AdenaMobileErrorCode.REQUEST_EXPIRED, 'Adena did not answer in time')));
@@ -717,7 +738,7 @@ export class AdenaMobile {
     const deadlines = [
       ...(this.session ? [this.session.expiresAt] : []),
       ...(this.pairing ? [this.deadlineOf(this.pairing, PAIRING_GRACE_MS)] : []),
-      ...this.canceled.map(pairing => pairing.expiresAt + PAIRING_GRACE_MS),
+      ...this.canceled.map(pairing => this.deadlineOf(pairing, PAIRING_GRACE_MS)),
       ...this.requests.map(request => this.deadlineOf(request, REQUEST_GRACE_MS)),
     ];
 
@@ -756,6 +777,7 @@ export class AdenaMobile {
     this.wakeAt = next;
 
     writeJson(this.tab, StorageKey.PAIRING, pairing);
+    writeJson(this.tab, StorageKey.CANCELED, this.canceled.length > 0 ? this.canceled : null);
     writeJson(this.tab, StorageKey.REQUESTS, requests.length > 0 ? requests : null);
 
     const topics = [pairing?.session?.topic ?? pairing?.topic, session?.topic, ...this.canceled.map(({ topic }) => topic)].filter((topic): topic is string => topic !== undefined);
