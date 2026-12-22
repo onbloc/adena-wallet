@@ -91,7 +91,7 @@ export const HomeScreen = ({ navigation, route }: MainTabScreenProps<'Wallet'>):
     }
   }, [navigation, requestedTab]);
 
-  const activityList = useActivityList(ALL_ACTIVITY, wallet.allTokens, activity => navigation.navigate('ActivityDetail', { activity }));
+  const activityList = useActivityList(ALL_ACTIVITY, wallet.allTokens, (activity, networkId) => navigation.navigate('ActivityDetail', { activity, networkId }));
   // Tokens switched off in Manage tokens; the Assets screen lists them with their balances.
   const hiddenTokens = useMemo(() => wallet.allTokens.filter(token => !token.visible), [wallet.allTokens]);
   const queryClient = useQueryClient();

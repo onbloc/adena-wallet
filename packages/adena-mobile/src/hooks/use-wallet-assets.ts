@@ -34,8 +34,10 @@ export interface UseWalletAssetsReturn {
   refetch: () => Promise<void>;
 }
 
-export const useWalletAssets = (): UseWalletAssetsReturn => {
-  const { account, network } = useWalletSnapshot();
+// `pinned` reads another network than the current one, e.g. for a screen opened on it.
+export const useWalletAssets = (pinned?: Network): UseWalletAssetsReturn => {
+  const { account, network: currentNetwork } = useWalletSnapshot();
+  const network = pinned ?? currentNetwork;
   const tokenList = useTokenListQuery(account, network);
   const tokens = useMemo(() => (tokenList.data ?? []).filter(token => token.visible), [tokenList.data]);
   const balances = useTokenBalancesQuery(account, network, tokens);

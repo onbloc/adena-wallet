@@ -154,7 +154,10 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
         }
       }
       else {
-        navigation.replace('ActivityDetail', { activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee) });
+        navigation.replace('ActivityDetail', {
+          activity: dappActivity(tx, flow.messages.map(message => message.title), context.address, flow.draftFee),
+          networkId: context.network.id,
+        });
       }
 
       return;

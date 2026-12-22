@@ -14,6 +14,10 @@ const props = (overrides: Partial<ActivityListProps> = {}): ActivityListProps =>
     },
   ],
   loading: false,
+  loaded: false,
+  loadMoreFailed: false,
+  retrying: false,
+  onRetry: jest.fn(),
   supported: true,
   hasMore: false,
   loadingMore: false,
@@ -71,5 +75,43 @@ describe('ActivityList', () => {
     expect(list.onLoadMore).toHaveBeenCalledTimes(1);
     await rerender(<ActivityList {...list} loadingMore />);
     expect(screen.getByText('Loading…')).toBeTruthy();
+  });
+
+  it('keeps loaded rows above the retry footer, worded for a failed refresh', async () => {
+    const list = props({ error: 'Network down', loaded: true, hasMore: true });
+
+    await render(<ActivityList {...list} />);
+    expect(screen.getByRole('button', { name: 'Sent, To g1abc, -1 GNOT' })).toBeTruthy();
+    expect(screen.getByText('Couldn’t refresh activity.')).toBeTruthy();
+    expect(screen.queryByText('Couldn’t load more activity.')).toBeNull();
+    expect(screen.queryByText('Unable to load activity')).toBeNull();
+    // A failed refresh leaves the next page reachable.
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(list.onRetry).toHaveBeenCalledTimes(1);
+    expect(list.onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it('replaces load more with the retry footer after a failed page, worded for it', async () => {
+    const list = props({ error: 'Network down', loaded: true, hasMore: true, loadMoreFailed: true });
+    const { rerender } = await render(<ActivityList {...list} />);
+
+    expect(screen.getByText('Couldn’t load more activity.')).toBeTruthy();
+    expect(screen.queryByText('Couldn’t refresh activity.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    await rerender(<ActivityList {...list} retrying />);
+    expect(screen.getByText('Retrying…')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Retry' }));
+    expect(list.onRetry).not.toHaveBeenCalled();
+    await rerender(<ActivityList {...list} error={undefined} loadMoreFailed={false} />);
+    expect(screen.queryByText('Couldn’t load more activity.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeTruthy();
+  });
+
+  it('keeps the empty state with a retry when a loaded empty list fails to refresh', async () => {
+    await render(<ActivityList {...props({ sections: [], error: 'Network down', loaded: true })} />);
+    expect(screen.getByText('No activity yet')).toBeTruthy();
+    expect(screen.getByText('Couldn’t refresh activity.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });

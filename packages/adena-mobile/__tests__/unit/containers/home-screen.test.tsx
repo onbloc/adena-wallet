@@ -334,7 +334,7 @@ describe('HomeScreen', () => {
     expect(navigation.setParams).toHaveBeenCalledWith({ tab: undefined });
 
     await fireEvent.press(screen.getByRole('button', { name: /^Swap/ }));
-    expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: sent('h1') });
+    expect(navigation.navigate).toHaveBeenLastCalledWith('ActivityDetail', { activity: sent('h1'), networkId: env.container.networkService.getCurrentNetwork().id });
   });
 
   it('opens the app’s Activity tab for an Activity request the first-wallet layout cannot show', async () => {

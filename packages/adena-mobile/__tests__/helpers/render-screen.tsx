@@ -5,6 +5,7 @@ import React, { ComponentType } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ContainerProvider } from '../../src/di/container-provider';
+import { useActivityRetryStore } from '../../src/stores/activity-retry.store';
 import { useDappRequestStore } from '../../src/stores/dapp-request.store';
 import { useOnboardingStore } from '../../src/stores/onboarding.store';
 import { SessionStatus, useSessionStore } from '../../src/stores/session.store';
@@ -53,6 +54,7 @@ export const resetStores = (): void => {
   useOnboardingStore.getState().clear();
   useToastStore.setState({ toast: null });
   useDappRequestStore.setState({ queue: [], active: null, inFlight: false });
+  useActivityRetryStore.setState({ failedAtPages: {} });
 };
 
 export const createQueryClient = (): QueryClient => new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });

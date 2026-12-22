@@ -11,6 +11,7 @@ import {
   formatActivityAmount,
   formatDateTime,
   formatLongDateTime,
+  formatNftLabel,
   formatShortDateTime,
   groupActivities,
   previousTransfersLabel,
@@ -63,9 +64,13 @@ describe('formatActivityAmount', () => {
     expect(formatActivityAmount({ value: '7', denom: 'uatom' }, [])).toBe('7 uatom (raw)');
     expect(formatActivityAmount({ value: '7', denom: '' }, [])).toBe('7 (raw)');
   });
+});
 
-  it('keeps NFT counts plain', () => {
-    expect(formatActivityAmount({ value: '7', denom: 'gno.land/r/demo/nft' }, TOKENS, true)).toBe('7 nft');
+describe('formatNftLabel', () => {
+  it('shows the collection and the token id, never a quantity', () => {
+    expect(formatNftLabel({ tokenId: '7', pkgPath: 'gno.land/r/demo/nft' })).toBe('nft #7');
+    expect(formatNftLabel({ tokenId: '0', pkgPath: 'gno.land/r/demo/nft' })).toBe('nft #0');
+    expect(formatNftLabel(undefined)).toBeUndefined();
   });
 });
 
@@ -192,7 +197,19 @@ describe('toActivityView', () => {
 
   it('does not show an unlisted token amount as whole tokens', () => {
     expect(toActivityView(activity({ amount: { value: '1000000', denom: 'gno.land/r/demo/bar' } }), TOKENS).amountLabel).toBe('-1000000 bar (raw)');
-    expect(toActivityView(activity({ type: ActivityType.TRANSFER_GRC721, amount: { value: '1', denom: 'gno.land/r/demo/nft' } }), TOKENS).amountLabel).toBe('-1 nft');
+  });
+
+  it('shows an NFT transfer by its token id, with no sign, decimals or price', () => {
+    const nft = { tokenId: '2', pkgPath: 'gno.land/r/demo/nft' };
+
+    expect(toActivityView(activity({ type: ActivityType.TRANSFER_GRC721, amount: undefined, nft }), TOKENS).amountLabel).toBe('nft #2');
+    expect(toActivityView(activity({ type: ActivityType.TRANSFER_GRC721, amount: undefined, direction: ActivityDirection.IN, nft }), TOKENS).amountLabel).toBe('nft #2');
+  });
+
+  it('shows token id 0 for an NFT', () => {
+    const burned = { tokenId: '0', pkgPath: 'gno.land/r/demo/nft' };
+
+    expect(toActivityView(activity({ type: ActivityType.TRANSFER_GRC721, amount: undefined, direction: ActivityDirection.OUT, nft: burned }), TOKENS).amountLabel).toBe('nft #0');
   });
 });
 
