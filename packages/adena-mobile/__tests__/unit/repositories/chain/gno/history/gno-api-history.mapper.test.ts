@@ -150,6 +150,36 @@ describe('mapApiHistoryItem', () => {
       .toMatchObject({ direction: 'none', nft: { tokenId: '9', pkgPath: NFT } });
   });
 
+  it.each([
+    ['received', { fromAddress: 'g1other', toAddress: ME }],
+    ['sent', { fromAddress: ME, toAddress: 'g1other' }],
+  ])('ignores a native-coin placeholder side and keeps the NFT side\'s id 0, %s', (_name, addresses) => {
+    expect(grc721({ ...addresses, amountIn: { denom: 'ugnot', value: '0' }, amountOut: { denom: NFT, value: '0' } }))
+      .toMatchObject({ nft: { tokenId: '0', pkgPath: NFT } });
+    expect(grc721({ ...addresses, amountIn: { denom: NFT, value: '0' }, amountOut: { denom: 'ugnot', value: '0' } }))
+      .toMatchObject({ nft: { tokenId: '0', pkgPath: NFT } });
+  });
+
+  it('never reads a native-coin side as an id, even with a non-zero value', () => {
+    expect(grc721({ fromAddress: 'g1other', toAddress: ME, amountIn: { denom: NFT, value: '0' }, amountOut: { denom: 'ugnot', value: '5' } }))
+      .toMatchObject({ nft: { tokenId: '0', pkgPath: NFT } });
+  });
+
+  it('omits the id for an operator transfer between two other accounts when the API gives only placeholder zeros', () => {
+    expect(grc721({ fromAddress: 'g1a', toAddress: 'g1b', amountIn: { denom: NFT, value: '0' }, amountOut: { denom: NFT, value: '0' } }))
+      .toMatchObject({ direction: 'none', nft: undefined });
+  });
+
+  it('shows a non-zero id for an operator transfer between two other accounts', () => {
+    expect(grc721({ fromAddress: 'g1a', toAddress: 'g1b', amountIn: { denom: NFT, value: '27' }, amountOut: { denom: '', value: '0' } }))
+      .toMatchObject({ direction: 'none', nft: { tokenId: '27', pkgPath: NFT } });
+  });
+
+  it('does not accept a placeholder 0 on a failed transfer', () => {
+    expect(grc721({ successYn: false, fromAddress: 'g1other', toAddress: ME, amountIn: { denom: NFT, value: '0' }, amountOut: { denom: '', value: '' } }))
+      .toMatchObject({ nft: undefined });
+  });
+
   it('falls back to the other side\'s id 0 when the matching side is missing (a Mint with no sender, id 0)', () => {
     expect(grc721({ fromAddress: '', toAddress: ME, amountIn: { denom: '', value: '' }, amountOut: { denom: NFT, value: '0' } }))
       .toMatchObject({ direction: 'in', nft: { tokenId: '0', pkgPath: NFT } });

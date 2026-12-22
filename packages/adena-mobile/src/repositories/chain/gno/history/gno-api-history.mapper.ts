@@ -50,13 +50,28 @@ export const titleFromMessageType = (messageType?: string): string => {
   return segment.split('_').filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 };
 
-// The history API reports an unused side as "0" with a denom, but a real token id can also be "0".
-// A missing matching side always defers to the other one; a "0" matching side only does when the
-// other side carries a different, non-"0" value (its own "0" is still a real id, not a filler).
-const grc721TokenId = (matching?: { denom: string; value: string }, other?: { denom: string; value: string }): ActivityNft | undefined => {
-  const chosen = !matching?.value || (matching.value === '0' && other?.value && other.value !== '0') ? other : matching;
+// A side with no value, no denom, or the native coin can never carry an NFT id (an unused side
+// reports the native-coin placeholder, not necessarily "0", so a non-zero amount there is still a
+// filler, not an id).
+const isNftSide = (side?: { denom: string; value: string }): side is { denom: string; value: string } =>
+  Boolean(side && side.value !== '' && side.denom !== '' && side.denom !== NATIVE_DENOM);
 
-  return chosen?.value ? { tokenId: chosen.value, pkgPath: parseRegistryKey(chosen.denom || other?.denom || '')?.pkgPath ?? (chosen.denom || other?.denom || '') } : undefined;
+// The history API also reports an unused side as a real id's "0" with no way to tell them apart by
+// value alone. A "0" is trusted only when the viewer is a party to the transfer (direction is not
+// NONE, as for an approved operator moving someone else's token) and the call succeeded — a failed
+// transfer's placeholder "0" is assumed just as unreliable, though this has not been confirmed.
+const grc721TokenId = (
+  matching: { denom: string; value: string } | undefined,
+  other: { denom: string; value: string } | undefined,
+  direction: ActivityDirection,
+  successYn: boolean,
+): ActivityNft | undefined => {
+  const matchingSide = isNftSide(matching) ? matching : undefined;
+  const otherSide = isNftSide(other) ? other : undefined;
+  const nonZero = [matchingSide, otherSide].find(side => side && side.value !== '0');
+  const chosen = nonZero ?? (direction !== ActivityDirection.NONE && successYn ? matchingSide ?? otherSide : undefined);
+
+  return chosen ? { tokenId: chosen.value, pkgPath: parseRegistryKey(chosen.denom)?.pkgPath ?? chosen.denom } : undefined;
 };
 
 const toAmount = (amount?: { denom: string; value: string }, fallbackDenom = ''): ActivityAmount | undefined =>
@@ -224,14 +239,15 @@ export const mapApiHistoryItem = (item: TransactionHistoryItem, viewer: string):
   if (messageType === MESSAGE.VM_CALL && item.isGRC721Transfer) {
     // Neither side is the viewer when it moved someone else's token.
     const sentDirection = item.fromAddress === viewer ? ActivityDirection.OUT : ActivityDirection.NONE;
+    const direction = received ? ActivityDirection.IN : sentDirection;
 
     return {
       ...base,
       type: ActivityType.TRANSFER_GRC721,
       typeName: 'Contract Interaction',
       title: functionTitle,
-      direction: received ? ActivityDirection.IN : sentDirection,
-      nft: grc721TokenId(received ? item.amountIn : item.amountOut, received ? item.amountOut : item.amountIn),
+      direction,
+      nft: grc721TokenId(received ? item.amountIn : item.amountOut, received ? item.amountOut : item.amountIn, direction, item.successYn),
     };
   }
 
