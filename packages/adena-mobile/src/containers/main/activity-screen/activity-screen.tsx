@@ -11,7 +11,7 @@ const ALL = { kind: ActivityFilterKind.ALL } as const;
 
 export const ActivityScreen = ({ navigation }: MainTabScreenProps<'Activity'>): ReactElement => {
   const { allTokens } = useWalletAssets();
-  const { listProps, refetch } = useActivityList(ALL, allTokens, activity => navigation.navigate('ActivityDetail', { activity }));
+  const { listProps, refetch } = useActivityList(ALL, allTokens, (activity, networkId) => navigation.navigate('ActivityDetail', { activity, networkId }));
   const { refreshing, onRefresh } = usePullToRefresh(refetch);
 
   return (

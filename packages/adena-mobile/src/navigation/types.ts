@@ -63,7 +63,7 @@ export type MainStackParamList = {
   AddressBook: undefined;
   AddressBookEdit: { entry?: AddressBookEntry } | undefined;
   ResetWallet: undefined;
-  ActivityDetail: { activity: Activity };
+  ActivityDetail: { activity: Activity; networkId: string };
   TokenDetails: { tokenId: string };
   ManageTokens: undefined;
   // Every token of the account, hidden ones included.

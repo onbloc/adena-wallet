@@ -28,6 +28,10 @@ const props = (overrides: Partial<ActivityPageProps> = {}): ActivityPageProps =>
     },
   ],
   loading: false,
+  loaded: true,
+  loadMoreFailed: false,
+  retrying: false,
+  onRetry: jest.fn(),
   supported: true,
   hasMore: true,
   loadingMore: false,
@@ -72,7 +76,7 @@ describe('ActivityPage', () => {
     await rerender(<ActivityPage {...props({ loading: true })} />);
     expect(screen.queryByText('Today')).toBeNull();
 
-    await rerender(<ActivityPage {...props({ error: 'Indexer down' })} />);
+    await rerender(<ActivityPage {...props({ error: 'Indexer down', loaded: false })} />);
     expect(screen.getByText('Unable to load activity')).toBeTruthy();
     expect(screen.getByText('Indexer down')).toBeTruthy();
 

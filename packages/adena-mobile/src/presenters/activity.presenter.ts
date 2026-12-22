@@ -34,18 +34,23 @@ export const findActivityToken = (denom: string, tokens: Token[]): Token | undef
   ?? tokens.find(item => item.type === TokenType.GRC20 && item.pkgPath === denom);
 
 // Resolves a raw amount to "1.5 GNOT". Without known decimals a fungible amount is marked raw so it
-// is not mistaken for whole tokens; NFT counts (`isCount`) have no decimals and stay plain.
-export const formatActivityAmount = (amount: ActivityAmount, tokens: Token[], isCount = false): string => {
+// is not mistaken for whole tokens.
+export const formatActivityAmount = (amount: ActivityAmount, tokens: Token[]): string => {
   const token = findActivityToken(amount.denom, tokens);
 
   if (!token) {
     const unit = amount.denom.split('/').pop() ?? amount.denom;
 
-    return [amount.value, unit, isCount ? '' : '(raw)'].filter(Boolean).join(' ');
+    return [amount.value, unit, '(raw)'].filter(Boolean).join(' ');
   }
 
   return `${formatTokenAmount(amount.value, token.decimals)} ${token.symbol}`;
 };
+
+// "sealbox #2": the collection's name (its package path's last segment) and the token id, never a
+// quantity, decimals or price.
+export const formatNftLabel = (nft: Activity['nft']): string | undefined =>
+  nft && `${nft.pkgPath.split('/').pop() || nft.pkgPath} #${nft.tokenId}`;
 
 const pad = (value: number): string => String(value).padStart(2, '0');
 
@@ -141,9 +146,10 @@ export const swapSummary = (swap: NonNullable<Activity['swap']>, tokens: Token[]
 export const toActivityView = (activity: Activity, tokens: Token[], now: Date = new Date()): ActivityView => {
   const counterparty = activity.direction === ActivityDirection.IN ? activity.from : activity.to;
   const hasAmount = activity.amount && activity.amount.value !== '' && activity.amount.value !== '0';
-  const amount = hasAmount && activity.amount ? formatActivityAmount(activity.amount, tokens, activity.type === ActivityType.TRANSFER_GRC721) : undefined;
+  const amount = formatNftLabel(activity.nft) ?? (hasAmount && activity.amount ? formatActivityAmount(activity.amount, tokens) : undefined);
+  // An NFT's id carries no sign; only a fungible amount is marked + or -.
   const signedAmount = amount
-    ? `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${amount}`
+    ? (activity.nft ? amount : `${activity.direction === ActivityDirection.IN ? '+' : activity.direction === ActivityDirection.OUT ? '-' : ''}${amount}`)
     : undefined;
   const isTransfer = activity.type === ActivityType.TRANSFER || activity.type === ActivityType.TRANSFER_GRC721;
 
