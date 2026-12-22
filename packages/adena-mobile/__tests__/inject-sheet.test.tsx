@@ -181,7 +181,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena#response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^exampleapp:\/\/adena#response=/), true, null);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
       expect(sign).toHaveBeenCalledTimes(1);
     });
@@ -194,7 +194,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.any(String), false);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.any(String), false, null);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signedTx).toEqual(expect.any(String));
     });
 
@@ -206,7 +206,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true, null);
     });
 
     it('warns about a sign-arbitrary answer and completes it pinned, so native opens it only in the browser', async () => {
@@ -229,7 +229,7 @@ describe('Android overlay inject sheet', () => {
       await approveWithPassword();
 
       await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
-      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true, null);
       expect(responseOf(native.complete.mock.calls[0][1]).data.signature).toEqual(expect.anything());
     });
 
@@ -318,6 +318,20 @@ describe('Android overlay inject sheet', () => {
       expect(JSON.parse(decodeBase64Url(response))).toMatchObject({ status: 'failure', error: { code: 'INVALID_REQUEST' } });
     });
 
+    it.each<[string, string | undefined]>([
+      ['launched by the browser', 'com.android.chrome'],
+      ['with no launching app', undefined],
+    ])('names the browser the session was bound to when it delivers a connect %s', async (_, callerPackage) => {
+      native.getDefaultBrowser.mockReturnValue('com.android.chrome');
+      const env = await openConnect(callerPackage);
+
+      await approve();
+      await waitFor(() => expect(native.complete).toHaveBeenCalledTimes(1));
+
+      expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true, 'com.android.chrome');
+      expect(env.keyValueStore.getString(StorageKey.DEEP_LINK_SESSIONS)).toContain('com.android.chrome');
+    });
+
     it('undoes a connect whose answer could not be delivered, so it can be asked again', async () => {
       native.complete.mockResolvedValue(false);
       const env = await openConnect('com.example.dapp');
@@ -337,7 +351,7 @@ describe('Android overlay inject sheet', () => {
     await env.container.walletService.createWallet({ mnemonic: TEST_MNEMONIC, password: TEST_PASSWORD });
     await renderSheet(env.container, request({}));
     await fireEvent.press(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), false);
+    expect(native.complete).toHaveBeenCalledWith('sheet-1', expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), false, null);
   });
 
   it('answers a reopened request with a duplicate error instead of prompting again', async () => {

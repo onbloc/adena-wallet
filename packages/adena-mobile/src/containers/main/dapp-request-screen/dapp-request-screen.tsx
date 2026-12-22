@@ -73,7 +73,9 @@ const DappRequestContent = ({ navigation, route }: Props): ReactElement | null =
       showConnected();
     }
 
-    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly))) {
+    const recipient = connected ? dappService.connectRecipientPackage(connected) : null;
+
+    if (callbackUrl && !(await openDappCallback(callbackUrl, pinnedOnly, recipient))) {
       if (connected) {
         dappService.undoConnect(connected);
         bumpRevision();

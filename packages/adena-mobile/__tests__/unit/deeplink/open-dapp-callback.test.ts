@@ -38,7 +38,7 @@ describe('openDappCallback', () => {
 
     Platform.OS = 'android';
     expect(await openDappCallback(CALLBACK)).toBe(true);
-    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK, false);
+    expect(native.openBrowsable).toHaveBeenCalledWith(CALLBACK, false, null);
     expect(openURL).not.toHaveBeenCalled();
 
     native.openBrowsable.mockResolvedValueOnce(false);
@@ -46,7 +46,11 @@ describe('openDappCallback', () => {
 
     // A signed answer reviewed without a warning: native opens https only in the default browser.
     expect(await openDappCallback(CALLBACK, true)).toBe(true);
-    expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true);
+    expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true, null);
+
+    // A connect answer: native opens it only in the browser its session is bound to.
+    expect(await openDappCallback(CALLBACK, true, 'com.android.chrome')).toBe(true);
+    expect(native.openBrowsable).toHaveBeenLastCalledWith(CALLBACK, true, 'com.android.chrome');
   });
 
   it('does not hand a pinned answer to whatever app claims a scheme on iOS', async () => {

@@ -21,8 +21,8 @@ export const openByLink = (callbackUrl: string, pinnedOnly: boolean): Promise<bo
 
 // Answers a request presented in the main app; false when nothing could open the callback. On Android these come
 // only from a QR scan, so there is no verified caller: the callback may open only a BROWSABLE target, and a
-// pinnedOnly https answer only the default browser.
-export const openDappCallback = async (callbackUrl: string, pinnedOnly = false): Promise<boolean> => {
+// pinnedOnly https answer only the default browser, which must still be recipientPackage when one is given.
+export const openDappCallback = async (callbackUrl: string, pinnedOnly = false, recipientPackage: string | null = null): Promise<boolean> => {
   if (isRelayCallbackUrl(callbackUrl)) {
     // The relay keeps an unsent answer and retries it.
     await relayCallbackHandler?.(callbackUrl);
@@ -30,7 +30,7 @@ export const openDappCallback = async (callbackUrl: string, pinnedOnly = false):
   }
 
   if (Platform.OS === 'android') {
-    return (await Promise.resolve(NativeAdenaInjectSheet?.openBrowsable(callbackUrl, pinnedOnly)).catch(() => false)) === true;
+    return (await Promise.resolve(NativeAdenaInjectSheet?.openBrowsable(callbackUrl, pinnedOnly, recipientPackage)).catch(() => false)) === true;
   }
 
   return openByLink(callbackUrl, pinnedOnly);

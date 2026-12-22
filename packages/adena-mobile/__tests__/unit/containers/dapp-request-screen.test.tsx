@@ -124,6 +124,28 @@ describe('DappRequestScreen', () => {
     expect(env.container.dappService.isProcessed(request)).toBe(false);
   });
 
+  it('opens an Android connect answer only in the browser the session was bound to, and undoes it otherwise', async () => {
+    const os = Platform.OS;
+    const openBrowsable = jest.mocked(NativeAdenaInjectSheet!.openBrowsable).mockClear().mockResolvedValueOnce(false);
+
+    Platform.OS = 'android';
+
+    try {
+      const { env } = await setupWallet();
+
+      activate();
+      await renderScreen(DappRequestScreen, { env, client: client() });
+      await fireEvent.press(screen.getByRole('button', { name: 'Connect' }));
+
+      await waitFor(() => expect(useToastStore.getState().toast).toMatchObject({ tone: 'error', message: expect.stringContaining('did not complete') }));
+      expect(openBrowsable).toHaveBeenCalledWith(expect.stringContaining('#response='), true, 'com.android.chrome');
+      expect(env.container.connectedAppService.getConnectedApps()).toHaveLength(0);
+    }
+    finally {
+      Platform.OS = os;
+    }
+  });
+
   it('keeps what the relay reports about a pairing over the connected notice', async () => {
     const { env } = await setupWallet();
 
@@ -409,7 +431,7 @@ describe('DappRequestScreen', () => {
         expect(openBrowsable).not.toHaveBeenCalled();
         await fireEvent.press(screen.getByRole('button', { name: 'Sign' }));
         await waitFor(() => expect(openBrowsable).toHaveBeenCalledTimes(1));
-        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true);
+        expect(openBrowsable).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/dapp\.example\.com\/cb#response=/), true, null);
         expect(openURL).not.toHaveBeenCalled();
       }
       finally {

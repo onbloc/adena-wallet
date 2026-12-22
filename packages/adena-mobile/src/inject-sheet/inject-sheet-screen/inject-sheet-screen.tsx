@@ -34,10 +34,15 @@ export const createSheetSession = (token?: string): SheetSession => ({ token, in
 
 // Hands the response back natively (Android) and closes the sheet with this token; false when nothing opened the
 // callback (the sheet then stays open). pinnedOnly: the answer may reach only the launching package.
-export const finishSheet = async (token: string | undefined, callbackUrl: string | null, pinnedOnly = false): Promise<boolean> => {
+export const finishSheet = async (
+  token: string | undefined,
+  callbackUrl: string | null,
+  pinnedOnly = false,
+  recipientPackage: string | null = null,
+): Promise<boolean> => {
   if (NativeAdenaInjectSheet && token) {
     if (callbackUrl) {
-      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly)).catch(() => false)) !== false;
+      return (await Promise.resolve(NativeAdenaInjectSheet.complete(token, callbackUrl, pinnedOnly, recipientPackage)).catch(() => false)) !== false;
     }
 
     NativeAdenaInjectSheet.dismiss(token);
@@ -202,7 +207,9 @@ export const InjectSheetScreen = ({ requestUrl, callerPackage, session: provided
 
   const answer = (callbackUrl: string | null, pinnedOnly = false, connected?: DappRequest): void => {
     session.done = true;
-    finishSheet(session.token, callbackUrl, pinnedOnly).then((delivered) => {
+    const recipient = connected ? dappService.connectRecipientPackage(connected) : null;
+
+    finishSheet(session.token, callbackUrl, pinnedOnly, recipient).then((delivered) => {
       if (!delivered) {
         if (connected) {
           dappService.undoConnect(connected);

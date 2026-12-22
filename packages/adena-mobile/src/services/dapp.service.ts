@@ -709,6 +709,11 @@ export class DappService {
     }
   }
 
+  // The package an approved connect bound its session to; the only one its answer may be opened in.
+  connectRecipientPackage(request: DappRequest): string | null {
+    return this.connectChanges.get(request)?.callerPackage ?? null;
+  }
+
   // For a connect whose answer could not be delivered: takes it back so it can be asked again. Does nothing once a
   // later connect replaced its session or the app was disconnected.
   undoConnect(request: DappRequest): void {

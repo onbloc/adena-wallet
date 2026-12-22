@@ -23,14 +23,20 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
 
   override fun getName(): String = NAME
 
-  override fun complete(sheetToken: String, callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
+  override fun complete(
+      sheetToken: String,
+      callbackUrl: String,
+      pinnedOnly: Boolean,
+      recipientPackage: String?,
+      promise: Promise,
+  ) {
     val caller = launched.remove(sheetToken)
     val activity = sheet(sheetToken)
     if (activity == null) {
       // The sheet closed while JS was still signing; the dApp must still get the result.
       // Without a caller entry the token is unknown or already answered.
       val opened = caller != null && isAllowedCallback(callbackUrl) &&
-          openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName, pinnedOnly)
+          openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), caller.packageName, pinnedOnly, recipientPackage)
       promise.resolve(opened)
       return
     }
@@ -43,7 +49,7 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     activity.runOnUiThread {
       // The response goes only to the callback the user reviewed, never back to the launching app:
       // a caller can claim any callback origin, so a result intent would hand it another origin's response.
-      val opened = isAllowedCallback(callbackUrl) && openCallback(activity, Uri.parse(callbackUrl), callerPackage, pinnedOnly)
+      val opened = isAllowedCallback(callbackUrl) && openCallback(activity, Uri.parse(callbackUrl), callerPackage, pinnedOnly, recipientPackage)
       // Left open when nothing opened, so the user learns the dApp got no answer; JS then dismisses it.
       if (opened) {
         activity.setResult(Activity.RESULT_OK)
@@ -63,10 +69,10 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
     }
   }
 
-  override fun openBrowsable(callbackUrl: String, pinnedOnly: Boolean, promise: Promise) {
+  override fun openBrowsable(callbackUrl: String, pinnedOnly: Boolean, recipientPackage: String?, promise: Promise) {
     promise.resolve(
         isAllowedCallback(callbackUrl) &&
-            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, pinnedOnly))
+            openCallback(reactApplicationContext.applicationContext, Uri.parse(callbackUrl), null, pinnedOnly, recipientPackage))
   }
 
   // Review-time check only: false when it cannot confirm (e.g. the launcher is hidden by package visibility),
@@ -86,11 +92,19 @@ class AdenaInjectSheetModule(reactContext: ReactApplicationContext) : NativeAden
   // Any app can claim an app scheme, so an app-scheme answer goes to the launching package first. Launched directly:
   // a package query can miss a launcher hidden by package visibility. https is bound to its origin and never goes to
   // the launcher: pinnedOnly opens it only in the default browser, as an app may claim the link (even user-approved)
-  // without owning the host. Otherwise only BROWSABLE handlers may open it, unless pinnedOnly. False when nothing opened.
-  private fun openCallback(context: Context, uri: Uri, callerPackage: String?, pinnedOnly: Boolean): Boolean {
+  // without owning the host. recipientPackage is the browser a connect session was bound to: another default gets nothing.
+  // Otherwise only BROWSABLE handlers may open it, unless pinnedOnly. False when nothing opened.
+  private fun openCallback(
+      context: Context,
+      uri: Uri,
+      callerPackage: String?,
+      pinnedOnly: Boolean,
+      recipientPackage: String?,
+  ): Boolean {
     if (isHttps(uri)) {
       if (!pinnedOnly) return startQuietly(context, browsable(uri))
       val browser = defaultBrowser(context) ?: return false
+      if (recipientPackage != null && recipientPackage != browser) return false
       return startQuietly(context, browsable(uri).setPackage(browser))
     }
     if (callerPackage != null && packageIntents(uri, callerPackage).any { startQuietly(context, it) }) return true

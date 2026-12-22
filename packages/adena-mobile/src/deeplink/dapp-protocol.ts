@@ -23,7 +23,7 @@ import { computeRequestMac } from './request-mac';
  * A connect is refused (INVALID_REQUEST) unless its answer, which carries the key, can reach the requester alone:
  * - https on Android: a default browser is set and no other app launched the request (QR is bound to the browser);
  * - an app scheme on Android: the launching package opens it itself. It is refused on iOS and from a QR scan.
- * A connect whose answer cannot be opened is undone.
+ * A connect whose answer cannot be opened is undone, also when the default browser is no longer the one it was bound to.
  *
  * callback may be left out of sign-and-broadcast only: the wallet then answers nobody and opens the transaction in
  * the app. dapp.url is shown as metadata and never stands in as the origin.
