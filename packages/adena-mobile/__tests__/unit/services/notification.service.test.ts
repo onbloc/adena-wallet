@@ -567,6 +567,22 @@ describe('NotificationService', () => {
     expect(api.unregister).toHaveBeenCalledTimes(1);
   });
 
+  it('registers the earlier state again after an update whose response was lost', async () => {
+    const { service, api, registrations } = await setup();
+
+    await service.setEnabled(true);
+    const initial = registrations[0].registration;
+
+    (api.register as jest.Mock).mockRejectedValueOnce(new Error('timeout'));
+    await expect(service.setTopic('sent', !initial.topics.includes('sent'))).rejects.toThrow('timeout');
+    await service.setTopic('sent', initial.topics.includes('sent'));
+
+    expect(api.register).toHaveBeenCalledTimes(3);
+    expect(registrations[registrations.length - 1].registration).toEqual(initial);
+    await service.sync();
+    expect(api.register).toHaveBeenCalledTimes(3);
+  });
+
   it('still unregisters after a token refresh whose re-registration failed', async () => {
     const { service, api, push } = await setup();
 
